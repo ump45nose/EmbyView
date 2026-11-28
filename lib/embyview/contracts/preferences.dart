@@ -10,6 +10,25 @@ enum SecretKind { openAi, assrt, openSubtitles }
 
 enum SubtitleAutoMode { always, foreignOnly, off }
 
+enum BrowseBgmMode { off, movieTheme, preset }
+
+enum BrowseBgmPreset { cinemaNight, warmPaper, custom }
+
+String browseBgmModeLabel(BrowseBgmMode mode) => switch (mode) {
+  BrowseBgmMode.off => '关闭',
+  BrowseBgmMode.movieTheme => '电影主题曲',
+  BrowseBgmMode.preset => '预设 BGM',
+};
+
+String browseBgmPresetLabel(BrowseBgmPreset preset, {String? customName}) =>
+    switch (preset) {
+      BrowseBgmPreset.cinemaNight => '夜幕影院',
+      BrowseBgmPreset.warmPaper => '午后暖光',
+      BrowseBgmPreset.custom => (customName?.trim().isNotEmpty ?? false)
+          ? customName!.trim()
+          : '本地音频',
+    };
+
 enum DefaultVersionRule { bestQuality, lastSimilar, smallestSize }
 
 String defaultVersionRuleLabel(DefaultVersionRule rule) => switch (rule) {
@@ -141,6 +160,10 @@ class LocalPreferences {
     this.detailTrailerDelay = const Duration(seconds: 12),
     this.themeMusic = true,
     this.themeVolume = 0.35,
+    this.browseBgmMode = BrowseBgmMode.movieTheme,
+    this.browseBgmPreset = BrowseBgmPreset.cinemaNight,
+    this.browseBgmCustomPath,
+    this.browseBgmCustomName,
     this.quickLook = true,
     this.hideUnwatchedOverview = true,
     this.preResolve115 = true,
@@ -182,6 +205,10 @@ class LocalPreferences {
   final Duration? detailTrailerDelay;
   final bool themeMusic;
   final double themeVolume;
+  final BrowseBgmMode browseBgmMode;
+  final BrowseBgmPreset browseBgmPreset;
+  final String? browseBgmCustomPath;
+  final String? browseBgmCustomName;
   final bool quickLook;
   final bool hideUnwatchedOverview;
   final bool preResolve115;
@@ -216,6 +243,10 @@ class LocalPreferences {
     Object? detailTrailerDelay = _keepPreferenceField,
     bool? themeMusic,
     double? themeVolume,
+    BrowseBgmMode? browseBgmMode,
+    BrowseBgmPreset? browseBgmPreset,
+    Object? browseBgmCustomPath = _keepPreferenceField,
+    Object? browseBgmCustomName = _keepPreferenceField,
     bool? quickLook,
     bool? hideUnwatchedOverview,
     bool? preResolve115,
@@ -250,6 +281,14 @@ class LocalPreferences {
         : detailTrailerDelay as Duration?,
     themeMusic: themeMusic ?? this.themeMusic,
     themeVolume: themeVolume ?? this.themeVolume,
+    browseBgmMode: browseBgmMode ?? this.browseBgmMode,
+    browseBgmPreset: browseBgmPreset ?? this.browseBgmPreset,
+    browseBgmCustomPath: identical(browseBgmCustomPath, _keepPreferenceField)
+        ? this.browseBgmCustomPath
+        : browseBgmCustomPath as String?,
+    browseBgmCustomName: identical(browseBgmCustomName, _keepPreferenceField)
+        ? this.browseBgmCustomName
+        : browseBgmCustomName as String?,
     quickLook: quickLook ?? this.quickLook,
     hideUnwatchedOverview:
         hideUnwatchedOverview ?? this.hideUnwatchedOverview,

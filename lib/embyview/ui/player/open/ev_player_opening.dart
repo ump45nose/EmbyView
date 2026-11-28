@@ -203,13 +203,12 @@ class _EvPlayerOpeningOverlayState extends State<EvPlayerOpeningOverlay>
     if (s.phase == PlaybackPhase.failed) {
       return s.failure?.reason.trim().isNotEmpty == true ? s.failure!.reason : '播放失败';
     }
-    final local = (s.quality?.origin ?? s.item?.quality?.origin) == MediaOrigin.nasLocal;
-    final lat = widget.uiFirstFrameLatency;
-    if (lat != null) {
-      final secs = (lat.inMilliseconds / 1000.0).toStringAsFixed(1);
-      return local ? '首帧 $secs 秒' : '已拿到直连地址 · 首帧 $secs 秒';
+    if (widget.uiFirstFrameLatency != null) {
+      return '已就绪';
     }
-    return local ? 'Emby 静态流 · 不转码' : '正在预解析 115 地址…';
+    return s.phase == PlaybackPhase.opening || s.phase == PlaybackPhase.buffering
+        ? '正在加载影片…'
+        : '正在准备播放…';
   }
 
   @override

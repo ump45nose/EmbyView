@@ -69,7 +69,6 @@ class EvSearchTopMatch extends StatelessWidget {
       if (rng != null && rng.isNotEmpty) EvQualityBadge(label: rng,
           kind: (rng.toLowerCase().contains('dolby') || rng.contains('杜比')) ? EvQualityBadgeKind.dolbyVision : EvQualityBadgeKind.standard),
       if (aud != null && aud.isNotEmpty) EvQualityBadge(label: aud),
-      if (q?.origin != null) EvQualityBadge(label: q!.origin == MediaOrigin.direct115 ? '115 直连' : 'NAS 本地', kind: EvQualityBadgeKind.source),
     ];
     return Wrap(key: const Key('ev_search_top_match_meta'), spacing: s.rem(0.875), runSpacing: s.rem(0.5),
       crossAxisAlignment: WrapCrossAlignment.center, children: [...bits, if (badges.isNotEmpty) Wrap(spacing: s.rem(0.375), runSpacing: s.rem(0.375), children: badges)]);

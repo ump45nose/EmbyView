@@ -220,13 +220,24 @@ void main() {
             audioLabel: 'Atmos',
           ),
         ),
-        'NAS 本地 · 4K · Atmos',
+        '4K · 杜比视界 · Atmos',
+      );
+      expect(
+        evPlayerTechSummary(
+          const MediaQuality(
+            origin: MediaOrigin.direct115,
+            resolution: '1080p',
+            videoRange: 'SDR',
+            audioLabel: 'TrueHD 5.1',
+          ),
+        ),
+        '1080p · TrueHD 5.1',
       );
       expect(
         evPlayerTechSummary(
           const MediaQuality(origin: MediaOrigin.direct115, resolution: '1080p'),
         ),
-        '115 直连 · 1080p',
+        '1080p',
       );
       expect(evPlayerTechSummary(null), isEmpty);
 
@@ -318,7 +329,7 @@ void main() {
     );
 
     testWidgets(
-      'EvPlayerOpeningOverlay distinguishes 115 vs NAS local copy, fades when done, and supports failed retry/back',
+      'EvPlayerOpeningOverlay shows calm loading copy, fades when done, and supports failed retry/back',
       (tester) async {
         final directPrep = _sampleSnapshot(
           phase: PlaybackPhase.preparing,
@@ -334,9 +345,9 @@ void main() {
           ),
         );
         expect(find.byKey(const Key('ev_player_opening')), findsOneWidget);
-        expect(find.text('正在预解析 115 地址…'), findsOneWidget);
+        expect(find.text('正在准备播放…'), findsOneWidget);
 
-        // First frame ready for 115 direct stream
+        // First frame ready
         await tester.pumpWidget(
           _harness(
             child: EvPlayerOpeningOverlay(
@@ -349,15 +360,15 @@ void main() {
             ),
           ),
         );
-        expect(find.text('已拿到直连地址 · 首帧 1.7 秒'), findsOneWidget);
+        expect(find.text('已就绪'), findsOneWidget);
 
-        // NAS local copy (preparing -> first frame) + wordmark fallback without logo
+        // Opening phase copy + wordmark fallback without logo
         final nasMovie = _sampleMovie(origin: MediaOrigin.nasLocal);
         await tester.pumpWidget(
           _harness(
             child: EvPlayerOpeningOverlay(
               snapshot: _sampleSnapshot(
-                phase: PlaybackPhase.preparing,
+                phase: PlaybackPhase.opening,
                 item: MediaCard(
                   id: nasMovie.id,
                   kind: MediaKind.movie,
@@ -371,7 +382,7 @@ void main() {
             ),
           ),
         );
-        expect(find.text('Emby 静态流 · 不转码'), findsOneWidget);
+        expect(find.text('正在加载影片…'), findsOneWidget);
         expect(find.text('沙丘 2'), findsOneWidget);
 
         await tester.pumpWidget(
@@ -387,7 +398,7 @@ void main() {
             ),
           ),
         );
-        expect(find.text('首帧 1.1 秒'), findsOneWidget);
+        expect(find.text('已就绪'), findsOneWidget);
         await tester.pump(const Duration(milliseconds: 900));
         final opacity = tester.widget<AnimatedOpacity>(
           find.byKey(const Key('ev_player_opening')),
@@ -639,7 +650,7 @@ void main() {
         );
         await tester.pumpWidget(_harness(child: EvPlayerControls(
           visible: true, panelOpen: true, snapshot: _sampleSnapshot(item: card, quality: const MediaQuality(
-            origin: MediaOrigin.direct115, resolution: '1080p', videoRange: 'SDR', audioLabel: 'EAC3 2.0',
+            origin: MediaOrigin.direct115, resolution: '1080p', videoRange: 'SDR', audioLabel: 'DD+ 2.0',
           )), onSeek: (_) {},
         )));
         await tester.pump(const Duration(milliseconds: 650));
@@ -650,7 +661,8 @@ void main() {
       expect(find.descendant(of: top, matching: find.text(series)), findsOneWidget);
       expect(find.descendant(of: top, matching: find.text(secondary)), findsOneWidget);
       expect(find.text('第2集'), findsNothing);
-      expect(find.text('115 直连 · 1080p · EAC3 2.0'), findsOneWidget);
+      expect(find.text('1080p · DD+ 2.0'), findsOneWidget);
+      expect(find.textContaining('115 直连'), findsNothing);
       await show('挽歌', logo: true);
       expect(find.descendant(of: top, matching: find.byType(Image)), findsOneWidget);
       expect(find.descendant(of: top, matching: find.text(series)), findsNothing);
@@ -936,9 +948,10 @@ void main() {
       );
     });
 
-    test('evFormatChapterLabel localizes generic English chapter markers and keeps custom titles', () {
+    test('evFormatChapterLabel localizes generic English chapter markers, repairs UTF-8-as-GBK mojibake, and keeps normal Chinese titles', () {
       expect(evFormatChapterLabel('Chapter 1'), '第 1 章');
       expect(evFormatChapterLabel('chapter 12'), '第 12 章');
+      expect(evFormatChapterLabel('Chapter 18'), '第 18 章');
       expect(evFormatChapterLabel('Intro'), '片头');
       expect(evFormatChapterLabel('Opening Credits'), '片头');
       expect(evFormatChapterLabel('Credits'), '片尾');
@@ -948,7 +961,33 @@ void main() {
       expect(evFormatChapterLabel('Part 2'), '第 2 部分');
       expect(evFormatChapterLabel('   ', index: 2), '第 3 章');
       expect(evFormatChapterLabel(null), isNull);
+
+      // Damaged numbered chapter mojibake
+      expect(evFormatChapterLabel('绗?18 绔?'), '第 18 章');
+      expect(evFormatChapterLabel('绗?1 绔?'), '第 1 章');
+      expect(evFormatChapterLabel('绗\uFFFD12 绔\uFFFD'), '第 12 章');
+      expect(evFormatChapterLabel('绗?3 闆?'), '第 3 集');
+      expect(evFormatChapterLabel('绗?2 骞?'), '第 2 幕');
+
+      // Lossless UTF-8-misdecoded-as-GBK mojibake
+      expect(evFormatChapterLabel('鐗囧ご'), '片头');
+      expect(evFormatChapterLabel('鐗囧熬'), '片尾');
+      expect(evFormatChapterLabel('搴忓箷'), '序幕');
+      expect(evFormatChapterLabel('灏惧０'), '尾声');
+      expect(evFormatChapterLabel('姝ｇ墖'), '正片');
+
+      // Unrecoverable mojibake falls back to index
+      expect(evFormatChapterLabel('绗?未知绔?', index: 4), '第 5 章');
+      expect(evFormatChapterLabel('损坏\uFFFD标题', index: 0), '第 1 章');
+
+      // Normal Chinese and English titles must never be mangled
+      expect(evFormatChapterLabel('序幕'), '序幕');
+      expect(evFormatChapterLabel('片头'), '片头');
+      expect(evFormatChapterLabel('片尾'), '片尾');
       expect(evFormatChapterLabel('城墙夜战'), '城墙夜战');
+      expect(evFormatChapterLabel('第 3 章：密室'), '第 3 章：密室');
+      expect(evFormatChapterLabel('什么是魔法？'), '什么是魔法？');
+      expect(evFormatChapterLabel('什么是魔法?'), '什么是魔法?');
       expect(evFormatChapterLabel('Tokyo Rain'), 'Tokyo Rain');
     });
 

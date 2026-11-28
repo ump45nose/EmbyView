@@ -540,24 +540,9 @@ void main() {
           await tester.pumpWidget(_wrapInScope(h, EvZonePage(zoneId: zoneId, enableAnimations: false)));
           await tester.pumpAndSettle();
 
-          // Top bar title plate matches zone metadata (icon, name, total, unit, addedThisMonth).
-          final plate = h.shell.titlePlate;
-          expect(plate, isNotNull, reason: 'Zone $zoneId should install titlePlate');
-          expect(plate!.iconKey, expected.zone.iconKey);
-          expect(plate.title, expected.zone.name);
-          expect(plate.colorSlot, expected.zone.colorSlot);
-          expect(plate.total, expected.zone.total);
-          expect(plate.unit, expected.zone.unit);
-          expect(plate.addedThisMonth, expected.addedThisMonth);
-
-          // Top bar renders title plate text & 3 permanent action buttons.
-          final plateFinder = find.byKey(const Key('ev_topbar_title_plate'));
-          expect(plateFinder, findsOneWidget);
-          expect(find.descendant(of: plateFinder, matching: find.text(expected.zone.name)), findsOneWidget);
-          expect(
-            find.descendant(of: plateFinder, matching: find.text('本月新增 ${expected.addedThisMonth}')),
-            findsOneWidget,
-          );
+          // Zone page does not install a top-bar title plate; keeps 3 permanent action buttons.
+          expect(h.shell.titlePlate, isNull);
+          expect(find.byKey(const Key('ev_topbar_title_plate')), findsNothing);
           expect(h.shell.rightActions.length, 3);
           expect(find.byKey(const Key('ev_zone_action_all')), findsOneWidget);
           expect(find.byKey(const Key('ev_zone_action_random')), findsOneWidget);
@@ -567,11 +552,11 @@ void main() {
           expect(h.stage.ambientColor, EvTheme.cinema.zoneColor(expected.zone.colorSlot));
           expect(h.stage.activeBackdropKey, contains('zone_test_bg_${zoneId}_hero_1'));
 
-          // First-screen EvHero uses `<zoneName>精选` as default reason label.
+          // First-screen EvHero renders without redundant non-continue reason capsule.
           final heroFinder = find.byKey(const Key('ev_hero'));
           expect(heroFinder, findsOneWidget);
           expect(find.byType(EvHero), findsOneWidget);
-          expect(find.descendant(of: heroFinder, matching: find.text('${expected.zone.name}精选')), findsOneWidget);
+          expect(find.byKey(const Key('ev_hero_reason')), findsNothing);
           expect(find.descendant(of: heroFinder, matching: find.text('${expected.zone.name}精选一')), findsOneWidget);
 
           // Continue watching shelf: present only when non-empty, always landscape.
@@ -589,12 +574,25 @@ void main() {
           final expectedStyle = zoneId == 'box'
               ? EvCardStyle.collection
               : (zoneId == 'doc' ? EvCardStyle.landscape : EvCardStyle.poster);
-          final latestShelf = tester.widget<EvShelf>(find.byKey(const Key('ev_zone_section_latest')));
+          final latestFinder = find.byKey(const Key('ev_zone_section_latest'));
+          final latestShelf = tester.widget<EvShelf>(latestFinder);
           final highShelf = tester.widget<EvShelf>(find.byKey(const Key('ev_zone_section_high_rated')));
           expect(latestShelf.style, expectedStyle);
           expect(highShelf.style, expectedStyle);
+          expect(
+            latestShelf.badge,
+            '本月新增 ${evFormatCount(expected.addedThisMonth)} ${expected.zone.unit}',
+          );
+          expect(
+            find.descendant(
+              of: latestFinder,
+              matching: find.text('本月新增 ${evFormatCount(expected.addedThisMonth)} ${expected.zone.unit}'),
+            ),
+            findsOneWidget,
+          );
           expect(latestShelf.moreLabel, '看看这 ${expected.zone.total} ${expected.zone.unit}');
           expect(highShelf.moreLabel, '看看这 24 ${expected.zone.unit}');
+          expect(find.text('看看这 24 ${expected.zone.unit}'), findsNothing);
 
           // Genre shelf and bottom All-section present in order.
           final firstGenre = expected.genres.first;
@@ -681,10 +679,15 @@ void main() {
         await tester.pump();
         expect(searchCount, 1);
 
-        // 5. Clicking shelf 「看看这 N 部」 opens wall with shelf's query.
-        await tester.ensureVisible(find.text('看看这 24 部'));
+        // 5. Clicking shelf arrow-only "more" button opens wall with shelf's query.
+        expect(find.text('看看这 24 部'), findsNothing);
+        final highMoreFinder = find.descendant(
+          of: find.byKey(const Key('ev_zone_section_high_rated')),
+          matching: find.byKey(const ValueKey('ev_shelf_more')),
+        );
+        await tester.ensureVisible(highMoreFinder);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('看看这 24 部'));
+        await tester.tap(highMoreFinder);
         await tester.pump();
         expect(h.shell.current, isA<EvWallDestination>());
         expect((h.shell.current as EvWallDestination).query.sort, WallSort.score);
@@ -750,7 +753,7 @@ void main() {
         expect(h.stage.scrollProgress, greaterThan(0.5));
         final frosted = tester.widget<AnimatedOpacity>(find.byKey(const Key('ev_topbar_frosted_bar')));
         expect(frosted.opacity, greaterThan(0.5));
-        expect(find.byKey(const Key('ev_topbar_title_plate')), findsOneWidget);
+        expect(find.byKey(const Key('ev_topbar_title_plate')), findsNothing);
         expect(find.byKey(const Key('ev_zone_action_all')), findsOneWidget);
 
         // Hover card while scrolled down -> lifts stage veil instead of hero preview.
@@ -873,7 +876,7 @@ void main() {
             final expectedTheme = mode == ThemeMode.paper ? EvTheme.paper : EvTheme.cinema;
             final heroEl = tester.element(find.byKey(const Key('ev_hero')));
             expect(EvTheme.of(heroEl).isPaper, mode == ThemeMode.paper);
-            expect(find.byKey(const Key('ev_topbar_title_plate')), findsOneWidget);
+            expect(find.byKey(const Key('ev_topbar_title_plate')), findsNothing);
             expect(find.byKey(const Key('ev_zone_action_all')), findsOneWidget);
             expect(find.byKey(const Key('ev_zone_action_random')), findsOneWidget);
             expect(find.byKey(const Key('ev_zone_action_search')), findsOneWidget);
@@ -960,9 +963,9 @@ void main() {
         await tester.pumpWidget(_wrapInScope(h, const EvZonePage(zoneId: guidAnimeId, enableAnimations: false)));
         await tester.pumpAndSettle();
         expect(tester.widget<EvShelf>(find.byKey(const Key('ev_zone_section_continue'))).title, '继续追番');
-        expect(h.shell.titlePlate?.title, '日漫新番');
+        expect(h.shell.titlePlate, isNull);
 
-        // 2. Preference refresh failure keeps top-bar titlePlate & rightActions and shows retryable banner.
+        // 2. Preference refresh failure keeps top-bar rightActions and shows retryable banner.
         failZoneRefresh = true;
         await h.prefs.update(
           const LocalPreferences(
@@ -978,7 +981,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(h.shell.titlePlate, isNotNull);
+        expect(h.shell.titlePlate, isNull);
         expect(h.shell.rightActions.length, 3);
         expect(find.byKey(const Key('ev_zone_error_banner')), findsOneWidget);
 

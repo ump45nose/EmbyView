@@ -167,13 +167,17 @@ class MacImmersionPlayback implements ImmersionPlayback {
         id == null ? const SizedBox.shrink() : Texture(textureId: id),
   );
 
+  bool get _audioEnabled =>
+      preferences.current.themeMusic ||
+      preferences.current.browseBgmMode != BrowseBgmMode.off;
+
   @override
   Future<void> playTheme(PreviewRef? song) async {
     if (_closed) return;
     final revision = ++_themeRevision;
     await _stopTheme();
     if (revision != _themeRevision || _closed) return;
-    if (song == null || !preferences.current.themeMusic) return;
+    if (song == null || !_audioEnabled) return;
     _publish(
       theme: PreviewState.loading,
       position: Duration.zero,
@@ -252,7 +256,7 @@ class MacImmersionPlayback implements ImmersionPlayback {
 
   Future<void> _applyPreferences() async {
     if (!preferences.current.backgroundVideo) await showMutedVideo(null);
-    if (!preferences.current.themeMusic) {
+    if (!_audioEnabled) {
       ++_themeRevision;
       await _stopTheme();
     } else if (_themeToken != null) {

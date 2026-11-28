@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/painting.dart' show NetworkImage;
 import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
 import 'package:uuid/uuid.dart';
@@ -18,6 +19,8 @@ import '../../data/services/connectivity_service.dart';
 import '../../data/services/media_server_client_factory.dart';
 import '../contracts/accounts.dart';
 import '../contracts/common.dart';
+import '../contracts/internal/authorized_resources.dart';
+import '../contracts/media.dart';
 import '../contracts/preferences.dart';
 import 'diagnostics_exporter.dart';
 
@@ -93,6 +96,7 @@ class MoonfinEmbyViewAccounts implements EmbyViewAccounts {
   ConnectionState? _connectionOverride;
   int? _latencyMs;
   int _triedAddressCount = 0;
+  bool _closed = false;
 
   @override
   AccountSnapshot get snapshot => _snapshot;
@@ -185,12 +189,95 @@ class MoonfinEmbyViewAccounts implements EmbyViewAccounts {
           ? entry.label.trim()
           : inferServerAddressLabel(entry.url);
 
+  ArtworkRef? _avatarFor(PrivateUser user) {
+    final tag = user.imageTag?.trim() ?? '';
+    if (tag.isEmpty) return null;
+    final server = store.getServer(user.serverId);
+    final addresses = _addressesForServer(server);
+    final activeAddress = _activeEntryForServer(server, addresses);
+    final rawBase = (activeAddress?.url ?? server?.address ?? '').trim();
+    final cleanBase = rawBase.replaceFirst(RegExp(r'/+$'), '');
+    if (cleanBase.isEmpty) return null;
+    final url =
+        '$cleanBase/Users/${Uri.encodeComponent(user.id)}/Images/Primary'
+        '?tag=${Uri.encodeComponent(tag)}&maxWidth=256';
+    final token = user.accessToken.trim();
+    return AuthorizedArtworkRef(
+      id: 'user:${user.id}:Primary',
+      cacheKey: 'user_avatar|$cleanBase|${user.id}|$tag',
+      image: NetworkImage(
+        url,
+        headers: token.isNotEmpty ? {'X-Emby-Token': token} : null,
+      ),
+    );
+  }
+
   AccountProfile _profile(PrivateUser user) => AccountProfile(
     id: _profileId(user),
     displayName: user.name,
+    avatar: _avatarFor(user),
     serverId: user.serverId,
     lastUsedAt: user.lastUsed,
   );
+
+  void _scheduleSyncCurrentUserAvatar() {
+    if (_closed) return;
+    final serverId = sessions.activeServerId;
+    final userId = sessions.activeUserId;
+    if (serverId == null ||
+        serverId.isEmpty ||
+        userId == null ||
+        userId.isEmpty) {
+      return;
+    }
+    final server = store.getServer(serverId);
+    if (server == null || server.serverType != ServerType.emby) return;
+    final client = clients.getClientIfExists(serverId);
+    if (client == null) return;
+    unawaited(_syncCurrentUserAvatar(serverId, userId, client));
+  }
+
+  Future<void> _syncCurrentUserAvatar(
+    String serverId,
+    String userId,
+    MediaServerClient client,
+  ) async {
+    try {
+      final serverUser = await client.usersApi.getCurrentUser();
+      if (_closed ||
+          sessions.activeServerId != serverId ||
+          sessions.activeUserId != userId) {
+        return;
+      }
+      final stored = store.getUser(serverId, userId);
+      if (stored == null) return;
+      final rawTag = serverUser.primaryImageTag?.trim();
+      final nextTag = (rawTag != null && rawTag.isNotEmpty) ? rawTag : null;
+      final updated = nextTag == stored.imageTag
+          ? stored
+          : stored.copyWith(imageTag: nextTag, clearImageTag: nextTag == null);
+      if (!identical(updated, stored)) {
+        await store.putUser(updated);
+      }
+      if (_closed ||
+          sessions.activeServerId != serverId ||
+          sessions.activeUserId != userId) {
+        return;
+      }
+      final nextAvatarKey = _profile(updated).avatar?.cacheKey;
+      if (_snapshot.current?.avatar?.cacheKey == nextAvatarKey) return;
+      _publish(
+        _readCurrent(
+          phase: _snapshot.phase,
+          failure: _snapshot.failure,
+          sessionId: _snapshot.sessionId,
+          preferredServerId: serverId,
+        ),
+      );
+    } catch (_) {
+      // Best-effort avatar sync; keep failures silent and non-blocking.
+    }
+  }
 
   AccountSnapshot _readCurrent({
     AccountPhase? phase,
@@ -545,6 +632,9 @@ class MoonfinEmbyViewAccounts implements EmbyViewAccounts {
       if (switched != null) {
         _emitNotice(switched, replayIfUnobserved: true);
       }
+      if (snap.phase == AccountPhase.signedIn) {
+        _scheduleSyncCurrentUserAvatar();
+      }
       return;
     }
     if (chooseUserOnStartup() || _users.isEmpty) {
@@ -577,6 +667,9 @@ class MoonfinEmbyViewAccounts implements EmbyViewAccounts {
     if (switched != null) {
       _emitNotice(switched!, replayIfUnobserved: true);
     }
+    if (_snapshot.phase == AccountPhase.signedIn) {
+      _scheduleSyncCurrentUserAvatar();
+    }
   });
 
   @override
@@ -584,8 +677,8 @@ class MoonfinEmbyViewAccounts implements EmbyViewAccounts {
     Uri server,
     String username,
     String password,
-  ) => _serialize(
-    () => _transition(AccountPhase.signingIn, () async {
+  ) => _serialize(() async {
+    await _transition(AccountPhase.signingIn, () async {
       if (!['https', 'http'].contains(server.scheme) || server.host.isEmpty) {
         throw const EmbyViewFailure('请填写有效的 Emby 服务器地址。');
       }
@@ -614,27 +707,36 @@ class MoonfinEmbyViewAccounts implements EmbyViewAccounts {
           'label': inferServerAddressLabel(saved.address),
         },
       );
-    }),
-  );
+    });
+    if (_snapshot.phase == AccountPhase.signedIn) {
+      _scheduleSyncCurrentUserAvatar();
+    }
+  });
 
   @override
-  Future<void> switchTo(String profileId, {String? password}) => _serialize(
-    () => _transition(AccountPhase.switching, () async {
-      var user = _users
-          .where((u) => _profileId(u) == profileId || u.id == profileId)
-          .firstOrNull;
-      if (user == null) throw const EmbyViewFailure('该用户已不在本机，请重新登录。');
-      if (password != null) {
-        user = await _authenticate(
-          store.getServer(user.serverId)!,
-          user.name,
-          password,
-        );
-      }
-      await _activate(user, password);
-      EvDiagnosticsLog.instance.record('connection', 'switch_user_ok');
-    }),
-  );
+  Future<void> switchTo(String profileId, {String? password}) =>
+      _serialize(() async {
+        await _transition(AccountPhase.switching, () async {
+          var user = _users
+              .where((u) => _profileId(u) == profileId || u.id == profileId)
+              .firstOrNull;
+          if (user == null) {
+            throw const EmbyViewFailure('该用户已不在本机，请重新登录。');
+          }
+          if (password != null) {
+            user = await _authenticate(
+              store.getServer(user.serverId)!,
+              user.name,
+              password,
+            );
+          }
+          await _activate(user, password);
+          EvDiagnosticsLog.instance.record('connection', 'switch_user_ok');
+        });
+        if (_snapshot.phase == AccountPhase.signedIn) {
+          _scheduleSyncCurrentUserAvatar();
+        }
+      });
 
   Future<PrivateUser> _authenticate(
     Server server,
@@ -1171,6 +1273,7 @@ class MoonfinEmbyViewAccounts implements EmbyViewAccounts {
   }
 
   Future<void> close() async {
+    _closed = true;
     _connectivity?.removeListener(_connectionChanged);
     _pendingColdStartNotice = null;
     await _pending;

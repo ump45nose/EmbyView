@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide ThemeMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/entry.dart';
 import 'package:moonfin/embyview/ui/collection/ev_collection_page.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_page.dart';
+import 'package:moonfin/embyview/ui/detail/ev_detail_sections.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/person/ev_person_page.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_page.dart';
@@ -167,15 +169,32 @@ void main() {
     final m2 = _movie('22258', '黑暗骑士', year: 2008, score: 9.0);
     final m3 = _movie('22875', '黑暗骑士崛起', year: 2012, score: 8.4);
 
+    final boxLogo = _Art('45707_logo');
     final membership = CollectionMembership(
       id: '45707',
       name: '蝙蝠侠：黑暗骑士（系列）',
       position: 2,
       total: 3,
+      artwork: boxLogo,
       items: [m1, m2, m3],
     );
+    final col3Base = _movie('45707', '蝙蝠侠：黑暗骑士（系列）');
     final col3 = CollectionDetail(
-      card: _movie('45707', '蝙蝠侠：黑暗骑士（系列）'),
+      card: MediaCard(
+        id: col3Base.id,
+        kind: MediaKind.collection,
+        title: col3Base.title,
+        year: col3Base.year,
+        score: col3Base.score,
+        overview: col3Base.overview,
+        art: CardArtwork(
+          poster: col3Base.art.poster,
+          landscape: col3Base.art.landscape,
+          stage: col3Base.art.stage,
+          logo: boxLogo,
+          backdrops: col3Base.art.backdrops,
+        ),
+      ),
       rawName: '蝙蝠侠：黑暗骑士（系列）',
       items: [
         CollectionItem(card: m1, played: true),
@@ -220,8 +239,10 @@ void main() {
     await settle();
 
     expect(find.byKey(const Key('ev_detail_collection_link')), findsOneWidget);
-    expect(find.text('蝙蝠侠：黑暗骑士 系列'), findsWidgets);
-    expect(find.text('第 2 / 3 部'), findsWidgets);
+    expect(find.byKey(const Key('ev_detail_collection_thumb')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('ev_detail_collection_thumb')), matching: find.byType(Image)), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('ev_detail_collection_link')), matching: find.text('蝙蝠侠：黑暗骑士 系列')), findsNothing);
+    expect(find.descendant(of: find.byKey(const Key('ev_detail_collection_link')), matching: find.text('2 / 3')), findsOneWidget);
     expect(find.byKey(const Key('ev_detail_franchise_shelf')), findsOneWidget);
     expect(find.byKey(const Key('ev_detail_franchise_here_badge')), findsOneWidget);
 
@@ -230,6 +251,8 @@ void main() {
     await settle();
 
     expect(find.byKey(const Key('ev_collection_page')), findsOneWidget);
+    expect(find.byKey(const Key('ev_collection_status_thumb')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('ev_collection_status_thumb')), matching: find.byType(Image)), findsOneWidget);
     expect(find.text('看过 1 / 3 部'), findsOneWidget);
     expect(find.text('接着看第 2 部'), findsOneWidget);
     expect(find.byKey(const Key('ev_collection_grid')), findsOneWidget);
@@ -478,6 +501,8 @@ void main() {
     await tester.tap(find.byKey(const Key('ev_detail_version_btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_version_popover')), findsOneWidget);
+    expect(find.textContaining('云盘直连'), findsWidgets);
+    expect(find.textContaining('本地片库'), findsOneWidget);
     expect(find.textContaining('外网较慢时可能卡顿'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('ev_version_row_nas')));
@@ -526,5 +551,106 @@ void main() {
     await prefs.close();
     await accounts.close();
     await immersion.close();
+  });
+
+  testWidgets('franchise strip current card keeps single border and transforms badge/number inside EvCard art transform on hover', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final m1 = _movie('f1', '指环王 1', year: 2001);
+    final m2 = _movie('f2', '指环王 2', year: 2002);
+    final membership = CollectionMembership(
+      id: 'col_lotr',
+      name: '指环王',
+      position: 2,
+      total: 2,
+      items: [m1, m2],
+    );
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+
+    for (final mode in [ThemeMode.cinema, ThemeMode.paper]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: EvThemeScope(
+            themeMode: mode,
+            child: Scaffold(
+              body: EvDetailCollectionStrip(
+                membership: membership,
+                currentItemId: 'f2',
+                onOpenItem: (_) {},
+                onOpenCollection: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final currentCard = find.byKey(const Key('ev_detail_franchise_card_f2'));
+      expect(currentCard, findsOneWidget);
+      final evCard = find.descendant(of: currentCard, matching: find.byType(EvCard));
+      expect(evCard, findsOneWidget);
+
+      // Resting state: only one border widget (ev_card_border), badge & index live inside EvCard.
+      expect(
+        find.descendant(of: currentCard, matching: find.byKey(const ValueKey('ev_card_border'))),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: evCard, matching: find.byKey(const Key('ev_detail_franchise_here_badge'))),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: evCard, matching: find.text('2')),
+        findsOneWidget,
+      );
+
+      if (mode == ThemeMode.cinema) {
+        final restBorder = tester.widget<DecoratedBox>(
+          find.descendant(of: currentCard, matching: find.byKey(const ValueKey('ev_card_border'))),
+        );
+        final border = (restBorder.decoration as BoxDecoration).border! as Border;
+        expect(border.top.width, 2.0);
+        expect(border.top.color, EvTheme.cinema.indBg);
+      }
+
+      // Hover current card: ev_card_art_transform wraps border, badge, and index together.
+      await mouse.moveTo(tester.getCenter(currentCard));
+      await tester.pumpAndSettle();
+
+      final transformFinder = find.descendant(
+        of: currentCard,
+        matching: find.byKey(const ValueKey('ev_card_art_transform')),
+      );
+      expect(transformFinder, findsOneWidget);
+      expect(
+        find.descendant(of: transformFinder, matching: find.byKey(const ValueKey('ev_card_border'))),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: transformFinder, matching: find.byKey(const Key('ev_detail_franchise_here_badge'))),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: transformFinder, matching: find.text('2')),
+        findsOneWidget,
+      );
+
+      final transform = tester.widget<Transform>(transformFinder).transform;
+      if (mode == ThemeMode.cinema) {
+        expect(transform.entry(0, 0), closeTo(1.07, 0.01));
+      } else {
+        expect(transform.entry(0, 3), lessThan(0.0));
+        expect(transform.entry(1, 3), lessThan(0.0));
+      }
+
+      await mouse.moveTo(const Offset(5, 5));
+      await tester.pumpAndSettle();
+    }
   });
 }

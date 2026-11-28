@@ -4,10 +4,18 @@ import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
-/// Top-right theme music capsule mirroring `.theme.glass` in `proto.css` / `proto.js`.
+/// Frosted theme / BGM capsule mirroring `.theme.glass` in `proto.css` / `proto.js`.
 class EvThemeCapsule extends StatefulWidget {
-  const EvThemeCapsule({super.key, required this.title, required this.snapshot, required this.onToggleMute, this.enableAnimations = true});
+  const EvThemeCapsule({
+    super.key,
+    required this.title,
+    required this.snapshot,
+    required this.onToggleMute,
+    this.label = '主题曲',
+    this.enableAnimations = true,
+  });
   final String title;
+  final String label;
   final ImmersionSnapshot snapshot;
   final VoidCallback onToggleMute;
   final bool enableAnimations;
@@ -62,7 +70,7 @@ class _EvThemeCapsuleState extends State<EvThemeCapsule> with SingleTickerProvid
             ]),
           ),
           SizedBox(width: s.rem(0.625)),
-          Text('主题曲', style: t.bodyStyle(s.font(0.875), color: t.ink2)),
+          Text(widget.label, style: t.bodyStyle(s.font(0.875), color: t.ink2)),
           SizedBox(width: s.rem(0.625)),
           ConstrainedBox(
             constraints: BoxConstraints(maxWidth: s.rem(11)),

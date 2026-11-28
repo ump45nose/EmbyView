@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/material.dart' show Tooltip;
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/shelf/ev_card.dart';
 import 'package:moonfin/embyview/ui/shelf/ev_skeleton.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
@@ -431,46 +433,63 @@ class _EvShelfState extends State<EvShelf> {
   Widget _buildHeader(EvTheme theme, EvScale scale, double gutter) {
     final hasMore = widget.onMoreTap != null || widget.moreLabel != null;
     final moreVisible = _hovered || _moreHovered || _moreFocused;
+    final rawMoreLabel = widget.moreLabel?.trim() ?? '';
+    final moreLabel = rawMoreLabel.isNotEmpty ? rawMoreLabel : '查看全部';
     return Padding(
       padding: EdgeInsets.fromLTRB(gutter, 0, gutter, scale.rem(0.25)),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.baseline,
-        textBaseline: TextBaseline.alphabetic,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Text(widget.title, style: theme.shelfStyle(scale.font(1.5))),
-          if (widget.badge != null && widget.badge!.isNotEmpty) ...[
-            SizedBox(width: scale.rem(0.75)),
-            Text(
-              widget.badge!,
-              style: theme.bodyStyle(scale.font(0.9375), fontWeight: FontWeight.w500, color: theme.ink3),
-            ),
-          ],
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(widget.title, style: theme.shelfStyle(scale.font(1.5))),
+              if (widget.badge != null && widget.badge!.isNotEmpty) ...[
+                SizedBox(width: scale.rem(0.75)),
+                Text(
+                  widget.badge!,
+                  style: theme.bodyStyle(scale.font(0.9375), fontWeight: FontWeight.w500, color: theme.ink3),
+                ),
+              ],
+            ],
+          ),
           const Spacer(),
           if (hasMore)
-            Focus(
-              canRequestFocus: widget.onMoreTap != null,
-              onFocusChange: (v) => setState(() => _moreFocused = v),
-              onKeyEvent: (_, event) {
-                if (widget.onMoreTap == null || !evIsActivateKey(event)) return KeyEventResult.ignored;
-                widget.onMoreTap!();
-                return KeyEventResult.handled;
-              },
-              child: MouseRegion(
-                cursor: widget.onMoreTap != null ? SystemMouseCursors.click : SystemMouseCursors.basic,
-                onEnter: (_) => setState(() => _moreHovered = true),
-                onExit: (_) => setState(() => _moreHovered = false),
-                child: GestureDetector(
-                  onTap: widget.onMoreTap,
-                  child: AnimatedOpacity(
-                    opacity: moreVisible ? 1.0 : 0.0,
-                    duration: EvDurations.normal,
-                    curve: EvCurves.soft,
-                    child: Text(
-                      widget.moreLabel ?? '查看全部 ›',
-                      style: theme.bodyStyle(
-                        scale.font(0.9375),
-                        fontWeight: FontWeight.w500,
-                        color: _moreHovered || _moreFocused ? theme.ink : theme.ink3,
+            Semantics(
+              key: const ValueKey('ev_shelf_more'),
+              button: true,
+              label: moreLabel,
+              child: Tooltip(
+                message: moreLabel,
+                child: Focus(
+                  canRequestFocus: widget.onMoreTap != null,
+                  onFocusChange: (v) => setState(() => _moreFocused = v),
+                  onKeyEvent: (_, event) {
+                    if (widget.onMoreTap == null || !evIsActivateKey(event)) return KeyEventResult.ignored;
+                    widget.onMoreTap!();
+                    return KeyEventResult.handled;
+                  },
+                  child: MouseRegion(
+                    cursor: widget.onMoreTap != null ? SystemMouseCursors.click : SystemMouseCursors.basic,
+                    onEnter: (_) => setState(() => _moreHovered = true),
+                    onExit: (_) => setState(() => _moreHovered = false),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: widget.onMoreTap,
+                      child: AnimatedOpacity(
+                        opacity: moreVisible ? 1.0 : 0.0,
+                        duration: EvDurations.normal,
+                        curve: EvCurves.soft,
+                        child: Padding(
+                          padding: EdgeInsets.all(scale.rem(0.25)),
+                          child: EvIcon(
+                            EvIcons.right,
+                            size: scale.rem(1.125),
+                            color: _moreHovered || _moreFocused ? theme.ink : theme.ink3,
+                          ),
+                        ),
                       ),
                     ),
                   ),

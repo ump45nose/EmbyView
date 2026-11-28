@@ -261,6 +261,10 @@ class MachinePreferences implements EmbyViewPreferences {
     'trailerDelay': p.detailTrailerDelay?.inSeconds,
     'themeMusic': p.themeMusic,
     'themeVolume': p.themeVolume,
+    'browseBgmMode': p.browseBgmMode.name,
+    'browseBgmPreset': p.browseBgmPreset.name,
+    'browseBgmCustomPath': p.browseBgmCustomPath,
+    'browseBgmCustomName': p.browseBgmCustomName,
     'quickLook': p.quickLook,
     'hideOverview': p.hideUnwatchedOverview,
     'preResolve115': p.preResolve115,
@@ -308,6 +312,22 @@ class MachinePreferences implements EmbyViewPreferences {
           : null,
       themeMusic: p['themeMusic'] as bool,
       themeVolume: (p['themeVolume'] as num).toDouble().clamp(0, 1),
+      browseBgmMode: _enum(
+        BrowseBgmMode.values,
+        p['browseBgmMode'],
+        d.browseBgmMode,
+      ),
+      browseBgmPreset: _enum(
+        BrowseBgmPreset.values,
+        p['browseBgmPreset'],
+        d.browseBgmPreset,
+      ),
+      browseBgmCustomPath: (p['browseBgmCustomPath'] as String?)?.trim().isNotEmpty == true
+          ? (p['browseBgmCustomPath'] as String).trim()
+          : null,
+      browseBgmCustomName: (p['browseBgmCustomName'] as String?)?.trim().isNotEmpty == true
+          ? (p['browseBgmCustomName'] as String).trim()
+          : null,
       quickLook: p['quickLook'] as bool,
       hideUnwatchedOverview: p['hideOverview'] as bool,
       preResolve115: p['preResolve115'] as bool,

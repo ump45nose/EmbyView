@@ -1072,4 +1072,164 @@ void main() {
       },
     );
   });
+
+  group('Home & Zone Browse BGM', () {
+    testWidgets(
+      'movieTheme plays Emby theme song when available and falls back continuously to preset BGM when absent',
+      (tester) async {
+        final prefs = _FakePreferences(
+          const LocalPreferences(
+            browseBgmMode: BrowseBgmMode.movieTheme,
+            browseBgmPreset: BrowseBgmPreset.cinemaNight,
+          ),
+        );
+        const movieSong = _FakePreviewRef('song-m1', name: 'M1 Theme');
+        const presetCinema = _FakePreviewRef('bgm:preset:cinemaNight', name: '夜幕影院');
+        const presetWarm = _FakePreviewRef('bgm:preset:warmPaper', name: '午后暖光');
+
+        final data = _FakeData(
+          onThemeMedia: (id) async =>
+              id == 'm1' ? const ThemeMedia(songs: [movieSong]) : const ThemeMedia(),
+        );
+        final playback = _FakeImmersionPlayback();
+        final stage = EvStageController();
+        final immersion = Immersion(
+          stage: stage,
+          services: _services(prefs: prefs, data: data, playback: playback),
+          presetBgmResolver: (p) async =>
+              p.browseBgmPreset == BrowseBgmPreset.warmPaper ? presetWarm : presetCinema,
+        );
+
+        final homeOwner = Object();
+        final m1 = _card('m1');
+        final m2 = _card('m2');
+        final m3 = _card('m3');
+
+        // Initial hero m1 has a theme song -> plays movie theme immediately.
+        immersion.syncBrowseBgm(owner: homeOwner, active: true, heroCard: m1);
+        await tester.pump();
+        expect(playback.activeTheme, movieSong);
+        expect(immersion.isBrowseBgmPlaying, isTrue);
+        expect(immersion.activeThemeIsPreset, isFalse);
+        expect(immersion.activeThemeLabel, '影片 m1');
+
+        // Rotate Hero to m2 (no theme song) -> waits 450ms dwell then falls back to preset.
+        immersion.syncBrowseBgm(owner: homeOwner, active: true, heroCard: m2);
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(playback.activeTheme, movieSong);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(playback.activeTheme, presetCinema);
+        expect(immersion.isBrowseBgmPlaying, isTrue);
+        expect(immersion.activeThemeIsPreset, isTrue);
+        expect(immersion.activeThemeLabel, '夜幕影院');
+        final themeCallsAfterM2 = playback.themeCalls.length;
+
+        // Rotate Hero to m3 (also no theme song) -> keeps preset continuous without restarting.
+        immersion.syncBrowseBgm(owner: homeOwner, active: true, heroCard: m3);
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(playback.activeTheme, presetCinema);
+        expect(playback.themeCalls.length, themeCallsAfterM2);
+
+        // Switching preset preference switches immediately to warmPaper.
+        await prefs.update(
+          prefs.current.copyWith(browseBgmPreset: BrowseBgmPreset.warmPaper),
+        );
+        await tester.pump();
+        expect(playback.activeTheme, presetWarm);
+        expect(immersion.activeThemeLabel, '午后暖光');
+
+        // Switching mode to preset ignores movie theme songs even on m1.
+        await prefs.update(
+          prefs.current.copyWith(browseBgmMode: BrowseBgmMode.preset),
+        );
+        immersion.syncBrowseBgm(owner: homeOwner, active: true, heroCard: m1);
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(playback.activeTheme, presetWarm);
+
+        // Switching mode to off stops BGM immediately.
+        await prefs.update(
+          prefs.current.copyWith(browseBgmMode: BrowseBgmMode.off),
+        );
+        await tester.pump();
+        expect(playback.activeTheme, isNull);
+        expect(immersion.isBrowseBgmPlaying, isFalse);
+
+        immersion.dispose();
+        stage.dispose();
+        await playback.close();
+        await prefs.close();
+      },
+    );
+
+    testWidgets(
+      'respects owner handoff, detail theme precedence, player pause/resume, and window blur/resume',
+      (tester) async {
+        final prefs = _FakePreferences(
+          const LocalPreferences(
+            browseBgmMode: BrowseBgmMode.preset,
+            browseBgmPreset: BrowseBgmPreset.cinemaNight,
+          ),
+        );
+        const preset = _FakePreviewRef('bgm:preset:cinemaNight', name: '夜幕影院');
+        const detailSong = _FakePreviewRef('detail-song', name: '详情主题曲');
+        final data = _FakeData();
+        final playback = _FakeImmersionPlayback();
+        final stage = EvStageController();
+        final immersion = Immersion(
+          stage: stage,
+          services: _services(prefs: prefs, data: data, playback: playback),
+          presetBgmResolver: (_) async => preset,
+        );
+
+        final homeOwner = Object();
+        final zoneOwner = Object();
+
+        immersion.syncBrowseBgm(owner: homeOwner, active: true, heroCard: _card('h1'));
+        await tester.pump();
+        expect(playback.activeTheme, preset);
+
+        // New page (zoneOwner) takes ownership before old page (homeOwner) disposes.
+        immersion.syncBrowseBgm(owner: zoneOwner, active: true, heroCard: _card('z1'));
+        immersion.syncBrowseBgm(owner: homeOwner, active: false);
+        await tester.pump();
+        expect(playback.activeTheme, preset);
+        expect(immersion.isBrowseBgmPlaying, isTrue);
+
+        // Detail theme song overrides browse BGM, and stopTheme restores browse BGM.
+        await immersion.playTheme(detailSong);
+        expect(playback.activeTheme, detailSong);
+        expect(immersion.isBrowseBgmPlaying, isFalse);
+        await immersion.stopTheme();
+        await tester.pump();
+        expect(playback.activeTheme, preset);
+        expect(immersion.isBrowseBgmPlaying, isTrue);
+
+        // enterPlayer stops browse BGM; exitPlayer resumes it.
+        immersion.enterPlayer();
+        await tester.pump();
+        expect(playback.activeTheme, isNull);
+        immersion.exitPlayer();
+        await tester.pump();
+        expect(playback.activeTheme, preset);
+
+        // Window blur stops browse BGM; window active resumes it.
+        immersion.setWindowActive(false);
+        await tester.pump();
+        expect(playback.activeTheme, isNull);
+        immersion.setWindowActive(true);
+        await tester.pump();
+        expect(playback.activeTheme, preset);
+
+        // Active owner releasing stops browse BGM.
+        immersion.syncBrowseBgm(owner: zoneOwner, active: false);
+        await tester.pump();
+        expect(playback.activeTheme, isNull);
+
+        immersion.dispose();
+        stage.dispose();
+        await playback.close();
+        await prefs.close();
+      },
+    );
+  });
 }

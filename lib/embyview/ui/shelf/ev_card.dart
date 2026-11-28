@@ -30,6 +30,9 @@ class EvCard extends StatefulWidget {
     this.subtitle,
     this.alwaysShowLabel = false,
     this.accentColor,
+    this.artworkOverlay,
+    this.restingBorder,
+    this.restingShadows,
     this.focusNode,
     this.onTap,
     this.onPlay,
@@ -49,6 +52,9 @@ class EvCard extends StatefulWidget {
   final String? subtitle;
   final bool alwaysShowLabel;
   final Color? accentColor;
+  final Widget? artworkOverlay;
+  final BoxBorder? restingBorder;
+  final List<BoxShadow>? restingShadows;
   final FocusNode? focusNode;
   final VoidCallback? onTap;
   final VoidCallback? onPlay;
@@ -268,10 +274,12 @@ class _EvCardState extends State<EvCard> {
         : Offset.zero;
     final shadows = _highlighted
         ? (isPaper ? [BoxShadow(offset: Offset(scale.rem(0.625), scale.rem(0.625)), color: _blockColor(context, theme))] : theme.cardShadowHi)
-        : theme.cardShadow;
+        : (widget.restingShadows ?? theme.cardShadow);
     final borderDec = BoxDecoration(
       borderRadius: radius,
-      border: Border.all(color: _highlighted ? theme.focusColor : theme.line, width: _highlighted ? 1.5 : 1.0),
+      border: _highlighted
+          ? Border.all(color: theme.focusColor, width: 1.5)
+          : (widget.restingBorder ?? Border.all(color: theme.line, width: 1.0)),
     );
     final hasFixedArtSize = widget.width != null && widget.posterHeight != null;
     final borderOverlay = IgnorePointer(
@@ -280,7 +288,8 @@ class _EvCardState extends State<EvCard> {
           : DecoratedBox(key: const ValueKey('ev_card_border'), decoration: borderDec),
     );
     final needsGlare = !isPaper && _useAnimations;
-    final Widget artOverlay = (!needsGlare && progress == null && !played)
+    final hasCustomOverlay = widget.artworkOverlay != null;
+    final Widget artOverlay = (!needsGlare && progress == null && !played && !hasCustomOverlay)
         ? borderOverlay
         : Stack(
             fit: StackFit.expand,
@@ -327,6 +336,7 @@ class _EvCardState extends State<EvCard> {
                     child: EvIcon(EvIcons.check, size: scale.rem(isPaper ? 1.0 : 0.875), color: isPaper ? _paperInk : _white),
                   ),
                 ),
+              if (hasCustomOverlay) IgnorePointer(child: widget.artworkOverlay!),
               borderOverlay,
             ],
           );

@@ -1064,7 +1064,7 @@ void main() {
         expect(find.descendant(of: heroFinder, matching: find.text('4K')), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.text('杜比视界')), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.text('Atmos')), findsOneWidget);
-        expect(find.descendant(of: heroFinder, matching: find.text('115 直连')), findsOneWidget);
+        expect(find.descendant(of: heroFinder, matching: find.text('115 直连')), findsNothing);
         expect(find.descendant(of: heroFinder, matching: find.text('你的头脑就是犯罪现场。')), findsOneWidget);
 
         final creditsFinder = find.byKey(const Key('ev_detail_credits'));
@@ -1102,7 +1102,8 @@ void main() {
         expect(find.byKey(const Key('ev_detail_people_shelf')), findsOneWidget);
         expect(find.text('第五主演仅在演职员表'), findsOneWidget);
         expect(find.byKey(const Key('ev_detail_facts')), findsOneWidget);
-        expect(find.text('115 网盘 strm · 起播前预解析直连'), findsOneWidget);
+        expect(find.text('来源'), findsOneWidget);
+        expect(find.text('云盘直连'), findsOneWidget);
         expect(find.text('148 分钟'), findsOneWidget);
       },
     );
@@ -1756,7 +1757,8 @@ void main() {
       expect(find.descendant(of: heroFinder, matching: find.text('4K')), findsOneWidget);
       expect(find.descendant(of: heroFinder, matching: find.text('DOLBY VISION')), findsOneWidget);
       expect(find.descendant(of: heroFinder, matching: find.text('Atmos')), findsOneWidget);
-      expect(find.descendant(of: heroFinder, matching: find.text('NAS 本地')), findsOneWidget);
+      expect(find.descendant(of: heroFinder, matching: find.text('NAS 本地')), findsNothing);
+      expect(find.text('本地片库'), findsOneWidget);
 
       // 2. More button removed; favorite & played action buttons are wired and clearly visible.
       expect(find.byKey(const Key('ev_detail_more_btn')), findsNothing);

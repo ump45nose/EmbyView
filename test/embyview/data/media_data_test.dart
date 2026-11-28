@@ -195,10 +195,20 @@ void main() {
 
   test('audio pill uses codec and channel metadata independently', () {
     const title = 'Japanese EAC3 stereo (默认)';
-    expect(embyAudioTechnicalLabel({'DisplayTitle': title, 'Codec': 'eac3', 'ChannelLayout': 'stereo', 'Channels': 2}), 'EAC3 2.0');
+    expect(embyAudioTechnicalLabel({'DisplayTitle': title, 'Codec': 'eac3', 'ChannelLayout': 'stereo', 'Channels': 2}), 'DD+ 2.0');
+    expect(embyAudioTechnicalLabel({'Codec': 'eac3', 'Title': 'Dolby Digital Plus Atmos', 'ChannelLayout': '5.1', 'Channels': 6}), 'DD+ Atmos 5.1');
+    expect(embyAudioTechnicalLabel({'Codec': 'truehd', 'ChannelLayout': '5.1', 'Channels': 6}), 'TrueHD 5.1');
+    expect(embyAudioTechnicalLabel({'Codec': 'truehd', 'Title': 'TrueHD Atmos', 'ChannelLayout': '7.1', 'Channels': 8}), 'Atmos 7.1');
     expect(embyAudioTechnicalLabel({'Codec': 'aac', 'Channels': 2}), 'AAC 2.0');
     expect(embyAudioTechnicalLabel({'Codec': 'dts', 'ChannelLayout': '5.1(side)', 'Channels': 6}), 'DTS 5.1');
-    expect(embyAudioTechnicalLabel({'Codec': 'ac3', 'DisplayTitle': title}), 'AC3');
+    expect(embyAudioTechnicalLabel({'Codec': 'dca', 'ChannelLayout': '5.1', 'Channels': 6}), 'DTS 5.1');
+    expect(embyAudioTechnicalLabel({'Codec': 'ac3', 'DisplayTitle': title}), 'DD');
+    expect(embyAudioTechnicalLabel({'Codec': 'flac', 'Channels': 2}), 'FLAC 2.0');
+    expect(embyAudioTechnicalLabel({'Codec': 'opus', 'Channels': 2}), 'Opus 2.0');
+    expect(embyAudioTechnicalLabel({'Codec': 'alac', 'Channels': 2}), 'ALAC 2.0');
+    expect(embyAudioTechnicalLabel({'Codec': 'mp3', 'Channels': 2}), 'MP3 2.0');
+    expect(embyAudioTechnicalLabel({'Codec': 'pcm_s24le', 'Channels': 2}), 'PCM 2.0');
+    expect(embyAudioTechnicalLabel({'Codec': 'VORBIS', 'Channels': 2}), 'Vorbis 2.0');
     expect(embyAudioTechnicalLabel({'ChannelLayout': 'mono'}), '1.0');
     expect(embyAudioTechnicalLabel({'Channels': 6}), '6 声道');
     expect(embyAudioTechnicalLabel({'DisplayTitle': title}), isNull);

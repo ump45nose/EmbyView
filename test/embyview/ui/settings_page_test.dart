@@ -107,34 +107,9 @@ class _FakePreferences implements EmbyViewPreferences {
   LocalPreferences _clone({
     List<ZonePreference>? zones,
     MediaFolderStatus? mediaFolder,
-  }) => LocalPreferences(
-    theme: _current.theme,
-    navigation: _current.navigation,
-    seriesSort: _current.seriesSort,
-    chooseUserOnStartup: _current.chooseUserOnStartup,
-    autoSwitchServerAddress: _current.autoSwitchServerAddress,
-    serverAddresses: _current.serverAddresses,
-    backgroundVideo: _current.backgroundVideo,
-    backgroundVideoDelay: _current.backgroundVideoDelay,
-    detailTrailerDelay: _current.detailTrailerDelay,
-    themeMusic: _current.themeMusic,
-    themeVolume: _current.themeVolume,
-    quickLook: _current.quickLook,
-    hideUnwatchedOverview: _current.hideUnwatchedOverview,
-    preResolve115: _current.preResolve115,
-    readAheadBytes: _current.readAheadBytes,
-    autoPlayNext: _current.autoPlayNext,
-    anime4kForAnime: _current.anime4kForAnime,
-    anime4kForOther: _current.anime4kForOther,
-    audioLanguages: _current.audioLanguages,
-    subtitleLanguages: _current.subtitleLanguages,
-    subtitleAutoMode: _current.subtitleAutoMode,
-    subtitleSources: _current.subtitleSources,
-    translationBaseUrl: _current.translationBaseUrl,
-    translationModel: _current.translationModel,
-    monthlyBudgetMicros: _current.monthlyBudgetMicros,
-    mediaFolder: mediaFolder ?? _current.mediaFolder,
+  }) => _current.copyWith(
     zones: zones ?? _current.zones,
+    mediaFolder: mediaFolder ?? _current.mediaFolder,
   );
 
   @override
@@ -898,14 +873,41 @@ void main() {
         const Duration(milliseconds: 2000),
       );
 
+      // Browse BGM mode & preset selection
+      expect(find.byKey(const Key('ev_bgm_preset_cinema')), findsOneWidget);
+      expect(find.byKey(const Key('ev_bgm_preset_warm')), findsOneWidget);
+      expect(find.byKey(const Key('ev_bgm_import_btn')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('ev_bgm_preset_warm')));
+      await tester.pumpAndSettle();
+      expect(env.prefs.current.browseBgmPreset, BrowseBgmPreset.warmPaper);
+
+      await tester.tap(find.byKey(const Key('ev_browse_bgm_preset')));
+      await tester.pumpAndSettle();
+      expect(env.prefs.current.browseBgmMode, BrowseBgmMode.preset);
+
+      await tester.tap(find.byKey(const Key('ev_browse_bgm_off')));
+      await tester.pumpAndSettle();
+      expect(env.prefs.current.browseBgmMode, BrowseBgmMode.off);
+      expect(find.byKey(const Key('ev_bgm_preset_cinema')), findsNothing);
+      expect(find.byKey(const Key('ev_bgm_import_btn')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('ev_browse_bgm_movie')));
+      await tester.pumpAndSettle();
+      expect(env.prefs.current.browseBgmMode, BrowseBgmMode.movieTheme);
+      expect(find.byKey(const Key('ev_bgm_preset_cinema')), findsOneWidget);
+
+      await tester.ensureVisible(find.byKey(const Key('ev_toggle_quicklook')));
       await tester.tap(find.byKey(const Key('ev_toggle_quicklook')));
       await tester.pumpAndSettle();
       expect(env.prefs.current.quickLook, isFalse);
 
+      await tester.ensureVisible(find.byKey(const Key('ev_trailer_delay_0')));
       await tester.tap(find.byKey(const Key('ev_trailer_delay_0')));
       await tester.pumpAndSettle();
       expect(env.prefs.current.detailTrailerDelay, isNull);
 
+      await tester.ensureVisible(find.byKey(const Key('ev_trailer_delay_8')));
       await tester.tap(find.byKey(const Key('ev_trailer_delay_8')));
       await tester.pumpAndSettle();
       expect(
@@ -913,6 +915,7 @@ void main() {
         const Duration(seconds: 8),
       );
 
+      await tester.ensureVisible(find.byKey(const Key('ev_trailer_delay_20')));
       await tester.tap(find.byKey(const Key('ev_trailer_delay_20')));
       await tester.pumpAndSettle();
       expect(
@@ -920,14 +923,17 @@ void main() {
         const Duration(seconds: 20),
       );
 
+      await tester.ensureVisible(find.byKey(const Key('ev_toggle_theme_music')));
       await tester.tap(find.byKey(const Key('ev_toggle_theme_music')));
       await tester.pumpAndSettle();
       expect(env.prefs.current.themeMusic, isFalse);
 
+      await tester.ensureVisible(find.byKey(const Key('ev_theme_vol_high')));
       await tester.tap(find.byKey(const Key('ev_theme_vol_high')));
       await tester.pumpAndSettle();
       expect(env.prefs.current.themeVolume, closeTo(0.6, 0.001));
 
+      await tester.ensureVisible(find.byKey(const Key('ev_toggle_hide_overview')));
       await tester.tap(find.byKey(const Key('ev_toggle_hide_overview')));
       await tester.pumpAndSettle();
       expect(env.prefs.current.hideUnwatchedOverview, isFalse);

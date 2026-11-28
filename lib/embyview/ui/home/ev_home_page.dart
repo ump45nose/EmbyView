@@ -36,6 +36,7 @@ class _EvHomePageState extends State<EvHomePage> {
   final ScrollController _scrollController = ScrollController();
   final ValueNotifier<MediaCard?> _previewCard = ValueNotifier<MediaCard?>(null);
   final ValueNotifier<bool> _hoverPaused = ValueNotifier<bool>(false);
+  final FocusNode _heroFocusHost = FocusNode(skipTraversal: true, debugLabel: 'ev_home_hero_host');
 
   EvScope? _scope;
   StreamSubscription<EvPlaybackEnded>? _playbackEndedSub;
@@ -46,6 +47,7 @@ class _EvHomePageState extends State<EvHomePage> {
   StreamSubscription<AccountSnapshot>? _accountsSub;
   StreamSubscription<ConnectionNoticeEvent>? _noticeSub;
   Timer? _autoRetryTimer;
+  Timer? _clearInteractionTimer;
   AccountSnapshot _account = const AccountSnapshot(phase: AccountPhase.signedOut);
   ShelfSort _seriesSort = ShelfSort.added;
   String _zonesSig = '';
@@ -55,6 +57,7 @@ class _EvHomePageState extends State<EvHomePage> {
   MediaCard? _hoveredCard;
   MediaCard? _focusedCard;
   String? _activeInteractionCardId;
+  bool _heroFocused = false;
   bool _wasHeroVisible = true;
   bool _loading = true;
   bool _emptyLibraries = false;
@@ -68,6 +71,11 @@ class _EvHomePageState extends State<EvHomePage> {
     super.initState();
     _activeForcedState = widget.forcedState;
     _scrollController.addListener(_onScroll);
+    _previewCard.addListener(_onPreviewCardChanged);
+  }
+
+  void _onPreviewCardChanged() {
+    _syncBrowseBgm(_scope, immediate: true);
   }
 
   @override
@@ -117,6 +125,7 @@ class _EvHomePageState extends State<EvHomePage> {
     _scope = scope;
     final visible = TickerMode.valuesOf(context).enabled;
     if (!changed) {
+      _syncBrowseBgm(scope, visible: visible);
       if (_pendingPlaybackRefresh && visible) {
         _pendingPlaybackRefresh = false;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -132,6 +141,8 @@ class _EvHomePageState extends State<EvHomePage> {
       scope.shell.clearHomeCache();
     }
 
+    _clearInteractionTimer?.cancel();
+    _clearInteractionTimer = null;
     if (_activeInteractionCardId != null) {
       scope.immersion.onCardHoverEnd(cardId: _activeInteractionCardId);
       _activeInteractionCardId = null;
@@ -139,6 +150,7 @@ class _EvHomePageState extends State<EvHomePage> {
     _cancelAutoRetryTimer();
     _hoveredCard = null;
     _focusedCard = null;
+    _heroFocused = false;
     _wasHeroVisible = true;
     _hoverPaused.value = false;
     _previewCard.value = null;
@@ -155,6 +167,23 @@ class _EvHomePageState extends State<EvHomePage> {
     _loading = _activeForcedState == null && cached == null && scope.services.data != null;
 
     _applyForcedOrLoad(initial: true);
+    _syncBrowseBgm(scope, visible: visible);
+  }
+
+  void _syncBrowseBgm(EvScope? scope, {bool? visible, bool immediate = false}) {
+    if (scope == null || !mounted) return;
+    final isVisible = visible ?? TickerMode.valuesOf(context).enabled;
+    final active = isVisible &&
+        scope.shell.current is EvHomeDestination &&
+        !_isShowingEmptyCard &&
+        !_isShowingErrorCard &&
+        _activeForcedState == null;
+    scope.immersion.syncBrowseBgm(
+      owner: this,
+      active: active,
+      heroCard: active ? (_previewCard.value ?? _activeHero?.card) : null,
+      immediate: immediate,
+    );
   }
 
   void _applyForcedOrLoad({bool initial = false}) {
@@ -466,6 +495,7 @@ class _EvHomePageState extends State<EvHomePage> {
           ..setMode(nextHero != null ? EvStageMode.hero : EvStageMode.ambient)
           ..setBaseBackdrop(nextHero?.card.art.stage);
       }
+      _syncBrowseBgm(scope);
     } catch (e) {
       if (!mounted || token != _loadToken) return;
       if (allowFailover &&
@@ -540,6 +570,8 @@ class _EvHomePageState extends State<EvHomePage> {
 
   void _activateInteraction(MediaCard card) {
     final scope = _scope;
+    _clearInteractionTimer?.cancel();
+    _clearInteractionTimer = null;
     if (scope == null || _activeInteractionCardId == card.id) return;
     _activeInteractionCardId = card.id;
     _hoverPaused.value = true;
@@ -554,7 +586,19 @@ class _EvHomePageState extends State<EvHomePage> {
     );
   }
 
+  void _scheduleClearInteraction(String cardId) {
+    _clearInteractionTimer?.cancel();
+    _clearInteractionTimer = Timer(const Duration(milliseconds: 50), () {
+      _clearInteractionTimer = null;
+      if (!mounted) return;
+      if (_hoveredCard != null || _focusedCard != null || _heroFocused) return;
+      _clearInteraction(cardId);
+    });
+  }
+
   void _clearInteraction(String cardId) {
+    _clearInteractionTimer?.cancel();
+    _clearInteractionTimer = null;
     final scope = _scope;
     if (scope == null || _activeInteractionCardId != cardId) return;
     _activeInteractionCardId = null;
@@ -572,7 +616,7 @@ class _EvHomePageState extends State<EvHomePage> {
       if (_focusedCard != null) {
         _activateInteraction(_focusedCard!);
       } else {
-        _clearInteraction(card.id);
+        _scheduleClearInteraction(card.id);
       }
     }
   }
@@ -586,7 +630,7 @@ class _EvHomePageState extends State<EvHomePage> {
       if (_hoveredCard != null) {
         _activateInteraction(_hoveredCard!);
       } else {
-        _clearInteraction(card.id);
+        _scheduleClearInteraction(card.id);
       }
     }
   }
@@ -600,6 +644,8 @@ class _EvHomePageState extends State<EvHomePage> {
   void dispose() {
     unawaited(_playbackEndedSub?.cancel());
     _cancelAutoRetryTimer();
+    _clearInteractionTimer?.cancel();
+    _clearInteractionTimer = null;
     if (identical(_scope?.shell.onRetryHome, _handleNoticeRetry)) {
       _scope!.shell.onRetryHome = null;
     }
@@ -607,11 +653,15 @@ class _EvHomePageState extends State<EvHomePage> {
     unawaited(_accountsSub?.cancel());
     unawaited(_noticeSub?.cancel());
     if (_activeInteractionCardId != null) _scope?.immersion.onCardHoverEnd(cardId: _activeInteractionCardId);
+    _scope?.immersion.syncBrowseBgm(owner: this, active: false);
     _scrollController
       ..removeListener(_onScroll)
       ..dispose();
-    _previewCard.dispose();
+    _previewCard
+      ..removeListener(_onPreviewCardChanged)
+      ..dispose();
     _hoverPaused.dispose();
+    _heroFocusHost.dispose();
     super.dispose();
   }
 
@@ -651,9 +701,22 @@ class _EvHomePageState extends State<EvHomePage> {
             if (_loading && home == null)
               SizedBox(height: math.max(0.0, scale.vh(100) - scale.peek))
             else
-              ValueListenableBuilder<MediaCard?>(
-                valueListenable: _previewCard,
-                builder: (_, preview, _) => EvHero(
+              Focus(
+                focusNode: _heroFocusHost,
+                canRequestFocus: false,
+                skipTraversal: true,
+                onFocusChange: (focused) {
+                  _heroFocused = focused;
+                  if (focused) {
+                    _clearInteractionTimer?.cancel();
+                    _clearInteractionTimer = null;
+                  } else if (_hoveredCard == null && _focusedCard == null && _activeInteractionCardId != null) {
+                    _scheduleClearInteraction(_activeInteractionCardId!);
+                  }
+                },
+                child: ValueListenableBuilder<MediaCard?>(
+                  valueListenable: _previewCard,
+                  builder: (_, preview, _) => EvHero(
                   recommendations: home?.recommendations ?? const [],
                   previewCard: preview,
                   defaultReasonLabel: '今日推荐',
@@ -665,6 +728,7 @@ class _EvHomePageState extends State<EvHomePage> {
                     if (scope != null && scope.shell.current is EvHomeDestination) {
                       scope.stage.setBaseBackdrop(rec.card.art.stage);
                     }
+                    _syncBrowseBgm(scope);
                   },
                   onDetail: () {
                     final card = _previewCard.value ?? _activeHero?.card;
@@ -673,6 +737,7 @@ class _EvHomePageState extends State<EvHomePage> {
                   onPlay: (rec, origin) =>
                       _play(rec.resume?.target ?? PlayTarget(itemId: rec.card.id), rec.card.art, origin: origin),
                 ),
+              ),
               ),
             Padding(
               padding: EdgeInsets.only(bottom: scale.rem(6.0)),

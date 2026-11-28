@@ -59,6 +59,51 @@ final _iconv = switch (Platform.operatingSystem) {
   _ => throw const FormatException('Unsupported subtitle character encoding'),
 };
 
+/// Encodes [text] (UTF-8) into [targetEncoding] strictly via system `libiconv`.
+/// Returns `null` when the platform lacks `libiconv` or any character cannot be represented.
+Uint8List? encodeWithIconv(String text, String targetEncoding) {
+  try {
+    final open = _iconv.lookupFunction<_Open, _Open>('iconv_open');
+    final convert = _iconv.lookupFunction<_ConvertNative, _Convert>('iconv');
+    final close = _iconv.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('iconv_close');
+    final bytes = utf8.encode(text);
+    return using((arena) {
+      final descriptor = open(
+        targetEncoding.toNativeUtf8(allocator: arena),
+        'UTF-8'.toNativeUtf8(allocator: arena),
+      );
+      if (descriptor == Pointer<Void>.fromAddress(-1)) return null;
+      try {
+        final input = arena<Uint8>(bytes.length + 1);
+        input.asTypedList(bytes.length).setAll(0, bytes);
+        final inputPointer = arena<Pointer<Uint8>>()..value = input;
+        final inputLeft = arena<Size>()..value = bytes.length;
+        final capacity = bytes.length * 4 + 8;
+        final output = arena<Uint8>(capacity);
+        final outputPointer = arena<Pointer<Uint8>>()..value = output;
+        final outputLeft = arena<Size>()..value = capacity;
+        final res = convert(descriptor, inputPointer, inputLeft, outputPointer, outputLeft);
+        if (res == -1 || inputLeft.value != 0) return null;
+        return Uint8List.fromList(output.asTypedList(capacity - outputLeft.value));
+      } finally {
+        close(descriptor);
+      }
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Decodes [bytes] from [sourceEncoding] into UTF-8 strictly via system `libiconv`.
+/// Returns `null` when the platform lacks `libiconv` or conversion fails.
+String? decodeWithIconv(Uint8List bytes, String sourceEncoding) {
+  try {
+    return _convert(bytes, sourceEncoding);
+  } catch (_) {
+    return null;
+  }
+}
+
 String _convert(Uint8List bytes, String name) {
   final open = _iconv.lookupFunction<_Open, _Open>('iconv_open');
   final convert = _iconv.lookupFunction<_ConvertNative, _Convert>('iconv');

@@ -474,28 +474,40 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
                       EvGlass(
                         key: const Key('ev_collection_status_pill'),
                         borderRadius: BorderRadius.circular(999),
-                        padding: EdgeInsets.fromLTRB(s.rem(0.3125), 0, s.rem(1), 0),
+                        padding: EdgeInsets.fromLTRB(s.rem(0.75), 0, s.rem(1), 0),
                         child: SizedBox(
                           height: s.rem(2.25),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Container(
-                                width: s.rem(1.625),
-                                height: s.rem(1.625),
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: t.isPaper ? const Color(0xFFC46686) : t.box,
-                                ),
-                                child: EvIcon(
-                                  EvIcons.stack,
-                                  size: s.rem(0.9375),
-                                  color: t.isPaper ? Colors.white : const Color(0xFF09090B),
-                                ),
-                              ),
-                              SizedBox(width: s.rem(0.5)),
-                              Text('系列', style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w600, color: t.ink)),
+                              () {
+                                final seriesLogo = d.card.art.logo;
+                                final hasSeriesLogo = seriesLogo != null && _failedLogoKey != seriesLogo.cacheKey;
+                                Widget fallbackIcon() => EvIcon(EvIcons.navBox, size: s.rem(1.0), color: t.ink2);
+                                if (!hasSeriesLogo) {
+                                  return KeyedSubtree(
+                                    key: const Key('ev_collection_status_thumb'),
+                                    child: fallbackIcon(),
+                                  );
+                                }
+                                return ConstrainedBox(
+                                  key: const Key('ev_collection_status_thumb'),
+                                  constraints: BoxConstraints(maxWidth: s.rem(4.5), maxHeight: s.rem(1.375)),
+                                  child: Image(
+                                    key: ValueKey<String>('ev_collection_status_thumb_img_${seriesLogo.cacheKey}'),
+                                    image: seriesLogo.image,
+                                    fit: BoxFit.contain,
+                                    alignment: Alignment.centerLeft,
+                                    gaplessPlayback: true,
+                                    filterQuality: FilterQuality.medium,
+                                    errorBuilder: (_, _, _) => fallbackIcon(),
+                                  ),
+                                );
+                              }(),
+                              if (d.card.art.logo == null || _failedLogoKey == d.card.art.logo!.cacheKey) ...[
+                                SizedBox(width: s.rem(0.5)),
+                                Text('系列', style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w600, color: t.ink)),
+                              ],
                               SizedBox(width: s.rem(0.5)),
                               Flexible(
                                 child: Text(

@@ -181,7 +181,8 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   }
   final List<String> _recent = [];
   final Map<String, List<Json>> _collectionArt = {};
-  final Map<String, ({String id, String name})> _movieToCollection = {};
+  final Map<String, ArtworkRef?> _collectionArtwork = {};
+  final Map<String, ({String id, String name, ArtworkRef? artwork})> _movieToCollection = {};
   bool _collectionIndexReady = false;
   bool _boxsetMembershipLoaded = false;
   Future<void>? _boxsetMembershipLoad;
@@ -206,6 +207,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     _visibleViews = const [];
     _recent.clear();
     _collectionArt.clear();
+    _collectionArtwork.clear();
     _movieToCollection.clear();
     _boxsetMembershipLoaded = false;
     _boxsetMembershipLoad = null;
@@ -230,6 +232,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     _invalidateBrowse();
     _viewLoad = null;
     _collectionArt.clear();
+    _collectionArtwork.clear();
     _movieToCollection.clear();
     _collectionIndexReady = false;
     _boxsetMembershipLoaded = false;
@@ -273,6 +276,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
           _forbiddenScopes.add(scope);
           _index = _index?.where((item) => !_isForbidden(item)).toList();
           _collectionArt.clear();
+          _collectionArtwork.clear();
           _collectionIndexReady = false;
           await (await _storage).remove(_cacheKey);
         }
@@ -662,7 +666,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
           'SortBy': 'SortName',
           'SortOrder': 'Ascending',
           'Fields': _indexFields,
-          'EnableImageTypes': 'Primary',
+          'EnableImageTypes': 'Primary,Logo',
         };
         try {
           if (_index == null) {
@@ -760,8 +764,12 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   void _indexCollections(List<_IndexItem> index) {
     final groups = <String, Map<String, Json>>{};
     final boxNames = <String, String>{};
+    final boxArtworks = <String, ArtworkRef?>{};
     for (final item in index.where((e) => e.raw['Type'] == 'BoxSet')) {
       boxNames[item.id] = item.raw['Name'] as String? ?? '';
+      final art = _mapper.image(item.raw, 'Logo');
+      boxArtworks[item.id] = art;
+      if (art != null) _collectionArtwork[item.id] = art;
     }
     _movieToCollection.clear();
     for (final item in index.where((e) => e.raw['Type'] == 'Movie' || e.raw['Type'] == 'Series')) {
@@ -771,9 +779,13 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
           (groups[id] ??= {})[item.id] = item.raw;
           _movieToCollection.putIfAbsent(
             item.id,
-            () => (id: id, name: (collection['Name'] as String?)?.trim().isNotEmpty == true
-                ? (collection['Name'] as String).trim()
-                : (boxNames[id] ?? '')),
+            () => (
+              id: id,
+              name: (collection['Name'] as String?)?.trim().isNotEmpty == true
+                  ? (collection['Name'] as String).trim()
+                  : (boxNames[id] ?? ''),
+              artwork: boxArtworks[id] ?? _collectionArtwork[id],
+            ),
           );
         }
       }
@@ -1419,11 +1431,14 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
           'Recursive': true,
           'IncludeItemTypes': 'BoxSet',
           'Fields': 'BasicSyncInfo',
+          'EnableImageTypes': 'Logo,Primary',
         });
         await mapBounded(boxsets, 4, (box) async {
           final boxId = box['Id']?.toString();
           if (boxId == null || boxId.isEmpty || _forbiddenScopes.contains(boxId)) return;
           final boxName = (box['Name'] as String?)?.trim() ?? '';
+          final boxArt = _mapper.image(box, 'Logo');
+          _collectionArtwork[boxId] = boxArt;
           try {
             final members = await _all({
               'ParentId': boxId,
@@ -1434,7 +1449,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
             for (final m in members) {
               final mid = m['Id']?.toString();
               if (mid != null && mid.isNotEmpty) {
-                _movieToCollection.putIfAbsent(mid, () => (id: boxId, name: boxName));
+                _movieToCollection.putIfAbsent(mid, () => (id: boxId, name: boxName, artwork: boxArt));
               }
             }
           } on EmbyViewFailure {
@@ -1457,11 +1472,17 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   Future<CollectionMembership?> _resolveCollectionMembership(String itemId, Json raw) async {
     String? boxId;
     String boxName = '';
+    ArtworkRef? boxArtwork;
     for (final c in records(raw['Collections'])) {
       final cid = c['Id']?.toString();
       if (cid != null && cid.isNotEmpty && !_forbiddenScopes.contains(cid)) {
         boxId = cid;
         boxName = (c['Name'] as String?)?.trim() ?? '';
+        final cached = _movieToCollection[itemId];
+        if (cached != null && cached.id == cid) {
+          boxArtwork = cached.artwork;
+        }
+        boxArtwork ??= _collectionArtwork[cid];
         break;
       }
     }
@@ -1470,6 +1491,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       if (cached != null && !_forbiddenScopes.contains(cached.id)) {
         boxId = cached.id;
         boxName = cached.name;
+        boxArtwork = cached.artwork ?? _collectionArtwork[cached.id];
       }
     }
     if (boxId == null) {
@@ -1478,14 +1500,20 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       if (cached != null && !_forbiddenScopes.contains(cached.id)) {
         boxId = cached.id;
         boxName = cached.name;
+        boxArtwork = cached.artwork ?? _collectionArtwork[cached.id];
       }
     }
     if (boxId == null) return null;
 
-    if (boxName.isEmpty) {
+    if (boxName.isEmpty || (boxArtwork == null && !_collectionArtwork.containsKey(boxId))) {
       try {
         final box = await _item(boxId);
-        boxName = (box['Name'] as String?)?.trim() ?? '';
+        if (boxName.isEmpty) {
+          boxName = (box['Name'] as String?)?.trim() ?? '';
+        }
+        final ownArt = _mapper.image(box, 'Logo');
+        _collectionArtwork[boxId] = ownArt;
+        boxArtwork ??= ownArt;
       } on EmbyViewFailure {
         _check();
       }
@@ -1509,10 +1537,11 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     if (children.isEmpty) return null;
     children.sort(_collectionReleaseOrder);
     _collectionArt[boxId] = children;
+    final artwork = boxArtwork;
     for (final c in children) {
       final cid = c['Id']?.toString();
       if (cid != null && cid.isNotEmpty) {
-        _movieToCollection[cid] = (id: boxId, name: boxName);
+        _movieToCollection[cid] = (id: boxId, name: boxName, artwork: artwork);
       }
     }
     final pos = children.indexWhere((c) => c['Id']?.toString() == itemId);
@@ -1522,6 +1551,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       name: boxName,
       position: pos + 1,
       total: children.length,
+      artwork: artwork,
       items: children.map((e) => _card(e)).toList(),
     );
   }
@@ -1542,10 +1572,13 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     children.sort(_collectionReleaseOrder);
     _collectionArt[collectionId] = children;
     final boxName = (box['Name'] as String?)?.trim() ?? '';
+    final ownArt = _mapper.image(box, 'Logo');
+    _collectionArtwork[collectionId] = ownArt;
+    final artwork = ownArt;
     for (final child in children) {
       final cid = child['Id']?.toString();
       if (cid != null && cid.isNotEmpty) {
-        _movieToCollection[cid] = (id: collectionId, name: boxName);
+        _movieToCollection[cid] = (id: collectionId, name: boxName, artwork: artwork);
       }
     }
     await _prepareBackdrops([box, if (children.isNotEmpty) children.first]);

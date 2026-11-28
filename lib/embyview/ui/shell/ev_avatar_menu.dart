@@ -25,8 +25,8 @@ int _slotFor(AccountProfile? p, int? explicit) {
   return h % 3;
 }
 
-/// Circular avatar button (`.avatar`): paper theme uses `EvIcons.faceFor`;
-/// cinema theme uses user photo or gradient initial circle.
+/// Circular avatar button (`.avatar`): prioritizes user photo in both themes;
+/// falls back to `EvIcons.faceFor` in paper theme or gradient initial in cinema theme.
 class EvAvatarButton extends StatefulWidget {
   const EvAvatarButton({
     super.key, this.profile, this.size, this.colorIndex,
@@ -54,12 +54,20 @@ class _EvAvatarButtonState extends State<EvAvatarButton> {
     final name = widget.profile?.displayName.trim() ?? '';
     final init = name.isEmpty ? 'U' : name.characters.first.toUpperCase();
 
-    Widget initialText() => Text(init, style: theme.bodyStyle(d * 0.42, fontWeight: FontWeight.w600, color: const Color(0xFFFFFFFF)));
-    final Widget content = isPaper
+    Widget fallback() => isPaper
         ? EvIcon(EvIcons.faceFor(widget.profile?.id ?? 'sfw'), size: d * 0.92, color: const Color(0xFF141413), forcePaper: true)
-        : widget.profile?.avatar != null
-        ? Image(image: widget.profile!.avatar!.image, fit: BoxFit.cover, width: d, height: d, errorBuilder: (_, _, _) => initialText())
-        : initialText();
+        : Text(init, style: theme.bodyStyle(d * 0.42, fontWeight: FontWeight.w600, color: const Color(0xFFFFFFFF)));
+    final avatar = widget.profile?.avatar;
+    final Widget content = avatar != null
+        ? Image(
+            image: avatar.image,
+            fit: BoxFit.cover,
+            width: d,
+            height: d,
+            gaplessPlayback: true,
+            errorBuilder: (_, _, _) => fallback(),
+          )
+        : fallback();
 
     final circle = Container(
       width: d, height: d, clipBehavior: Clip.antiAlias, alignment: Alignment.center,

@@ -260,6 +260,9 @@ class _EvTopBarState extends State<EvTopBar> with SingleTickerProviderStateMixin
 
   Widget _buildTabsPill(EvTheme theme, EvScale scale) {
     final pad = scale.rem(0.3125), itemH = scale.rem(2.5), items = _items;
+    final activeItem = widget.activeTabId == null
+        ? null
+        : items.where((i) => i.id == widget.activeTabId).firstOrNull;
     final showTip = !_tucked && widget.navigationStyle == NavigationStyle.icon && _hoveredTabId != null && _hoveredTabId != widget.activeTabId;
 
     return Focus(
@@ -297,9 +300,9 @@ class _EvTopBarState extends State<EvTopBar> with SingleTickerProviderStateMixin
                             child: Container(
                               height: itemH, padding: EdgeInsets.symmetric(horizontal: scale.rem(0.875)),
                               child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                EvIcon(EvIcons.zones, size: scale.rem(1.25), color: theme.ink),
+                                EvIcon(activeItem?.icon ?? EvIcons.zones, size: scale.rem(1.25), color: theme.ink),
                                 SizedBox(width: scale.rem(0.375)),
-                                Text('切换', style: theme.bodyStyle(scale.font(0.9375), fontWeight: FontWeight.w500, color: theme.ink)),
+                                Text(activeItem?.label ?? '切换', style: theme.bodyStyle(scale.font(0.9375), fontWeight: FontWeight.w500, color: theme.ink)),
                                 SizedBox(width: scale.rem(0.375)),
                                 EvIcon(EvIcons.down, size: scale.rem(0.75), color: theme.ink.withValues(alpha: 0.55)),
                               ]),
@@ -331,6 +334,7 @@ class _EvTopBarState extends State<EvTopBar> with SingleTickerProviderStateMixin
                                     key: _keyFor(items[i].id), item: items[i],
                                     selected: widget.activeTabId == items[i].id, style: widget.navigationStyle,
                                     height: itemH, focusNode: _focusFor(items[i].id),
+                                    autoSelectOnFocus: items[i].id != 'search',
                                     onHover: (h) { if (mounted) setState(() => _hoveredTabId = h ? items[i].id : (_hoveredTabId == items[i].id ? null : _hoveredTabId)); },
                                     onTap: () => widget.onSelectTab?.call(items[i].id),
                                   ),
@@ -378,12 +382,23 @@ class _EvTopBarState extends State<EvTopBar> with SingleTickerProviderStateMixin
 }
 
 class _EvTabButton extends StatefulWidget {
-  const _EvTabButton({super.key, required this.item, required this.selected, required this.style, required this.height, required this.focusNode, required this.onHover, required this.onTap});
+  const _EvTabButton({
+    super.key,
+    required this.item,
+    required this.selected,
+    required this.style,
+    required this.height,
+    required this.focusNode,
+    required this.autoSelectOnFocus,
+    required this.onHover,
+    required this.onTap,
+  });
   final _NavItem item;
   final bool selected;
   final NavigationStyle style;
   final double height;
   final FocusNode focusNode;
+  final bool autoSelectOnFocus;
   final ValueChanged<bool> onHover;
   final VoidCallback onTap;
   @override State<_EvTabButton> createState() => _EvTabButtonState();
@@ -401,7 +416,13 @@ class _EvTabButtonState extends State<_EvTabButton> {
     return Semantics(
       key: Key('ev_topbar_tab_${widget.item.id}'), button: true, selected: widget.selected, focused: _focused, label: widget.item.label,
       child: Focus(
-        focusNode: widget.focusNode, onFocusChange: (v) => setState(() => _focused = v),
+        focusNode: widget.focusNode,
+        onFocusChange: (v) {
+          setState(() => _focused = v);
+          if (v && widget.autoSelectOnFocus && !widget.selected) {
+            widget.onTap();
+          }
+        },
         onKeyEvent: (_, e) { if (!evIsActivateKey(e)) return KeyEventResult.ignored; widget.onTap(); return KeyEventResult.handled; },
         child: MouseRegion(
           cursor: SystemMouseCursors.click,

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/painting.dart' show NetworkImage;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/auth/models/server.dart';
 import 'package:moonfin/auth/models/user.dart';
@@ -18,17 +19,29 @@ import 'package:moonfin/embyview/prefs/machine_preferences.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+class _FakeUsersApi extends Fake implements UsersApi {
+  _FakeUsersApi(this._onGetCurrentUser);
+
+  final Future<ServerUser> Function() _onGetCurrentUser;
+
+  @override
+  Future<ServerUser> getCurrentUser() => _onGetCurrentUser();
+}
+
 class _FakeClient extends Fake implements MediaServerClient {
   _FakeClient(this.baseUrl);
 
   @override
   String baseUrl;
 
+  Future<ServerUser> Function()? onGetCurrentUser;
   final List<String> apiCalls = [];
 
   @override
   UsersApi get usersApi {
     apiCalls.add('usersApi');
+    final handler = onGetCurrentUser;
+    if (handler != null) return _FakeUsersApi(handler);
     throw StateError('Server user API must never be called for local removal');
   }
 }
@@ -109,6 +122,17 @@ class _Store extends Fake
       (usersByServer[serverId] ?? const [])
           .where((u) => u.id == userId)
           .firstOrNull;
+
+  @override
+  Future<void> putUser(PrivateUser user) async {
+    final list = usersByServer.putIfAbsent(user.serverId, () => []);
+    final idx = list.indexWhere((u) => u.id == user.id);
+    if (idx >= 0) {
+      list[idx] = user;
+    } else {
+      list.add(user);
+    }
+  }
 
   @override
   Future<void> removeUser(String serverId, String userId) async {
@@ -637,6 +661,122 @@ void main() {
     // Removing the last remaining user deletes the server-level token.
     await accounts.removeLocalAccount('server/new');
     expect(creds.deletedTokens, ['server']);
+
+    await accounts.close();
+    await prefs.close();
+  });
+
+  test('constructs authorized Emby avatar URL from active address, updates on address change, and syncs primaryImageTag from server', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await MachinePreferences.open();
+    final store = _Store();
+    await store.putUser(
+      PrivateUser(
+        id: 'old',
+        name: 'old',
+        serverId: 'server',
+        accessToken: 'token-old',
+        lastUsed: DateTime(2026),
+        imageTag: 'tag-v1',
+      ),
+    );
+    await store.putUser(
+      PrivateUser(
+        id: 'new',
+        name: 'new',
+        serverId: 'server',
+        accessToken: '',
+        lastUsed: DateTime(2026),
+        imageTag: 'tag-new',
+      ),
+    );
+
+    String? serverAvatarTag = 'tag-v1';
+    store.clientsByServer['server']!.onGetCurrentUser = () async => ServerUser(
+      id: 'old',
+      name: 'old',
+      primaryImageTag: serverAvatarTag,
+    );
+
+    final sessions = _Sessions();
+    final accounts = MoonfinEmbyViewAccounts(
+      store: store,
+      sessions: sessions,
+      auth: _Auth(),
+      servers: store,
+      clients: store,
+      preferences: prefs,
+      chooseUserOnStartup: () => false,
+      beforeSessionChange: () async {},
+    );
+
+    // 1. Initial avatar uses active server address + X-Emby-Token header.
+    final avatar1 = accounts.snapshot.current?.avatar;
+    expect(avatar1, isNotNull);
+    final img1 = avatar1!.image as NetworkImage;
+    expect(
+      img1.url,
+      'http://nas.local:8096/Users/old/Images/Primary?tag=tag-v1&maxWidth=256',
+    );
+    expect(img1.headers, {'X-Emby-Token': 'token-old'});
+    expect(avatar1.cacheKey, contains('http://nas.local:8096'));
+    expect(avatar1.cacheKey, contains('old'));
+    expect(avatar1.cacheKey, contains('tag-v1'));
+
+    // Empty token omits headers.
+    final newProfileAvatar = accounts.snapshot.profiles
+        .firstWhere((p) => p.id == 'server/new')
+        .avatar;
+    expect(newProfileAvatar, isNotNull);
+    expect((newProfileAvatar!.image as NetworkImage).headers, isNull);
+
+    // 2. Switching active server address updates avatar URL & cacheKey.
+    await accounts.setServerAddresses(const [
+      ServerAddressEntry(id: 'lan', url: 'http://nas.local:8096', label: '内网'),
+      ServerAddressEntry(id: 'ts', url: 'https://nas.tail.ts.net', label: 'Tailscale'),
+    ]);
+    await accounts.activateServerAddress('ts');
+    final avatar2 = accounts.snapshot.current?.avatar;
+    expect(avatar2, isNotNull);
+    expect(
+      (avatar2!.image as NetworkImage).url,
+      'https://nas.tail.ts.net/Users/old/Images/Primary?tag=tag-v1&maxWidth=256',
+    );
+    expect(avatar2.cacheKey, isNot(avatar1.cacheKey));
+
+    // 3. restore() asynchronously syncs changed primaryImageTag from server and republishes.
+    serverAvatarTag = 'tag-v2';
+    final updatedTagFuture = accounts.changes.firstWhere(
+      (s) => s.current?.avatar?.cacheKey.contains('tag-v2') ?? false,
+    );
+    await accounts.restore();
+    final updatedSnap = await updatedTagFuture.timeout(const Duration(seconds: 2));
+    expect(store.getUser('server', 'old')?.imageTag, 'tag-v2');
+    expect(
+      (updatedSnap.current!.avatar!.image as NetworkImage).url,
+      'https://nas.tail.ts.net/Users/old/Images/Primary?tag=tag-v2&maxWidth=256',
+    );
+
+    // 4. Clearing primaryImageTag on server clears stored imageTag & avatar.
+    serverAvatarTag = null;
+    final clearedFuture = accounts.changes.firstWhere(
+      (s) => s.current?.avatar == null,
+    );
+    await accounts.restore();
+    final clearedSnap = await clearedFuture.timeout(const Duration(seconds: 2));
+    expect(store.getUser('server', 'old')?.imageTag, isNull);
+    expect(clearedSnap.current?.avatar, isNull);
+
+    // PrivateUser.copyWith(clearImageTag: true) clears imageTag explicitly.
+    final userWithTag = PrivateUser(
+      id: 'u1',
+      name: 'u1',
+      serverId: 'server',
+      accessToken: 't',
+      lastUsed: DateTime(2026),
+      imageTag: 'abc',
+    );
+    expect(userWithTag.copyWith(clearImageTag: true).imageTag, isNull);
 
     await accounts.close();
     await prefs.close();

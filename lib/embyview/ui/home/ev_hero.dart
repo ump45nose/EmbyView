@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/ui/detail/ev_theme_capsule.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
 /// Reusable full-bleed first-screen hero shared by the home page and zone pages.
@@ -198,8 +199,17 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
                       child: _buildBillboard(context, displayed, scale),
                     ),
                   ),
-                if (widget.recommendations.length > 1)
-                  Positioned(right: scale.gutter, bottom: scale.rem(2.5), child: _buildDots(context, scale)),
+                Positioned(
+                  right: scale.gutter,
+                  bottom: scale.rem(2.5),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildBgmControl(context, scale),
+                      if (widget.recommendations.length > 1) _buildDots(context, scale),
+                    ],
+                  ),
+                ),
               ],
             );
           },
@@ -211,16 +221,17 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
   Widget _buildBillboard(BuildContext context, HomeRecommendation rec, EvScale scale) {
     final theme = EvTheme.of(context), card = rec.card;
     final isPreview = widget.previewCard != null && widget.previewCard!.id == card.id;
-    final previewMeta = [if (card.year != null) '${card.year}', if (card.genres.isNotEmpty) card.genres.first].join(' · ');
-    final reasonText = isPreview && previewMeta.isNotEmpty ? previewMeta : widget.defaultReasonLabel;
+    final isContinue = rec.resume != null || rec.reason == RecommendationReason.continueWatching;
 
     return Column(
       key: ValueKey<String>('ev_hero_bb_${card.id}_${isPreview ? 'p' : 'r'}'),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildReasonCapsule(context, theme, scale, rec, reasonText),
-        SizedBox(height: scale.rem(1.25)),
+        if (isContinue) ...[
+          _buildResumeCapsule(theme, scale, rec),
+          SizedBox(height: scale.rem(1.25)),
+        ],
         _buildTitleArtwork(theme, scale, card),
         SizedBox(height: scale.rem(1.25)),
         _buildMetaLine(theme, scale, card),
@@ -241,51 +252,35 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
     );
   }
 
-  Widget _buildReasonCapsule(BuildContext context, EvTheme theme, EvScale scale, HomeRecommendation rec, String reasonText) {
-    final isContinue = rec.resume != null || rec.reason == RecommendationReason.continueWatching;
+  Widget _buildResumeCapsule(EvTheme theme, EvScale scale, HomeRecommendation rec) {
     final badgeSize = scale.rem(1.625);
-    late final Widget leading;
-    late final String primaryLabel;
-    String? secondaryLabel;
+    final progress = EvCard.resumeProgress(rec.resume) ?? 0.0;
+    final pct = (progress * 100).round().clamp(0, 100);
+    final secondaryLabel = EvCard.resumeSubtitle(rec.resume);
 
-    if (isContinue) {
-      final progress = EvCard.resumeProgress(rec.resume) ?? 0.0;
-      final pct = (progress * 100).round().clamp(0, 100);
-      leading = SizedBox(
-        key: const Key('ev_hero_resume_ring'), width: badgeSize, height: badgeSize,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            CustomPaint(
-              size: Size.square(badgeSize),
-              painter: _HeroRingPainter(
-                progress: progress, trackColor: theme.fill3,
-                progressColor: theme.isPaper ? theme.brand : theme.ink,
-                strokeWidth: math.max(2.0, badgeSize * (3.0 / 26.0)),
-              ),
+    final leading = SizedBox(
+      key: const Key('ev_hero_resume_ring'), width: badgeSize, height: badgeSize,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          CustomPaint(
+            size: Size.square(badgeSize),
+            painter: _HeroRingPainter(
+              progress: progress, trackColor: theme.fill3,
+              progressColor: theme.isPaper ? theme.brand : theme.ink,
+              strokeWidth: math.max(2.0, badgeSize * (3.0 / 26.0)),
             ),
-            Padding(
-              padding: const EdgeInsets.all(3),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text('$pct%', style: theme.bodyStyle(scale.rem(0.5625), fontWeight: FontWeight.w700, color: theme.ink, height: 1.0)),
-              ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(3),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text('$pct%', style: theme.bodyStyle(scale.rem(0.5625), fontWeight: FontWeight.w700, color: theme.ink, height: 1.0)),
             ),
-          ],
-        ),
-      );
-      primaryLabel = '继续观看';
-      secondaryLabel = EvCard.resumeSubtitle(rec.resume);
-    } else {
-      final (libName, libIcon, libColor) = _libraryMeta(context, rec.card, theme);
-      leading = Container(
-        width: badgeSize, height: badgeSize, alignment: Alignment.center,
-        decoration: BoxDecoration(shape: BoxShape.circle, color: theme.isPaper ? theme.brand : libColor),
-        child: EvIcon(libIcon, size: scale.rem(0.9375), color: theme.isPaper ? const Color(0xFF141413) : const Color(0xFF09090B)),
-      );
-      primaryLabel = libName ?? reasonText;
-      secondaryLabel = libName != null ? reasonText : null;
-    }
+          ),
+        ],
+      ),
+    );
 
     return EvGlass(
       key: const Key('ev_hero_reason'),
@@ -298,7 +293,7 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
           children: [
             leading,
             SizedBox(width: scale.rem(0.5)),
-            Text(primaryLabel, style: theme.bodyStyle(scale.font(0.9375), fontWeight: FontWeight.w600, color: theme.ink)),
+            Text('继续观看', style: theme.bodyStyle(scale.font(0.9375), fontWeight: FontWeight.w600, color: theme.ink)),
             if (secondaryLabel != null && secondaryLabel.isNotEmpty) ...[
               SizedBox(width: scale.rem(0.5)),
               Text(secondaryLabel, style: theme.bodyStyle(scale.font(0.875), fontWeight: FontWeight.w500, color: theme.ink3)),
@@ -450,6 +445,30 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
     );
   }
 
+  Widget _buildBgmControl(BuildContext context, EvScale scale) {
+    final immersion = EvScope.maybeOf(context)?.immersion;
+    if (immersion == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: immersion,
+      builder: (_, _) {
+        if (!immersion.isBrowseBgmPlaying) return const SizedBox.shrink();
+        final title = immersion.activeThemeLabel ?? '背景音乐';
+        final label = immersion.activeThemeIsPreset ? '背景音乐' : '主题曲';
+        return Padding(
+          padding: EdgeInsets.only(right: widget.recommendations.length > 1 ? scale.rem(0.625) : 0),
+          child: EvThemeCapsule(
+            key: const Key('ev_hero_bgm_capsule'),
+            label: label,
+            title: title,
+            snapshot: immersion.snapshot,
+            enableAnimations: widget.enableAutoRotate,
+            onToggleMute: () => unawaited(immersion.setThemeMuted(!immersion.snapshot.themeMuted)),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildDots(BuildContext context, EvScale scale) {
     final theme = EvTheme.of(context), n = widget.recommendations.length, active = _activeIndex.clamp(0, n - 1);
     return EvGlass(
@@ -509,22 +528,6 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
   static String _formatDuration(Duration d) {
     final mTotal = math.max(1, d.inMinutes), h = mTotal ~/ 60, m = mTotal % 60;
     return h == 0 ? '$m 分钟' : (m == 0 ? '$h 小时' : '$h 小时 $m 分');
-  }
-
-  static (String?, EvIconData, Color) _libraryMeta(BuildContext context, MediaCard card, EvTheme theme) {
-    final libId = card.libraryId;
-    if (libId != null && libId.isNotEmpty) {
-      for (final z in EvScope.maybeOf(context)?.shell.zones ?? const <ZoneTile>[]) {
-        if (z.id == libId) {
-          return (z.name, EvIcons.byKey(z.iconKey), theme.zoneColor(z.colorSlot));
-        }
-      }
-    }
-    return switch (card.kind) {
-      MediaKind.movie => (null, EvIcons.navMovie, theme.movie),
-      MediaKind.series || MediaKind.episode => (null, EvIcons.navTv, theme.tv),
-      MediaKind.collection => (null, EvIcons.navBox, theme.box),
-    };
   }
 }
 

@@ -380,7 +380,7 @@ class _EvVersionRowState extends State<_EvVersionRow> {
     final metaParts = <String>[
       if (v.formattedSizeGb.isNotEmpty) v.formattedSizeGb,
       if (v.formattedBitrateMbps.isNotEmpty) v.formattedBitrateMbps,
-      v.origin == MediaOrigin.direct115 ? '115 网盘直连' : 'NAS 本地文件',
+      v.origin == MediaOrigin.direct115 ? '云盘直连' : '本地片库',
     ];
     final showWarn = widget.warnHighBitrate && v.isHighBitrate;
 

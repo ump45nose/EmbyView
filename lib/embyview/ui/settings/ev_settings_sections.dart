@@ -974,7 +974,7 @@ class EvPlaySettingsPane extends StatelessWidget {
               EvSegmentOption(key: Key('ev_readahead_256mb'), value: _mb256, label: '256 MB'),
               EvSegmentOption(key: Key('ev_readahead_1gb'), value: _gb1, label: '1 GB'),
             ])),
-        EvSettingsRow(title: '本地文件', subtitle: 'Emby 静态流，不转码', trailing: evValueText(t, s, '直接播放')),
+        EvSettingsRow(title: '本地片库', subtitle: '直接播放原画，不转码', trailing: evValueText(t, s, '直接播放')),
       ]),
       EvSettingsGroup(title: '默认音轨', children: [
         EvSettingsRow(
@@ -1016,13 +1016,26 @@ class EvPlaySettingsPane extends StatelessWidget {
 
 /// 5. Immersion pane (`immerse`).
 class EvImmerseSettingsPane extends StatelessWidget {
-  const EvImmerseSettingsPane({super.key, required this.prefs, required this.onUpdatePrefs});
+  const EvImmerseSettingsPane({
+    super.key,
+    required this.prefs,
+    required this.onUpdatePrefs,
+    this.onImportBrowseBgm,
+    this.onClearBrowseBgm,
+  });
   final LocalPreferences prefs;
   final ValueChanged<LocalPreferences> onUpdatePrefs;
+  final VoidCallback? onImportBrowseBgm;
+  final VoidCallback? onClearBrowseBgm;
 
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context), trailer = prefs.detailTrailerDelay;
+    final hasCustomBgm = prefs.browseBgmCustomPath?.trim().isNotEmpty == true;
+    final customBgmName = prefs.browseBgmCustomName?.trim().isNotEmpty == true
+        ? prefs.browseBgmCustomName!.trim()
+        : '本地音频';
+    final bgmEnabled = prefs.browseBgmMode != BrowseBgmMode.off;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       evPaneTitle(t, s, '沉浸'),
       EvSettingsGroup(title: '浏览', children: [
@@ -1036,6 +1049,71 @@ class EvImmerseSettingsPane extends StatelessWidget {
               EvSegmentOption(key: Key('ev_bg_delay_1700'), value: 1700, label: '1.7 秒'),
               EvSegmentOption(key: Key('ev_bg_delay_2000'), value: 2000, label: '2 秒'),
             ])),
+        EvSettingsRow(
+          title: '背景音乐',
+          subtitle: '首页与分区页浏览时播放；选择电影主题曲时，若当前影片未配主题曲将自动回退预设音乐',
+          trailing: EvSegmentedControl<BrowseBgmMode>(
+            value: prefs.browseBgmMode,
+            onChanged: (mode) => onUpdatePrefs(prefs.copyWith(browseBgmMode: mode)),
+            options: const [
+              EvSegmentOption(key: Key('ev_browse_bgm_off'), value: BrowseBgmMode.off, label: '关闭'),
+              EvSegmentOption(key: Key('ev_browse_bgm_movie'), value: BrowseBgmMode.movieTheme, label: '电影主题曲'),
+              EvSegmentOption(key: Key('ev_browse_bgm_preset'), value: BrowseBgmMode.preset, label: '预设 BGM'),
+            ],
+          ),
+        ),
+        if (bgmEnabled)
+          EvSettingsRow(
+            title: '预设 BGM',
+            subtitle: hasCustomBgm
+                ? '内置 2 首氛围轻音乐，已导入「$customBgmName」'
+                : '内置 2 首氛围轻音乐，也支持导入本地音频',
+            trailing: EvSegmentedControl<BrowseBgmPreset>(
+              value: prefs.browseBgmPreset == BrowseBgmPreset.custom && !hasCustomBgm
+                  ? BrowseBgmPreset.cinemaNight
+                  : prefs.browseBgmPreset,
+              onChanged: (preset) {
+                if (preset == BrowseBgmPreset.custom && !hasCustomBgm) {
+                  onImportBrowseBgm?.call();
+                  return;
+                }
+                onUpdatePrefs(prefs.copyWith(browseBgmPreset: preset));
+              },
+              options: [
+                const EvSegmentOption(key: Key('ev_bgm_preset_cinema'), value: BrowseBgmPreset.cinemaNight, label: '夜幕影院'),
+                const EvSegmentOption(key: Key('ev_bgm_preset_warm'), value: BrowseBgmPreset.warmPaper, label: '午后暖光'),
+                if (hasCustomBgm)
+                  const EvSegmentOption(key: Key('ev_bgm_preset_custom'), value: BrowseBgmPreset.custom, label: '本地音频'),
+              ],
+            ),
+          ),
+        if (bgmEnabled)
+          EvSettingsRow(
+            title: '本地音频',
+            subtitle: hasCustomBgm ? '当前已导入：$customBgmName' : '支持 MP3、M4A、WAV、FLAC、AAC 格式',
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (hasCustomBgm && onClearBrowseBgm != null) ...[
+                  EvButton.ghost(
+                    key: const Key('ev_bgm_clear_custom_btn'),
+                    small: true,
+                    glass: false,
+                    label: '移除',
+                    onPressed: onClearBrowseBgm,
+                  ),
+                  SizedBox(width: s.rem(0.5)),
+                ],
+                EvButton.ghost(
+                  key: const Key('ev_bgm_import_btn'),
+                  small: true,
+                  glass: false,
+                  label: hasCustomBgm ? '重新导入…' : '导入本地音频…',
+                  onPressed: onImportBrowseBgm,
+                ),
+              ],
+            ),
+          ),
         _toggleRow('ev_toggle_quicklook', '空格一瞥', '选中卡片按空格，弹出片段、画质与字幕情况',
           prefs.quickLook, (v) => onUpdatePrefs(prefs.copyWith(quickLook: v))),
       ]),
@@ -1051,7 +1129,7 @@ class EvImmerseSettingsPane extends StatelessWidget {
             ])),
         _toggleRow('ev_toggle_theme_music', '主题曲', '进入详情页淡入主题曲，离开淡出',
           prefs.themeMusic, (v) => onUpdatePrefs(prefs.copyWith(themeMusic: v))),
-        EvSettingsRow(title: '主题曲音量',
+        EvSettingsRow(title: '背景音乐与主题曲音量',
           trailing: EvSegmentedControl<double>(value: _nearest(prefs.themeVolume, const [0.2, 0.35, 0.6]),
             onChanged: (v) => onUpdatePrefs(prefs.copyWith(themeVolume: v)),
             options: const [

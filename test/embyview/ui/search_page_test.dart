@@ -375,7 +375,7 @@ void main() {
     final spans = (rich.textSpan! as TextSpan).children!.cast<TextSpan>();
     expect(spans.any((sp) => sp.text == '盗梦' && sp.style?.color == EvTheme.cinema.brand), isTrue);
     expect(find.byType(EvScoreBadge), findsOneWidget);
-    expect(find.text('115 直连'), findsOneWidget);
+    expect(find.text('115 直连'), findsNothing);
     expect(find.text('DOLBY VISION'), findsOneWidget);
     expect(find.byKey(const Key('ev_search_group_anime')), findsOneWidget);
     expect(find.byKey(const ValueKey<String>('ev_search_card_anime_m2')), findsOneWidget);

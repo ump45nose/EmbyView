@@ -1507,7 +1507,7 @@ void main() {
     expect(snap.item?.art.logo?.id, '20800:Logo:0');
     expect(snap.quality?.origin, MediaOrigin.direct115);
     expect(snap.quality?.resolution, '1080p');
-    expect(snap.quality?.audioLabel, 'EAC3 2.0');
+    expect(snap.quality?.audioLabel, 'DD+ 2.0');
     expect(snap.subtitleTracks.single.qualifiers, ['强制', 'SDH', '默认']);
     expect(snap.subtitleTracks.single.isForced, isFalse); // Display hints do not change auto-selection.
   });

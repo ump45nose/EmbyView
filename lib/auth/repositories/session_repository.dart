@@ -513,13 +513,20 @@ class SessionRepository {
           serverUser.policy?.enableCollectionManagement ?? false;
       final canManageLiveTv =
           serverUser.policy?.enableLiveTvManagement ?? false;
+      final rawImageTag = serverUser.primaryImageTag?.trim();
+      final imageTag = (rawImageTag != null && rawImageTag.isNotEmpty)
+          ? rawImageTag
+          : null;
 
       if (isAdmin != user.isAdministrator ||
           canDownload != user.canDownload ||
           canManageSubtitles != user.canManageSubtitles ||
           canManageCollections != user.canManageCollections ||
-          canManageLiveTv != user.canManageLiveTv) {
+          canManageLiveTv != user.canManageLiveTv ||
+          imageTag != user.imageTag) {
         final updatedUser = user.copyWith(
+          imageTag: imageTag,
+          clearImageTag: imageTag == null,
           isAdministrator: isAdmin,
           canDownload: canDownload,
           canManageSubtitles: canManageSubtitles,

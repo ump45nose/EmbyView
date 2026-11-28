@@ -324,4 +324,74 @@ void main() {
       messenger.setMockMethodCallHandler(c, null);
     }
   });
+
+  test('browse BGM preferences persist, clear cleanly, and allow playback even when detail themeMusic is off', () async {
+    final prefs = await MachinePreferences.open();
+    expect(prefs.current.browseBgmMode, BrowseBgmMode.movieTheme);
+    expect(prefs.current.browseBgmPreset, BrowseBgmPreset.cinemaNight);
+    expect(prefs.current.browseBgmCustomPath, isNull);
+    expect(prefs.current.browseBgmCustomName, isNull);
+
+    await prefs.update(
+      prefs.current.copyWith(
+        themeMusic: false,
+        browseBgmMode: BrowseBgmMode.preset,
+        browseBgmPreset: BrowseBgmPreset.custom,
+        browseBgmCustomPath: '/tmp/my-ambient.m4a',
+        browseBgmCustomName: '我的环境音',
+      ),
+    );
+    await prefs.close();
+
+    final restored = await MachinePreferences.open();
+    expect(restored.current.themeMusic, isFalse);
+    expect(restored.current.browseBgmMode, BrowseBgmMode.preset);
+    expect(restored.current.browseBgmPreset, BrowseBgmPreset.custom);
+    expect(restored.current.browseBgmCustomPath, '/tmp/my-ambient.m4a');
+    expect(restored.current.browseBgmCustomName, '我的环境音');
+
+    // Verify MacImmersionPlayback still plays BGM when detail themeMusic is false
+    // because browseBgmMode != off.
+    const theme = MethodChannel('moonfin/appletv_theme_music');
+    final themeCalls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(theme, (call) async {
+      themeCalls.add(call);
+      return null;
+    });
+    final events = StreamController<Map>.broadcast(sync: true);
+    final main = StreamController<bool>.broadcast(sync: true);
+    final immersion = MacImmersionPlayback(
+      preferences: restored,
+      themeEvents: events.stream,
+      mainPlaybackChanges: main.stream,
+    );
+    await immersion.playTheme(
+      AuthorizedPreviewRef(
+        id: 'bgm:preset:cinemaNight',
+        name: '夜幕影院',
+        uri: Uri.file('/tmp/ev_bgm_cinema_night.m4a'),
+      ),
+    );
+    expect(themeCalls.any((c) => c.method == 'open'), isTrue);
+
+    // Clearing custom fields persists nulls cleanly.
+    await restored.update(
+      restored.current.copyWith(
+        browseBgmPreset: BrowseBgmPreset.warmPaper,
+        browseBgmCustomPath: null,
+        browseBgmCustomName: null,
+      ),
+    );
+    await immersion.close();
+    await restored.close();
+    await events.close();
+    await main.close();
+    messenger.setMockMethodCallHandler(theme, null);
+
+    final cleared = await MachinePreferences.open();
+    expect(cleared.current.browseBgmPreset, BrowseBgmPreset.warmPaper);
+    expect(cleared.current.browseBgmCustomPath, isNull);
+    expect(cleared.current.browseBgmCustomName, isNull);
+    await cleared.close();
+  });
 }

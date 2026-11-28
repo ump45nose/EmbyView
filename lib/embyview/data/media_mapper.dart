@@ -14,10 +14,36 @@ List<Json> itemRecords(dynamic value) => records(value is Map ? value['Items'] :
 Duration? ticks(dynamic value) => value is num ? Duration(microseconds: value.toInt() ~/ 10) : null;
 int? integer(dynamic value) => (value as num?)?.toInt();
 
+String _formatAudioCodec(String rawCodec, {bool isAtmos = false}) {
+  final trimmed = rawCodec.trim();
+  final lower = trimmed.toLowerCase();
+  if (lower.isEmpty) return '';
+  if (lower.startsWith('pcm')) return 'PCM';
+  return switch (lower) {
+    'truehd' => isAtmos ? 'Atmos' : 'TrueHD',
+    'eac3' || 'ec-3' => isAtmos ? 'DD+ Atmos' : 'DD+',
+    'ac3' => 'DD',
+    'dts' || 'dca' => 'DTS',
+    'aac' => 'AAC',
+    'flac' => 'FLAC',
+    'opus' => 'Opus',
+    'alac' => 'ALAC',
+    'mp3' => 'MP3',
+    _ => trimmed.length <= 3
+        ? trimmed.toUpperCase()
+        : (trimmed == lower || trimmed == trimmed.toUpperCase())
+        ? '${lower[0].toUpperCase()}${lower.substring(1)}'
+        : trimmed,
+  };
+}
+
 /// Compact label for the selected Emby stream. DisplayTitle also includes the
 /// language and flags, so it cannot stand in for missing technical metadata.
 String? embyAudioTechnicalLabel(Json? stream) {
-  final codec = (stream?['Codec'] as String?)?.trim().toUpperCase();
+  final rawCodec = (stream?['Codec'] as String?)?.trim() ?? '';
+  final title = '${stream?['Title'] ?? ''} ${stream?['DisplayTitle'] ?? ''}'.toLowerCase();
+  final isAtmos = title.contains('atmos') || title.contains('全景声');
+  final codec = rawCodec.isEmpty ? null : _formatAudioCodec(rawCodec, isAtmos: isAtmos);
   final rawLayout = (stream?['ChannelLayout'] as String?)?.trim().toLowerCase();
   final count = int.tryParse('${stream?['Channels']}');
   final layout = switch (rawLayout) {

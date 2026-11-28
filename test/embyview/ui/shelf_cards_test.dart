@@ -7,6 +7,7 @@ import 'package:flutter/material.dart' hide ThemeMode;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/shelf/ev_artwork.dart';
 import 'package:moonfin/embyview/ui/shelf/ev_card.dart';
 import 'package:moonfin/embyview/ui/shelf/ev_shelf.dart';
@@ -815,8 +816,30 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.descendant(of: cardFinder, matching: find.byType(AnimatedContainer)), findsNothing);
 
-        // EvShelf "more" button activates on Enter/Space.
-        Focus.of(tester.element(find.text('查看全部'))).requestFocus();
+        // EvShelf "more" button renders arrow icon only (no text label on screen),
+        // keeps Semantics + Tooltip, and activates on Enter/Space.
+        expect(find.text('查看全部'), findsNothing);
+        final moreFinder = find.byKey(const ValueKey('ev_shelf_more'));
+        expect(moreFinder, findsOneWidget);
+        expect(
+          find.descendant(of: moreFinder, matching: find.byType(EvIcon)),
+          findsOneWidget,
+        );
+        expect(
+          tester.widget<EvIcon>(find.descendant(of: moreFinder, matching: find.byType(EvIcon))).icon,
+          EvIcons.right,
+        );
+        expect(
+          tester.widget<Semantics>(moreFinder).properties.label,
+          '查看全部',
+        );
+        expect(
+          tester.widget<Tooltip>(find.descendant(of: moreFinder, matching: find.byType(Tooltip))).message,
+          '查看全部',
+        );
+        Focus.of(
+          tester.element(find.descendant(of: moreFinder, matching: find.byType(EvIcon))),
+        ).requestFocus();
         await tester.pump();
         await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);

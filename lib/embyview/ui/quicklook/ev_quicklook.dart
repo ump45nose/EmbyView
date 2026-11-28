@@ -485,10 +485,6 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
   Widget _buildBody(EvTheme t, EvScale s, EvQuickLookTarget target, MediaQuality? quality, bool showSubtitles) {
     final overview = target.card.overview?.trim() ?? '';
     final subPill = showSubtitles ? _buildSubtitlePill(t, s, _availability) : null;
-    final originPill = quality?.origin != null ? _pill(
-      key: const Key('ev_quicklook_origin_pill'), t: t, s: s,
-      label: quality!.origin == MediaOrigin.direct115 ? '115 直连 · 首帧约 1.7 秒' : 'NAS 本地 · 直接播放', bg: t.fill2, fg: t.ink2,
-    ) : null;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(s.rem(2.0), s.rem(1.25), s.rem(2.0), s.rem(1.75)),
@@ -500,9 +496,9 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
             Text(overview, key: const Key('ev_quicklook_overview'), maxLines: 3, overflow: TextOverflow.ellipsis,
                 style: t.bodyStyle(s.font(1.0), color: t.ink2, height: 1.6)),
           ],
-          if (subPill != null || originPill != null) ...[
+          if (subPill != null) ...[
             SizedBox(height: s.rem(0.875)),
-            Wrap(key: const Key('ev_quicklook_pills'), spacing: s.rem(0.5), runSpacing: s.rem(0.5), children: [?subPill, ?originPill]),
+            Wrap(key: const Key('ev_quicklook_pills'), spacing: s.rem(0.5), runSpacing: s.rem(0.5), children: [subPill]),
           ],
         ])),
         SizedBox(width: s.rem(1.5)),
@@ -531,7 +527,6 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
       if (res != null && res.isNotEmpty && res.toLowerCase() != '1080p' && res.toLowerCase() != '720p') EvQualityBadge(label: res),
       if (rng != null && rng.isNotEmpty) EvQualityBadge(label: rng, kind: (rng.toLowerCase().contains('dolby') || rng.contains('杜比')) ? EvQualityBadgeKind.dolbyVision : EvQualityBadgeKind.standard),
       if (aud != null && aud.isNotEmpty) EvQualityBadge(label: aud),
-      if (q?.origin != null) EvQualityBadge(label: q!.origin == MediaOrigin.direct115 ? '115 直连' : 'NAS 本地', kind: EvQualityBadgeKind.source),
     ];
     return Wrap(
       key: const Key('ev_quicklook_meta'), spacing: s.rem(0.75), runSpacing: s.rem(0.5), crossAxisAlignment: WrapCrossAlignment.center,

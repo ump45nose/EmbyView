@@ -695,12 +695,12 @@ void main() {
         expect(favRect.width, closeTo(favRect.height, 1.0));
         expect(h.stage.activeBackdropKey, contains('home_test_bg_hero_resume'));
 
-        // 9-second auto-rotation switches to recommendation #2 (daily wordmark + 「今日推荐」 + 「立即播放」).
+        // 9-second auto-rotation switches to recommendation #2 (daily wordmark, no redundant reason pill, 「立即播放」).
         await tester.pump(const Duration(seconds: 9));
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.byKey(const Key('ev_hero_wordmark')), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.text('沙丘：第二部')), findsOneWidget);
-        expect(find.descendant(of: heroFinder, matching: find.text('今日推荐')), findsOneWidget);
+        expect(find.byKey(const Key('ev_hero_reason')), findsNothing);
         expect(find.descendant(of: heroFinder, matching: find.text('立即播放')), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.text('HDR')), findsOneWidget);
         expect(h.stage.activeBackdropKey, contains('home_test_bg_hero_daily'));
@@ -1143,8 +1143,8 @@ void main() {
         await tester.pumpWidget(buildWith(services1));
         await tester.pumpAndSettle();
 
-        // Hero resolves library label from shell.zones by GUID.
-        expect(find.descendant(of: find.byKey(const Key('ev_hero_reason')), matching: find.text('新番馆')), findsOneWidget);
+        // Non-continue hero omits redundant library/year reason pill.
+        expect(find.byKey(const Key('ev_hero_reason')), findsNothing);
 
         // 3. Hovering a card does not trigger full-page EvHomePage rebuild.
         var homeRebuilds = 0;
@@ -1167,6 +1167,7 @@ void main() {
         expect(homeRebuilds, 0);
 
         // 4. Paper theme scrolled down hover does not request background video (allowVideo: false).
+        data1.themeMediaCalls.clear();
         await tester.drag(find.byKey(const Key('ev_home_scroller')), const Offset(0, -500));
         await tester.pumpAndSettle();
         await tester.ensureVisible(recentCard);
@@ -1408,6 +1409,15 @@ void main() {
         expect(scroller.offset, closeTo(0.0, 0.5));
         expect(find.descendant(of: heroFinder, matching: find.text('星际穿越')), findsOneWidget);
         expect(h.stage.activeBackdropKey, contains('home_test_bg_cw_2'));
+
+        // ArrowLeft back to card 1 must NOT flash back to hero #1 before dwell completes (stays on cw_2 during transition).
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(find.descendant(of: heroFinder, matching: find.text('星际穿越')), findsOneWidget);
+        expect(h.stage.activeBackdropKey, contains('home_test_bg_cw_2'));
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(h.stage.activeBackdropKey, contains('home_test_bg_hero_resume'));
 
         // ArrowDown from row 1 to lower sections scrolls the page down to bring them into view.
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);

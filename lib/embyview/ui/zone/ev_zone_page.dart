@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/home/ev_hero.dart';
@@ -22,6 +23,7 @@ class _EvZonePageState extends State<EvZonePage> {
   final ScrollController _scrollController = ScrollController();
   final ValueNotifier<MediaCard?> _previewCard = ValueNotifier<MediaCard?>(null);
   final ValueNotifier<bool> _hoverPaused = ValueNotifier<bool>(false);
+  final FocusNode _heroFocusHost = FocusNode(skipTraversal: true, debugLabel: 'ev_zone_hero_host');
 
   EvScope? _scope;
   StreamSubscription<EvPlaybackEnded>? _playbackEndedSub;
@@ -33,13 +35,18 @@ class _EvZonePageState extends State<EvZonePage> {
 
   ZoneData? _zoneData;
   HomeRecommendation? _activeHero;
-  String? _hoveredCardId;
+  MediaCard? _hoveredCard;
+  MediaCard? _focusedCard;
+  String? _activeInteractionCardId;
+  Timer? _clearInteractionTimer;
+  bool _heroFocused = false;
+  bool _wasHeroVisible = true;
   bool _loading = true, _openingRandom = false;
   Object? _error;
   Object? _randomError;
   int _loadToken = 0;
 
-  EvChromeTitlePlate? _appliedTitlePlate;
+  List<Widget>? _appliedRightActions;
   Color? _appliedAmbientColor;
   bool _ownedZoneDest = false;
 
@@ -47,6 +54,11 @@ class _EvZonePageState extends State<EvZonePage> {
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
+    _previewCard.addListener(_onPreviewCardChanged);
+  }
+
+  void _onPreviewCardChanged() {
+    _syncBrowseBgm(_scope, immediate: true);
   }
 
   @override
@@ -80,10 +92,16 @@ class _EvZonePageState extends State<EvZonePage> {
 
     if (changed) {
       _pendingPlaybackRefresh = false;
-      if (_hoveredCardId != null) {
-        scope.immersion.onCardHoverEnd(cardId: _hoveredCardId);
-        _hoveredCardId = null;
+      _clearInteractionTimer?.cancel();
+      _clearInteractionTimer = null;
+      if (_activeInteractionCardId != null) {
+        scope.immersion.onCardHoverEnd(cardId: _activeInteractionCardId);
+        _activeInteractionCardId = null;
       }
+      _hoveredCard = null;
+      _focusedCard = null;
+      _heroFocused = false;
+      _wasHeroVisible = true;
       _hoverPaused.value = false;
       _previewCard.value = null;
       _attachedData = scope.services.data;
@@ -93,9 +111,12 @@ class _EvZonePageState extends State<EvZonePage> {
       _loading = scope.services.data != null;
       _attachPreferences(scope.services.preferences);
       _resetStageAndScroll(scope);
+      _syncBrowseBgm(scope, visible: visible);
       unawaited(_loadZone());
       return;
     }
+
+    _syncBrowseBgm(scope, visible: visible);
 
     final data = _zoneData;
     if (data != null) {
@@ -113,10 +134,16 @@ class _EvZonePageState extends State<EvZonePage> {
   void didUpdateWidget(EvZonePage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.zoneId == widget.zoneId) return;
-    if (_hoveredCardId != null) {
-      _scope?.immersion.onCardHoverEnd(cardId: _hoveredCardId);
-      _hoveredCardId = null;
+    _clearInteractionTimer?.cancel();
+    _clearInteractionTimer = null;
+    if (_activeInteractionCardId != null) {
+      _scope?.immersion.onCardHoverEnd(cardId: _activeInteractionCardId);
+      _activeInteractionCardId = null;
     }
+    _hoveredCard = null;
+    _focusedCard = null;
+    _heroFocused = false;
+    _wasHeroVisible = true;
     _hoverPaused.value = false;
     _previewCard.value = null;
     _zoneData = _activeHero = _error = _randomError = null;
@@ -132,6 +159,20 @@ class _EvZonePageState extends State<EvZonePage> {
 
   bool _canUpdateStage(EvScope scope) =>
       TickerMode.valuesOf(context).enabled && (!_ownedZoneDest || scope.shell.current == EvZoneDestination(widget.zoneId));
+
+  void _syncBrowseBgm(EvScope? scope, {bool? visible, bool immediate = false}) {
+    if (scope == null || !mounted) return;
+    final isVisible = visible ?? TickerMode.valuesOf(context).enabled;
+    final active = isVisible &&
+        (!_ownedZoneDest || scope.shell.current == EvZoneDestination(widget.zoneId)) &&
+        !(_error != null && _zoneData == null);
+    scope.immersion.syncBrowseBgm(
+      owner: this,
+      active: active,
+      heroCard: active ? (_previewCard.value ?? _activeHero?.card) : null,
+      immediate: immediate,
+    );
+  }
 
   Color? _pendingAmbientColor(EvScope scope, EvTheme theme) {
     for (final z in scope.shell.zones) {
@@ -185,9 +226,9 @@ class _EvZonePageState extends State<EvZonePage> {
   }
 
   void _clearOwnedChrome(EvScope scope) {
-    final plate = _appliedTitlePlate;
-    _appliedTitlePlate = null;
-    if (plate != null && scope.shell.titlePlate == plate) {
+    final actions = _appliedRightActions;
+    _appliedRightActions = null;
+    if (actions != null && listEquals(scope.shell.rightActions, actions)) {
       scope.shell.updateChrome(clearTitlePlate: true, rightActions: const []);
     }
   }
@@ -216,11 +257,8 @@ class _EvZonePageState extends State<EvZonePage> {
               : null) ??
           recs.firstOrNull;
       final ambient = EvTheme.of(context).zoneColor(result.zone.colorSlot);
-      final plate = EvChromeTitlePlate(
-        iconKey: result.zone.iconKey, title: result.zone.name, colorSlot: result.zone.colorSlot,
-        total: result.zone.total, unit: result.zone.unit, addedThisMonth: result.addedThisMonth,
-      );
-      _appliedTitlePlate = plate;
+      final actions = List<Widget>.unmodifiable(_buildRightActions(result));
+      _appliedRightActions = actions;
       _appliedAmbientColor = ambient;
       _previewCard.value = null;
 
@@ -230,8 +268,9 @@ class _EvZonePageState extends State<EvZonePage> {
           ..setMode(nextHero != null ? EvStageMode.hero : EvStageMode.ambient)
           ..setAmbientColor(ambient)
           ..setBaseBackdrop(nextHero?.card.art.stage);
-        scope.shell.updateChrome(titlePlate: plate, rightActions: _buildRightActions(result));
+        scope.shell.updateChrome(clearTitlePlate: true, rightActions: actions);
       }
+      _syncBrowseBgm(scope);
     } catch (e) {
       if (!mounted || token != _loadToken || widget.zoneId != expectedZoneId) return;
       if (_zoneData == null) _clearOwnedChrome(scope);
@@ -295,29 +334,82 @@ class _EvZonePageState extends State<EvZonePage> {
     final vh = pos.hasViewportDimension && pos.viewportDimension > 0 ? pos.viewportDimension : 900.0;
     scope.shell.setScrollOffset(pos.pixels);
     scope.stage.setScrollProgress((pos.pixels / (vh * 0.5)).clamp(0.0, 1.0));
-    if (!_isHeroVisible && _previewCard.value != null) _previewCard.value = null;
+    final heroVisible = _isHeroVisible;
+    if (!heroVisible && _previewCard.value != null) _previewCard.value = null;
+    if (!_wasHeroVisible && heroVisible) {
+      final active = _hoveredCard ?? _focusedCard;
+      if (active != null) {
+        _activeInteractionCardId = null;
+        _activateInteraction(active);
+      }
+    }
+    _wasHeroVisible = heroVisible;
   }
 
-  void _onCardInteraction(MediaCard card, bool active) {
+  void _activateInteraction(MediaCard card) {
     final scope = _scope;
-    if (scope == null) return;
+    _clearInteractionTimer?.cancel();
+    _clearInteractionTimer = null;
+    if (scope == null || _activeInteractionCardId == card.id) return;
+    _activeInteractionCardId = card.id;
+    _hoverPaused.value = true;
+    final scrolledDown = !_isHeroVisible;
+    scope.immersion.onCardHoverStart(
+      card,
+      scrolledDown: scrolledDown,
+      allowVideo: !(scrolledDown && EvTheme.of(context).isPaper),
+      onBackdropReady: () {
+        if (mounted && _activeInteractionCardId == card.id && _isHeroVisible) _previewCard.value = card;
+      },
+    );
+  }
+
+  void _scheduleClearInteraction(String cardId) {
+    _clearInteractionTimer?.cancel();
+    _clearInteractionTimer = Timer(const Duration(milliseconds: 50), () {
+      _clearInteractionTimer = null;
+      if (!mounted) return;
+      if (_hoveredCard != null || _focusedCard != null || _heroFocused) return;
+      _clearInteraction(cardId);
+    });
+  }
+
+  void _clearInteraction(String cardId) {
+    _clearInteractionTimer?.cancel();
+    _clearInteractionTimer = null;
+    final scope = _scope;
+    if (scope == null || _activeInteractionCardId != cardId) return;
+    _activeInteractionCardId = null;
+    _hoverPaused.value = false;
+    scope.immersion.onCardHoverEnd(cardId: cardId);
+    if (_previewCard.value != null) _previewCard.value = null;
+  }
+
+  void _onCardHover(MediaCard card, bool active) {
     if (active) {
-      _hoveredCardId = card.id;
-      _hoverPaused.value = true;
-      final scrolledDown = !_isHeroVisible;
-      scope.immersion.onCardHoverStart(
-        card,
-        scrolledDown: scrolledDown,
-        allowVideo: !(scrolledDown && EvTheme.of(context).isPaper),
-        onBackdropReady: () {
-          if (mounted && _hoveredCardId == card.id && _isHeroVisible) _previewCard.value = card;
-        },
-      );
-    } else if (_hoveredCardId == card.id) {
-      _hoveredCardId = null;
-      _hoverPaused.value = false;
-      scope.immersion.onCardHoverEnd(cardId: card.id);
-      if (_previewCard.value != null) _previewCard.value = null;
+      _hoveredCard = card;
+      _activateInteraction(card);
+    } else if (_hoveredCard?.id == card.id) {
+      _hoveredCard = null;
+      if (_focusedCard != null) {
+        _activateInteraction(_focusedCard!);
+      } else {
+        _scheduleClearInteraction(card.id);
+      }
+    }
+  }
+
+  void _onCardFocus(MediaCard card, bool active) {
+    if (active) {
+      _focusedCard = card;
+      _activateInteraction(card);
+    } else if (_focusedCard?.id == card.id) {
+      _focusedCard = null;
+      if (_hoveredCard != null) {
+        _activateInteraction(_hoveredCard!);
+      } else {
+        _scheduleClearInteraction(card.id);
+      }
     }
   }
 
@@ -328,14 +420,20 @@ class _EvZonePageState extends State<EvZonePage> {
   void dispose() {
     unawaited(_playbackEndedSub?.cancel());
     unawaited(_prefsSub?.cancel());
-    if (_hoveredCardId != null) _scope?.immersion.onCardHoverEnd(cardId: _hoveredCardId);
+    _clearInteractionTimer?.cancel();
+    _clearInteractionTimer = null;
+    if (_activeInteractionCardId != null) _scope?.immersion.onCardHoverEnd(cardId: _activeInteractionCardId);
+    _scope?.immersion.syncBrowseBgm(owner: this, active: false);
     _scrollController..removeListener(_onScroll)..dispose();
-    _previewCard.dispose();
+    _previewCard
+      ..removeListener(_onPreviewCardChanged)
+      ..dispose();
     _hoverPaused.dispose();
-    final scope = _scope, plate = _appliedTitlePlate, ambient = _appliedAmbientColor;
-    if (scope != null && (plate != null || ambient != null)) {
+    _heroFocusHost.dispose();
+    final scope = _scope, actions = _appliedRightActions, ambient = _appliedAmbientColor;
+    if (scope != null && (actions != null || ambient != null)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        try { if (plate != null && scope.shell.titlePlate == plate) scope.shell.updateChrome(clearTitlePlate: true, rightActions: const []); } catch (_) {}
+        try { if (actions != null && listEquals(scope.shell.rightActions, actions)) scope.shell.updateChrome(clearTitlePlate: true, rightActions: const []); } catch (_) {}
         try { if (ambient != null && scope.stage.ambientColor == ambient) scope.stage.setAmbientColor(null); } catch (_) {}
       });
     }
@@ -415,24 +513,39 @@ class _EvZonePageState extends State<EvZonePage> {
                   if (_loading && data == null)
                     SizedBox(height: math.max(0.0, scale.vh(100) - scale.peek))
                   else
-                    ValueListenableBuilder<MediaCard?>(
-                      valueListenable: _previewCard,
-                      builder: (_, preview, _) => EvHero(
-                        key: ValueKey<String>('ev_zone_hero_${data?.zone.id ?? widget.zoneId}'),
-                        recommendations: recs,
-                        previewCard: preview,
-                        defaultReasonLabel: data != null ? '${data.zone.name}精选' : '分区精选',
-                        enableAutoRotate: widget.enableAnimations,
-                        pauseAutoRotate: _hoverPaused,
-                        onActiveChanged: (rec) {
-                          _activeHero = rec;
-                          final scope = _scope;
-                          if (scope != null && _canUpdateStage(scope)) {
-                            scope.stage.setBaseBackdrop(rec.card.art.stage);
-                          }
-                        },
-                        onDetail: () { final card = _previewCard.value ?? _activeHero?.card; if (card != null) _openDetail(card); },
-                        onPlay: (rec, origin) => _play(rec.resume?.target ?? PlayTarget(itemId: rec.card.id), rec.card.art, origin: origin),
+                    Focus(
+                      focusNode: _heroFocusHost,
+                      canRequestFocus: false,
+                      skipTraversal: true,
+                      onFocusChange: (focused) {
+                        _heroFocused = focused;
+                        if (focused) {
+                          _clearInteractionTimer?.cancel();
+                          _clearInteractionTimer = null;
+                        } else if (_hoveredCard == null && _focusedCard == null && _activeInteractionCardId != null) {
+                          _scheduleClearInteraction(_activeInteractionCardId!);
+                        }
+                      },
+                      child: ValueListenableBuilder<MediaCard?>(
+                        valueListenable: _previewCard,
+                        builder: (_, preview, _) => EvHero(
+                          key: ValueKey<String>('ev_zone_hero_${data?.zone.id ?? widget.zoneId}'),
+                          recommendations: recs,
+                          previewCard: preview,
+                          defaultReasonLabel: data != null ? '${data.zone.name}精选' : '分区精选',
+                          enableAutoRotate: widget.enableAnimations,
+                          pauseAutoRotate: _hoverPaused,
+                          onActiveChanged: (rec) {
+                            _activeHero = rec;
+                            final scope = _scope;
+                            if (scope != null && _canUpdateStage(scope)) {
+                              scope.stage.setBaseBackdrop(rec.card.art.stage);
+                            }
+                            _syncBrowseBgm(scope);
+                          },
+                          onDetail: () { final card = _previewCard.value ?? _activeHero?.card; if (card != null) _openDetail(card); },
+                          onPlay: (rec, origin) => _play(rec.resume?.target ?? PlayTarget(itemId: rec.card.id), rec.card.art, origin: origin),
+                        ),
                       ),
                     ),
                   Padding(
@@ -528,7 +641,7 @@ class _EvZonePageState extends State<EvZonePage> {
         moreLabel: s.more != null ? (total != null && total > 0 ? '看看这 $total $unit' : '查看全部 ›') : null,
         onMoreTap: s.more != null ? () => _scope?.shell.openWall(s.more!, title: title) : null,
         onCardTap: _openDetail, onCardPlay: (c) => _play(PlayTarget(itemId: c.id), c.art),
-        onCardHoverChanged: _onCardInteraction, onCardFocusChanged: _onCardInteraction,
+        onCardHoverChanged: _onCardHover, onCardFocusChanged: _onCardFocus,
       );
     }
 
@@ -574,11 +687,18 @@ class _EvZonePageState extends State<EvZonePage> {
             style: EvCardStyle.landscape,
             onCardTap: _openDetail,
             onCardPlay: (c) => _play(resumeById[c.id]?.target ?? PlayTarget(itemId: c.id), c.art),
-            onCardHoverChanged: _onCardInteraction,
-            onCardFocusChanged: _onCardInteraction,
+            onCardHoverChanged: _onCardHover,
+            onCardFocusChanged: _onCardFocus,
           ),
         if (data.latest != null && data.latest!.items.isNotEmpty)
-          shelf(const Key('ev_zone_section_latest'), data.latest!, fallbackTitle: '最近添加'),
+          shelf(
+            const Key('ev_zone_section_latest'),
+            data.latest!,
+            fallbackTitle: '最近添加',
+            badge: data.addedThisMonth > 0
+                ? '本月新增 ${evFormatCount(data.addedThisMonth)} $unit'
+                : null,
+          ),
         if (data.highRated != null && data.highRated!.items.isNotEmpty)
           shelf(const Key('ev_zone_section_high_rated'), data.highRated!, fallbackTitle: '高分精选'),
         ...genreShelves,

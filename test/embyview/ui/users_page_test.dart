@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:flutter_test/flutter_test.dart';
@@ -689,4 +690,85 @@ void main() {
     expect(editable.focusNode.hasFocus, isTrue);
     expect(editable.controller.selection.baseOffset, 5);
   });
+
+  testWidgets('EvAvatarButton prioritizes avatar photo in both paper & cinema themes and falls back on error', (tester) async {
+    final validAvatar = _FakeArtworkRef('avatar_ok');
+    final brokenAvatar = _BrokenArtworkRef('avatar_err');
+    final withPhoto = AccountProfile(id: 'sfw', displayName: 'sfw', avatar: validAvatar);
+    final withBroken = AccountProfile(id: 'family', displayName: '家人', avatar: brokenAvatar);
+
+    for (final mode in [ThemeMode.paper, ThemeMode.cinema]) {
+      final prefs = _FakePreferences(LocalPreferences(theme: mode));
+      final accounts = _FakeAccounts(
+        initial: AccountSnapshot(
+          phase: AccountPhase.signedIn,
+          current: withPhoto,
+          profiles: [withPhoto, withBroken, _kGuest],
+          serverAddress: 'http://nas.local:8096',
+          sessionId: 'sess_avatar_${mode.name}',
+        ),
+      );
+      addTearDown(() async { await prefs.close(); await accounts.close(); });
+
+      await _pumpUsersPage(tester, accounts: accounts, prefs: prefs);
+
+      // Valid avatar renders Image in both paper and cinema themes.
+      final sfwCard = find.byKey(const Key('ev_users_profile_sfw'));
+      expect(find.descendant(of: sfwCard, matching: find.byType(Image)), findsOneWidget);
+
+      // Broken avatar falls back to paper face icon or cinema initial.
+      final familyCard = find.byKey(const Key('ev_users_profile_family'));
+      if (mode == ThemeMode.paper) {
+        expect(
+          find.descendant(of: familyCard, matching: find.byType(EvIcon)),
+          findsOneWidget,
+        );
+      } else {
+        expect(
+          find.descendant(
+            of: find.descendant(of: familyCard, matching: find.byType(EvAvatarButton)),
+            matching: find.text('家'),
+          ),
+          findsOneWidget,
+        );
+      }
+    }
+  });
+}
+
+class _FailingAvatarProvider extends ImageProvider<_FailingAvatarProvider> {
+  const _FailingAvatarProvider(this.tag);
+  final String tag;
+
+  @override
+  Future<_FailingAvatarProvider> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture<_FailingAvatarProvider>(this);
+
+  @override
+  ImageStreamCompleter loadImage(
+    _FailingAvatarProvider key,
+    ImageDecoderCallback decode,
+  ) => OneFrameImageStreamCompleter(
+    Future<ImageInfo>.error(StateError('avatar load failed: $tag')),
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is _FailingAvatarProvider && other.tag == tag;
+
+  @override
+  int get hashCode => tag.hashCode;
+}
+
+class _BrokenArtworkRef implements ArtworkRef {
+  _BrokenArtworkRef(this.id)
+    : cacheKey = 'broken_$id',
+      image = _FailingAvatarProvider(id);
+
+  @override final String id;
+  @override final String cacheKey;
+  @override final ImageProvider<Object> image;
+  @override double? get aspectRatio => 1.0;
+  @override int? get width => 256;
+  @override int? get height => 256;
 }

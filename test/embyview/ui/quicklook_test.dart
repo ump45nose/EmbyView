@@ -638,29 +638,29 @@ void main() {
     expect(find.text('4K'), findsOneWidget);
     expect(find.text('DOLBY VISION'), findsOneWidget);
     expect(find.text('Atmos'), findsOneWidget);
-    expect(find.text('115 直连'), findsOneWidget);
+    expect(find.text('115 直连'), findsNothing);
     expect(find.text('中字已就绪 · NAS 外挂'), findsOneWidget);
-    expect(find.text('115 直连 · 首帧约 1.7 秒'), findsOneWidget);
+    expect(find.byKey(const Key('ev_quicklook_origin_pill')), findsNothing);
 
     // Closing stops video
     controller.close();
     await tester.pumpAndSettle();
     expect(immersionPlayback.showVideoCalls.last, isNull);
 
-    // 2. Partial subtitle + trailer fallback + fallback bold title + NAS origin
+    // 2. Partial subtitle + trailer fallback + fallback bold title + no origin pill
     controller.open(EvQuickLookTarget(card: cPartial));
     await tester.pumpAndSettle();
     expect(immersionPlayback.showVideoCalls.last, trailer);
     expect(find.byKey(const Key('ev_quicklook_title')), findsOneWidget);
     expect(find.text('部分中字 · 可补全'), findsOneWidget);
-    expect(find.text('NAS 本地 · 直接播放'), findsOneWidget);
+    expect(find.byKey(const Key('ev_quicklook_origin_pill')), findsNothing);
 
     // 3. canGenerate subtitle + fallback to card.quality when data.quality returns null + close button
     controller.open(EvQuickLookTarget(card: cGen));
     await tester.pumpAndSettle();
     expect(find.text('没有中字 · 可一键 AI 生成'), findsOneWidget);
     expect(find.text('HDR'), findsOneWidget);
-    expect(find.text('NAS 本地 · 直接播放'), findsOneWidget);
+    expect(find.byKey(const Key('ev_quicklook_origin_pill')), findsNothing);
     await tester.tap(find.byKey(const Key('ev_quicklook_close_btn')));
     await tester.pumpAndSettle();
     expect(controller.isOpen, isFalse);
@@ -693,7 +693,7 @@ void main() {
     controller.open(EvQuickLookTarget(card: cComplete));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_quicklook_sub_pill')), findsNothing);
-    expect(find.byKey(const Key('ev_quicklook_origin_pill')), findsOneWidget);
+    expect(find.byKey(const Key('ev_quicklook_origin_pill')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -837,7 +837,7 @@ void main() {
 
         expect(find.byKey(const Key('ev_quicklook_window')), findsOneWidget);
         expect(find.text('中字已就绪 · AI 中字'), findsOneWidget);
-        expect(find.text('115 直连 · 首帧约 1.7 秒'), findsOneWidget);
+        expect(find.byKey(const Key('ev_quicklook_origin_pill')), findsNothing);
         final overviewWidget = tester.widget<Text>(find.byKey(const Key('ev_quicklook_overview')));
         expect(overviewWidget.maxLines, 3);
         expect(overviewWidget.overflow, TextOverflow.ellipsis);

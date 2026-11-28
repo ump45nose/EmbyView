@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/playback/browse_bgm.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_sections.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_widgets.dart';
@@ -353,7 +354,36 @@ class _EvSettingsPageState extends State<EvSettingsPage> {
         onAddZone: () => setState(() { _editingZone = null; _zoneEditorOpen = true; }),
         onResetZones: () => unawaited(_guard(() => services.preferences.resetZones()))),
       EvSettingsSection.play => EvPlaySettingsPane(prefs: _prefs, onUpdatePrefs: update),
-      EvSettingsSection.immerse => EvImmerseSettingsPane(prefs: _prefs, onUpdatePrefs: update),
+      EvSettingsSection.immerse => EvImmerseSettingsPane(
+        prefs: _prefs,
+        onUpdatePrefs: update,
+        onImportBrowseBgm: () => unawaited(_guard(() async {
+          final imported = await EvBrowseBgmStore.instance.importLocalAudio();
+          if (imported == null || !mounted || !identical(_boundServices, services)) return;
+          await services.preferences.update(
+            services.preferences.current.copyWith(
+              browseBgmPreset: BrowseBgmPreset.custom,
+              browseBgmCustomPath: imported.path,
+              browseBgmCustomName: imported.name,
+            ),
+          );
+        })),
+        onClearBrowseBgm: () => unawaited(_guard(() async {
+          final currentPath = services.preferences.current.browseBgmCustomPath;
+          await EvBrowseBgmStore.instance.clearCustomAudio(currentPath: currentPath);
+          if (!mounted || !identical(_boundServices, services)) return;
+          final nextPreset = services.preferences.current.browseBgmPreset == BrowseBgmPreset.custom
+              ? BrowseBgmPreset.cinemaNight
+              : services.preferences.current.browseBgmPreset;
+          await services.preferences.update(
+            services.preferences.current.copyWith(
+              browseBgmPreset: nextPreset,
+              browseBgmCustomPath: null,
+              browseBgmCustomName: null,
+            ),
+          );
+        })),
+      ),
       EvSettingsSection.subs => EvSubtitlesSettingsPane(
         prefs: _prefs, onUpdatePrefs: update,
         onAuthorizeFolder: (root) => _guard(() async => services.preferences.authorizeMediaFolder(embyRoot: root)),

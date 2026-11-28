@@ -731,7 +731,7 @@ void main() {
     try {
       await tester.pumpWidget(WidgetsApp.router(color: const Color(0xFF0A0A0D), routerConfig: router));
       await _pumpFrames(tester, 200);
-      expect(find.text('alice 首页主推'), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const Key('ev_hero_wordmark'))).data, 'alice 首页主推');
 
       // Open Search from topbar, type query, then open Avatar Menu -> Switch User
       await tester.tap(find.byKey(const Key('ev_topbar_tab_search')));
@@ -757,7 +757,7 @@ void main() {
       expect(find.byType(EvSearchPage), findsNothing);
       expect(find.byType(EvDetailPage), findsNothing);
       expect(find.byType(EvHomePage), findsOneWidget);
-      expect(find.text('bob 首页主推'), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const Key('ev_hero_wordmark'))).data, 'bob 首页主推');
       expect(find.text('alice 首页主推'), findsNothing);
     } finally {
       router.dispose();

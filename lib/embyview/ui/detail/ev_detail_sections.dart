@@ -66,101 +66,59 @@ class _EvCollectionStripCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context);
-    final radius = BorderRadius.circular(s.rem(t.posterRadius));
     final sub = [
       '第 ${index + 1} 部',
       if (card.year != null) '${card.year}',
     ].join(' · ');
 
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        if (isCurrent && t.isPaper)
+    return EvCard(
+      card: card,
+      style: EvCardStyle.poster,
+      subtitle: sub,
+      alwaysShowLabel: true,
+      restingBorder: isCurrent && !t.isPaper ? Border.all(color: t.indBg, width: 2) : null,
+      restingShadows: isCurrent && t.isPaper
+          ? [BoxShadow(offset: Offset(s.rem(0.375), s.rem(0.375)), color: const Color(0xFFD97757))]
+          : null,
+      artworkOverlay: Stack(
+        fit: StackFit.expand,
+        children: [
           Positioned(
-            left: 0,
-            right: 0,
-            top: 0,
-            child: IgnorePointer(
-              child: AspectRatio(
-                aspectRatio: 2 / 3,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: radius,
-                    boxShadow: [
-                      BoxShadow(
-                        offset: Offset(s.rem(0.375), s.rem(0.375)),
-                        color: const Color(0xFFD97757),
-                      ),
-                    ],
-                  ),
-                ),
+            left: s.rem(0.5),
+            bottom: s.rem(0.25),
+            child: Text(
+              '${index + 1}',
+              style: t.displayStyle(s.rem(3.25), color: Colors.white, height: 1.0).copyWith(
+                fontWeight: t.isPaper ? FontWeight.w500 : FontWeight.w800,
+                shadows: const [
+                  Shadow(offset: Offset(0, 2), blurRadius: 12, color: Color.fromRGBO(0, 0, 0, 0.60)),
+                ],
               ),
             ),
           ),
-        EvCard(
-          card: card,
-          style: EvCardStyle.poster,
-          subtitle: sub,
-          alwaysShowLabel: true,
-          onTap: onTap,
-          onPlay: onPlay,
-        ),
-        Positioned(
-          left: 0,
-          right: 0,
-          top: 0,
-          child: IgnorePointer(
-            child: AspectRatio(
-              aspectRatio: 2 / 3,
+          if (isCurrent)
+            Positioned(
+              top: s.rem(0.5),
+              right: s.rem(0.5),
               child: Container(
-                decoration: isCurrent && !t.isPaper
-                    ? BoxDecoration(
-                        borderRadius: radius,
-                        border: Border.all(color: t.indBg, width: 2),
-                      )
-                    : null,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Positioned(
-                      left: s.rem(0.5),
-                      bottom: s.rem(0.25),
-                      child: Text(
-                        '${index + 1}',
-                        style: t.displayStyle(s.rem(3.25), color: Colors.white, height: 1.0).copyWith(
-                          fontWeight: t.isPaper ? FontWeight.w500 : FontWeight.w800,
-                          shadows: const [
-                            Shadow(offset: Offset(0, 2), blurRadius: 12, color: Color.fromRGBO(0, 0, 0, 0.60)),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (isCurrent)
-                      Positioned(
-                        top: s.rem(0.5),
-                        right: s.rem(0.5),
-                        child: Container(
-                          key: const Key('ev_detail_franchise_here_badge'),
-                          height: s.rem(1.5),
-                          padding: EdgeInsets.symmetric(horizontal: s.rem(0.5)),
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: t.indBg,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            '本片',
-                            style: t.bodyStyle(s.font(0.75), fontWeight: FontWeight.w700, color: t.indFg),
-                          ),
-                        ),
-                      ),
-                  ],
+                key: const Key('ev_detail_franchise_here_badge'),
+                height: s.rem(1.5),
+                padding: EdgeInsets.symmetric(horizontal: s.rem(0.5)),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: t.indBg,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '本片',
+                  style: t.bodyStyle(s.font(0.75), fontWeight: FontWeight.w700, color: t.indFg),
                 ),
               ),
             ),
-          ),
-        ),
-      ],
+        ],
+      ),
+      onTap: onTap,
+      onPlay: onPlay,
     );
   }
 }
@@ -320,7 +278,7 @@ class EvDetailFactsSection extends StatelessWidget {
       ('评分', txt([if (card.score != null && card.score! > 0) '★ ${card.score!.toStringAsFixed(1)}', if (card.rating?.trim().isNotEmpty ?? false) card.rating!.trim()].join(' · '))),
       if (versionSummary != null)
         ('版本', Text(versionSummary, key: const Key('ev_detail_facts_version'), style: base)),
-      ('文件来源', txt(switch (q?.origin) { MediaOrigin.direct115 => '115 网盘 strm · 起播前预解析直连', MediaOrigin.nasLocal => 'NAS 本地文件 · Emby 静态流，不转码', null => '—' })),
+      ('来源', txt(switch (q?.origin) { MediaOrigin.direct115 => '云盘直连', MediaOrigin.nasLocal => '本地片库', null => '—' })),
       ('视频', txt([if (q?.resolution?.trim().isNotEmpty ?? false) q!.resolution!.trim(), if (q?.videoRange?.trim().isNotEmpty ?? false) q!.videoRange!.trim()].join(' · '))),
       ('音频', txt(q?.audioLabel?.trim() ?? '')),
       ('字幕', Text.rich(TextSpan(children: subSpans))),

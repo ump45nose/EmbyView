@@ -374,7 +374,6 @@ class _EvDetailHeroState extends State<EvDetailHero> {
       if (res != null && res.isNotEmpty && res.toLowerCase() != '1080p' && res.toLowerCase() != '720p') EvQualityBadge(label: res),
       if (rng != null && rng.isNotEmpty) EvQualityBadge(label: rng, kind: (rng.toLowerCase().contains('dolby') || rng.contains('杜比')) ? EvQualityBadgeKind.dolbyVision : EvQualityBadgeKind.standard),
       if (aud != null && aud.isNotEmpty) EvQualityBadge(label: aud),
-      if (q?.origin != null) EvQualityBadge(label: q!.origin == MediaOrigin.direct115 ? '115 直连' : 'NAS 本地', kind: EvQualityBadgeKind.source),
     ];
     return Wrap(key: const Key('ev_detail_meta'), spacing: s.rem(0.875), runSpacing: s.rem(0.5), crossAxisAlignment: WrapCrossAlignment.center,
         children: [...bits, if (badges.isNotEmpty) Wrap(spacing: s.rem(0.375), runSpacing: s.rem(0.375), crossAxisAlignment: WrapCrossAlignment.center, children: badges)]);
@@ -710,36 +709,64 @@ class _EvCollectionLink extends StatefulWidget {
 
 class _EvCollectionLinkState extends State<_EvCollectionLink> {
   bool _hovered = false, _focused = false;
+  String? _failedLogoKey;
   bool get _hi => _hovered || _focused;
+
+  @override
+  void didUpdateWidget(_EvCollectionLink old) {
+    super.didUpdateWidget(old);
+    if (old.membership.artwork?.cacheKey != widget.membership.artwork?.cacheKey) {
+      _failedLogoKey = null;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context), m = widget.membership;
     final radius = BorderRadius.circular(999);
-    final circleBg = t.isPaper ? const Color(0xFFC46686) : t.box;
-    final circleFg = t.isPaper ? Colors.white : const Color(0xFF141413);
+    final logo = m.artwork;
+    final hasLogo = logo != null && _failedLogoKey != logo.cacheKey;
+    Widget fallbackIcon() => EvIcon(EvIcons.navBox, size: s.rem(1.0), color: t.ink2);
+    final leading = hasLogo
+        ? ConstrainedBox(
+            key: const Key('ev_detail_collection_thumb'),
+            constraints: BoxConstraints(maxWidth: s.rem(5.0), maxHeight: s.rem(1.625)),
+            child: Image(
+              key: ValueKey<String>('ev_detail_collection_thumb_img_${logo.cacheKey}'),
+              image: logo.image,
+              fit: BoxFit.contain,
+              alignment: Alignment.centerLeft,
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.medium,
+              errorBuilder: (_, _, _) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted && _failedLogoKey != logo.cacheKey) {
+                    setState(() => _failedLogoKey = logo.cacheKey);
+                  }
+                });
+                return fallbackIcon();
+              },
+            ),
+          )
+        : KeyedSubtree(key: const Key('ev_detail_collection_thumb'), child: fallbackIcon());
     final child = SizedBox(
       height: s.rem(2.5),
       child: Padding(
-        padding: EdgeInsets.fromLTRB(s.rem(0.375), 0, s.rem(0.875), 0),
+        padding: EdgeInsets.fromLTRB(s.rem(0.75), 0, s.rem(0.875), 0),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: s.rem(1.75),
-              height: s.rem(1.75),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(shape: BoxShape.circle, color: circleBg),
-              child: EvIcon(EvIcons.stack, size: s.rem(1.0), color: circleFg),
-            ),
+            leading,
+            if (!hasLogo) ...[
+              SizedBox(width: s.rem(0.5)),
+              Text(
+                m.displayName,
+                style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w600, color: t.ink),
+              ),
+            ],
             SizedBox(width: s.rem(0.625)),
             Text(
-              '${m.displayName} 系列',
-              style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w600, color: t.ink),
-            ),
-            SizedBox(width: s.rem(0.625)),
-            Text(
-              '第 ${m.position} / ${m.total} 部',
+              '${m.position} / ${m.total}',
               style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w500, color: t.ink3),
             ),
             SizedBox(width: s.rem(0.5)),

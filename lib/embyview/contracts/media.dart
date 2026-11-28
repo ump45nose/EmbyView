@@ -192,6 +192,7 @@ class CollectionMembership {
     required this.name,
     required this.position,
     required this.total,
+    this.artwork,
     this.items = const [],
   });
 
@@ -199,6 +200,7 @@ class CollectionMembership {
   final String name;
   final int position;
   final int total;
+  final ArtworkRef? artwork;
   final List<MediaCard> items;
 
   String get displayName => stripCollectionTitleSuffix(name);

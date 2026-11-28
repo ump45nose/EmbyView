@@ -498,39 +498,87 @@ void main() {
         final indMovie = tester.getRect(find.byKey(const Key('ev_topbar_indicator')));
         expect(indMovie.left, closeTo(movieRect.left, 1.0));
         expect(indMovie.width, closeTo(movieRect.width, 1.0));
-        expect(find.text('切换'), findsNothing);
+        expect(find.byKey(const Key('ev_topbar_tucked_capsule')), findsNothing);
 
-        // Cross 1.4s on zone page -> tucks into '切换' capsule.
+        // Cross 1.4s on zone page -> tucks into capsule showing active zone icon + name ('电影').
         await tester.pump(const Duration(milliseconds: 900));
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('ev_topbar_tucked_capsule')), findsOneWidget);
-        expect(find.text('切换'), findsOneWidget);
+        final capsule = find.byKey(const Key('ev_topbar_tucked_capsule'));
+        expect(capsule, findsOneWidget);
+        expect(find.descendant(of: capsule, matching: find.text('电影')), findsOneWidget);
+        expect(find.descendant(of: capsule, matching: find.text('切换')), findsNothing);
+        expect(
+          tester.widgetList<EvIcon>(find.descendant(of: capsule, matching: find.byType(EvIcon))).first.icon,
+          EvIcons.navMovie,
+        );
 
         // Hovering expands tabs immediately.
         final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
         await mouse.addPointer(location: Offset.zero);
         addTearDown(mouse.removePointer);
-        await mouse.moveTo(
-          tester.getCenter(find.byKey(const Key('ev_topbar_tucked_capsule'))),
-        );
+        await mouse.moveTo(tester.getCenter(capsule));
         await tester.pumpAndSettle();
-        expect(find.text('切换'), findsNothing);
+        expect(capsule, findsNothing);
         expect(find.byKey(const Key('ev_topbar_tab_movie')), findsOneWidget);
 
         // Leaving tabs re-arms timer and re-tucks.
         await mouse.moveTo(const Offset(20, 400));
         await tester.pump(const Duration(milliseconds: 300));
-        expect(find.text('切换'), findsNothing);
+        expect(capsule, findsNothing);
         await tester.pump(const Duration(milliseconds: 500));
         await tester.pumpAndSettle();
-        expect(find.text('切换'), findsOneWidget);
+        expect(capsule, findsOneWidget);
+        expect(find.descendant(of: capsule, matching: find.text('电影')), findsOneWidget);
 
         // Going back to home untucks and stays expanded past 2s.
         shellController.goHome();
         await tester.pump(const Duration(seconds: 2));
         await tester.pumpAndSettle();
-        expect(find.text('切换'), findsNothing);
+        expect(capsule, findsNothing);
         expect(find.byKey(const Key('ev_topbar_tab_home')), findsOneWidget);
+
+        // Direct EvTopBar check: autoTuck on home shows '首页' + navHome; unmatched tab falls back to '切换' + zones.
+        await tester.pumpWidget(
+          _appShell(
+            EvThemeScope(
+              themeMode: ThemeMode.cinema,
+              child: const EvTopBar(
+                zones: _kDefaultZones,
+                activeTabId: 'home',
+                autoTuck: true,
+                tuckDelay: Duration(milliseconds: 100),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 150));
+        await tester.pumpAndSettle();
+        expect(find.descendant(of: capsule, matching: find.text('首页')), findsOneWidget);
+        expect(
+          tester.widgetList<EvIcon>(find.descendant(of: capsule, matching: find.byType(EvIcon))).first.icon,
+          EvIcons.navHome,
+        );
+
+        await tester.pumpWidget(
+          _appShell(
+            EvThemeScope(
+              themeMode: ThemeMode.cinema,
+              child: const EvTopBar(
+                zones: _kDefaultZones,
+                activeTabId: 'unknown_zone',
+                autoTuck: true,
+                tuckDelay: Duration(milliseconds: 100),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 150));
+        await tester.pumpAndSettle();
+        expect(find.descendant(of: capsule, matching: find.text('切换')), findsOneWidget);
+        expect(
+          tester.widgetList<EvIcon>(find.descendant(of: capsule, matching: find.byType(EvIcon))).first.icon,
+          EvIcons.zones,
+        );
       },
     );
 
@@ -688,13 +736,36 @@ void main() {
         await tester.pumpAndSettle();
         expect(settingsOpened, 1);
 
-        // Paper theme renders EvIcons.faceFor smiley inside avatar button.
+        // Paper theme renders EvIcons.faceFor smiley when avatar is null, and Image when avatar is present.
         await prefs.update(const LocalPreferences(theme: ThemeMode.paper));
         await tester.pumpAndSettle();
         expect(
           find.descendant(
             of: find.byKey(const Key('ev_topbar_avatar')),
             matching: find.byType(EvIcon),
+          ),
+          findsOneWidget,
+        );
+        await tester.pumpWidget(
+          _appShell(
+            EvThemeScope(
+              themeMode: ThemeMode.paper,
+              child: EvTopBar(
+                zones: _kDefaultZones,
+                currentProfile: AccountProfile(
+                  id: 'sfw',
+                  displayName: 'sfw',
+                  avatar: _FakeArtworkRef('avatar_paper'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('ev_topbar_avatar')),
+            matching: find.byType(Image),
           ),
           findsOneWidget,
         );
@@ -885,14 +956,16 @@ void main() {
         await tester.pump();
         expect(focusInside(const Key('ev_topbar_tab_home')), isTrue);
 
-        // Move right & left inside top bar.
+        // Move right & left inside top bar -> switches category tab immediately without Enter.
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
         await tester.pump();
         expect(focusInside(const Key('ev_topbar_tab_anime')), isTrue);
+        expect(shellController.current, const EvZoneDestination('anime'));
 
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
         await tester.pump();
         expect(focusInside(const Key('ev_topbar_tab_home')), isTrue);
+        expect(shellController.current, const EvHomeDestination());
 
         // Move down from top bar -> lands on a card in Shelf 1.
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);

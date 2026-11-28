@@ -310,20 +310,12 @@ class _EvPlayerControlsState extends State<EvPlayerControls> with TickerProvider
               child: _Pill(
                 key: const Key('ev_player_tech_pill'), paper: paper, height: s.rem(2.5),
                 padding: EdgeInsets.symmetric(horizontal: s.rem(1.0)),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min, spacing: s.rem(0.5),
-                  children: [
-                    Container(
-                      width: s.rem(0.375), height: s.rem(0.375),
-                      decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF4FD18B), boxShadow: [BoxShadow(blurRadius: 8, color: Color(0xFF4FD18B))]),
-                    ),
-                    Flexible(
-                      child: Text(
-                        tech, maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: t.bodyStyle(s.rem(0.875), color: paper ? const Color(0xFF66655F) : const Color(0xD9FFFFFF)),
-                      ),
-                    ),
-                  ],
+                child: Center(
+                  widthFactor: 1.0,
+                  child: Text(
+                    tech, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: t.bodyStyle(s.rem(0.875), color: paper ? const Color(0xFF66655F) : const Color(0xD9FFFFFF)),
+                  ),
                 ),
               ),
             ),

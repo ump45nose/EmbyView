@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/data/emby_media_data.dart';
-import 'package:moonfin/embyview/data/media_mapper.dart';
 import 'package:moonfin/embyview/prefs/machine_preferences.dart';
 import 'package:server_core/server_core.dart';
 import 'package:server_emby/server_emby.dart';
@@ -306,6 +305,7 @@ void main() {
         'Name': '蝙蝠侠：黑暗骑士（系列）',
         'Type': 'BoxSet',
         'Overview': '三部曲简介',
+        'ImageTags': {'Primary': 'p_box', 'Logo': 'l_box'},
         'BackdropImageTags': ['b_box'],
       };
       final films = [
@@ -418,12 +418,13 @@ void main() {
       expect(col.items[1].isInProgress, isTrue);
       expect(selectCollectionNextTarget(col.items)?.buttonLabel, '继续第 2 部');
 
-      // #13 detail() returns membership position 2 / 3 AND #4 versions
+      // #13 detail() returns membership position 2 / 3 with BoxSet artwork AND #4 versions
       final det = await dataA.detail('22258');
       expect(det.collection?.id, '45707');
       expect(det.collection?.displayName, '蝙蝠侠：黑暗骑士');
       expect(det.collection?.position, 2);
       expect(det.collection?.total, 3);
+      expect(det.collection?.artwork?.id, '45707:Logo:0');
       expect(det.versions.length, 2);
       expect(det.versions[0].id, 'src_4k');
       expect(det.versions[0].name, 'UHD 原盘 Remux');
@@ -461,6 +462,56 @@ void main() {
       dataB.dispose();
       clientA.dispose();
       clientB.dispose();
+    });
+
+    test('detail() collection artwork is null when BoxSet has no Logo image', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = await SharedPreferences.getInstance();
+
+      final boxsetNoArt = {
+        'Id': '50001',
+        'Name': '指环王（系列）',
+        'Type': 'BoxSet',
+      };
+      final firstFilm = {
+        'Id': '50011',
+        'Name': '指环王 1',
+        'Type': 'Movie',
+        'ProductionYear': 2001,
+        'ImageTags': {'Primary': 'p_lotr1'},
+        'Collections': [
+          {'Id': '50001', 'Name': '指环王（系列）'},
+        ],
+      };
+      final secondFilm = {
+        'Id': '50012',
+        'Name': '指环王 2',
+        'Type': 'Movie',
+        'ProductionYear': 2002,
+        'ImageTags': {'Primary': 'p_lotr2'},
+        'Collections': [
+          {'Id': '50001', 'Name': '指环王（系列）'},
+        ],
+      };
+
+      final client = createClient('u1', (o) {
+        if (o.path.endsWith('/Items/50001')) return boxsetNoArt;
+        if (o.path.endsWith('/Items/50012')) return secondFilm;
+        if (o.path.endsWith('/Items') && o.queryParameters['ParentId'] == '50001') {
+          return {'Items': [secondFilm, firstFilm], 'TotalRecordCount': 2};
+        }
+        return {'Items': const [], 'TotalRecordCount': 0};
+      });
+      final data = EmbyMediaData(client: client, serverId: 'srv-1', indexStorage: storage);
+      addTearDown(() {
+        data.dispose();
+        client.dispose();
+      });
+
+      final det = await data.detail('50012');
+      expect(det.collection?.id, '50001');
+      expect(det.collection?.position, 2);
+      expect(det.collection?.artwork, isNull);
     });
   });
 }

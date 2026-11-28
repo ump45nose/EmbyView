@@ -413,7 +413,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 800));
     expect(find.byType(EvPlayerPage), findsOneWidget);
     expect(subtitles.bindCalls, 1);
-    expect(find.text('正在预解析 115 地址…'), findsOneWidget);
+    expect(find.text('正在准备播放…'), findsOneWidget);
 
     // 2. First frame arrives -> opening overlay fades out -> OSD controls visible
     session.emit(session._copy(phase: PlaybackPhase.playing));

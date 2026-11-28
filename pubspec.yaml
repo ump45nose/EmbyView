@@ -301,6 +301,7 @@ flutter:
     - assets/licenses/cores/
     - assets/reader/
     - assets/after_hours/
+    - assets/audio/
 
   fonts:
     # The web engine fetches Roboto from fonts.gstatic.com unless it finds a
