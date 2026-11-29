@@ -1481,5 +1481,66 @@ void main() {
         expect(h.stage.activeBackdropKey, contains('home_test_bg_hero_daily'));
       },
     );
+
+    testWidgets(
+      'paper EvZoneStrip renders top-left icon vignette on bright art hover and preserves dark ink when art is missing',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final zones = [
+          ZoneTile(id: 'with_art', name: '有图动画', iconKey: 'nav_anime', colorSlot: 0, total: 120, unit: '部', art: _FakeArtworkRef('z_art')),
+          const ZoneTile(id: 'no_art', name: '无图纪录片', iconKey: 'nav_doc', colorSlot: 3, total: 18, unit: '部'),
+        ];
+
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: MediaQuery(
+              data: const MediaQueryData(size: Size(1440, 900)),
+              child: EvThemeScope(
+                themeMode: ThemeMode.paper,
+                child: SizedBox(
+                  width: 1440,
+                  height: 300,
+                  child: EvZoneStrip(zones: zones),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        addTearDown(mouse.removePointer);
+        await mouse.addPointer(location: Offset.zero);
+
+        // Hover zone with artwork -> top-left dark vignette appears so white icon stays legible.
+        await mouse.moveTo(tester.getCenter(find.byKey(const Key('ev_zone_tile_with_art'))));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('ev_zone_tile_with_art')),
+            matching: find.byKey(const Key('ev_zone_paper_icon_vignette')),
+          ),
+          findsOneWidget,
+        );
+
+        // Hover zone without artwork -> no dark vignette, title stays dark paper ink (#141413).
+        await mouse.moveTo(tester.getCenter(find.byKey(const Key('ev_zone_tile_no_art'))));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('ev_zone_tile_no_art')),
+            matching: find.byKey(const Key('ev_zone_paper_icon_vignette')),
+          ),
+          findsNothing,
+        );
+        final noArtTitle = tester.widget<Text>(find.text('无图纪录片'));
+        expect(noArtTitle.style?.color, const Color(0xFF141413));
+      },
+    );
   });
 }

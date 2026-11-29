@@ -14,6 +14,7 @@ import 'package:moonfin/embyview/ui/shell/ev_top_bar.dart';
 import 'package:moonfin/embyview/ui/stage/ev_stage.dart';
 import 'package:moonfin/embyview/ui/stage/ev_stage_controller.dart';
 import 'package:moonfin/embyview/ui/stage/immersion.dart';
+import 'package:moonfin/embyview/ui/theme/ev_controls.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
@@ -179,15 +180,22 @@ class _EvShellState extends State<EvShell> {
     unawaited(_accountsSub?.cancel());
     _prefs = services.preferences.current;
     _account = services.accounts.snapshot;
+    if (widget.renderGlobalOverlays) {
+      unawaited(EvMenuChannel.instance.syncShortcuts(_prefs.shortcuts));
+    }
 
     _prefsSub = services.preferences.changes.listen((next) {
       final zc = _prefs.zones.length != next.zones.length ||
           Iterable.generate(_prefs.zones.length).any((i) =>
               _prefs.zones[i].id != next.zones[i].id || _prefs.zones[i].name != next.zones[i].name ||
               _prefs.zones[i].iconKey != next.zones[i].iconKey || _prefs.zones[i].colorSlot != next.zones[i].colorSlot);
+      final sc = _prefs.shortcuts != next.shortcuts;
       if (!mounted) return;
       setState(() => _prefs = next);
       if (zc) unawaited(_loadZones(services, force: true));
+      if (sc && widget.renderGlobalOverlays) {
+        unawaited(EvMenuChannel.instance.syncShortcuts(next.shortcuts));
+      }
     });
     _accountsSub = services.accounts.changes.listen((next) { if (mounted) setState(() => _account = next); });
     _attachNoticeStream(services);
@@ -315,6 +323,9 @@ class _EvShellState extends State<EvShell> {
       _closeMenu();
       return true;
     }
+    if (_shell.onClosePagePopover?.call() == true) {
+      return true;
+    }
     if (_shell.pop()) return true;
     if (Navigator.canPop(context)) {
       unawaited(Navigator.maybePop(context));
@@ -334,6 +345,7 @@ class _EvShellState extends State<EvShell> {
     if (!mounted || !widget.renderGlobalOverlays || event is! KeyDownEvent) {
       return false;
     }
+    if (EvMenuChannel.instance.isRecordingShortcut) return false;
     if (ModalRoute.of(context)?.isCurrent == false) return false;
     if (event.logicalKey == LogicalKeyboardKey.escape) {
       if (_shell.shortcutsOpen) {
@@ -349,11 +361,13 @@ class _EvShellState extends State<EvShell> {
     final action = evResolveShellMenuAction(
       event,
       isEditingText: evIsTextInputFocused(),
+      shortcuts: _prefs.shortcuts,
     );
     if (action == null) return false;
     return EvMenuChannel.instance.dispatchAction(
       action,
       source: EvMenuActionSource.keyboard,
+      keyEvent: event,
     );
   }
 
@@ -442,35 +456,38 @@ class _EvShellState extends State<EvShell> {
                         children: [
                           Positioned.fill(child: EvStage(controller: _stage, immersion: _immersion, enableMotion: widget.enableStageMotion)),
                           Positioned.fill(
-                            child: NotificationListener<ScrollNotification>(
-                              onNotification: (n) {
-                                if (n.depth == 0 && n.metrics.axis == Axis.vertical) _shell.setScrollOffset(n.metrics.pixels);
-                                return false;
-                              },
-                              child: AnimatedSwitcher(
-                                duration: const Duration(milliseconds: 550), reverseDuration: EvDurations.normal,
-                                switchInCurve: EvCurves.out, switchOutCurve: EvCurves.soft,
-                                layoutBuilder: (cur, prevs) => Stack(fit: StackFit.expand, children: [
-                                  for (final p in prevs) IgnorePointer(child: p),
-                                  ?cur,
-                                ]),
-                                transitionBuilder: (child, anim) {
-                                  final enter = child.key == ValueKey<String>(dest.viewKey);
-                                  return FadeTransition(
-                                    opacity: anim,
-                                    child: SlideTransition(
-                                      position: enter ? Tween<Offset>(begin: const Offset(0, 0.015), end: Offset.zero).animate(anim) : const AlwaysStoppedAnimation(Offset.zero),
-                                      child: ScaleTransition(scale: Tween<double>(begin: enter ? 0.992 : 1.01, end: 1.0).animate(anim), child: child),
-                                    ),
-                                  );
+                            child: ExcludeFocus(
+                              excluding: _avatarMenuOpen,
+                              child: NotificationListener<ScrollNotification>(
+                                onNotification: (n) {
+                                  if (n.depth == 0 && n.metrics.axis == Axis.vertical) _shell.setScrollOffset(n.metrics.pixels);
+                                  return false;
                                 },
-                                child: KeyedSubtree(
-                                  key: ValueKey<String>(dest.viewKey),
-                                  child: switch (dest) {
-                                    EvHomeDestination() => widget.homeBuilder?.call(context) ?? const SizedBox.expand(),
-                                    EvZoneDestination(:final zoneId) => widget.zoneBuilder?.call(context, zoneId) ?? const SizedBox.expand(),
-                                    EvWallDestination(:final query, :final title) => widget.wallBuilder?.call(context, query, title) ?? const SizedBox.expand(),
+                                child: AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 550), reverseDuration: EvDurations.normal,
+                                  switchInCurve: EvCurves.out, switchOutCurve: EvCurves.soft,
+                                  layoutBuilder: (cur, prevs) => Stack(fit: StackFit.expand, children: [
+                                    for (final p in prevs) IgnorePointer(child: p),
+                                    ?cur,
+                                  ]),
+                                  transitionBuilder: (child, anim) {
+                                    final enter = child.key == ValueKey<String>(dest.viewKey);
+                                    return FadeTransition(
+                                      opacity: anim,
+                                      child: SlideTransition(
+                                        position: enter ? Tween<Offset>(begin: const Offset(0, 0.015), end: Offset.zero).animate(anim) : const AlwaysStoppedAnimation(Offset.zero),
+                                        child: ScaleTransition(scale: Tween<double>(begin: enter ? 0.992 : 1.01, end: 1.0).animate(anim), child: child),
+                                      ),
+                                    );
                                   },
+                                  child: KeyedSubtree(
+                                    key: ValueKey<String>(dest.viewKey),
+                                    child: switch (dest) {
+                                      EvHomeDestination() => widget.homeBuilder?.call(context) ?? const SizedBox.expand(),
+                                      EvZoneDestination(:final zoneId) => widget.zoneBuilder?.call(context, zoneId) ?? const SizedBox.expand(),
+                                      EvWallDestination(:final query, :final title) => widget.wallBuilder?.call(context, query, title) ?? const SizedBox.expand(),
+                                    },
+                                  ),
                                 ),
                               ),
                             ),
@@ -498,7 +515,12 @@ class _EvShellState extends State<EvShell> {
                             ),
                           ),
                           if (_avatarMenuOpen) ...[
-                            Positioned.fill(child: GestureDetector(key: const Key('ev_avatar_menu_scrim'), behavior: HitTestBehavior.translucent, onTap: _closeMenu)),
+                            Positioned.fill(
+                              child: EvModalScrim(
+                                key: const Key('ev_avatar_menu_scrim'),
+                                onDismiss: _closeMenu,
+                              ),
+                            ),
                             Positioned(
                               right: scale.rem(1.5), top: scale.rem(4.0),
                               child: FocusScope(
@@ -507,6 +529,7 @@ class _EvShellState extends State<EvShell> {
                                   accounts: widget.services.accounts,
                                   themeMode: _prefs.theme,
                                   onSwitchUsers: _shell.onOpenUsers,
+                                  onOpenVocab: _shell.onOpenVocab,
                                   onOpenLook: _shell.onOpenLook,
                                   onManageZones: _shell.onManageZones,
                                   onOpenSettings: _shell.onOpenSettings,
@@ -538,6 +561,7 @@ class _EvShellState extends State<EvShell> {
                             Positioned.fill(
                               child: EvShortcutsOverlay(
                                 onClose: _shell.closeShortcuts,
+                                shortcuts: _prefs.shortcuts,
                               ),
                             ),
                         ],

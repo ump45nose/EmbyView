@@ -29,6 +29,7 @@ import 'package:moonfin/playback/aether_backend.dart';
 // The sample front end below compiles using this barrel alone for all models.
 import 'package:moonfin/embyview/embyview.dart' as ev;
 import 'package:moonfin/embyview/entry.dart';
+import 'package:moonfin/embyview/ui/wall/ev_wall_page.dart';
 
 class _Accounts implements ev.EmbyViewAccounts {
   _Accounts(this.snapshot);
@@ -553,4 +554,217 @@ void main() {
       null,
     );
   });
+
+  test('embyViewWallRoute and evWallDestinationFromUri round-trip GenreWallScope and StudioWallScope', () {
+    const genreQuery = (
+      scope: ev.WallScope.genre('g-scifi', name: '科幻'),
+      sort: ev.WallSort.score,
+      watched: ev.WatchFilter.unplayed,
+      genreId: null,
+      years: ev.YearRange(from: 2010, to: 2024),
+      technology: ev.TechFilter.uhd4k,
+    );
+    final genreUrl = embyViewWallRoute(genreQuery, title: '科幻');
+    final parsedGenre = evWallDestinationFromUri(Uri.parse(genreUrl));
+    expect(parsedGenre.query.scope, isA<ev.GenreWallScope>());
+    expect((parsedGenre.query.scope as ev.GenreWallScope).genreId, 'g-scifi');
+    expect((parsedGenre.query.scope as ev.GenreWallScope).name, '科幻');
+    expect(parsedGenre.query.sort, ev.WallSort.score);
+    expect(parsedGenre.query.watched, ev.WatchFilter.unplayed);
+    expect(parsedGenre.query.years?.from, 2010);
+    expect(parsedGenre.query.years?.to, 2024);
+    expect(parsedGenre.query.technology, ev.TechFilter.uhd4k);
+    expect(parsedGenre.title, '科幻');
+
+    const studioQuery = (
+      scope: ev.WallScope.studio('s-wb', name: 'Warner Bros.'),
+      sort: ev.WallSort.title,
+      watched: ev.WatchFilter.all,
+      genreId: null,
+      years: null,
+      technology: null,
+    );
+    final studioUrl = embyViewWallRoute(studioQuery, title: 'Warner Bros.');
+    final parsedStudio = evWallDestinationFromUri(Uri.parse(studioUrl));
+    expect(parsedStudio.query.scope, isA<ev.StudioWallScope>());
+    expect((parsedStudio.query.scope as ev.StudioWallScope).studioId, 's-wb');
+    expect((parsedStudio.query.scope as ev.StudioWallScope).name, 'Warner Bros.');
+    expect(parsedStudio.title, 'Warner Bros.');
+
+    // Shorthand query params (`studio=...`, `genreId=...`) and `extra` precedence also work.
+    final shorthandStudio = evWallDestinationFromUri(Uri.parse('/embyview/wall?studio=s-a24&title=A24'));
+    expect(shorthandStudio.query.scope, isA<ev.StudioWallScope>());
+    expect((shorthandStudio.query.scope as ev.StudioWallScope).studioId, 's-a24');
+    expect(shorthandStudio.title, 'A24');
+
+    final fromExtra = evWallDestinationFromUri(
+      Uri.parse('/embyview/wall?zone=ignored'),
+      extra: parsedGenre,
+    );
+    expect(fromExtra, equals(parsedGenre));
+  });
+
+  testWidgets('Stage 4 detail page opens genre/studio poster wall and preserves back stack', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final openedQueries = <ev.WallQuery>[];
+    final movieCard = const ev.MediaCard(
+      id: 'm1',
+      kind: ev.MediaKind.movie,
+      title: '沙丘',
+      year: 2021,
+      score: 8.6,
+    );
+    final data = _DetailWallData(
+      detailValue: ev.MediaDetail(
+        card: movieCard,
+        genreRefs: const [ev.NamedRef(id: 'g-scifi', name: '科幻')],
+        studioRefs: const [ev.NamedRef(id: 's-leg', name: 'Legendary Pictures')],
+      ),
+      wallItems: [movieCard],
+      onOpenWall: openedQueries.add,
+    );
+    final accounts = _Stage4Accounts();
+    final prefs = _Stage4Prefs();
+    final immersion = _Stage4Immersion();
+    final services = ev.EmbyViewServices(
+      preferences: prefs,
+      accounts: accounts,
+      sessionId: 'entry-wall-sess',
+      data: data,
+      playback: _Stage4Playback(),
+      immersion: immersion,
+    );
+    addTearDown(() async {
+      await accounts.close();
+      await prefs.close();
+      await immersion.close();
+    });
+
+    Future<void> settle() async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+
+    await tester.pumpWidget(
+      WidgetsApp(
+        color: const Color(0xFF09090B),
+        pageRouteBuilder: <T>(settings, builder) =>
+            PageRouteBuilder<T>(settings: settings, pageBuilder: (ctx, _, _) => builder(ctx)),
+        home: buildStageFourTestShell(services: services, initialDetailId: 'm1'),
+      ),
+    );
+    await settle();
+
+    // Tap genre chip -> opens EvWallPage titled '科幻'.
+    await tester.ensureVisible(find.byKey(const Key('ev_detail_genre_g-scifi')));
+    await settle();
+    await tester.tap(find.byKey(const Key('ev_detail_genre_g-scifi')));
+    await settle();
+
+    expect(find.byType(EvWallPage), findsOneWidget);
+    expect(find.text('科幻'), findsOneWidget);
+    expect(openedQueries.last.scope, isA<ev.GenreWallScope>());
+    expect((openedQueries.last.scope as ev.GenreWallScope).genreId, 'g-scifi');
+
+    // Back returns to EvDetailPage.
+    await tester.tap(find.byKey(const Key('ev_topbar_back')));
+    await settle();
+    expect(find.byKey(const Key('ev_detail_page')), findsOneWidget);
+
+    // Tap studio chip -> opens EvWallPage titled 'Legendary Pictures'.
+    await tester.ensureVisible(find.byKey(const Key('ev_detail_studio_s-leg')));
+    await settle();
+    await tester.tap(find.byKey(const Key('ev_detail_studio_s-leg')));
+    await settle();
+
+    expect(find.byType(EvWallPage), findsOneWidget);
+    expect(find.text('Legendary Pictures'), findsOneWidget);
+    expect(openedQueries.last.scope, isA<ev.StudioWallScope>());
+    expect((openedQueries.last.scope as ev.StudioWallScope).studioId, 's-leg');
+
+    // Back returns to EvDetailPage again.
+    await tester.tap(find.byKey(const Key('ev_topbar_back')));
+    await settle();
+    expect(find.byKey(const Key('ev_detail_page')), findsOneWidget);
+  });
+}
+
+class _Stage4Accounts implements ev.EmbyViewAccounts {
+  final _changes = StreamController<ev.AccountSnapshot>.broadcast();
+  final _notices = StreamController<ev.ConnectionNoticeEvent>.broadcast();
+  @override
+  final ev.AccountSnapshot snapshot = const ev.AccountSnapshot(
+    phase: ev.AccountPhase.signedIn,
+    current: ev.AccountProfile(id: 'u1', displayName: 'User'),
+    profiles: [ev.AccountProfile(id: 'u1', displayName: 'User')],
+    sessionId: 'entry-wall-sess',
+  );
+  @override Stream<ev.AccountSnapshot> get changes => _changes.stream;
+  @override Stream<ev.ConnectionNoticeEvent> get connectionNotices => _notices.stream;
+  Future<void> close() async {
+    await _changes.close();
+    await _notices.close();
+  }
+  @override dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Stage4Prefs implements ev.EmbyViewPreferences {
+  final _changes = StreamController<ev.LocalPreferences>.broadcast();
+  @override
+  ev.LocalPreferences get current => const ev.LocalPreferences(detailTrailerDelay: null, themeMusic: false);
+  @override Stream<ev.LocalPreferences> get changes => _changes.stream;
+  Future<void> close() => _changes.close();
+  @override dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Stage4Immersion implements ev.ImmersionPlayback {
+  final _changes = StreamController<ev.ImmersionSnapshot>.broadcast();
+  @override ev.ImmersionSnapshot get snapshot => const ev.ImmersionSnapshot();
+  @override Stream<ev.ImmersionSnapshot> get changes => _changes.stream;
+  @override Widget videoSurface({Key? key}) => const SizedBox.shrink();
+  @override Future<void> showMutedVideo(ev.PreviewRef? video) async {}
+  @override Future<void> playTheme(ev.PreviewRef? song) async {}
+  @override Future<void> setThemeMuted(bool muted) async {}
+  @override Future<void> stop() async {}
+  Future<void> close() => _changes.close();
+}
+
+class _Stage4Playback implements ev.EmbyViewPlayback {
+  @override Future<void> prepare(String itemId, {String? mediaSourceId}) async {}
+  @override dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _SimpleWallListing implements ev.WallListing {
+  _SimpleWallListing(this.items);
+  final List<ev.MediaCard> items;
+  @override ev.WallInfo get info => ev.WallInfo(total: items.length);
+  @override
+  Future<ev.Page<ev.MediaCard>> page({required int offset, required int limit}) async =>
+      ev.Page(items: offset == 0 ? items : const [], total: items.length);
+}
+
+class _DetailWallData implements ev.EmbyViewData {
+  _DetailWallData({required this.detailValue, required this.wallItems, required this.onOpenWall});
+  final ev.MediaDetail detailValue;
+  final List<ev.MediaCard> wallItems;
+  final void Function(ev.WallQuery) onOpenWall;
+  @override Future<List<ev.ZoneTile>> zones() async => const [];
+  @override Future<ev.MediaDetail> detail(String itemId) async => detailValue;
+  @override Future<List<ev.PersonCredit>> people(String itemId) async => const [];
+  @override Future<List<ev.MediaCard>> similar(String itemId, {int limit = 16}) async => const [];
+  @override Future<ev.ThemeMedia> themeMedia(String itemId) async => const ev.ThemeMedia();
+  @override Future<ev.MediaQuality?> quality(String itemId) async => detailValue.card.quality;
+  @override Future<ev.WallListing> openWall(ev.WallQuery query) async {
+    onOpenWall(query);
+    return _SimpleWallListing(wallItems);
+  }
+  @override Future<ev.WallFacets> wallFacets(ev.WallQuery query) async => const ev.WallFacets();
+  @override dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

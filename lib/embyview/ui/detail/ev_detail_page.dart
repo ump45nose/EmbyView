@@ -19,8 +19,8 @@ class EvDetailPage extends StatefulWidget {
   const EvDetailPage({
     super.key, required this.itemId, this.enableAnimations = true,
     this.openVersionPopoverOnMount = false,
-    this.onOpenItem, this.onOpenCollection, this.onOpenPerson, this.onOpenPlaySettings,
-    this.onPlayTarget,
+    this.onOpenItem, this.onOpenCollection, this.onOpenPerson, this.onOpenWall,
+    this.onOpenExternalUrl, this.onOpenPlaySettings, this.onPlayTarget,
   });
   final String itemId;
   final bool enableAnimations;
@@ -28,6 +28,8 @@ class EvDetailPage extends StatefulWidget {
   final ValueChanged<String>? onOpenItem;
   final ValueChanged<String>? onOpenCollection;
   final void Function(String personId, {String? name, String? roleHint, MediaCard? sourceItem})? onOpenPerson;
+  final void Function(WallQuery query, {String? title})? onOpenWall;
+  final FutureOr<void> Function(Uri url)? onOpenExternalUrl;
   final VoidCallback? onOpenPlaySettings;
   final void Function(PlayTarget target, CardArtwork art, Rect? origin)? onPlayTarget;
   @override State<EvDetailPage> createState() => _EvDetailPageState();
@@ -92,7 +94,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
     _ownsChrome = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      scope.shell.updateChrome(hideTabs: true, hideAvatar: true, showBack: true, clearTitlePlate: true, rightActions: const [], topFade: 0, scrolled: false);
+      scope.shell.updateChrome(hideTabs: false, hideAvatar: true, showBack: true, clearTitlePlate: true, rightActions: const [], topFade: 0, scrolled: false);
       scope.stage..setMode(EvStageMode.detail, detailNoBlur: false)..setScrollProgress(0)..setVeilLifted(false)..clearPreviewBackdrop();
     });
     unawaited(_loadAll());
@@ -638,6 +640,43 @@ class _EvDetailPageState extends State<EvDetailPage> {
     _scope?.shell.onOpenPerson?.call(credit.id, name: credit.name, roleHint: credit.role, sourceItem: source);
   }
 
+  void _openWall(WallQuery query, {String? title}) {
+    if (widget.onOpenWall != null) {
+      widget.onOpenWall!(query, title: title);
+      return;
+    }
+    final shell = _scope?.shell;
+    if (shell?.onOpenWall != null) {
+      shell!.onOpenWall!(query, title: title);
+      return;
+    }
+    shell?.openWall(query, title: title);
+  }
+
+  void _openGenre(NamedRef ref) => _openWall(
+    (
+      scope: WallScope.genre(ref.id, name: ref.name),
+      sort: WallSort.title,
+      watched: WatchFilter.all,
+      genreId: null,
+      years: null,
+      technology: null,
+    ),
+    title: ref.name,
+  );
+
+  void _openStudio(NamedRef ref) => _openWall(
+    (
+      scope: WallScope.studio(ref.id, name: ref.name),
+      sort: WallSort.title,
+      watched: WatchFilter.all,
+      genreId: null,
+      years: null,
+      technology: null,
+    ),
+    title: ref.name,
+  );
+
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context), scope = _scope, d = _detail;
@@ -659,10 +698,14 @@ class _EvDetailPageState extends State<EvDetailPage> {
           )),
         )))),
       if (showTheme)
-        Positioned(right: s.rem(1.25), top: s.rem(0.875), child: ListenableBuilder(listenable: scope.immersion, builder: (_, _) {
+        Positioned(right: s.rem(1.25), top: s.rem(0.875), child: ListenableBuilder(listenable: Listenable.merge([scope.immersion, scope.shell, _scroll]), builder: (_, _) {
           final snap = scope.immersion.snapshot;
+          final topFade = _scroll.hasClients ? (_scroll.offset / 160.0).clamp(0.0, 1.0) : scope.shell.topFade;
           return snap.theme == PreviewState.failed ? const SizedBox.shrink()
-              : EvThemeCapsule(title: d.card.title, snapshot: snap, enableAnimations: widget.enableAnimations, onToggleMute: () => unawaited(scope.immersion.setThemeMuted(!snap.themeMuted)));
+              : EvOnImage(
+                  enabled: topFade < 0.75,
+                  child: EvThemeCapsule(title: d.card.title, snapshot: snap, enableAnimations: widget.enableAnimations, onToggleMute: () => unawaited(scope.immersion.setThemeMuted(!snap.themeMuted))),
+                );
         })),
       if (_versionPopoverOpen && d != null && d.versions.length > 1 && activeVer != null && _versionAnchorRect != null)
         Positioned.fill(
@@ -755,6 +798,10 @@ class _EvDetailPageState extends State<EvDetailPage> {
       EvDetailFactsSection(
         detail: d, seasons: _seasons, quality: effectiveQuality,
         subtitlesEnabled: subsOn, subtitleAvailability: _itemAvail, activeVersion: activeVer,
+        onOpenGenre: _openGenre,
+        onOpenStudio: _openStudio,
+        onOpenExternalUrl: widget.onOpenExternalUrl,
+        enableAnimations: widget.enableAnimations,
       ),
     ]);
   }

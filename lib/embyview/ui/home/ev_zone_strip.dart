@@ -124,13 +124,24 @@ class _ZoneTileCardState extends State<_ZoneTileCard> {
     0, 0, 0, 1, 0,
   ];
 
-  bool _hovered = false, _focused = false;
+  bool _hovered = false, _focused = false, _artFailed = false;
   bool get _hi => _hovered || _focused;
+
+  @override
+  void didUpdateWidget(_ZoneTileCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.zone.art?.cacheKey != widget.zone.art?.cacheKey) {
+      _artFailed = false;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvScale.of(context), isPaper = theme.isPaper;
     final zone = widget.zone, zoneColor = theme.zoneColor(zone.colorSlot);
+    final hasArt = zone.art != null && !_artFailed;
+    final paperHiWithArt = isPaper && _hi && hasArt;
+    final paperHiNoArt = isPaper && _hi && !hasArt;
     final radius = BorderRadius.circular(scale.rem(1.0)), countText = _formatCount(zone);
 
     final shadows = _hi
@@ -141,10 +152,15 @@ class _ZoneTileCardState extends State<_ZoneTileCard> {
     final borderColor = _hi
         ? (isPaper ? const Color(0xFF141413) : theme.focusColor)
         : (isPaper ? const Color(0xFFE8E6DC) : theme.line);
-    final titleColor = isPaper && _hi ? const Color(0xFFFFFFFF) : theme.ink;
-    final subColor = isPaper && _hi ? const Color.fromRGBO(255, 255, 255, 0.85) : (_hi ? theme.ink2 : theme.ink3);
+    final baseBg = paperHiNoArt
+        ? const Color(0xFFF5F2E8)
+        : (isPaper ? const Color(0xFFFFFFFF) : const Color(0xFF121216));
+    final titleColor = paperHiWithArt ? const Color(0xFFFFFFFF) : theme.ink;
+    final subColor = paperHiWithArt
+        ? const Color.fromRGBO(255, 255, 255, 0.86)
+        : (paperHiNoArt ? const Color(0xFF3D3D3A) : (_hi ? theme.ink2 : theme.ink3));
     final iconColor = isPaper
-        ? (_hi ? const Color(0xFFFFFFFF) : const Color(0xFF141413))
+        ? (paperHiWithArt ? const Color(0xFFFFFFFF) : const Color(0xFF141413))
         : (_hi ? zoneColor : theme.ink3);
 
     return Semantics(
@@ -173,7 +189,7 @@ class _ZoneTileCardState extends State<_ZoneTileCard> {
                 aspectRatio: 16.0 / 8.6,
                 child: AnimatedContainer(
                   duration: EvDurations.medium, curve: EvCurves.out,
-                  decoration: BoxDecoration(color: isPaper ? const Color(0xFFFFFFFF) : const Color(0xFF121216), borderRadius: radius, boxShadow: shadows),
+                  decoration: BoxDecoration(color: baseBg, borderRadius: radius, boxShadow: shadows),
                   child: ClipRRect(
                     borderRadius: radius,
                     child: LayoutBuilder(
@@ -185,7 +201,7 @@ class _ZoneTileCardState extends State<_ZoneTileCard> {
                         return Stack(
                           fit: StackFit.expand,
                           children: [
-                            if (zone.art != null)
+                            if (hasArt)
                               Positioned.fill(
                                 child: AnimatedOpacity(
                                   opacity: isPaper ? (_hi ? 1.0 : 0.0) : (_hi ? 1.0 : 0.9),
@@ -200,12 +216,43 @@ class _ZoneTileCardState extends State<_ZoneTileCard> {
                               child: IgnorePointer(
                                 child: AnimatedOpacity(
                                   opacity: _hi ? 1.0 : 0.0, duration: EvDurations.stage, curve: EvCurves.soft,
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      gradient: isPaper
-                                          ? const LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, stops: [0.0, 0.70], colors: [Color.fromRGBO(20, 20, 19, 0.72), Color.fromRGBO(20, 20, 19, 0.0)])
-                                          : LinearGradient(stops: const [0.0, 0.75], colors: [zoneColor.withValues(alpha: 0.50), zoneColor.withValues(alpha: 0.0)]),
-                                    ),
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          gradient: paperHiNoArt
+                                              ? RadialGradient(
+                                                  center: Alignment.bottomLeft,
+                                                  radius: 1.35,
+                                                  colors: [zoneColor.withValues(alpha: 0.34), const Color(0x00F5F2E8)],
+                                                )
+                                              : isPaper
+                                              ? const LinearGradient(
+                                                  begin: Alignment.bottomCenter,
+                                                  end: Alignment.topCenter,
+                                                  stops: [0.0, 0.68],
+                                                  colors: [Color.fromRGBO(20, 20, 19, 0.76), Color.fromRGBO(20, 20, 19, 0.0)],
+                                                )
+                                              : LinearGradient(
+                                                  stops: const [0.0, 0.75],
+                                                  colors: [zoneColor.withValues(alpha: 0.50), zoneColor.withValues(alpha: 0.0)],
+                                                ),
+                                        ),
+                                      ),
+                                      if (paperHiWithArt)
+                                        const DecoratedBox(
+                                          key: Key('ev_zone_paper_icon_vignette'),
+                                          decoration: BoxDecoration(
+                                            gradient: RadialGradient(
+                                              center: Alignment(-0.72, -0.64),
+                                              radius: 0.95,
+                                              stops: [0.0, 0.72],
+                                              colors: [Color.fromRGBO(20, 20, 19, 0.52), Color.fromRGBO(20, 20, 19, 0.0)],
+                                            ),
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ),
                               ),
@@ -262,7 +309,20 @@ class _ZoneTileCardState extends State<_ZoneTileCard> {
   }
 
   Widget _zoneImg(ArtworkRef art, bool isPaper) {
-    final img = Image(image: art.image, fit: BoxFit.cover, gaplessPlayback: true, filterQuality: FilterQuality.medium, errorBuilder: (_, _, _) => const SizedBox.shrink());
+    final img = Image(
+      image: art.image,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      filterQuality: FilterQuality.medium,
+      errorBuilder: (_, _, _) {
+        if (!_artFailed) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && !_artFailed) setState(() => _artFailed = true);
+          });
+        }
+        return const SizedBox.shrink();
+      },
+    );
     return (isPaper || _hi) ? img : ColorFiltered(colorFilter: const ColorFilter.matrix(_cinemaRestMatrix), child: img);
   }
 

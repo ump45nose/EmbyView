@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/ui/shell/ev_scope.dart';
+import 'package:moonfin/embyview/ui/stage/ev_stage_controller.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_primitives.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
@@ -121,12 +123,14 @@ class EvNoticeCapsule extends StatefulWidget {
   const EvNoticeCapsule({
     super.key,
     required this.notice,
+    this.onImageBackdrop,
     this.onRetry,
     this.onOpenServerSettings,
     this.onDismiss,
   });
 
   final EvNoticeState notice;
+  final bool? onImageBackdrop;
   final VoidCallback? onRetry;
   final VoidCallback? onOpenServerSettings;
   final VoidCallback? onDismiss;
@@ -240,12 +244,33 @@ class _EvNoticeCapsuleState extends State<EvNoticeCapsule>
 
   @override
   Widget build(BuildContext context) {
+    final scope = EvScope.maybeOf(context);
+    final listenable = scope != null
+        ? Listenable.merge([scope.stage, scope.shell])
+        : const AlwaysStoppedAnimation<int>(0);
+    return ListenableBuilder(
+      listenable: listenable,
+      builder: (context, _) {
+        final onImage = widget.onImageBackdrop ??
+            (scope != null &&
+                scope.stage.mode != EvStageMode.ambient &&
+                scope.stage.mode != EvStageMode.person &&
+                scope.shell.topFade < 0.75);
+        return EvOnImage(
+          enabled: onImage,
+          child: Builder(builder: _buildCapsule),
+        );
+      },
+    );
+  }
+
+  Widget _buildCapsule(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context);
     final notice = widget.notice;
     final isSwitched = notice.kind == EvNoticeKind.switched;
 
     final dotColor = isSwitched
-        ? (t.isPaper ? const Color(0xFF5F8A4E) : const Color(0xFF34C759))
+        ? (t.isPaper && !t.onImage ? const Color(0xFF5F8A4E) : const Color(0xFF34C759))
         : (t.isPaper ? const Color(0xFFD97757) : const Color(0xFFFFB547));
 
     final dotSize = s.rem(0.5);
@@ -405,6 +430,10 @@ class _NoticePillButtonState extends State<_NoticePillButton> {
     if (widget.primary) {
       fg = t.priFg;
       bg = hi && t.isPaper ? const Color(0xFF9F4829) : t.priBg;
+    } else if (t.isPaper && t.onImage) {
+      fg = const Color(0xFFFFFFFF);
+      bg = Color.fromRGBO(255, 255, 255, hi ? 0.24 : 0.14);
+      border = const Color.fromRGBO(255, 255, 255, 0.26);
     } else if (t.isPaper) {
       fg = t.ink;
       bg = hi ? const Color(0xFFF0EEE6) : const Color(0xFFFFFFFF);

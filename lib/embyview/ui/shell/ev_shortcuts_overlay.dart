@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/ui/shell/ev_scope.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
@@ -14,7 +16,7 @@ class EvShortcutEntry {
   const EvShortcutEntry({required this.keys, required this.label});
 
   /// Space-separated tokens matching `KEYS` / `kcap()` in `.spec/mockups/proto.js`.
-  /// Tokens `'或'` and `'…'` render as muted connector text; all others render as keycaps.
+  /// Tokens `'或'`, `'…'`, and `'未设置'` render as muted text; all others render as keycaps.
   final String keys;
   final String label;
 }
@@ -28,7 +30,88 @@ class EvShortcutGroup {
   final List<EvShortcutEntry> items;
 }
 
-/// Shared shortcut catalog ported directly from `KEYS` in `.spec/mockups/proto.js` L1570-1575.
+/// Fixed browse navigation shortcuts that cannot be remapped.
+const List<EvShortcutEntry> evFixedBrowseShortcuts = [
+  EvShortcutEntry(keys: '← → ↑ ↓', label: '移动焦点'),
+  EvShortcutEntry(keys: '回车', label: '打开'),
+  EvShortcutEntry(keys: '空格', label: '一瞥：预览选中的片子'),
+  EvShortcutEntry(keys: 'Esc', label: '返回上一页、关掉弹层'),
+  EvShortcutEntry(keys: '⌘ 1 … ⌘ 6', label: '首页和各分区'),
+];
+
+/// Fixed macOS window/system shortcuts that cannot be remapped.
+const List<EvShortcutEntry> evFixedWindowShortcuts = [
+  EvShortcutEntry(keys: '⌘ M', label: '最小化'),
+  EvShortcutEntry(keys: '⌘ Q', label: '退出 EmbyView'),
+];
+
+/// Builds shortcut reference groups reflecting the user's active [shortcuts].
+List<EvShortcutGroup> evBuildShortcutGroups([
+  ShortcutBindings shortcuts = const ShortcutBindings.defaults(),
+]) {
+  String keysFor(ShortcutAction action) {
+    final spec = shortcuts.keycapSpecFor(action);
+    return spec.isEmpty ? '未设置' : spec;
+  }
+
+  EvShortcutEntry entryFor(ShortcutAction action, {String? keysOverride}) =>
+      EvShortcutEntry(
+        keys: keysOverride ?? keysFor(action),
+        label: shortcutActionSpec(action).label,
+      );
+
+  final toggleKey = shortcuts.keycapSpecFor(ShortcutAction.toggleShortcuts);
+  final shortcutsSpec = toggleKey.isEmpty ? '未设置' : '? 或 $toggleKey';
+
+  return [
+    EvShortcutGroup(
+      title: '浏览',
+      items: [
+        ...evFixedBrowseShortcuts.take(4),
+        entryFor(ShortcutAction.openSearch),
+        entryFor(ShortcutAction.commandPalette),
+        evFixedBrowseShortcuts[4],
+        entryFor(ShortcutAction.navigateBack),
+      ],
+    ),
+    EvShortcutGroup(
+      title: '播放',
+      items: [
+        entryFor(ShortcutAction.playPause),
+        entryFor(ShortcutAction.seekBackward),
+        entryFor(ShortcutAction.seekForward),
+        entryFor(ShortcutAction.previousCue),
+        entryFor(ShortcutAction.nextCue),
+        entryFor(ShortcutAction.volumeUp),
+        entryFor(ShortcutAction.volumeDown),
+        entryFor(ShortcutAction.toggleMute),
+        entryFor(ShortcutAction.toggleFullscreen),
+        entryFor(ShortcutAction.toggleLearningMode),
+        entryFor(ShortcutAction.toggleScreenLock),
+      ],
+    ),
+    EvShortcutGroup(
+      title: '学习模式',
+      items: [
+        entryFor(ShortcutAction.learningPeek),
+        entryFor(ShortcutAction.learningLoopCue),
+        entryFor(ShortcutAction.learningCycleMask),
+        entryFor(ShortcutAction.learningAutoPause),
+        entryFor(ShortcutAction.learningWordFocus),
+      ],
+    ),
+    EvShortcutGroup(
+      title: '窗口',
+      items: [
+        entryFor(ShortcutAction.openSettings),
+        entryFor(ShortcutAction.toggleShortcuts, keysOverride: shortcutsSpec),
+        ...evFixedWindowShortcuts,
+      ],
+    ),
+  ];
+}
+
+/// Shared default shortcut catalog.
 const List<EvShortcutGroup> evShortcutGroups = [
   EvShortcutGroup(
     title: '浏览',
@@ -47,10 +130,26 @@ const List<EvShortcutGroup> evShortcutGroups = [
     title: '播放',
     items: [
       EvShortcutEntry(keys: '空格', label: '播放 / 暂停'),
-      EvShortcutEntry(keys: '← →', label: '后退 / 前进 10 秒'),
-      EvShortcutEntry(keys: '↑ ↓', label: '音量'),
+      EvShortcutEntry(keys: '←', label: '后退 10 秒'),
+      EvShortcutEntry(keys: '→', label: '前进 10 秒'),
+      EvShortcutEntry(keys: '[', label: '上一句'),
+      EvShortcutEntry(keys: ']', label: '下一句'),
+      EvShortcutEntry(keys: '↑', label: '调大音量'),
+      EvShortcutEntry(keys: '↓', label: '调小音量'),
       EvShortcutEntry(keys: 'M', label: '静音'),
       EvShortcutEntry(keys: 'F', label: '全屏'),
+      EvShortcutEntry(keys: 'L', label: '学习模式'),
+      EvShortcutEntry(keys: 'K', label: '锁定 / 解锁画面'),
+    ],
+  ),
+  EvShortcutGroup(
+    title: '学习模式',
+    items: [
+      EvShortcutEntry(keys: 'P', label: '偷看字幕 / 切换仅外语'),
+      EvShortcutEntry(keys: 'R', label: '单句复读'),
+      EvShortcutEntry(keys: 'H', label: '切换字幕遮罩'),
+      EvShortcutEntry(keys: 'A', label: '句末自动暂停'),
+      EvShortcutEntry(keys: 'W', label: '键盘选词'),
     ],
   ),
   EvShortcutGroup(
@@ -135,7 +234,7 @@ class EvKeycapSequence extends StatelessWidget {
       children: [
         for (var i = 0; i < tokens.length; i++) ...[
           if (i > 0) SizedBox(width: s.rem(0.3125)),
-          if (tokens[i] == '或' || tokens[i] == '…')
+          if (tokens[i] == '或' || tokens[i] == '…' || tokens[i] == '未设置')
             Padding(
               padding: EdgeInsets.symmetric(horizontal: s.rem(0.125)),
               child: Text(
@@ -159,11 +258,13 @@ class EvShortcutsOverlay extends StatefulWidget {
   const EvShortcutsOverlay({
     super.key,
     required this.onClose,
-    this.groups = evShortcutGroups,
+    this.groups,
+    this.shortcuts,
   });
 
   final VoidCallback onClose;
-  final List<EvShortcutGroup> groups;
+  final List<EvShortcutGroup>? groups;
+  final ShortcutBindings? shortcuts;
 
   @override
   State<EvShortcutsOverlay> createState() => _EvShortcutsOverlayState();
@@ -304,7 +405,20 @@ class _EvShortcutsOverlayState extends State<EvShortcutsOverlay>
                             children: [
                               _buildHeader(t, s),
                               SizedBox(height: s.rem(1.25)),
-                              _buildColumns(t, s),
+                              _buildColumns(
+                                t,
+                                s,
+                                widget.groups ??
+                                    evBuildShortcutGroups(
+                                      widget.shortcuts ??
+                                          EvScope.maybeOf(context)
+                                              ?.services
+                                              .preferences
+                                              .current
+                                              .shortcuts ??
+                                          const ShortcutBindings.defaults(),
+                                    ),
+                              ),
                             ],
                           ),
                         ),
@@ -348,15 +462,43 @@ class _EvShortcutsOverlayState extends State<EvShortcutsOverlay>
     ],
   );
 
-  Widget _buildColumns(EvTheme t, EvScale s) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      for (var i = 0; i < widget.groups.length; i++) ...[
-        if (i > 0) SizedBox(width: s.rem(2.5)),
-        Expanded(child: _buildGroupColumn(t, s, widget.groups[i])),
+  Widget _buildColumns(
+    EvTheme t,
+    EvScale s,
+    List<EvShortcutGroup> groups,
+  ) {
+    if (groups.length == 4) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: _buildGroupColumn(t, s, groups[0])),
+          SizedBox(width: s.rem(2.5)),
+          Expanded(child: _buildGroupColumn(t, s, groups[1])),
+          SizedBox(width: s.rem(2.5)),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildGroupColumn(t, s, groups[2]),
+                SizedBox(height: s.rem(1.5)),
+                _buildGroupColumn(t, s, groups[3]),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var i = 0; i < groups.length; i++) ...[
+          if (i > 0) SizedBox(width: s.rem(2.5)),
+          Expanded(child: _buildGroupColumn(t, s, groups[i])),
+        ],
       ],
-    ],
-  );
+    );
+  }
 
   Widget _buildGroupColumn(EvTheme t, EvScale s, EvShortcutGroup group) =>
       Column(

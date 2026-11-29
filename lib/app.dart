@@ -766,7 +766,8 @@ class _GlobalShortcutScopeState extends State<_GlobalShortcutScope>
     return matches.last.matchedLocation;
   }
 
-  bool _isPlayerRoute() => Destinations.isPlayerRoute(_currentRoutePath());
+  bool _isPlayerRoute() =>
+      EvPlayer.isOpening || Destinations.isPlayerRoute(_currentRoutePath());
 
   bool _routeReadsBackKey() =>
       Destinations.routeReadsBackKey(_currentRoutePath());
@@ -1350,6 +1351,7 @@ class _ConnectivityListenerState extends ConsumerState<_ConnectivityListener>
   }
 
   bool _onPlayerRoute() {
+    if (EvPlayer.isOpening) return true;
     final matches = appRouter.routerDelegate.currentConfiguration.matches;
     final path = matches.isEmpty ? '' : matches.last.matchedLocation;
     return Destinations.isPlayerRoute(path);

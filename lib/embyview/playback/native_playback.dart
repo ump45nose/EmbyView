@@ -64,8 +64,29 @@ class NativePlaybackSnapshot {
 class EmbyViewNativePlayback {
   EmbyViewNativePlayback(this.backend) {
     _subscription = backend.nativeEvents.listen((event) {
-      if (event['event'] != 'nativePlayback' &&
-          event['event'] != 'firstFrame') {
+      final kind = event['event'];
+      if (kind == 'nativeSubtitleCue') {
+        final gen = (event['sourceGeneration'] as num?)?.toInt() ?? 0;
+        final id = (event['id'] as String?) ?? '';
+        final primary = event['primaryText'] as String?;
+        final secondary = event['secondaryText'] as String?;
+        final hasAny =
+            (primary != null && primary.trim().isNotEmpty) ||
+            (secondary != null && secondary.trim().isNotEmpty);
+        final cue = hasAny && id.isNotEmpty
+            ? LiveNativeSubtitleCue(
+                id: id,
+                start: Duration(milliseconds: (event['startMs'] as num?)?.toInt() ?? 0),
+                end: Duration(milliseconds: (event['endMs'] as num?)?.toInt() ?? 0),
+                primaryText: primary,
+                secondaryText: secondary,
+                isBitmap: event['isBitmap'] == true,
+              )
+            : null;
+        _subtitleCues.add((sourceGeneration: gen, cue: cue));
+        return;
+      }
+      if (kind != 'nativePlayback' && kind != 'firstFrame') {
         return;
       }
       _snapshot = NativePlaybackSnapshot.fromWire(event);
@@ -75,9 +96,13 @@ class EmbyViewNativePlayback {
   final AetherBackend backend;
   late final StreamSubscription<Map<String, dynamic>> _subscription;
   final _changes = StreamController<NativePlaybackSnapshot>.broadcast();
+  final _subtitleCues =
+      StreamController<({int sourceGeneration, LiveNativeSubtitleCue? cue})>.broadcast();
   NativePlaybackSnapshot _snapshot = const NativePlaybackSnapshot();
   NativePlaybackSnapshot get snapshot => _snapshot;
   Stream<NativePlaybackSnapshot> get changes => _changes.stream;
+  Stream<({int sourceGeneration, LiveNativeSubtitleCue? cue})> get subtitleCues =>
+      _subtitleCues.stream;
   void configureNextSource({
     required int sourceGeneration,
     int? sessionCacheByteBudget,
@@ -99,6 +124,13 @@ class EmbyViewNativePlayback {
       });
   Future<void> setPictureInPicture(bool enabled) => backend
       .invokeNativeControl<void>('setPictureInPicture', {'enabled': enabled});
+  Future<void> setLearningSubtitleCapture({
+    required bool enabled,
+    required bool hideNative,
+  }) => backend.invokeNativeControl<void>('setLearningSubtitleCapture', {
+    'enabled': enabled,
+    'hideNative': hideNative,
+  });
   Future<void> loadExternalSubtitle(
     String url, {
     String? title,
@@ -121,6 +153,7 @@ class EmbyViewNativePlayback {
   Future<void> dispose() async {
     await _subscription.cancel();
     await _changes.close();
+    await _subtitleCues.close();
   }
 }
 

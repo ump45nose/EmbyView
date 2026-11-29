@@ -43,6 +43,8 @@ class _TestSession implements PlaybackSession {
   final List<Duration> seekCalls = [];
   final List<double> volumeCalls = [];
   final List<bool> muteCalls = [];
+  final List<double> speedCalls = [];
+  final List<VideoZoomMode> zoomCalls = [];
   final List<bool> fullscreenCalls = [];
   final List<bool> anime4kCalls = [];
   final List<double?> compareSplits = [];
@@ -64,6 +66,10 @@ class _TestSession implements PlaybackSession {
   @override Future<void> seekBy(Duration delta) async { seekByCalls.add(delta); emit(_copy(position: _snapshot.position + delta)); }
   @override Future<void> setVolume(double fraction) async { volumeCalls.add(fraction); emit(_copy(volume: fraction)); }
   @override Future<void> setMuted(bool muted) async { muteCalls.add(muted); emit(_copy(muted: muted)); }
+  @override Future<void> setPlaybackSpeed(double speed) async { speedCalls.add(speed); emit(_copy(playbackSpeed: speed)); }
+  @override Future<void> setZoomMode(VideoZoomMode mode) async { zoomCalls.add(mode); emit(_copy(zoomMode: mode)); }
+  @override Future<void> setNativeSubtitlesSuppressed(bool suppressed) async {}
+  @override Future<void> setLearningCapture({required bool enabled, required bool hideNative}) async {}
   @override Future<void> selectAudio(String trackId) async => emit(_copy(selectedAudioId: trackId));
   @override Future<void> selectSubtitle(String? trackId) async => emit(_copy(selectedSubtitleId: trackId, clearSub: trackId == null));
   @override Future<void> selectSecondarySubtitle(String? trackId) async => emit(_copy(secondarySubtitleId: trackId, clearSecondary: trackId == null));
@@ -83,6 +89,9 @@ class _TestSession implements PlaybackSession {
     Duration? position,
     double? volume,
     bool? muted,
+    double? playbackSpeed,
+    VideoZoomMode? zoomMode,
+    PlaybackStats? stats,
     String? selectedAudioId,
     String? selectedSubtitleId,
     bool clearSub = false,
@@ -112,6 +121,9 @@ class _TestSession implements PlaybackSession {
     subtitleSelectionNotice: subtitleSelectionNotice,
     volume: volume ?? _snapshot.volume,
     muted: muted ?? _snapshot.muted,
+    playbackSpeed: playbackSpeed ?? _snapshot.playbackSpeed,
+    zoomMode: zoomMode ?? _snapshot.zoomMode,
+    stats: stats ?? _snapshot.stats,
     nextEpisode: _snapshot.nextEpisode,
     creditsPrompt: creditsPrompt ?? _snapshot.creditsPrompt,
     fullscreenSupported: true,
@@ -207,25 +219,27 @@ class _StubDetailData implements EmbyViewData {
   @override dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
-PlaybackSnapshot _initialSnap() {
+// Japanese audio with Chinese subtitles auto-enters learning mode; pass a null
+// [audioLanguage] for plain playback.
+PlaybackSnapshot _initialSnap({String? audioLanguage = 'ja'}) {
   const ep9 = MediaCard(
     id: 'ep9', kind: MediaKind.episode, title: '出征的号角', seriesId: 's1', seasonId: 'sea1', episodeNumber: 9,
     duration: Duration(minutes: 24), overview: '决战前夜的故事。',
     quality: MediaQuality(origin: MediaOrigin.direct115, resolution: '1080p'),
   );
   const ep10 = MediaCard(id: 'ep10', kind: MediaKind.episode, title: '山脊破晓', seriesId: 's1', seasonId: 'sea1', episodeNumber: 10, overview: '新的黎明。');
-  return const PlaybackSnapshot(
+  return PlaybackSnapshot(
     generation: 1,
-    target: PlayTarget(itemId: 'ep9', seriesId: 's1', seasonId: 'sea1', episodeNumber: 9),
+    target: const PlayTarget(itemId: 'ep9', seriesId: 's1', seasonId: 'sea1', episodeNumber: 9),
     item: ep9,
     phase: PlaybackPhase.preparing,
-    position: Duration(minutes: 5),
-    duration: Duration(minutes: 24),
-    bufferedUntil: Duration(minutes: 12),
+    position: const Duration(minutes: 5),
+    duration: const Duration(minutes: 24),
+    bufferedUntil: const Duration(minutes: 12),
     nextEpisode: ep10,
     volume: 0.7,
-    audioTracks: [PlaybackTrack(id: 'ja', name: '日语', language: 'ja', source: PlaybackTrackSource.embedded)],
-    subtitleTracks: [PlaybackTrack(id: 'emb', name: '简体中文', language: 'zh', source: PlaybackTrackSource.embedded)],
+    audioTracks: [PlaybackTrack(id: 'ja', name: '日语', language: audioLanguage, source: PlaybackTrackSource.embedded)],
+    subtitleTracks: const [PlaybackTrack(id: 'emb', name: '简体中文', language: 'zh', source: PlaybackTrackSource.embedded)],
     selectedAudioId: 'ja',
     selectedSubtitleId: 'emb',
   );
@@ -349,7 +363,7 @@ void main() {
 
     expect(embyViewRegistration.stageFivePlayer, isNotNull);
 
-    final session = _TestSession(_initialSnap());
+    final session = _TestSession(_initialSnap(audioLanguage: null));
     final subPanel = _TestSubtitlePanel(const SubtitleSnapshot(generation: 1, cues: null));
     final subtitles = _TestSubtitles(subPanel);
     final playback = _TestPlayback(session);
@@ -890,7 +904,7 @@ void main() {
     expect(closed, 1);
   });
 
-  testWidgets('control bar chapters button opens chapters tab and tapping a chapter seeks session', (tester) async {
+  testWidgets('control bar sheet button opens bottom sheet chapters tab and tapping a chapter seeks session', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1440, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -931,17 +945,173 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 900));
 
-    await tester.tap(find.byKey(const Key('ev_player_tab_chapters')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 800));
-    expect(find.byKey(const Key('ev_panel_chapters_tab')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ev_player_chapters')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_player_bottom_sheet')), findsOneWidget);
+    expect(find.byKey(const Key('ev_sheet_pane_chapters')), findsOneWidget);
     expect(find.text('片头'), findsOneWidget);
     expect(find.text('第 2 章'), findsOneWidget);
     expect(find.text('决战时刻'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('ev_chapter_row_2')));
+    await tester.tap(find.byKey(const Key('ev_sheet_chapter_2')));
     await tester.pump();
     expect(session.seekCalls, [const Duration(minutes: 12)]);
+    expect(find.text('已跳转至 12:00'), findsOneWidget);
+
+    // Opening right panel closes bottom sheet; 4-tab adaptive header expands active tab.
+    await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).sheetOpen, isFalse);
+    expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).panelOpen, isTrue);
+    final activeTabW = tester.getSize(find.byKey(const Key('ev_panel_tab_subs'))).width;
+    final inactiveTabW = tester.getSize(find.byKey(const Key('ev_panel_tab_audio'))).width;
+    expect(activeTabW, greaterThan(inactiveTabW * 1.5));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('screen lock blocks Escape from exiting player until unlocked', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final session = _TestSession(_initialSnap()._withPhase(PlaybackPhase.playing));
+    var popped = false;
+
+    await tester.pumpWidget(
+      WidgetsApp(
+        color: const Color(0xFF000000),
+        onGenerateRoute: (_) => PageRouteBuilder<void>(
+          pageBuilder: (_, _, _) => PopScope(
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) popped = true;
+            },
+            child: EvThemeScope(
+              themeMode: ThemeMode.cinema,
+              child: EvPlayerPage(session: session),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
+
+    // Engage screen lock via the player lock button.
+    await tester.tap(find.byKey(const Key('ev_player_lock')));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(const Key('ev_lock_top_bar')), findsOneWidget);
+
+    // Pressing Escape while locked must NOT exit player; shows unlock hint toast instead.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(popped, isFalse);
+    expect(find.byType(EvPlayerPage), findsOneWidget);
+    expect(find.textContaining('已锁定画面'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('quick speed pill, video panel speed/zoom controls, and clickable tech stats popover work end-to-end', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final base = _initialSnap()._withPhase(PlaybackPhase.playing);
+    final session = _TestSession(
+      PlaybackSnapshot(
+        generation: base.generation,
+        target: base.target,
+        item: base.item,
+        phase: PlaybackPhase.playing,
+        position: base.position,
+        duration: base.duration,
+        bufferedUntil: base.bufferedUntil,
+        quality: const MediaQuality(
+          origin: MediaOrigin.direct115,
+          resolution: '4K',
+          videoRange: 'Dolby Vision',
+          audioLabel: 'TrueHD 7.1',
+        ),
+        stats: const PlaybackStats(
+          playMethod: PlaybackMethod.directPlay,
+          videoCodec: 'hevc',
+          videoProfile: 'Main 10',
+          videoWidth: 3840,
+          videoHeight: 2160,
+          videoFrameRate: 23.976,
+          videoRange: 'Dolby Vision',
+          videoBitrateBps: 38000000,
+          audioCodec: 'truehd',
+          audioChannelLayout: '7.1',
+          audioSampleRate: 48000,
+          container: 'mkv',
+          fileSizeBytes: 42 * 1024 * 1024 * 1024,
+          origin: MediaOrigin.direct115,
+        ),
+        audioTracks: base.audioTracks,
+        subtitleTracks: base.subtitleTracks,
+        selectedAudioId: base.selectedAudioId,
+        selectedSubtitleId: base.selectedSubtitleId,
+      ),
+    );
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(size: Size(1440, 900), devicePixelRatio: 1.0),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: EvThemeScope(
+            themeMode: ThemeMode.cinema,
+            child: EvPlayerPage(session: session),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
+
+    // 1. Quick speed button cycles 1.0 -> 1.25 and displays toast
+    expect(find.byKey(const Key('ev_player_speed')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ev_player_speed')));
+    await tester.pump();
+    expect(session.speedCalls, [1.25]);
+    expect(find.text('播放倍速 1.25x'), findsOneWidget);
+
+    // 2. Top-right tech pill opens stats popover; tapping blank area closes it WITHOUT pausing playback
+    await tester.tap(find.byKey(const Key('ev_player_tech_pill')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_stats_popover')), findsOneWidget);
+    expect(find.text('播放统计信息'), findsOneWidget);
+    expect(find.text('3840×2160'), findsOneWidget);
+
+    await tester.tapAt(const Offset(400, 400));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_stats_popover')), findsNothing);
+    expect(session.pauseCalls, 0);
+
+    // Re-open stats popover -> Esc closes popover without exiting player
+    await tester.tap(find.byKey(const Key('ev_player_tech_pill')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_stats_popover')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_stats_popover')), findsNothing);
+    expect(find.byType(EvPlayerPage), findsOneWidget);
+
+    // 3. Open panel -> switch to Video tab -> set speed 0.75 & zoom mode fill
+    await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ev_panel_tab_video')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_video_speed_seg')), findsOneWidget);
+    expect(find.byKey(const Key('ev_video_zoom_seg')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('ev_video_speed_0.75')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ev_video_zoom_fill')));
+    await tester.pumpAndSettle();
+    expect(session.speedCalls, [1.25, 0.75]);
+    expect(session.zoomCalls, [VideoZoomMode.fill]);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await session.close();

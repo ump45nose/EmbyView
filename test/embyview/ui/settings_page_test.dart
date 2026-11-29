@@ -1145,13 +1145,57 @@ void main() {
       }
       expect(find.byKey(const Key('ev_settings_keys_badge')), findsNothing);
 
-      // Clear OpenAI secret -> status flips to 缺少 and warning dot returns
+      // Translation is on demand: clearing its key changes its honest status,
+      // but does not raise a global warning when enabled search keys exist.
       await tester.tap(find.byKey(const Key('ev_secret_edit_openAi')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('ev_secret_clear_openAi')));
       await tester.pumpAndSettle();
       expect(env.prefs.setSecretCalls.last, (SecretKind.openAi, null));
-      expect(find.byKey(const Key('ev_settings_keys_badge')), findsOneWidget);
+      expect(find.descendant(
+        of: find.byKey(const Key('ev_secret_status_openAi')),
+        matching: find.text('缺少'),
+      ), findsOneWidget);
+      expect(find.byKey(const Key('ev_settings_keys_badge')), findsNothing);
+    });
+
+    testWidgets('missing key badge follows enabled subtitle search providers only', (tester) async {
+      final env = await _pumpSettings(tester,
+        initialSection: EvSettingsSection.subs,
+        initialPrefs: const LocalPreferences(
+          subtitleAutoMode: SubtitleAutoMode.off,
+          subtitleSources: {SubtitleSource.xunlei, SubtitleSource.anime},
+        ),
+        configuredSecrets: const {},
+      );
+      final badge = find.byKey(const Key('ev_settings_keys_badge'));
+      final assrt = find.byKey(const Key('ev_toggle_sub_assrt'));
+      final openSub = find.byKey(const Key('ev_toggle_sub_openSubtitles'));
+      expect(badge, findsNothing);
+      await tester.ensureVisible(assrt);
+      await tester.tap(assrt);
+      await tester.pumpAndSettle();
+      expect(badge, findsOneWidget);
+      await tester.tap(assrt);
+      await tester.pumpAndSettle();
+      expect(badge, findsNothing);
+      await tester.ensureVisible(openSub);
+      await tester.tap(openSub);
+      await tester.pumpAndSettle();
+      expect(badge, findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('ev_settings_nav_keys')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ev_secret_edit_openSubtitles')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.descendant(
+        of: find.byKey(const Key('ev_secret_input_openSubtitles')),
+        matching: find.byType(EditableText),
+      ), 'provider-test-key');
+      await tester.tap(find.byKey(const Key('ev_secret_save_openSubtitles')));
+      await tester.pumpAndSettle();
+      expect(badge, findsNothing);
+      expect(await env.prefs.configuredSecrets(), {SecretKind.openSubtitles});
     });
 
     testWidgets('translation key follows saved origin, drops old drafts, and ignores stale checks', (tester) async {
@@ -1236,12 +1280,12 @@ void main() {
       const channel = MethodChannel('embyview/asr');
       final messenger = tester.binding.defaultBinaryMessenger;
       final actions = <String>[];
-      const mib = 1024 * 1024;
+      const mb = 1000 * 1000;
       var state = 'notDownloaded', received = 0;
       messenger.setMockMethodCallHandler(channel, (call) async {
         switch (call.method) {
           case 'modelStatus':
-            return {'state': state, 'totalBytes': 547 * mib, 'receivedBytes': received * mib,
+            return {'state': state, 'totalBytes': 574 * mb, 'receivedBytes': received * mb,
               if (state == 'failed') 'error': '校验失败'};
           case 'downloadModel':
             state = 'downloading';
@@ -1256,13 +1300,13 @@ void main() {
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await _pumpSettings(tester, initialSection: EvSettingsSection.ai);
-      expect(find.textContaining('547 MiB'), findsOneWidget);
+      expect(find.textContaining('574 MB'), findsOneWidget);
       await tester.tap(find.text('下载模型'));
       await tester.pumpAndSettle();
-      received = 245;
+      received = 258;
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
-      expect(find.textContaining('245 / 547 MiB'), findsOneWidget);
+      expect(find.textContaining('258 / 574 MB'), findsOneWidget);
       expect(find.textContaining('45%'), findsOneWidget);
       await tester.tap(find.text('取消下载'));
       await tester.pumpAndSettle();
@@ -1275,7 +1319,7 @@ void main() {
       await tester.tap(find.text('重新下载'));
       await tester.pumpAndSettle();
       state = 'ready';
-      received = 547;
+      received = 574;
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
       expect(find.text('已就绪'), findsOneWidget);
@@ -1452,6 +1496,33 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('旧会话类型'), findsNothing);
       expect(find.byKey(const Key('ev_zone_facet_genre_g_scifi')), findsOneWidget);
+    });
+
+    testWidgets('AI translation inputs share equal 21rem width and save toast stays pinned above scroll', (tester) async {
+      await _pumpSettings(tester, initialSection: EvSettingsSection.ai);
+      final addrRect = tester.getRect(find.byKey(const Key('ev_ai_translation_address')));
+      final modelRect = tester.getRect(find.byKey(const Key('ev_ai_translation_model')));
+      expect(addrRect.width, closeTo(modelRect.width, 0.5));
+      expect(addrRect.left, closeTo(modelRect.left, 0.5));
+
+      final modelEditable = find.descendant(
+        of: find.byKey(const Key('ev_ai_translation_model')),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(modelEditable, 'gpt-4.1-mini');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('ev_ai_translation_save')));
+      await tester.pumpAndSettle();
+
+      final toastFinder = find.byKey(const Key('ev_settings_toast'));
+      expect(toastFinder, findsOneWidget);
+      final topBeforeScroll = tester.getTopLeft(toastFinder).dy;
+
+      // Scroll pane downward: pinned toast stays at exact same y coordinate.
+      await tester.drag(find.byType(SingleChildScrollView).last, const Offset(0, -320));
+      await tester.pumpAndSettle();
+      expect(toastFinder, findsOneWidget);
+      expect(tester.getTopLeft(toastFinder).dy, closeTo(topBeforeScroll, 0.5));
     });
   });
 }

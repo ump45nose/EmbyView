@@ -9,6 +9,8 @@ import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_widgets.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+export 'package:moonfin/embyview/ui/settings/ev_shortcuts_settings_pane.dart';
+
 T _nearest<T extends num>(T value, List<T> presets) {
   var best = presets.first;
   var minDiff = (value - best).abs();
@@ -1228,6 +1230,35 @@ class _EvSubtitlesSettingsPaneState extends State<EvSubtitlesSettingsPane> {
           ),
         ),
       ]),
+      EvSettingsGroup(title: '外语学习', children: [
+        EvSettingsRow(
+          title: '重点词表',
+          subtitle: '查词和生词本只显示选中词表的考试标签；柯林斯星级、牛津 3000 和词频始终显示',
+          bottom: Padding(
+            padding: EdgeInsets.only(top: s.rem(0.625)),
+            child: Wrap(spacing: s.rem(0.5), runSpacing: s.rem(0.5), children: [
+              for (final tag in ExamTag.values)
+                EvSettingsChip(
+                  key: Key('ev_learning_focus_${tag.name}'),
+                  label: tag.label,
+                  selected: prefs.learningFocusTags.contains(tag),
+                  onTap: () {
+                    final next = {...prefs.learningFocusTags};
+                    if (!next.remove(tag)) next.add(tag);
+                    widget.onUpdatePrefs(prefs.copyWith(learningFocusTags: Set.unmodifiable(next)));
+                  },
+                ),
+            ]),
+          ),
+        ),
+        _toggleRow(
+          'ev_toggle_learning_auto_save',
+          '点词自动加入生词本',
+          '点击或确认选词查释义时自动收藏到生词本',
+          prefs.learningAutoSaveWord,
+          (v) => widget.onUpdatePrefs(prefs.copyWith(learningAutoSaveWord: v)),
+        ),
+      ]),
       EvSettingsGroup(title: '在线检索来源', children: [
         for (final (src, title, sub) in sources)
           _toggleRow('ev_toggle_sub_${src.name}', title, sub, prefs.subtitleSources.contains(src), (v) {
@@ -1336,19 +1367,43 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
           keyNotice: widget.savingAddress ? '正在保存地址' : addressChanged || origin == null ? '请先保存地址' : null,
           configuredSecrets: widget.configuredSecrets, loadingSecrets: widget.loadingSecrets, onSaveSecret: widget.onSaveSecret,
           prefix: [
-            EvSettingsRow(title: '接口地址', subtitle: _addressError ?? '兼容 OpenAI 的服务地址',
+            EvSettingsRow(
+              title: '接口地址',
+              subtitle: _addressError ?? '兼容 OpenAI 的服务地址',
               subtitleColor: _addressError == null ? null : evDangerColor,
-              trailing: SizedBox(width: s.rem(22), child: EvSettingsTextField(
-                key: const Key('ev_ai_translation_address'), controller: _address, keyboardType: TextInputType.url,
-                onSubmitted: (_) => _applyTranslation()))),
-            EvSettingsRow(title: '翻译模型', subtitle: _modelError, subtitleColor: evDangerColor,
-              trailing: SizedBox(width: s.rem(22), child: Row(children: [
-                Expanded(child: EvSettingsTextField(key: const Key('ev_ai_translation_model'), controller: _model,
-                  onSubmitted: (_) => _applyTranslation())),
-                SizedBox(width: s.rem(0.5)),
-                EvButton.ghost(key: const Key('ev_ai_translation_save'), small: true,
-                  label: '保存配置', onPressed: changed && !widget.savingAddress ? _applyTranslation : null),
-              ]))),
+              trailing: SizedBox(
+                width: s.rem(21.0),
+                child: EvSettingsTextField(
+                  key: const Key('ev_ai_translation_address'),
+                  controller: _address,
+                  keyboardType: TextInputType.url,
+                  onSubmitted: (_) => _applyTranslation(),
+                ),
+              ),
+            ),
+            EvSettingsRow(
+              title: '翻译模型',
+              subtitle: _modelError ?? '用于双语字幕翻译与语境精讲的模型名称',
+              subtitleColor: _modelError == null ? null : evDangerColor,
+              trailing: SizedBox(
+                width: s.rem(21.0),
+                child: EvSettingsTextField(
+                  key: const Key('ev_ai_translation_model'),
+                  controller: _model,
+                  onSubmitted: (_) => _applyTranslation(),
+                ),
+              ),
+            ),
+            EvSettingsRow(
+              title: '保存服务配置',
+              subtitle: changed ? '地址或模型已修改，保存后生效' : '修改接口地址或模型后点击保存',
+              trailing: EvButton.ghost(
+                key: const Key('ev_ai_translation_save'),
+                small: true,
+                label: '保存配置',
+                onPressed: changed && !widget.savingAddress ? _applyTranslation : null,
+              ),
+            ),
           ]);
       }),
       EvSettingsGroup(title: '每月预算', children: [
@@ -1467,8 +1522,8 @@ class _AsrModelRowState extends State<_AsrModelRow> {
     final status = _status, state = status?.state;
     final received = status?.receivedBytes ?? 0, total = status?.totalBytes ?? 0;
     final progress = total > 0 ? (received / total).clamp(0.0, 1.0) : 0.0;
-    const mib = 1024 * 1024;
-    final size = total > 0 ? '${(total / mib).round()} MiB' : '约 547 MiB';
+    const mb = 1000 * 1000;
+    final size = total > 0 ? '${(total / mb).round()} MB' : '约 574 MB';
     final downloading = state == AsrModelState.downloading;
     final paused = state == AsrModelState.notDownloaded && received > 0;
     final label = switch (state) {
@@ -1488,7 +1543,7 @@ class _AsrModelRowState extends State<_AsrModelRow> {
     final detail = _error ?? status?.error;
     return EvSettingsRow(
       title: 'Whisper large-v3-turbo',
-      subtitle: ['Q5_0', downloading || paused ? '${(received / mib).floor()} / $size' : size,
+      subtitle: ['Q5_0', downloading || paused ? '${(received / mb).floor()} / $size' : size,
         '本机听写免费', ?detail].join(' · '),
       bottom: downloading ? EvMeterBar(progress: progress) : null,
       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -1636,52 +1691,6 @@ class _SecretGroupState extends State<_SecretGroup> {
           );
         }(),
     ]);
-  }
-}
-
-/// 10. Keyboard shortcuts pane (`settings:shortcuts`) mirroring `paneKeys` in `.spec/mockups/proto.js`.
-class EvShortcutsSettingsPane extends StatelessWidget {
-  const EvShortcutsSettingsPane({super.key, this.groups = evShortcutGroups});
-
-  final List<EvShortcutGroup> groups;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = EvTheme.of(context), s = EvScale.of(context);
-    return Column(
-      key: const Key('ev_settings_shortcuts_pane'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        evPaneTitle(t, s, '快捷键'),
-        for (final group in groups)
-          EvSettingsGroup(
-            title: group.title,
-            children: [
-              for (final item in group.items)
-                EvSettingsRow(
-                  title: item.label,
-                  trailing: EvKeycapSequence(item.keys),
-                ),
-            ],
-          ),
-        Padding(
-          padding: EdgeInsets.only(top: s.rem(0.25)),
-          child: Wrap(
-            key: const Key('ev_settings_shortcuts_note'),
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: s.rem(0.375),
-            runSpacing: s.rem(0.375),
-            children: [
-              Text('随时按', style: t.bodyStyle(s.font(0.9375), color: t.ink3)),
-              const EvKeycapSequence('?'),
-              Text('或', style: t.bodyStyle(s.font(0.9375), color: t.ink3)),
-              const EvKeycapSequence('⌘ /'),
-              Text('打开速查卡。', style: t.bodyStyle(s.font(0.9375), color: t.ink3)),
-            ],
-          ),
-        ),
-      ],
-    );
   }
 }
 

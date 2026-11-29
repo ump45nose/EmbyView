@@ -141,7 +141,11 @@ class _EvWallPageState extends State<EvWallPage> {
     final scope = EvScope.of(context);
     final first = _scope == null;
     final sessionChanged = _boundSessionId != scope.services.sessionId || !identical(_boundData, scope.services.data);
+    if (_scope != null && !identical(_scope!.shell, scope.shell) && identical(_scope!.shell.onClosePagePopover, _closePopoverIfOpen)) {
+      _scope!.shell.onClosePagePopover = null;
+    }
     _scope = scope;
+    scope.shell.onClosePagePopover = _closePopoverIfOpen;
     if (!identical(_guardedStage, scope.stage)) {
       _guardedStage?.removeListener(_enforceAmbientStage);
       _guardedStage = scope.stage;
@@ -197,6 +201,9 @@ class _EvWallPageState extends State<EvWallPage> {
 
   @override
   void dispose() {
+    if (_scope != null && identical(_scope!.shell.onClosePagePopover, _closePopoverIfOpen)) {
+      _scope!.shell.onClosePagePopover = null;
+    }
     _guardedStage?.removeListener(_enforceAmbientStage);
     _guardedStage = null;
     _scrollIdleTimer?.cancel();
@@ -229,6 +236,8 @@ class _EvWallPageState extends State<EvWallPage> {
     return switch (_query.scope) {
       ZoneWallScope(:final zoneId) => zoneId,
       FeatureWallScope(:final feature) => feature == HomeFeature.shortHighRated ? '100 分钟以内的高分电影' : '4K 杜比视界',
+      GenreWallScope(:final genreId, :final name) => (name != null && name.trim().isNotEmpty) ? name.trim() : genreId,
+      StudioWallScope(:final studioId, :final name) => (name != null && name.trim().isNotEmpty) ? name.trim() : studioId,
     };
   }
 
@@ -607,6 +616,12 @@ class _EvWallPageState extends State<EvWallPage> {
     }
   });
 
+  bool _closePopoverIfOpen() {
+    if (_openPopover == _WallPopover.none) return false;
+    _closePopover();
+    return true;
+  }
+
   void _closePopover() {
     if (_openPopover != _WallPopover.none) {
       setState(() {
@@ -780,43 +795,46 @@ class _EvWallPageState extends State<EvWallPage> {
             key: _stackKey,
             fit: StackFit.expand,
             children: [
-              CustomScrollView(
-                key: const Key('ev_wall_scroll_view'),
-                controller: _scrollController,
-                cacheExtent: vh * 0.18,
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      key: _headerKey,
-                      padding: EdgeInsets.fromLTRB(gutter, scale.rem(6.5), gutter, scale.rem(1.0)),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _buildHeaderRow(theme, scale, filterCount),
-                          if (applied.isNotEmpty)
-                            Padding(
-                              padding: EdgeInsets.only(top: scale.rem(0.75), bottom: scale.rem(0.5)),
-                              child: Wrap(
-                                key: const Key('ev_wall_applied_filters'),
-                                spacing: scale.rem(0.5), runSpacing: scale.rem(0.5),
-                                children: [
-                                  for (final c in applied)
-                                    EvWallChip(key: Key('ev_wall_applied_${c.key}'), label: c.label, selected: true, removable: true, onTap: c.remove),
-                                ],
-                              ),
-                            )
-                          else
-                            SizedBox(height: scale.rem(0.75)),
-                        ],
+              ExcludeFocus(
+                excluding: _openPopover != _WallPopover.none,
+                child: CustomScrollView(
+                  key: const Key('ev_wall_scroll_view'),
+                  controller: _scrollController,
+                  cacheExtent: vh * 0.18,
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        key: _headerKey,
+                        padding: EdgeInsets.fromLTRB(gutter, scale.rem(6.5), gutter, scale.rem(1.0)),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _buildHeaderRow(theme, scale, filterCount),
+                            if (applied.isNotEmpty)
+                              Padding(
+                                padding: EdgeInsets.only(top: scale.rem(0.75), bottom: scale.rem(0.5)),
+                                child: Wrap(
+                                  key: const Key('ev_wall_applied_filters'),
+                                  spacing: scale.rem(0.5), runSpacing: scale.rem(0.5),
+                                  children: [
+                                    for (final c in applied)
+                                      EvWallChip(key: Key('ev_wall_applied_${c.key}'), label: c.label, selected: true, removable: true, onTap: c.remove),
+                                  ],
+                                ),
+                              )
+                            else
+                              SizedBox(height: scale.rem(0.75)),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  if (_loadingWall && _listing == null) _buildGrid(gutter, metrics, placeholderCount: math.min(24, metrics.crossAxisCount * 3))
-                  else if (_error != null) SliverToBoxAdapter(child: _buildErrorState(theme, scale))
-                  else if (_total == 0) SliverToBoxAdapter(child: _buildEmptyState(theme, scale, filterCount))
-                  else _buildGrid(gutter, metrics),
-                  SliverToBoxAdapter(child: SizedBox(height: scale.rem(6.0))),
-                ],
+                    if (_loadingWall && _listing == null) _buildGrid(gutter, metrics, placeholderCount: math.min(24, metrics.crossAxisCount * 3))
+                    else if (_error != null) SliverToBoxAdapter(child: _buildErrorState(theme, scale))
+                    else if (_total == 0) SliverToBoxAdapter(child: _buildEmptyState(theme, scale, filterCount))
+                    else _buildGrid(gutter, metrics),
+                    SliverToBoxAdapter(child: SizedBox(height: scale.rem(6.0))),
+                  ],
+                ),
               ),
               if (_showAlphaBar)
                 Positioned(
@@ -845,27 +863,36 @@ class _EvWallPageState extends State<EvWallPage> {
               ),
               if (_openPopover != _WallPopover.none) ...[
                 Positioned.fill(
-                  child: GestureDetector(key: const Key('ev_wall_popover_scrim'), behavior: HitTestBehavior.translucent, onTap: _closePopover),
+                  child: EvModalScrim(
+                    key: const Key('ev_wall_popover_scrim'),
+                    onDismiss: _closePopover,
+                  ),
                 ),
                 if (_openPopover == _WallPopover.sort && sortAnchor != null)
                   Positioned(
                     right: sortAnchor.right,
                     top: sortAnchor.top,
-                    child: EvWallSortMenu(
-                      current: _query.sort,
-                      options: _facets.sorts,
-                      loading: _loadingFacets,
-                      onSelected: _selectSort,
+                    child: FocusScope(
+                      autofocus: true,
+                      child: EvWallSortMenu(
+                        current: _query.sort,
+                        options: _facets.sorts,
+                        loading: _loadingFacets,
+                        onSelected: _selectSort,
+                      ),
                     ),
                   ),
                 if (_openPopover == _WallPopover.filter && filterAnchor != null)
                   Positioned(
                     right: filterAnchor.right,
                     top: filterAnchor.top,
-                    child: EvWallFilterPopover(
-                      current: _query, facets: _facets, totalCount: _listing?.info.total,
-                      unit: _resolvedUnit, loading: _loadingFacets,
-                      onChanged: _applyQuery, onReset: _resetFilters, onClose: _closePopover,
+                    child: FocusScope(
+                      autofocus: true,
+                      child: EvWallFilterPopover(
+                        current: _query, facets: _facets, totalCount: _listing?.info.total,
+                        unit: _resolvedUnit, loading: _loadingFacets,
+                        onChanged: _applyQuery, onReset: _resetFilters, onClose: _closePopover,
+                      ),
                     ),
                   ),
               ],

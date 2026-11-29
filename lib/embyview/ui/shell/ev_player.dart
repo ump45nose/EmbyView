@@ -28,10 +28,31 @@ abstract final class EvPlayer {
 
   static PlaybackSession? _activeSession;
   static Future<void>? _closingSession;
+  static bool _externalCloseRequested = false;
+
+  static bool isClosingSession(PlaybackSession session) =>
+      identical(_activeSession, session) && _closingSession != null;
+
+  /// A clip in a different film replaces, rather than nests inside, the
+  /// active player. [open] receives the next target and drains the old session.
+  static bool replaceActiveTarget(BuildContext context, PlaybackSession session, PlayTarget target) {
+    if (!identical(_activeSession, session) ||
+        _closingSession != null ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return false;
+    }
+    Navigator.of(context).pop<PlayTarget>(target);
+    return true;
+  }
 
   /// Shared by returning from the player and application teardown. Keep the
   /// session registered until its final stop report has drained.
   static Future<void> closeActiveSession() {
+    _externalCloseRequested = true;
+    return _drainActiveSession();
+  }
+
+  static Future<void> _drainActiveSession() {
     final session = _activeSession;
     if (session == null) return Future<void>.value();
     return _closingSession ??= Future<void>.sync(session.close);
@@ -64,70 +85,94 @@ abstract final class EvPlayer {
     if (resolvedPlayback == null || navigator == null) return;
 
     _isOpening = true;
+    _externalCloseRequested = false;
     _lastOpenedAt = DateTime.now();
-    PlaybackSession? session;
     var entered = false;
     try {
       resolvedImmersion?.enterPlayer();
       entered = resolvedImmersion != null;
-      session = resolvedPlayback.open(target);
-      _activeSession = session;
-      final active = session;
-      final customBuilder = builder ?? pageBuilder;
-      await navigator.push<void>(PageRouteBuilder<void>(
-        opaque: true, barrierColor: const Color(0xFF000000),
-        transitionDuration: EvDurations.normal, reverseTransitionDuration: EvDurations.normal,
-        pageBuilder: (ctx, _, _) {
-          Widget buildPage(BuildContext innerCtx) =>
-              customBuilder?.call(innerCtx, active, origin: origin, art: art) ??
-              _defaultPage(innerCtx, active, origin: origin, art: art);
-          if (scope != null && EvScope.maybeOf(ctx) == null) {
-            return EvThemeScope(
-              preferences: scope.services.preferences,
-              child: EvScope(
-                services: scope.services,
-                stage: scope.stage,
-                immersion: scope.immersion,
-                shell: scope.shell,
-                child: Builder(builder: buildPage),
-              ),
-            );
-          }
-          return buildPage(ctx);
-        },
-        transitionsBuilder: (_, anim, _, child) => FadeTransition(
-          opacity: CurvedAnimation(parent: anim, curve: EvCurves.soft), child: child,
-        ),
-      ));
-    } finally {
-      if (session != null) {
+      PlayTarget? nextTarget = target;
+      while (nextTarget != null) {
+        final openingTarget = nextTarget;
+        nextTarget = null;
+        PlaybackSession? session;
         try {
-          // A queue may advance to another episode while the player is open.
-          final snapshot = session.snapshot;
-          final current = snapshot.target;
-          final targets = [target, PlayTarget(
-            itemId: current.itemId,
-            seriesId: current.seriesId ?? snapshot.item?.seriesId,
-            seasonId: current.seasonId,
-            episodeNumber: current.episodeNumber,
-          )];
-          await closeActiveSession();
-          if (scope?.services.data case final BrowseCacheInvalidator invalidator) {
-            invalidator.invalidateBrowseCache();
-          }
-          scope?.shell.notifyPlaybackEnded(EvPlaybackEnded(
-            scope.services.sessionId, scope.services.data, targets,
-          ));
-        } catch (e, st) {
-          debugPrint('[EvPlayer] Closing playback session failed: $e\n$st');
+          session = resolvedPlayback.open(openingTarget);
+          _activeSession = session;
+          final active = session;
+          final customBuilder = builder ?? pageBuilder;
+          final isOriginalTarget = identical(openingTarget, target);
+          final route = PageRouteBuilder<PlayTarget>(
+            opaque: true, barrierColor: const Color(0xFF000000),
+            transitionDuration: EvDurations.normal, reverseTransitionDuration: EvDurations.normal,
+            pageBuilder: (ctx, _, _) {
+              Widget buildPage(BuildContext innerCtx) =>
+                  customBuilder?.call(innerCtx, active,
+                      origin: isOriginalTarget ? origin : null, art: isOriginalTarget ? art : null) ??
+                  _defaultPage(innerCtx, active,
+                      origin: isOriginalTarget ? origin : null, art: isOriginalTarget ? art : null);
+              if (scope != null && EvScope.maybeOf(ctx) == null) {
+                return EvThemeScope(
+                  preferences: scope.services.preferences,
+                  child: EvScope(
+                    services: scope.services,
+                    stage: scope.stage,
+                    immersion: scope.immersion,
+                    shell: scope.shell,
+                    child: Builder(builder: buildPage),
+                  ),
+                );
+              }
+              return buildPage(ctx);
+            },
+            transitionsBuilder: (_, anim, _, child) => FadeTransition(
+              opacity: CurvedAnimation(parent: anim, curve: EvCurves.soft), child: child,
+            ),
+          );
+          nextTarget = await navigator.push<PlayTarget>(route);
+          if (nextTarget != null) await route.completed;
         } finally {
-          _activeSession = null;
-          _closingSession = null;
+          if (session != null) {
+            try {
+              final snapshot = session.snapshot;
+              final current = snapshot.target;
+              final targets = [openingTarget, PlayTarget(
+                itemId: current.itemId,
+                seriesId: current.seriesId ?? snapshot.item?.seriesId,
+                seasonId: current.seasonId,
+                episodeNumber: current.episodeNumber,
+              )];
+              await _drainActiveSession();
+              if (_externalCloseRequested) nextTarget = null;
+              if (scope?.services.data case final BrowseCacheInvalidator invalidator) {
+                invalidator.invalidateBrowseCache();
+              }
+              scope?.shell.notifyPlaybackEnded(EvPlaybackEnded(
+                scope.services.sessionId, scope.services.data, targets,
+              ));
+            } catch (e, st) {
+              nextTarget = null;
+              debugPrint('[EvPlayer] Closing playback session failed: $e\n$st');
+            } finally {
+              _activeSession = null;
+              _closingSession = null;
+            }
+          }
+        }
+        if (nextTarget != null) {
+          // A sign-out or changed user scope invalidates an old notebook jump.
+          if (!context.mounted || !navigator.mounted ||
+              !identical(EvScope.maybeOf(context)?.services, scope?.services)) {
+            break;
+          }
+          _lastOpenedAt = DateTime.now();
         }
       }
+    } finally {
       if (entered) resolvedImmersion?.exitPlayer();
       _lastOpenedAt = null;
       _isOpening = false;
+      _externalCloseRequested = false;
     }
   }
 

@@ -146,17 +146,23 @@ class SubtitleSnapshot {
   const SubtitleSnapshot({
     required this.generation,
     this.selectedTrackId,
+    this.secondaryTrackId,
     this.tracks = const [],
     this.cues,
+    this.secondaryCues,
     this.ai,
   });
 
   final int generation;
   final String? selectedTrackId;
+  final String? secondaryTrackId;
   final List<SubtitleTrackState> tracks;
 
   /// Null means the current track cannot supply dialogue; empty means no cues yet.
   final List<SubtitleCue>? cues;
+
+  /// Dialogue cues for the active secondary subtitle track, if available as text.
+  final List<SubtitleCue>? secondaryCues;
   final AiRun? ai;
 }
 

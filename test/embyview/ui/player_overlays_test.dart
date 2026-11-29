@@ -7,6 +7,7 @@ import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_credits_overlay.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_pause_overlay.dart';
+import 'package:moonfin/embyview/ui/player/overlays/ev_playback_stats_popover.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_player_toast.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_seek_feedback.dart';
 
@@ -707,6 +708,142 @@ void main() {
           expect(animatedOpacity.opacity, 0.0);
         }
       }
+    });
+  });
+
+  group('EvPlaybackStatsPopover', () {
+    const richStats = PlaybackStats(
+      playMethod: PlaybackMethod.directPlay,
+      videoCodec: 'hevc',
+      videoProfile: 'Main 10',
+      videoWidth: 3840,
+      videoHeight: 2160,
+      videoFrameRate: 23.976,
+      videoRange: 'Dolby Vision',
+      videoBitrateBps: 42000000,
+      audioCodec: 'truehd',
+      audioChannels: 8,
+      audioChannelLayout: '7.1',
+      audioSampleRate: 48000,
+      audioBitrateBps: 4500000,
+      subtitleTitle: '简体中文 · ASS',
+      subtitleFormat: 'ass',
+      subtitleSource: PlaybackTrackSource.nas,
+      container: 'mkv',
+      fileSizeBytes: 52 * 1024 * 1024 * 1024,
+      fileName: 'Dune.Part.Two.2024.2160p.mkv',
+      origin: MediaOrigin.direct115,
+    );
+
+    testWidgets('renders grouped playback, video, audio, subtitle stats and closes via button & scrim', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      var closed = 0;
+      const snap = PlaybackSnapshot(
+        generation: 1,
+        target: PlayTarget(itemId: 'mov-1'),
+        phase: PlaybackPhase.playing,
+        selectedSubtitleId: 'sub1',
+        stats: richStats,
+      );
+
+      await tester.pumpWidget(
+        _wrap(
+          child: EvPlaybackStatsPopover(
+            open: true,
+            snapshot: snap,
+            onClose: () => closed++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('ev_stats_popover')), findsOneWidget);
+      expect(find.text('播放统计信息'), findsOneWidget);
+      expect(find.text('直放'), findsOneWidget);
+      expect(find.text('46.5 Mbps'), findsOneWidget);
+      expect(find.text('115 网盘直连'), findsOneWidget);
+      expect(find.text('MKV · 52.0 GB'), findsOneWidget);
+      expect(find.text('HEVC · Main 10'), findsOneWidget);
+      expect(find.text('3840×2160'), findsOneWidget);
+      expect(find.text('23.976 fps'), findsOneWidget);
+      expect(find.text('杜比视界 · 10-bit'), findsOneWidget);
+      expect(find.text('TrueHD'), findsOneWidget);
+      expect(find.text('7.1'), findsOneWidget);
+      expect(find.text('48 kHz'), findsOneWidget);
+      expect(find.text('简体中文 · ASS'), findsOneWidget);
+      expect(find.text('ASS · NAS 本地'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('ev_stats_popover_close')));
+      await tester.pump();
+      expect(closed, 1);
+
+      await tester.tapAt(const Offset(100, 100));
+      await tester.pump();
+      expect(closed, 2);
+    });
+
+    testWidgets('gracefully hides missing fields, shows transcode reasons, and renders across cinema/paper & viewports', (tester) async {
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      const transcodeSnap = PlaybackSnapshot(
+        generation: 1,
+        target: PlayTarget(itemId: 'mov-2'),
+        phase: PlaybackPhase.playing,
+        stats: PlaybackStats(
+          playMethod: PlaybackMethod.transcode,
+          transcodeReasons: ['AudioCodecNotSupported'],
+          videoCodec: 'h264',
+          videoWidth: 1920,
+          videoHeight: 1080,
+          videoFrameRate: 24.0,
+          videoRange: 'SDR',
+        ),
+      );
+
+      for (final size in const [Size(900, 600), Size(1440, 900), Size(2560, 1440)]) {
+        for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
+          await tester.binding.setSurfaceSize(size);
+          await tester.pumpWidget(
+            _wrap(
+              themeMode: mode,
+              size: size,
+              child: EvPlaybackStatsPopover(
+                open: true,
+                snapshot: transcodeSnap,
+                onClose: () {},
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull, reason: 'size=$size mode=$mode');
+          expect(find.text('转码'), findsOneWidget);
+          expect(find.text('AudioCodecNotSupported'), findsOneWidget);
+          expect(find.text('H.264'), findsOneWidget);
+          expect(find.text('1920×1080'), findsOneWidget);
+          expect(find.text('24 fps'), findsOneWidget);
+          expect(find.text('音频'), findsNothing);
+        }
+      }
+
+      // Null stats fallback renders cleanly without throwing.
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      await tester.pumpWidget(
+        _wrap(
+          child: EvPlaybackStatsPopover(
+            open: true,
+            snapshot: const PlaybackSnapshot(
+              generation: 1,
+              target: PlayTarget(itemId: 'mov-empty'),
+              phase: PlaybackPhase.playing,
+            ),
+            onClose: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_stats_empty')), findsOneWidget);
     });
   });
 }

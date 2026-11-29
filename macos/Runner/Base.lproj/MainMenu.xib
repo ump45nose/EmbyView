@@ -203,6 +203,18 @@
                                     <action selector="embyViewSeekForward10:" target="Voe-Tx-rLC" id="evA-16-F10"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="上一句" id="evP-03-Prv">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="embyViewPreviousCue:" target="Voe-Tx-rLC" id="evA-16-Prv"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="下一句" id="evP-03-Nxc">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="embyViewNextCue:" target="Voe-Tx-rLC" id="evA-16-Nxc"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="下一集" id="evP-04-Nxt">
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <connections>

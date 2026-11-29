@@ -38,11 +38,30 @@ final class EvWallDestination extends EvShellDestination {
   final String? title;
   @override String? get activeTabId => switch (query.scope) {
     ZoneWallScope(:final zoneId) => zoneId,
-    FeatureWallScope() => null,
+    FeatureWallScope() || GenreWallScope() || StudioWallScope() => null,
   };
-  @override String get viewKey => 'wall:${query.scope}:${query.sort}:${query.watched}:${query.genreId}:${query.years?.from}-${query.years?.to}:${query.technology}:${title ?? ''}';
-  @override bool operator ==(Object other) => other is EvWallDestination && other.query == query && other.title == title;
-  @override int get hashCode => Object.hash('wall', query, title);
+  static String _scopeKey(WallScope scope) => switch (scope) {
+    ZoneWallScope(:final zoneId) => 'zone:$zoneId',
+    FeatureWallScope(:final feature) => 'feature:${feature.name}',
+    GenreWallScope(:final genreId) => 'genre:$genreId',
+    StudioWallScope(:final studioId) => 'studio:$studioId',
+  };
+  @override String get viewKey =>
+      'wall:${_scopeKey(query.scope)}:${query.sort.name}:${query.watched.name}:${query.genreId ?? ''}:${query.years?.from ?? ''}-${query.years?.to ?? ''}:${query.technology?.name ?? ''}:${title ?? ''}';
+  @override bool operator ==(Object other) =>
+      other is EvWallDestination &&
+      _scopeKey(other.query.scope) == _scopeKey(query.scope) &&
+      other.query.sort == query.sort &&
+      other.query.watched == query.watched &&
+      other.query.genreId == query.genreId &&
+      other.query.years?.from == query.years?.from &&
+      other.query.years?.to == query.years?.to &&
+      other.query.technology == query.technology &&
+      other.title == title;
+  @override int get hashCode => Object.hash(
+    'wall', _scopeKey(query.scope), query.sort, query.watched,
+    query.genreId, query.years?.from, query.years?.to, query.technology, title,
+  );
 }
 
 /// Zone title plate displayed on the left of [EvTopBar] (`.ptitle`).
@@ -86,12 +105,14 @@ class EvShellController extends ChangeNotifier {
     this.onOpenDetail,
     this.onOpenCollection,
     this.onOpenPerson,
+    this.onOpenWall,
     this.onOpenSearch,
     this.onOpenSettings,
     this.onOpenPlaySettings,
     this.onOpenAbout,
     this.onOpenServerSettings,
     this.onOpenUsers,
+    this.onOpenVocab,
     this.onOpenLook,
     this.onManageZones,
     this.onSignedOutToUserPicker,
@@ -127,6 +148,7 @@ class EvShellController extends ChangeNotifier {
   ValueChanged<String>? onOpenDetail;
   ValueChanged<String>? onOpenCollection;
   void Function(String personId, {String? name, String? roleHint, MediaCard? sourceItem})? onOpenPerson;
+  void Function(WallQuery query, {String? title})? onOpenWall;
   VoidCallback? onOpenSearch, onOpenSettings, onOpenPlaySettings, onOpenAbout, onOpenServerSettings;
 
   /// Routes collection cards to the collection page when registered, else detail.
@@ -137,12 +159,13 @@ class EvShellController extends ChangeNotifier {
     }
     onOpenDetail?.call(card.id);
   }
-  VoidCallback? onOpenUsers, onOpenLook, onManageZones;
+  VoidCallback? onOpenUsers, onOpenVocab, onOpenLook, onManageZones;
   VoidCallback? onSignedOutToUserPicker, onSignOut, onSwitchServer, onAddAccount;
   VoidCallback? onToggleCommandPalette, onGoHome, onRetryHome;
   FutureOr<void> Function()? onRetryConnection;
   bool Function()? onBack;
   bool Function()? onCloseAvatarMenu;
+  bool Function()? onClosePagePopover;
   ValueChanged<String>? onOpenZoneById;
   Future<void> Function()? onExportDiagnostics;
   EvPlayerMenuDelegate? Function()? activePlayerResolver;

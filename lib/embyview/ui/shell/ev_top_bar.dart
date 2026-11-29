@@ -212,7 +212,11 @@ class _EvTopBarState extends State<EvTopBar> with SingleTickerProviderStateMixin
           if (widget.enableWindowDrag && widget.windowDragBuilder != null)
             Positioned.fill(child: widget.windowDragBuilder!(context)),
           if (widget.showBack)
-            Positioned(left: scale.rem(5.75), top: scale.rem(0.875), child: _EvBackButton(onTap: widget.onBack))
+            Positioned(
+              left: scale.rem(5.75),
+              top: scale.rem(0.875),
+              child: EvOnImage(enabled: onImage, child: _EvBackButton(onTap: widget.onBack)),
+            )
           else if (widget.titlePlate != null)
             Positioned(left: scale.rem(5.75), top: scale.rem(0.875),
                 child: IgnorePointer(child: EvOnImage(enabled: onImage, child: _EvTitlePlate(plate: widget.titlePlate!)))),
@@ -225,7 +229,12 @@ class _EvTopBarState extends State<EvTopBar> with SingleTickerProviderStateMixin
                   duration: const Duration(milliseconds: 500), curve: EvCurves.out,
                   child: AnimatedOpacity(
                     opacity: widget.hideTabs ? 0.0 : 1.0, duration: const Duration(milliseconds: 400), curve: EvCurves.soft,
-                    child: _buildTabsPill(theme, scale),
+                    child: EvOnImage(
+                      enabled: onImage,
+                      child: Builder(
+                        builder: (pillCtx) => _buildTabsPill(EvTheme.of(pillCtx), scale),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -285,8 +294,8 @@ class _EvTopBarState extends State<EvTopBar> with SingleTickerProviderStateMixin
           children: [
             EvGlass(
               key: const Key('ev_topbar_tabs_pill'), borderRadius: BorderRadius.circular(999), padding: EdgeInsets.all(pad),
-              borderColor: theme.isPaper ? const Color(0xFFE8E6DC) : null,
-              shadows: theme.isPaper ? const [BoxShadow(offset: Offset(0, 1), blurRadius: 2, color: Color.fromRGBO(20, 20, 19, 0.05))] : null,
+              borderColor: (theme.isPaper && !theme.onImage) ? const Color(0xFFE8E6DC) : null,
+              shadows: (theme.isPaper && !theme.onImage) ? const [BoxShadow(offset: Offset(0, 1), blurRadius: 2, color: Color.fromRGBO(20, 20, 19, 0.05))] : null,
               child: AnimatedSize(
                 duration: const Duration(milliseconds: 350), curve: EvCurves.out, alignment: Alignment.center,
                 child: _tucked
@@ -489,16 +498,30 @@ class _EvTitlePlate extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvScale.of(context), accent = theme.zoneColor(plate.colorSlot);
     final sub = theme.bodyStyle(scale.font(0.8125), fontWeight: FontWeight.w500, color: theme.ink3).copyWith(fontFeatures: const [ui.FontFeature.tabularFigures()]);
+    final paperOnImg = theme.isPaper && theme.onImage;
     return Row(key: const Key('ev_topbar_title_plate'), mainAxisSize: MainAxisSize.min, children: [
       Container(
         width: scale.rem(2.75), height: scale.rem(2.75), padding: EdgeInsets.all(scale.rem(0.625)),
         decoration: BoxDecoration(
-          color: theme.isPaper ? const Color(0xFFFAF9F5) : accent.withValues(alpha: 0.16),
+          color: paperOnImg
+              ? const Color.fromRGBO(20, 20, 19, 0.48)
+              : (theme.isPaper ? const Color(0xFFFAF9F5) : accent.withValues(alpha: 0.16)),
           borderRadius: BorderRadius.circular(scale.rem(0.8125)),
-          border: Border.all(color: theme.isPaper ? const Color(0xFF141413) : accent.withValues(alpha: 0.32), width: theme.isPaper ? 1.25 : 1.0),
+          border: Border.all(
+            color: paperOnImg
+                ? const Color.fromRGBO(255, 255, 255, 0.24)
+                : (theme.isPaper ? const Color(0xFF141413) : accent.withValues(alpha: 0.32)),
+            width: theme.isPaper && !paperOnImg ? 1.25 : 1.0,
+          ),
           boxShadow: theme.isPaper ? [BoxShadow(offset: Offset(scale.rem(0.1875), scale.rem(0.1875)), color: accent)] : null,
         ),
-        child: EvIcon(EvIcons.byKey(plate.iconKey), size: scale.rem(1.5), color: theme.isPaper ? const Color(0xFF141413) : accent),
+        child: EvIcon(
+          EvIcons.byKey(plate.iconKey),
+          size: scale.rem(1.5),
+          color: paperOnImg
+              ? const Color(0xFFFAF9F5)
+              : (theme.isPaper ? const Color(0xFF141413) : accent),
+        ),
       ),
       SizedBox(width: scale.rem(0.75)),
       Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [

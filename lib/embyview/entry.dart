@@ -28,15 +28,19 @@ import 'data/build_info.dart';
 import 'data/diagnostics_exporter.dart';
 import 'data/emby_media_data.dart';
 import 'embyview.dart';
+import 'learning/ecdict_dictionary.dart';
+import 'learning/learning_service.dart';
 import 'playback/immersion.dart';
 import 'playback/moonfin_playback.dart';
 import 'playback/native_playback.dart';
 import 'prefs/machine_preferences.dart';
+import 'subtitles/store/subtitle_selection_store.dart';
 import 'subtitles/subtitle_service.dart';
 import 'ui/collection/ev_collection_page.dart';
 import 'ui/detail/ev_detail_page.dart';
 import 'ui/home/ev_home_page.dart';
 import 'ui/kit.dart';
+import 'ui/learning/ev_vocab_page.dart';
 import 'ui/login/ev_moonfin_login_backend.dart';
 import 'ui/palette/ev_command_palette.dart';
 import 'ui/person/ev_person_page.dart';
@@ -79,12 +83,14 @@ class EmbyViewSessionServices {
     required this.dispose,
     this.invalidate,
     this.subtitles,
+    this.learning,
   });
 
   final EmbyViewData data;
   final EmbyViewPlayback playback;
   final ImmersionPlayback immersion;
   final EmbyViewSubtitles? subtitles;
+  final EmbyViewLearning? learning;
 
   /// Revoke browsing and start stopping previews in the account event itself.
   final void Function()? invalidate;
@@ -185,6 +191,7 @@ EmbyViewRegistration _registerStageFour(EmbyViewRegistration registration) {
       return _EmbyViewRouteHost(initialEntry: _S4Settings(0, section: sec, openZoneEditor: qp['zedit'] == '1' || qp['zedit'] == 'true'));
     }),
     GoRoute(path: 'users', builder: (_, _) => const _EmbyViewRouteHost(initialEntry: _S4Users(0))),
+    GoRoute(path: 'vocab', builder: (_, _) => const _EmbyViewRouteHost(initialEntry: _S4Vocab(0))),
   ]);
   return registration;
 }
@@ -213,7 +220,7 @@ Widget buildStageFourTestShell({
   String? initialDetailId, bool openVersionPopoverOnMount = false,
   String? initialCollectionId, String? initialPersonId, String? initialPersonName,
   bool initialSearch = false, EvSettingsSection? initialSettings,
-  bool initialUsers = false, bool openZoneEditorOnMount = false,
+  bool initialUsers = false, bool initialVocab = false, bool openZoneEditorOnMount = false,
   bool showOnboardingOverlay = false,
   EvShellController? shellController,
   EvNoticeState? initialNotice,
@@ -234,7 +241,8 @@ Widget buildStageFourTestShell({
         ? _S4Person(0, initialPersonId, name: initialPersonName)
         : initialSearch ? const _S4Search(0)
         : initialSettings != null ? _S4Settings(0, section: initialSettings, openZoneEditor: openZoneEditorOnMount)
-        : initialUsers ? const _S4Users(0) : null,
+        : initialUsers ? const _S4Users(0)
+        : initialVocab ? const _S4Vocab(0) : null,
     showOnboardingOverlay: showOnboardingOverlay,
     shellController: shellController,
     initialNotice: initialNotice,
@@ -300,6 +308,8 @@ final class _S4Person extends _S4Entry { const _S4Person(super.id, this.personId
 final class _S4Search extends _S4Entry { const _S4Search(super.id, {this.zoneId, this.initialQuery}); final String? zoneId, initialQuery; }
 final class _S4Settings extends _S4Entry { const _S4Settings(super.id, {this.section = EvSettingsSection.account, this.openZoneEditor = false}); final EvSettingsSection section; final bool openZoneEditor; }
 final class _S4Users extends _S4Entry { const _S4Users(super.id); }
+final class _S4Vocab extends _S4Entry { const _S4Vocab(super.id); }
+final class _S4Wall extends _S4Entry { const _S4Wall(super.id, this.query, {this.title}); final WallQuery query; final String? title; }
 class _S4Cmd extends Intent { const _S4Cmd(this.kind); final String kind; }
 
 typedef _StageSnap = ({
@@ -401,12 +411,14 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     shell.onOpenDetail = _openDetail;
     shell.onOpenCollection = _openCollection;
     shell.onOpenPerson = _openPerson;
+    shell.onOpenWall = _openWall;
     shell.onOpenSearch = _openSearch;
     shell.onOpenSettings = _openSettings;
     shell.onOpenPlaySettings = () => _openSettings(section: EvSettingsSection.play);
     shell.onOpenAbout = () => _openSettings(section: EvSettingsSection.about);
     shell.onOpenServerSettings = () => _openSettings(section: EvSettingsSection.account);
     shell.onOpenUsers = _openUsers;
+    shell.onOpenVocab = _openVocab;
     shell.onOpenLook = () => _openSettings(section: EvSettingsSection.look);
     shell.onManageZones = () => _openSettings(section: EvSettingsSection.zones);
     shell.onSignedOutToUserPicker = _handleSignedOutToUserPicker;
@@ -427,12 +439,15 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     unawaited(_noticeSub?.cancel());
     _noticeSub = null;
     _prefs = services.preferences.current; _account = services.accounts.snapshot;
+    unawaited(EvMenuChannel.instance.syncShortcuts(_prefs.shortcuts));
     _prefsSub = services.preferences.changes.listen((next) {
       String sig(List<ZonePreference> zs) => zs.map((z) => '${z.id}:${z.name}:${z.iconKey}:${z.colorSlot}').join('|');
       final zc = sig(_prefs.zones) != sig(next.zones);
+      final sc = _prefs.shortcuts != next.shortcuts;
       if (!mounted) return;
       setState(() => _prefs = next);
       if (zc && !_shellMounted) unawaited(_loadZones(services, force: true));
+      if (sc) unawaited(EvMenuChannel.instance.syncShortcuts(next.shortcuts));
     });
     _accountsSub = services.accounts.changes.listen((next) { if (mounted) setState(() => _account = next); });
     _noticeSub = services.accounts.connectionNotices.listen(
@@ -614,6 +629,10 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     if (_shell.onCloseAvatarMenu?.call() == true) {
       return true;
     }
+    if ((_s4Stack.isEmpty || _s4Stack.lastOrNull?.entry is _S4Wall) &&
+        _shell.onClosePagePopover?.call() == true) {
+      return true;
+    }
     if (_isShowingOnboarding) {
       setState(() => _onboardingDismissedLocally = true);
       return true;
@@ -635,6 +654,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
 
   bool _onGlobalHardwareKey(KeyEvent event) {
     if (!mounted || event is! KeyDownEvent) return false;
+    if (EvMenuChannel.instance.isRecordingShortcut) return false;
     if (ModalRoute.of(context)?.isCurrent == false) return false;
     if (event.logicalKey == LogicalKeyboardKey.escape) {
       if (_shell.shortcutsOpen) {
@@ -651,11 +671,13 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     final action = evResolveShellMenuAction(
       event,
       isEditingText: evIsTextInputFocused(),
+      shortcuts: _prefs.shortcuts,
     );
     if (action == null) return false;
     return EvMenuChannel.instance.dispatchAction(
       action,
       source: EvMenuActionSource.keyboard,
+      keyEvent: event,
     );
   }
 
@@ -707,7 +729,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     final savedFocus = FocusManager.instance.primaryFocus;
     _closeOverlays(rebuild: false); _runtime.immersion.onCardHoverEnd();
     final saved = _captureSnap();
-    _shell.updateChrome(scrolled: false, topFade: 0.0);
+    _shell.updateChrome(scrolled: false, topFade: 0.0, rightActions: const []);
     setState(() => _s4Stack.add((entry: next, saved: saved, savedFocus: savedFocus)));
     _focusStageFourLater();
   }
@@ -720,6 +742,13 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
       _pushStageFour(_S4Person(_nextEntryId++, id, name: name, roleHint: roleHint, sourceItem: sourceItem));
     }
   }
+  void _openWall(WallQuery query, {String? title}) {
+    final top = _s4Stack.lastOrNull?.entry;
+    if (top is _S4Wall && EvWallDestination(top.query, title: top.title) == EvWallDestination(query, title: title)) {
+      return;
+    }
+    _pushStageFour(_S4Wall(_nextEntryId++, query, title: title));
+  }
   void _openSearch({String? zoneId, String? query}) {
     final top = _s4Stack.lastOrNull?.entry;
     if (top is _S4Search && top.zoneId == zoneId && query == null) { _closeOverlays(); return; }
@@ -731,6 +760,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     _pushStageFour(_S4Settings(_nextEntryId++, section: section, openZoneEditor: openZoneEditor));
   }
   void _openUsers() { _s4Stack.lastOrNull?.entry is _S4Users ? _closeOverlays() : _pushStageFour(_S4Users(_nextEntryId++)); }
+  void _openVocab() { _s4Stack.lastOrNull?.entry is _S4Vocab ? _closeOverlays() : _pushStageFour(_S4Vocab(_nextEntryId++)); }
 
   void _returnToShell(EvShellDestination target, VoidCallback navigate, {bool resetHero = false}) {
     _closeOverlays(rebuild: false);
@@ -919,7 +949,10 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
           ),
           if (shortcutsOpen)
             Positioned.fill(
-              child: EvShortcutsOverlay(onClose: _shell.closeShortcuts),
+              child: EvShortcutsOverlay(
+                onClose: _shell.closeShortcuts,
+                shortcuts: _prefs.shortcuts,
+              ),
             ),
         ]),
       ),
@@ -928,12 +961,14 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
 
   Widget _buildStageFourFrame(BuildContext context, _S4Entry entry) {
     final isBareChrome = entry is _S4Detail || entry is _S4Collection || entry is _S4Person;
+    final hideTabs = entry is _S4Collection || entry is _S4Person;
     final page = switch (entry) {
       _S4Detail(:final id, :final itemId, :final openVersionPopover) => EvDetailPage(
         key: ValueKey('s4_detail_${id}_$itemId'), itemId: itemId,
         openVersionPopoverOnMount: openVersionPopover,
         onOpenItem: _openDetail, onOpenCollection: _openCollection,
-        onOpenPerson: _openPerson, onOpenPlaySettings: () => _openSettings(section: EvSettingsSection.play)),
+        onOpenPerson: _openPerson, onOpenWall: _openWall,
+        onOpenPlaySettings: () => _openSettings(section: EvSettingsSection.play)),
       _S4Collection(:final id, :final collectionId) => EvCollectionPage(
         key: ValueKey('s4_collection_${id}_$collectionId'), collectionId: collectionId,
         onOpenItem: _openDetail),
@@ -941,6 +976,9 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
         key: ValueKey('s4_person_${id}_$personId'), personId: personId,
         personName: name, roleHint: roleHint, sourceItem: sourceItem,
         onOpenItem: _openDetail),
+      _S4Wall(:final id, :final query, :final title) => EvWallPage(
+        key: ValueKey('s4_wall_$id'), initialQuery: query, title: title,
+        onOpenItem: _shell.openCard),
       _S4Search(:final id, :final zoneId, :final initialQuery) => EvSearchPage(
         key: ValueKey('s4_search_$id'), zoneId: zoneId, initialQuery: initialQuery, onOpenItem: _openDetail, onOpenPalette: _palette.open),
       _S4Settings(:final id, :final section, :final openZoneEditor) => EvSettingsPage(
@@ -949,6 +987,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
       _S4Users(:final id) => EvUsersPage(
         key: ValueKey('s4_users_$id'), onSelected: _onUserSelected,
         onSignedOutToUserPicker: _handleSignedOutToUserPicker, onSwitchServer: _handleSwitchServer),
+      _S4Vocab(:final id) => EvVocabPage(key: ValueKey('s4_vocab_$id')),
     };
     return Builder(builder: (context) {
       final theme = EvTheme.of(context), scale = EvScale.of(context);
@@ -959,7 +998,9 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
         child: Actions(
           actions: <Type, Action<Intent>>{
             _S4Cmd: CallbackAction<_S4Cmd>(onInvoke: (i) {
-              if (i.kind == 'esc') { _handleUnifiedBack(); }
+              if (i.kind == 'esc' && !EvMenuChannel.instance.isRecordingShortcut) {
+                _handleUnifiedBack();
+              }
               return null;
             }),
           },
@@ -969,7 +1010,12 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
               color: theme.bg,
               child: Stack(fit: StackFit.expand, children: [
                 Positioned.fill(child: EvStage(controller: _runtime.stage, immersion: _runtime.immersion)),
-                Positioned.fill(child: page),
+                Positioned.fill(
+                  child: ExcludeFocus(
+                    excluding: _avatarMenuOpen && entry is! _S4Users && !isBareChrome,
+                    child: page,
+                  ),
+                ),
                 if (entry is! _S4Users)
                   Positioned(left: 0, right: 0, top: 0, child: ListenableBuilder(
                     listenable: Listenable.merge([_shell, _runtime.stage]),
@@ -977,20 +1023,27 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                       zones: _shell.zones, activeTabId: entry is _S4Search ? 'search' : null,
                       navigationStyle: _prefs.navigation, scrolled: _shell.scrolled, topFade: _shell.topFade,
                       onImageBackdrop: _runtime.stage.mode != EvStageMode.ambient && _runtime.stage.mode != EvStageMode.person, showBack: true,
-                      hideTabs: isBareChrome, hideAvatar: isBareChrome, showSearchTab: true,
+                      rightActions: entry is _S4Wall ? _shell.rightActions : const [],
+                      hideTabs: hideTabs, hideAvatar: isBareChrome, showSearchTab: true,
                       currentProfile: _account.current, avatarMenuOpen: _avatarMenuOpen,
                       windowDragBuilder: _buildMacWindowDragArea, onSelectTab: _selectStageFourTab,
                       onBack: _popStageFour, onAvatarTap: _toggleAvatarMenu,
                     ),
                   )),
                 if (_avatarMenuOpen && entry is! _S4Users && !isBareChrome) ...[
-                  Positioned.fill(child: GestureDetector(key: const Key('ev_avatar_menu_scrim'), behavior: HitTestBehavior.translucent, onTap: () => setState(() => _avatarMenuOpen = false))),
+                  Positioned.fill(
+                    child: EvModalScrim(
+                      key: const Key('ev_avatar_menu_scrim'),
+                      onDismiss: () => setState(() => _avatarMenuOpen = false),
+                    ),
+                  ),
                   Positioned(right: scale.rem(1.5), top: scale.rem(4.0), child: FocusScope(
                     node: _s4MenuScope,
                     child: EvAvatarMenu(
                       accounts: widget.services.accounts,
                       themeMode: _prefs.theme,
                       onSwitchUsers: _openUsers,
+                      onOpenVocab: _openVocab,
                       onOpenLook: () => _openSettings(section: EvSettingsSection.look),
                       onManageZones: () => _openSettings(section: EvSettingsSection.zones),
                       onOpenSettings: _openSettings,
@@ -1008,20 +1061,73 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
   }
 }
 
-EvWallDestination _wallDestinationFromRoute(GoRouterState state) {
-  final extra = state.extra;
+/// Serializes a [WallQuery] into a `/embyview/wall` URL with query parameters,
+/// supporting zone, feature, genre, and studio scopes cleanly.
+String embyViewWallRoute(WallQuery query, {String? title}) {
+  final params = <String, String>{};
+  switch (query.scope) {
+    case ZoneWallScope(:final zoneId):
+      if (zoneId.isNotEmpty) params['zone'] = zoneId;
+    case FeatureWallScope(:final feature):
+      params['feature'] = feature.name;
+    case GenreWallScope(:final genreId, :final name):
+      params['scope'] = 'genre';
+      params['scopeId'] = genreId;
+      if (name != null && name.trim().isNotEmpty) params['scopeName'] = name.trim();
+    case StudioWallScope(:final studioId, :final name):
+      params['scope'] = 'studio';
+      params['scopeId'] = studioId;
+      if (name != null && name.trim().isNotEmpty) params['scopeName'] = name.trim();
+  }
+  if (query.sort != WallSort.title) params['sort'] = query.sort.name;
+  if (query.watched != WatchFilter.all) params['watched'] = query.watched.name;
+  if (query.genreId != null && query.genreId!.isNotEmpty) params['genre'] = query.genreId!;
+  if (query.years?.from != null) params['from'] = '${query.years!.from}';
+  if (query.years?.to != null) params['to'] = '${query.years!.to}';
+  if (query.technology != null) params['tech'] = query.technology!.name;
+  final resolvedTitle = title?.trim();
+  if (resolvedTitle != null && resolvedTitle.isNotEmpty) params['title'] = resolvedTitle;
+  return Uri(
+    path: '$embyViewHomePath/wall',
+    queryParameters: params.isEmpty ? null : params,
+  ).toString();
+}
+
+/// Parses a `/embyview/wall` URI (and optional [extra]) into an [EvWallDestination].
+EvWallDestination evWallDestinationFromUri(Uri uri, {Object? extra}) {
   if (extra is EvWallDestination) return extra;
-  final qp = state.uri.queryParameters;
-  final title = qp['title'];
+  final qp = uri.queryParameters;
+  final rawTitle = qp['title']?.trim();
+  final title = (rawTitle != null && rawTitle.isNotEmpty) ? rawTitle : null;
   if (extra is WallQuery) return EvWallDestination(extra, title: title);
+
+  final scopeType = qp['scope']?.trim().toLowerCase();
+  final scopeId = qp['scopeId']?.trim();
+  final rawScopeName = (qp['scopeName'] ?? qp['name'] ?? title)?.trim();
+  final scopeName = (rawScopeName != null && rawScopeName.isNotEmpty) ? rawScopeName : null;
 
   final featureName = qp['feature'];
   final feature = featureName == null
       ? null
       : HomeFeature.values.where((f) => f.name == featureName).firstOrNull;
-  final scope = feature != null
-      ? WallScope.feature(feature)
-      : WallScope.zone(qp['zone'] ?? '');
+  final explicitGenreScopeId = qp['genreId']?.trim();
+  final explicitStudioScopeId = (qp['studio'] ?? qp['studioId'])?.trim();
+
+  final WallScope scope;
+  if (scopeType == 'genre' && scopeId != null && scopeId.isNotEmpty) {
+    scope = WallScope.genre(scopeId, name: scopeName);
+  } else if (scopeType == 'studio' && scopeId != null && scopeId.isNotEmpty) {
+    scope = WallScope.studio(scopeId, name: scopeName);
+  } else if (explicitGenreScopeId != null && explicitGenreScopeId.isNotEmpty) {
+    scope = WallScope.genre(explicitGenreScopeId, name: scopeName);
+  } else if (explicitStudioScopeId != null && explicitStudioScopeId.isNotEmpty) {
+    scope = WallScope.studio(explicitStudioScopeId, name: scopeName);
+  } else if (feature != null) {
+    scope = WallScope.feature(feature);
+  } else {
+    scope = WallScope.zone(qp['zone'] ?? '');
+  }
+
   final sort =
       WallSort.values.where((s) => s.name == qp['sort']).firstOrNull ??
       WallSort.title;
@@ -1037,6 +1143,13 @@ EvWallDestination _wallDestinationFromRoute(GoRouterState state) {
       ? null
       : TechFilter.values.where((t) => t.name == qp['tech']).firstOrNull;
 
+  final effectiveTitle = title ??
+      switch (scope) {
+        GenreWallScope(:final name) => name,
+        StudioWallScope(:final name) => name,
+        ZoneWallScope() || FeatureWallScope() => null,
+      };
+
   return EvWallDestination(
     (
       scope: scope,
@@ -1046,9 +1159,12 @@ EvWallDestination _wallDestinationFromRoute(GoRouterState state) {
       years: years,
       technology: technology,
     ),
-    title: title,
+    title: effectiveTitle,
   );
 }
+
+EvWallDestination _wallDestinationFromRoute(GoRouterState state) =>
+    evWallDestinationFromUri(state.uri, extra: state.extra);
 
 class _EmbyViewRouteHost extends StatelessWidget {
   const _EmbyViewRouteHost({this.destination, this.initialEntry});
@@ -1119,6 +1235,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
       if (EvBuildInfo.current.commit.isNotEmpty) 'commit': EvBuildInfo.current.commit,
     },
   );
+  registerEcdictLicense();
   final dependencies = GetIt.instance;
   final sessions = dependencies<SessionRepository>();
   late final EmbyViewEntry entry;
@@ -1183,6 +1300,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         mainPlaybackChanges: manager.state.playingStream,
       );
       final settings = preferences.current;
+      final subtitleMemory = SubtitleSelectionMemory(profileScopeId: profileId);
       final playback = MoonfinPlaybackAdapter(
         manager: manager,
         client: client,
@@ -1195,6 +1313,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         userPreferences: dependencies.isRegistered<UserPreferences>()
             ? dependencies<UserPreferences>()
             : null,
+        subtitleMemory: subtitleMemory,
         prefetch115: settings.preResolve115,
         autoNext: settings.autoPlayNext,
         sessionCacheByteBudget: settings.readAheadBytes,
@@ -1206,20 +1325,33 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         ),
         isAnimeItem: data.isAnimePlaybackItem,
       );
-      final subtitles = subtitleRuntime.bind(profileId, data, client);
-      Future<void>? stoppingImmersion, closingSubtitles;
+      final subtitles = subtitleRuntime.bind(
+        profileId,
+        data,
+        client,
+        subtitleMemory: subtitleMemory,
+      );
+      final learning = EmbyViewLearningService(
+        profileScopeId: profileId,
+        preferences: () => preferences.current,
+        readTranslationKey: preferences.readTranslationKey,
+      );
+      Future<void>? stoppingImmersion, closingSubtitles, closingLearning;
       return EmbyViewSessionServices(
         data: data,
         playback: playback,
         immersion: immersion,
         subtitles: subtitles,
+        learning: learning,
         invalidate: () {
           closingSubtitles ??= subtitles.close();
+          closingLearning ??= learning.close();
           data.dispose();
           stoppingImmersion ??= immersion.stop();
           // Observe errors immediately; dispose still awaits the original result.
           unawaited(stoppingImmersion!.catchError((_) {}));
           unawaited(closingSubtitles!.catchError((_) {}));
+          unawaited(closingLearning!.catchError((_) {}));
         },
         dispose: () async {
           try {
@@ -1231,11 +1363,15 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
               await (closingSubtitles ??= subtitles.close());
             } finally {
               try {
-                await stoppingImmersion;
-                await immersion.close();
+                await (closingLearning ??= learning.close());
               } finally {
-                data.dispose();
-                await native.dispose();
+                try {
+                  await stoppingImmersion;
+                  await immersion.close();
+                } finally {
+                  data.dispose();
+                  await native.dispose();
+                }
               }
             }
           }
@@ -1387,6 +1523,7 @@ class EmbyViewEntry extends ChangeNotifier {
           playback: created.playback,
           immersion: created.immersion,
           subtitles: created.subtitles,
+          learning: created.learning,
         );
         try {
           final subtitles = registration.stageTwoSubtitles?.call(base);
@@ -1399,6 +1536,7 @@ class EmbyViewEntry extends ChangeNotifier {
             playback: created.playback,
             immersion: created.immersion,
             subtitles: subtitles,
+            learning: created.learning,
           );
           EvDiagnosticsLog.instance.record(
             'app',

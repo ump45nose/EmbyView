@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/contracts/internal/authorized_resources.dart';
+import 'package:moonfin/embyview/contracts/learning.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/playback.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
@@ -63,6 +64,18 @@ void main() {
     final restored = await MachinePreferences.open();
     expect(await restored.readTranslationKey(gateway), 'gateway-test');
     await restored.close();
+  });
+
+  test('configured secrets only reports keys actually stored, even with an invalid translation address', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'embyview.secret.openAi': 'legacy-official',
+      'embyview.secret.assrt': '   ',
+      'embyview.secret.openSubtitles': 'provider-key',
+    });
+    final prefs = await MachinePreferences.open();
+    await prefs.update(const LocalPreferences(translationBaseUrl: 'invalid'));
+    expect(await prefs.configuredSecrets(), {SecretKind.openSubtitles});
+    await prefs.close();
   });
 
   test('old preferences take the standard translation defaults and keep unrelated choices', () async {
@@ -393,5 +406,23 @@ void main() {
     expect(cleared.current.browseBgmCustomPath, isNull);
     expect(cleared.current.browseBgmCustomName, isNull);
     await cleared.close();
+  });
+
+  test('focus word lists default to GRE/TOEFL/IELTS for old data and persist changes', () async {
+    SharedPreferences.setMockInitialValues({
+      'embyview.machine.v1': '{"theme":"paper","learningFastLookup":false}',
+    });
+    final prefs = await MachinePreferences.open();
+    expect(prefs.current.learningFocusTags, {ExamTag.gre, ExamTag.toefl, ExamTag.ielts});
+    await prefs.update(prefs.current.copyWith(learningFocusTags: const {ExamTag.cet6, ExamTag.gre}));
+    await prefs.close();
+    final restored = await MachinePreferences.open();
+    expect(restored.current.learningFocusTags, {ExamTag.gre, ExamTag.cet6});
+    expect(restored.current.theme, ThemeMode.paper);
+    await restored.update(restored.current.copyWith(learningFocusTags: const {}));
+    await restored.close();
+    final empty = await MachinePreferences.open();
+    expect(empty.current.learningFocusTags, isEmpty);
+    await empty.close();
   });
 }

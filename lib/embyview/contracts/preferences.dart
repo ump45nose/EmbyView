@@ -1,5 +1,7 @@
 import 'accounts.dart';
+import 'learning.dart';
 import 'media.dart';
+import 'shortcuts.dart';
 import 'subtitles.dart';
 
 enum ThemeMode { cinema, paper, automatic }
@@ -185,6 +187,9 @@ class LocalPreferences {
     this.translationBaseUrl = defaultTranslationBaseUrl,
     this.translationModel = defaultTranslationModel,
     this.monthlyBudgetMicros = 30000000,
+    this.learningAutoSaveWord = true,
+    this.learningFocusTags = defaultLearningFocusTags,
+    this.shortcuts = const ShortcutBindings.defaults(),
     this.mediaFolder = const MediaFolderStatus(
       state: MediaFolderState.unconfigured,
     ),
@@ -227,6 +232,11 @@ class LocalPreferences {
   final String translationBaseUrl;
   final String translationModel;
   final int monthlyBudgetMicros;
+  final bool learningAutoSaveWord;
+
+  /// Exam word lists whose tags the lookup card and notebook show.
+  final Set<ExamTag> learningFocusTags;
+  final ShortcutBindings shortcuts;
   final MediaFolderStatus mediaFolder;
   final List<ZonePreference> zones;
 
@@ -263,6 +273,9 @@ class LocalPreferences {
     String? translationBaseUrl,
     String? translationModel,
     int? monthlyBudgetMicros,
+    bool? learningAutoSaveWord,
+    Set<ExamTag>? learningFocusTags,
+    ShortcutBindings? shortcuts,
     MediaFolderStatus? mediaFolder,
     List<ZonePreference>? zones,
   }) => LocalPreferences(
@@ -307,6 +320,9 @@ class LocalPreferences {
     translationBaseUrl: translationBaseUrl ?? this.translationBaseUrl,
     translationModel: translationModel ?? this.translationModel,
     monthlyBudgetMicros: monthlyBudgetMicros ?? this.monthlyBudgetMicros,
+    learningAutoSaveWord: learningAutoSaveWord ?? this.learningAutoSaveWord,
+    learningFocusTags: learningFocusTags ?? this.learningFocusTags,
+    shortcuts: shortcuts ?? this.shortcuts,
     mediaFolder: mediaFolder ?? this.mediaFolder,
     zones: zones ?? this.zones,
   );

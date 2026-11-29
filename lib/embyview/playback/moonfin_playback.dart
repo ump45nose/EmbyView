@@ -20,6 +20,7 @@ import '../contracts/playback.dart';
 import '../contracts/preferences.dart';
 import '../data/diagnostics_exporter.dart';
 import '../data/media_mapper.dart';
+import '../subtitles/store/subtitle_selection_store.dart';
 import 'native_playback.dart';
 import 'playback_diagnostics.dart';
 import 'playback_subtitle_input.dart';
@@ -41,6 +42,7 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
     this.beforeOpen,
     this.preferences,
     this.userPreferences,
+    this.subtitleMemory,
     this.systemLocaleLanguage,
     this.userAgent = embyViewPlaybackUserAgent,
     this.prefetch115 = true,
@@ -88,6 +90,7 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
   final Future<void> Function()? beforeOpen;
   final LocalPreferences Function()? preferences;
   final UserPreferences? userPreferences;
+  final SubtitleSelectionMemory? subtitleMemory;
   final String? Function()? systemLocaleLanguage;
   final String userAgent;
   final bool prefetch115;
@@ -112,6 +115,7 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
   Future<void> _handoff = Future.value();
   Future<void>? _dispose;
   void Function()? _restoreManager;
+  bool _lastSubtitleDisableWasForExternal = false;
   static int _sourceGeneration = 0;
 
   String get _currentServer => client.baseUrl;
@@ -266,6 +270,11 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
       return series != null && series.isNotEmpty ? series : null;
     }
 
+    String currentItemId() => playbackItemId(manager.queueService.currentItem);
+
+    String? currentMediaSourceId() =>
+        manager.currentResolution?.mediaSourceId ?? _active?._target.mediaSourceId;
+
     SessionTrackChoices sessionChoices({required bool includeExplicitAudio}) =>
         SessionTrackChoices(
           explicitAudioIndex:
@@ -276,7 +285,9 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
           audioIndex: manager.lastExplicitAudioIndex,
           audioTitle: manager.lastExplicitAudioTitle,
           subtitleLanguage: manager.lastExplicitSubtitleLanguage,
-          subtitleEnabled: manager.lastExplicitSubtitleEnabled,
+          subtitleEnabled: _lastSubtitleDisableWasForExternal
+              ? null
+              : manager.lastExplicitSubtitleEnabled,
         );
 
     SeriesTrackPreference readSeriesAudio(String? seriesId) =>
@@ -305,6 +316,22 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
       List<Map<String, dynamic>> audioStreams,
       int? explicitIndex,
     ) {
+      if (explicitIndex == null && subtitleMemory != null) {
+        final itemId = currentItemId();
+        final remembered = subtitleMemory!.get(
+          itemId,
+          mediaSourceId: currentMediaSourceId(),
+        );
+        if (remembered != null) {
+          if (remembered.off) return -1;
+          if (remembered.isExternal) return -1;
+          final matched = _matchRememberedSubtitleStream(
+            subtitleStreams,
+            remembered,
+          );
+          if (matched != null) return matched;
+        }
+      }
       final seriesId = currentSeriesId();
       return selectEmbyViewSubtitleIndex(
         subtitleStreams: subtitleStreams,
@@ -411,6 +438,49 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
     session._recordSourceError(error, source: source, remote: remote);
   }
 
+  static int? _matchRememberedSubtitleStream(
+    List<Map<String, dynamic>> subtitleStreams,
+    RememberedSubtitleChoice remembered,
+  ) {
+    final streams = subtitleStreams
+        .where((s) => s['Type'] == 'Subtitle' && s['Index'] is num)
+        .toList();
+    if (streams.isEmpty) return null;
+    final normLang = remembered.language?.trim().toLowerCase();
+    final normTitle = remembered.title?.trim().toLowerCase();
+    final normCodec = remembered.codec?.trim().toLowerCase();
+    if (remembered.streamIndex != null) {
+      final exact = streams
+          .where((s) => (s['Index'] as num).toInt() == remembered.streamIndex)
+          .firstOrNull;
+      if (exact != null) {
+        final sLang = (exact['Language'] as String?)?.trim().toLowerCase();
+        if (normLang == null || normLang.isEmpty || sLang == normLang) {
+          return (exact['Index'] as num).toInt();
+        }
+      }
+    }
+    if (normTitle != null && normTitle.isNotEmpty) {
+      final byTitle = streams.where((s) {
+        final title = (s['DisplayTitle'] ?? s['Title'] ?? '').toString().trim().toLowerCase();
+        if (title != normTitle) return false;
+        if (normCodec != null && normCodec.isNotEmpty) {
+          final c = (s['Codec'] as String?)?.trim().toLowerCase();
+          if (c != null && c != normCodec) return false;
+        }
+        return true;
+      }).firstOrNull;
+      if (byTitle != null) return (byTitle['Index'] as num).toInt();
+    }
+    if (normLang != null && normLang.isNotEmpty) {
+      final byLang = streams
+          .where((s) => (s['Language'] as String?)?.trim().toLowerCase() == normLang)
+          .firstOrNull;
+      if (byLang != null) return (byLang['Index'] as num).toInt();
+    }
+    return null;
+  }
+
   /// Called before replacing an authenticated client. This waits for the old
   /// manager's Stop and any late progress completion before releasing bindings.
   Future<void> dispose() => _dispose ??= () async {
@@ -471,6 +541,9 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
   int? _pendingExternal;
   String? _liveSubtitleId, _previousSubtitleId;
   bool _wantsLiveSubtitle = false, _liveRendererReady = false;
+  bool _nativeSubtitlesSuppressed = false;
+  bool _learningCaptureEnabled = false;
+  LiveNativeSubtitleCue? _liveNativeSubtitle;
   int _subtitleChoice = 0;
   ({int revision, String message})? _subtitleSelectionNotice;
   int _audioChoice = 0, _transportRevision = 0;
@@ -495,6 +568,9 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
   MediaCard? _item;
   MediaCard? _next;
   MediaQuality? _quality;
+  VideoZoomMode _zoomMode = VideoZoomMode.fit;
+  PlaybackStats? _stats;
+  Object? _statsKey;
   PlaybackSubtitleSource? _subtitleSource;
   NativePlaybackSnapshot _native = const NativePlaybackSnapshot();
   Object? _lastSourceError;
@@ -531,6 +607,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
   Future<void> _runStart({Duration? startPosition}) async {
     _bind();
     try {
+      await _owner.subtitleMemory?.ensureLoaded();
       final raw = await _owner.client.itemsApi.getItem(_target.itemId);
       if (!_current) return;
       _raw = raw;
@@ -648,6 +725,13 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
         }
         _emit();
       }),
+      _owner.native.subtitleCues.listen((event) {
+        if (!_current || !_acceptNativeEvents || event.sourceGeneration != _subtitleSource?.generation) {
+          return;
+        }
+        _liveNativeSubtitle = event.cue;
+        _emit();
+      }),
       _owner.native.backend.remoteCommandStream.listen((event) {
         if (!_current) return;
         switch (event['event']) {
@@ -692,6 +776,8 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       _raw = raw;
       _item = _owner._mapper.card(raw);
       _quality = null;
+      _stats = null;
+      _statsKey = null;
       _chapters = const [];
       _retryUsed = false;
       _animeOverride = null;
@@ -707,6 +793,9 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       _native = const NativePlaybackSnapshot();
       _acceptNativeEvents = false;
       _resetSecondarySelection();
+      _nativeSubtitlesSuppressed = false;
+      _learningCaptureEnabled = false;
+      _liveNativeSubtitle = null;
       _externalSubtitles.clear();
       ++_subtitleMediaEpoch;
       _indexedExternalIds.clear();
@@ -751,6 +840,9 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
     _reopenedWithoutSubtitles = reopensForSubtitle && disablesSubtitles;
     _clearLiveSubtitle();
     _resetSecondarySelection();
+    _nativeSubtitlesSuppressed = false;
+    _learningCaptureEnabled = false;
+    _liveNativeSubtitle = null;
     _native = NativePlaybackSnapshot(sourceGeneration: generation);
     _acceptNativeEvents = true;
     if (_subtitleSource?.mediaSourceId != result.mediaSourceId) {
@@ -772,6 +864,11 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
         seriesId != null &&
         seriesId.isNotEmpty &&
         (_owner.userPreferences?.getSeriesSubtitlePreference(seriesId).isNone ?? false);
+    final rememberedOff =
+        _owner.subtitleMemory
+            ?.get(_target.itemId, mediaSourceId: result.mediaSourceId)
+            ?.off ==
+        true;
     _subtitleSource = PlaybackSubtitleSource(
       generation: generation,
       target: _target,
@@ -782,7 +879,11 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       itemFilePath: playbackItemPath(item),
       subtitleSwitchFrom: reopensForSubtitle ? subtitleSwitchFrom : null,
       mediaSourceFilePath: source?['Path'] as String?,
-      subtitlesExplicitlyDisabled: _manager.lastExplicitSubtitleEnabled == false || seriesSubOff,
+      subtitlesExplicitlyDisabled:
+          (!_owner._lastSubtitleDisableWasForExternal &&
+              _manager.lastExplicitSubtitleEnabled == false) ||
+          seriesSubOff ||
+          rememberedOff,
     );
     _snapshot = PlaybackSnapshot(
       generation: generation,
@@ -790,8 +891,11 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       item: _item,
       mediaSourceId: result.mediaSourceId,
       firstFrameLatency: _firstFrame,
+      zoomMode: _zoomMode,
       phase: PlaybackPhase.opening,
     );
+    _stats = null;
+    _statsKey = null;
     _sources.add(_subtitleSource);
     _record('resolved');
     _emit();
@@ -805,18 +909,21 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
         .where((source) => source['Id'].toString() == result.mediaSourceId)
         .firstOrNull;
     final chapterRows = source?['Chapters'] as List? ?? raw['Chapters'] as List? ?? const [];
-    _chapters =
-        chapterRows
-            .whereType<Map>()
-            .map(
-              (chapter) => ChapterMark(
-                start: Duration(microseconds: ((chapter['StartPositionTicks'] as num?)?.toInt() ?? 0) ~/ 10),
-                name: chapter['Name'] as String?,
-              ),
-            )
-            .toList()
-          ..sort((a, b) => a.start.compareTo(b.start));
-    for (final chapter in chapterRows.whereType<Map>()) {
+    final chapterMaps = chapterRows.whereType<Map>().toList();
+    _chapters = [
+      for (var i = 0; i < chapterMaps.length; i++)
+        ChapterMark(
+          start: Duration(microseconds: ((chapterMaps[i]['StartPositionTicks'] as num?)?.toInt() ?? 0) ~/ 10),
+          name: chapterMaps[i]['Name'] as String?,
+          index: i,
+          thumbnail: _owner._mapper.chapterImage(
+            _target.itemId,
+            i,
+            chapterMaps[i]['ImageTag'] as String?,
+          ),
+        ),
+    ]..sort((a, b) => a.start.compareTo(b.start));
+    for (final chapter in chapterMaps) {
       final name = '${chapter['MarkerType'] ?? ''} ${chapter['Name'] ?? ''}'.toLowerCase();
       if (name.contains('credits') || name.contains('片尾')) {
         final ticks = (chapter['StartPositionTicks'] as num?)?.toInt();
@@ -827,7 +934,13 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       }
     }
     _manager.setChapterStarts(_chapters.map((c) => c.start).toList());
-    _quality = _sourceQuality(result);
+    _quality = _sourceQuality(
+      result,
+      audioIndex: _manager.audioStreamIndex,
+      server: _owner._currentServer,
+      itemPath: raw['Path'] as String?,
+    );
+    _syncStats(result);
     _emit();
     unawaited(_thumbnails.load(_target.itemId, result.mediaSourceId, raw).catchError((_) {}));
     unawaited(_loadCredits(generation));
@@ -980,6 +1093,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
         server: _owner._currentServer,
         itemPath: _raw['Path'] as String?,
       );
+      _syncStats(resolution);
     }
     // Aether can emit an empty clock while its old item is being stopped,
     // including after a failed replacement. Keep the last resumable point.
@@ -1038,6 +1152,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       selectedAudioId: trackId(_manager.audioStreamIndex),
       secondarySubtitleId: _secondaryId,
       subtitleOverlayId: _wantsLiveSubtitle && _liveRendererReady ? _liveSubtitleId : null,
+      liveNativeSubtitle: _liveNativeSubtitle,
       subtitleSelectionNotice: _subtitleSelectionNotice,
       selectedSubtitleId: _wantsLiveSubtitle
           ? _liveSubtitleId
@@ -1048,6 +1163,10 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
           : trackId(_manager.subtitleStreamIndex),
       volume: (_manager.volume / 100).clamp(0.0, 1.0),
       muted: _manager.isMuted,
+      playbackSpeed: state.playbackSpeed > 0 ? state.playbackSpeed : 1.0,
+      zoomMode: _zoomMode,
+      stats: _stats,
+      nativeSubtitlesSuppressed: _nativeSubtitlesSuppressed,
       nextEpisode: _next,
       creditsStart: credits,
       creditsPrompt: _creditsDismissed
@@ -1096,8 +1215,140 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
     return int.parse(parts[1]);
   }
 
+  String get _zoomModeWire => switch (_zoomMode) {
+    VideoZoomMode.fit => 'fit',
+    VideoZoomMode.fill => 'autoCrop',
+    VideoZoomMode.stretch => 'stretch',
+  };
+
+  void _syncStats(StreamResolutionResult? resolution) {
+    if (resolution == null) {
+      _stats = null;
+      _statsKey = null;
+      return;
+    }
+    final audioIdx = _manager.audioStreamIndex;
+    final subIdx = _manager.subtitleStreamIndex;
+    final origSize = _native.anime4k.originalSize;
+    final key = (
+      resolution,
+      _raw,
+      audioIdx,
+      subIdx,
+      _selectedExternal,
+      _wantsLiveSubtitle,
+      _liveSubtitleId,
+      _pendingExternal,
+      _quality?.origin,
+      origSize?.width,
+      origSize?.height,
+    );
+    if (_statsKey == key) return;
+    _statsKey = key;
+
+    String? nonEmpty(dynamic value) {
+      if (value == null) return null;
+      final trimmed = value.toString().trim();
+      return trimmed.isEmpty ? null : trimmed;
+    }
+
+    String? basename(String? path) {
+      if (path == null || path.trim().isEmpty) return null;
+      final parts = path.trim().split(RegExp(r'[/\\]'));
+      return parts.where((p) => p.isNotEmpty).lastOrNull;
+    }
+
+    final source = (_raw['MediaSources'] as List? ?? const [])
+        .whereType<Map>()
+        .where((s) => s['Id']?.toString() == resolution.mediaSourceId)
+        .map((s) => s.cast<String, dynamic>())
+        .firstOrNull;
+    final streams = resolution.mediaStreams.isNotEmpty
+        ? resolution.mediaStreams
+        : records(source?['MediaStreams'] ?? _raw['MediaStreams']);
+
+    final delivered = resolution.deliveredFormat;
+    final video = streams.where((s) => s['Type'] == 'Video').firstOrNull;
+    final audios = streams.where((s) => s['Type'] == 'Audio').toList();
+    final effectiveAudioIdx = audioIdx ?? resolution.selectedAudioStreamIndex;
+    final audio = effectiveAudioIdx == null
+        ? audios.where((s) => s['IsDefault'] == true).firstOrNull ?? audios.firstOrNull
+        : audios.where((s) => (s['Index'] as num?)?.toInt() == effectiveAudioIdx).firstOrNull ??
+            audios.firstOrNull;
+
+    String? subtitleTitle;
+    String? subtitleFormat;
+    PlaybackTrackSource? subtitleSource;
+    if (_wantsLiveSubtitle && _liveSubtitleId != null) {
+      subtitleTitle = '简体中文 · AI 生成';
+      subtitleSource = PlaybackTrackSource.ai;
+    } else if (_selectedExternal != null &&
+        _selectedExternal! >= 0 &&
+        _selectedExternal! < _externalSubtitles.length) {
+      final ext = _externalSubtitles[_selectedExternal!];
+      subtitleTitle = nonEmpty(ext.title) ?? '外挂字幕';
+      subtitleFormat = nonEmpty(ext.codec);
+      subtitleSource = ext.source;
+    } else if (_pendingExternal == null && subIdx != null && subIdx >= 0) {
+      final sub = streams
+          .where((s) => s['Type'] == 'Subtitle' && (s['Index'] as num?)?.toInt() == subIdx)
+          .firstOrNull;
+      if (sub != null) {
+        subtitleTitle = nonEmpty(sub['DisplayTitle']) ?? nonEmpty(sub['Title']) ?? nonEmpty(sub['Language']);
+        subtitleFormat = nonEmpty(sub['Codec']);
+        subtitleSource = sub['IsExternal'] == true
+            ? PlaybackTrackSource.embyExternal
+            : PlaybackTrackSource.embedded;
+      }
+    }
+
+    final playMethod = switch (resolution.playMethod) {
+      StreamPlayMethod.directPlay => PlaybackMethod.directPlay,
+      StreamPlayMethod.directStream => PlaybackMethod.directStream,
+      StreamPlayMethod.transcode => PlaybackMethod.transcode,
+    };
+    final origin =
+        _quality?.origin ??
+        (source != null || _raw['Path'] != null ? _owner._mapper.detectMediaOrigin(_raw, source: source) : null);
+
+    _stats = PlaybackStats(
+      playMethod: playMethod,
+      transcodeReasons: List<String>.unmodifiable(resolution.transcodingReasons),
+      videoCodec: nonEmpty(delivered?.videoCodec) ?? nonEmpty(video?['Codec']),
+      videoProfile: nonEmpty(video?['Profile']),
+      videoWidth: (video?['Width'] as num?)?.toInt() ?? origSize?.width,
+      videoHeight: (video?['Height'] as num?)?.toInt() ?? origSize?.height,
+      videoFrameRate: ((video?['RealFrameRate'] ?? video?['AverageFrameRate']) as num?)?.toDouble(),
+      videoRange:
+          nonEmpty(resolution.videoRangeType) ??
+          nonEmpty(video?['VideoRangeType']) ??
+          nonEmpty(video?['VideoRange']),
+      videoBitrateBps:
+          delivered?.videoBitrate ??
+          (video?['BitRate'] as num?)?.toInt() ??
+          resolution.sourceBitrate ??
+          (source?['Bitrate'] as num?)?.toInt(),
+      audioCodec: nonEmpty(delivered?.audioCodec) ?? nonEmpty(audio?['Codec']),
+      audioChannels: (audio?['Channels'] as num?)?.toInt(),
+      audioChannelLayout: nonEmpty(audio?['ChannelLayout']),
+      audioSampleRate: (audio?['SampleRate'] as num?)?.toInt(),
+      audioBitrateBps: delivered?.audioBitrate ?? (audio?['BitRate'] as num?)?.toInt(),
+      subtitleTitle: subtitleTitle,
+      subtitleFormat: subtitleFormat,
+      subtitleSource: subtitleSource,
+      container:
+          nonEmpty(delivered?.container) ??
+          nonEmpty(resolution.container) ??
+          nonEmpty(source?['Container']) ??
+          nonEmpty(_raw['Container']),
+      fileSizeBytes: (source?['Size'] as num?)?.toInt(),
+      fileName: basename(source?['Path'] as String?) ?? basename(_raw['Path'] as String?),
+      origin: origin,
+    );
+  }
+
   @override
-  Widget videoSurface({Key? key}) => AetherVideoView(key: key);
+  Widget videoSurface({Key? key}) => AetherVideoView(key: key, zoomMode: _zoomModeWire);
   @override
   Future<void> resume() => _control(_manager.resume);
 
@@ -1135,6 +1386,41 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
     if (!_current) return;
     await _owner.native.backend.setVolume(muted ? 0 : _manager.volume);
     _manager.reportVolumeState(volume: _manager.volume, isMuted: muted, reportImmediately: true);
+    _emit();
+  }
+
+  @override
+  Future<void> setPlaybackSpeed(double speed) async {
+    if (!_current) return;
+    final clamped = speed.clamp(0.5, 2.0).toDouble();
+    await _manager.setPlaybackSpeed(clamped);
+    _emit();
+  }
+
+  @override
+  Future<void> setZoomMode(VideoZoomMode mode) async {
+    if (!_current || _zoomMode == mode) return;
+    _zoomMode = mode;
+    _emit();
+  }
+
+  @override
+  Future<void> setNativeSubtitlesSuppressed(bool suppressed) =>
+      setLearningCapture(enabled: _learningCaptureEnabled || suppressed, hideNative: suppressed);
+
+  @override
+  Future<void> setLearningCapture({required bool enabled, required bool hideNative}) async {
+    if (!_current) return;
+    if (_learningCaptureEnabled == enabled && _nativeSubtitlesSuppressed == hideNative) return;
+    _learningCaptureEnabled = enabled;
+    _nativeSubtitlesSuppressed = enabled && hideNative;
+    if (!enabled) _liveNativeSubtitle = null;
+    try {
+      await _owner.native.setLearningSubtitleCapture(
+        enabled: enabled,
+        hideNative: _nativeSubtitlesSuppressed,
+      );
+    } catch (_) {}
     _emit();
   }
 
@@ -1285,7 +1571,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
     // An automatic selection has no confirmed predecessor on this source.
     // Keep the media running with subtitles off, and report that fallback.
     try {
-      final operation = selectSubtitle(null);
+      final operation = _selectSubtitle(null, remember: false);
       final revision = _subtitleChoice;
       await operation;
       if (!_current || !_acceptNativeEvents || generation != _snapshot.generation ||
@@ -1320,6 +1606,12 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       _checkSubtitleGeneration(generation);
       if (trackId == null || trackId == _snapshot.selectedSubtitleId) {
         await _clearSecondarySubtitle(generation);
+        unawaited(
+          _owner.subtitleMemory?.updateSecondary(
+            _target.itemId,
+            mediaSourceId: _subtitleSource?.mediaSourceId,
+          ),
+        );
         return;
       }
       if (_manager.bringupState.phase.isInProgress) {
@@ -1352,11 +1644,28 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       _secondaryExternalIndex = retained;
       _secondaryStreamId = retained == null ? trackId : null;
       _emit();
+      unawaited(
+        _owner.subtitleMemory?.updateSecondary(
+          _target.itemId,
+          mediaSourceId: _subtitleSource?.mediaSourceId,
+          secondaryStreamIndex: retained == null ? _trackIndex(trackId) : null,
+          secondaryContentKey: retained != null
+              ? _externalSubtitles[retained].contentKey
+              : null,
+        ),
+      );
     });
   }
 
   @override
-  Future<void> selectSubtitle(String? trackId) async {
+  Future<void> selectSubtitle(String? trackId) =>
+      _selectSubtitle(trackId, remember: true);
+
+  @override
+  Future<void> selectAutomaticSubtitle(String? trackId) =>
+      _selectSubtitle(trackId, remember: false);
+
+  Future<void> _selectSubtitle(String? trackId, {required bool remember}) async {
     final generation = _snapshot.generation, mediaEpoch = _subtitleMediaEpoch;
     if (trackId != null && trackId != _liveSubtitleId && !trackId.startsWith('$generation:external')) {
       _trackIndex(trackId); // Reject a retired row before changing the current selection.
@@ -1401,7 +1710,12 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
         }
         if (!current()) return;
         await _selectNativeSubtitle(rendererId, targetGeneration, current);
-        if (current()) _liveRendererReady = live;
+        if (current()) {
+          _liveRendererReady = live;
+          if (remember && !live) {
+            _recordRememberedSubtitle(rendererId);
+          }
+        }
       } catch (error) {
         final receiptFailure = error is ExternalSubtitleSelectionFailed || error is ExternalSubtitleUnavailable;
         final staleReceipt = error is PlatformException &&
@@ -1491,6 +1805,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       // An already active local sidecar can be replaced directly: turning
       // it off first would lose the current subtitle when loading fails.
       if (_selectedExternal == null) {
+        _owner._lastSubtitleDisableWasForExternal = true;
         await _manager.disableSubtitles(prepareReopen: _prepareTrackReopen(generation, current, 'off'));
         if (!current()) return;
         if (_subtitleSource?.subtitleSwitchFrom == generation && _subtitleMediaEpoch == mediaEpoch) {
@@ -1515,6 +1830,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       _pendingExternal = null;
       return;
     }
+    _owner._lastSubtitleDisableWasForExternal = false;
     if (streamIndex == null) {
       await _manager.disableSubtitles(prepareReopen: _prepareTrackReopen(generation, current, 'off'));
     } else {
@@ -1531,6 +1847,63 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
     }
     _selectedExternal = null;
     _pendingExternal = null;
+  }
+
+  void _recordRememberedSubtitle(String? rendererId) {
+    final memory = _owner.subtitleMemory;
+    if (memory == null) return;
+    final itemId = _target.itemId;
+    final mediaSourceId = _subtitleSource?.mediaSourceId;
+    final now = DateTime.now().toUtc();
+    if (_selectedExternal != null &&
+        _selectedExternal! >= 0 &&
+        _selectedExternal! < _externalSubtitles.length) {
+      final sub = _externalSubtitles[_selectedExternal!];
+      unawaited(
+        memory.save(
+          itemId,
+          RememberedSubtitleChoice(
+            contentKey: sub.contentKey,
+            filename: sub.title,
+            language: sub.language,
+            codec: sub.codec,
+            updatedAt: now,
+          ),
+          mediaSourceId: mediaSourceId,
+        ),
+      );
+      return;
+    }
+    if (rendererId == null) {
+      unawaited(
+        memory.save(
+          itemId,
+          RememberedSubtitleChoice.off(updatedAt: now),
+          mediaSourceId: mediaSourceId,
+        ),
+      );
+      return;
+    }
+    final streamIdx = _manager.subtitleStreamIndex;
+    if (streamIdx == null || streamIdx < 0) return;
+    final streams = _manager.currentResolution?.mediaStreams ?? const [];
+    final stream = streams
+        .where((s) => s['Type'] == 'Subtitle' && s['Index'] == streamIdx)
+        .firstOrNull;
+    unawaited(
+      memory.save(
+        itemId,
+        RememberedSubtitleChoice(
+          streamIndex: streamIdx,
+          language: stream?['Language'] as String?,
+          title:
+              (stream?['DisplayTitle'] ?? stream?['Title'])?.toString(),
+          codec: stream?['Codec'] as String?,
+          updatedAt: now,
+        ),
+        mediaSourceId: mediaSourceId,
+      ),
+    );
   }
 
   @override
@@ -1624,6 +1997,8 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       chapters: List.unmodifiable(_chapters),
       volume: _snapshot.volume,
       muted: _snapshot.muted,
+      zoomMode: _zoomMode,
+      stats: _stats,
       nextEpisode: _next,
       fullscreenSupported: _snapshot.fullscreenSupported,
       fullscreen: _fullscreen,

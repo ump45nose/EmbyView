@@ -22,6 +22,7 @@ export 'shell/ev_top_bar.dart';
 export 'stage/ev_stage.dart';
 export 'stage/ev_stage_controller.dart';
 export 'stage/immersion.dart';
+export 'theme/ev_controls.dart';
 export 'theme/ev_motion.dart';
 export 'theme/ev_primitives.dart';
 export 'theme/ev_scale.dart';

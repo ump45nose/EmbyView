@@ -10,7 +10,7 @@ import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/data/emby_media_data.dart';
 import 'package:moonfin/embyview/data/title_index.dart';
-import 'package:moonfin/embyview/data/media_mapper.dart' show embyAudioTechnicalLabel, embySubtitleQualifiers;
+import 'package:moonfin/embyview/data/media_mapper.dart' show embyAudioTechnicalLabel, embySubtitleQualifiers, records;
 import 'package:server_core/server_core.dart';
 import 'package:server_emby/server_emby.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1000,5 +1000,228 @@ void main() {
       f.data.detail('b'),
       throwsA(isA<EmbyViewFailure>().having((e) => e.code, 'code', 'session_changed')),
     );
+  });
+
+  test('chapters preserve original Emby chapter index before sorting and build authorized thumbnail refs', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+    f.hook = (o) async => o.path.endsWith('/Items/chap1')
+        ? {
+            'Id': 'chap1',
+            'Type': 'Movie',
+            'Name': 'Chapters Movie',
+            'Chapters': [
+              {'StartPositionTicks': 6000000000, 'Name': '第二章', 'ImageTag': 'tag-late'},
+              {'StartPositionTicks': 0, 'Name': '序幕', 'ImageTag': 'tag-zero'},
+              {'StartPositionTicks': 3000000000, 'Name': '无图章'},
+            ],
+          }
+        : null;
+
+    final marks = await f.data.chapters('chap1');
+    expect(marks.map((m) => (m.name, m.index, m.start)).toList(), [
+      ('序幕', 1, Duration.zero),
+      ('无图章', 2, const Duration(minutes: 5)),
+      ('第二章', 0, const Duration(minutes: 10)),
+    ]);
+    final firstThumb = marks[0].thumbnail!;
+    final firstImg = firstThumb.image as NetworkImage;
+    expect(firstThumb.id, 'chap1:Chapter:1');
+    expect(firstImg.url, 'http://example.test/emby/Items/chap1/Images/Chapter/1?tag=tag-zero&maxWidth=480&UserId=u1');
+    expect(firstImg.headers, {'X-Emby-Token': 'fixture-token'});
+    expect(marks[1].thumbnail, isNull);
+    final thirdImg = marks[2].thumbnail!.image as NetworkImage;
+    expect(thirdImg.url, 'http://example.test/emby/Items/chap1/Images/Chapter/0?tag=tag-late&maxWidth=480&UserId=u1');
+  });
+
+  test('detail exposes structured genreRefs, studioRefs, externalLinks, and full MediaStreamDetail on detail and versions', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+    f.hook = (o) async => o.path.endsWith('/Items/meta1')
+        ? {
+            'Id': 'meta1',
+            'Type': 'Movie',
+            'Name': '沙丘',
+            'GenreItems': [
+              {'Id': 'g-scifi', 'Name': '科幻'},
+              {'Id': 'g-adv', 'Name': '冒险'},
+            ],
+            'Studios': [
+              {'Id': 's-wb', 'Name': 'Warner Bros.'},
+              {'Id': 's-leg', 'Name': 'Legendary Pictures'},
+            ],
+            'ExternalUrls': [
+              {'Name': 'IMDb', 'Url': 'https://www.imdb.com/title/tt1160419'},
+              {'Name': 'TMDB', 'Url': 'https://www.themoviedb.org/movie/438631'},
+            ],
+            'MediaSources': [
+              {
+                'Id': 'ms1',
+                'Name': '4K Remux',
+                'Path': '/media/Dune.2021.2160p.mkv',
+                'Size': 64424509440,
+                'Bitrate': 62000000,
+                'MediaStreams': [
+                  {
+                    'Type': 'Video',
+                    'Index': 0,
+                    'DisplayTitle': '4K HEVC Dolby Vision',
+                    'Title': 'Main Video',
+                    'Codec': 'hevc',
+                    'Profile': 'Main 10',
+                    'Level': 153,
+                    'Width': 3840,
+                    'Height': 2160,
+                    'AspectRatio': '16:9',
+                    'IsInterlaced': false,
+                    'RealFrameRate': 23.976,
+                    'BitRate': 58000000,
+                    'ColorPrimaries': 'bt2020',
+                    'ColorSpace': 'bt2020nc',
+                    'ColorTransfer': 'smpte2084',
+                    'BitDepth': 10,
+                    'PixelFormat': 'yuv420p10le',
+                    'RefFrames': 1,
+                    'IsDefault': true,
+                  },
+                  {
+                    'Type': 'Audio',
+                    'Index': 1,
+                    'DisplayTitle': 'English TrueHD 7.1 (默认)',
+                    'Title': 'Atmos 7.1',
+                    'Language': 'eng',
+                    'Codec': 'truehd',
+                    'ChannelLayout': '7.1',
+                    'Channels': 8,
+                    'SampleRate': 48000,
+                    'BitRate': 4200000,
+                    'IsDefault': true,
+                  },
+                  {
+                    'Type': 'Subtitle',
+                    'Index': 2,
+                    'DisplayTitle': '简体中文 (SUBRIP)',
+                    'Title': '中英双语',
+                    'Language': 'chi',
+                    'Codec': 'subrip',
+                    'IsForced': true,
+                    'IsHearingImpaired': true,
+                    'IsExternal': true,
+                  },
+                ],
+              },
+            ],
+          }
+        : null;
+
+    final detail = await f.data.detail('meta1');
+    final itemReq = f.requests.firstWhere((r) => r.path.endsWith('/Items/meta1'));
+    expect(itemReq.queryParameters['Fields'], contains('ExternalUrls'));
+
+    expect(detail.studios, ['Warner Bros.', 'Legendary Pictures']);
+    expect(detail.genreRefs.map((e) => (e.id, e.name)), [('g-scifi', '科幻'), ('g-adv', '冒险')]);
+    expect(detail.studioRefs.map((e) => (e.id, e.name)), [('s-wb', 'Warner Bros.'), ('s-leg', 'Legendary Pictures')]);
+    expect(detail.externalLinks.map((e) => (e.name, e.url)), [
+      ('IMDb', 'https://www.imdb.com/title/tt1160419'),
+      ('TMDB', 'https://www.themoviedb.org/movie/438631'),
+    ]);
+
+    expect(detail.streams, hasLength(3));
+    expect(detail.versions.single.streams, hasLength(3));
+    final v = detail.streams[0];
+    expect(v.type, MediaStreamType.video);
+    expect(v.index, 0);
+    expect(v.title, '4K HEVC Dolby Vision');
+    expect(v.embeddedTitle, 'Main Video');
+    expect(v.codec, 'hevc');
+    expect(v.profile, 'Main 10');
+    expect(v.level, 153);
+    expect(v.width, 3840);
+    expect(v.height, 2160);
+    expect(v.aspectRatio, '16:9');
+    expect(v.isInterlaced, isFalse);
+    expect(v.frameRate, closeTo(23.976, 0.001));
+    expect(v.bitrateBps, 58000000);
+    expect(v.colorPrimaries, 'bt2020');
+    expect(v.colorSpace, 'bt2020nc');
+    expect(v.colorTransfer, 'smpte2084');
+    expect(v.bitDepth, 10);
+    expect(v.pixelFormat, 'yuv420p10le');
+    expect(v.refFrames, 1);
+    expect(v.isDefault, isTrue);
+
+    final a = detail.streams[1];
+    expect(a.type, MediaStreamType.audio);
+    expect(a.channelLayout, '7.1');
+    expect(a.channels, 8);
+    expect(a.sampleRate, 48000);
+    expect(a.bitrateBps, 4200000);
+
+    final s = detail.streams[2];
+    expect(s.type, MediaStreamType.subtitle);
+    expect(s.embeddedTitle, '中英双语');
+    expect(s.isForced, isTrue);
+    expect(s.isHearingImpaired, isTrue);
+    expect(s.isExternal, isTrue);
+  });
+
+  test('GenreWallScope and StudioWallScope query Emby with GenreIds / StudioIds and load facets cleanly', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+    f.items[0]['Studios'] = [{'Id': 'st1', 'Name': 'A24'}];
+    f.items[1]['Studios'] = [{'Id': 'st2', 'Name': 'Pixar'}];
+    f.items[1]['GenreItems'] = [{'Id': 'g2', 'Name': '动画'}];
+    f.hook = (o) async {
+      if (o.path == '/Genres') {
+        return {
+          'Items': [
+            {'Id': 'g1', 'Name': '科幻'},
+            {'Id': 'g2', 'Name': '动画'},
+          ],
+        };
+      }
+      if (o.path.endsWith('/Items') && o.queryParameters['StudioIds'] != null) {
+        final studioId = o.queryParameters['StudioIds'];
+        var rows = f.items
+            .where((e) => records(e['Studios']).any((s) => s['Id'] == studioId))
+            .toList();
+        if (o.queryParameters['GenreIds'] != null) {
+          rows = rows
+              .where((e) => records(e['GenreItems']).any((g) => g['Id'] == o.queryParameters['GenreIds']))
+              .toList();
+        }
+        return {'Items': rows, 'TotalRecordCount': rows.length};
+      }
+      return null;
+    };
+
+    final genreQuery = (
+      scope: const WallScope.genre('g1', name: '科幻'),
+      sort: WallSort.added,
+      watched: WatchFilter.all,
+      genreId: null,
+      years: null,
+      technology: null,
+    );
+    final genreWall = await f.data.openWall(genreQuery);
+    expect(genreWall.info.total, 3);
+    expect(f.requests.any((r) => r.queryParameters['GenreIds'] == 'g1'), isTrue);
+    final genreFacets = await f.data.wallFacets(genreQuery);
+    expect(genreFacets.genres.map((g) => g.value), ['g1']);
+
+    final studioQuery = (
+      scope: const WallScope.studio('st1', name: 'A24'),
+      sort: WallSort.added,
+      watched: WatchFilter.all,
+      genreId: null,
+      years: null,
+      technology: null,
+    );
+    final studioWall = await f.data.openWall(studioQuery);
+    expect(studioWall.info.total, 1);
+    expect((await studioWall.page(offset: 0, limit: 10)).items.map((c) => c.id), ['b']);
+    expect(f.requests.any((r) => r.queryParameters['StudioIds'] == 'st1'), isTrue);
+    final studioFacets = await f.data.wallFacets(studioQuery);
+    expect(studioFacets.genres.map((g) => g.value), ['g1', 'g2']);
   });
 }

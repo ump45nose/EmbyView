@@ -9,6 +9,10 @@ import UIKit
 #elseif canImport(AppKit)
 import AppKit
 #endif
+#if os(macOS)
+import CoreML
+import Vision
+#endif
 
 /// Playback wrapper backed by AetherEngine. Reproduces the polled member
 /// surface the previous mpv wrapper exposed, so `NativeApplePlayerChannel`
@@ -73,6 +77,25 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
     private var nativeLoadStarted = false
     private var anime4kFailure: String?
     private var anime4kReloading = false
+    private var learningCaptureEnabled = false
+    private var learningOcrGeneration = 0
+    private var learningOcrCache: [String: String] = [:]
+    private var lastLearningSubtitleSig: String?
+    private static let learningOcrQueue = DispatchQueue(
+        label: "embyview.subtitle.ocr",
+        qos: .userInitiated
+    )
+    private static let learningOcrComputeDevice: MLComputeDevice? = {
+        let probe = VNRecognizeTextRequest()
+        probe.recognitionLevel = .accurate
+        guard let stages = try? probe.supportedComputeStageDevices,
+              let devices = stages[.main]
+        else { return nil }
+        if let cpu = devices.first(where: { if case .cpu = $0 { return true }; return false }) {
+            return cpu
+        }
+        return devices.first(where: { if case .gpu = $0 { return true }; return false })
+    }()
     #if os(macOS)
         lazy var pictureInPictureController = MacosAetherPictureInPictureController(wrapper: self)
     #endif
@@ -354,6 +377,14 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         super.init()
         secondarySubtitleOverlay.primaryForStacking = subtitleOverlay
         subtitleOverlay.secondaryForStacking = secondarySubtitleOverlay
+        #if os(macOS)
+            subtitleOverlay.onActiveEventsChanged = { [weak self] in
+                self?.emitLearningSubtitleIfNeeded()
+            }
+            secondarySubtitleOverlay.onActiveEventsChanged = { [weak self] in
+                self?.emitLearningSubtitleIfNeeded()
+            }
+        #endif
         #if os(iOS) || os(tvOS)
             // On iOS the handlers only ever land on a session, the video
             // player's or the engine's music one, never the shared center.
@@ -1201,6 +1232,12 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         firstFrameReported = false
         nativeLoadStarted = false
         anime4kFailure = nil
+        learningCaptureEnabled = false
+        learningOcrGeneration += 1
+        learningOcrCache.removeAll()
+        lastLearningSubtitleSig = nil
+        subtitleOverlay.visuallySuppressed = false
+        secondarySubtitleOverlay.visuallySuppressed = false
         Self.sharedEngine()?.upscaleComparison.split = nil
         onAudioInputBoundary?("source", false)
         #endif
@@ -2593,10 +2630,261 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
                 break
             case .cleared:
                 subtitleOverlay.showAssImage(nil)
+                #if os(macOS)
+                emitLearningSubtitleIfNeeded()
+                #endif
             case .image(let image):
                 subtitleOverlay.showAssImage(image)
+                #if os(macOS)
+                emitLearningSubtitleIfNeeded()
+                #endif
             }
         }
+    #endif
+
+    #if os(macOS)
+    func setLearningSubtitleCapture(enabled: Bool, hideNative: Bool) {
+        learningCaptureEnabled = enabled
+        subtitleOverlay.visuallySuppressed = enabled && hideNative
+        secondarySubtitleOverlay.visuallySuppressed = enabled && hideNative
+        if !enabled {
+            learningOcrGeneration += 1
+            lastLearningSubtitleSig = nil
+            return
+        }
+        lastLearningSubtitleSig = nil
+        emitLearningSubtitleIfNeeded()
+    }
+
+    private func emitLearningSubtitleIfNeeded() {
+        guard learningCaptureEnabled else { return }
+        let gen = sourceGeneration
+        let secEvents = secondarySubtitleOverlay.currentActiveTextEvents
+        let secText = secEvents.compactMap(\.text)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+
+        // 1) Primary text events (SRT / WebVTT / sidecar)
+        let textEvents = subtitleOverlay.currentActiveTextEvents
+        if !textEvents.isEmpty {
+            let text = textEvents.compactMap(\.text)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+            let startMs = Int(((textEvents.map(\.startTime).min() ?? 0) * 1000).rounded())
+            let endMs = Int(((textEvents.map(\.endTime).max() ?? 0) * 1000).rounded())
+            let sig = "txt:\(gen):\(startMs):\(endMs):\(text)|\(secText)"
+            guard sig != lastLearningSubtitleSig else { return }
+            lastLearningSubtitleSig = sig
+            sendLearningSubtitleCue(
+                generation: gen,
+                id: "native_\(startMs)_\(endMs)",
+                startMs: startMs,
+                endMs: endMs,
+                primaryText: text,
+                secondaryText: secText.isEmpty ? nil : secText,
+                isBitmap: false)
+            return
+        }
+
+        // 2) ASS track rendered via libass: read active cues directly from engine
+        if assConfiguredForTrackID != nil, let engine = Self.sharedEngine() {
+            let now = engine.sourceTime - subtitleOverlay.delaySeconds
+            let covering = engine.subtitleCues.filter {
+                $0.text != nil && now >= $0.startTime && now < $0.endTime
+            }
+            if !covering.isEmpty {
+                let text = covering.compactMap(\.text)
+                    .map(Self.stripAssFormatting)
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n")
+                let startMs = Int(((covering.map(\.startTime).min() ?? 0) * 1000).rounded())
+                let endMs = Int(((covering.map(\.endTime).max() ?? 0) * 1000).rounded())
+                let sig = "ass:\(gen):\(startMs):\(endMs):\(text)|\(secText)"
+                guard sig != lastLearningSubtitleSig else { return }
+                lastLearningSubtitleSig = sig
+                sendLearningSubtitleCue(
+                    generation: gen,
+                    id: "ass_\(startMs)_\(endMs)",
+                    startMs: startMs,
+                    endMs: endMs,
+                    primaryText: text,
+                    secondaryText: secText.isEmpty ? nil : secText,
+                    isBitmap: false)
+                return
+            }
+        }
+
+        // 3) Bitmap subtitle events (PGS / VobSub / DVB) -> Vision OCR
+        let bitmaps = subtitleOverlay.currentActiveBitmapEvents
+        if !bitmaps.isEmpty {
+            let startMs = Int(((bitmaps.map(\.startTime).min() ?? 0) * 1000).rounded())
+            let endMs = Int(((bitmaps.map(\.endTime).max() ?? 0) * 1000).rounded())
+            let cacheKey = bitmaps.map {
+                "\(Int(($0.startTime * 1000).rounded())):\(Int(($0.endTime * 1000).rounded())):\($0.bitmapWidth)x\($0.bitmapHeight)"
+            }.joined(separator: ";")
+            let sig = "bmp:\(gen):\(cacheKey)|\(secText)"
+            if sig == lastLearningSubtitleSig { return }
+            if let cached = learningOcrCache[cacheKey] {
+                lastLearningSubtitleSig = sig
+                sendLearningSubtitleCue(
+                    generation: gen,
+                    id: "pgs_\(startMs)_\(endMs)",
+                    startMs: startMs,
+                    endMs: endMs,
+                    primaryText: cached,
+                    secondaryText: secText.isEmpty ? nil : secText,
+                    isBitmap: true)
+                return
+            }
+            let images = bitmaps.compactMap(\.bitmap)
+            guard !images.isEmpty else { return }
+            lastLearningSubtitleSig = sig
+            learningOcrGeneration += 1
+            let token = learningOcrGeneration
+            Self.learningOcrQueue.async { [weak self] in
+                let recognized = Self.recognizeSubtitleBitmaps(images)
+                DispatchQueue.main.async {
+                    guard let self, self.learningCaptureEnabled, self.sourceGeneration == gen else { return }
+                    if !recognized.isEmpty {
+                        if self.learningOcrCache.count >= 500 {
+                            self.learningOcrCache.removeAll()
+                        }
+                        self.learningOcrCache[cacheKey] = recognized
+                    }
+                    guard token == self.learningOcrGeneration else { return }
+                    self.sendLearningSubtitleCue(
+                        generation: gen,
+                        id: "pgs_\(startMs)_\(endMs)",
+                        startMs: startMs,
+                        endMs: endMs,
+                        primaryText: recognized,
+                        secondaryText: secText.isEmpty ? nil : secText,
+                        isBitmap: true)
+                }
+            }
+            return
+        }
+
+        // 4) Secondary-only or empty gap
+        let emptySig = "empty:\(gen):\(secText)"
+        guard emptySig != lastLearningSubtitleSig else { return }
+        lastLearningSubtitleSig = emptySig
+        if !secText.isEmpty {
+            let startMs = Int(((secEvents.map(\.startTime).min() ?? 0) * 1000).rounded())
+            let endMs = Int(((secEvents.map(\.endTime).max() ?? 0) * 1000).rounded())
+            sendLearningSubtitleCue(
+                generation: gen,
+                id: "sec_\(startMs)_\(endMs)",
+                startMs: startMs,
+                endMs: endMs,
+                primaryText: nil,
+                secondaryText: secText,
+                isBitmap: false)
+        } else {
+            onNativePlaybackEvent?([
+                "event": "nativeSubtitleCue",
+                "sourceGeneration": gen,
+                "id": "",
+            ])
+        }
+    }
+
+    private func sendLearningSubtitleCue(
+        generation: Int,
+        id: String,
+        startMs: Int,
+        endMs: Int,
+        primaryText: String?,
+        secondaryText: String?,
+        isBitmap: Bool
+    ) {
+        var payload: [String: Any] = [
+            "event": "nativeSubtitleCue",
+            "sourceGeneration": generation,
+            "id": id,
+            "startMs": startMs,
+            "endMs": endMs,
+            "isBitmap": isBitmap,
+        ]
+        if let primaryText, !primaryText.isEmpty {
+            payload["primaryText"] = primaryText
+        }
+        if let secondaryText, !secondaryText.isEmpty {
+            payload["secondaryText"] = secondaryText
+        }
+        onNativePlaybackEvent?(payload)
+    }
+
+    private static func stripAssFormatting(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("Dialogue:") {
+            let parts = text.split(separator: ",", maxSplits: 9, omittingEmptySubsequences: false)
+            if parts.count == 10 { text = String(parts[9]) }
+        } else {
+            // Aether libass events sometimes pass MKV ReadOrder,Layer,Style,Name,ML,MR,MV,Effect,Text
+            let parts = text.split(separator: ",", maxSplits: 8, omittingEmptySubsequences: false)
+            if parts.count == 9, Int(parts[0].trimmingCharacters(in: .whitespaces)) != nil {
+                text = String(parts[8])
+            }
+        }
+        text = text.replacingOccurrences(of: "\\N", with: "\n")
+            .replacingOccurrences(of: "\\n", with: "\n")
+            .replacingOccurrences(of: "\\h", with: " ")
+        text = text.replacingOccurrences(of: "\\{[^}]*\\}", with: "", options: .regularExpression)
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private nonisolated static func recognizeSubtitleBitmaps(_ images: [CGImage]) -> String {
+        var lines: [String] = []
+        for image in images {
+            let padded = compositeOnDarkCanvas(image) ?? image
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = true
+            request.recognitionLanguages = ["en-US", "zh-Hans", "zh-Hant", "ja", "ko"]
+            if let device = learningOcrComputeDevice {
+                request.setComputeDevice(device, for: .main)
+            }
+            let handler = VNImageRequestHandler(cgImage: padded, options: [:])
+            do {
+                try handler.perform([request])
+                let results = (request.results ?? [])
+                    .sorted { $0.boundingBox.midY > $1.boundingBox.midY }
+                for obs in results {
+                    if let top = obs.topCandidates(1).first, top.confidence >= 0.25 {
+                        let s = top.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !s.isEmpty { lines.append(s) }
+                    }
+                }
+            } catch {
+                continue
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private nonisolated static func compositeOnDarkCanvas(_ image: CGImage) -> CGImage? {
+        let pad = 24
+        let width = image.width + pad * 2
+        let height = image.height + pad * 2
+        guard width > 0, height > 0,
+              let ctx = CGContext(
+                  data: nil,
+                  width: width,
+                  height: height,
+                  bitsPerComponent: 8,
+                  bytesPerRow: 0,
+                  space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              )
+        else { return nil }
+        ctx.setFillColor(red: 0.08, green: 0.08, blue: 0.1, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.draw(image, in: CGRect(x: pad, y: pad, width: image.width, height: image.height))
+        return ctx.makeImage()
+    }
     #endif
 
     private func resetAssState() {

@@ -5,7 +5,6 @@ import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/playback/browse_bgm.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_sections.dart';
-import 'package:moonfin/embyview/ui/settings/ev_settings_widgets.dart';
 import 'package:moonfin/embyview/ui/settings/ev_zone_editor.dart';
 
 /// All 11 settings navigation sections aligned with `.spec/mockups/proto.js`.
@@ -56,10 +55,17 @@ class _EvSettingsPageState extends State<EvSettingsPage> {
   bool _zoneEditorOpen = false, _didHandleMountEditor = false;
   ZonePreference? _editingZone;
   String? _bannerError;
+  String? _savedNotice;
   int _loadToken = 0, _secretLoadToken = 0;
   bool _savingTranslationAddress = false;
 
-  bool get _hasMissingSecrets => _secretsLoaded && _configuredSecrets.length < SecretKind.values.length;
+  // The sidebar only warns about selected search providers that cannot work
+  // without a key. Embedded/local subtitles and free sources need none;
+  // translation is on demand and reports missing credentials at its own entry.
+  bool get _hasMissingSecrets => _secretsLoaded && (
+    (_prefs.subtitleSources.contains(SubtitleSource.assrt) && !_configuredSecrets.contains(SecretKind.assrt)) ||
+    (_prefs.subtitleSources.contains(SubtitleSource.openSubtitles) && !_configuredSecrets.contains(SecretKind.openSubtitles))
+  );
 
   List<ZonePreference> get _displayedZones => _prefs.zones.isNotEmpty ? _prefs.zones : [
     for (final t in _zoneTiles)
@@ -171,10 +177,24 @@ class _EvSettingsPageState extends State<EvSettingsPage> {
     catch (_) { if (mounted && identical(_boundServices, services)) setState(() => _loadingAiUsage = false); }
   }
 
-  Future<void> _guard(Future<void> Function() action) async {
-    if (_bannerError != null) setState(() => _bannerError = null);
-    try { await action(); } catch (e) {
-      if (mounted) setState(() => _bannerError = e is EmbyViewFailure ? e.reason : '操作失败，请重试。');
+  Future<bool> _guard(Future<void> Function() action) async {
+    if (_bannerError != null || _savedNotice != null) {
+      setState(() {
+        _bannerError = null;
+        _savedNotice = null;
+      });
+    }
+    try {
+      await action();
+      return true;
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _savedNotice = null;
+          _bannerError = e is EmbyViewFailure ? e.reason : '操作失败，请重试。';
+        });
+      }
+      return false;
     }
   }
 
@@ -200,18 +220,26 @@ class _EvSettingsPageState extends State<EvSettingsPage> {
           SizedBox(width: s.rem(2.5)),
           Expanded(child: Align(alignment: Alignment.topLeft, child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: s.rem(48.0)),
-            child: NotificationListener<ScrollNotification>(
-              onNotification: (n) {
-                if (n.depth == 0 && n.metrics.axis == Axis.vertical) scope.shell.setScrollOffset(n.metrics.pixels);
-                return false;
-              },
-              child: SingleChildScrollView(
-                key: ValueKey<EvSettingsSection>(_section), padding: EdgeInsets.only(bottom: s.rem(4.0)),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  if (_bannerError != null) _errorBanner(t, s, _bannerError!),
-                  _buildPane(services),
-                ]),
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_bannerError != null) _errorBanner(t, s, _bannerError!),
+                if (_savedNotice != null && _bannerError == null)
+                  _savedBanner(t, s, _savedNotice!),
+                Expanded(
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: (n) {
+                      if (n.depth == 0 && n.metrics.axis == Axis.vertical) scope.shell.setScrollOffset(n.metrics.pixels);
+                      return false;
+                    },
+                    child: SingleChildScrollView(
+                      key: ValueKey<EvSettingsSection>(_section),
+                      padding: EdgeInsets.only(bottom: s.rem(4.0)),
+                      child: _buildPane(services),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ))),
         ]),
@@ -260,7 +288,7 @@ class _EvSettingsPageState extends State<EvSettingsPage> {
             onTap: () {
               if (_section == sec) return;
               scope.shell.setScrollOffset(0.0);
-              setState(() { _section = sec; _bannerError = null; });
+              setState(() { _section = sec; _bannerError = null; _savedNotice = null; });
               if (sec == EvSettingsSection.ai && _boundServices?.subtitles != null) unawaited(_refreshAiUsage(_boundServices!));
               if ((sec == EvSettingsSection.keys || sec == EvSettingsSection.ai) && _boundServices != null) unawaited(_refreshSecrets(_boundServices!));
             },
@@ -289,15 +317,60 @@ class _EvSettingsPageState extends State<EvSettingsPage> {
   }
 
   Widget _errorBanner(EvTheme t, EvScale s, String msg) => Container(
-    key: const Key('ev_settings_error_banner'), margin: EdgeInsets.only(bottom: s.rem(1.0)),
+    key: const Key('ev_settings_error_banner'), margin: EdgeInsets.only(bottom: s.rem(0.875)),
     padding: EdgeInsets.symmetric(horizontal: s.rem(1.0), vertical: s.rem(0.75)),
     decoration: BoxDecoration(color: const Color.fromRGBO(229, 72, 77, 0.14), borderRadius: BorderRadius.circular(s.rem(0.75)),
       border: Border.all(color: const Color.fromRGBO(229, 72, 77, 0.45), width: 1)),
     child: Row(children: [
       Expanded(child: Text(msg, style: t.bodyStyle(s.font(0.875), color: evDangerColor))),
-      GestureDetector(onTap: () => setState(() => _bannerError = null), child: EvIcon(EvIcons.x, size: s.rem(0.875), color: evDangerColor)),
+      EvInteractive(
+        key: const Key('ev_settings_error_banner_close'),
+        label: '关闭错误提示',
+        onTap: () => setState(() => _bannerError = null),
+        builder: (_, _, _) => EvIcon(EvIcons.x, size: s.rem(0.875), color: evDangerColor),
+      ),
     ]),
   );
+
+  Widget _savedBanner(EvTheme t, EvScale s, String msg) {
+    final dotColor = t.isPaper ? const Color(0xFF5F7346) : const Color(0xFF4FBF7F);
+    return Container(
+      key: const Key('ev_settings_toast'),
+      margin: EdgeInsets.only(bottom: s.rem(0.875)),
+      padding: EdgeInsets.symmetric(horizontal: s.rem(1.0), vertical: s.rem(0.625)),
+      decoration: BoxDecoration(
+        color: t.isPaper ? const Color(0xFFFFFFFF) : t.glassSolid,
+        borderRadius: BorderRadius.circular(s.rem(0.75)),
+        border: Border.all(
+          color: t.isPaper ? const Color(0xFFD1CFC5) : t.glassBorder,
+          width: 1,
+        ),
+        boxShadow: t.isPaper
+            ? const [BoxShadow(offset: Offset(0, 4), blurRadius: 14, color: Color.fromRGBO(20, 20, 19, 0.06))]
+            : t.glassShadow,
+      ),
+      child: Row(children: [
+        Container(
+          width: s.rem(0.5),
+          height: s.rem(0.5),
+          decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+        ),
+        SizedBox(width: s.rem(0.625)),
+        Expanded(
+          child: Text(
+            msg,
+            style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w500, color: t.ink),
+          ),
+        ),
+        EvInteractive(
+          key: const Key('ev_settings_toast_close'),
+          label: '关闭提示',
+          onTap: () => setState(() => _savedNotice = null),
+          builder: (_, _, _) => EvIcon(EvIcons.x, size: s.rem(0.875), color: t.ink3),
+        ),
+      ]),
+    );
+  }
 
   Widget _buildPane(EmbyViewServices services) {
     final shell = EvScope.maybeOf(context)?.shell;
@@ -308,13 +381,16 @@ class _EvSettingsPageState extends State<EvSettingsPage> {
     final origin = parseTranslationBaseUrl(_prefs.translationBaseUrl)?.origin;
     Future<void> update(LocalPreferences next) async {
       final addressChanged = next.translationBaseUrl != _prefs.translationBaseUrl;
+      final translationChanged = addressChanged || next.translationModel != _prefs.translationModel;
       if (addressChanged) {
         if (_savingTranslationAddress) return;
         setState(() => _savingTranslationAddress = true);
       }
-      await _guard(() => services.preferences.update(next));
-      if (addressChanged && mounted && identical(_boundServices, services)) {
-        setState(() => _savingTranslationAddress = false);
+      final ok = await _guard(() => services.preferences.update(next));
+      if (mounted && identical(_boundServices, services)) {
+        if (addressChanged) _savingTranslationAddress = false;
+        if (ok && translationChanged) _savedNotice = '已保存翻译服务配置';
+        if (addressChanged || (ok && translationChanged)) setState(() {});
       }
     }
     Future<void> saveSecret(SecretKind kind, String? value) async {
@@ -323,7 +399,15 @@ class _EvSettingsPageState extends State<EvSettingsPage> {
         throw const EmbyViewFailure('翻译服务地址已更改，请为当前服务填写密钥。');
       }
       await services.preferences.setSecret(kind, value);
-      if (mounted && identical(_boundServices, services)) await _refreshSecrets(services);
+      if (mounted && identical(_boundServices, services)) {
+        await _refreshSecrets(services);
+        if (mounted && identical(_boundServices, services)) {
+          setState(() {
+            _bannerError = null;
+            _savedNotice = value == null ? '已从本机钥匙串清除密钥' : '已保存密钥到本机钥匙串';
+          });
+        }
+      }
     }
     return switch (_section) {
       EvSettingsSection.account => EvAccountSettingsPane(
@@ -398,7 +482,10 @@ class _EvSettingsPageState extends State<EvSettingsPage> {
       EvSettingsSection.keys => EvKeysSettingsPane(
         origin: origin, savingAddress: _savingTranslationAddress, configuredSecrets: _configuredSecrets, loadingSecrets: _loadingSecrets,
         onSaveSecret: saveSecret),
-      EvSettingsSection.shortcuts => const EvShortcutsSettingsPane(),
+      EvSettingsSection.shortcuts => EvShortcutsSettingsPane(
+        prefs: _prefs,
+        onUpdatePrefs: update,
+      ),
       EvSettingsSection.about => const EvAboutSettingsPane(),
     };
   }

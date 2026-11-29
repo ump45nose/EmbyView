@@ -75,12 +75,25 @@ class _EvCommandPaletteHostState extends State<EvCommandPaletteHost> {
 
   bool _onHardwareKey(KeyEvent event) {
     if (!mounted || event is! KeyDownEvent || (ModalRoute.of(context)?.isCurrent == false)) return false;
-    final hw = HardwareKeyboard.instance;
-    if (event.logicalKey == LogicalKeyboardKey.keyK && (hw.isMetaPressed || hw.isControlPressed) && !hw.isAltPressed) {
+    if (EvMenuChannel.instance.isRecordingShortcut) return false;
+    final shortcuts =
+        EvScope.maybeOf(context)?.services.preferences.current.shortcuts ??
+        const ShortcutBindings.defaults();
+    final paletteBinding = shortcuts.bindingFor(ShortcutAction.commandPalette);
+    final allowInText =
+        paletteBinding != null &&
+        (paletteBinding.meta || paletteBinding.control || paletteBinding.alt);
+    if ((allowInText || !evIsTextInputFocused()) &&
+        shortcuts.matches(
+          ShortcutAction.commandPalette,
+          event,
+          acceptControlAsMeta: true,
+        )) {
       if (EvMenuChannel.instance.hasHandler) {
         return EvMenuChannel.instance.dispatchAction(
           EvMenuAction.commandPalette,
           source: EvMenuActionSource.keyboard,
+          keyEvent: event,
         );
       }
       _controller.toggle();
@@ -100,7 +113,10 @@ class _EvCommandPaletteHostState extends State<EvCommandPaletteHost> {
 
   @override
   Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [
-    widget.child,
+    ExcludeFocus(
+      excluding: _controller.isOpen,
+      child: widget.child,
+    ),
     if (_controller.isOpen)
       Positioned.fill(child: EvCommandPaletteOverlay(
         onClose: _controller.close, onOpenDetail: widget.onOpenDetail, onOpenSearch: widget.onOpenSearch,
@@ -317,9 +333,15 @@ class _EvCommandPaletteOverlayState extends State<EvCommandPaletteOverlay>
       cmd('cmd_nav', '导航样式改为「${_navLabel(nextNav)}」', EvIcons.grid, hint: '外观',
         kw: '导航样式 顶栏 导航 外观 图标 文字 daohangyangshi daohang dhys dh nav',
         _closeThen(() { if (scope != null) unawaited(scope.services.preferences.update(scope.services.preferences.current.copyWith(navigation: nextNav))); })),
-      cmd('cmd_search', '搜索片库', EvIcons.search, hint: '⌘ F',
+      cmd('cmd_search', '搜索片库', EvIcons.search,
+        hint: _prefs.shortcuts.keycapSpecFor(ShortcutAction.openSearch).isEmpty
+            ? null
+            : _prefs.shortcuts.keycapSpecFor(ShortcutAction.openSearch),
         kw: '搜索片库 搜索 找片 sousuo ss search', _closeThen(widget.onOpenSearch ?? scope?.shell.onOpenSearch)),
-      cmd('cmd_settings', '打开设置', EvIcons.gear, hint: '⌘ ,',
+      cmd('cmd_settings', '打开设置', EvIcons.gear,
+        hint: _prefs.shortcuts.keycapSpecFor(ShortcutAction.openSettings).isEmpty
+            ? null
+            : _prefs.shortcuts.keycapSpecFor(ShortcutAction.openSettings),
         kw: '打开设置 设置 偏好 shezhi dksz sz settings', _closeThen(widget.onOpenSettings ?? scope?.shell.onOpenSettings)),
       cmd('cmd_users', '切换用户', EvIcons.users,
         kw: '切换用户 用户 账号 谁在看 qiehuanyonghu yonghu qhyh yh user profile', _closeThen(widget.onOpenUsers ?? scope?.shell.onOpenUsers)),
@@ -386,9 +408,12 @@ class _EvCommandPaletteOverlayState extends State<EvCommandPaletteOverlay>
     return FocusScope(
       node: _overlayScope, onKeyEvent: (_, event) => _handleKeyEvent(event),
       child: FadeTransition(opacity: _fadeAnim, child: Stack(fit: StackFit.expand, children: [
-        Positioned.fill(child: GestureDetector(
-          key: const Key('ev_palette_scrim'), behavior: HitTestBehavior.opaque, onTap: widget.onClose,
-          child: ColoredBox(color: scrimColor),
+        Positioned.fill(child: MouseRegion(
+          opaque: true,
+          child: GestureDetector(
+            key: const Key('ev_palette_scrim'), behavior: HitTestBehavior.opaque, onTap: widget.onClose,
+            child: ColoredBox(color: scrimColor),
+          ),
         )),
         Align(alignment: Alignment.topCenter, child: Padding(padding: EdgeInsets.only(top: topPad), child: AnimatedBuilder(
           animation: _springAnim,

@@ -196,13 +196,23 @@ final class SubtitleStore {
     final base = media.embyFilePath;
     final stem = base == null ? '' : p.posix.basenameWithoutExtension(base);
     final filename = '$stem.$normalized.${document.format}';
-    final file = await _localCopy(media, document, filename);
+    final effectiveCoverage = _trackCoverage(origin, coverage);
+    final file = await _localCopy(
+      media,
+      document,
+      filename,
+      language: normalized,
+      origin: origin,
+      coverage: effectiveCoverage,
+      candidateId: candidateId,
+      pairId: pairId,
+    );
     return StoredSubtitle._(
       media: media,
       document: document,
       language: normalized,
       origin: origin,
-      coverage: _trackCoverage(origin, coverage),
+      coverage: effectiveCoverage,
       filename: filename,
       candidateId: candidateId,
       pairId: pairId,
@@ -232,7 +242,16 @@ final class SubtitleStore {
     );
   }
 
-  Future<File> _localCopy(SubtitleMedia media, SubtitleDocument document, String filename) async {
+  Future<File> _localCopy(
+    SubtitleMedia media,
+    SubtitleDocument document,
+    String filename, {
+    String? language,
+    SubtitleOrigin? origin,
+    List<TimeRange>? coverage,
+    String? candidateId,
+    String? pairId,
+  }) async {
     final root = await (await localDirectory()).create(recursive: true);
     final key = _key([media.itemId, media.mediaSourceId, filename, _hash(document.originalBytes)]);
     final path = await Directory(p.join(root.path, 'subtitle-$key')).create();
@@ -244,7 +263,88 @@ final class SubtitleStore {
       }
     }
     if (!await file.exists()) await _atomicWrite(file, document.playbackBytes);
+    if (language != null && origin != null) {
+      final meta = File(p.join(path.path, 'meta.json'));
+      final record = {
+        'itemId': media.itemId,
+        'mediaSourceId': media.mediaSourceId,
+        'language': language,
+        'format': document.format,
+        'origin': origin.name,
+        'filename': filename,
+        'candidateId': candidateId,
+        'pairId': pairId,
+        'coverage': coverage?.map(_rangeRecord).toList(),
+      };
+      await _atomicWrite(meta, utf8.encode(jsonEncode(record)));
+    }
     return file;
+  }
+
+  /// Scans locally retained subtitles persisted in Application Support for
+  /// [media] so downloaded / generated subtitles survive restarts even when the
+  /// NAS folder is unavailable, read-only, or unmapped.
+  Future<List<StoredSubtitle>> scanLocal(SubtitleMedia media) async {
+    final tracks = <StoredSubtitle>[];
+    try {
+      final root = await localDirectory();
+      if (!await root.exists()) return const [];
+      await for (final entity in root.list(followLinks: false)) {
+        if (entity is! Directory) continue;
+        if (!p.basename(entity.path).startsWith('subtitle-')) continue;
+        final metaFile = File(p.join(entity.path, 'meta.json'));
+        if (await _type(metaFile) != FileSystemEntityType.file) continue;
+        try {
+          final record = jsonDecode(await metaFile.readAsString());
+          if (record is! Map) continue;
+          if (record['itemId'] != media.itemId) continue;
+          final savedSource = record['mediaSourceId'] as String?;
+          if (savedSource != null &&
+              savedSource.isNotEmpty &&
+              media.mediaSourceId.isNotEmpty &&
+              savedSource != media.mediaSourceId) {
+            continue;
+          }
+          final format = (record['format'] as String? ?? '').trim().toLowerCase();
+          if (!textSubtitleFormats.contains(format)) continue;
+          final subFile = File(p.join(entity.path, 'subtitle.$format'));
+          if (await _type(subFile) != FileSystemEntityType.file) continue;
+          final language = normalizeSubtitleLanguage(record['language'] as String?) ?? 'und';
+          final originName = record['origin'] as String? ?? SubtitleOrigin.online.name;
+          final origin = SubtitleOrigin.values
+              .where((o) => o.name == originName)
+              .firstOrNull ?? SubtitleOrigin.online;
+          final filename = (record['filename'] as String? ?? '').trim();
+          final values = record['coverage'] as List<dynamic>?;
+          final document = SubtitleDocument.parse(
+            await subFile.readAsBytes(),
+            format: format,
+            language: language,
+          );
+          tracks.add(
+            StoredSubtitle._(
+              media: media,
+              document: document,
+              language: language,
+              origin: origin,
+              coverage: _trackCoverage(origin, values?.map(_rangeFromRecord)),
+              filename: filename.isNotEmpty ? filename : '$language.$format',
+              candidateId: record['candidateId'] as String?,
+              pairId: record['pairId'] as String?,
+              localFile: subFile,
+              owningSourceId: savedSource,
+            ),
+          );
+        } catch (_) {
+          // Ignore malformed local cache entries.
+        }
+      }
+    } catch (_) {
+      return const [];
+    }
+    tracks.sort((a, b) => a.filename.compareTo(b.filename));
+    final seen = <(String, String)>{};
+    return List.unmodifiable(tracks.where((t) => seen.add((t.language, t.contentId))));
   }
 
   Future<SubtitleScan> scan(SubtitleMedia media) async {
@@ -348,6 +448,13 @@ final class SubtitleStore {
     if (existing?._differentSource == true) {
       final sourceTag = _hash(utf8.encode(track.media.mediaSourceId)).substring(0, 12);
       suffix = '.embyview-$sourceTag';
+    } else if (track.origin == SubtitleOrigin.online &&
+        existing != null &&
+        existing.contentId != track.contentId &&
+        !replaceExisting) {
+      // Keep multiple downloaded online subtitles of the same language side by
+      // side instead of overwriting or failing with _protected.
+      suffix = '.embyview-${track.contentId.substring(0, 8)}';
     } else if (existing?._isUnmanaged == true && existing?.contentId != track.contentId && !replaceExisting) {
       suffix = '.embyview';
     }
@@ -416,7 +523,7 @@ const _protected = EmbyViewFailure('此处已有其他字幕文件，已保留�
 
 final _languageTag = RegExp(r'^(?:[a-z]{2,3})(?:-[a-z0-9]{2,8})*$');
 const _qualifiers = {'default', 'forced', 'sdh', 'hi', 'cc', 'embyview'};
-final _versionQualifier = RegExp(r'^embyview-[a-f0-9]{12}$');
+final _versionQualifier = RegExp(r'^embyview-[a-f0-9]{8,12}$');
 
 (String, String, bool)? _nameParts(String mediaBase, String subtitleName) {
   final name = subtitleName.toLowerCase();

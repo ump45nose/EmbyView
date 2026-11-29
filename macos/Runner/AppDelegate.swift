@@ -5,6 +5,9 @@ import FlutterMacOS
 class AppDelegate: FlutterAppDelegate {
   private var menuChannel: FlutterMethodChannel?
   private var appearanceObservation: NSKeyValueObservation?
+  private var recordingShortcut = false
+  private var activeShortcutSpecs: [String: (String, NSEvent.ModifierFlags)] = [:]
+  private var capturedDefaultShortcuts = false
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
     super.applicationDidFinishLaunching(notification)
@@ -39,10 +42,103 @@ class AppDelegate: FlutterAppDelegate {
         let names = (call.arguments as? [String: Any])?["names"] as? [String] ?? []
         self?.updateZoneMenuItems(names)
         result(nil)
+      case "updateShortcuts":
+        let payload = call.arguments as? [String: Any] ?? [:]
+        self?.updateShortcutMenuItems(payload)
+        result(nil)
+      case "setRecordingShortcut":
+        let recording = (call.arguments as? [String: Any])?["recording"] as? Bool ?? false
+        self?.setRecordingShortcut(recording)
+        result(nil)
       default:
         result(FlutterMethodNotImplemented)
       }
     }
+  }
+
+  private func customizableMenuItem(for action: String) -> NSMenuItem? {
+    guard let mainMenu = NSApp.mainMenu else { return nil }
+    let targetSelector: Selector?
+    let requiredTitle: String?
+    switch action {
+    case "settings":
+      targetSelector = #selector(embyViewSettings(_:))
+      requiredTitle = nil
+    case "search":
+      targetSelector = #selector(embyViewSearch(_:))
+      requiredTitle = "查找"
+    case "commandPalette":
+      targetSelector = #selector(embyViewCommandPalette(_:))
+      requiredTitle = nil
+    case "back":
+      targetSelector = #selector(embyViewBack(_:))
+      requiredTitle = nil
+    case "shortcuts":
+      targetSelector = #selector(embyViewShortcuts(_:))
+      requiredTitle = nil
+    default:
+      return nil
+    }
+    guard let sel = targetSelector else { return nil }
+    for top in mainMenu.items {
+      guard let submenu = top.submenu else { continue }
+      for item in submenu.items where item.action == sel {
+        if let title = requiredTitle, item.title != title { continue }
+        return item
+      }
+    }
+    return nil
+  }
+
+  private func captureDefaultShortcutSpecsIfNeeded() {
+    guard !capturedDefaultShortcuts else { return }
+    capturedDefaultShortcuts = true
+    for action in ["settings", "search", "commandPalette", "back", "shortcuts"] {
+      if let item = customizableMenuItem(for: action) {
+        activeShortcutSpecs[action] = (item.keyEquivalent, item.keyEquivalentModifierMask)
+      }
+    }
+  }
+
+  private func applyShortcutSpecs() {
+    for (action, spec) in activeShortcutSpecs {
+      guard let item = customizableMenuItem(for: action) else { continue }
+      if recordingShortcut {
+        item.keyEquivalent = ""
+        item.keyEquivalentModifierMask = []
+      } else {
+        item.keyEquivalent = spec.0
+        item.keyEquivalentModifierMask = spec.1
+      }
+    }
+  }
+
+  private func updateShortcutMenuItems(_ payload: [String: Any]) {
+    captureDefaultShortcutSpecsIfNeeded()
+    for (action, raw) in payload {
+      if raw is NSNull {
+        activeShortcutSpecs[action] = ("", [])
+        continue
+      }
+      guard let dict = raw as? [String: Any],
+            let key = dict["key"] as? String else {
+        activeShortcutSpecs[action] = ("", [])
+        continue
+      }
+      var mask: NSEvent.ModifierFlags = []
+      if dict["meta"] as? Bool == true { mask.insert(.command) }
+      if dict["control"] as? Bool == true { mask.insert(.control) }
+      if dict["alt"] as? Bool == true { mask.insert(.option) }
+      if dict["shift"] as? Bool == true { mask.insert(.shift) }
+      activeShortcutSpecs[action] = (key, mask)
+    }
+    applyShortcutSpecs()
+  }
+
+  private func setRecordingShortcut(_ recording: Bool) {
+    captureDefaultShortcutSpecsIfNeeded()
+    recordingShortcut = recording
+    applyShortcutSpecs()
   }
 
   private func updateZoneMenuItems(_ names: [String]) {
@@ -136,6 +232,14 @@ class AppDelegate: FlutterAppDelegate {
 
   @IBAction func embyViewSeekForward10(_ sender: Any?) {
     dispatchMenuAction("seekForward10")
+  }
+
+  @IBAction func embyViewPreviousCue(_ sender: Any?) {
+    dispatchMenuAction("previousCue")
+  }
+
+  @IBAction func embyViewNextCue(_ sender: Any?) {
+    dispatchMenuAction("nextCue")
   }
 
   @IBAction func embyViewNextEpisode(_ sender: Any?) {

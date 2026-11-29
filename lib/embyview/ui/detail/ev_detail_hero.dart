@@ -103,8 +103,10 @@ class _EvDetailHeroState extends State<EvDetailHero> {
     final col = d.collection;
 
     return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _buildStatusPill(ctx, t, s),
-      SizedBox(height: s.rem(1.25)),
+      if (d.resume != null) ...[
+        _buildStatusPill(t, s, d.resume!),
+        SizedBox(height: s.rem(1.25)),
+      ],
       _buildTitleArt(t, s, card),
       SizedBox(height: s.rem(1.25)),
       _buildMetaLine(t, s, card),
@@ -294,30 +296,20 @@ class _EvDetailHeroState extends State<EvDetailHero> {
     );
   }
 
-  Widget _buildStatusPill(BuildContext ctx, EvTheme t, EvScale s) {
-    final d = widget.detail, res = d.resume, sz = s.rem(1.625);
-    final Widget lead;
-    final String pri;
-    final String? sec;
-    if (res != null) {
-      final p = EvCard.resumeProgress(res) ?? 0.0;
-      lead = SizedBox(key: const Key('ev_detail_resume_ring'), width: sz, height: sz, child: Stack(alignment: Alignment.center, children: [
-        CustomPaint(size: Size.square(sz), painter: EvRingProgressPainter(progress: p, trackColor: t.fill3, progressColor: t.isPaper ? t.brand : t.ink, strokeWidth: math.max(2.0, sz * 3 / 26))),
-        Padding(padding: const EdgeInsets.all(3), child: FittedBox(fit: BoxFit.scaleDown, child: Text('${(p * 100).round().clamp(0, 100)}%', style: t.bodyStyle(s.rem(0.5625), fontWeight: FontWeight.w700, color: t.ink, height: 1)))),
-      ]));
-      pri = '继续观看'; sec = EvCard.resumeSubtitle(res);
-    } else {
-      final (libName, libIcon, libColor) = _libraryMeta(ctx, d.card, t);
-      lead = Container(width: sz, height: sz, alignment: Alignment.center, decoration: BoxDecoration(shape: BoxShape.circle, color: t.isPaper ? t.brand : libColor),
-          child: EvIcon(libIcon, size: s.rem(0.9375), color: t.isPaper ? const Color(0xFF141413) : const Color(0xFF09090B)));
-      pri = libName; sec = d.studios.firstOrNull;
-    }
+  Widget _buildStatusPill(EvTheme t, EvScale s, ResumeCard res) {
+    final sz = s.rem(1.625);
+    final p = EvCard.resumeProgress(res) ?? 0.0;
+    final lead = SizedBox(key: const Key('ev_detail_resume_ring'), width: sz, height: sz, child: Stack(alignment: Alignment.center, children: [
+      CustomPaint(size: Size.square(sz), painter: EvRingProgressPainter(progress: p, trackColor: t.fill3, progressColor: t.isPaper ? t.brand : t.ink, strokeWidth: math.max(2.0, sz * 3 / 26))),
+      Padding(padding: const EdgeInsets.all(3), child: FittedBox(fit: BoxFit.scaleDown, child: Text('${(p * 100).round().clamp(0, 100)}%', style: t.bodyStyle(s.rem(0.5625), fontWeight: FontWeight.w700, color: t.ink, height: 1)))),
+    ]));
+    final sec = EvCard.resumeSubtitle(res);
     return EvGlass(
       key: const Key('ev_detail_status_pill'), borderRadius: BorderRadius.circular(999),
       padding: EdgeInsets.fromLTRB(s.rem(0.3125), 0, s.rem(1), 0),
       child: SizedBox(height: s.rem(2.25), child: Row(mainAxisSize: MainAxisSize.min, children: [
         lead, SizedBox(width: s.rem(0.5)),
-        Text(pri, style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w600, color: t.ink)),
+        Text('继续观看', style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w600, color: t.ink)),
         if (sec != null && sec.isNotEmpty) ...[
           SizedBox(width: s.rem(0.5)),
           Flexible(child: Text(sec, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w500, color: t.ink3))),
@@ -367,6 +359,24 @@ class _EvDetailHeroState extends State<EvDetailHero> {
       if (n != null && n > 0) add(Text('$n 部', style: ts));
     }
     if (card.rating?.trim().isNotEmpty ?? false) add(Text(card.rating!.trim(), style: ts));
+    final studio = widget.detail.studios
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .firstOrNull;
+    if (studio != null) {
+      add(
+        ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: s.rem(18)),
+          child: Text(
+            studio,
+            key: const Key('ev_detail_meta_studio'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: ts,
+          ),
+        ),
+      );
+    }
 
     final q = widget.quality ?? card.quality;
     final res = q?.resolution?.trim(), rng = q?.videoRange?.trim(), aud = q?.audioLabel?.trim();
@@ -468,19 +478,6 @@ class _EvDetailHeroState extends State<EvDetailHero> {
           )),
       ])),
     );
-  }
-
-  static (String, EvIconData, Color) _libraryMeta(BuildContext ctx, MediaCard card, EvTheme t) {
-    if (card.libraryId != null && card.libraryId!.isNotEmpty) {
-      for (final z in EvScope.maybeOf(ctx)?.shell.zones ?? const <ZoneTile>[]) {
-        if (z.id == card.libraryId) return (z.name, EvIcons.byKey(z.iconKey), t.zoneColor(z.colorSlot));
-      }
-    }
-    return switch (card.kind) {
-      MediaKind.movie => ('电影', EvIcons.navMovie, t.movie),
-      MediaKind.series || MediaKind.episode => ('剧集', EvIcons.navTv, t.tv),
-      MediaKind.collection => ('合集', EvIcons.navBox, t.box),
-    };
   }
 }
 

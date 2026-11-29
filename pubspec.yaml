@@ -299,6 +299,9 @@ flutter:
     - assets/fonts/
     - assets/subtitle_fonts/
     - assets/licenses/cores/
+    # English–Chinese learner dictionary trimmed from ECDICT (MIT); rebuild with tool/build_ecdict_asset.py.
+    - assets/licenses/ecdict-LICENSE.txt
+    - assets/dictionary/
     - assets/reader/
     - assets/after_hours/
     - assets/audio/

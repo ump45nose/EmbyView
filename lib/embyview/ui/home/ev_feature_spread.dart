@@ -302,6 +302,8 @@ class EvFeatureSpreadState extends State<EvFeatureSpread> with TickerProviderSta
     final downward = ci.isOdd, ctrl = downward ? _downController : _upController;
     final base = EvFeatureSpread.postersForColumn(posters, ci, postersPerCol);
     final doubled = [...base, ...base];
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+    final decodeW = (colW * dpr).round().clamp(120, 600);
     final col = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -312,7 +314,10 @@ class EvFeatureSpreadState extends State<EvFeatureSpread> with TickerProviderSta
             decoration: BoxDecoration(borderRadius: r, boxShadow: shadow, color: cardBg),
             child: Image(
               key: ValueKey<String>('ev_fp_${ci}_${i}_${doubled[i].cacheKey}'),
-              image: doubled[i].image, fit: BoxFit.cover, gaplessPlayback: true, filterQuality: FilterQuality.low,
+              image: (doubled[i].image is! MemoryImage && (doubled[i].width == null || doubled[i].width! > decodeW))
+                  ? ResizeImage.resizeIfNeeded(decodeW, null, doubled[i].image)
+                  : doubled[i].image,
+              fit: BoxFit.cover, gaplessPlayback: true, filterQuality: FilterQuality.low,
               errorBuilder: (_, _, _) => ColoredBox(color: cardBg),
             ),
           ),

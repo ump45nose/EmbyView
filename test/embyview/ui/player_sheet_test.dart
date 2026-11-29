@@ -1,0 +1,778 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/ui/kit.dart';
+import 'package:moonfin/embyview/ui/player/controls/ev_player_controls.dart';
+import 'package:moonfin/embyview/ui/player/ev_player_page.dart';
+import 'package:moonfin/embyview/ui/player/overlays/ev_credits_overlay.dart';
+
+final Uint8List _kPngBytes = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+);
+
+class _FakeArt implements ArtworkRef {
+  _FakeArt(this.id) : cacheKey = 'sheet_test_$id', image = MemoryImage(_kPngBytes);
+  @override final String id, cacheKey;
+  @override final ImageProvider<Object> image;
+  @override double? get aspectRatio => 16 / 9;
+  @override int? get width => 1;
+  @override int? get height => 1;
+}
+
+class _SheetTestSession implements PlaybackSession {
+  _SheetTestSession(this._snapshot);
+
+  PlaybackSnapshot _snapshot;
+  final _ctrl = StreamController<PlaybackSnapshot>.broadcast();
+  final List<Duration> seekCalls = [];
+  int pauseCalls = 0, resumeCalls = 0, closeCalls = 0;
+
+  @override PlaybackSnapshot get snapshot => _snapshot;
+  @override Stream<PlaybackSnapshot> get changes => _ctrl.stream;
+
+  void emit(PlaybackSnapshot next) {
+    _snapshot = next;
+    _ctrl.add(next);
+  }
+
+  @override Widget videoSurface({Key? key}) => ColoredBox(key: key ?? const Key('sheet_video'), color: const Color(0xFF101018));
+  @override Future<void> resume() async { resumeCalls++; emit(_copy(phase: PlaybackPhase.playing)); }
+  @override Future<void> pause() async { pauseCalls++; emit(_copy(phase: PlaybackPhase.paused)); }
+  @override Future<void> seek(Duration pos) async { seekCalls.add(pos); emit(_copy(position: pos)); }
+  @override Future<void> seekBy(Duration delta) async => seek(_snapshot.position + delta);
+  @override Future<void> setVolume(double fraction) async {}
+  @override Future<void> setMuted(bool muted) async {}
+  @override Future<void> setPlaybackSpeed(double speed) async {}
+  @override Future<void> setZoomMode(VideoZoomMode mode) async {}
+  @override Future<void> setNativeSubtitlesSuppressed(bool suppressed) async {}
+  @override Future<void> setLearningCapture({required bool enabled, required bool hideNative}) async {}
+  @override Future<void> selectAudio(String trackId) async {}
+  @override Future<void> selectSubtitle(String? trackId) async {}
+  @override Future<void> selectSecondarySubtitle(String? trackId) async {}
+  @override Future<void> setAnime4k(bool enabled) async {}
+  @override Future<void> setAnime4kComparison(double? split) async {}
+  @override Future<void> setPictureInPicture(bool enabled) async {}
+  @override Future<void> setFullscreen(bool enabled) async {}
+  @override Future<void> playNext({bool finishCurrent = false}) async {}
+  @override Future<void> dismissCreditsPrompt() async {}
+  @override Future<ThumbnailFrame?> thumbnailAt(Duration position) async => null;
+  @override Future<void> retryOpen() async {}
+  @override Future<void> close() async { closeCalls++; await _ctrl.close(); }
+
+  PlaybackSnapshot _copy({
+    int? generation,
+    PlayTarget? target,
+    MediaCard? item,
+    PlaybackPhase? phase,
+    Duration? position,
+    CreditsPromptState? creditsPrompt,
+    MediaCard? nextEpisode,
+  }) => PlaybackSnapshot(
+    generation: generation ?? _snapshot.generation,
+    target: target ?? _snapshot.target,
+    item: item ?? _snapshot.item,
+    phase: phase ?? _snapshot.phase,
+    position: position ?? _snapshot.position,
+    duration: _snapshot.duration,
+    bufferedUntil: _snapshot.bufferedUntil,
+    quality: _snapshot.quality,
+    chapters: _snapshot.chapters,
+    stats: _snapshot.stats,
+    nextEpisode: nextEpisode ?? _snapshot.nextEpisode,
+    creditsPrompt: creditsPrompt ?? _snapshot.creditsPrompt,
+  );
+}
+
+class _FakeSheetData implements EmbyViewData {
+  _FakeSheetData({
+    required this.details,
+    required this.peopleByItem,
+    required this.personDetails,
+  });
+
+  final Map<String, MediaDetail> details;
+  final Map<String, List<PersonCredit>> peopleByItem;
+  final Map<String, PersonDetail> personDetails;
+  bool failFavorite = false;
+  bool failPlayed = false;
+
+  final List<String> detailCalls = [];
+  final List<String> peopleCalls = [];
+  final List<String> personCalls = [];
+  final List<(String, bool)> favoriteCalls = [];
+  final List<(String, bool)> playedCalls = [];
+
+  @override
+  Future<MediaDetail> detail(String itemId) async {
+    detailCalls.add(itemId);
+    final d = details[itemId];
+    if (d == null) throw const EmbyViewFailure('未找到条目');
+    return d;
+  }
+
+  @override
+  Future<List<PersonCredit>> people(String itemId) async {
+    peopleCalls.add(itemId);
+    return peopleByItem[itemId] ?? const [];
+  }
+
+  @override
+  Future<PersonDetail> person(
+    String personId, {
+    String? name,
+    String? roleHint,
+    MediaCard? sourceItem,
+  }) async {
+    personCalls.add(personId);
+    final p = personDetails[personId];
+    if (p == null) throw const EmbyViewFailure('加载人物失败');
+    return p;
+  }
+
+  @override
+  Future<void> setFavorite(String itemId, bool favorite) async {
+    favoriteCalls.add((itemId, favorite));
+    if (failFavorite) throw const EmbyViewFailure('收藏同步失败');
+  }
+
+  @override
+  Future<void> setPlayed(String itemId, bool played) async {
+    playedCalls.add((itemId, played));
+    if (failPlayed) throw const EmbyViewFailure('已看同步失败');
+  }
+
+  @override dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class _StubPrefs implements EmbyViewPreferences {
+  @override LocalPreferences get current => const LocalPreferences();
+  @override Stream<LocalPreferences> get changes => const Stream.empty();
+  @override dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class _StubAccounts implements EmbyViewAccounts {
+  @override AccountSnapshot get snapshot => const AccountSnapshot(
+    phase: AccountPhase.signedIn,
+    current: AccountProfile(id: 'u1', displayName: 'User'),
+    profiles: [AccountProfile(id: 'u1', displayName: 'User')],
+  );
+  @override Stream<AccountSnapshot> get changes => const Stream.empty();
+  @override Stream<ConnectionNoticeEvent> get connectionNotices => const Stream.empty();
+  @override Future<Uri?> probeAndFailover({Duration timeout = const Duration(seconds: 5)}) async => null;
+  @override Future<void> retryConnection() async {}
+  @override dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class _SwitchPlayback implements EmbyViewPlayback {
+  _SwitchPlayback(this.sessionsByItem);
+  final Map<String, _SheetTestSession> sessionsByItem;
+  final List<PlayTarget> openedTargets = [];
+
+  @override Future<void> prepare(String itemId, {String? mediaSourceId}) async {}
+  @override
+  PlaybackSession open(PlayTarget target) {
+    openedTargets.add(target);
+    return sessionsByItem[target.itemId]!;
+  }
+}
+
+MediaCard _inceptionCard({bool favorite = false, bool played = false}) {
+  final poster = _FakeArt('poster_22749');
+  final backdrop = _FakeArt('backdrop_22749');
+  final logo = _FakeArt('logo_22749');
+  return MediaCard(
+    id: 'm_inception',
+    kind: MediaKind.movie,
+    title: '盗梦空间',
+    year: 2010,
+    score: 8.8,
+    genres: const ['动作', '科幻', '冒险'],
+    duration: const Duration(minutes: 148),
+    rating: 'PG-13',
+    overview: '道姆·柯布是一位经验老道的窃贼，在人们精神最为脆弱的梦境中窃取潜意识机密。为了重返美国与孩子团聚，他接下了植入意念的不可能任务。',
+    favorite: favorite,
+    played: played,
+    quality: const MediaQuality(
+      origin: MediaOrigin.nasLocal,
+      resolution: '4K',
+      videoRange: 'Dolby Vision',
+      audioLabel: 'DTS-HD MA 5.1',
+    ),
+    art: CardArtwork(
+      poster: ArtworkPlan(layers: [ArtworkLayer(source: poster, fit: ArtworkFit.cover)], fallbackTitle: '盗梦空间'),
+      stage: ArtworkPlan(layers: [ArtworkLayer(source: backdrop, fit: ArtworkFit.cover)], fallbackTitle: '盗梦空间'),
+      backdrops: [backdrop],
+      logo: logo,
+    ),
+  );
+}
+
+_FakeSheetData _sampleData() {
+  final card = _inceptionCard();
+  final leoArt = _FakeArt('cast_leo');
+  final workInterstellar = MediaCard(
+    id: 'm_interstellar',
+    kind: MediaKind.movie,
+    title: '星际穿越',
+    year: 2014,
+    art: CardArtwork(
+      poster: ArtworkPlan(layers: [ArtworkLayer(source: _FakeArt('poster_interstellar'), fit: ArtworkFit.cover)], fallbackTitle: '星际穿越'),
+    ),
+  );
+  return _FakeSheetData(
+    details: {
+      'm_inception': MediaDetail(
+        card: card,
+        tagline: '你的梦境，就是犯罪现场。',
+        studios: const ['Syncopy', 'Legendary Pictures'],
+      ),
+    },
+    peopleByItem: {
+      'm_inception': [
+        PersonCredit(id: 'p_leo', name: '莱昂纳多·迪卡普里奥', role: 'Actor', character: 'Dom Cobb', avatar: leoArt),
+        const PersonCredit(id: 'p_cillian', name: '基里安·墨菲', role: 'Actor', character: 'Robert Fischer'),
+        const PersonCredit(id: 'p_nolan', name: '克里斯托弗·诺兰', role: 'Director'),
+      ],
+    },
+    personDetails: {
+      'p_leo': PersonDetail(
+        id: 'p_leo',
+        name: '莱昂纳多·迪卡普里奥',
+        primaryRole: 'Actor',
+        portrait: leoArt,
+        birthDateUtc: DateTime.utc(1974, 11, 11),
+        birthPlace: '美国洛杉矶',
+        overview: '美国男演员、制片人，在《盗梦空间》中饰演潜意识盗贼道姆·柯布。',
+        works: [
+          PersonWork(card: card, role: PersonWorkRole.actor, character: 'Dom Cobb'),
+          PersonWork(card: workInterstellar, role: PersonWorkRole.actor),
+        ],
+      ),
+      'p_nolan': PersonDetail(
+        id: 'p_nolan',
+        name: '克里斯托弗·诺兰',
+        primaryRole: 'Director',
+        birthDateUtc: DateTime.utc(1970, 7, 30),
+        birthPlace: '英国伦敦',
+        overview: '英国导演、编剧及制片人。',
+        works: [
+          PersonWork(card: card, role: PersonWorkRole.director),
+          PersonWork(card: workInterstellar, role: PersonWorkRole.director),
+        ],
+      ),
+    },
+  );
+}
+
+PlaybackSnapshot _inceptionSnapshot({
+  PlaybackPhase phase = PlaybackPhase.playing,
+  Duration position = const Duration(minutes: 56, seconds: 14),
+  List<ChapterMark>? chapters,
+}) {
+  final card = _inceptionCard();
+  return PlaybackSnapshot(
+    generation: 1,
+    target: const PlayTarget(itemId: 'm_inception'),
+    item: card,
+    phase: phase,
+    position: position,
+    duration: const Duration(minutes: 148),
+    quality: card.quality,
+    stats: const PlaybackStats(playMethod: PlaybackMethod.directPlay, videoCodec: 'hevc'),
+    chapters: chapters ?? [
+      ChapterMark(start: Duration.zero, name: '梦境边缘', thumbnail: _FakeArt('ch_1')),
+      const ChapterMark(start: Duration(minutes: 48, seconds: 30), name: '暴雨酒店失重'),
+      const ChapterMark(start: Duration(hours: 1, minutes: 16, seconds: 5), name: '雪山要塞'),
+    ],
+  );
+}
+
+Widget _wrapPlayer({
+  required Widget child,
+  Size size = const Size(1440, 900),
+  ThemeMode mode = ThemeMode.cinema,
+}) => MediaQuery(
+  data: MediaQueryData(size: size, devicePixelRatio: 1.0),
+  child: Directionality(
+    textDirection: TextDirection.ltr,
+    child: EvThemeScope(themeMode: mode, child: child),
+  ),
+);
+
+void main() {
+  group('V3 Player Bottom Sheet & Person Overlay', () {
+    testWidgets('sheet toggle, video reflow with 1rem radius, mutual exclusion with panel/stats, OSD stay-awake & Esc close', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final session = _SheetTestSession(_inceptionSnapshot());
+      final data = _sampleData();
+      var closedPlayer = 0;
+
+      await tester.pumpWidget(_wrapPlayer(
+        child: EvPlayerPage(
+          session: session,
+          data: data,
+          clock: () => DateTime(2026, 11, 28, 21, 46),
+          onClose: () => closedPlayer++,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 900));
+
+      // Data must be lazy-loaded ONLY when sheet opens.
+      expect(data.detailCalls, isEmpty);
+      expect(data.peopleCalls, isEmpty);
+
+      // Open chapters directly via dedicated chapters button.
+      await tester.tap(find.byKey(const Key('ev_player_chapters')));
+      await tester.pumpAndSettle();
+
+      expect(data.detailCalls, ['m_inception']);
+      expect(data.peopleCalls, ['m_inception']);
+      expect(find.byKey(const Key('ev_sheet_pane_chapters')), findsOneWidget);
+      expect(find.byKey(const Key('ev_sheet_tab_info')), findsNothing);
+
+      // Switching directly to cast via dedicated cast button keeps sheet open and switches pane.
+      await tester.tap(find.byKey(const Key('ev_player_cast')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_sheet_pane_cast')), findsOneWidget);
+
+      // Video frame reflows upward with 1rem (16px) corner radius.
+      final videoFrame = tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame));
+      expect(videoFrame.sheetOpen, isTrue);
+      expect(videoFrame.panelOpen, isFalse);
+      final frameBox = tester.widget<AnimatedContainer>(find.byKey(const Key('ev_credits_video_frame_box')));
+      expect((frameBox.decoration as BoxDecoration).borderRadius, BorderRadius.circular(16.0));
+      final videoRect = tester.getRect(find.byKey(const Key('ev_credits_video_frame_box')));
+      final sheetRect = tester.getRect(find.byKey(const Key('ev_player_bottom_sheet')));
+      expect(videoRect.bottom, lessThan(sheetRect.top));
+
+      // OSD controls stay visible past the 3.2s idle timer while sheet is open.
+      await tester.pump(const Duration(seconds: 4));
+      expect(tester.widget<EvPlayerControls>(find.byType(EvPlayerControls)).visible, isTrue);
+
+      // Opening right panel closes bottom sheet.
+      await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).sheetOpen, isFalse);
+      expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).panelOpen, isTrue);
+
+      // Opening bottom sheet closes right panel (and uses cached data without re-fetching).
+      await tester.tap(find.byKey(const Key('ev_player_chapters')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).sheetOpen, isTrue);
+      expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).panelOpen, isFalse);
+      expect(data.detailCalls, hasLength(1));
+
+      // Opening stats popover closes bottom sheet; tapping scrim dismisses stats, then tapping chapters opens it.
+      await tester.tap(find.byKey(const Key('ev_player_tech_pill')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_stats_popover')), findsOneWidget);
+      expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).sheetOpen, isFalse);
+
+      await tester.tap(find.byKey(const Key('ev_player_chapters')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_stats_popover')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('ev_player_chapters')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).sheetOpen, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).sheetOpen, isFalse);
+      expect(closedPlayer, 0);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await session.close();
+    });
+
+    testWidgets('Info trigger recalls unified pause info overlay with rating, overview, favorite/played and Esc dismiss', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final session = _SheetTestSession(_inceptionSnapshot());
+      final data = _sampleData();
+
+      await tester.pumpWidget(_wrapPlayer(
+        child: EvPlayerPage(
+          session: session,
+          data: data,
+          clock: () => DateTime(2026, 11, 28, 21, 46),
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 900));
+
+      // Click bottom-left info trigger while playing -> recalls pause-style info overlay without pausing
+      await tester.tap(find.byKey(const Key('ev_player_info_btn')));
+      await tester.pumpAndSettle();
+      expect(session.pauseCalls, 0);
+      expect(find.text('影片信息'), findsOneWidget);
+      expect(find.text('8.8'), findsOneWidget);
+      expect(find.text('2010'), findsOneWidget);
+      expect(find.text('148 分钟'), findsOneWidget);
+      expect(find.text('PG-13'), findsOneWidget);
+      expect(find.textContaining('道姆·柯布'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('ev_player_pause_card')),
+          matching: find.textContaining('23:17 结束'),
+        ),
+        findsOneWidget,
+      );
+
+      // Favorite toggle succeeds directly on pause/info card without resuming/pausing
+      expect(find.text('收藏'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('ev_pause_favorite_btn')));
+      await tester.pumpAndSettle();
+      expect(data.favoriteCalls, [('m_inception', true)]);
+      expect(find.text('已收藏'), findsOneWidget);
+      expect(find.text('已加入收藏'), findsOneWidget);
+      expect(session.pauseCalls, 0);
+
+      // Favorite toggle fails -> rolls back to 已收藏 and shows failure toast
+      data.failFavorite = true;
+      await tester.tap(find.byKey(const Key('ev_pause_favorite_btn')));
+      await tester.pumpAndSettle();
+      expect(data.favoriteCalls.last, ('m_inception', false));
+      expect(find.text('已收藏'), findsOneWidget);
+      expect(find.text('收藏同步失败'), findsOneWidget);
+
+      // Played toggle succeeds then fails with rollback
+      expect(find.text('标为已看'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('ev_pause_played_btn')));
+      await tester.pumpAndSettle();
+      expect(data.playedCalls, [('m_inception', true)]);
+      expect(find.text('已看'), findsOneWidget);
+
+      data.failPlayed = true;
+      await tester.tap(find.byKey(const Key('ev_pause_played_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('已看'), findsOneWidget);
+      expect(find.text('已看同步失败'), findsOneWidget);
+
+      // Esc closes manual info overlay cleanly
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      final opacity = tester.widget<AnimatedOpacity>(
+        find.ancestor(of: find.byKey(const Key('ev_player_pause_card')), matching: find.byType(AnimatedOpacity)).first,
+      );
+      expect(opacity.opacity, 0.0);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await session.close();
+    });
+
+    testWidgets('Chapters tab renders thumbnail & blurred fallback, highlights active chapter, seeks, and shows empty state', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final session = _SheetTestSession(_inceptionSnapshot());
+      final data = _sampleData();
+
+      await tester.pumpWidget(_wrapPlayer(
+        child: EvPlayerPage(
+          session: session,
+          data: data,
+          initialSheetOpen: true,
+          initialSheetTab: 'chapters',
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('ev_sheet_pane_chapters')), findsOneWidget);
+      expect(find.text('点击章节直接跳转'), findsOneWidget);
+      // Chapter 0 has thumbnail; chapters 1 & 2 fall back to blurred film still + serif index '02' / '03'
+      expect(find.byKey(const Key('ev_sheet_chapter_fallback_0')), findsNothing);
+      expect(find.byKey(const Key('ev_sheet_chapter_fallback_1')), findsOneWidget);
+      expect(find.text('02'), findsOneWidget);
+      expect(find.byKey(const Key('ev_sheet_chapter_fallback_2')), findsOneWidget);
+      expect(find.text('03'), findsOneWidget);
+      // Position 56:14 is inside chapter 1 (48:30..1:16:05) -> 正在播放
+      expect(
+        find.descendant(of: find.byKey(const Key('ev_sheet_chapter_1')), matching: find.text('正在播放')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const Key('ev_sheet_chapter_2')));
+      await tester.pump();
+      expect(session.seekCalls, [const Duration(hours: 1, minutes: 16, seconds: 5)]);
+      expect(find.text('已跳转至 1:16:05'), findsOneWidget);
+
+      // Empty chapters state
+      final emptySession = _SheetTestSession(_inceptionSnapshot(chapters: const []));
+      await tester.pumpWidget(_wrapPlayer(
+        child: EvPlayerPage(
+          session: emptySession,
+          data: data,
+          initialSheetOpen: true,
+          initialSheetTab: 'chapters',
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_sheet_chapters_empty')), findsOneWidget);
+      expect(find.text('当前影片没有章节信息'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await session.close();
+      await emptySession.close();
+    });
+
+    testWidgets('Cast tab renders portraits & monogram fallback, opens person overlay with auto-pause & seamless Esc/button resume', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final session = _SheetTestSession(_inceptionSnapshot());
+      final data = _sampleData();
+
+      await tester.pumpWidget(_wrapPlayer(
+        child: EvPlayerPage(
+          session: session,
+          data: data,
+          initialSheetOpen: true,
+          initialSheetTab: 'cast',
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('ev_sheet_pane_cast')), findsOneWidget);
+      expect(find.byKey(const Key('ev_sheet_cast_prev')), findsOneWidget);
+      expect(find.byKey(const Key('ev_sheet_cast_next')), findsOneWidget);
+      expect(find.byKey(const Key('ev_sheet_cast_0')), findsOneWidget);
+      expect(find.byKey(const Key('ev_sheet_cast_monogram_1')), findsOneWidget);
+      expect(find.text('基'), findsOneWidget);
+      expect(find.text('饰 Dom Cobb'), findsOneWidget);
+      expect(find.text('导演'), findsWidgets);
+
+      // Clicking actor card pauses playback and opens person overlay
+      await tester.tap(find.byKey(const Key('ev_sheet_cast_0')));
+      await tester.pumpAndSettle();
+      expect(session.pauseCalls, 1);
+      expect(data.personCalls, ['p_leo']);
+      expect(find.byKey(const Key('ev_person_overlay')), findsOneWidget);
+      expect(find.text('播放已自动暂停在 56:14，关闭即无缝续播'), findsOneWidget);
+      expect(find.text('星际穿越'), findsOneWidget);
+
+      // Tapping same movie inside works shows "already playing" toast and stays open
+      await tester.tap(find.byKey(const Key('ev_person_overlay_work_m_inception')));
+      await tester.pump();
+      expect(find.text('当前正在播放《盗梦空间》'), findsOneWidget);
+      expect(find.byKey(const Key('ev_person_overlay')), findsOneWidget);
+
+      // Esc closes person overlay first (NOT the bottom sheet) and seamlessly resumes playback
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_person_overlay')), findsNothing);
+      expect(session.resumeCalls, 1);
+      expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).sheetOpen, isTrue);
+
+      // Re-opening via second cast card (director) works; button closes & resumes
+      await tester.tap(find.byKey(const Key('ev_sheet_cast_2')));
+      await tester.pumpAndSettle();
+      expect(session.pauseCalls, 2);
+      expect(find.byKey(const Key('ev_person_overlay')), findsOneWidget);
+      expect(find.text('克里斯托弗·诺兰'), findsWidgets);
+
+      await tester.tap(find.byKey(const Key('ev_person_overlay_resume')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_person_overlay')), findsNothing);
+      expect(session.resumeCalls, 2);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await session.close();
+    });
+
+    testWidgets('clicking another work in person overlay switches playback via EvPlayer.replaceActiveTarget', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final s1 = _SheetTestSession(_inceptionSnapshot());
+      final s2 = _SheetTestSession(const PlaybackSnapshot(
+        generation: 1,
+        target: PlayTarget(itemId: 'm_interstellar'),
+        item: MediaCard(id: 'm_interstellar', kind: MediaKind.movie, title: '星际穿越', year: 2014),
+        phase: PlaybackPhase.playing,
+      ));
+      final playback = _SwitchPlayback({'m_inception': s1, 'm_interstellar': s2});
+      final data = _sampleData();
+      final services = EmbyViewServices(
+        preferences: _StubPrefs(),
+        accounts: _StubAccounts(),
+        data: data,
+        playback: playback,
+      );
+      final stage = EvStageController();
+      final immersion = Immersion(stage: stage, services: services);
+      final shell = EvShellController();
+      addTearDown(() {
+        immersion.dispose();
+        stage.dispose();
+        shell.dispose();
+      });
+
+      await tester.pumpWidget(
+        _wrapPlayer(
+          child: EvScope(
+            services: services,
+            stage: stage,
+            immersion: immersion,
+            shell: shell,
+            child: Navigator(
+              onGenerateRoute: (_) => PageRouteBuilder<void>(
+                pageBuilder: (ctx, _, _) => GestureDetector(
+                  key: const Key('launch_player'),
+                  onTap: () => unawaited(EvPlayer.open(
+                    ctx,
+                    const PlayTarget(itemId: 'm_inception'),
+                    builder: (_, session, {origin, art}) => EvPlayerPage(
+                      session: session,
+                      data: data,
+                      initialSheetOpen: session.snapshot.target.itemId == 'm_inception',
+                      initialSheetTab: 'cast',
+                    ),
+                  )),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('launch_player')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('ev_sheet_cast_0')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ev_person_overlay_work_m_interstellar')));
+      await tester.pumpAndSettle();
+
+      expect(playback.openedTargets.map((t) => t.itemId).toList(), ['m_inception', 'm_interstellar']);
+      expect(s1.closeCalls, 1);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await s2.close();
+    });
+
+    testWidgets('episode falls back to seriesId people when episode people is empty, and sheet auto-closes on lock/credits/item change', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      const epCard = MediaCard(
+        id: 'ep1',
+        kind: MediaKind.episode,
+        title: '第一夜',
+        seriesId: 'series_1',
+        seriesName: '深夜食堂',
+        seasonNumber: 1,
+        episodeNumber: 1,
+      );
+      const ep2Card = MediaCard(
+        id: 'ep2',
+        kind: MediaKind.episode,
+        title: '第二夜',
+        seriesId: 'series_1',
+        seriesName: '深夜食堂',
+        seasonNumber: 1,
+        episodeNumber: 2,
+      );
+      final data = _FakeSheetData(
+        details: {
+          'ep1': const MediaDetail(card: epCard),
+          'ep2': const MediaDetail(card: ep2Card),
+        },
+        peopleByItem: {
+          'ep1': const [],
+          'series_1': const [PersonCredit(id: 'p_master', name: '小林薰', role: 'Actor', character: '老板')],
+        },
+        personDetails: const {},
+      );
+      final session = _SheetTestSession(const PlaybackSnapshot(
+        generation: 1,
+        target: PlayTarget(itemId: 'ep1', seriesId: 'series_1', episodeNumber: 1),
+        item: epCard,
+        phase: PlaybackPhase.playing,
+        duration: Duration(minutes: 24),
+        nextEpisode: ep2Card,
+      ));
+
+      await tester.pumpWidget(_wrapPlayer(
+        child: EvPlayerPage(
+          session: session,
+          data: data,
+          initialSheetOpen: true,
+          initialSheetTab: 'cast',
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(data.peopleCalls, ['ep1', 'series_1']);
+      expect(find.text('小林薰'), findsOneWidget);
+
+      // Entering credits closes sheet
+      session.emit(session._copy(creditsPrompt: CreditsPromptState.countingDown));
+      await tester.pumpAndSettle();
+      expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).sheetOpen, isFalse);
+
+      // Re-open after dismissing credits, then switch episode -> closes sheet & clears cache
+      session.emit(session._copy(creditsPrompt: CreditsPromptState.dismissed));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ev_player_cast')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).sheetOpen, isTrue);
+
+      session.emit(session._copy(
+        generation: 2,
+        target: const PlayTarget(itemId: 'ep2', seriesId: 'series_1', episodeNumber: 2),
+        item: ep2Card,
+      ));
+      await tester.pumpAndSettle();
+      expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).sheetOpen, isFalse);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await session.close();
+    });
+
+    testWidgets('renders cleanly with zero overflow across Cinema & Paper themes and 1440x900 / 2560x1440', (tester) async {
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final data = _sampleData();
+
+      for (final size in const [Size(1440, 900), Size(2560, 1440)]) {
+        await tester.binding.setSurfaceSize(size);
+        for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
+          for (final tab in const ['chapters', 'cast']) {
+            final session = _SheetTestSession(_inceptionSnapshot());
+            await tester.pumpWidget(_wrapPlayer(
+              size: size,
+              mode: mode,
+              child: EvPlayerPage(
+                session: session,
+                data: data,
+                initialSheetOpen: true,
+                initialSheetTab: tab,
+              ),
+            ));
+            await tester.pumpAndSettle();
+            expect(tester.takeException(), isNull, reason: 'size=$size mode=$mode tab=$tab');
+
+            if (tab == 'cast') {
+              await tester.tap(find.byKey(const Key('ev_sheet_cast_0')));
+              await tester.pumpAndSettle();
+              expect(tester.takeException(), isNull, reason: 'person overlay size=$size mode=$mode');
+            }
+
+            await tester.pumpWidget(const SizedBox.shrink());
+            await session.close();
+          }
+        }
+      }
+    });
+  });
+}

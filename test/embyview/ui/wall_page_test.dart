@@ -768,9 +768,9 @@ void main() {
           technology: TechFilter.uhd4k,
         );
         final shell = EvShellController(
-          initial: const EvWallDestination(filteredQuery, title: '电影'),
+          initial: const EvHomeDestination(),
           zones: const [ZoneTile(id: 'movie', name: '电影', iconKey: 'nav_movie', colorSlot: 1, total: 1, unit: '部')],
-        );
+        )..openWall(filteredQuery, title: '电影');
         addTearDown(() async {
           shell.dispose();
           await prefs.close();
@@ -811,6 +811,93 @@ void main() {
         final badgeBox = tester.widget<Container>(badgeFinder);
         expect((badgeBox.decoration as BoxDecoration).color, EvTheme.paper.priBg);
         expect(find.descendant(of: badgeFinder, matching: find.text('4')), findsOneWidget);
+
+        // Opening filter popover from top-bar chrome button and pressing Escape closes
+        // the popover without popping the Wall destination back to Home.
+        await tester.tap(chromeFilterFinder);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_wall_filter_popover')), findsOneWidget);
+        expect(shell.current, isA<EvWallDestination>());
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_wall_filter_popover')), findsNothing);
+        expect(shell.current, isA<EvWallDestination>());
+      },
+    );
+
+    testWidgets(
+      'GenreWallScope and StudioWallScope display genre/studio names as titles and have distinct EvWallDestination keys & equality',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final genreA = EvWallDestination((
+          scope: const WallScope.genre('g-scifi', name: '科幻'),
+          sort: WallSort.title, watched: WatchFilter.all,
+          genreId: null, years: null, technology: null,
+        ));
+        final genreASame = EvWallDestination((
+          scope: WallScope.genre('g-scifi', name: '科幻'),
+          sort: WallSort.title, watched: WatchFilter.all,
+          genreId: null, years: null, technology: null,
+        ));
+        final genreB = EvWallDestination((
+          scope: const WallScope.genre('g-action', name: '动作'),
+          sort: WallSort.title, watched: WatchFilter.all,
+          genreId: null, years: null, technology: null,
+        ));
+        final studioA = EvWallDestination((
+          scope: const WallScope.studio('s-a24', name: 'A24'),
+          sort: WallSort.title, watched: WatchFilter.all,
+          genreId: null, years: null, technology: null,
+        ));
+
+        expect(genreA, equals(genreASame));
+        expect(genreA.hashCode, equals(genreASame.hashCode));
+        expect(genreA, isNot(equals(genreB)));
+        expect(genreA.viewKey, isNot(equals(genreB.viewKey)));
+        expect(genreA.viewKey, isNot(equals(studioA.viewKey)));
+        expect(genreA.activeTabId, isNull);
+        expect(studioA.activeTabId, isNull);
+
+        final data = _FakeWallData(entries: [
+          _WallEntry(initial: 'D', card: _movieCard(id: 'd1', title: '盗梦空间', genres: const ['科幻'])),
+        ]);
+        final prefs = _FakePreferences();
+        final accounts = _FakeAccounts();
+        final shell = EvShellController(initial: const EvHomeDestination());
+        addTearDown(() async {
+          shell.dispose();
+          await prefs.close();
+          await accounts.close();
+        });
+
+        // Open GenreWallScope without explicit title -> header uses scope.name ('科幻').
+        shell.openWall(genreA.query);
+        await tester.pumpWidget(_hostWall(
+          data: data, shell: shell, prefs: prefs, accounts: accounts,
+          initialQuery: genreA.query,
+        ));
+        await tester.pumpAndSettle();
+        expect(find.text('科幻'), findsOneWidget);
+        expect(data.openWallCalls.last.scope, isA<GenreWallScope>());
+        expect((data.openWallCalls.last.scope as GenreWallScope).genreId, 'g-scifi');
+
+        // Push StudioWallScope -> header switches to 'A24' and back pops cleanly to '科幻'.
+        shell.openWall(studioA.query);
+        await tester.pumpAndSettle();
+        expect(find.text('A24'), findsOneWidget);
+        expect(data.openWallCalls.last.scope, isA<StudioWallScope>());
+        expect((data.openWallCalls.last.scope as StudioWallScope).studioId, 's-a24');
+
+        await tester.tap(find.byKey(const Key('ev_topbar_back')));
+        await tester.pumpAndSettle();
+        expect(find.text('科幻'), findsOneWidget);
       },
     );
   });

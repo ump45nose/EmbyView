@@ -21,6 +21,7 @@ import 'emby_subtitle_library.dart';
 import 'jobs/subtitle_jobs.dart';
 import 'sources/subtitle_sources.dart';
 import 'store/subtitle_media.dart' show mapMedia;
+import 'store/subtitle_selection_store.dart';
 import 'store/subtitle_store.dart';
 import 'subtitle_panel.dart';
 
@@ -200,7 +201,12 @@ class SubtitleRuntime {
     }
   }
 
-  AccountSubtitles bind(String account, EmbyViewData data, EmbyMediaServerClient active) => AccountSubtitles(
+  AccountSubtitles bind(
+    String account,
+    EmbyViewData data,
+    EmbyMediaServerClient active, {
+    SubtitleSelectionMemory? subtitleMemory,
+  }) => AccountSubtitles(
     this,
     account,
     data,
@@ -210,6 +216,7 @@ class SubtitleRuntime {
         ..accessToken = active.accessToken,
       resolveBaseUrl: () => active.baseUrl,
     ),
+    subtitleMemory: subtitleMemory,
   );
 
   Future<void> close() async {
@@ -221,11 +228,12 @@ class SubtitleRuntime {
 }
 
 class AccountSubtitles implements EmbyViewSubtitles {
-  AccountSubtitles(this.runtime, this.account, this.data, this.library);
+  AccountSubtitles(this.runtime, this.account, this.data, this.library, {this.subtitleMemory});
   final SubtitleRuntime runtime;
   final String account;
   final EmbyViewData data;
   final EmbySubtitleLibrary library;
+  final SubtitleSelectionMemory? subtitleMemory;
   late final store = SubtitleStore(
     folderStatus: runtime.preferences.mediaFolderStatus,
     localDirectory: () => runtime._cache,
@@ -280,6 +288,7 @@ class AccountSubtitles implements EmbyViewSubtitles {
           sources: runtime.sources,
           processor: runtime.processor,
           preferences: () => runtime.preferences.current,
+          subtitleMemory: subtitleMemory,
           checkAi: () async {
             final (budget, reason) = await (await runtime.ledger).episodeBudget();
             if (budget != BudgetState.available) {

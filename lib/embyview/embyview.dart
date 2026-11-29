@@ -4,8 +4,11 @@ library;
 
 export 'contracts/accounts.dart';
 export 'contracts/common.dart';
+export 'contracts/learning.dart';
 export 'contracts/media.dart';
 export 'contracts/playback.dart';
 export 'contracts/preferences.dart';
+export 'contracts/shortcuts.dart';
 export 'contracts/subtitles.dart';
 export 'contracts/services.dart';
+export 'learning/bilingual_cue_builder.dart';

@@ -379,7 +379,7 @@ void main() {
     expect(embyViewRegistration.stageThreeRoutes.length, 2);
     expect(
       embyViewRegistration.stageFourRoutes.map((r) => (r as GoRoute).path).toList(),
-      ['detail/:itemId', 'collection/:collectionId', 'person/:personId', 'search', 'settings', 'users'],
+      ['detail/:itemId', 'collection/:collectionId', 'person/:personId', 'search', 'settings', 'users', 'vocab'],
     );
 
     final prefs = _FakePrefs();
@@ -410,7 +410,7 @@ void main() {
       expect(find.byType(EvDetailPage), findsOneWidget);
       expect(tester.widget<EvDetailPage>(find.byType(EvDetailPage)).itemId, 'm1');
       final detailTopBar = tester.widget<EvTopBar>(find.byType(EvTopBar));
-      expect(detailTopBar.hideTabs, isTrue);
+      expect(detailTopBar.hideTabs, isFalse);
       expect(detailTopBar.hideAvatar, isTrue);
       expect(detailTopBar.showBack, isTrue);
 
@@ -496,7 +496,7 @@ void main() {
       expect(find.byType(EvHomePage, skipOffstage: false), findsOneWidget);
       expect(find.byType(EvStage), findsOneWidget);
       final topBar = tester.widget<EvTopBar>(find.byType(EvTopBar));
-      expect(topBar.hideTabs, isTrue);
+      expect(topBar.hideTabs, isFalse);
       expect(topBar.hideAvatar, isTrue);
       expect(topBar.showBack, isTrue);
       expect(playback.preparedIds, contains('s1'));

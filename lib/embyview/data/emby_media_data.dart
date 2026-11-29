@@ -102,6 +102,8 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     switch (q.scope) {
       ZoneWallScope(:final zoneId) => ('zone', zoneId),
       FeatureWallScope(:final feature) => ('feature', feature),
+      GenreWallScope(:final genreId) => ('genre', genreId),
+      StudioWallScope(:final studioId) => ('studio', studioId),
     },
     includeSort ? q.sort : null,
     q.watched,
@@ -505,6 +507,10 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
           params['Is4K'] = true;
           _tech(params, TechFilter.dolbyVision);
         }
+      case GenreWallScope(:final genreId):
+        params['GenreIds'] = genreId;
+      case StudioWallScope(:final studioId):
+        params['StudioIds'] = studioId;
     }
     if (query.technology != null) {
       if (params['IncludeItemTypes'] == 'Series' || params['IncludeItemTypes'] == 'BoxSet') {
@@ -1014,9 +1020,15 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
         ),
       );
       final rule = query.scope is ZoneWallScope ? (await _preference((query.scope as ZoneWallScope).zoneId)).rule : null;
+      final lockedGenreId = switch (query.scope) {
+        GenreWallScope(:final genreId) => genreId,
+        ZoneWallScope() when rule is GenreZoneRule => rule.genreId,
+        _ => null,
+      };
       return _options([
         for (final g in genres)
-          if (rule is! GenreZoneRule || g['Id'] == rule.genreId) (g['Id'].toString(), g['Name'] as String? ?? ''),
+          if (lockedGenreId == null || g['Id']?.toString() == lockedGenreId)
+            (g['Id'].toString(), g['Name'] as String? ?? ''),
       ], (value) => _queryCount(_facet(query, 'genre', value)));
     }
 
@@ -1348,7 +1360,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   }
 
   Future<Json> _item(String id, {String? mediaSourceId}) async =>
-      (await _get('item', id: id, params: {'Fields': '$_fields,Chapters,Collections,Path', 'MediaSourceId': ?mediaSourceId}) as Map)
+      (await _get('item', id: id, params: {'Fields': '$_fields,Chapters,Collections,Path,ExternalUrls', 'MediaSourceId': ?mediaSourceId}) as Map)
           .cast<String, dynamic>();
 
   Future<void> _ensureVersionPicksLoaded() => _versionPicksLoad ??= _readVersionPicks();
@@ -1795,6 +1807,10 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       card: card,
       tagline: (raw['Taglines'] as List?)?.whereType<String>().firstOrNull,
       studios: records(raw['Studios']).map((e) => e['Name'].toString()).toList(),
+      genreRefs: _mapper.namedRefs(raw['GenreItems']),
+      studioRefs: _mapper.namedRefs(raw['Studios']),
+      externalLinks: _mapper.externalLinks(raw['ExternalUrls']),
+      streams: _mapper.streamDetails(streams),
       episodeCount: raw['Type'] == 'Series'
           ? await _count({'ParentId': itemId, 'Recursive': true, 'IncludeItemTypes': 'Episode'})
           : null,
@@ -1898,10 +1914,20 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   @override
   Future<List<ChapterMark>> chapters(String itemId, {String? mediaSourceId}) async {
     final raw = await _item(itemId, mediaSourceId: mediaSourceId);
+    final rawChapters = records(raw['Chapters']);
     return [
-      for (final c in records(raw['Chapters']))
-        if (ticks(c['StartPositionTicks']) != null)
-          ChapterMark(start: ticks(c['StartPositionTicks'])!, name: c['Name'] as String?),
+      for (var i = 0; i < rawChapters.length; i++)
+        if (ticks(rawChapters[i]['StartPositionTicks']) case final start?)
+          ChapterMark(
+            start: start,
+            name: rawChapters[i]['Name'] as String?,
+            index: i,
+            thumbnail: _mapper.chapterImage(
+              itemId,
+              i,
+              rawChapters[i]['ImageTag'] as String?,
+            ),
+          ),
     ]..sort((a, b) => a.start.compareTo(b.start));
   }
 

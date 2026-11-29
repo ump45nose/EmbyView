@@ -938,6 +938,9 @@ class _Playback implements PlaybackSession, PlaybackSubtitleInput {
   }) async {}
 
   @override
+  Future<void> selectAutomaticSubtitle(String? trackId) => selectSubtitle(trackId);
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

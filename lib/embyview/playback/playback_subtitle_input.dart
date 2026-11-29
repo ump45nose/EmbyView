@@ -68,6 +68,10 @@ abstract interface class PlaybackSubtitleInput {
     PlaybackTrackSource source = PlaybackTrackSource.online,
   });
 
+  /// Select a subtitle automatically (e.g. NAS auto-selection or restoring a
+  /// remembered choice) without overwriting the user's explicit selection memory.
+  Future<void> selectAutomaticSubtitle(String? trackId);
+
   /// The library has identified a retained sidecar as the same subtitle now
   /// indexed by Emby. Publish one logical track under the server's ID, even
   /// if its current playback delivery is the already loaded local file.

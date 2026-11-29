@@ -15,6 +15,19 @@ class EvQuickLookTarget {
   final Rect? origin;
 }
 
+/// Exposes an existing custom card (which is not an [EvCard]) to the same
+/// focus-based Space-bar QuickLook host without changing the card's layout.
+class EvQuickLookAnchor extends StatelessWidget {
+  const EvQuickLookAnchor({super.key, required this.card, this.resume, required this.child});
+
+  final MediaCard card;
+  final ResumeCard? resume;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => child;
+}
+
 /// Imperative controller for opening and closing the global QuickLook overlay.
 class EvQuickLookController extends ChangeNotifier {
   EvQuickLookTarget? _current;
@@ -230,7 +243,12 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
 
   // ignore: deprecated_member_use
   bool _handleKeyMessage(KeyMessage message) {
-    if (!mounted || widget.isSuppressed?.call() == true || (_scope?.immersion.isPlayerActive ?? false)) return false;
+    if (!mounted ||
+        EvMenuChannel.instance.isRecordingShortcut ||
+        widget.isSuppressed?.call() == true ||
+        (_scope?.immersion.isPlayerActive ?? false)) {
+      return false;
+    }
 
     if (_controller.isOpen) {
       for (final e in message.events) {
@@ -311,18 +329,29 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
       ctx.widget is EditableText || ctx.findAncestorWidgetOfExactType<EditableText>() != null;
 
   EvQuickLookTarget? _resolveEvCard(BuildContext focusCtx) {
-    EvCard? evCard = focusCtx.widget is EvCard ? focusCtx.widget as EvCard : null;
+    MediaCard? card;
+    ResumeCard? resume;
     BuildContext cardCtx = focusCtx;
-    if (evCard == null) {
+    bool resolve(Widget widget) {
+      if (widget is EvCard) {
+        card = widget.card;
+        resume = widget.resume;
+      } else if (widget is EvQuickLookAnchor) {
+        card = widget.card;
+        resume = widget.resume;
+      }
+      return card != null;
+    }
+    if (!resolve(focusCtx.widget)) {
       focusCtx.visitAncestorElements((el) {
-        if (el.widget is EvCard) { evCard = el.widget as EvCard; cardCtx = el; return false; }
+        if (resolve(el.widget)) { cardCtx = el; return false; }
         return !identical(el, context);
       });
     }
-    if (evCard == null) return null;
+    if (card == null) return null;
     final ro = cardCtx.findRenderObject();
     return EvQuickLookTarget(
-      card: evCard!.card, resume: evCard!.resume,
+      card: card!, resume: resume,
       origin: ro is RenderBox && ro.hasSize ? (ro.localToGlobal(Offset.zero) & ro.size) : null,
     );
   }
@@ -366,7 +395,13 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
     final target = _controller.current;
     return Stack(
       fit: StackFit.passthrough,
-      children: [widget.child, if (target != null) Positioned.fill(child: _buildOverlay(context, target))],
+      children: [
+        ExcludeFocus(
+          excluding: target != null && !_controller.isClosing,
+          child: widget.child,
+        ),
+        if (target != null) Positioned.fill(child: _buildOverlay(context, target)),
+      ],
     );
   }
 
@@ -388,9 +423,12 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
         return Stack(key: const Key('ev_quicklook_overlay'), fit: StackFit.expand, children: [
           FadeTransition(
             opacity: _fadeAnim,
-            child: GestureDetector(
-              key: const Key('ev_quicklook_backdrop'), behavior: HitTestBehavior.opaque, onTap: _controller.close,
-              child: ColoredBox(color: t.isPaper ? const Color.fromRGBO(250, 249, 245, 0.60) : const Color.fromRGBO(0, 0, 0, 0.40)),
+            child: MouseRegion(
+              opaque: true,
+              child: GestureDetector(
+                key: const Key('ev_quicklook_backdrop'), behavior: HitTestBehavior.opaque, onTap: _controller.close,
+                child: ColoredBox(color: t.isPaper ? const Color.fromRGBO(250, 249, 245, 0.60) : const Color.fromRGBO(0, 0, 0, 0.40)),
+              ),
             ),
           ),
           Center(child: FadeTransition(opacity: _fadeAnim, child: ScaleTransition(

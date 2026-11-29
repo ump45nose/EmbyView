@@ -39,7 +39,7 @@ class _EvVersionButtonState extends State<EvVersionButton> {
 
     final Color fgColor;
     final Color bgColor;
-    Color? borderColor;
+    final Color borderColor;
     List<BoxShadow>? shadows;
     var useGlass = false;
 
@@ -124,7 +124,7 @@ class _EvVersionButtonState extends State<EvVersionButton> {
             decoration: BoxDecoration(
               color: bgColor,
               borderRadius: radius,
-              border: borderColor != null ? Border.all(color: borderColor, width: 1) : null,
+              border: Border.all(color: borderColor, width: 1),
               boxShadow: shadows,
             ),
             child: inner,
@@ -196,9 +196,25 @@ class EvVersionPopover extends StatelessWidget {
     final t = EvTheme.of(context), s = EvScale.of(context);
     final vw = s.size.width > 0 ? s.size.width : 1440.0;
     final vh = s.size.height > 0 ? s.size.height : 900.0;
+    final margin = s.rem(1);
     final popW = math.min(s.rem(34), math.max(s.rem(20), vw - s.rem(2)));
-    final left = anchorRect.left.clamp(s.rem(1), math.max(s.rem(1), vw - popW - s.rem(1))).toDouble();
-    final bottom = (vh - anchorRect.top + 10.0).clamp(s.rem(1), math.max(s.rem(1), vh - s.rem(8))).toDouble();
+    final left = anchorRect.left.clamp(margin, math.max(margin, vw - popW - margin)).toDouble();
+    final spaceAbove = anchorRect.top - margin;
+    final spaceBelow = vh - anchorRect.bottom - margin;
+    final openDownward = spaceAbove < s.rem(18) && spaceBelow > spaceAbove;
+    final top = openDownward
+        ? (anchorRect.bottom + 10.0).clamp(margin, math.max(margin, vh - s.rem(8))).toDouble()
+        : null;
+    final bottom = openDownward
+        ? null
+        : (vh - anchorRect.top + 10.0).clamp(margin, math.max(margin, vh - s.rem(8))).toDouble();
+    final availVertical = openDownward
+        ? (vh - (top ?? margin) - margin)
+        : (vh - (bottom ?? margin) - margin);
+    final listMaxHeight = math.max(
+      s.rem(7.5),
+      math.min(vh * 0.55, availVertical - s.rem(7.5)),
+    );
 
     return CallbackShortcuts(
       bindings: {
@@ -210,18 +226,19 @@ class EvVersionPopover extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             Positioned.fill(
-              child: GestureDetector(
+              child: EvModalScrim(
                 key: const Key('ev_version_popover_scrim'),
-                behavior: HitTestBehavior.translucent,
-                onTap: onDismiss,
+                onDismiss: onDismiss,
               ),
             ),
             Positioned(
               left: left,
+              top: top,
               bottom: bottom,
               width: popW,
               child: EvGlass(
                 key: const Key('ev_version_popover'),
+                solid: t.isPaper,
                 borderRadius: BorderRadius.circular(s.rem(1.125)),
                 padding: EdgeInsets.all(s.rem(0.5)),
                 child: Column(
@@ -251,7 +268,7 @@ class EvVersionPopover extends StatelessWidget {
                       ),
                     ),
                     ConstrainedBox(
-                      constraints: BoxConstraints(maxHeight: math.max(s.rem(12), vh * 0.55)),
+                      constraints: BoxConstraints(maxHeight: listMaxHeight),
                       child: SingleChildScrollView(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -339,7 +356,7 @@ class _EvVersionRowState extends State<_EvVersionRow> {
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context), v = widget.version;
     final rowBg = _hi
-        ? t.fill2
+        ? (widget.selected && t.isPaper ? const Color(0xFFE8E6DC) : t.fill2)
         : widget.selected
         ? (t.isPaper ? const Color(0xFFF0EEE6) : t.fill)
         : Colors.transparent;

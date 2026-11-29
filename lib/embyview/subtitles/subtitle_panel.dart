@@ -13,6 +13,7 @@ import 'emby_subtitle_library.dart';
 import 'jobs/subtitle_season_queue.dart' show missingSubtitleCoverage;
 import 'model/subtitle_document.dart';
 import 'sources/subtitle_sources.dart';
+import 'store/subtitle_selection_store.dart';
 import 'store/subtitle_store.dart';
 
 const _expired = EmbyViewFailure('字幕所属的播放或用户已变更。', retryable: true);
@@ -33,6 +34,7 @@ class BoundSubtitlePanel implements SubtitlePanel {
     required this.processor,
     required this.preferences,
     required this.onClosed,
+    this.subtitleMemory,
     this.checkAi,
     Stream<SubtitleAudioBoundary>? boundaries,
   }) : _ai = SubtitleAiRunController(processor) {
@@ -54,6 +56,7 @@ class BoundSubtitlePanel implements SubtitlePanel {
   final SubtitleAiProcessor processor;
   final LocalPreferences Function() preferences;
   final void Function() onClosed;
+  final SubtitleSelectionMemory? subtitleMemory;
   final Future<void> Function()? checkAi;
   final SubtitleAiRunController _ai;
   final _subscriptions = <StreamSubscription<dynamic>>[];
@@ -154,7 +157,9 @@ class BoundSubtitlePanel implements SubtitlePanel {
       }
       for (final track in play.subtitleTracks) {
         if (track.id != _liveTrackId &&
-            (track.id == play.selectedSubtitleId || scope.hasNas && track.source == PlaybackTrackSource.embyExternal) &&
+            (track.id == play.selectedSubtitleId ||
+                track.id == play.secondarySubtitleId ||
+                scope.hasNas && track.source == PlaybackTrackSource.embyExternal) &&
             !scope.retained.containsKey(track.id) &&
             !scope.documents.containsKey(track.id)) {
           unawaited(_document(scope, track.id));
@@ -170,10 +175,12 @@ class BoundSubtitlePanel implements SubtitlePanel {
     final play = session.snapshot;
     final scope = _scope?.source.generation == play.generation ? _scope : null;
     final selected = scope == null ? null : play.selectedSubtitleId;
+    final secondary = scope == null ? null : play.secondarySubtitleId;
     final run = _preparing ?? _ai.run;
     snapshot = SubtitleSnapshot(
       generation: play.generation,
       selectedTrackId: selected,
+      secondaryTrackId: secondary,
       tracks: scope == null
           ? const []
           : [
@@ -193,6 +200,7 @@ class BoundSubtitlePanel implements SubtitlePanel {
                 ),
             ],
       cues: selected != null && selected == _liveTrackId ? run?.cues ?? const [] : scope?.dialogue[selected],
+      secondaryCues: secondary == null ? null : scope?.dialogue[secondary],
       ai: scope == null ? null : run,
     );
     _changes.add(snapshot);
@@ -256,9 +264,20 @@ class BoundSubtitlePanel implements SubtitlePanel {
   Future<void> _loadNas(_PanelScope scope, String? initiallySelected) async {
     final selection = input.subtitleSelectionRevision;
     try {
+      final media = await _media(scope);
+      _check(scope);
       final scan = await _scan(scope);
       _check(scope);
-      scope.hasNas = scan.nasTracks.isNotEmpty;
+      final localTracks = await store.scanLocal(media);
+      _check(scope);
+      final nasKeys = <(String, String)>{
+        for (final t in scan.nasTracks) (t.language, t.contentId),
+      };
+      final localOnly = [
+        for (final t in localTracks)
+          if (nasKeys.add((t.language, t.contentId))) t,
+      ];
+      scope.hasNas = scan.nasTracks.isNotEmpty || localOnly.isNotEmpty;
       if (scope.hasNas) {
         await Future.wait([
           for (final track in session.snapshot.subtitleTracks)
@@ -305,14 +324,63 @@ class BoundSubtitlePanel implements SubtitlePanel {
           // A single unreadable sidecar must not hide the remaining tracks.
         }
       }
+      // Register locally retained subtitles (e.g. downloaded while NAS was
+      // offline or unmapped) so they always persist across restarts.
+      for (final track in localOnly) {
+        _check(scope);
+        try {
+          final id = await _register(scope, track);
+          available.add((track, id));
+          _emit();
+          if (scan.failure == null) {
+            unawaited(_save(scope, id, track));
+          }
+        } catch (_) {
+          _check(scope);
+        }
+      }
       _check(scope);
       final play = session.snapshot;
+      final canAutoSelect =
+          play.selectedSubtitleId == initiallySelected &&
+          selection == input.subtitleSelectionRevision &&
+          !scope.userApplied;
+      if (!canAutoSelect) return;
+
+      // Restore per-item remembered choice first (works for movies, episodes,
+      // embedded tracks, NAS/local downloaded tracks, and explicit Off).
+      final remembered = await subtitleMemory?.getLoaded(
+        media.itemId,
+        mediaSourceId: media.mediaSourceId,
+      );
+      _check(scope);
+      if (remembered != null) {
+        if (remembered.off) return;
+        if (remembered.isExternal) {
+          final matched = available
+              .where(
+                (entry) =>
+                    entry.$1.registrationKey == remembered.contentKey ||
+                    (remembered.filename != null &&
+                        entry.$1.filename == remembered.filename),
+              )
+              .firstOrNull;
+          if (matched != null) {
+            if (matched.$2 != initiallySelected) {
+              await input.selectAutomaticSubtitle(matched.$2);
+            }
+            await _restoreRememberedSecondary(scope, available, remembered);
+            return;
+          }
+        } else if (remembered.streamIndex != null) {
+          await _restoreRememberedSecondary(scope, available, remembered);
+          return;
+        }
+      }
+
       final prefs = preferences();
       if (prefs.subtitleAutoMode == SubtitleAutoMode.off ||
-          scope.source.subtitlesExplicitlyDisabled ||
-          play.selectedSubtitleId != initiallySelected ||
-          selection != input.subtitleSelectionRevision ||
-          scope.userApplied) {
+          scope.source.subtitlesExplicitlyDisabled) {
         return;
       }
       if (prefs.subtitleAutoMode == SubtitleAutoMode.foreignOnly) {
@@ -410,13 +478,14 @@ class BoundSubtitlePanel implements SubtitlePanel {
           preferred = chosen.id;
         }
       }
-      if (preferred != null) await session.selectSubtitle(preferred);
+      if (preferred != null) await input.selectAutomaticSubtitle(preferred);
       EvDiagnosticsLog.instance.record(
         'subtitle',
         'load_nas',
         details: {
           'itemId': scope.source.target.itemId,
           'nasTracks': scan.nasTracks.length,
+          'localTracks': localOnly.length,
           'autoSelected': preferred != null,
         },
       );
@@ -424,6 +493,30 @@ class BoundSubtitlePanel implements SubtitlePanel {
       // Missing NAS or a source change leaves the playback engine's track selected.
     } finally {
       scope.autoSelectionSettled = true;
+    }
+  }
+
+  Future<void> _restoreRememberedSecondary(
+    _PanelScope scope,
+    List<(StoredSubtitle, String)> available,
+    RememberedSubtitleChoice remembered,
+  ) async {
+    String? secondaryId;
+    if (remembered.secondaryContentKey != null) {
+      secondaryId = available
+          .where((e) => e.$1.registrationKey == remembered.secondaryContentKey)
+          .firstOrNull
+          ?.$2;
+    } else if (remembered.secondaryStreamIndex != null) {
+      secondaryId = '${scope.source.generation}:${remembered.secondaryStreamIndex}';
+    }
+    if (secondaryId == null || secondaryId == session.snapshot.selectedSubtitleId) {
+      return;
+    }
+    try {
+      await session.selectSecondarySubtitle(secondaryId);
+    } catch (_) {
+      // Best-effort secondary subtitle restoration.
     }
   }
 

@@ -290,27 +290,60 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
     child: Container(
       padding: EdgeInsets.symmetric(horizontal: s.rem(0.55), vertical: s.rem(0.2)),
       decoration: BoxDecoration(color: pal.isPaper ? const Color.fromRGBO(181, 83, 47, 0.14) : const Color.fromRGBO(255, 110, 110, 0.2), borderRadius: BorderRadius.circular(999)),
-      child: Text('重试', style: t.bodyStyle(s.rem(0.75), fontWeight: FontWeight.w600, color: pal.isPaper ? _kTerracottaDark : const Color(0xFFFF9B9B))),
+      child: Text('重试', style: t.bodyStyle(s.font(0.75), fontWeight: FontWeight.w600, color: pal.isPaper ? _kTerracottaDark : const Color(0xFFFF9B9B))),
     ),
   );
 
-  Widget _trackBadge(EvTheme t, EvScale s, EvPanelPalette pal, {bool isAi = false, bool isNas = false, String? text}) {
-    final sz = s.rem(2.25), r = BorderRadius.circular(s.rem(0.625));
-    if (isAi) {
-      return Container(
-        width: sz, height: sz, alignment: Alignment.center,
-        decoration: BoxDecoration(borderRadius: r, color: pal.isPaper ? _kTerracotta : null, gradient: pal.isPaper ? null : const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0x66B28CFF), Color(0x4D6FB8FF)])),
-        child: EvIcon(EvIcons.aisub, size: s.rem(1.25), color: pal.isPaper ? _kPaperInk : _kWhite),
-      );
-    }
-    if (isNas) {
-      return Container(
-        width: sz, height: sz, alignment: Alignment.center,
-        decoration: BoxDecoration(borderRadius: r, color: pal.isPaper ? const Color.fromRGBO(95, 115, 70, 0.16) : const Color.fromRGBO(95, 211, 166, 0.22)),
-        child: EvIcon(EvIcons.check, size: s.rem(1.25), color: pal.isPaper ? _kOlive : const Color(0xFF9FF0CC)),
-      );
-    }
-    return Container(width: sz, height: sz, alignment: Alignment.center, decoration: BoxDecoration(color: pal.badgeBg, borderRadius: r), child: Text(text ?? '—', style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w700, color: pal.badgeFg)));
+  Widget _trackIcon(
+    EvScale s,
+    EvPanelPalette pal, {
+    bool isOff = false,
+    bool isAi = false,
+    bool isNas = false,
+    bool selected = false,
+  }) {
+    final (icon, color, accent, active) = isOff
+        ? (
+            EvIcons.ccOff,
+            pal.isPaper ? const Color(0xFFA3A29B) : const Color.fromRGBO(245, 245, 247, 0.36),
+            null,
+            false,
+          )
+        : isAi
+        ? (
+            EvIcons.aisub,
+            pal.isPaper ? _kPaperInk : const Color(0xFFC7B4FF),
+            pal.isPaper ? _kTerracotta : null,
+            true,
+          )
+        : isNas
+        ? (
+            EvIcons.folder,
+            pal.isPaper ? _kPaperInk : const Color(0xDB9FF0CC),
+            pal.isPaper ? const Color(0xFF8FA670) : null,
+            true,
+          )
+        : (
+            EvIcons.cc,
+            selected
+                ? pal.ink
+                : (pal.isPaper ? const Color(0xFF3D3D3A) : const Color.fromRGBO(245, 245, 247, 0.64)),
+            pal.isPaper ? _kTerracotta : null,
+            selected || pal.isPaper,
+          );
+    return SizedBox(
+      width: s.rem(1.625),
+      height: s.rem(1.625),
+      child: Center(
+        child: EvIcon(
+          icon,
+          size: s.rem(1.25),
+          color: color,
+          accentColor: accent,
+          active: active,
+        ),
+      ),
+    );
   }
 
   Widget _buildTrackList(EvTheme t, EvScale s, EvPanelPalette pal) {
@@ -324,7 +357,13 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
         (primary.source != PlaybackTrackSource.ai || primary.format != null);
     final showRoles = canOverlay && widget.snapshot.subtitleTracks.any((track) => track.supportsSecondarySubtitle);
     final rows = <Widget>[
-      EvPanelTrackRow(key: const Key('ev_sub_track_off'), badge: _trackBadge(t, s, pal, text: '—'), title: '关闭字幕', selected: selectedId == null, onTap: () => widget.onSelectSubtitle(null)),
+      EvPanelTrackRow(
+        key: const Key('ev_sub_track_off'),
+        badge: _trackIcon(s, pal, isOff: true, selected: selectedId == null),
+        title: '关闭字幕',
+        selected: selectedId == null,
+        onTap: () => widget.onSelectSubtitle(null),
+      ),
     ];
 
     void addTrack(PlaybackTrack track, SubtitleTrackState? st) {
@@ -338,16 +377,57 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
       final title = isAi || isNas ? name : language.title;
       final qualifiers = {if (track.isForced) '强制', ...track.qualifiers};
       final isSecondary = secondaryId == id;
-      final meta = [_sourceShort(src), if (format.isNotEmpty) format, ...qualifiers, if (st != null && _saveLabel(st.save).isNotEmpty) _saveLabel(st.save), if (st != null && _indexLabel(st.index).isNotEmpty) _indexLabel(st.index)].join(' · ');
+      final selected = selectedId == id;
+      final metaText = [
+        _sourceShort(src),
+        ...qualifiers,
+        if (st != null && _saveLabel(st.save).isNotEmpty) _saveLabel(st.save),
+        if (st != null && _indexLabel(st.index).isNotEmpty) _indexLabel(st.index),
+      ].join(' · ');
       final retry = st?.save == SubtitleSaveState.failed && widget.subtitlePanel != null
           ? _retryChip(t, s, pal, Key('ev_sub_retry_$id'), id) : null;
-      final action = isSecondary || (canOverlay && track.supportsSecondarySubtitle && selectedId != id);
+      final action = isSecondary || (canOverlay && track.supportsSecondarySubtitle && !selected);
       rows.add(EvPanelTrackRow(
-        key: Key('ev_sub_track_$id'), selected: selectedId == id, title: title, subtitle: meta, onTap: () => widget.onSelectSubtitle(id),
-        badge: _trackBadge(t, s, pal, isAi: isAi, isNas: isNas, text: language.badge),
-        trailingAction: retry == null && !action && !(showRoles && selectedId == id) ? null : Row(mainAxisSize: MainAxisSize.min, spacing: s.rem(0.25), children: [
-          if (isSecondary || (showRoles && selectedId == id))
-            Text(isSecondary ? '副' : '主', style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w600, color: pal.checkColor)),
+        key: Key('ev_sub_track_$id'),
+        selected: selected,
+        title: title,
+        subtitleWidget: (format.isNotEmpty || metaText.isNotEmpty)
+            ? (retry != null
+                ? Wrap(
+                    spacing: s.rem(0.375),
+                    runSpacing: s.rem(0.2),
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (format.isNotEmpty) EvPanelHairlineTag(format),
+                      if (metaText.isNotEmpty)
+                        Text(
+                          metaText,
+                          style: t.bodyStyle(s.font(0.8125), color: pal.subInk),
+                        ),
+                    ],
+                  )
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: s.rem(0.375),
+                    children: [
+                      if (format.isNotEmpty) EvPanelHairlineTag(format),
+                      if (metaText.isNotEmpty)
+                        Flexible(
+                          child: Text(
+                            metaText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.bodyStyle(s.font(0.8125), color: pal.subInk),
+                          ),
+                        ),
+                    ],
+                  ))
+            : null,
+        onTap: () => widget.onSelectSubtitle(id),
+        badge: _trackIcon(s, pal, isAi: isAi, isNas: isNas, selected: selected),
+        trailingAction: retry == null && !action && !(showRoles && selected) ? null : Row(mainAxisSize: MainAxisSize.min, spacing: s.rem(0.25), children: [
+          if (isSecondary || (showRoles && selected))
+            Text(isSecondary ? '副' : '主', style: t.bodyStyle(s.font(0.8125), fontWeight: FontWeight.w600, color: pal.checkColor)),
           ?retry,
           if (action && widget.onSelectSecondarySubtitle != null)
             evPanelTap(
@@ -355,7 +435,7 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
               onTap: () => widget.onSelectSecondarySubtitle!(isSecondary ? null : id),
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: s.rem(0.375), vertical: s.rem(0.5)),
-                child: Text(isSecondary ? '取消叠加' : '叠加', style: t.bodyStyle(s.rem(0.8125), color: pal.ink)),
+                child: Text(isSecondary ? '取消叠加' : '叠加', style: t.bodyStyle(s.font(0.8125), color: pal.ink)),
               ),
             ),
         ]),
@@ -412,9 +492,9 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
           ),
           SizedBox(width: s.rem(0.75)),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('AI 中字', style: t.bodyStyle(s.rem(1.0625), fontWeight: FontWeight.w700, color: pal.ink)),
+            Text('AI 中字', style: t.bodyStyle(s.font(1.0625), fontWeight: FontWeight.w700, color: pal.ink)),
             SizedBox(height: s.rem(0.125)),
-            Text(subline, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.rem(0.8125), color: pal.subInk).copyWith(fontFeatures: _kTabular)),
+            Text(subline, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.font(0.8125), color: pal.subInk).copyWith(fontFeatures: _kTabular)),
           ])),
           SizedBox(width: s.rem(0.5)),
           Container(
@@ -422,13 +502,13 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
             decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), color: badgeOn ? (pal.isPaper ? const Color.fromRGBO(95, 115, 70, 0.16) : const Color.fromRGBO(95, 224, 192, 0.18)) : (pal.isPaper ? const Color(0xFFF0EEE6) : const Color.fromRGBO(255, 255, 255, 0.10))),
             child: Row(mainAxisSize: MainAxisSize.min, spacing: s.rem(0.375), children: [
               if (pulse) _buildPulseDot(s, pal),
-              Text(badge, style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w600, color: badgeOn ? (pal.isPaper ? _kOlive : const Color(0xFF8FF0D2)) : (pal.isPaper ? const Color(0xFF66655F) : const Color.fromRGBO(255, 255, 255, 0.78))).copyWith(fontFeatures: _kTabular)),
+              Text(badge, style: t.bodyStyle(s.font(0.8125), fontWeight: FontWeight.w600, color: badgeOn ? (pal.isPaper ? _kOlive : const Color(0xFF8FF0D2)) : (pal.isPaper ? const Color(0xFF66655F) : const Color.fromRGBO(255, 255, 255, 0.78))).copyWith(fontFeatures: _kTabular)),
             ]),
           ),
         ]),
         if (state == null || state == AiRunState.cancelled) ...[
           SizedBox(height: s.rem(0.75)),
-          Text('把${_sourceAudioLanguage()}对白听写成文字，再译成简体中文。约 40 秒后开始出字，之后一直领先播放进度。', style: t.bodyStyle(s.rem(0.875), color: pal.isPaper ? pal.subInk : const Color.fromRGBO(255, 255, 255, 0.72), height: 1.55)),
+          Text('把${_sourceAudioLanguage()}对白听写成文字，再译成简体中文。约 40 秒后开始出字，之后一直领先播放进度。', style: t.bodyStyle(s.font(0.875), color: pal.isPaper ? pal.subInk : const Color.fromRGBO(255, 255, 255, 0.72), height: 1.55)),
           SizedBox(height: s.rem(1.0)),
           EvPanelButton(
             key: const Key('ev_ai_start'), primary: true, icon: EvIcons.aisub, label: '开始生成',
@@ -446,8 +526,8 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
           _buildLane(s, pal, posF, laneSegments),
           SizedBox(height: s.rem(0.5)),
           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            Text('播放到 ${evFormatPlayerTime(pos)}', style: t.bodyStyle(s.rem(0.8125), color: pal.subInk).copyWith(fontFeatures: _kTabular)),
-            Text(state == AiRunState.preparing ? '约 40 秒后出字' : state == AiRunState.catchingUp ? '正在追赶进度' : '字幕已到 ${ai?.coverageEnd != null ? evFormatPlayerTime(ai!.coverageEnd!) : '--:--'}', style: t.bodyStyle(s.rem(0.8125), color: pal.subInk).copyWith(fontFeatures: _kTabular)),
+            Text('播放到 ${evFormatPlayerTime(pos)}', style: t.bodyStyle(s.font(0.8125), color: pal.subInk).copyWith(fontFeatures: _kTabular)),
+            Text(state == AiRunState.preparing ? '约 40 秒后出字' : state == AiRunState.catchingUp ? '正在追赶进度' : '字幕已到 ${ai?.coverageEnd != null ? evFormatPlayerTime(ai!.coverageEnd!) : '--:--'}', style: t.bodyStyle(s.font(0.8125), color: pal.subInk).copyWith(fontFeatures: _kTabular)),
           ]),
           SizedBox(height: s.rem(0.875)),
           EvPanelButton(
@@ -459,7 +539,7 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
           ),
         ] else if (state == AiRunState.failed) ...[
           SizedBox(height: s.rem(0.75)),
-          Text(ai?.failure?.reason.trim().isNotEmpty == true ? ai!.failure!.reason : 'AI 字幕生成失败，请稍后重试。', style: t.bodyStyle(s.rem(0.875), color: pal.isPaper ? _kTerracottaDark : const Color(0xFFFFB4B4), height: 1.5)),
+          Text(ai?.failure?.reason.trim().isNotEmpty == true ? ai!.failure!.reason : 'AI 字幕生成失败，请稍后重试。', style: t.bodyStyle(s.font(0.875), color: pal.isPaper ? _kTerracottaDark : const Color(0xFFFFB4B4), height: 1.5)),
           SizedBox(height: s.rem(0.875)),
           EvPanelButton(
             key: const Key('ev_ai_start'), primary: true, icon: EvIcons.aisub, label: '重新生成',
@@ -470,7 +550,7 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
           ),
         ] else if (state == AiRunState.completed) ...[
           SizedBox(height: s.rem(0.625)),
-          Text(subline, style: t.bodyStyle(s.rem(0.875), color: pal.subInk)),
+          Text(subline, style: t.bodyStyle(s.font(0.875), color: pal.subInk)),
         ],
       ]),
       ),
@@ -562,9 +642,9 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
         tile(const Key('ev_ai_align'), EvIcons.clock, '校正时间轴', '按对白对齐', () => unawaited(_runTrackAction(false))),
         tile(const Key('ev_ai_season'), EvIcons.stack, '整季生成', hasSeries ? '后台排队' : '仅剧集可用', () => unawaited(_runSeasonAction(confirm: false))),
       ]),
-      if (_quotingSeason) Padding(padding: EdgeInsets.only(top: s.rem(0.625)), child: Text('正在估算整季费用…', style: t.bodyStyle(s.rem(0.8125), color: pal.subInk))),
+      if (_quotingSeason) Padding(padding: EdgeInsets.only(top: s.rem(0.625)), child: Text('正在估算整季费用…', style: t.bodyStyle(s.font(0.8125), color: pal.subInk))),
       if (_seasonQuote != null) _buildSeasonQuoteBox(t, s, pal, _seasonQuote!),
-      if (_seasonError != null && _seasonQuote == null) Padding(padding: EdgeInsets.only(top: s.rem(0.5)), child: Text(_seasonError!, style: t.bodyStyle(s.rem(0.8125), color: pal.isPaper ? _kTerracottaDark : const Color(0xFFFFB4B4)))),
+      if (_seasonError != null && _seasonQuote == null) Padding(padding: EdgeInsets.only(top: s.rem(0.5)), child: Text(_seasonError!, style: t.bodyStyle(s.font(0.8125), color: pal.isPaper ? _kTerracottaDark : const Color(0xFFFFB4B4)))),
     ]);
   }
 
@@ -576,9 +656,9 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
       key: const Key('ev_ai_season_quote'), margin: EdgeInsets.only(top: s.rem(0.625)), padding: EdgeInsets.all(s.rem(0.875)),
       decoration: BoxDecoration(color: pal.cardBg, borderRadius: BorderRadius.circular(s.rem(1.0)), border: Border.all(color: pal.cardBorder)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-        Text('${q.seasonName} · 待生成 ${q.pendingCount} 集（已完成 ${q.completedCount} 集）', style: t.bodyStyle(s.rem(0.875), fontWeight: FontWeight.w600, color: pal.ink)),
+        Text('${q.seasonName} · 待生成 ${q.pendingCount} 集（已完成 ${q.completedCount} 集）', style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w600, color: pal.ink)),
         SizedBox(height: s.rem(0.25)),
-        Text('预估费用 \$$usd · $budgetText${q.reason?.trim().isNotEmpty == true ? '（${q.reason!.trim()}）' : ''}', style: t.bodyStyle(s.rem(0.8125), color: pal.subInk)),
+        Text('预估费用 \$$usd · $budgetText${q.reason?.trim().isNotEmpty == true ? '（${q.reason!.trim()}）' : ''}', style: t.bodyStyle(s.font(0.8125), color: pal.subInk)),
         SizedBox(height: s.rem(0.75)),
         Row(spacing: s.rem(0.5), children: [
           Expanded(child: EvPanelButton(key: const Key('ev_ai_season_confirm'), primary: true, enabled: !blocked && !_queuingSeason, label: _queuingSeason ? '提交中…' : '确认生成', onPressed: () => unawaited(_runSeasonAction(confirm: true)))),
@@ -612,7 +692,7 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
                     decoration: BoxDecoration(color: tab == id ? pal.segActiveBg : const Color(0x00000000), borderRadius: BorderRadius.circular(s.rem(0.55))),
                     child: Row(mainAxisAlignment: MainAxisAlignment.center, spacing: s.rem(0.375), children: [
                       EvIcon(icon, size: s.rem(1.0), color: tab == id ? pal.segActiveFg : pal.segInactiveFg),
-                      Text(label, style: t.bodyStyle(s.rem(0.875), fontWeight: FontWeight.w600, color: tab == id ? pal.segActiveFg : pal.segInactiveFg)),
+                      Text(label, style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w600, color: tab == id ? pal.segActiveFg : pal.segInactiveFg)),
                     ]),
                   ),
                 ),
@@ -625,7 +705,7 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
 
   Widget _buildDialogueList(EvTheme t, EvScale s, EvPanelPalette pal, List<SubtitleCue> cues) {
     if (cues.isEmpty) {
-      return Container(height: s.rem(8.0), alignment: Alignment.center, decoration: BoxDecoration(color: pal.cardBg, borderRadius: BorderRadius.circular(s.rem(1.0)), border: Border.all(color: pal.cardBorder)), child: Text('暂无对白字幕', style: t.bodyStyle(s.rem(0.875), color: pal.subInk)));
+      return Container(height: s.rem(8.0), alignment: Alignment.center, decoration: BoxDecoration(color: pal.cardBg, borderRadius: BorderRadius.circular(s.rem(1.0)), border: Border.all(color: pal.cardBorder)), child: Text('暂无对白字幕', style: t.bodyStyle(s.font(0.875), color: pal.subInk)));
     }
     final pos = widget.snapshot.position;
     var curIdx = 0;
@@ -669,9 +749,9 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
                     padding: EdgeInsets.symmetric(horizontal: s.rem(0.75), vertical: s.rem(0.5)),
                     decoration: BoxDecoration(color: isOn ? pal.rowSelected : const Color(0x00000000), borderRadius: BorderRadius.circular(s.rem(0.75))),
                     child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      SizedBox(width: s.rem(3.25), child: Text(evFormatPlayerTime(cue.start), style: t.bodyStyle(s.rem(0.8125), color: tCol).copyWith(fontFeatures: _kTabular))),
+                      SizedBox(width: s.rem(3.25), child: Text(evFormatPlayerTime(cue.start), style: t.bodyStyle(s.font(0.8125), color: tCol).copyWith(fontFeatures: _kTabular))),
                       SizedBox(width: s.rem(0.5)),
-                      Expanded(child: Text(line, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.rem(0.9375), fontWeight: isOn ? FontWeight.w600 : FontWeight.w400, color: xCol, height: 1.45))),
+                      Expanded(child: Text(line, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.font(0.9375), fontWeight: isOn ? FontWeight.w600 : FontWeight.w400, color: xCol, height: 1.45))),
                     ]),
                   ),
                 );
@@ -680,16 +760,100 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
           ),
         ),
       ),
-      Padding(padding: EdgeInsets.fromLTRB(s.rem(0.25), s.rem(0.625), s.rem(0.25), 0), child: Text('没听清就点那一句，直接跳回去重听', style: t.bodyStyle(s.rem(0.8125), color: pal.subInk))),
+      Padding(padding: EdgeInsets.fromLTRB(s.rem(0.25), s.rem(0.625), s.rem(0.25), 0), child: Text('没听清就点那一句，直接跳回去重听', style: t.bodyStyle(s.font(0.8125), color: pal.subInk))),
     ]);
   }
 
-  static (String, String, Color, Color, Color, Color) _srcStyle(SubtitleSource src) => switch (src) {
-    SubtitleSource.xunlei => ('迅雷', '迅', const Color(0x3D4096FF), const Color(0xFF9CC8FF), const Color(0x294096FF), const Color(0xFF1D6FD1)),
-    SubtitleSource.assrt => ('射手', '射', const Color(0x38FFAA50), const Color(0xFFFFC98F), const Color(0x2EFFAA50), const Color(0xFFB2620A)),
-    SubtitleSource.openSubtitles => ('OpenSubtitles', 'O', const Color(0x3378DC78), const Color(0xFFA6EBA6), const Color(0x3378DC78), const Color(0xFF3E7A3E)),
-    SubtitleSource.anime => ('字幕组', '字', const Color(0x38FF6E96), const Color(0xFFFFADC4), const Color(0x2EFF6E96), const Color(0xFFB83B63)),
+  static String _srcName(SubtitleSource src) => switch (src) {
+    SubtitleSource.xunlei => '迅雷',
+    SubtitleSource.assrt => '射手',
+    SubtitleSource.openSubtitles => 'OpenSubtitles',
+    SubtitleSource.anime => '字幕组',
   };
+
+  static String? _srcAsset(SubtitleSource src) => switch (src) {
+    SubtitleSource.xunlei => 'assets/icons/sub_xunlei.png',
+    SubtitleSource.assrt => 'assets/icons/sub_assrt.png',
+    SubtitleSource.openSubtitles => 'assets/icons/sub_opensubtitles.png',
+    SubtitleSource.anime => null,
+  };
+
+  static String? _candidateFormatLabel(SubtitleCandidate cand) {
+    final raw = cand.format?.trim() ?? '';
+    if (raw.isNotEmpty) {
+      final parts = raw
+          .split(RegExp(r'[/,|+&\s]+'))
+          .map((p) {
+            final trimmed = p.trim();
+            if (trimmed.isEmpty) return '';
+            final norm = normalizeSubtitleFormat(trimmed);
+            if (norm == 'sup') return 'PGS';
+            if (norm.isNotEmpty) return norm.toUpperCase();
+            final up = trimmed.toUpperCase();
+            return const {'ZIP', 'RAR', '7Z', 'SUB', 'PGS'}.contains(up) ? up : up;
+          })
+          .where((p) => p.isNotEmpty)
+          .toSet()
+          .toList();
+      if (parts.isNotEmpty) return parts.join('/');
+    }
+    final m = RegExp(r'\.([A-Za-z0-9]{2,5})$').firstMatch(cand.name.trim());
+    if (m != null) {
+      final ext = m.group(1)!.toLowerCase();
+      final norm = normalizeSubtitleFormat(ext);
+      if (norm == 'sup') return 'PGS';
+      if (norm.isNotEmpty) return norm.toUpperCase();
+      if (const {'zip', 'rar', '7z', 'sub'}.contains(ext)) return ext.toUpperCase();
+    }
+    return null;
+  }
+
+  Widget _buildSourceIcon(
+    EvScale s,
+    EvPanelPalette pal,
+    SubtitleSource src, {
+    Key? iconKey,
+    required double size,
+    bool inSelectedChip = false,
+  }) {
+    final asset = _srcAsset(src);
+    if (asset != null) {
+      final radius = BorderRadius.circular(size * 0.26);
+      return ClipRRect(
+        key: iconKey,
+        borderRadius: radius,
+        child: Image.asset(
+          asset,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          filterQuality: FilterQuality.medium,
+          errorBuilder: (_, _, _) => EvIcon(
+            src == SubtitleSource.openSubtitles ? EvIcons.globe : EvIcons.cc,
+            size: size * 0.85,
+            color: inSelectedChip ? (pal.isPaper ? const Color(0xFFFAF9F5) : const Color(0xFF111111)) : pal.ink,
+          ),
+        ),
+      );
+    }
+    final color = inSelectedChip
+        ? (pal.isPaper ? const Color(0xFFFAF9F5) : const Color(0xFF111111))
+        : (pal.isPaper ? _kPaperInk : const Color(0xFFFFADC4));
+    return SizedBox(
+      key: iconKey,
+      width: size,
+      height: size,
+      child: Center(
+        child: EvIcon(
+          EvIcons.navAnime,
+          size: size * 0.92,
+          color: color,
+          accentColor: pal.isPaper ? _kTerracotta : null,
+          active: true,
+        ),
+      ),
+    );
+  }
 
   Widget _buildOnlineSearch(EvTheme t, EvScale s, EvPanelPalette pal) {
     final counts = {for (final src in SubtitleSource.values) src: 0}, failures = <SubtitleSource, String>{};
@@ -702,61 +866,75 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
     final filtered = [for (final g in _searchGroups) if (_sourceFilter == null || g.source == _sourceFilter) ...g.candidates];
     final trackByCand = {for (final st in widget.subtitleSnapshot?.tracks ?? const <SubtitleTrackState>[]) if (st.candidateId != null) st.candidateId!: st};
 
-    Widget chip(Key key, String label, bool selected, VoidCallback onTap) => evPanelTap(
+    Widget chip(Key key, String label, bool selected, VoidCallback onTap, {SubtitleSource? source}) => evPanelTap(
       key: key, onTap: onTap,
       child: Container(
-        height: s.rem(2.0), padding: EdgeInsets.symmetric(horizontal: s.rem(0.75)), alignment: Alignment.center,
+        height: s.rem(2.0), padding: EdgeInsets.symmetric(horizontal: s.rem(0.7)), alignment: Alignment.center,
         decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), color: selected ? (pal.isPaper ? _kPaperInk : const Color(0xFFF5F5F7)) : (pal.isPaper ? const Color(0xFFF0EEE6) : const Color.fromRGBO(255, 255, 255, 0.08))),
-        child: Text(label, style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w600, color: selected ? (pal.isPaper ? const Color(0xFFFAF9F5) : const Color(0xFF111111)) : (pal.isPaper ? _kPaperInk : const Color.fromRGBO(255, 255, 255, 0.78)))),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: s.rem(0.32),
+          children: [
+            if (source != null) _buildSourceIcon(s, pal, source, size: s.rem(0.9375), inSelectedChip: selected),
+            Text(label, style: t.bodyStyle(s.font(0.8125), fontWeight: FontWeight.w600, color: selected ? (pal.isPaper ? const Color(0xFFFAF9F5) : const Color(0xFF111111)) : (pal.isPaper ? _kPaperInk : const Color.fromRGBO(255, 255, 255, 0.78)))),
+          ],
+        ),
       ),
     );
 
     return Column(key: const Key('ev_sub_online_search'), crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       EvPanelHeading('在线搜索', trailing: _searching ? '搜索中…' : '四个来源 · $total 条', topMargin: _hasCues ? 0.25 : 1.125),
-      evPanelTap(
-        onTap: () => _searchFocus.requestFocus(),
-        child: Container(
-          height: s.rem(2.75), padding: EdgeInsets.symmetric(horizontal: s.rem(0.875)),
-          decoration: BoxDecoration(color: pal.isPaper ? const Color(0xFFF0EEE6) : const Color.fromRGBO(255, 255, 255, 0.08), borderRadius: BorderRadius.circular(s.rem(0.875))),
-          child: Row(children: [
-            EvIcon(EvIcons.search, size: s.rem(1.0), color: pal.subInk),
-            SizedBox(width: s.rem(0.5)),
-            Expanded(
-              child: EditableText(
-                key: const Key('ev_sub_search_input'), controller: _searchCtrl, focusNode: _searchFocus,
-                style: t.bodyStyle(s.rem(0.9375), color: pal.ink), cursorColor: pal.isPaper ? _kTerracottaDark : _kWhite,
-                backgroundCursorColor: pal.subInk, textInputAction: TextInputAction.search, onSubmitted: (v) => unawaited(_runSearch(v)),
-              ),
-            ),
-          ]),
-        ),
+      EvTextField(
+        inputKey: const Key('ev_sub_search_input'),
+        controller: _searchCtrl,
+        focusNode: _searchFocus,
+        placeholder: '输入片名搜字幕…',
+        leadingIcon: EvIcons.search,
+        clearable: true,
+        height: s.rem(2.75),
+        borderRadius: BorderRadius.circular(s.rem(0.875)),
+        backgroundColor: pal.isPaper ? const Color(0xFFF0EEE6) : const Color.fromRGBO(255, 255, 255, 0.08),
+        borderColor: pal.cardBorder,
+        accentColor: pal.theme.focusColor,
+        textColor: pal.ink,
+        placeholderColor: pal.subInk,
+        iconColor: pal.subInk,
+        textInputAction: TextInputAction.search,
+        onSubmitted: (v) => unawaited(_runSearch(v)),
       ),
       SizedBox(height: s.rem(0.75)),
       Wrap(spacing: s.rem(0.375), runSpacing: s.rem(0.375), children: [
         chip(const Key('ev_sub_src_all'), '全部', _sourceFilter == null, () => setState(() => _sourceFilter = null)),
         for (final src in SubtitleSource.values)
-          chip(Key('ev_sub_src_${src.name}'), '${_srcStyle(src).$1} ${counts[src] ?? 0}', _sourceFilter == src, () => setState(() => _sourceFilter = _sourceFilter == src ? null : src)),
+          chip(Key('ev_sub_src_${src.name}'), '${_srcName(src)} ${counts[src] ?? 0}', _sourceFilter == src, () => setState(() => _sourceFilter = _sourceFilter == src ? null : src), source: src),
       ]),
-      if (_searchError != null) Padding(padding: EdgeInsets.only(top: s.rem(0.5)), child: Text(_searchError!, style: t.bodyStyle(s.rem(0.8125), color: pal.isPaper ? _kTerracottaDark : const Color(0xFFFFB4B4)))),
+      if (_searchError != null) Padding(padding: EdgeInsets.only(top: s.rem(0.5)), child: Text(_searchError!, style: t.bodyStyle(s.font(0.8125), color: pal.isPaper ? _kTerracottaDark : const Color(0xFFFFB4B4)))),
       for (final e in failures.entries)
         if (_sourceFilter == null || _sourceFilter == e.key)
-          Padding(padding: EdgeInsets.only(top: s.rem(0.375)), child: Text('${_srcStyle(e.key).$1}：${e.value}', style: t.bodyStyle(s.rem(0.75), color: pal.subInk))),
+          Padding(padding: EdgeInsets.only(top: s.rem(0.375)), child: Text('${_srcName(e.key)}：${e.value}', style: t.bodyStyle(s.font(0.75), color: pal.subInk))),
       SizedBox(height: s.rem(0.375)),
-      if (!_searching && filtered.isEmpty) Padding(padding: EdgeInsets.symmetric(vertical: s.rem(1.0)), child: Text('未找到匹配字幕', style: t.bodyStyle(s.rem(0.875), color: pal.subInk))),
+      if (!_searching && filtered.isEmpty) Padding(padding: EdgeInsets.symmetric(vertical: s.rem(1.0)), child: Text('未找到匹配字幕', style: t.bodyStyle(s.font(0.875), color: pal.subInk))),
       for (final cand in filtered) _buildCandidateRow(t, s, pal, cand, trackByCand[cand.id]),
     ]);
   }
 
   Widget _buildCandidateRow(EvTheme t, EvScale s, EvPanelPalette pal, SubtitleCandidate cand, SubtitleTrackState? st) {
-    final (srcName, letter, bg, fg, pBg, pFg) = _srcStyle(cand.source);
+    final srcName = _srcName(cand.source);
     final isUsed = st != null && (st.active || st.trackId == widget.snapshot.selectedSubtitleId);
     final saveText = st != null ? _saveLabel(st.save) : '';
-    final sub = [srcName, if (cand.language?.trim().isNotEmpty == true) cand.language!.trim(), if (cand.format?.trim().isNotEmpty == true) cand.format!.trim(), if (cand.releaseGroup?.trim().isNotEmpty == true) cand.releaseGroup!.trim(), if (saveText.isNotEmpty) saveText].join(' · ');
+    final formatLabel = _candidateFormatLabel(cand);
+    final sub = [
+      srcName,
+      if (cand.language?.trim().isNotEmpty == true) cand.language!.trim(),
+      if (cand.releaseGroup?.trim().isNotEmpty == true) cand.releaseGroup!.trim(),
+      if (saveText.isNotEmpty) saveText,
+    ].join(' · ');
     return _CandidateHitRow(
       pal: pal,
-      badgeBg: pal.isPaper ? pBg : bg,
-      badgeFg: pal.isPaper ? pFg : fg,
-      letter: letter,
+      leading: _buildSourceIcon(s, pal, cand.source, iconKey: Key('ev_sub_cand_icon_${cand.id}'), size: s.rem(1.625)),
+      formatTag: formatLabel == null
+          ? null
+          : EvPanelHairlineTag(formatLabel, key: Key('ev_sub_cand_format_${cand.id}')),
       name: cand.name,
       sub: sub,
       isUsed: isUsed,
@@ -832,9 +1010,9 @@ class _QuickActionTileState extends State<_QuickActionTile> {
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Container(width: s.rem(2.25), height: s.rem(2.25), padding: EdgeInsets.all(s.rem(0.4375)), decoration: BoxDecoration(color: pal.isPaper ? _kWhite : const Color.fromRGBO(255, 255, 255, 0.08), borderRadius: BorderRadius.circular(s.rem(0.75))), child: EvIcon(widget.icon, size: s.rem(1.375), color: pal.ink)),
                 SizedBox(height: s.rem(0.5)),
-                Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.rem(0.9375), fontWeight: FontWeight.w600, color: pal.ink)),
+                Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w600, color: pal.ink)),
                 SizedBox(height: s.rem(0.2)),
-                Text(widget.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: t.bodyStyle(s.rem(0.75), color: pal.subInk)),
+                Text(widget.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: t.bodyStyle(s.font(0.75), color: pal.subInk)),
               ]),
             ),
           ),
@@ -846,13 +1024,14 @@ class _QuickActionTileState extends State<_QuickActionTile> {
 
 class _CandidateHitRow extends StatefulWidget {
   const _CandidateHitRow({
-    required this.pal, required this.badgeBg, required this.badgeFg,
-    required this.letter, required this.name, required this.sub,
+    required this.pal, required this.leading, this.formatTag,
+    required this.name, required this.sub,
     required this.isUsed, required this.useKey, this.retryChip, required this.onUse,
   });
   final EvPanelPalette pal;
-  final Color badgeBg, badgeFg;
-  final String letter, name, sub;
+  final Widget leading;
+  final Widget? formatTag;
+  final String name, sub;
   final bool isUsed;
   final Key useKey;
   final Widget? retryChip;
@@ -882,22 +1061,38 @@ class _CandidateHitRowState extends State<_CandidateHitRow> {
       onExit: (_) => setState(() => _rowHov = false),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        padding: EdgeInsets.symmetric(vertical: s.rem(0.375), horizontal: s.rem(0.375)),
+        padding: EdgeInsets.symmetric(vertical: s.rem(0.4), horizontal: s.rem(0.45)),
         decoration: BoxDecoration(
           color: _rowHov ? pal.rowHover : const Color(0x00000000),
           borderRadius: BorderRadius.circular(s.rem(0.875)),
         ),
         child: Row(children: [
-          Container(width: s.rem(2.25), height: s.rem(2.25), alignment: Alignment.center, decoration: BoxDecoration(shape: BoxShape.circle, color: widget.badgeBg), child: Text(widget.letter, style: t.bodyStyle(s.rem(0.875), fontWeight: FontWeight.w700, color: widget.badgeFg))),
-          SizedBox(width: s.rem(0.75)),
+          AnimatedScale(
+            scale: _rowHov ? 1.06 : 1.0,
+            duration: const Duration(milliseconds: 300),
+            curve: EvCurves.spring,
+            child: widget.leading,
+          ),
+          SizedBox(width: s.rem(0.6875)),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.rem(0.9375), fontWeight: FontWeight.w500, color: pal.ink)),
-              SizedBox(height: s.rem(0.15)),
-              Row(children: [
-                Flexible(child: Text(widget.sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.rem(0.8125), color: pal.subInk))),
-                if (widget.retryChip != null) ...[SizedBox(width: s.rem(0.375)), widget.retryChip!],
-              ]),
+              Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w500, color: pal.ink)),
+              SizedBox(height: s.rem(0.1875)),
+              Row(
+                spacing: s.rem(0.375),
+                children: [
+                  if (widget.formatTag != null) widget.formatTag!,
+                  Flexible(
+                    child: Text(
+                      widget.sub,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.bodyStyle(s.font(0.8125), color: pal.subInk),
+                    ),
+                  ),
+                  if (widget.retryChip != null) widget.retryChip!,
+                ],
+              ),
             ]),
           ),
           SizedBox(width: s.rem(0.5)),
@@ -919,7 +1114,7 @@ class _CandidateHitRowState extends State<_CandidateHitRow> {
                   decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), color: useBg),
                   child: Row(mainAxisSize: MainAxisSize.min, spacing: s.rem(0.25), children: [
                     if (widget.isUsed) EvIcon(EvIcons.check, size: s.rem(0.9375), color: useFg),
-                    Text(widget.isUsed ? '使用中' : '使用', style: t.bodyStyle(s.rem(0.875), fontWeight: FontWeight.w600, color: useFg)),
+                    Text(widget.isUsed ? '使用中' : '使用', style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w600, color: useFg)),
                   ]),
                 ),
               ),

@@ -181,6 +181,30 @@ class MediaMapper {
     );
   }
 
+  ArtworkRef? chapterImage(String itemId, int index, String? imageTag) {
+    final tag = imageTag?.trim();
+    if (tag == null || tag.isEmpty) return null;
+    final currentServer = server;
+    final uri =
+        Uri.parse(
+          '${currentServer.replaceFirst(RegExp(r'/$'), '')}/Items/${Uri.encodeComponent(itemId)}/Images/Chapter/$index',
+        ).replace(
+          queryParameters: {
+            'tag': tag,
+            'maxWidth': '480',
+            // NetworkImage's cache key omits headers. Include the user in
+            // the resource identity without putting credentials in its URL.
+            'UserId': user,
+          },
+        );
+    final key = '$currentServer|$user|$itemId|Chapter|$index|$tag';
+    return AuthorizedArtworkRef(
+      id: '$itemId:Chapter:$index',
+      cacheKey: key,
+      image: NetworkImage(uri.toString(), headers: {'X-Emby-Token': token}),
+    );
+  }
+
   CardArtwork artwork(Json item, {Json? parent, List<Json> collection = const []}) {
     final title = item['Name'] as String? ?? '';
     final primary = image(item, 'Primary');
@@ -355,6 +379,84 @@ class MediaMapper {
     return parts.where((p) => p.isNotEmpty).lastOrNull;
   }
 
+  static String? _nonEmpty(dynamic value) {
+    if (value == null) return null;
+    final trimmed = value.toString().trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  List<NamedRef> namedRefs(dynamic value) {
+    final out = <NamedRef>[];
+    final seen = <String>{};
+    for (final entry in records(value)) {
+      final id = _nonEmpty(entry['Id']);
+      final name = _nonEmpty(entry['Name']);
+      if (id == null || name == null || !seen.add(id)) continue;
+      out.add(NamedRef(id: id, name: name));
+    }
+    return List.unmodifiable(out);
+  }
+
+  List<ExternalLink> externalLinks(dynamic value) {
+    final out = <ExternalLink>[];
+    for (final entry in records(value)) {
+      final name = _nonEmpty(entry['Name']);
+      final url = _nonEmpty(entry['Url']);
+      if (name == null || url == null) continue;
+      out.add(ExternalLink(name: name, url: url));
+    }
+    return List.unmodifiable(out);
+  }
+
+  List<MediaStreamDetail> streamDetails(List<Json> streams) {
+    final out = <MediaStreamDetail>[];
+    for (final s in streams) {
+      final rawType = (s['Type'] as String?)?.trim().toLowerCase();
+      final type = switch (rawType) {
+        'video' => MediaStreamType.video,
+        'audio' => MediaStreamType.audio,
+        'subtitle' => MediaStreamType.subtitle,
+        _ => null,
+      };
+      final index = integer(s['Index']);
+      if (type == null || index == null) continue;
+      final embeddedTitle = _nonEmpty(s['Title']);
+      final title = _nonEmpty(s['DisplayTitle']) ?? embeddedTitle;
+      out.add(
+        MediaStreamDetail(
+          type: type,
+          index: index,
+          title: title,
+          embeddedTitle: embeddedTitle,
+          language: _nonEmpty(s['Language']),
+          codec: _nonEmpty(s['Codec']),
+          profile: _nonEmpty(s['Profile']),
+          level: (s['Level'] as num?)?.toDouble(),
+          width: integer(s['Width']),
+          height: integer(s['Height']),
+          aspectRatio: _nonEmpty(s['AspectRatio']),
+          isInterlaced: s['IsInterlaced'] == true,
+          frameRate: ((s['RealFrameRate'] ?? s['AverageFrameRate']) as num?)?.toDouble(),
+          bitrateBps: integer(s['BitRate']),
+          colorPrimaries: _nonEmpty(s['ColorPrimaries']),
+          colorSpace: _nonEmpty(s['ColorSpace']),
+          colorTransfer: _nonEmpty(s['ColorTransfer']),
+          bitDepth: integer(s['BitDepth']),
+          pixelFormat: _nonEmpty(s['PixelFormat']),
+          refFrames: integer(s['RefFrames']),
+          channelLayout: _nonEmpty(s['ChannelLayout']),
+          channels: integer(s['Channels']),
+          sampleRate: integer(s['SampleRate']),
+          isDefault: s['IsDefault'] == true,
+          isForced: s['IsForced'] == true,
+          isHearingImpaired: s['IsHearingImpaired'] == true,
+          isExternal: s['IsExternal'] == true,
+        ),
+      );
+    }
+    return List.unmodifiable(out);
+  }
+
   List<MediaVersion> versions(Json item) {
     final sources = records(item['MediaSources']);
     if (sources.isEmpty) return const [];
@@ -404,6 +506,7 @@ class MediaMapper {
           origin: origin,
           fileName: _basename(source['Path'] as String?),
           embeddedSubtitleLanguages: embeddedSubs,
+          streams: streamDetails(effectiveStreams),
         ),
       );
     }

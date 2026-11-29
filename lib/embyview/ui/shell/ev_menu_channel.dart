@@ -23,6 +23,8 @@ abstract final class EvMenuAction {
   static const playPause = 'playPause';
   static const seekBack10 = 'seekBack10';
   static const seekForward10 = 'seekForward10';
+  static const previousCue = 'previousCue';
+  static const nextCue = 'nextCue';
   static const nextEpisode = 'nextEpisode';
   static const subtitlePanel = 'subtitlePanel';
   static const aiSubtitle = 'aiSubtitle';
@@ -44,6 +46,8 @@ abstract final class EvMenuAction {
     playPause,
     seekBack10,
     seekForward10,
+    previousCue,
+    nextCue,
     nextEpisode,
     subtitlePanel,
     aiSubtitle,
@@ -70,6 +74,8 @@ class EvPlayerMenuDelegate {
     required this.togglePlayPause,
     required this.seekBack10,
     required this.seekForward10,
+    this.previousCue,
+    this.nextCue,
     required this.nextEpisode,
     required this.toggleSubtitlePanel,
     required this.triggerAiSubtitle,
@@ -83,6 +89,8 @@ class EvPlayerMenuDelegate {
   final VoidCallback togglePlayPause;
   final VoidCallback seekBack10;
   final VoidCallback seekForward10;
+  final VoidCallback? previousCue;
+  final VoidCallback? nextCue;
   final VoidCallback nextEpisode;
   final VoidCallback toggleSubtitlePanel;
   final VoidCallback triggerAiSubtitle;
@@ -105,6 +113,14 @@ class EvPlayerMenuDelegate {
         return true;
       case EvMenuAction.seekForward10:
         seekForward10();
+        return true;
+      case EvMenuAction.previousCue:
+        if (previousCue == null) return false;
+        previousCue!();
+        return true;
+      case EvMenuAction.nextCue:
+        if (nextCue == null) return false;
+        nextCue!();
         return true;
       case EvMenuAction.nextEpisode:
         nextEpisode();
@@ -145,12 +161,32 @@ class EvMenuChannel {
   static const Duration defaultDedupeWindow = Duration(milliseconds: 180);
 
   bool _attached = false;
+  bool _recordingShortcut = false;
   EvMenuActionHandler? _handler;
   Object? _handlerToken;
   DateTime Function() _clock = DateTime.now;
   String? _lastAction;
   EvMenuActionSource? _lastSource;
   DateTime? _lastAt;
+  KeyEvent? _lastKeyEvent;
+
+  /// True while the user is actively recording a new key binding in Settings.
+  /// Global shortcut dispatchers ignore key events while recording.
+  bool get isRecordingShortcut => _recordingShortcut;
+
+  void setRecordingShortcut(bool recording) {
+    if (_recordingShortcut == recording) return;
+    _recordingShortcut = recording;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return;
+    _ensureAttached();
+    unawaited(
+      _channel
+          .invokeMethod<void>('setRecordingShortcut', <String, Object>{
+            'recording': recording,
+          })
+          .catchError((_) {}),
+    );
+  }
 
   void _ensureAttached() {
     if (_attached) return;
@@ -183,10 +219,20 @@ class EvMenuChannel {
     _lastAction = null;
     _lastSource = null;
     _lastAt = null;
+    _lastKeyEvent = null;
   }
 
-  bool _shouldDedupe(String action, EvMenuActionSource source) {
+  bool _shouldDedupe(
+    String action,
+    EvMenuActionSource source,
+    KeyEvent? keyEvent,
+  ) {
     if (source == EvMenuActionSource.programmatic) return false;
+    if (keyEvent != null &&
+        _lastAction == action &&
+        identical(keyEvent, _lastKeyEvent)) {
+      return true;
+    }
     final lastAt = _lastAt;
     if (lastAt == null || _lastAction != action || _lastSource == null) {
       return false;
@@ -202,14 +248,16 @@ class EvMenuChannel {
   bool dispatchAction(
     String action, {
     EvMenuActionSource source = EvMenuActionSource.programmatic,
+    KeyEvent? keyEvent,
   }) {
-    if (_shouldDedupe(action, source)) {
+    if (_shouldDedupe(action, source, keyEvent)) {
       return true;
     }
     if (source != EvMenuActionSource.programmatic) {
       _lastAction = action;
       _lastSource = source;
       _lastAt = _clock();
+      _lastKeyEvent = keyEvent;
     }
     final handler = _handler;
     if (handler == null) return false;
@@ -235,6 +283,38 @@ class EvMenuChannel {
       });
     } catch (_) {}
   }
+
+  /// Syncs configurable browse menu key equivalents to the macOS menu bar.
+  Future<void> syncShortcuts(ShortcutBindings shortcuts) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return;
+    _ensureAttached();
+    const menuMapped = [
+      (ShortcutAction.openSettings, 'settings'),
+      (ShortcutAction.openSearch, 'search'),
+      (ShortcutAction.commandPalette, 'commandPalette'),
+      (ShortcutAction.navigateBack, 'back'),
+      (ShortcutAction.toggleShortcuts, 'shortcuts'),
+    ];
+    final payload = <String, Object?>{};
+    for (final (action, menuKey) in menuMapped) {
+      final b = shortcuts.bindingFor(action);
+      final eq = b?.macMenuKeyEquivalent;
+      if (b == null || eq == null) {
+        payload[menuKey] = null;
+      } else {
+        payload[menuKey] = <String, Object>{
+          'key': eq,
+          'meta': b.meta,
+          'control': b.control,
+          'alt': b.alt,
+          'shift': b.shift,
+        };
+      }
+    }
+    try {
+      await _channel.invokeMethod<void>('updateShortcuts', payload);
+    } catch (_) {}
+  }
 }
 
 /// Returns `true` when the primary focus is inside an [EditableText] field.
@@ -251,9 +331,11 @@ bool evIsTextInputFocused() {
 String? evResolveShellMenuAction(
   KeyEvent event, {
   required bool isEditingText,
+  ShortcutBindings shortcuts = const ShortcutBindings.defaults(),
   HardwareKeyboard? keyboard,
 }) {
   if (event is! KeyDownEvent) return null;
+  if (EvMenuChannel.instance.isRecordingShortcut) return null;
   final key = event.logicalKey;
   if (key == LogicalKeyboardKey.f1) return null;
 
@@ -266,24 +348,40 @@ String? evResolveShellMenuAction(
     return EvMenuAction.back;
   }
 
-  if (primary && !alt) {
-    if (key == LogicalKeyboardKey.comma) return EvMenuAction.settings;
-    if (key == LogicalKeyboardKey.keyF) return EvMenuAction.search;
-    if (key == LogicalKeyboardKey.bracketLeft) return EvMenuAction.back;
-    if (key == LogicalKeyboardKey.slash || key == LogicalKeyboardKey.question) {
-      return EvMenuAction.shortcuts;
-    }
-    if (!shift) {
-      if (key == LogicalKeyboardKey.digit1) return EvMenuAction.goHome;
-      if (key == LogicalKeyboardKey.digit2) return EvMenuAction.goZone1;
-      if (key == LogicalKeyboardKey.digit3) return EvMenuAction.goZone2;
-      if (key == LogicalKeyboardKey.digit4) return EvMenuAction.goZone3;
-      if (key == LogicalKeyboardKey.digit5) return EvMenuAction.goZone4;
-      if (key == LogicalKeyboardKey.digit6) return EvMenuAction.goZone5;
+  // Configurable browse/window shortcuts (skip single-key non-modifier bindings
+  // while typing in a text field so text entry is never hijacked).
+  final matched = shortcuts.matchBrowseAction(event, keyboard: hw);
+  if (matched != null) {
+    final binding = shortcuts.bindingFor(matched);
+    final hasMod = binding != null && (binding.meta || binding.control || binding.alt);
+    if (hasMod || !isEditingText) {
+      return switch (matched) {
+        ShortcutAction.openSettings => EvMenuAction.settings,
+        ShortcutAction.openSearch => EvMenuAction.search,
+        ShortcutAction.commandPalette => EvMenuAction.commandPalette,
+        ShortcutAction.navigateBack => EvMenuAction.back,
+        ShortcutAction.toggleShortcuts => EvMenuAction.shortcuts,
+        _ => null,
+      };
     }
   }
 
-  if (!primary && !alt && !isEditingText) {
+  // Fixed zone shortcuts (⌘1..⌘6).
+  if (primary && !alt && !shift) {
+    if (key == LogicalKeyboardKey.digit1) return EvMenuAction.goHome;
+    if (key == LogicalKeyboardKey.digit2) return EvMenuAction.goZone1;
+    if (key == LogicalKeyboardKey.digit3) return EvMenuAction.goZone2;
+    if (key == LogicalKeyboardKey.digit4) return EvMenuAction.goZone3;
+    if (key == LogicalKeyboardKey.digit5) return EvMenuAction.goZone4;
+    if (key == LogicalKeyboardKey.digit6) return EvMenuAction.goZone5;
+  }
+
+  // Bare `?` remains a convenient quick alias for the shortcuts overlay unless
+  // editing text or `toggleShortcuts` was explicitly unbound.
+  if (!primary &&
+      !alt &&
+      !isEditingText &&
+      shortcuts.bindingFor(ShortcutAction.toggleShortcuts) != null) {
     final isQuestion = key == LogicalKeyboardKey.question ||
         event.character == '?' ||
         (key == LogicalKeyboardKey.slash && shift);

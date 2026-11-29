@@ -253,13 +253,19 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // Auto-searched on entry; all 4 sources visible + partial failure note
+      // Auto-searched on entry; all 4 sources visible + official icons + file-type badges + partial failure note
       expect(panel.searchQueries.length, 1);
       expect(find.text('四个来源 · 4 条'), findsOneWidget);
       expect(find.text('王者天下 S01E09 简中'), findsOneWidget);
       expect(find.text('Kingdom.S01E09.SRT'), findsOneWidget);
       expect(find.text('Kingdom.S01E09.EN'), findsOneWidget);
       expect(find.text('北宇治字幕组 BDRip'), findsOneWidget);
+      expect(find.byKey(const Key('ev_sub_cand_icon_xl1')), findsOneWidget);
+      expect(find.byKey(const Key('ev_sub_cand_icon_as1')), findsOneWidget);
+      expect(find.byKey(const Key('ev_sub_cand_icon_os1')), findsOneWidget);
+      expect(find.byKey(const Key('ev_sub_cand_icon_fs1')), findsOneWidget);
+      expect(find.byKey(const Key('ev_sub_cand_format_xl1')), findsOneWidget);
+      expect(find.byKey(const Key('ev_sub_cand_format_as1')), findsOneWidget);
       expect(find.textContaining('OpenSubtitles：请求超时'), findsOneWidget);
       expect(find.text('使用中'), findsOneWidget);
       expect(find.textContaining('已存 NAS'), findsWidgets);
@@ -405,19 +411,28 @@ void main() {
         onSelectTab: (_) {}, onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
         onSeek: (_) {}, onToggleAnime4k: () {}, onStartCompare: () {},
       )));
-      for (final (id, title, badge, meta) in [
-        ('tr', '土耳其语', 'TR', '内嵌 · SRT'),
-        ('tr-full', '土耳其语', 'TR', '内嵌 · SRT · 全字幕 · SDH · 默认'),
-        ('tr-forced', '土耳其语', 'TR', '内嵌 · SRT · 强制'),
-        ('pending', '未标明语言', '—', '外挂'),
-        ('zh', '简体中文', '中', '外挂 · ASS'),
-        ('en', 'English', 'EN', '内嵌 · PGS'),
-        ('fr', '法语', 'FR', '内嵌 · SSA'),
-        ('unknown', '未标明语言', '—', '内嵌'),
+      for (final (id, title, formatTag, meta) in [
+        ('tr', '土耳其语', 'SRT', '内嵌'),
+        ('tr-full', '土耳其语', 'SRT', '内嵌 · 全字幕 · SDH · 默认'),
+        ('tr-forced', '土耳其语', 'SRT', '内嵌 · 强制'),
+        ('pending', '未标明语言', null, '外挂'),
+        ('zh', '简体中文', 'ASS', '外挂'),
+        ('en', 'English', 'PGS', '内嵌'),
+        ('fr', '法语', 'SSA', '内嵌'),
+        ('unknown', '未标明语言', null, '内嵌'),
       ]) {
         final row = find.byKey(Key('ev_sub_track_$id'));
-        for (final label in [title, badge, meta]) {
-          expect(find.descendant(of: row, matching: find.text(label)), findsOneWidget);
+        expect(find.descendant(of: row, matching: find.text(title)), findsOneWidget);
+        expect(find.descendant(of: row, matching: find.text(meta)), findsOneWidget);
+        expect(
+          find.descendant(of: row, matching: find.byType(EvIcon)),
+          findsWidgets,
+        );
+        if (formatTag != null) {
+          expect(
+            find.descendant(of: row, matching: find.widgetWithText(EvPanelHairlineTag, formatTag)),
+            findsOneWidget,
+          );
         }
       }
     });
@@ -641,6 +656,74 @@ void main() {
       expect(compareStarted, 1);
     });
 
+    testWidgets('EvVideoTab controls playback speed and zoom mode across cinema & paper themes', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
+        final speeds = <double>[];
+        final zooms = <VideoZoomMode>[];
+        double currentSpeed = 1.0;
+        VideoZoomMode currentZoom = VideoZoomMode.fit;
+
+        await tester.pumpWidget(_wrap(
+          mode: mode,
+          child: StatefulBuilder(
+            builder: (_, update) {
+              final snap = PlaybackSnapshot(
+                generation: 1,
+                target: const PlayTarget(itemId: 'ep9'),
+                item: _episode(),
+                phase: PlaybackPhase.playing,
+                playbackSpeed: currentSpeed,
+                zoomMode: currentZoom,
+              );
+              return EvPlayerPanel(
+                open: true,
+                activeTab: 'video',
+                snapshot: snap,
+                onSelectTab: (_) {},
+                onClose: () {},
+                onSelectSubtitle: (_) {},
+                onSelectAudio: (_) {},
+                onSeek: (_) {},
+                onToggleAnime4k: () {},
+                onStartCompare: () {},
+                onSetPlaybackSpeed: (v) {
+                  speeds.add(v);
+                  update(() => currentSpeed = v);
+                },
+                onSetZoomMode: (z) {
+                  zooms.add(z);
+                  update(() => currentZoom = z);
+                },
+              );
+            },
+          ),
+        ));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'mode=$mode');
+
+        expect(find.byKey(const Key('ev_video_speed_seg')), findsOneWidget);
+        expect(find.byKey(const Key('ev_video_zoom_seg')), findsOneWidget);
+        expect(find.text('1.0x'), findsOneWidget);
+        expect(find.text('适应'), findsWidgets);
+
+        for (final rate in const [0.5, 0.75, 1.25, 1.5, 2.0]) {
+          await tester.tap(find.byKey(Key('ev_video_speed_$rate')));
+          await tester.pumpAndSettle();
+        }
+        expect(speeds, [0.5, 0.75, 1.25, 1.5, 2.0]);
+        expect(find.text('2.0x'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('ev_video_zoom_fill')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('ev_video_zoom_stretch')));
+        await tester.pumpAndSettle();
+        expect(zooms, [VideoZoomMode.fill, VideoZoomMode.stretch]);
+      }
+    });
+
     testWidgets('EvAnime4kCompareOverlay sweeps, clamps drag to 4%..96%, and ends on tap or auto-exit', (tester) async {
       await tester.binding.setSurfaceSize(const Size(1440, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -716,7 +799,7 @@ void main() {
       for (final size in const [Size(1440, 900), Size(2560, 1440)]) {
         await tester.binding.setSurfaceSize(size);
         for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
-          for (final tab in const ['subs', 'audio', 'video', 'chapters']) {
+          for (final tab in const ['subs', 'audio', 'video']) {
             await tester.pumpWidget(_wrap(
               size: size, mode: mode,
               child: Stack(fit: StackFit.expand, children: [
@@ -834,12 +917,30 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.descendant(of: find.byKey(const Key('ev_audio_track_aud_ja')), matching: find.text('原')), findsOneWidget);
-      expect(find.descendant(of: find.byKey(const Key('ev_audio_track_aud_ja')), matching: find.text('原声 · AAC 2.0')), findsOneWidget);
-      expect(find.descendant(of: find.byKey(const Key('ev_audio_track_aud_en')), matching: find.text('EN')), findsOneWidget);
-      expect(find.descendant(of: find.byKey(const Key('ev_audio_track_aud_en')), matching: find.text('E-AC-3 5.1')), findsOneWidget);
-      expect(find.descendant(of: find.byKey(const Key('ev_audio_track_aud_cm')), matching: find.text('评')), findsOneWidget);
-      expect(find.descendant(of: find.byKey(const Key('ev_audio_track_aud_cm')), matching: find.text('AAC 2.0')), findsOneWidget);
+      final jaRow = find.byKey(const Key('ev_audio_track_aud_ja'));
+      final enRow = find.byKey(const Key('ev_audio_track_aud_en'));
+      final cmRow = find.byKey(const Key('ev_audio_track_aud_cm'));
+
+      expect(
+        tester.widgetList<EvIcon>(find.descendant(of: jaRow, matching: find.byType(EvIcon))).any((i) => i.icon == EvIcons.audio),
+        isTrue,
+      );
+      expect(find.descendant(of: jaRow, matching: find.widgetWithText(EvPanelHairlineTag, '原声')), findsOneWidget);
+      expect(find.descendant(of: jaRow, matching: find.text('AAC 2.0')), findsOneWidget);
+
+      expect(
+        tester.widgetList<EvIcon>(find.descendant(of: enRow, matching: find.byType(EvIcon))).any((i) => i.icon == EvIcons.vol),
+        isTrue,
+      );
+      expect(find.descendant(of: enRow, matching: find.byType(EvPanelHairlineTag)), findsNothing);
+      expect(find.descendant(of: enRow, matching: find.text('E-AC-3 5.1')), findsOneWidget);
+
+      expect(
+        tester.widgetList<EvIcon>(find.descendant(of: cmRow, matching: find.byType(EvIcon))).any((i) => i.icon == EvIcons.mic),
+        isTrue,
+      );
+      expect(find.descendant(of: cmRow, matching: find.widgetWithText(EvPanelHairlineTag, '评论')), findsOneWidget);
+      expect(find.descendant(of: cmRow, matching: find.text('AAC 2.0')), findsOneWidget);
     });
 
     testWidgets('EvSubtitleTab specifies known audio/subtitle languages and falls back to 外语', (tester) async {
@@ -897,87 +998,20 @@ void main() {
     });
   });
 
-  group('Chapters tab (Issue #6)', () {
-    testWidgets('renders localized chapters, highlights active chapter, and seeks on tap in cinema & paper', (tester) async {
+  group('4-tab side panel header (V3 simplification)', () {
+    testWidgets('side panel exposes exactly 4 tabs (subs / audio / video / learn) and excludes chapters tab', (tester) async {
       await tester.binding.setSurfaceSize(const Size(1440, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      const chapters = [
-        ChapterMark(start: Duration.zero, name: 'Intro'),
-        ChapterMark(start: Duration(minutes: 2, seconds: 5), name: 'Chapter 2'),
-        ChapterMark(start: Duration(minutes: 8), name: '城墙夜战'),
-        ChapterMark(start: Duration(minutes: 22, seconds: 30), name: 'Credits'),
-        ChapterMark(start: Duration(hours: 1, minutes: 2, seconds: 9), name: '  '),
-      ];
-
       for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
-        final sought = <Duration>[];
         String? selectedTab;
         await tester.pumpWidget(_wrap(
           mode: mode,
           child: EvPlayerPanel(
             open: true,
-            activeTab: 'chapters',
-            snapshot: _snap(
-              position: const Duration(minutes: 9, seconds: 15),
-              duration: const Duration(hours: 1, minutes: 10),
-              chapters: chapters,
-            ),
+            activeTab: 'video',
+            snapshot: _snap(),
             onSelectTab: (tab) => selectedTab = tab,
-            onClose: () {},
-            onSelectSubtitle: (_) {},
-            onSelectAudio: (_) {},
-            onSeek: sought.add,
-            onToggleAnime4k: () {},
-            onStartCompare: () {},
-          ),
-        ));
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull, reason: 'mode=$mode');
-
-        expect(find.byKey(const Key('ev_panel_chapters_tab')), findsOneWidget);
-        expect(find.text('5 章'), findsOneWidget);
-        expect(find.text('片头'), findsOneWidget);
-        expect(find.text('第 2 章'), findsOneWidget);
-        expect(find.text('城墙夜战'), findsOneWidget);
-        expect(find.text('片尾'), findsOneWidget);
-        expect(find.text('第 5 章'), findsOneWidget);
-        expect(find.text('0:00'), findsOneWidget);
-        expect(find.text('2:05'), findsOneWidget);
-        expect(find.text('8:00'), findsOneWidget);
-        expect(find.text('22:30'), findsOneWidget);
-        expect(find.text('1:02:09'), findsOneWidget);
-
-        // Position 9:15 is inside chapter index 2 (8:00..22:30).
-        for (var i = 0; i < chapters.length; i++) {
-          final row = tester.widget<EvPanelTrackRow>(find.byKey(Key('ev_chapter_row_$i')));
-          expect(row.selected, i == 2, reason: 'mode=$mode row=$i');
-        }
-
-        // Tapping chapter row triggers onSeek with exact chapter start.
-        await tester.tap(find.byKey(const Key('ev_chapter_row_3')));
-        await tester.pump();
-        expect(sought, [const Duration(minutes: 22, seconds: 30)]);
-
-        // Tapping tab header switches tabs cleanly.
-        await tester.tap(find.byKey(const Key('ev_panel_tab_chapters')));
-        await tester.pump();
-        expect(selectedTab, 'chapters');
-      }
-    });
-
-    testWidgets('shows concise Chinese empty state when movie has no chapters', (tester) async {
-      await tester.binding.setSurfaceSize(const Size(1440, 900));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-
-      for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
-        await tester.pumpWidget(_wrap(
-          mode: mode,
-          child: EvPlayerPanel(
-            open: true,
-            activeTab: 'chapters',
-            snapshot: _snap(chapters: const []),
-            onSelectTab: (_) {},
             onClose: () {},
             onSelectSubtitle: (_) {},
             onSelectAudio: (_) {},
@@ -988,8 +1022,20 @@ void main() {
         ));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull, reason: 'mode=$mode');
-        expect(find.byKey(const Key('ev_chapters_empty')), findsOneWidget);
-        expect(find.text('当前影片没有章节信息'), findsOneWidget);
+
+        expect(find.byKey(const Key('ev_panel_tab_subs')), findsOneWidget);
+        expect(find.byKey(const Key('ev_panel_tab_audio')), findsOneWidget);
+        expect(find.byKey(const Key('ev_panel_tab_video')), findsOneWidget);
+        expect(find.byKey(const Key('ev_panel_tab_learn')), findsOneWidget);
+        expect(find.byKey(const Key('ev_panel_tab_chapters')), findsNothing);
+
+        final activeW = tester.getSize(find.byKey(const Key('ev_panel_tab_video'))).width;
+        final inactiveW = tester.getSize(find.byKey(const Key('ev_panel_tab_audio'))).width;
+        expect(activeW, greaterThan(inactiveW * 1.5));
+
+        await tester.tap(find.byKey(const Key('ev_panel_tab_audio')));
+        await tester.pump();
+        expect(selectedTab, 'audio');
       }
     });
   });

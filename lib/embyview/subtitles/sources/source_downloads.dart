@@ -15,8 +15,34 @@ String? _format(String? value) {
 
 String? _fileFormat(String name) => _format(path.posix.extension(name).replaceFirst('.', ''));
 
+String? _archiveFormat(String name) {
+  final ext = path.posix.extension(name).replaceFirst('.', '').toLowerCase();
+  return const {'zip', 'rar', '7z'}.contains(ext) ? ext : null;
+}
+
+/// Resolves a user-visible file format label for search candidates, preserving
+/// composite labels like `ass/srt` (common on ASSRT) and archive extensions.
+String? _displayFormat(String? raw, [String? filename]) {
+  final strict = _format(raw);
+  if (strict != null) return strict;
+  if (raw != null && raw.trim().isNotEmpty) {
+    final lower = raw.toLowerCase();
+    final found = <String>[];
+    for (final token in const ['ass', 'ssa', 'srt', 'vtt', 'sup', 'sub', 'zip', 'rar', '7z']) {
+      if (RegExp('(^|[^a-z0-9])$token([^a-z0-9]|\$)').hasMatch(lower) && !found.contains(token)) {
+        found.add(token);
+      }
+    }
+    if (found.isNotEmpty) return found.join('/');
+  }
+  if (filename != null && filename.isNotEmpty) {
+    return _fileFormat(filename) ?? _archiveFormat(filename);
+  }
+  return null;
+}
+
 bool _isSubtitleFile(String name) =>
-    _fileFormat(name) != null || const {'.zip', '.rar', '.7z'}.contains(path.posix.extension(name).toLowerCase());
+    _fileFormat(name) != null || _archiveFormat(name) != null;
 
 Uri? _downloadUri(Object? value, Set<String> domains) {
   final raw = _string(value);
@@ -42,7 +68,7 @@ extension on SubtitleSearchScope {
     name: name,
     match: match,
     language: language,
-    format: format ?? _fileFormat(name),
+    format: format ?? _fileFormat(name) ?? _archiveFormat(name),
     releaseGroup: releaseGroup,
     download: () => _downloadFile(url, name, query, domains, language: language, format: format),
   );

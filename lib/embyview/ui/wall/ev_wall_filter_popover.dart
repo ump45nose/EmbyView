@@ -7,6 +7,8 @@ import 'package:moonfin/embyview/ui/kit.dart';
 bool evSameWallScope(WallScope a, WallScope b) => switch ((a, b)) {
   (ZoneWallScope(zoneId: final x), ZoneWallScope(zoneId: final y)) => x == y,
   (FeatureWallScope(feature: final x), FeatureWallScope(feature: final y)) => x == y,
+  (GenreWallScope(genreId: final x), GenreWallScope(genreId: final y)) => x == y,
+  (StudioWallScope(studioId: final x), StudioWallScope(studioId: final y)) => x == y,
   _ => false,
 };
 

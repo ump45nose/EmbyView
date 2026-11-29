@@ -6,6 +6,7 @@ import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_scrub_bar.dart';
+import 'package:moonfin/embyview/ui/player/learning/ev_learning_controller.dart';
 
 const _kWhite = Color(0xFFFFFFFF), _kClear = Color(0x00000000);
 const _kInk = Color(0xFF141413), _kPaperFg = Color(0xFFFAF9F5), _kPaperPill = Color(0xEBFAF9F5);
@@ -19,10 +20,16 @@ const _kMs450 = Duration(milliseconds: 450), _kMs600 = Duration(milliseconds: 60
 class EvPlayerControls extends StatefulWidget {
   const EvPlayerControls({
     super.key, required this.snapshot, this.art, this.aiRun, this.flashAuroraTip = false,
-    required this.visible, required this.panelOpen, this.activePanelTab, this.pauseCardVisible = false,
+    required this.visible, required this.panelOpen, this.sheetOpen = false, this.activePanelTab,
+    this.activeSheetTab, this.pauseCardVisible = false, this.infoOpen = false,
+    this.screenLocked = false, this.onToggleLock,
+    this.statsOpen = false, this.onToggleStats,
+    this.onToggleInfo,
+    this.onToggleSheetTab,
+    this.learningController, this.onToggleLearning,
     this.seekLeftNonce = 0, this.seekRightNonce = 0, this.forcedScrubHoverFraction,
     this.clock = DateTime.now, this.onBack, this.onTogglePlay, required this.onSeek, this.onSeekBy,
-    this.onSetVolume, this.onToggleMute, this.onPlayNext, this.onOpenPanelTab,
+    this.onSetVolume, this.onToggleMute, this.onSetPlaybackSpeed, this.onPlayNext, this.onOpenPanelTab,
     this.onToggleAnime4k, this.onTogglePip, this.onToggleFullscreen, this.onThumbnailAt,
     this.onScrubHoverChanged, this.onScrubbingChanged, this.onBottomBarHoverChanged, this.onBackdropTap,
   });
@@ -30,8 +37,12 @@ class EvPlayerControls extends StatefulWidget {
   final PlaybackSnapshot snapshot;
   final CardArtwork? art;
   final AiRun? aiRun;
-  final bool flashAuroraTip, visible, panelOpen, pauseCardVisible;
-  final String? activePanelTab;
+  final bool flashAuroraTip, visible, panelOpen, sheetOpen, pauseCardVisible, infoOpen, screenLocked, statsOpen;
+  final VoidCallback? onToggleLock, onToggleStats, onToggleInfo;
+  final ValueChanged<String>? onToggleSheetTab;
+  final EvLearningController? learningController;
+  final VoidCallback? onToggleLearning;
+  final String? activePanelTab, activeSheetTab;
   final int seekLeftNonce, seekRightNonce;
   final double? forcedScrubHoverFraction;
   final DateTime Function() clock;
@@ -39,7 +50,7 @@ class EvPlayerControls extends StatefulWidget {
   final VoidCallback? onToggleAnime4k, onTogglePip, onToggleFullscreen, onBackdropTap;
   final ValueChanged<Duration> onSeek;
   final ValueChanged<Duration>? onSeekBy;
-  final ValueChanged<double>? onSetVolume;
+  final ValueChanged<double>? onSetVolume, onSetPlaybackSpeed;
   final ValueChanged<String>? onOpenPanelTab;
   final Future<ThumbnailFrame?> Function(Duration position)? onThumbnailAt;
   final ValueChanged<bool>? onScrubHoverChanged, onScrubbingChanged, onBottomBarHoverChanged;
@@ -190,6 +201,54 @@ class _EvPlayerControlsState extends State<EvPlayerControls> with TickerProvider
     );
   }
 
+  Widget _speedBtn(EvTheme t, EvScale s, bool paper, double speed) {
+    final active = (speed - 1.0).abs() > 0.01;
+    final text = evFormatPlaybackSpeed(speed);
+    return _Btn(
+      key: const Key('ev_player_speed'),
+      label: '播放倍速 $text',
+      tooltip: '播放倍速 · 点击切换',
+      selected: active,
+      pressScale: 0.90,
+      onTap: widget.onSetPlaybackSpeed != null
+          ? () => widget.onSetPlaybackSpeed!(evNextPlaybackSpeed(speed))
+          : null,
+      builder: (hov) {
+        final bg = active
+            ? (paper ? _kInk : const Color(0xEBFFFFFF))
+            : hov
+            ? (paper ? const Color(0x14141413) : const Color(0x24FFFFFF))
+            : _kClear;
+        final fg = active
+            ? (paper ? _kPaperFg : const Color(0xFF111111))
+            : (paper ? _kInk : _kCinemaFg);
+        return AnimatedContainer(
+          duration: _kMs200,
+          height: s.rem(2.625),
+          constraints: BoxConstraints(minWidth: s.rem(2.875)),
+          padding: EdgeInsets.symmetric(horizontal: s.rem(0.5625)),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            text,
+            maxLines: 1,
+            softWrap: false,
+            style: t
+                .bodyStyle(
+                  s.font(0.8125),
+                  fontWeight: FontWeight.w700,
+                  color: fg,
+                )
+                .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _a4kBtn(EvScale s, bool paper) {
     final sz = s.rem(2.625), on = _a4kActive;
     final fg = on ? (paper ? _kPaperFg : const Color(0xFF1C1206)) : (paper ? _kInk : _kCinemaFg);
@@ -258,10 +317,22 @@ class _EvPlayerControlsState extends State<EvPlayerControls> with TickerProvider
   Widget _topBar(EvTheme t, EvScale s, ({String primary, String secondary}) meta) {
     final paper = t.isPaper;
     final tech = evPlayerTechSummary(widget.snapshot.quality);
+    final techLabel = tech.isNotEmpty
+        ? tech
+        : (widget.snapshot.stats != null
+              ? evPlaybackMethodLabel(widget.snapshot.stats!.playMethod)
+              : '');
     final titleMeta = [
       if (meta.primary.isNotEmpty) meta.primary,
       if (widget.snapshot.item?.kind == MediaKind.episode && meta.secondary.isNotEmpty) meta.secondary,
     ].join(' · ');
+    final statsOn = widget.statsOpen;
+    final techFg = statsOn
+        ? (paper ? _kInk : _kWhite)
+        : (paper ? const Color(0xFF66655F) : const Color(0xD9FFFFFF));
+    final techIconColor = statsOn
+        ? (paper ? _kTerracotta : _kWhite)
+        : (paper ? const Color(0xFF66655F) : const Color(0xB3FFFFFF));
     return AnimatedPositioned(
       duration: _kMs600, curve: EvCurves.out, left: 0, right: widget.panelOpen ? s.rem(29.0) : 0, top: 0,
       child: AnimatedContainer(
@@ -305,21 +376,179 @@ class _EvPlayerControlsState extends State<EvPlayerControls> with TickerProvider
               ),
             ),
             SizedBox(width: s.rem(1.0)),
-            if (tech.isNotEmpty) ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: s.rem(24.0)),
-              child: _Pill(
-                key: const Key('ev_player_tech_pill'), paper: paper, height: s.rem(2.5),
-                padding: EdgeInsets.symmetric(horizontal: s.rem(1.0)),
-                child: Center(
-                  widthFactor: 1.0,
-                  child: Text(
-                    tech, maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: t.bodyStyle(s.rem(0.875), color: paper ? const Color(0xFF66655F) : const Color(0xD9FFFFFF)),
+            if (techLabel.isNotEmpty)
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: s.rem(24.0)),
+                child: _Btn(
+                  key: const Key('ev_player_tech_pill'),
+                  label: '播放统计信息 · $techLabel',
+                  tooltip: '播放统计信息',
+                  selected: statsOn,
+                  hoverScale: 1.02,
+                  pressScale: 0.96,
+                  onTap: widget.onToggleStats,
+                  builder: (_) => _Pill(
+                    paper: paper,
+                    active: statsOn,
+                    height: s.rem(2.5),
+                    padding: EdgeInsets.symmetric(horizontal: s.rem(0.875)),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: s.rem(0.4),
+                      children: [
+                        EvIcon(EvIcons.info, size: s.rem(0.9375), color: techIconColor),
+                        Flexible(
+                          child: Text(
+                            techLabel, maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: t.bodyStyle(
+                              s.rem(0.875),
+                              fontWeight: statsOn ? FontWeight.w600 : FontWeight.w400,
+                              color: techFg,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _learningQuickStrip(EvTheme t, EvScale s, bool paper, EvLearningController ctrl) {
+    Widget iconTool(
+      String keyId,
+      String tooltip,
+      EvIconData icon,
+      bool active,
+      VoidCallback onTap,
+    ) {
+      final sz = s.rem(2.25);
+      return _Btn(
+        key: Key(keyId),
+        label: tooltip,
+        tooltip: tooltip,
+        selected: active,
+        pressScale: 0.88,
+        onTap: onTap,
+        builder: (hov) {
+          final bg = active
+              ? (paper ? _kInk : const Color(0xEBFFFFFF))
+              : hov
+              ? (paper ? const Color(0x14141413) : const Color(0x24FFFFFF))
+              : _kClear;
+          final fg = active
+              ? (paper ? _kPaperFg : const Color(0xFF111111))
+              : (paper ? _kInk : _kCinemaFg);
+          return AnimatedContainer(
+            duration: _kMs200,
+            width: sz,
+            height: sz,
+            decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
+            child: Center(
+              child: AnimatedScale(
+                scale: hov ? 1.1 : 1.0,
+                duration: _kMs450,
+                curve: EvCurves.spring,
+                child: EvIcon(icon, size: s.rem(1.1875), color: fg),
+              ),
+            ),
+          );
+        },
+      );
+    }
+
+    final sc = ctrl.shortcuts;
+    final peekKey = sc.shortLabelFor(ShortcutAction.learningPeek);
+    final peekNote = peekKey == null ? '' : ' · 按 $peekKey 偷看';
+    final (maskIcon, maskTip) = switch (ctrl.maskMode) {
+      LearningMaskMode.bilingual => (EvIcons.cc, sc.tooltipWithKey('双语字幕', ShortcutAction.learningCycleMask)),
+      LearningMaskMode.foreignOnly => (EvIcons.eye, sc.tooltipWithKey('仅外语$peekNote', ShortcutAction.learningCycleMask)),
+      LearningMaskMode.blind => (EvIcons.eyeOff, sc.tooltipWithKey('盲听模式$peekNote', ShortcutAction.learningCycleMask)),
+    };
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: s.rem(0.625)),
+      child: Align(
+        alignment: Alignment.centerRight,
+        child: _Pill(
+          key: const Key('ev_player_learning_bar'),
+          paper: paper,
+          island: true,
+          height: s.rem(2.875),
+          padding: EdgeInsets.symmetric(horizontal: s.rem(0.375)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: s.rem(0.125),
+            children: [
+              iconTool('ev_learn_osd_prev', sc.tooltipWithKey('上一句', ShortcutAction.previousCue), EvIcons.prevCue, false, ctrl.jumpPreviousCue),
+              iconTool('ev_learn_osd_loop', sc.tooltipWithKey('单句复读', ShortcutAction.learningLoopCue), EvIcons.refresh, ctrl.loopingCue != null, ctrl.toggleLoopCurrent),
+              iconTool('ev_learn_osd_mask', maskTip, maskIcon, ctrl.maskMode != LearningMaskMode.bilingual, ctrl.cycleMaskMode),
+              iconTool('ev_learn_osd_autopause', sc.tooltipWithKey('句末暂停', ShortcutAction.learningAutoPause), EvIcons.pauseCue, ctrl.autoPause, ctrl.toggleAutoPause),
+              iconTool('ev_learn_osd_next', sc.tooltipWithKey('下一句', ShortcutAction.nextCue), EvIcons.nextCue, false, ctrl.jumpNextCue),
+              iconTool(
+                'ev_learn_osd_panel',
+                '学习面板',
+                EvIcons.panelRight,
+                widget.panelOpen && widget.activePanelTab == 'learn',
+                () => widget.onOpenPanelTab?.call('learn'),
+              ),
+              Container(
+                width: 1,
+                height: s.rem(1.125),
+                margin: EdgeInsets.symmetric(horizontal: s.rem(0.25)),
+                color: paper ? const Color(0x24141413) : const Color(0x2EFFFFFF),
+              ),
+              _Btn(
+                key: const Key('ev_learn_osd_exit'),
+                label: sc.tooltipWithKey('退出外语模式', ShortcutAction.toggleLearningMode),
+                tooltip: sc.tooltipWithKey('退出外语模式', ShortcutAction.toggleLearningMode),
+                pressScale: 0.92,
+                onTap: widget.onToggleLearning ?? ctrl.toggleEnabled,
+                builder: (hov) {
+                  final bg = paper
+                      ? (hov ? _kTerracotta : const Color(0x1AB5532F))
+                      : (hov ? const Color(0xEBFFFFFF) : const Color(0x1AFFFFFF));
+                  final fg = paper
+                      ? (hov ? _kPaperFg : _kTerracotta)
+                      : (hov ? const Color(0xFF111111) : _kCinemaFg);
+                  final border = paper
+                      ? (hov ? _kClear : const Color(0x47B5532F))
+                      : (hov ? _kClear : const Color(0x2EFFFFFF));
+                  return AnimatedContainer(
+                    duration: _kMs200,
+                    height: s.rem(2.0),
+                    padding: EdgeInsets.only(left: s.rem(0.5), right: s.rem(0.65)),
+                    decoration: BoxDecoration(
+                      color: bg,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: border, width: 1),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: s.rem(0.25),
+                      children: [
+                        EvIcon(EvIcons.x, size: s.rem(0.8125), color: fg),
+                        Text(
+                          '退出外语',
+                          maxLines: 1,
+                          softWrap: false,
+                          style: t.bodyStyle(
+                            s.font(0.75),
+                            fontWeight: FontWeight.w600,
+                            color: fg,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -329,6 +558,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls> with TickerProvider
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context);
     final paper = t.isPaper, snap = widget.snapshot;
+    final sc = widget.learningController?.shortcuts ?? const ShortcutBindings.defaults();
     final meta = evPlayerEpisodeMeta(snap.item, snap.target);
 
     return IgnorePointer(
@@ -342,7 +572,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls> with TickerProvider
               child: GestureDetector(
                 key: const Key('ev_player_osd_backdrop'), behavior: HitTestBehavior.translucent, onTap: widget.onBackdropTap,
                 child: AnimatedOpacity(
-                  opacity: widget.panelOpen ? 0.5 : 1.0, duration: const Duration(milliseconds: 500),
+                  opacity: (widget.panelOpen || widget.sheetOpen) ? 0.45 : 1.0, duration: const Duration(milliseconds: 500),
                   child: const DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
@@ -355,6 +585,42 @@ class _EvPlayerControlsState extends State<EvPlayerControls> with TickerProvider
               ),
             ),
             _topBar(t, s, meta),
+            if (widget.onToggleLock != null && !widget.sheetOpen)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: AnimatedContainer(
+                  duration: _kMs600,
+                  curve: EvCurves.out,
+                  transform: Matrix4.translationValues(
+                    widget.visible ? 0 : -s.rem(0.75),
+                    0,
+                    0,
+                  ),
+                  padding: EdgeInsets.only(left: s.gutter),
+                  child: _Btn(
+                    key: const Key('ev_player_lock'),
+                    label: sc.tooltipWithKey('锁定画面', ShortcutAction.toggleScreenLock),
+                    tooltip: sc.tooltipWithKey('锁定画面', ShortcutAction.toggleScreenLock),
+                    selected: widget.screenLocked,
+                    hoverScale: 1.08,
+                    pressScale: 0.90,
+                    onTap: widget.onToggleLock,
+                    builder: (_) => _Pill(
+                      paper: paper,
+                      island: true,
+                      width: s.rem(2.75),
+                      height: s.rem(2.75),
+                      child: Center(
+                        child: EvIcon(
+                          EvIcons.lock,
+                          size: s.rem(1.25),
+                          color: paper ? _kInk : _kCinemaFg,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             AnimatedPositioned(
               duration: _kMs600, curve: EvCurves.out,
               left: widget.panelOpen ? s.rem(2.5) : s.gutter, right: widget.panelOpen ? s.rem(31.5) : s.gutter, bottom: s.rem(1.75),
@@ -367,50 +633,203 @@ class _EvPlayerControlsState extends State<EvPlayerControls> with TickerProvider
                   child: Column(
                     mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (!widget.panelOpen)
+                      if (!widget.panelOpen && !widget.sheetOpen)
                         IgnorePointer(
-                          ignoring: widget.pauseCardVisible,
+                          ignoring: widget.pauseCardVisible || widget.infoOpen,
                           child: AnimatedOpacity(
-                            opacity: widget.pauseCardVisible ? 0.0 : 1.0, duration: const Duration(milliseconds: 400),
+                            opacity: (widget.pauseCardVisible || widget.infoOpen) ? 0.0 : 1.0,
+                            duration: const Duration(milliseconds: 400),
                             child: Padding(
-                              key: const Key('ev_player_bottom_title'), padding: EdgeInsets.only(bottom: s.rem(1.125)),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.end, spacing: s.rem(1.25),
-                                children: [
-                                  Flexible(child: _logo(t, s.rem(3.5), s.rem(17.0), s.rem(1.875), Alignment.bottomLeft)),
-                                  if (meta.primary.isNotEmpty || meta.secondary.isNotEmpty)
-                                    Flexible(
-                                      child: Padding(
-                                        padding: EdgeInsets.only(bottom: s.rem(0.25)),
-                                        child: Text.rich(
-                                          maxLines: 1, overflow: TextOverflow.ellipsis,
-                                          TextSpan(
-                                            style: t.bodyStyle(s.rem(1.0), color: const Color(0xCCFFFFFF)),
+                              key: const Key('ev_player_bottom_title'),
+                              padding: EdgeInsets.only(bottom: s.rem(1.125)),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: widget.onToggleInfo != null
+                                    ? _Btn(
+                                        key: const Key('ev_player_info_btn'),
+                                        label: '影片信息',
+                                        tooltip: '点击查看影片信息',
+                                        pressScale: 0.98,
+                                        onTap: widget.onToggleInfo,
+                                        builder: (hov) => AnimatedContainer(
+                                          duration: _kMs200,
+                                          padding: EdgeInsets.symmetric(
+                                            horizontal: s.rem(0.5),
+                                            vertical: s.rem(0.25),
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: hov ? const Color(0x1CFFFFFF) : _kClear,
+                                            borderRadius: BorderRadius.circular(s.rem(0.625)),
+                                            border: Border.all(
+                                              color: hov ? const Color(0x24FFFFFF) : _kClear,
+                                              width: 1,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            crossAxisAlignment: CrossAxisAlignment.end,
+                                            spacing: s.rem(1.0),
                                             children: [
-                                              if (meta.primary.isNotEmpty)
-                                                TextSpan(text: meta.primary, style: const TextStyle(color: _kWhite, fontWeight: FontWeight.w600)),
-                                              if (meta.secondary.isNotEmpty)
-                                                TextSpan(text: meta.primary.isNotEmpty ? '\u3000${meta.secondary}' : meta.secondary),
+                                              Flexible(
+                                                child: _logo(
+                                                  t,
+                                                  s.rem(3.5),
+                                                  s.rem(17.0),
+                                                  s.rem(1.875),
+                                                  Alignment.bottomLeft,
+                                                ),
+                                              ),
+                                              if (meta.primary.isNotEmpty || meta.secondary.isNotEmpty)
+                                                Flexible(
+                                                  child: Padding(
+                                                    padding: EdgeInsets.only(bottom: s.rem(0.25)),
+                                                    child: Text.rich(
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      TextSpan(
+                                                        style: t.bodyStyle(
+                                                          s.rem(1.0),
+                                                          color: const Color(0xCCFFFFFF),
+                                                        ),
+                                                        children: [
+                                                          if (meta.primary.isNotEmpty)
+                                                            TextSpan(
+                                                              text: meta.primary,
+                                                              style: const TextStyle(
+                                                                color: _kWhite,
+                                                                fontWeight: FontWeight.w600,
+                                                              ),
+                                                            ),
+                                                          if (meta.secondary.isNotEmpty)
+                                                            TextSpan(
+                                                              text: meta.primary.isNotEmpty
+                                                                  ? '\u3000${meta.secondary}'
+                                                                  : meta.secondary,
+                                                            ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              Padding(
+                                                padding: EdgeInsets.only(bottom: s.rem(0.2)),
+                                                child: AnimatedContainer(
+                                                  duration: _kMs200,
+                                                  padding: EdgeInsets.symmetric(
+                                                    horizontal: s.rem(0.5),
+                                                    vertical: s.rem(0.18),
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: paper
+                                                        ? const Color(0xE0FAF9F5)
+                                                        : (hov
+                                                              ? const Color(0x38FFFFFF)
+                                                              : const Color(0x24FFFFFF)),
+                                                    borderRadius: BorderRadius.circular(999),
+                                                    border: Border.all(
+                                                      color: paper
+                                                          ? const Color(0x1F141413)
+                                                          : const Color(0x29FFFFFF),
+                                                      width: 1,
+                                                    ),
+                                                  ),
+                                                  child: Row(
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    spacing: s.rem(0.22),
+                                                    children: [
+                                                      EvIcon(
+                                                        EvIcons.info,
+                                                        size: s.rem(0.75),
+                                                        color: paper ? _kInk : _kWhite,
+                                                      ),
+                                                      Text(
+                                                        '信息',
+                                                        maxLines: 1,
+                                                        softWrap: false,
+                                                        style: t.bodyStyle(
+                                                          s.font(0.72),
+                                                          fontWeight: FontWeight.w600,
+                                                          color: paper ? _kInk : _kWhite,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
                                             ],
                                           ),
                                         ),
+                                      )
+                                    : Row(
+                                        crossAxisAlignment: CrossAxisAlignment.end,
+                                        spacing: s.rem(1.25),
+                                        children: [
+                                          Flexible(
+                                            child: _logo(
+                                              t,
+                                              s.rem(3.5),
+                                              s.rem(17.0),
+                                              s.rem(1.875),
+                                              Alignment.bottomLeft,
+                                            ),
+                                          ),
+                                          if (meta.primary.isNotEmpty || meta.secondary.isNotEmpty)
+                                            Flexible(
+                                              child: Padding(
+                                                padding: EdgeInsets.only(bottom: s.rem(0.25)),
+                                                child: Text.rich(
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  TextSpan(
+                                                    style: t.bodyStyle(
+                                                      s.rem(1.0),
+                                                      color: const Color(0xCCFFFFFF),
+                                                    ),
+                                                    children: [
+                                                      if (meta.primary.isNotEmpty)
+                                                        TextSpan(
+                                                          text: meta.primary,
+                                                          style: const TextStyle(
+                                                            color: _kWhite,
+                                                            fontWeight: FontWeight.w600,
+                                                          ),
+                                                        ),
+                                                      if (meta.secondary.isNotEmpty)
+                                                        TextSpan(
+                                                          text: meta.primary.isNotEmpty
+                                                              ? '\u3000${meta.secondary}'
+                                                              : meta.secondary,
+                                                        ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
                                       ),
-                                    ),
-                                ],
                               ),
                             ),
                           ),
                         ),
-                      EvPlayerScrubBar(
-                        position: snap.position, duration: snap.duration, bufferedUntil: snap.bufferedUntil,
-                        chapters: snap.chapters, aiRun: widget.aiRun, flashAuroraTip: widget.flashAuroraTip,
-                        visible: widget.visible, generation: snap.generation,
-                        onThumbnailAt: widget.onThumbnailAt, onSeek: widget.onSeek,
-                        onHoverChanged: widget.onScrubHoverChanged, onScrubbingChanged: widget.onScrubbingChanged,
-                        forcedHoverFraction: widget.forcedScrubHoverFraction, clock: widget.clock,
-                      ),
-                      SizedBox(height: s.rem(0.75)),
-                      Row(
+                      if (widget.learningController?.enabled == true && !widget.sheetOpen)
+                        _learningQuickStrip(t, s, paper, widget.learningController!),
+                      if (!widget.sheetOpen) ...[
+                        EvPlayerScrubBar(
+                          position: snap.position, duration: snap.duration, bufferedUntil: snap.bufferedUntil,
+                          chapters: snap.chapters, aiRun: widget.aiRun, loopRange: widget.learningController?.loopRange,
+                          flashAuroraTip: widget.flashAuroraTip,
+                          visible: widget.visible, generation: snap.generation,
+                          onThumbnailAt: widget.onThumbnailAt, onSeek: widget.onSeek,
+                          onHoverChanged: widget.onScrubHoverChanged, onScrubbingChanged: widget.onScrubbingChanged,
+                          forcedHoverFraction: widget.forcedScrubHoverFraction, clock: widget.clock,
+                        ),
+                        SizedBox(height: s.rem(0.75)),
+                      ],
+                      LayoutBuilder(builder: (_, constraints) => FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                          child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           MouseRegion(
@@ -444,8 +863,39 @@ class _EvPlayerControlsState extends State<EvPlayerControls> with TickerProvider
                             Row(
                               mainAxisSize: MainAxisSize.min, spacing: s.rem(0.125),
                               children: [
-                                if (snap.chapters.isNotEmpty)
-                                  _tool(s, paper, 'ev_player_tab_chapters', '章节', EvIcons.chapters, () => widget.onOpenPanelTab?.call('chapters'), active: widget.panelOpen && widget.activePanelTab == 'chapters'),
+                                _speedBtn(t, s, paper, snap.playbackSpeed),
+                                _tool(
+                                  s,
+                                  paper,
+                                  'ev_player_chapters',
+                                  '章节',
+                                  EvIcons.chapters,
+                                  widget.onToggleSheetTab != null
+                                      ? () => widget.onToggleSheetTab!('chapters')
+                                      : null,
+                                  active: widget.sheetOpen && widget.activeSheetTab == 'chapters',
+                                ),
+                                _tool(
+                                  s,
+                                  paper,
+                                  'ev_player_cast',
+                                  '演职人员',
+                                  EvIcons.users,
+                                  widget.onToggleSheetTab != null
+                                      ? () => widget.onToggleSheetTab!('cast')
+                                      : null,
+                                  active: widget.sheetOpen && widget.activeSheetTab == 'cast',
+                                ),
+                                if (widget.learningController != null || widget.onToggleLearning != null)
+                                  _tool(
+                                    s,
+                                    paper,
+                                    'ev_player_learning',
+                                    sc.tooltipWithKey('外语学习', ShortcutAction.toggleLearningMode),
+                                    EvIcons.book,
+                                    widget.onToggleLearning ?? () => widget.learningController?.toggleEnabled(),
+                                    active: widget.learningController?.enabled == true,
+                                  ),
                                 _tool(s, paper, 'ev_player_tab_subs', '字幕', EvIcons.cc, () => widget.onOpenPanelTab?.call('subs'), active: widget.panelOpen && widget.activePanelTab == 'subs'),
                                 _tool(s, paper, 'ev_player_tab_audio', '音频', EvIcons.audio, () => widget.onOpenPanelTab?.call('audio'), active: widget.panelOpen && widget.activePanelTab == 'audio'),
                                 _a4kBtn(s, paper),
@@ -455,7 +905,9 @@ class _EvPlayerControlsState extends State<EvPlayerControls> with TickerProvider
                             ),
                           ),
                         ],
-                      ),
+                          ),
+                        ),
+                      )),
                     ],
                   ),
                 ),
@@ -469,8 +921,8 @@ class _EvPlayerControlsState extends State<EvPlayerControls> with TickerProvider
 }
 
 class _Pill extends StatefulWidget {
-  const _Pill({super.key, required this.paper, required this.child, this.island = false, this.width, this.height, this.padding});
-  final bool paper, island;
+  const _Pill({super.key, required this.paper, required this.child, this.island = false, this.active = false, this.width, this.height, this.padding});
+  final bool paper, island, active;
   final double? width, height;
   final EdgeInsetsGeometry? padding;
   final Widget child;
@@ -483,10 +935,13 @@ class _PillState extends State<_Pill> {
 
   @override
   Widget build(BuildContext context) {
-    final p = widget.paper, isl = widget.island, r = BorderRadius.circular(999), sigma = p ? 20.0 : 30.0;
+    final p = widget.paper, isl = widget.island, act = widget.active, r = BorderRadius.circular(999), sigma = p ? 20.0 : 30.0;
     final bg = p
-        ? (isl && _hov ? _kPaperFg : _kPaperPill)
-        : (isl ? (_hov ? const Color(0x8F28282E) : const Color(0x6B28282E)) : _kCinemaPill);
+        ? ((isl && _hov) || act ? _kPaperFg : _kPaperPill)
+        : (act ? const Color(0xA628282E) : (isl ? (_hov ? const Color(0x8F28282E) : const Color(0x6B28282E)) : _kCinemaPill));
+    final borderColor = act
+        ? (p ? _kTerracotta : const Color(0x73FFFFFF))
+        : (p ? const Color(0x14141413) : const Color(0x12FFFFFF));
     final box = Container(
       width: widget.width, height: widget.height,
       decoration: BoxDecoration(
@@ -499,7 +954,7 @@ class _PillState extends State<_Pill> {
           filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
           child: AnimatedContainer(
             duration: _kMs200, padding: widget.padding,
-            decoration: BoxDecoration(color: bg, borderRadius: r, border: Border.all(color: p ? const Color(0x14141413) : const Color(0x12FFFFFF))),
+            decoration: BoxDecoration(color: bg, borderRadius: r, border: Border.all(color: borderColor, width: act && p ? 1.5 : 1.0)),
             child: isl && !p
                 ? Stack(
                     alignment: Alignment.center,

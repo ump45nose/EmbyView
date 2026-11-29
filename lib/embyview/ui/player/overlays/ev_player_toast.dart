@@ -6,12 +6,16 @@ import 'package:moonfin/embyview/ui/kit.dart';
 
 /// Top-centered player toast pill mirroring `.ptoast` across cinema & paper themes.
 class EvPlayerToast extends StatelessWidget {
-  const EvPlayerToast({super.key, required this.visible, required this.message, this.icon, this.iconColor});
+  const EvPlayerToast({super.key, required this.visible, required this.message, this.icon, this.iconColor, this.actionLabel, this.onAction});
 
   final bool visible;
   final String message;
   final EvIconData? icon;
   final Color? iconColor;
+
+  /// Optional single action (e.g. 撤销); only then does the toast take taps.
+  final String? actionLabel;
+  final VoidCallback? onAction;
 
   @override
   Widget build(BuildContext context) {
@@ -19,44 +23,69 @@ class EvPlayerToast extends StatelessWidget {
     final scale = EvScale.of(context);
     final isPaper = theme.isPaper;
     final fgColor = isPaper ? const Color(0xFF141413) : const Color(0xFFF5F5F7);
-    final resolvedIconColor = iconColor ?? (isPaper ? const Color(0xFF5F7346) : const Color(0xFF7BE0A5));
+    final resolvedIconColor = iconColor ??
+        (icon == EvIcons.ok
+            ? (isPaper ? const Color(0xFF5F7346) : const Color(0xFF7BE0A5))
+            : (isPaper ? const Color(0xFF141413) : const Color(0xD9FFFFFF)));
     final pillRadius = BorderRadius.circular(999);
 
     final surface = DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: pillRadius,
-        boxShadow: [BoxShadow(offset: Offset(0, scale.rem(0.5)), blurRadius: scale.rem(2.0), color: Color.fromRGBO(0, 0, 0, isPaper ? 0.25 : 0.30))],
+        boxShadow: [BoxShadow(offset: Offset(0, scale.rem(0.5)), blurRadius: scale.rem(2.0), color: Color.fromRGBO(0, 0, 0, isPaper ? 0.22 : 0.28))],
       ),
       child: ClipRRect(
         borderRadius: pillRadius,
         child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+          filter: ui.ImageFilter.blur(sigmaX: isPaper ? 20 : 30, sigmaY: isPaper ? 20 : 30),
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: isPaper ? const Color.fromRGBO(250, 249, 245, 0.92) : const Color.fromRGBO(28, 28, 33, 0.74),
+              color: isPaper ? const Color(0xEBFAF9F5) : const Color(0x7528282E),
               borderRadius: pillRadius,
-              border: isPaper ? Border.all(color: const Color.fromRGBO(20, 20, 19, 0.08), width: 1) : null,
+              border: Border.all(
+                color: isPaper ? const Color(0x14141413) : const Color(0x14FFFFFF),
+                width: 1,
+              ),
             ),
             child: Stack(
               fit: StackFit.passthrough,
               children: [
                 if (!isPaper)
-                  const Positioned(left: 1, right: 1, top: 0, height: 1, child: ColoredBox(color: Color.fromRGBO(255, 255, 255, 0.14))),
+                  const Positioned(left: 16, right: 16, top: 0, height: 1, child: ColoredBox(color: Color(0x24FFFFFF))),
                 Padding(
-                  padding: EdgeInsets.symmetric(horizontal: scale.rem(1.125), vertical: scale.rem(0.75)),
+                  padding: EdgeInsets.symmetric(horizontal: scale.rem(1.0), vertical: scale.rem(0.5625)),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (icon != null) ...[
-                        EvIcon(icon!, size: scale.rem(1.125), color: resolvedIconColor),
-                        SizedBox(width: scale.rem(0.625)),
+                        EvIcon(icon!, size: scale.rem(1.0625), color: resolvedIconColor),
+                        SizedBox(width: scale.rem(0.5)),
                       ],
                       Flexible(
                         child: Text(
                           message, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
-                          style: theme.bodyStyle(scale.rem(0.9375), color: fgColor),
+                          style: theme.bodyStyle(scale.rem(0.875), fontWeight: FontWeight.w500, color: fgColor),
                         ),
                       ),
+                      if (actionLabel != null && onAction != null) ...[
+                        SizedBox(width: scale.rem(0.75)),
+                        GestureDetector(
+                          key: const Key('ev_player_toast_action'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: onAction,
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: Text(
+                              actionLabel!,
+                              style: theme.bodyStyle(
+                                scale.rem(0.875),
+                                fontWeight: FontWeight.w700,
+                                color: isPaper ? const Color(0xFFB5532F) : const Color(0xFF8AB4FF),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -68,6 +97,7 @@ class EvPlayerToast extends StatelessWidget {
     );
 
     return IgnorePointer(
+      ignoring: !visible || actionLabel == null || onAction == null,
       child: Align(
         alignment: Alignment.topCenter,
         child: Padding(

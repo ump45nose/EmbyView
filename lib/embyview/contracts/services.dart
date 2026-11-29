@@ -1,4 +1,5 @@
 import 'accounts.dart';
+import 'learning.dart';
 import 'media.dart';
 import 'playback.dart';
 import 'preferences.dart';
@@ -14,6 +15,7 @@ class EmbyViewServices {
     this.playback,
     this.immersion,
     this.subtitles,
+    this.learning,
   });
 
   final EmbyViewPreferences preferences;
@@ -25,6 +27,9 @@ class EmbyViewServices {
 
   /// Null until stage two registers this capability, or while signed out.
   final EmbyViewSubtitles? subtitles;
+
+  /// Per-account foreign language learning & vocabulary service.
+  final EmbyViewLearning? learning;
 
   bool get signedIn => sessionId != null && data != null;
 }

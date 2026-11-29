@@ -251,6 +251,9 @@ class _FakePlaybackSession implements PlaybackSession {
   Future<void> setMuted(bool muted) async {}
 
   @override
+  Future<void> setZoomMode(VideoZoomMode mode) async {}
+
+  @override
   Future<void> seek(Duration position) async {}
 
   @override

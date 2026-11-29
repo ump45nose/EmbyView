@@ -318,4 +318,113 @@ void main() {
     expect(notFound.failure, isNull);
     expect(notFound.candidates, isEmpty);
   });
+
+  test('ASSRT parses new ES fileid schema, skips SUP bitmap entries, and reads HTTP 400 error JSON', () async {
+    final sources = SubtitleSources(
+      readSecret: (kind) async => kind == SecretKind.assrt ? 'test-assrt' : null,
+      client: MockClient((request) async {
+        final uri = request.url;
+        if (uri.host != 'api.assrt.net') return unavailable;
+        final q = uri.queryParameters['q'] ?? '';
+        if (q == 'rate-400') {
+          return http.Response(
+            jsonEncode({'status': 30001, 'errmsg': 'request too frequent'}),
+            400,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return assrtResults([
+          {
+            'fileid': '629950',
+            'video_chinese_name': '哈利·波特与密室',
+            'm_title': 'Harry Potter 2002',
+            'm_subtype': 'SUP',
+            'm_langn': '双语 简体 英文',
+            'm_rl_name': 'UHD',
+          },
+          {
+            'fileid': '629951',
+            'video_chinese_name': '哈利·波特与密室',
+            'm_title': 'Harry Potter and the Chamber of Secrets',
+            'm_subtype': 'SSA',
+            'm_langn': '双语 简体 英文',
+            'm_rl_name': 'BluRay',
+          },
+        ]);
+      }),
+    );
+    addTearDown(sources.close);
+    final scope = sources.openScope();
+
+    final res = (await scope.search(
+      const SubtitleQuery(title: '哈利·波特与密室', year: 2002),
+      enabledSources: {SubtitleSource.assrt},
+    )).singleWhere((g) => g.source == SubtitleSource.assrt);
+    expect(res.failure, isNull);
+    expect(res.candidates, hasLength(1));
+    expect(res.candidates.single.format, 'ssa');
+    expect(res.candidates.single.language, 'zh-CN');
+    expect(res.candidates.single.name, contains('哈利·波特与密室'));
+    expect(res.candidates.single.releaseGroup, 'BluRay');
+
+    final rate400 = (await scope.search(
+      const SubtitleQuery(title: 'rate-400'),
+      enabledSources: {SubtitleSource.assrt},
+    )).singleWhere((g) => g.source == SubtitleSource.assrt);
+    expect(rate400.failure?.code, 'rate_limited');
+    expect(rate400.failure?.retryable, isTrue);
+  });
+
+  test('preserves composite ASSRT formats, OpenSubtitles formats, and archive extensions for display', () async {
+    final sources = SubtitleSources(
+      readSecret: (_) async => 'token',
+      client: MockClient((request) async {
+        switch (request.url.host) {
+          case 'api.assrt.net':
+            return assrtResults([
+              {
+                'id': 801,
+                'native_name': '盗梦空间 特效双语',
+                'subtype': 'ASS/SRT',
+                'lang': {'langlist': {'langchs': true}},
+              },
+            ]);
+          case 'api.opensubtitles.com':
+            return json({
+              'data': [
+                {
+                  'id': '900',
+                  'attributes': {
+                    'language': 'en',
+                    'format': 'srt',
+                    'files': [
+                      {'file_id': 11, 'file_name': 'Inception.2010.BluRay'},
+                    ],
+                  },
+                },
+              ],
+            });
+          case 'api.github.com':
+            return json({
+              'tree': [
+                {'type': 'blob', 'path': '盗梦空间/Inception.2010.chs.zip'},
+              ],
+            });
+          default:
+            return unavailable;
+        }
+      }),
+    );
+    addTearDown(sources.close);
+    final scope = sources.openScope();
+    final groups = await scope.search(
+      const SubtitleQuery(title: '盗梦空间', originalTitle: 'Inception', year: 2010),
+      enabledSources: {SubtitleSource.assrt, SubtitleSource.openSubtitles, SubtitleSource.anime},
+    );
+    final bySource = {for (final g in groups) g.source: g};
+    expect(bySource[SubtitleSource.assrt]!.candidates.single.format, 'ass/srt');
+    expect(bySource[SubtitleSource.openSubtitles]!.candidates.single.format, 'srt');
+    expect(bySource[SubtitleSource.anime]!.candidates, isNotEmpty);
+    expect(bySource[SubtitleSource.anime]!.candidates.every((c) => c.format == 'zip'), isTrue);
+  });
 }

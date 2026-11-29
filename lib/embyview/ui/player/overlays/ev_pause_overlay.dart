@@ -5,121 +5,364 @@ import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 
-/// Darkened pause info overlay mirroring `.pausecard` and `.player.paused`.
+const _kTabular = [FontFeature.tabularFigures()];
+const _kPaperTerracotta = Color(0xFFB5532F);
+const _kPaperBrand = Color(0xFFD97757);
+
+/// Darkened scrim rendered behind player OSD controls whenever the pause / info
+/// overlay is visible so the video dims while controls remain legible.
+class EvPauseOverlayScrim extends StatelessWidget {
+  const EvPauseOverlayScrim({super.key, required this.visible});
+
+  final bool visible;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: AnimatedOpacity(
+        opacity: visible ? 1.0 : 0.0,
+        duration: const Duration(milliseconds: 800),
+        curve: EvCurves.soft,
+        child: const ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.58)),
+      ),
+    );
+  }
+}
+
+/// Unified pause & film info overlay mirroring `.pausecard` and `.player.paused`.
+///
+/// Shown automatically after pausing (eyebrow `已暂停`, tap resumes playback) or
+/// manually recalled during playback via the player info trigger (eyebrow `影片信息`,
+/// tap dismisses without altering playback state). Also surfaces rating/specs and
+/// quick favorite / mark-played actions directly on the card.
 class EvPauseOverlay extends StatelessWidget {
   const EvPauseOverlay({
-    super.key, required this.visible, required this.snapshot,
-    this.art, this.onResume, this.clock = DateTime.now,
+    super.key,
+    required this.visible,
+    required this.snapshot,
+    this.art,
+    this.detail,
+    this.isManualInfo = false,
+    this.includeScrim = true,
+    this.isFavorite = false,
+    this.isPlayed = false,
+    this.favoriteBusy = false,
+    this.playedBusy = false,
+    this.onResume,
+    this.onDismiss,
+    this.onToggleFavorite,
+    this.onTogglePlayed,
+    this.clock = DateTime.now,
   });
 
   final bool visible;
   final PlaybackSnapshot snapshot;
   final CardArtwork? art;
+  final MediaDetail? detail;
+  final bool isManualInfo;
+  final bool includeScrim;
+  final bool isFavorite, isPlayed, favoriteBusy, playedBusy;
   final VoidCallback? onResume;
+  final VoidCallback? onDismiss;
+  final VoidCallback? onToggleFavorite;
+  final VoidCallback? onTogglePlayed;
   final DateTime Function() clock;
 
+  MediaCard? get _card => detail?.card ?? snapshot.item;
+
   String? _resolveTitle(ArtworkRef? logo) {
-    final epTitle = evFormatPauseEpisodeTitle(snapshot.item, snapshot.target);
+    final epTitle = evFormatPauseEpisodeTitle(snapshot.item ?? detail?.card, snapshot.target);
     if (epTitle != null) return epTitle;
-    final raw = snapshot.item?.title.trim() ?? '';
+    final raw = _card?.title.trim() ?? '';
     return logo == null && raw.isNotEmpty ? raw : null;
   }
 
   String? _formatRemainingMeta() {
-    final dur = snapshot.duration ?? snapshot.item?.duration;
+    final dur = snapshot.duration ?? _card?.duration;
     if (dur == null || dur <= Duration.zero) return null;
     final rem = dur > snapshot.position ? dur - snapshot.position : Duration.zero;
     return evFormatPauseRemainingLine(rem, clock());
   }
 
+  Widget _metaTag(EvTheme theme, EvScale scale, String text) {
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: scale.rem(0.4), vertical: scale.rem(0.08)),
+      decoration: BoxDecoration(
+        color: const Color.fromRGBO(255, 255, 255, 0.08),
+        borderRadius: BorderRadius.circular(scale.rem(0.28)),
+        border: Border.all(color: const Color.fromRGBO(255, 255, 255, 0.22), width: 1),
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        softWrap: false,
+        style: theme.bodyStyle(
+          scale.rem(0.72),
+          fontWeight: FontWeight.w600,
+          color: const Color.fromRGBO(255, 255, 255, 0.88),
+        ),
+      ),
+    );
+  }
+
+  Widget _dot() => Container(
+    width: 3,
+    height: 3,
+    decoration: const BoxDecoration(
+      color: Color.fromRGBO(255, 255, 255, 0.36),
+      shape: BoxShape.circle,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final scale = EvScale.of(context);
-    final logo = art?.logo ?? snapshot.item?.art.logo;
+    final paper = theme.isPaper;
+    final cardData = _card;
+    final logo = art?.logo ?? detail?.card.art.logo ?? snapshot.item?.art.logo;
     final title = _resolveTitle(logo);
-    final overview = snapshot.item?.overview?.trim();
+    final overview = (detail?.card.overview ?? snapshot.item?.overview)?.trim();
     final meta = _formatRemainingMeta();
     final eyebrowSize = scale.font(0.875);
+    final score = cardData?.score;
+    final year = cardData?.year;
+    final dur = cardData?.duration ?? snapshot.duration;
+    final durMins = dur != null && dur > Duration.zero
+        ? math.max(1, (dur.inSeconds / 60).round())
+        : null;
+    final rating = cardData?.rating?.trim();
+    final quality = snapshot.quality ?? cardData?.quality;
+    final qRes = quality?.resolution?.trim();
+    final qRange = evNormalizeVideoRange(quality?.videoRange);
+    final qAudio = quality?.audioLabel?.trim();
+    final dvJoined = [
+      if (qRes != null && qRes.isNotEmpty) qRes,
+      if (qRange != null && qRange.isNotEmpty) qRange,
+    ].join(' · ');
+    final hasSpecMeta =
+        (score != null && score > 0) ||
+        year != null ||
+        durMins != null ||
+        (rating != null && rating.isNotEmpty) ||
+        dvJoined.isNotEmpty ||
+        (qAudio != null && qAudio.isNotEmpty);
 
-    Widget card = Column(
+    final tapAction = isManualInfo ? (onDismiss ?? onResume) : onResume;
+    final tapLabel = isManualInfo ? '收起影片信息' : '恢复播放';
+
+    Widget infoHeaderAndBody = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (logo != null)
           Padding(
-            padding: EdgeInsets.only(bottom: scale.rem(1.5)),
+            padding: EdgeInsets.only(bottom: scale.rem(1.25)),
             child: ConstrainedBox(
               constraints: BoxConstraints(maxHeight: scale.rem(4.75), maxWidth: scale.rem(19)),
               child: Image(
-                image: logo.image, fit: BoxFit.contain, alignment: Alignment.bottomLeft,
-                gaplessPlayback: true, filterQuality: FilterQuality.medium,
+                image: logo.image,
+                fit: BoxFit.contain,
+                alignment: Alignment.bottomLeft,
+                gaplessPlayback: true,
+                filterQuality: FilterQuality.medium,
                 errorBuilder: (_, _, _) => const SizedBox.shrink(),
               ),
             ),
           ),
         Padding(
-          padding: EdgeInsets.only(bottom: scale.rem(0.875)),
+          padding: EdgeInsets.only(bottom: scale.rem(0.75)),
           child: Text(
-            '已暂停',
-            style: theme.bodyStyle(eyebrowSize, fontWeight: FontWeight.w600, color: const Color.fromRGBO(255, 255, 255, 0.62))
+            isManualInfo ? '影片信息' : '已暂停',
+            key: const Key('ev_pause_eyebrow'),
+            style: theme
+                .bodyStyle(
+                  eyebrowSize,
+                  fontWeight: FontWeight.w600,
+                  color: const Color.fromRGBO(255, 255, 255, 0.62),
+                )
                 .copyWith(letterSpacing: eyebrowSize * 0.12),
           ),
         ),
         if (title != null)
           Text(
-            title, maxLines: 2, overflow: TextOverflow.ellipsis,
-            style: theme.bodyStyle(scale.rem(2.125), fontWeight: FontWeight.w700, color: const Color(0xFFFFFFFF), height: 1.2),
+            title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.bodyStyle(
+              scale.rem(2.0),
+              fontWeight: FontWeight.w700,
+              color: const Color(0xFFFFFFFF),
+              height: 1.2,
+            ),
+          ),
+        if (hasSpecMeta)
+          Padding(
+            padding: EdgeInsets.only(top: scale.rem(0.625)),
+            child: Wrap(
+              key: const Key('ev_pause_spec_meta'),
+              spacing: scale.rem(0.5),
+              runSpacing: scale.rem(0.35),
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (score != null && score > 0)
+                  Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: scale.rem(0.45),
+                      vertical: scale.rem(0.1),
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color.fromRGBO(255, 255, 255, 0.14),
+                      borderRadius: BorderRadius.circular(scale.rem(0.35)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: scale.rem(0.22),
+                      children: [
+                        EvIcon(
+                          EvIcons.star,
+                          size: scale.rem(0.75),
+                          color: paper ? _kPaperBrand : const Color(0xFFF5C451),
+                        ),
+                        Text(
+                          score.toStringAsFixed(1),
+                          style: theme
+                              .bodyStyle(
+                                scale.rem(0.75),
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFFFFFFFF),
+                              )
+                              .copyWith(fontFeatures: _kTabular),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (year != null)
+                  Text(
+                    '$year',
+                    style: theme
+                        .bodyStyle(scale.rem(0.8125), color: const Color.fromRGBO(255, 255, 255, 0.78))
+                        .copyWith(fontFeatures: _kTabular),
+                  ),
+                if (year != null && durMins != null) _dot(),
+                if (durMins != null)
+                  Text(
+                    '$durMins 分钟',
+                    style: theme
+                        .bodyStyle(scale.rem(0.8125), color: const Color.fromRGBO(255, 255, 255, 0.78))
+                        .copyWith(fontFeatures: _kTabular),
+                  ),
+                if (rating != null && rating.isNotEmpty) ...[
+                  if (year != null || durMins != null) _dot(),
+                  Text(
+                    rating,
+                    style: theme.bodyStyle(
+                      scale.rem(0.8125),
+                      color: const Color.fromRGBO(255, 255, 255, 0.78),
+                    ),
+                  ),
+                ],
+                if (dvJoined.isNotEmpty) _metaTag(theme, scale, dvJoined),
+                if (qAudio != null && qAudio.isNotEmpty) _metaTag(theme, scale, qAudio),
+              ],
+            ),
           ),
         if (overview != null && overview.isNotEmpty)
           Padding(
             padding: EdgeInsets.only(top: scale.rem(0.75)),
             child: Text(
-              overview, maxLines: 3, overflow: TextOverflow.ellipsis,
-              style: theme.bodyStyle(scale.rem(1.0625), color: const Color.fromRGBO(255, 255, 255, 0.78), height: 1.62),
-            ),
-          ),
-        if (meta != null)
-          Padding(
-            padding: EdgeInsets.only(top: scale.rem(1.0)),
-            child: Text(
-              meta,
-              style: theme.bodyStyle(scale.rem(0.9375), color: const Color.fromRGBO(255, 255, 255, 0.62))
-                  .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+              overview,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: theme.bodyStyle(
+                scale.rem(1.0),
+                color: const Color.fromRGBO(255, 255, 255, 0.78),
+                height: 1.6,
+              ),
             ),
           ),
       ],
     );
 
-    if (onResume != null) {
-      card = MouseRegion(
+    if (tapAction != null) {
+      infoHeaderAndBody = MouseRegion(
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
-          behavior: HitTestBehavior.opaque, onTap: onResume,
-          child: Semantics(button: true, label: '恢复播放', child: card),
+          behavior: HitTestBehavior.opaque,
+          onTap: tapAction,
+          child: Semantics(button: true, label: tapLabel, child: infoHeaderAndBody),
         ),
       );
     }
+
+    final hasActions = onToggleFavorite != null || onTogglePlayed != null;
+    final card = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        infoHeaderAndBody,
+        if (meta != null || hasActions)
+          Padding(
+            padding: EdgeInsets.only(top: scale.rem(0.875)),
+            child: Wrap(
+              spacing: scale.rem(0.625),
+              runSpacing: scale.rem(0.5),
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (meta != null)
+                  Text(
+                    meta,
+                    style: theme
+                        .bodyStyle(
+                          scale.rem(0.9375),
+                          color: const Color.fromRGBO(255, 255, 255, 0.62),
+                        )
+                        .copyWith(fontFeatures: _kTabular),
+                  ),
+                if (onToggleFavorite != null)
+                  _PauseActionButton(
+                    key: const Key('ev_pause_favorite_btn'),
+                    icon: EvIcons.heart,
+                    label: isFavorite ? '已收藏' : '收藏',
+                    active: isFavorite,
+                    busy: favoriteBusy,
+                    paper: paper,
+                    onTap: onToggleFavorite,
+                  ),
+                if (onTogglePlayed != null)
+                  _PauseActionButton(
+                    key: const Key('ev_pause_played_btn'),
+                    icon: EvIcons.check,
+                    label: isPlayed ? '已看' : '标为已看',
+                    active: isPlayed,
+                    busy: playedBusy,
+                    paper: paper,
+                    onTap: onTogglePlayed,
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
 
     return IgnorePointer(
       ignoring: !visible,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          IgnorePointer(
-            child: AnimatedOpacity(
-              opacity: visible ? 1.0 : 0.0, duration: const Duration(milliseconds: 800), curve: EvCurves.soft,
-              child: const ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.58)),
-            ),
-          ),
+          if (includeScrim) EvPauseOverlayScrim(visible: visible),
           Positioned(
-            left: scale.gutter, bottom: scale.rem(13.5),
-            width: math.min(scale.rem(38), scale.size.width * 0.46),
+            left: scale.gutter,
+            bottom: scale.rem(13.5),
+            width: math.min(scale.rem(38), scale.size.width * 0.48),
             child: AnimatedOpacity(
-              opacity: visible ? 1.0 : 0.0, duration: const Duration(milliseconds: 600), curve: EvCurves.soft,
+              opacity: visible ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 600),
+              curve: EvCurves.soft,
               child: AnimatedContainer(
                 key: const Key('ev_player_pause_card'),
-                duration: const Duration(milliseconds: 800), curve: EvCurves.out,
+                duration: const Duration(milliseconds: 800),
+                curve: EvCurves.out,
                 transform: Matrix4.translationValues(0.0, visible ? 0.0 : scale.rem(1.0), 0.0),
                 child: card,
               ),
@@ -127,6 +370,138 @@ class EvPauseOverlay extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _PauseActionButton extends StatefulWidget {
+  const _PauseActionButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.busy,
+    required this.paper,
+    this.onTap,
+  });
+
+  final EvIconData icon;
+  final String label;
+  final bool active, busy, paper;
+  final VoidCallback? onTap;
+
+  @override
+  State<_PauseActionButton> createState() => _PauseActionButtonState();
+}
+
+class _PauseActionButtonState extends State<_PauseActionButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _popCtrl;
+  bool _down = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _popCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 420));
+  }
+
+  @override
+  void didUpdateWidget(_PauseActionButton old) {
+    super.didUpdateWidget(old);
+    if (widget.active && !old.active) {
+      _popCtrl.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _popCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = EvTheme.of(context), s = EvScale.of(context);
+    final paper = widget.paper;
+    final enabled = widget.onTap != null && !widget.busy;
+    final radius = BorderRadius.circular(999);
+
+    return EvInteractive(
+      enabled: enabled,
+      toggled: widget.active,
+      label: widget.label,
+      onTap: widget.onTap,
+      builder: (_, hov, foc) {
+        final Color bg;
+        final Color fg;
+        Color? borderColor;
+        if (widget.active) {
+          bg = paper ? _kPaperTerracotta : const Color(0xEBFFFFFF);
+          fg = paper ? const Color(0xFFFAF9F5) : const Color(0xFF0B0B0D);
+        } else {
+          bg = hov
+              ? const Color.fromRGBO(255, 255, 255, 0.22)
+              : const Color.fromRGBO(255, 255, 255, 0.11);
+          fg = const Color(0xF2FFFFFF);
+          borderColor = const Color.fromRGBO(255, 255, 255, 0.20);
+        }
+        return Listener(
+          onPointerDown: enabled ? (_) => setState(() => _down = true) : null,
+          onPointerUp: (_) => setState(() => _down = false),
+          onPointerCancel: (_) => setState(() => _down = false),
+          child: Opacity(
+            opacity: widget.busy ? 0.6 : 1.0,
+            child: AnimatedScale(
+              scale: _down ? 0.92 : 1.0,
+              duration: const Duration(milliseconds: 250),
+              curve: EvCurves.spring,
+              child: AnimatedContainer(
+                duration: EvDurations.fast,
+                height: s.rem(1.875),
+                padding: EdgeInsets.symmetric(horizontal: s.rem(0.75)),
+                decoration: BoxDecoration(
+                  color: bg,
+                  borderRadius: radius,
+                  border: foc
+                      ? Border.all(color: t.focusColor, width: 1.5)
+                      : (borderColor != null ? Border.all(color: borderColor, width: 1) : null),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: s.rem(0.35),
+                  children: [
+                    AnimatedBuilder(
+                      animation: _popCtrl,
+                      builder: (_, child) {
+                        final v = _popCtrl.value;
+                        final scale = v == 0 || v == 1
+                            ? 1.0
+                            : (v < 0.55
+                                ? 0.6 + (1.28 - 0.6) * (v / 0.55)
+                                : 1.28 - 0.28 * ((v - 0.55) / 0.45));
+                        return Transform.scale(scale: scale, child: child);
+                      },
+                      child: EvIcon(
+                        widget.icon,
+                        size: s.rem(0.875),
+                        color: fg,
+                        active: widget.active,
+                        forcePaper: false,
+                      ),
+                    ),
+                    Text(
+                      widget.label,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: t.bodyStyle(s.rem(0.75), fontWeight: FontWeight.w600, color: fg),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

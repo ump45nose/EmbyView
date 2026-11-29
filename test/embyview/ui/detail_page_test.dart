@@ -8,6 +8,7 @@ import 'package:flutter/material.dart' hide ThemeMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_page.dart';
+import 'package:moonfin/embyview/ui/detail/ev_detail_sections.dart';
 import 'package:moonfin/embyview/ui/detail/ev_theme_capsule.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
@@ -875,10 +876,19 @@ void main() {
         expect(h.immersionPlayback.playThemeCalls.length, 1);
         expect(h.immersionPlayback.playThemeCalls.first?.id, 'song_m1');
 
-        // 2. Shell chrome updated for detail page.
-        expect(h.shell.hideTabs, isTrue);
+        // 2. Shell chrome updated for detail page (center tabs remain visible).
+        expect(h.shell.hideTabs, isFalse);
         expect(h.shell.hideAvatar, isTrue);
         expect(h.shell.showBack, isTrue);
+        // Studio info merged into meta line; non-resume status pill omitted.
+        expect(find.byKey(const Key('ev_detail_status_pill')), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('ev_detail_meta')),
+            matching: find.byKey(const Key('ev_detail_meta_studio')),
+          ),
+          findsOneWidget,
+        );
 
         // 3. Theme capsule visible and progress ring updates with ImmersionSnapshot.
         expect(find.byKey(const Key('ev_detail_theme_capsule')), findsOneWidget);
@@ -2175,6 +2185,438 @@ void main() {
         await tester.pumpWidget(_wrapDetail(h, child: const EvDetailPage(itemId: 'mov_short', enableAnimations: false)));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('ev_detail_overview_expand')), findsNothing);
+      },
+    );
+  });
+
+  group('Clickable metadata (genre, studio, external links) and multi-column Media Info track cards', () {
+    const kVideoStream4k = MediaStreamDetail(
+      type: MediaStreamType.video,
+      index: 0,
+      title: '4K HEVC Dolby Vision',
+      codec: 'hevc',
+      profile: 'Main 10',
+      level: 153,
+      width: 3840,
+      height: 2160,
+      aspectRatio: '16:9',
+      isInterlaced: false,
+      frameRate: 23.976,
+      bitrateBps: 58000000,
+      colorPrimaries: 'bt2020',
+      colorSpace: 'bt2020nc',
+      colorTransfer: 'smpte2084',
+      bitDepth: 10,
+      pixelFormat: 'yuv420p10le',
+      refFrames: 1,
+    );
+    const kAudioStreamAtmos = MediaStreamDetail(
+      type: MediaStreamType.audio,
+      index: 1,
+      title: 'English TrueHD 7.1 (默认)',
+      embeddedTitle: 'Atmos 7.1',
+      language: 'eng',
+      codec: 'truehd',
+      profile: 'Dolby TrueHD + Atmos',
+      channelLayout: '7.1',
+      channels: 8,
+      sampleRate: 48000,
+      bitDepth: 24,
+      isDefault: true,
+    );
+    const kSubStreamZh = MediaStreamDetail(
+      type: MediaStreamType.subtitle,
+      index: 2,
+      title: '简体中文 (SUBRIP)',
+      embeddedTitle: '中英双语',
+      language: 'chi',
+      codec: 'subrip',
+      width: 1920,
+      height: 1080,
+      isDefault: true,
+      isForced: true,
+      isHearingImpaired: true,
+      isExternal: true,
+    );
+    const kVideoStream1080 = MediaStreamDetail(
+      type: MediaStreamType.video,
+      index: 0,
+      title: '1080p H.264',
+      codec: 'h264',
+      profile: 'High',
+      level: 4.1,
+      width: 1920,
+      height: 1080,
+      frameRate: 24.0,
+      bitrateBps: 8500000,
+    );
+    const kAudioStreamDts = MediaStreamDetail(
+      type: MediaStreamType.audio,
+      index: 1,
+      title: 'DTS 5.1',
+      language: 'jpn',
+      codec: 'dts',
+      channelLayout: '5.1',
+      channels: 6,
+      sampleRate: 48000,
+    );
+
+    testWidgets(
+      'genre & studio chips open poster wall with expected WallScope, external links validate http/https and invoke callback, and empty refs fall back to plain text',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final richCard = _makeCard(
+          id: 'm_meta',
+          title: '沙丘',
+          genres: const ['科幻', '冒险'],
+          quality: const MediaQuality(resolution: '4K', origin: MediaOrigin.nasLocal),
+        );
+        final fallbackCard = _makeCard(
+          id: 'm_plain',
+          title: '纯文本降级电影',
+          genres: const ['悬疑', '犯罪'],
+          quality: const MediaQuality(resolution: '1080p', origin: MediaOrigin.nasLocal),
+        );
+
+        final data = _FakeDetailData(
+          details: {
+            'm_meta': MediaDetail(
+              card: richCard,
+              studios: const ['Warner Bros.', 'Legendary Pictures'],
+              genreRefs: const [
+                NamedRef(id: 'g-scifi', name: '科幻'),
+                NamedRef(id: 'g-adv', name: '冒险'),
+              ],
+              studioRefs: const [
+                NamedRef(id: 's-wb', name: 'Warner Bros.'),
+                NamedRef(id: 's-leg', name: 'Legendary Pictures'),
+              ],
+              externalLinks: const [
+                ExternalLink(name: 'IMDb', url: 'https://www.imdb.com/title/tt1160419'),
+                ExternalLink(name: 'TheMovieDb', url: 'http://www.themoviedb.org/movie/438631'),
+                ExternalLink(name: 'BadScheme', url: 'javascript:alert(1)'),
+              ],
+              streams: const [kVideoStream4k, kAudioStreamAtmos, kSubStreamZh],
+            ),
+            'm_plain': MediaDetail(
+              card: fallbackCard,
+              studios: const ['独立制片厂'],
+            ),
+          },
+        );
+
+        final h = _createHarness(
+          initialPrefs: const LocalPreferences(detailTrailerDelay: null, themeMusic: false),
+          data: data,
+        );
+        addTearDown(h.dispose);
+
+        final openedWalls = <(WallQuery, String?)>[];
+        final openedUrls = <Uri>[];
+
+        await tester.pumpWidget(
+          _wrapDetail(
+            h,
+            child: EvDetailPage(
+              itemId: 'm_meta',
+              enableAnimations: false,
+              onOpenWall: (q, {title}) => openedWalls.add((q, title)),
+              onOpenExternalUrl: (uri) => openedUrls.add(uri),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Scroll to facts section.
+        await tester.ensureVisible(find.byKey(const Key('ev_detail_facts_external_links')));
+        await tester.pumpAndSettle();
+
+        // Tap genre chip -> GenreWallScope('g-scifi', name: '科幻').
+        await tester.tap(find.byKey(const Key('ev_detail_genre_g-scifi')));
+        await tester.pump();
+        expect(openedWalls, hasLength(1));
+        expect(openedWalls.last.$1.scope, isA<GenreWallScope>());
+        final gScope = openedWalls.last.$1.scope as GenreWallScope;
+        expect(gScope.genreId, 'g-scifi');
+        expect(gScope.name, '科幻');
+        expect(openedWalls.last.$2, '科幻');
+
+        // Tap studio chip -> StudioWallScope('s-wb', name: 'Warner Bros.').
+        await tester.tap(find.byKey(const Key('ev_detail_studio_s-wb')));
+        await tester.pump();
+        expect(openedWalls, hasLength(2));
+        expect(openedWalls.last.$1.scope, isA<StudioWallScope>());
+        final sScope = openedWalls.last.$1.scope as StudioWallScope;
+        expect(sScope.studioId, 's-wb');
+        expect(sScope.name, 'Warner Bros.');
+        expect(openedWalls.last.$2, 'Warner Bros.');
+
+        // Tap external links: https & http succeed, javascript: is rejected.
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('ev_detail_ext_link_IMDb')),
+            matching: find.byType(EvIcon),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('ev_detail_ext_link_IMDb')));
+        await tester.tap(find.byKey(const Key('ev_detail_ext_link_TheMovieDb')));
+        await tester.tap(find.byKey(const Key('ev_detail_ext_link_BadScheme')));
+        await tester.pump();
+        expect(openedUrls.map((u) => u.toString()), [
+          'https://www.imdb.com/title/tt1160419',
+          'http://www.themoviedb.org/movie/438631',
+        ]);
+
+        // Without explicit onOpenWall callback, falls back to shell.openWall.
+        await tester.pumpWidget(
+          _wrapDetail(
+            h,
+            child: const EvDetailPage(itemId: 'm_meta', enableAnimations: false),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byKey(const Key('ev_detail_genre_g-adv')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('ev_detail_genre_g-adv')));
+        await tester.pump();
+        expect(h.shell.current, isA<EvWallDestination>());
+        final dest = h.shell.current as EvWallDestination;
+        expect(dest.query.scope, isA<GenreWallScope>());
+        expect((dest.query.scope as GenreWallScope).genreId, 'g-adv');
+        expect(dest.title, '冒险');
+
+        // Empty genreRefs/studioRefs gracefully fall back to plain text without clickable chips.
+        await tester.pumpWidget(
+          _wrapDetail(
+            h,
+            child: const EvDetailPage(itemId: 'm_plain', enableAnimations: false),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_detail_facts_genres')), findsNothing);
+        expect(find.byKey(const Key('ev_detail_facts_studios')), findsNothing);
+        expect(find.byKey(const Key('ev_detail_facts_external_links')), findsNothing);
+        final factsFinder = find.byKey(const Key('ev_detail_facts'));
+        expect(find.descendant(of: factsFinder, matching: find.text('悬疑、犯罪')), findsOneWidget);
+        expect(find.descendant(of: factsFinder, matching: find.text('独立制片厂')), findsOneWidget);
+        expect(evParseExternalHttpUri('ftp://example.com/a'), isNull);
+        expect(evParseExternalHttpUri('not a url'), isNull);
+      },
+    );
+
+    testWidgets(
+      'renders multi-column Media Info track cards with file summary, responds to 4/2/1 column breakpoints, updates on version switch, and degrades cleanly without streams in both Cinema and Paper themes',
+      (tester) async {
+        const v4k = MediaVersion(
+          id: 'v4k',
+          name: 'UHD Remux',
+          resolution: '4K',
+          width: 3840,
+          height: 2160,
+          videoRange: '杜比视界',
+          audioLabel: 'TrueHD 7.1',
+          sizeBytes: 64424509440,
+          bitrateBps: 62000000,
+          origin: MediaOrigin.direct115,
+          fileName: 'Dune.2021.2160p.Remux.mkv',
+          streams: [kVideoStream4k, kAudioStreamAtmos, kSubStreamZh],
+        );
+        const v1080 = MediaVersion(
+          id: 'v1080',
+          name: '1080p WebRip',
+          resolution: '1080p',
+          width: 1920,
+          height: 1080,
+          audioLabel: 'DTS 5.1',
+          sizeBytes: 6442450944,
+          bitrateBps: 8500000,
+          origin: MediaOrigin.nasLocal,
+          fileName: 'Dune.2021.1080p.mp4',
+          streams: [kVideoStream1080, kAudioStreamDts],
+        );
+
+        final movieCard = _makeCard(
+          id: 'm_ver',
+          title: '沙丘',
+          quality: v4k.toQuality(),
+        );
+        final noStreamsCard = _makeCard(
+          id: 'm_nostreams',
+          title: '无轨道降级影片',
+          quality: const MediaQuality(
+            resolution: '1080p',
+            videoRange: 'HDR10',
+            audioLabel: '5.1',
+            origin: MediaOrigin.nasLocal,
+          ),
+        );
+
+        final data = _FakeDetailData(
+          details: {
+            'm_ver': MediaDetail(
+              card: movieCard,
+              versions: const [v4k, v1080],
+              streams: const [kVideoStream4k, kAudioStreamAtmos, kSubStreamZh],
+            ),
+            'm_nostreams': MediaDetail(
+              card: noStreamsCard,
+              embeddedSubtitleLanguages: const ['zh', 'en'],
+            ),
+          },
+        );
+
+        // Verify responsive column count helper & layout at 4 / 2 / 1 breakpoints.
+        expect(EvDetailMediaInfoSection.columnsForWidth(1296), 4);
+        expect(EvDetailMediaInfoSection.columnsForWidth(800), 2);
+        expect(EvDetailMediaInfoSection.columnsForWidth(480), 1);
+
+        for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
+          tester.view.physicalSize = const Size(1440, 900);
+          tester.view.devicePixelRatio = 1.0;
+
+          final h = _createHarness(
+            initialPrefs: LocalPreferences(
+              theme: mode,
+              detailTrailerDelay: null,
+              themeMusic: false,
+            ),
+            data: data,
+          );
+
+          await tester.pumpWidget(
+            _wrapDetail(
+              h,
+              child: const EvDetailPage(itemId: 'm_ver', enableAnimations: true),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          // Summary bar shows origin, container, size, bitrate, filename.
+          final summary = find.byKey(const Key('ev_detail_media_summary'));
+          expect(summary, findsOneWidget);
+          expect(find.descendant(of: summary, matching: find.text('云盘直连')), findsOneWidget);
+          expect(find.descendant(of: summary, matching: find.text('MKV')), findsOneWidget);
+          expect(find.descendant(of: summary, matching: find.text('60.0 GB')), findsOneWidget);
+          expect(find.descendant(of: summary, matching: find.text('62 Mbps')), findsOneWidget);
+          expect(find.text('Dune.2021.2160p.Remux.mkv'), findsOneWidget);
+
+          // All 3 track cards (Video, Audio, Subtitle) render on row 0 in 4-column wide layout.
+          expect(find.byKey(const Key('ev_detail_media_row_0')), findsOneWidget);
+          expect(find.byKey(const Key('ev_detail_media_row_1')), findsNothing);
+          expect(find.byKey(const Key('ev_detail_media_card_video_0')), findsOneWidget);
+          expect(find.byKey(const Key('ev_detail_media_card_audio_1')), findsOneWidget);
+          expect(find.byKey(const Key('ev_detail_media_card_subtitle_2')), findsOneWidget);
+
+          // Check rich field values across video, audio, subtitle cards.
+          expect(find.text('4K HEVC Dolby Vision'), findsOneWidget);
+          expect(find.text('3840×2160'), findsOneWidget);
+          expect(find.text('23.976 fps'), findsOneWidget);
+          expect(find.text('yuv420p10le'), findsOneWidget);
+          expect(find.text('Atmos 7.1'), findsOneWidget);
+          expect(find.text('48000 Hz'), findsOneWidget);
+          expect(find.text('中英双语'), findsOneWidget);
+          expect(find.text('强制'), findsOneWidget);
+          expect(find.text('听力障碍'), findsOneWidget);
+          expect(find.text('外部'), findsOneWidget);
+
+          // Hover a track card in both themes to verify hover transition renders cleanly.
+          final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+          await mouse.addPointer(location: Offset.zero);
+          await tester.ensureVisible(find.byKey(const Key('ev_detail_media_card_video_0')));
+          await tester.pumpAndSettle();
+          await mouse.moveTo(tester.getCenter(find.byKey(const Key('ev_detail_media_card_video_0'))));
+          await tester.pumpAndSettle();
+          await mouse.moveTo(const Offset(5, 5));
+          await mouse.removePointer();
+
+          // Switch version to 1080p -> Media Info updates to MP4, 本地片库, 1080p H.264, DTS 5.1, no subtitle card.
+          final scroller = tester.widget<SingleChildScrollView>(find.byKey(const Key('ev_detail_scroller'))).controller!;
+          scroller.jumpTo(0);
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('ev_detail_version_btn')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('ev_version_row_v1080')));
+          await tester.pumpAndSettle();
+
+          expect(find.descendant(of: summary, matching: find.text('本地片库')), findsOneWidget);
+          expect(find.descendant(of: summary, matching: find.text('MP4')), findsOneWidget);
+          expect(find.text('Dune.2021.1080p.mp4'), findsOneWidget);
+          expect(find.text('1080p H.264'), findsOneWidget);
+          expect(find.text('1920×1080'), findsOneWidget);
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('ev_detail_media_card_audio_1')),
+              matching: find.text('DTS 5.1'),
+            ),
+            findsOneWidget,
+          );
+          expect(find.byKey(const Key('ev_detail_media_card_subtitle_2')), findsNothing);
+          expect(tester.takeException(), isNull);
+
+          // Responsive 4 / 2 / 1 column breakpoints of EvDetailMediaInfoSection directly.
+          const fourTracksDetail = MediaDetail(
+            card: MediaCard(id: 'm_grid', kind: MediaKind.movie, title: 'Grid Test'),
+            streams: [kVideoStream4k, kAudioStreamAtmos, kAudioStreamDts, kSubStreamZh],
+          );
+          for (final (width, expectedRows) in const [(1280.0, 1), (800.0, 2), (480.0, 4)]) {
+            await tester.pumpWidget(
+              MaterialApp(
+                home: MediaQuery(
+                  data: MediaQueryData(size: Size(width, 900)),
+                  child: EvThemeScope(
+                    themeMode: mode,
+                    child: Scaffold(
+                      body: SingleChildScrollView(
+                        child: SizedBox(
+                          width: width,
+                          child: const EvDetailMediaInfoSection(
+                            detail: fourTracksDetail,
+                            enableAnimations: false,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            for (var r = 0; r < expectedRows; r++) {
+              expect(find.byKey(Key('ev_detail_media_row_$r')), findsOneWidget);
+            }
+            expect(find.byKey(Key('ev_detail_media_row_$expectedRows')), findsNothing);
+            expect(tester.takeException(), isNull);
+          }
+
+          // Fallback when streams are empty: shows compact fallback card without blank grid.
+          tester.view.physicalSize = const Size(1440, 900);
+          await tester.pumpWidget(
+            _wrapDetail(
+              h,
+              size: const Size(1440, 900),
+              child: const EvDetailPage(itemId: 'm_nostreams', enableAnimations: false),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('ev_detail_media_grid')), findsNothing);
+          expect(find.byKey(const Key('ev_detail_media_fallback')), findsOneWidget);
+          expect(find.text('1080p · HDR10'), findsOneWidget);
+          expect(find.text('内嵌 简体中文、英文'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+
+          await tester.pumpWidget(const SizedBox.shrink());
+          await h.dispose();
+        }
+
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
       },
     );
   });

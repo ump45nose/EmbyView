@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
+import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
 /// Audio track selection tab inside [EvPlayerPanel].
@@ -17,47 +18,10 @@ class EvAudioTab extends StatelessWidget {
         track.id.toLowerCase() == 'cm';
   }
 
-  static String? _langBadgeForRaw(String? input) {
-    final s = input?.trim().toLowerCase() ?? '';
-    if (s.isEmpty) return null;
-    final tokens = s.split(RegExp(r'[^a-z]+')).where((w) => w.isNotEmpty).toSet();
-    if (s.contains('中') || s.contains('简') || s.contains('繁') || s.contains('国语') || s.contains('粤语') ||
-        tokens.any((w) => w == 'zh' || w == 'chi' || w == 'zho' || w == 'cmn' || w == 'yue' || w == 'chinese')) {
-      return '中';
-    }
-    if (s.contains('日') || tokens.any((w) => w == 'ja' || w == 'jpn' || w == 'jp' || w == 'japanese')) return '日';
-    if (s.contains('英') || tokens.any((w) => w == 'en' || w == 'eng' || w == 'english')) return 'EN';
-    if (s.contains('韩') || s.contains('韓') || tokens.any((w) => w == 'ko' || w == 'kor' || w == 'korean')) return '韩';
-    if (s.contains('法') || tokens.any((w) => w == 'fr' || w == 'fre' || w == 'fra' || w == 'french')) return 'FR';
-    if (s.contains('德') || tokens.any((w) => w == 'de' || w == 'ger' || w == 'deu' || w == 'german')) return 'DE';
-    if (s.contains('西班牙') || tokens.any((w) => w == 'es' || w == 'spa' || w == 'spanish')) return 'ES';
-    if (s.contains('俄') || tokens.any((w) => w == 'ru' || w == 'rus' || w == 'russian')) return 'RU';
-    if (s.contains('意') || tokens.any((w) => w == 'it' || w == 'ita' || w == 'italian')) return 'IT';
-    if (s.contains('泰') || tokens.any((w) => w == 'th' || w == 'tha' || w == 'thai')) return 'TH';
-    return null;
-  }
-
-  static String _langBadge(PlaybackTrack track, {required bool isOriginal}) {
-    if (_isCommentary(track)) return '评';
-    if (isOriginal) return '原';
-    final matched = _langBadgeForRaw(track.language) ?? _langBadgeForRaw(track.name);
-    if (matched != null) return matched;
-    final lang = track.language?.trim() ?? '';
-    if (RegExp(r'^[A-Za-z]{2,3}$').hasMatch(lang) && lang.toLowerCase() != 'und') {
-      return lang.substring(0, 2).toUpperCase();
-    }
-    return '音';
-  }
-
-  static String _trackSubtitle(PlaybackTrack t, {required bool isOriginal}) {
-    final tech = [
-      for (final v in [t.format, t.layout]) if (v != null && v.trim().isNotEmpty) v.trim(),
-    ].join(' ');
-    if (isOriginal) {
-      return tech.isNotEmpty ? '原声 · $tech' : '原声';
-    }
-    return tech;
-  }
+  static String _techSummary(PlaybackTrack t) => [
+    for (final v in [t.format, t.layout])
+      if (v != null && v.trim().isNotEmpty) v.trim(),
+  ].join(' ');
 
   @override
   Widget build(BuildContext context) {
@@ -82,15 +46,51 @@ class EvAudioTab extends StatelessWidget {
               : Column(mainAxisSize: MainAxisSize.min, children: [
                   for (final track in tracks) ...[
                     Builder(builder: (_) {
-                      final isOriginal = !_isCommentary(track) && (track.id == firstNonCommentaryId || track.name.contains('原声'));
+                      final commentary = _isCommentary(track);
+                      final isOriginal = !commentary && (track.id == firstNonCommentaryId || track.name.contains('原声'));
+                      final selected = track.id == snapshot.selectedAudioId;
+                      final tech = _techSummary(track);
+                      final roleTag = commentary ? '评论' : (isOriginal ? '原声' : null);
+                      final icon = commentary
+                          ? EvIcons.mic
+                          : (isOriginal ? EvIcons.audio : EvIcons.vol);
+                      final iconColor = selected
+                          ? pal.ink
+                          : (pal.isPaper ? const Color(0xFF3D3D3A) : const Color.fromRGBO(245, 245, 247, 0.64));
                       return EvPanelTrackRow(
                         key: Key('ev_audio_track_${track.id}'),
-                        selected: track.id == snapshot.selectedAudioId, title: track.name, subtitle: _trackSubtitle(track, isOriginal: isOriginal),
+                        selected: selected,
+                        title: track.name,
+                        subtitleWidget: (roleTag != null || tech.isNotEmpty)
+                            ? Row(
+                                mainAxisSize: MainAxisSize.min,
+                                spacing: s.rem(0.375),
+                                children: [
+                                  if (roleTag != null) EvPanelHairlineTag(roleTag),
+                                  if (tech.isNotEmpty)
+                                    Flexible(
+                                      child: Text(
+                                        tech,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: t.bodyStyle(s.font(0.8125), color: pal.subInk),
+                                      ),
+                                    ),
+                                ],
+                              )
+                            : null,
                         onTap: () => onSelectAudio(track.id),
-                        badge: Container(
-                          width: s.rem(2.25), height: s.rem(2.25), alignment: Alignment.center,
-                          decoration: BoxDecoration(color: pal.badgeBg, borderRadius: BorderRadius.circular(s.rem(0.625))),
-                          child: Text(_langBadge(track, isOriginal: isOriginal), style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w700, color: pal.badgeFg)),
+                        badge: SizedBox(
+                          width: s.rem(1.625),
+                          height: s.rem(1.625),
+                          child: Center(
+                            child: EvIcon(
+                              icon,
+                              size: s.rem(1.25),
+                              color: iconColor,
+                              active: selected || pal.isPaper,
+                            ),
+                          ),
                         ),
                       );
                     }),
@@ -102,12 +102,22 @@ class EvAudioTab extends StatelessWidget {
   }
 }
 
-/// Video enhancement (Anime4K) tab inside [EvPlayerPanel].
+/// Video settings tab (playback speed, aspect/zoom ratio, and Anime4K
+/// enhancement) inside [EvPlayerPanel].
 class EvVideoTab extends StatelessWidget {
-  const EvVideoTab({super.key, required this.snapshot, required this.onToggleAnime4k, required this.onStartCompare});
+  const EvVideoTab({
+    super.key,
+    required this.snapshot,
+    required this.onToggleAnime4k,
+    required this.onStartCompare,
+    this.onSetPlaybackSpeed,
+    this.onSetZoomMode,
+  });
 
   final PlaybackSnapshot snapshot;
   final VoidCallback onToggleAnime4k, onStartCompare;
+  final ValueChanged<double>? onSetPlaybackSpeed;
+  final ValueChanged<VideoZoomMode>? onSetZoomMode;
 
   static String stateLabel(Anime4kState state) => switch (state) {
     Anime4kState.active => '已生效',
@@ -121,6 +131,14 @@ class EvVideoTab extends StatelessWidget {
   static String _sizeText(VideoSize? sz, String? fallback) =>
       sz != null && sz.height > 0 ? '${sz.height}p' : (fallback?.trim().isNotEmpty == true ? fallback!.trim() : '—');
 
+  static String _speedChipLabel(double speed) {
+    final rounded2 = (speed * 100).round();
+    if (rounded2 % 10 == 0) {
+      return (rounded2 / 100).toStringAsFixed(1);
+    }
+    return (rounded2 / 100).toStringAsFixed(2);
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context), pal = EvPanelPalette.of(t);
@@ -132,6 +150,12 @@ class EvVideoTab extends StatelessWidget {
     final reasonText = a4k.reason?.trim().isNotEmpty == true ? a4k.reason!.trim() : stateLabel(a4k.state);
     final inputText = _sizeText(a4k.originalSize, snapshot.quality?.resolution ?? snapshot.item?.quality?.resolution);
     final outputText = _sizeText(a4k.enhancedSize, '—');
+
+    final speedIdx = evPlaybackSpeedOptions.indexWhere(
+      (v) => (v - snapshot.playbackSpeed).abs() < 0.01,
+    );
+    const zoomModes = [VideoZoomMode.fit, VideoZoomMode.fill, VideoZoomMode.stretch];
+    final zoomIdx = zoomModes.indexOf(snapshot.zoomMode);
 
     Widget stat(String label, String val) => Expanded(
       child: Container(
@@ -148,7 +172,38 @@ class EvVideoTab extends StatelessWidget {
     return Column(
       key: const Key('ev_panel_video_tab'), crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min,
       children: [
-        const EvPanelHeading('画面增强', topMargin: 0.5),
+        EvPanelHeading('播放倍速', trailing: evFormatPlaybackSpeed(snapshot.playbackSpeed), topMargin: 0.5),
+        _PanelSpringSegmented<double>(
+          key: const Key('ev_video_speed_seg'),
+          options: [
+            for (final rate in evPlaybackSpeedOptions)
+              _SpringSegmentItem<double>(
+                value: rate,
+                label: _speedChipLabel(rate),
+                semanticLabel: '播放倍速 ${evFormatPlaybackSpeed(rate)}',
+                key: Key('ev_video_speed_$rate'),
+              ),
+          ],
+          selectedIndex: speedIdx,
+          tabular: true,
+          onSelected: onSetPlaybackSpeed,
+        ),
+        EvPanelHeading('画面比例', trailing: evZoomModeLabel(snapshot.zoomMode), topMargin: 1.125),
+        _PanelSpringSegmented<VideoZoomMode>(
+          key: const Key('ev_video_zoom_seg'),
+          options: [
+            for (final mode in zoomModes)
+              _SpringSegmentItem<VideoZoomMode>(
+                value: mode,
+                label: evZoomModeLabel(mode),
+                semanticLabel: '画面比例 ${evZoomModeLabel(mode)}',
+                key: Key('ev_video_zoom_${mode.name}'),
+              ),
+          ],
+          selectedIndex: zoomIdx,
+          onSelected: onSetZoomMode,
+        ),
+        const EvPanelHeading('画面增强', topMargin: 1.125),
         Container(
           key: const Key('ev_video_a4k_card'), padding: EdgeInsets.all(s.rem(1.125)),
           decoration: BoxDecoration(color: pal.cardBg, borderRadius: BorderRadius.circular(s.rem(1.25)), border: Border.all(color: pal.cardBorder)),
@@ -194,6 +249,140 @@ class EvVideoTab extends StatelessWidget {
   }
 }
 
+class _SpringSegmentItem<T> {
+  const _SpringSegmentItem({
+    required this.value,
+    required this.label,
+    required this.semanticLabel,
+    this.key,
+  });
+
+  final T value;
+  final String label;
+  final String semanticLabel;
+  final Key? key;
+}
+
+class _PanelSpringSegmented<T> extends StatelessWidget {
+  const _PanelSpringSegmented({
+    super.key,
+    required this.options,
+    required this.selectedIndex,
+    required this.onSelected,
+    this.tabular = false,
+  });
+
+  final List<_SpringSegmentItem<T>> options;
+  final int selectedIndex;
+  final ValueChanged<T>? onSelected;
+  final bool tabular;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = EvTheme.of(context), s = EvScale.of(context), pal = EvPanelPalette.of(t);
+    final pad = s.rem(0.25);
+    final h = s.rem(2.125);
+    final radius = BorderRadius.circular(s.rem(0.75));
+    final pillRadius = BorderRadius.circular(s.rem(0.55));
+    final count = options.length;
+
+    return Container(
+      height: h + pad * 2,
+      decoration: BoxDecoration(
+        color: pal.segBg,
+        borderRadius: radius,
+        border: Border.all(color: pal.cardBorder),
+      ),
+      child: LayoutBuilder(
+        builder: (_, constraints) {
+          final innerW = (constraints.maxWidth - pad * 2).clamp(0.0, double.infinity);
+          final segW = count > 0 ? innerW / count : 0.0;
+          final hasSelection = selectedIndex >= 0 && selectedIndex < count && segW > 0;
+          return Stack(
+            children: [
+              if (hasSelection)
+                AnimatedPositioned(
+                  duration: const Duration(milliseconds: 360),
+                  curve: EvCurves.spring,
+                  left: pad + selectedIndex * segW,
+                  top: pad,
+                  width: segW,
+                  height: h,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: pal.segActiveBg,
+                        borderRadius: pillRadius,
+                        boxShadow: [
+                          BoxShadow(
+                            offset: const Offset(0, 1),
+                            blurRadius: pal.isPaper ? 3 : 5,
+                            color: pal.isPaper
+                                ? const Color.fromRGBO(20, 20, 19, 0.12)
+                                : const Color.fromRGBO(0, 0, 0, 0.28),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              Positioned.fill(
+                child: Padding(
+                  padding: EdgeInsets.all(pad),
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < count; i++)
+                        Expanded(
+                          child: EvInteractive(
+                            key: options[i].key,
+                            selected: i == selectedIndex,
+                            label: options[i].semanticLabel,
+                            enabled: onSelected != null,
+                            onTap: onSelected != null ? () => onSelected!(options[i].value) : null,
+                            builder: (_, hovered, focused) {
+                              final active = i == selectedIndex;
+                              final fg = active
+                                  ? pal.segActiveFg
+                                  : (hovered || focused ? pal.ink : pal.segInactiveFg);
+                              final baseStyle = t.bodyStyle(
+                                s.font(0.8125),
+                                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                                color: fg,
+                              );
+                              return Container(
+                                height: h,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  borderRadius: pillRadius,
+                                  border: focused
+                                      ? Border.all(color: t.focusColor, width: 1.5)
+                                      : null,
+                                ),
+                                child: Text(
+                                  options[i].label,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: tabular
+                                      ? baseStyle.copyWith(fontFeatures: const [FontFeature.tabularFigures()])
+                                      : baseStyle,
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
 class _PanelToggle extends StatelessWidget {
   const _PanelToggle({super.key, required this.value, required this.onTap, required this.pal});
   final bool value;
@@ -202,23 +391,32 @@ class _PanelToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = EvScale.of(context), w = s.rem(2.875), h = s.rem(1.6875), knob = s.rem(1.3125);
-    return Semantics(
-      toggled: value, button: true, label: value ? '关闭 Anime4K' : '开启 Anime4K',
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque, onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 220), width: w, height: h, padding: EdgeInsets.all((h - knob) / 2),
-            decoration: BoxDecoration(color: value ? pal.toggleOn : pal.toggleOff, borderRadius: BorderRadius.circular(999)),
-            child: AnimatedAlign(
-              duration: const Duration(milliseconds: 280), curve: EvCurves.spring,
-              alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-              child: Container(
-                width: knob, height: knob,
-                decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFFFFFFFF), boxShadow: [BoxShadow(offset: Offset(0, 1), blurRadius: 3, color: Color.fromRGBO(0, 0, 0, 0.25))]),
-              ),
+    final t = EvTheme.of(context), s = EvScale.of(context), w = s.rem(2.875), h = s.rem(1.6875), knob = s.rem(1.3125);
+    return EvInteractive(
+      toggled: value,
+      label: value ? '关闭 Anime4K' : '开启 Anime4K',
+      onTap: onTap,
+      builder: (_, _, focused) => AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        width: w,
+        height: h,
+        padding: EdgeInsets.all((h - knob) / 2),
+        decoration: BoxDecoration(
+          color: value ? pal.toggleOn : pal.toggleOff,
+          borderRadius: BorderRadius.circular(999),
+          border: focused ? Border.all(color: t.focusColor, width: 1.5) : null,
+        ),
+        child: AnimatedAlign(
+          duration: const Duration(milliseconds: 280),
+          curve: EvCurves.spring,
+          alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+          child: Container(
+            width: knob,
+            height: knob,
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              color: Color(0xFFFFFFFF),
+              boxShadow: [BoxShadow(offset: Offset(0, 1), blurRadius: 3, color: Color.fromRGBO(0, 0, 0, 0.25))],
             ),
           ),
         ),

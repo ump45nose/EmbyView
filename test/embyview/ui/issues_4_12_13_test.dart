@@ -4,14 +4,17 @@ import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide ThemeMode;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/entry.dart';
 import 'package:moonfin/embyview/ui/collection/ev_collection_page.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_page.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_sections.dart';
+import 'package:moonfin/embyview/ui/detail/ev_version_popover.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/person/ev_person_page.dart';
+import 'package:moonfin/embyview/ui/quicklook/ev_quicklook.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_page.dart';
 
 final Uint8List _kPng = base64Decode(
@@ -160,6 +163,73 @@ MediaCard _movie(String id, String title, {int year = 2010, double score = 8.8, 
 }
 
 void main() {
+  testWidgets('collection members open QuickLook and restore card focus in both layouts', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final prefs = _Prefs(), accounts = _Accounts(), immersion = _Immersion();
+    final stage = EvStageController();
+    final shell = EvShellController();
+    final controller = EvQuickLookController();
+    final opened = <String>[];
+    final collections = <String, CollectionDetail>{
+      for (final n in [3, 8])
+        'c$n': CollectionDetail(
+          card: _movie('c$n', '合集 $n'),
+          rawName: '合集 $n',
+          items: [for (var i = 1; i <= n; i++)
+            CollectionItem(card: _movie('c${n}m$i', '影片 $i')),
+          ],
+        ),
+    };
+    final services = EmbyViewServices(
+      preferences: prefs, accounts: accounts, sessionId: 'iss-sess',
+      data: _FakeData(collections: collections), playback: _Playback(), immersion: immersion,
+    );
+    final im = Immersion(stage: stage, services: services);
+    for (final n in [3, 8]) {
+      await tester.pumpWidget(MaterialApp(home: EvThemeScope(
+        preferences: prefs,
+        child: EvScope(services: services, stage: stage, immersion: im, shell: shell,
+          child: EvQuickLookHost(controller: controller,
+            child: EvCollectionPage(key: ValueKey(n), collectionId: 'c$n', onOpenItem: opened.add),
+          ),
+        ),
+      )));
+      await tester.pumpAndSettle();
+      final id = 'c${n}m1';
+      final card = find.byKey(Key('ev_collection_film_$id'));
+      await tester.ensureVisible(card);
+      await tester.pumpAndSettle();
+      final focus = Focus.of(tester.element(find.descendant(of: card, matching: find.byType(MouseRegion)).first));
+      focus.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(controller.current?.card.id, id);
+      expect(controller.current?.origin, isNotNull);
+      expect(find.byKey(const Key('ev_quicklook_overlay')), findsOneWidget);
+      expect(opened, isNot(contains(id)));
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_quicklook_overlay')), findsNothing);
+      expect(FocusManager.instance.primaryFocus, same(focus));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(opened.last, id);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    im.dispose();
+    stage.dispose();
+    shell.dispose();
+    await prefs.close();
+    await accounts.close();
+    await immersion.close();
+  });
+
   testWidgets('#13 detail series link + strip and EvCollectionPage grid vs horizontal scroll', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -652,5 +722,55 @@ void main() {
       await mouse.moveTo(const Offset(5, 5));
       await tester.pumpAndSettle();
     }
+  });
+
+  testWidgets('EvVersionPopover flips downward when anchor is near top of viewport and uses solid paper card', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const versions = [
+      MediaVersion(id: 'v1', name: '4K Remux', resolution: '4K', origin: MediaOrigin.nasLocal),
+      MediaVersion(id: 'v2', name: '1080p Web', resolution: '1080p', origin: MediaOrigin.direct115),
+    ];
+
+    Widget buildPop(Rect anchor) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: MediaQuery(
+        data: const MediaQueryData(size: Size(1440, 900)),
+        child: EvThemeScope(
+          themeMode: ThemeMode.paper,
+          child: SizedBox(
+            width: 1440,
+            height: 900,
+            child: EvVersionPopover(
+              versions: versions,
+              activeVersion: versions.first,
+              defaultRule: DefaultVersionRule.bestQuality,
+              warnHighBitrate: false,
+              anchorRect: anchor,
+              onSelect: (_) {},
+              onOpenPlaySettings: () {},
+              onDismiss: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // Near bottom (default un-scrolled hero): opens upward above anchor.
+    await tester.pumpWidget(buildPop(const Rect.fromLTWH(80, 560, 220, 52)));
+    await tester.pumpAndSettle();
+    final upwardRect = tester.getRect(find.byKey(const Key('ev_version_popover')));
+    expect(upwardRect.bottom, lessThanOrEqualTo(560));
+    expect(tester.widget<EvGlass>(find.byKey(const Key('ev_version_popover'))).solid, isTrue);
+
+    // Near top (scrolled detail page): flips downward below anchor without clipping off top.
+    await tester.pumpWidget(buildPop(const Rect.fromLTWH(80, 96, 220, 52)));
+    await tester.pumpAndSettle();
+    final downwardRect = tester.getRect(find.byKey(const Key('ev_version_popover')));
+    expect(downwardRect.top, greaterThanOrEqualTo(148));
+    expect(downwardRect.bottom, lessThanOrEqualTo(900));
   });
 }

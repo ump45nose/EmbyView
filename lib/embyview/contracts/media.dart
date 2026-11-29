@@ -441,6 +441,82 @@ String formatPersonBirthDate(
   return age > 0 ? '$base · $age 岁' : base;
 }
 
+enum MediaStreamType { video, audio, subtitle }
+
+class NamedRef {
+  const NamedRef({required this.id, required this.name});
+
+  final String id;
+  final String name;
+}
+
+class ExternalLink {
+  const ExternalLink({required this.name, required this.url});
+
+  final String name;
+  final String url;
+}
+
+class MediaStreamDetail {
+  const MediaStreamDetail({
+    required this.type,
+    required this.index,
+    this.title,
+    this.embeddedTitle,
+    this.language,
+    this.codec,
+    this.profile,
+    this.level,
+    this.width,
+    this.height,
+    this.aspectRatio,
+    this.isInterlaced = false,
+    this.frameRate,
+    this.bitrateBps,
+    this.colorPrimaries,
+    this.colorSpace,
+    this.colorTransfer,
+    this.bitDepth,
+    this.pixelFormat,
+    this.refFrames,
+    this.channelLayout,
+    this.channels,
+    this.sampleRate,
+    this.isDefault = false,
+    this.isForced = false,
+    this.isHearingImpaired = false,
+    this.isExternal = false,
+  });
+
+  final MediaStreamType type;
+  final int index;
+  final String? title;
+  final String? embeddedTitle;
+  final String? language;
+  final String? codec;
+  final String? profile;
+  final double? level;
+  final int? width;
+  final int? height;
+  final String? aspectRatio;
+  final bool isInterlaced;
+  final double? frameRate;
+  final int? bitrateBps;
+  final String? colorPrimaries;
+  final String? colorSpace;
+  final String? colorTransfer;
+  final int? bitDepth;
+  final String? pixelFormat;
+  final int? refFrames;
+  final String? channelLayout;
+  final int? channels;
+  final int? sampleRate;
+  final bool isDefault;
+  final bool isForced;
+  final bool isHearingImpaired;
+  final bool isExternal;
+}
+
 class MediaVersion {
   const MediaVersion({
     required this.id,
@@ -456,6 +532,7 @@ class MediaVersion {
     this.origin = MediaOrigin.nasLocal,
     this.fileName,
     this.embeddedSubtitleLanguages = const [],
+    this.streams = const [],
   });
 
   final String id;
@@ -471,6 +548,7 @@ class MediaVersion {
   final MediaOrigin origin;
   final String? fileName;
   final List<String> embeddedSubtitleLanguages;
+  final List<MediaStreamDetail> streams;
 
   bool get is4k =>
       resolution.toUpperCase() == '4K' ||
@@ -609,6 +687,10 @@ class MediaDetail {
     required this.card,
     this.tagline,
     this.studios = const [],
+    this.genreRefs = const [],
+    this.studioRefs = const [],
+    this.externalLinks = const [],
+    this.streams = const [],
     this.episodeCount,
     this.resume,
     this.playTarget,
@@ -623,6 +705,10 @@ class MediaDetail {
   final MediaCard card;
   final String? tagline;
   final List<String> studios;
+  final List<NamedRef> genreRefs;
+  final List<NamedRef> studioRefs;
+  final List<ExternalLink> externalLinks;
+  final List<MediaStreamDetail> streams;
   final int? episodeCount;
   final ResumeCard? resume;
   final PlayTarget? playTarget;
@@ -695,16 +781,25 @@ class PersonCredit {
 }
 
 class ChapterMark {
-  const ChapterMark({required this.start, this.name});
+  const ChapterMark({
+    required this.start,
+    this.name,
+    this.index,
+    this.thumbnail,
+  });
 
   final Duration start;
   final String? name;
+  final int? index;
+  final ArtworkRef? thumbnail;
 }
 
 sealed class WallScope {
   const WallScope();
   const factory WallScope.zone(String zoneId) = ZoneWallScope;
   const factory WallScope.feature(HomeFeature feature) = FeatureWallScope;
+  const factory WallScope.genre(String genreId, {String? name}) = GenreWallScope;
+  const factory WallScope.studio(String studioId, {String? name}) = StudioWallScope;
 }
 
 final class ZoneWallScope extends WallScope {
@@ -715,6 +810,18 @@ final class ZoneWallScope extends WallScope {
 final class FeatureWallScope extends WallScope {
   const FeatureWallScope(this.feature);
   final HomeFeature feature;
+}
+
+final class GenreWallScope extends WallScope {
+  const GenreWallScope(this.genreId, {this.name});
+  final String genreId;
+  final String? name;
+}
+
+final class StudioWallScope extends WallScope {
+  const StudioWallScope(this.studioId, {this.name});
+  final String studioId;
+  final String? name;
 }
 
 class YearRange {

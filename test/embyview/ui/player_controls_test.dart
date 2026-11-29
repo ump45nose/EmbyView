@@ -273,6 +273,31 @@ void main() {
       );
       expect(movieMeta.primary, '2024');
       expect(movieMeta.secondary, '166 分钟');
+
+      expect(evFormatPlaybackSpeed(0.5), '0.5x');
+      expect(evFormatPlaybackSpeed(0.75), '0.75x');
+      expect(evFormatPlaybackSpeed(1.0), '1.0x');
+      expect(evFormatPlaybackSpeed(1.25), '1.25x');
+      expect(evFormatPlaybackSpeed(1.5), '1.5x');
+      expect(evFormatPlaybackSpeed(2.0), '2.0x');
+      expect(evNextPlaybackSpeed(1.0), 1.25);
+      expect(evNextPlaybackSpeed(2.0), 0.5);
+      expect(evNextPlaybackSpeed(0.75), 1.0);
+      expect(evZoomModeLabel(VideoZoomMode.fit), '适应');
+      expect(evZoomModeLabel(VideoZoomMode.fill), '铺满');
+      expect(evZoomModeLabel(VideoZoomMode.stretch), '拉伸');
+      expect(evPlaybackMethodLabel(PlaybackMethod.directPlay), '直放');
+      expect(evPlaybackMethodLabel(PlaybackMethod.directStream), '直接流');
+      expect(evPlaybackMethodLabel(PlaybackMethod.transcode), '转码');
+      expect(evFormatBitrateBps(24500000), '24.5 Mbps');
+      expect(evFormatBitrateBps(640000), '640 kbps');
+      expect(evFormatBitrateBps(null), isNull);
+      expect(evFormatFileSizeBytes(45 * 1024 * 1024 * 1024), '45.0 GB');
+      expect(evFormatFileSizeBytes(800 * 1024 * 1024), '800 MB');
+      expect(evFormatFrameRate(23.976), '23.976 fps');
+      expect(evFormatFrameRate(24.0), '24 fps');
+      expect(evFormatSampleRate(48000), '48 kHz');
+      expect(evFormatSampleRate(44100), '44.1 kHz');
     });
   });
 
@@ -514,6 +539,16 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
 
         expect(find.byKey(const Key('ev_player_trick_preview')), findsOneWidget);
+        // Before thumbnail arrives: compact time+chapter pill only, NO 16:9 black box!
+        expect(find.byKey(const Key('ev_player_trick_compact')), findsOneWidget);
+        expect(find.byKey(const Key('ev_player_trick_card')), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('ev_player_trick_preview')),
+            matching: find.byType(AspectRatio),
+          ),
+          findsNothing,
+        );
         expect(find.text('12:00'), findsOneWidget);
         expect(find.text('城墙夜战'), findsOneWidget);
         expect(requestedPositions, isNotEmpty);
@@ -532,10 +567,12 @@ void main() {
           position: const Duration(minutes: 12),
         );
         pending.last.complete(newestThumb);
-        await tester.pump();
+        await tester.pumpAndSettle();
         pending.first.complete(staleThumb);
         await tester.pump();
 
+        expect(find.byKey(const Key('ev_player_trick_card')), findsOneWidget);
+        expect(find.byKey(const Key('ev_player_trick_compact')), findsNothing);
         expect(
           find.byKey(const ValueKey('ev_trick_img_player_test_thumb_new')),
           findsOneWidget,
@@ -991,46 +1028,161 @@ void main() {
       expect(evFormatChapterLabel('Tokyo Rain'), 'Tokyo Rain');
     });
 
-    testWidgets('shows chapters shortcut button only when chapters exist and opens chapters tab', (tester) async {
+    testWidgets('always shows bottom sheet toggle button, highlights when sheetOpen, and hides scrub bar/title', (tester) async {
       _setViewport(tester, const Size(1440, 900));
 
       for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
-        final openedTabs = <String>[];
+        final toggledTabs = <String>[];
         await tester.pumpWidget(
           _harness(
             mode: mode,
             child: EvPlayerControls(
-              snapshot: _sampleSnapshot(),
+              snapshot: _sampleSnapshot(chapters: const []),
               visible: true,
-              panelOpen: true,
-              activePanelTab: 'chapters',
+              panelOpen: false,
+              sheetOpen: true,
+              activeSheetTab: 'chapters',
               onSeek: (_) {},
-              onOpenPanelTab: openedTabs.add,
+              onToggleSheetTab: toggledTabs.add,
             ),
           ),
         );
         await tester.pump(const Duration(milliseconds: 200));
         expect(tester.takeException(), isNull, reason: 'mode=$mode');
-        expect(find.byKey(const Key('ev_player_tab_chapters')), findsOneWidget);
+        expect(find.byKey(const Key('ev_player_chapters')), findsOneWidget);
+        expect(find.byKey(const Key('ev_player_cast')), findsOneWidget);
+        expect(find.byKey(const Key('ev_player_tab_chapters')), findsNothing);
+        expect(find.byKey(const Key('ev_player_scrub_bar')), findsNothing);
+        expect(find.byKey(const Key('ev_player_bottom_title')), findsNothing);
+        expect(
+          tester.widget<Semantics>(
+            find.descendant(
+              of: find.byKey(const Key('ev_player_chapters')),
+              matching: find.byType(Semantics),
+            ).first,
+          ).properties.selected,
+          isTrue,
+        );
+        expect(
+          tester.widget<Semantics>(
+            find.descendant(
+              of: find.byKey(const Key('ev_player_cast')),
+              matching: find.byType(Semantics),
+            ).first,
+          ).properties.selected,
+          isFalse,
+        );
 
-        await tester.tap(find.byKey(const Key('ev_player_tab_chapters')));
+        await tester.tap(find.byKey(const Key('ev_player_chapters')));
+        await tester.tap(find.byKey(const Key('ev_player_cast')));
         await tester.pump();
-        expect(openedTabs, ['chapters']);
+        expect(toggledTabs, ['chapters', 'cast']);
       }
 
-      // Hidden when there are no chapters.
+      // Still visible when there are no chapters and sheet is closed; info trigger works too.
+      var infoToggles = 0;
       await tester.pumpWidget(
         _harness(
           child: EvPlayerControls(
             snapshot: _sampleSnapshot(chapters: const []),
             visible: true,
             panelOpen: false,
+            sheetOpen: false,
+            onToggleInfo: () => infoToggles++,
             onSeek: (_) {},
           ),
         ),
       );
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.byKey(const Key('ev_player_tab_chapters')), findsNothing);
+      expect(find.byKey(const Key('ev_player_chapters')), findsOneWidget);
+      expect(find.byKey(const Key('ev_player_cast')), findsOneWidget);
+      expect(find.byKey(const Key('ev_player_info_btn')), findsOneWidget);
+      expect(find.byKey(const Key('ev_player_scrub_bar')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('ev_player_info_btn')));
+      await tester.pump();
+      expect(infoToggles, 1);
+    });
+
+    testWidgets('quick speed button cycles speed presets, highlights non-1.0x, and tech pill toggles stats', (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+
+      for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
+        final speeds = <double>[];
+        var statsToggles = 0;
+        double rate = 1.0;
+        bool statsOpen = false;
+
+        await tester.pumpWidget(
+          _harness(
+            mode: mode,
+            child: StatefulBuilder(
+              builder: (_, update) => EvPlayerControls(
+                snapshot: PlaybackSnapshot(
+                  generation: 1,
+                  target: const PlayTarget(itemId: 'ep9'),
+                  item: _sampleEpisode(),
+                  phase: PlaybackPhase.playing,
+                  quality: _sampleMovie().quality,
+                  playbackSpeed: rate,
+                ),
+                visible: true,
+                panelOpen: false,
+                statsOpen: statsOpen,
+                onSeek: (_) {},
+                onToggleStats: () {
+                  statsToggles++;
+                  update(() => statsOpen = !statsOpen);
+                },
+                onSetPlaybackSpeed: (next) {
+                  speeds.add(next);
+                  update(() => rate = next);
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.byKey(const Key('ev_player_speed')), findsOneWidget);
+        expect(find.text('1.0x'), findsOneWidget);
+        expect(
+          tester.widget<Semantics>(
+            find.descendant(
+              of: find.byKey(const Key('ev_player_speed')),
+              matching: find.byType(Semantics),
+            ).first,
+          ).properties.selected,
+          isFalse,
+        );
+
+        await tester.tap(find.byKey(const Key('ev_player_speed')));
+        await tester.pump();
+        expect(speeds.last, 1.25);
+        expect(find.text('1.25x'), findsOneWidget);
+        expect(
+          tester.widget<Semantics>(
+            find.descendant(
+              of: find.byKey(const Key('ev_player_speed')),
+              matching: find.byType(Semantics),
+            ).first,
+          ).properties.selected,
+          isTrue,
+        );
+
+        await tester.tap(find.byKey(const Key('ev_player_tech_pill')));
+        await tester.pump();
+        expect(statsToggles, 1);
+        expect(
+          tester.widget<Semantics>(
+            find.descendant(
+              of: find.byKey(const Key('ev_player_tech_pill')),
+              matching: find.byType(Semantics),
+            ).first,
+          ).properties.selected,
+          isTrue,
+        );
+        expect(tester.takeException(), isNull, reason: 'mode=$mode');
+      }
     });
   });
 }

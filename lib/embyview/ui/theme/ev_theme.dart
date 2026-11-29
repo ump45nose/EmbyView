@@ -203,6 +203,9 @@ class EvTheme extends ThemeExtension<EvTheme> {
       glassSolid: isPaper ? const Color.fromRGBO(20, 20, 19, 0.86) : glassSolid,
       glassEdge: isPaper ? const Color(0x00000000) : glassEdge,
       glassBorder: isPaper ? const Color.fromRGBO(255, 255, 255, 0.16) : glassBorder,
+      glassShadow: isPaper
+          ? const [BoxShadow(offset: Offset(0, 8), blurRadius: 28, color: Color.fromRGBO(0, 0, 0, 0.28))]
+          : glassShadow,
       blurSigma: isPaper ? 24 : blurSigma,
       indBg: isPaper ? const Color(0xFFFAF9F5) : indBg,
       indFg: isPaper ? const Color(0xFF141413) : indFg,
@@ -409,9 +412,17 @@ class _EvThemeScopeState extends State<EvThemeScope> {
   @override
   Widget build(BuildContext context) {
     final evTheme = EvThemeScope.resolveTheme(_mode, widget.clock());
-    return Theme(
+    final mq = MediaQuery.maybeOf(context);
+    Widget content = Theme(
       data: evTheme.toThemeData(),
       child: DefaultTextStyle(style: evTheme.bodyStyle(15), child: widget.child),
     );
+    if (mq != null && mq.textScaler != TextScaler.noScaling) {
+      content = MediaQuery(
+        data: mq.copyWith(textScaler: TextScaler.noScaling),
+        child: content,
+      );
+    }
+    return content;
   }
 }

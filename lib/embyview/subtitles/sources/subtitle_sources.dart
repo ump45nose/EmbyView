@@ -203,8 +203,18 @@ class SubtitleSearchScope {
     return value;
   }
 
-  Future<_Object> _getJson(Uri uri, {Map<String, String> headers = const {}, Map<String, Object>? body}) async {
-    final response = await _request(uri, headers: {'Accept': 'application/json', ...headers}, body: body);
+  Future<_Object> _getJson(
+    Uri uri, {
+    Map<String, String> headers = const {},
+    Map<String, Object>? body,
+    bool allowErrorBody = false,
+  }) async {
+    final response = await _request(
+      uri,
+      headers: {'Accept': 'application/json', ...headers},
+      body: body,
+      allowErrorBody: allowErrorBody,
+    );
     final data = _object(jsonDecode(utf8.decode(response.bodyBytes)));
     if (data.isEmpty) throw _invalidResponse;
     return data;
@@ -215,6 +225,7 @@ class SubtitleSearchScope {
     Map<String, String> headers = const {},
     Map<String, Object>? body,
     Set<String>? downloadDomains,
+    bool allowErrorBody = false,
   }) async {
     for (var redirect = 0; redirect <= 4; redirect++) {
       _checkOpen();
@@ -233,7 +244,7 @@ class SubtitleSearchScope {
       }
       final response = await _sources._client.send(request).timeout(_requestTimeout);
       final status = response.statusCode;
-      if (status >= 200 && status < 300) {
+      if ((status >= 200 && status < 300) || (allowErrorBody && status == 400)) {
         final bytes = await _collect(response.stream.timeout(_requestTimeout), _fileLimit);
         _checkOpen();
         return http.Response.bytes(bytes, status, headers: response.headers);

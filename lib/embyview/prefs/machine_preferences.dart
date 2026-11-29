@@ -7,8 +7,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../contracts/accounts.dart';
 import '../contracts/common.dart';
+import '../contracts/learning.dart';
 import '../contracts/media.dart';
 import '../contracts/preferences.dart';
+import '../contracts/shortcuts.dart';
 import '../contracts/subtitles.dart';
 
 /// Device choices are independent of Moonfin's per-user preference scope.
@@ -228,7 +230,8 @@ class MachinePreferences implements EmbyViewPreferences {
   @override
   Future<Set<SecretKind>> configuredSecrets() async => Set.unmodifiable({
     for (final kind in SecretKind.values)
-      if ((await readSecret(kind))?.isNotEmpty == true) kind,
+      if ((kind != SecretKind.openAi || parseTranslationBaseUrl(_current.translationBaseUrl) != null) &&
+          (await readSecret(kind))?.trim().isNotEmpty == true) kind,
   });
 
   @override
@@ -281,6 +284,9 @@ class MachinePreferences implements EmbyViewPreferences {
     'translationBaseUrl': p.translationBaseUrl,
     'translationModel': p.translationModel,
     'budget': p.monthlyBudgetMicros,
+    'learningAutoSaveWord': p.learningAutoSaveWord,
+    'learningFocusTags': [for (final t in p.learningFocusTags) t.name],
+    'shortcuts': p.shortcuts.toJson(),
     'zones': p.zones.map(_zoneJson).toList(),
   };
   LocalPreferences _decode(
@@ -365,6 +371,16 @@ class MachinePreferences implements EmbyViewPreferences {
       translationBaseUrl: (p['translationBaseUrl'] as String?)?.trim() ?? d.translationBaseUrl,
       translationModel: (p['translationModel'] as String?)?.trim() ?? d.translationModel,
       monthlyBudgetMicros: (p['budget'] as int).clamp(0, 1000000000000),
+      learningAutoSaveWord: p['learningAutoSaveWord'] is bool
+          ? p['learningAutoSaveWord'] as bool
+          : d.learningAutoSaveWord,
+      learningFocusTags: p['learningFocusTags'] is List
+          ? Set.unmodifiable({
+              for (final raw in p['learningFocusTags'] as List)
+                ?ExamTag.fromName(raw.toString()),
+            })
+          : d.learningFocusTags,
+      shortcuts: ShortcutBindings.fromJson(p['shortcuts']),
       mediaFolder: mediaFolder,
       zones: List.unmodifiable(
         (p['zones'] as List).map((z) => _zone(z as Map)),

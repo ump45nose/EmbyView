@@ -9,6 +9,7 @@ import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/contracts/subtitles.dart';
 import 'package:moonfin/embyview/playback/playback_subtitle_input.dart';
 import 'package:moonfin/embyview/subtitles/model/subtitle_document.dart';
+import 'package:moonfin/embyview/subtitles/store/subtitle_selection_store.dart';
 import 'package:moonfin/embyview/subtitles/store/subtitle_store.dart';
 import 'package:path/path.dart' as p;
 
@@ -340,5 +341,54 @@ void main() {
     expect((saved.state, saved.index), (SubtitleSaveState.saved, SubtitleIndexState.unavailable));
     index.recognized = true;
     expect((await store.save(track)).index, SubtitleIndexState.recognized);
+  });
+
+  test('downloaded online subtitles persist locally when NAS is offline and multiple same-language downloads stay side by side on NAS', () async {
+    status = const MediaFolderStatus(state: MediaFolderState.unmounted);
+    final first = await retain('第一版在线字幕', language: 'zh-CN', candidateId: 'c1');
+    final local = await store.scanLocal(regular);
+    expect(local, hasLength(1));
+    expect(local.single.document.cues!.single.text, '第一版在线字幕');
+    expect(local.single.registrationKey, first.registrationKey);
+
+    status = mounted();
+    final second = await retain('第二版在线字幕', language: 'zh-CN', candidateId: 'c2');
+    final savedFirst = await store.save(first);
+    final savedSecond = await store.save(second);
+    expect((savedFirst.state, savedSecond.state), (SubtitleSaveState.saved, SubtitleSaveState.saved));
+    expect(savedFirst.path, isNot(savedSecond.path));
+    final nas = await store.scan(regular);
+    expect(nas.nasTracks, hasLength(2));
+  });
+
+  test('SubtitleSelectionMemory persists embedded, external, secondary, and off choices across restarts', () async {
+    final dir = Directory(p.join(work.path, 'memory'));
+    final mem = SubtitleSelectionMemory(
+      profileScopeId: 'srv/u1',
+      storageDirectory: () async => dir,
+    );
+    await mem.save(
+      'hp-2',
+      RememberedSubtitleChoice(
+        contentKey: 'zh-cn:abc123',
+        filename: 'hp2.zh-cn.ssa',
+        language: 'zh-cn',
+        codec: 'ssa',
+        updatedAt: DateTime.utc(2026, 11, 28, 17, 0),
+      ),
+      mediaSourceId: 'ms-1',
+    );
+    await mem.updateSecondary('hp-2', mediaSourceId: 'ms-1', secondaryStreamIndex: 4);
+    await mem.save('movie-off', RememberedSubtitleChoice.off(), mediaSourceId: 'ms-2');
+
+    final reloaded = SubtitleSelectionMemory(
+      profileScopeId: 'srv/u1',
+      storageDirectory: () async => dir,
+    );
+    final hp = await reloaded.getLoaded('hp-2', mediaSourceId: 'ms-1');
+    expect(hp?.contentKey, 'zh-cn:abc123');
+    expect(hp?.secondaryStreamIndex, 4);
+    final off = await reloaded.getLoaded('movie-off');
+    expect(off?.off, isTrue);
   });
 }

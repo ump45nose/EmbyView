@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
 import 'package:moonfin/playback/aether_backend.dart';
+import 'package:moonfin/ui/widgets/aether_video_view.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/contracts/playback.dart';
@@ -171,6 +172,14 @@ class _Native extends Fake implements EmbyViewNativePlayback {
   Future<void> supersedeExternalSubtitleSelection() async {}
   @override
   Stream<NativePlaybackSnapshot> get changes => events.stream;
+  @override
+  Stream<({int sourceGeneration, LiveNativeSubtitleCue? cue})> get subtitleCues =>
+      const Stream.empty();
+  @override
+  Future<void> setLearningSubtitleCapture({
+    required bool enabled,
+    required bool hideNative,
+  }) async {}
   @override
   void configureNextSource({required int sourceGeneration, int? sessionCacheByteBudget, bool anime4k = false}) {
     generation = sourceGeneration;
@@ -2008,5 +2017,168 @@ void main() {
     expect(seqSession.snapshot.target.itemId, 'm2');
     expect(seqSession.snapshot.nextEpisode?.id, 'm3');
     await seqSession.close();
+  });
+
+  test('setZoomMode wires AetherVideoView, PlaybackStats tracks audio/subtitle switches, and chapters preserve index and thumbnails', () async {
+    final backend = _Backend();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend);
+    final client = _Client();
+    client.itemsApi.metadata['stats_movie'] = {
+      'Path': '/mnt/nas/Movies/Dune.2021.mkv',
+      'Chapters': [
+        {'StartPositionTicks': 6000000000, 'Name': '后段', 'ImageTag': 'img-late'},
+        {'StartPositionTicks': 0, 'Name': '开场', 'ImageTag': 'img-open'},
+        {'StartPositionTicks': 3000000000, 'Name': '中段'},
+      ],
+      'MediaSources': [
+        {
+          'Id': 'source',
+          'Path': '/mnt/nas/Movies/Dune.2021.mkv',
+          'Container': 'mkv',
+          'Size': 32212254720,
+          'Bitrate': 45000000,
+        },
+      ],
+    };
+    client.playbackApi.sourcePatch = {
+      'Path': '/mnt/nas/Movies/Dune.2021.mkv',
+      'IsRemote': false,
+      'Protocol': 'File',
+      'Container': 'mkv',
+      'Size': 32212254720,
+      'Bitrate': 45000000,
+    };
+    client.playbackApi.streamsOverride = [
+      {
+        'Type': 'Video',
+        'Index': 0,
+        'Codec': 'hevc',
+        'Profile': 'Main 10',
+        'Width': 3840,
+        'Height': 2160,
+        'RealFrameRate': 23.976,
+        'VideoRangeType': 'DOVI',
+        'BitRate': 42000000,
+      },
+      {
+        'Type': 'Audio',
+        'Index': 1,
+        'Language': 'eng',
+        'Codec': 'truehd',
+        'Channels': 8,
+        'ChannelLayout': '7.1',
+        'SampleRate': 48000,
+        'BitRate': 4100000,
+        'IsDefault': true,
+      },
+      {
+        'Type': 'Audio',
+        'Index': 2,
+        'Language': 'jpn',
+        'Codec': 'eac3',
+        'Channels': 6,
+        'ChannelLayout': '5.1',
+        'SampleRate': 48000,
+        'BitRate': 768000,
+      },
+      {
+        'Type': 'Subtitle',
+        'Index': 3,
+        'Language': 'chi',
+        'DisplayTitle': '简体中文 (SUBRIP)',
+        'Codec': 'subrip',
+        'IsExternal': false,
+        'IsDefault': true,
+      },
+      {
+        'Type': 'Subtitle',
+        'Index': 4,
+        'Language': 'eng',
+        'DisplayTitle': 'English External',
+        'Codec': 'srt',
+        'IsExternal': true,
+        'DeliveryUrl': '/Videos/stats_movie/source/Subtitles/4/Stream.srt',
+      },
+    ];
+    final adapter = MoonfinPlaybackAdapter(
+      manager: manager,
+      client: client,
+      native: native,
+      audioInput: _Audio(),
+    );
+    addTearDown(() async {
+      await adapter.dispose();
+      await native.events.close();
+      manager.dispose();
+    });
+
+    final session = adapter.open(const PlayTarget(itemId: 'stats_movie'));
+    await pumpEventQueue(times: 30);
+
+    // 1. ZoomMode default & transitions map to fit / autoCrop / stretch on AetherVideoView.
+    expect(session.snapshot.zoomMode, VideoZoomMode.fit);
+    expect((session.videoSurface() as AetherVideoView).zoomMode, 'fit');
+    await session.setZoomMode(VideoZoomMode.fill);
+    expect(session.snapshot.zoomMode, VideoZoomMode.fill);
+    expect((session.videoSurface() as AetherVideoView).zoomMode, 'autoCrop');
+    await session.setZoomMode(VideoZoomMode.stretch);
+    expect(session.snapshot.zoomMode, VideoZoomMode.stretch);
+    expect((session.videoSurface() as AetherVideoView).zoomMode, 'stretch');
+
+    // 2. Chapters keep pre-sort original index and chapter thumbnail ArtworkRef.
+    expect(session.snapshot.chapters.map((c) => (c.name, c.index)).toList(), [
+      ('开场', 1),
+      ('中段', 2),
+      ('后段', 0),
+    ]);
+    final openThumb = session.snapshot.chapters[0].thumbnail!.image as NetworkImage;
+    expect(openThumb.url, contains('/Items/stats_movie/Images/Chapter/1'));
+    expect(openThumb.url, contains('tag=img-open'));
+    expect(openThumb.url, contains('maxWidth=480'));
+    expect(session.snapshot.chapters[1].thumbnail, isNull);
+    final lateThumb = session.snapshot.chapters[2].thumbnail!.image as NetworkImage;
+    expect(lateThumb.url, contains('/Items/stats_movie/Images/Chapter/0'));
+    expect(lateThumb.url, contains('tag=img-late'));
+
+    // 3. PlaybackStats captures play method, video/audio/subtitle/file metadata.
+    final stats = session.snapshot.stats!;
+    expect(stats.playMethod, PlaybackMethod.directPlay);
+    expect(stats.transcodeReasons, isEmpty);
+    expect(stats.videoCodec, 'hevc');
+    expect(stats.videoProfile, 'Main 10');
+    expect(stats.videoWidth, 3840);
+    expect(stats.videoHeight, 2160);
+    expect(stats.videoFrameRate, closeTo(23.976, 0.001));
+    expect(stats.videoBitrateBps, 42000000);
+    expect(stats.audioCodec, 'truehd');
+    expect(stats.audioChannels, 8);
+    expect(stats.audioChannelLayout, '7.1');
+    expect(stats.audioSampleRate, 48000);
+    expect(stats.audioBitrateBps, 4100000);
+    expect(stats.subtitleTitle, '简体中文 (SUBRIP)');
+    expect(stats.subtitleFormat, 'subrip');
+    expect(stats.subtitleSource, PlaybackTrackSource.embedded);
+    expect(stats.container, 'mkv');
+    expect(stats.fileSizeBytes, 32212254720);
+    expect(stats.fileName, 'Dune.2021.mkv');
+    expect(stats.origin, MediaOrigin.nasLocal);
+
+    // 4. Switching audio and subtitle updates PlaybackStats in snapshot.
+    await session.selectAudio('${session.snapshot.generation}:2');
+    expect(session.snapshot.stats!.audioCodec, 'eac3');
+    expect(session.snapshot.stats!.audioChannels, 6);
+    expect(session.snapshot.stats!.audioChannelLayout, '5.1');
+
+    await session.selectSubtitle('${session.snapshot.generation}:4');
+    expect(session.snapshot.stats!.subtitleTitle, 'English External');
+    expect(session.snapshot.stats!.subtitleFormat, 'srt');
+    expect(session.snapshot.stats!.subtitleSource, PlaybackTrackSource.embyExternal);
+
+    await session.selectSubtitle(null);
+    expect(session.snapshot.stats!.subtitleTitle, isNull);
+    expect(session.snapshot.stats!.subtitleSource, isNull);
+
+    await session.close();
   });
 }

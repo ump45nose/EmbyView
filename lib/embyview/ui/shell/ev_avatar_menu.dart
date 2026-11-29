@@ -109,6 +109,7 @@ class EvAvatarMenu extends StatelessWidget {
     this.themeMode,
     this.onSelectProfile,
     this.onSwitchUsers,
+    this.onOpenVocab,
     this.onOpenLook,
     this.onManageZones,
     this.onOpenSettings,
@@ -118,7 +119,7 @@ class EvAvatarMenu extends StatelessWidget {
   final EmbyViewAccounts accounts;
   final ThemeMode? themeMode;
   final ValueChanged<AccountProfile>? onSelectProfile;
-  final VoidCallback? onSwitchUsers, onOpenLook, onManageZones, onOpenSettings, onSignOut, onDismiss;
+  final VoidCallback? onSwitchUsers, onOpenVocab, onOpenLook, onManageZones, onOpenSettings, onSignOut, onDismiss;
 
   String _themeModeLabel(ThemeMode mode) => switch (mode) {
     ThemeMode.cinema => '影院',
@@ -136,7 +137,9 @@ class EvAvatarMenu extends StatelessWidget {
     final theme = EvTheme.of(context), scale = EvScale.of(context);
     final scope = EvScope.maybeOf(context);
     final signOutCallback = onSignOut ?? scope?.shell.onSignedOutToUserPicker;
+    final openVocabCallback = onOpenVocab ?? scope?.shell.onOpenVocab;
     final openLookCallback = onOpenLook ?? scope?.shell.onOpenLook;
+    final vocabCount = scope?.services.learning?.vocab.length ?? 0;
     final effectiveThemeMode =
         themeMode ??
         scope?.services.preferences.current.theme ??
@@ -243,6 +246,17 @@ class EvAvatarMenu extends StatelessWidget {
                     onSwitchUsers?.call();
                   },
                 ),
+                if (openVocabCallback != null)
+                  _EvMenuItem(
+                    key: const Key('ev_avatar_menu_vocab'),
+                    leading: EvIcon(EvIcons.book, size: scale.rem(1.125), color: theme.ink),
+                    label: '生词本',
+                    shortcut: vocabCount > 0 ? '$vocabCount 词' : null,
+                    onTap: () {
+                      onDismiss?.call();
+                      openVocabCallback();
+                    },
+                  ),
                 _EvMenuItem(
                   key: const Key('ev_avatar_menu_look'),
                   leading: EvIcon(EvIcons.palette, size: scale.rem(1.125), color: theme.ink),

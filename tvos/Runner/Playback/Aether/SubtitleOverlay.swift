@@ -199,6 +199,23 @@ final class SubtitleOverlay: PlatformView {
         }
     }
 
+    /// Visually hides native subtitles without stopping subtitle decoding so
+    /// Learning Mode can take over rendering (including PGS/VobSub OCR cues).
+    var visuallySuppressed = false {
+        didSet {
+            guard oldValue != visuallySuppressed else { return }
+            #if canImport(UIKit)
+            alpha = visuallySuppressed ? 0 : 1
+            #else
+            alphaValue = visuallySuppressed ? 0 : 1
+            #endif
+        }
+    }
+
+    var onActiveEventsChanged: (() -> Void)?
+    var currentActiveTextEvents: [SubtitleEvent] { activeTextEvents }
+    var currentActiveBitmapEvents: [SubtitleEvent] { activeBitmapEvents }
+
     /// What the label is showing: the covering cues joined in start order.
     var activeText: String {
         activeTextEvents.compactMap(\.text).joined(separator: "\n")
@@ -643,6 +660,7 @@ final class SubtitleOverlay: PlatformView {
     }
 
     private func showText(_ events: [SubtitleEvent]) {
+        defer { onActiveEventsChanged?() }
         activeTextEvents = events
         for overlay in extraTextOverlays { overlay.removeFromSuperview() }
         extraTextOverlays.removeAll()
@@ -698,7 +716,10 @@ final class SubtitleOverlay: PlatformView {
     }
 
     private func showBitmaps(_ events: [SubtitleEvent]) {
-        defer { updateSecondaryPlacement() }
+        defer {
+            updateSecondaryPlacement()
+            onActiveEventsChanged?()
+        }
         activeBitmapEvents = events
         while extraBitmapViews.count < max(0, events.count - 1) {
             let view = PlatformImageView()

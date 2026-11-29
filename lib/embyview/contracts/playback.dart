@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import 'common.dart';
@@ -14,6 +15,10 @@ enum PlaybackPhase {
 }
 
 enum PlaybackTrackSource { embedded, embyExternal, nas, online, ai }
+
+enum PlaybackMethod { directPlay, directStream, transcode }
+
+enum VideoZoomMode { fit, fill, stretch }
 
 enum CreditsPromptState { hidden, countingDown, dismissed }
 
@@ -78,6 +83,128 @@ class Anime4kSnapshot {
   final VideoSize? enhancedSize;
 }
 
+class LiveNativeSubtitleCue {
+  const LiveNativeSubtitleCue({
+    required this.id,
+    required this.start,
+    required this.end,
+    this.primaryText,
+    this.secondaryText,
+    this.isBitmap = false,
+  });
+
+  final String id;
+  final Duration start;
+  final Duration end;
+  final String? primaryText;
+  final String? secondaryText;
+  final bool isBitmap;
+}
+
+@immutable
+class PlaybackStats {
+  const PlaybackStats({
+    required this.playMethod,
+    this.transcodeReasons = const [],
+    this.videoCodec,
+    this.videoProfile,
+    this.videoWidth,
+    this.videoHeight,
+    this.videoFrameRate,
+    this.videoRange,
+    this.videoBitrateBps,
+    this.audioCodec,
+    this.audioChannels,
+    this.audioChannelLayout,
+    this.audioSampleRate,
+    this.audioBitrateBps,
+    this.subtitleTitle,
+    this.subtitleFormat,
+    this.subtitleSource,
+    this.container,
+    this.fileSizeBytes,
+    this.fileName,
+    this.origin,
+  });
+
+  final PlaybackMethod playMethod;
+  final List<String> transcodeReasons;
+
+  final String? videoCodec;
+  final String? videoProfile;
+  final int? videoWidth;
+  final int? videoHeight;
+  final double? videoFrameRate;
+  final String? videoRange;
+  final int? videoBitrateBps;
+
+  final String? audioCodec;
+  final int? audioChannels;
+  final String? audioChannelLayout;
+  final int? audioSampleRate;
+  final int? audioBitrateBps;
+
+  final String? subtitleTitle;
+  final String? subtitleFormat;
+  final PlaybackTrackSource? subtitleSource;
+
+  final String? container;
+  final int? fileSizeBytes;
+  final String? fileName;
+  final MediaOrigin? origin;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PlaybackStats &&
+          other.playMethod == playMethod &&
+          listEquals(other.transcodeReasons, transcodeReasons) &&
+          other.videoCodec == videoCodec &&
+          other.videoProfile == videoProfile &&
+          other.videoWidth == videoWidth &&
+          other.videoHeight == videoHeight &&
+          other.videoFrameRate == videoFrameRate &&
+          other.videoRange == videoRange &&
+          other.videoBitrateBps == videoBitrateBps &&
+          other.audioCodec == audioCodec &&
+          other.audioChannels == audioChannels &&
+          other.audioChannelLayout == audioChannelLayout &&
+          other.audioSampleRate == audioSampleRate &&
+          other.audioBitrateBps == audioBitrateBps &&
+          other.subtitleTitle == subtitleTitle &&
+          other.subtitleFormat == subtitleFormat &&
+          other.subtitleSource == subtitleSource &&
+          other.container == container &&
+          other.fileSizeBytes == fileSizeBytes &&
+          other.fileName == fileName &&
+          other.origin == origin);
+
+  @override
+  int get hashCode => Object.hashAll([
+    playMethod,
+    Object.hashAll(transcodeReasons),
+    videoCodec,
+    videoProfile,
+    videoWidth,
+    videoHeight,
+    videoFrameRate,
+    videoRange,
+    videoBitrateBps,
+    audioCodec,
+    audioChannels,
+    audioChannelLayout,
+    audioSampleRate,
+    audioBitrateBps,
+    subtitleTitle,
+    subtitleFormat,
+    subtitleSource,
+    container,
+    fileSizeBytes,
+    fileName,
+    origin,
+  ]);
+}
+
 class PlaybackSnapshot {
   const PlaybackSnapshot({
     required this.generation,
@@ -97,9 +224,14 @@ class PlaybackSnapshot {
     this.selectedSubtitleId,
     this.secondarySubtitleId,
     this.subtitleOverlayId,
+    this.liveNativeSubtitle,
     this.subtitleSelectionNotice,
     this.volume = 1,
     this.muted = false,
+    this.playbackSpeed = 1.0,
+    this.zoomMode = VideoZoomMode.fit,
+    this.stats,
+    this.nativeSubtitlesSuppressed = false,
     this.nextEpisode,
     this.creditsPrompt = CreditsPromptState.hidden,
     this.creditsStart,
@@ -134,10 +266,18 @@ class PlaybackSnapshot {
   /// The live track allowed to draw over video after native captions are off.
   final String? subtitleOverlayId;
 
+  /// Live decoded or OCR'd subtitle cue emitted directly by the native engine
+  /// during Learning Mode (supports PGS/VobSub bitmaps and embedded streams).
+  final LiveNativeSubtitleCue? liveNativeSubtitle;
+
   /// The latest failed subtitle selection, emitted once per selection revision.
   final ({int revision, String message})? subtitleSelectionNotice;
   final double volume;
   final bool muted;
+  final double playbackSpeed;
+  final VideoZoomMode zoomMode;
+  final PlaybackStats? stats;
+  final bool nativeSubtitlesSuppressed;
   final MediaCard? nextEpisode;
   final CreditsPromptState creditsPrompt;
   final Duration? creditsStart;
@@ -189,6 +329,11 @@ abstract interface class PlaybackSession {
   Future<void> seekBy(Duration delta);
   Future<void> setVolume(double fraction);
   Future<void> setMuted(bool muted);
+  Future<void> setPlaybackSpeed(double speed) async {}
+  Future<void> setZoomMode(VideoZoomMode mode) async {}
+  Future<void> setNativeSubtitlesSuppressed(bool suppressed) async {}
+  Future<void> setLearningCapture({required bool enabled, required bool hideNative}) =>
+      setNativeSubtitlesSuppressed(hideNative);
   Future<void> selectAudio(String trackId);
 
   /// Select an available subtitle track, or turn subtitles off with null.

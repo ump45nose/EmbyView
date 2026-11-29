@@ -1,4 +1,5 @@
 import Cocoa
+import CoreServices
 import FlutterMacOS
 import moonfin_game_host
 
@@ -377,6 +378,7 @@ class MainFlutterWindow: NSWindow {
       wrapperProvider: { [weak aetherChannel] in aetherChannel?.player ?? AetherPlayerWrapper() })
     EmbyViewAsrChannel.register(messenger: messenger)
     EmbyViewBackdropTextChannel.register(messenger: messenger)
+    registerDictionaryChannel(messenger: messenger)
     registerMediaFolderChannel(messenger: messenger)
     let menuChannel = FlutterMethodChannel(name: "embyview/menu", binaryMessenger: messenger)
     self.menuChannel = menuChannel
@@ -400,6 +402,28 @@ class MainFlutterWindow: NSWindow {
 
     super.awakeFromNib()
   }
+  private func registerDictionaryChannel(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "embyview/dictionary", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "lookup",
+            let args = call.arguments as? [String: Any],
+            let rawWord = (args["word"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !rawWord.isEmpty
+      else {
+        result(nil)
+        return
+      }
+      DispatchQueue.global(qos: .userInitiated).async {
+        let cfWord = rawWord as NSString
+        let range = CFRangeMake(0, cfWord.length)
+        let rawDef = DCSCopyTextDefinition(nil, cfWord, range)?.takeRetainedValue() as String?
+        DispatchQueue.main.async {
+          result(rawDef)
+        }
+      }
+    }
+  }
+
   private func registerMediaFolderChannel(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: "embyview/media_folder", binaryMessenger: messenger)
     mediaFolderChannel = channel

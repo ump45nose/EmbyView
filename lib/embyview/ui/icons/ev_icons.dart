@@ -114,12 +114,23 @@ abstract final class EvIcons {
   static const folder = EvIconData('folder', 'B 3,6 9.5,6 11.5,8.5 21,8.5 21,19 3,19');
   static const download = EvIconData('download', 'p 12,3.5 12,14.5 | p 7.5,10.5 12,15 16.5,10.5 | p 4,15.5 4,20 20,20 20,15.5');
   static const lock = EvIconData('lock', 'R 5,10.5,14,10 | a 12,10.5,4.2,180,360 | d 12,15.4');
+  static const unlock = EvIconData('unlock', 'R 5,11,14,9.5 | a 12,9.5,4.2,180,315 | d 12,15.6');
+  static const prevCue = EvIconData('prev_cue', 'p 6.5,6.5 6.5,17.5 | p 17,6.5 10.5,12 17,17.5', cinemaStrokeWidth: 2.0);
+  static const nextCue = EvIconData('next_cue', 'p 17.5,6.5 17.5,17.5 | p 7,6.5 13.5,12 7,17.5', cinemaStrokeWidth: 2.0);
+  static const slowSpeed = EvIconData('slow_speed', 'a 12,15,7.8,180,360 | p 12,15 16.4,10.2 | d 12,15');
+  static const eye = EvIconData('eye', 'a 12,16.5,10.2,218,322 | a 12,7.5,10.2,38,142 | C 12,12,2.6');
+  static const eyeOff = EvIconData('eye_off', 'a 12,16.5,10.2,218,322 | a 12,7.5,10.2,38,142 | c 12,12,2.4 | p 4.5,4.5 19.5,19.5');
+  static const pauseCue = EvIconData('pause_cue', 'c 12,12,8.5 | p 9.6,8.8 9.6,15.2 | p 14.4,8.8 14.4,15.2');
+  static const panelRight = EvIconData('panel_right', 'r 3.5,4.5,17,15 | p 14.5,4.5 14.5,19.5');
   static const logout = EvIconData('logout', 'p 13,4 5,4 5,20 13,20 | p 10,12 20.5,12 | p 17,8.5 20.5,12 17,15.5');
   static const keyboard = EvIconData('keyboard', 'R 2.5,6,19,12 | d 6.2,9.6 | d 9.8,9.6 | d 13.4,9.6 | d 17,9.6 | p 7,14.4 17,14.4');
   static const nowifi = EvIconData('nowifi', 'a 12,19,13,228,312 | a 12,19,8.5,226,314 | a 12,19,4,222,318 | d 12,19 | p 4,4 20,20');
   static const hourglass = EvIconData('hourglass', 'p 6,3 18,3 | p 6,21 18,21 | p 7.5,3 7.5,6.5 12,12 7.5,17.5 7.5,21 | p 16.5,3 16.5,6.5 12,12 16.5,17.5 16.5,21 | F 9,19.8 15,19.8 12,15.8');
   static const shield = EvIconData('shield', 'B 12,2.8 19.5,5.5 19,13.5 12,21 5,13.5 4.5,5.5 | p 12,8 12,12.6 | d 12,16');
   static const refresh = EvIconData('refresh', 'a 12,12,7.5,40,320 | p 18.6,3.4 17.8,7.3 13.9,6.6');
+  static const externalLink = EvIconData('external_link', 'p 18,13 18,19 5,19 5,6 11,6 | p 14.5,5 19,5 19,9.5 | p 10.5,13.5 19,5');
+  static const ccOff = EvIconData('cc_off', 'r 3,5,18,14 | p 4.5,4.5 19.5,19.5');
+  static const mic = EvIconData('mic', 'R 9,3.5,6,10 | a 12,11.5,6,0,180 | p 12,17.5 12,20.5 | p 8.8,20.5 15.2,20.5');
 
   /// The 20 selectable icons for custom zones (`ZICONS` in `proto.js`).
   static const List<EvIconData> zoneIcons = [
@@ -136,7 +147,7 @@ abstract final class EvIcons {
     shuffle, grid, ok, a4k, cmp, palette, lang, stack, edit, zones,
     heart, rocket, ghost, music, balloon, ball, book, globe, crown,
     clock, leaf, flame, cat,
-    server, folder, download, lock, logout, keyboard, nowifi, hourglass, shield, refresh,
+    server, folder, download, lock, unlock, prevCue, nextCue, slowSpeed, eye, eyeOff, pauseCue, panelRight, logout, keyboard, nowifi, hourglass, shield, refresh, externalLink, ccOff, mic,
     illClock, illTv, illEmpty, illSofa, faceSfw, faceFamily, faceGuest,
   ];
 

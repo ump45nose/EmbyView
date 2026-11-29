@@ -16,7 +16,7 @@ const _kMs300 = Duration(milliseconds: 300);
 class EvPlayerScrubBar extends StatefulWidget {
   const EvPlayerScrubBar({
     super.key, required this.position, required this.duration, required this.bufferedUntil,
-    this.chapters = const [], this.aiRun, this.flashAuroraTip = false,
+    this.chapters = const [], this.aiRun, this.loopRange, this.flashAuroraTip = false,
     this.visible = true, this.generation = 0,
     this.onThumbnailAt, required this.onSeek, this.onHoverChanged, this.onScrubbingChanged,
     this.forcedHoverFraction, this.clock = DateTime.now,
@@ -26,6 +26,7 @@ class EvPlayerScrubBar extends StatefulWidget {
   final Duration? duration;
   final List<ChapterMark> chapters;
   final AiRun? aiRun;
+  final TimeRange? loopRange;
   final bool flashAuroraTip, visible;
   final int generation;
   final Future<ThumbnailFrame?> Function(Duration position)? onThumbnailAt;
@@ -62,6 +63,7 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
   Timer? _debounce;
   int _reqId = 0;
   ThumbnailFrame? _thumb;
+  bool _thumbLoadFailed = false;
 
   bool get _hasDur => (widget.duration?.inMilliseconds ?? 0) > 0;
   bool get _auroraOn {
@@ -93,6 +95,7 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
       _debounce = null;
       _reqId++;
       _thumb = null;
+      _thumbLoadFailed = false;
       if (genChanged) {
         _scrubbing = false;
         _scrubFrac = null;
@@ -133,7 +136,12 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
     void fire() {
       final id = ++_reqId;
       loader(target).then((frame) {
-        if (mounted && id == _reqId && frame != null) setState(() => _thumb = frame);
+        if (mounted && id == _reqId && frame != null) {
+          setState(() {
+            _thumb = frame;
+            _thumbLoadFailed = false;
+          });
+        }
       }).catchError((_) {});
     }
     immediate ? fire() : _debounce = Timer(const Duration(milliseconds: 30), fire);
@@ -212,45 +220,139 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
     );
   }
 
-  Widget _previewCard(EvTheme t, EvScale s, Duration pos, String? chapter) {
-    final r = s.rem(0.75);
-    const sh = [Shadow(offset: Offset(0, 1), blurRadius: 4, color: Color(0xCC000000))];
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          decoration: BoxDecoration(
-            color: _kDarkBg, borderRadius: BorderRadius.circular(r),
-            border: Border.all(color: const Color(0xBFFFFFFF), width: 1.5),
-            boxShadow: [BoxShadow(offset: Offset(0, s.rem(1.0)), blurRadius: s.rem(2.0), color: const Color(0x80000000))],
+  Widget _compactPreviewPill(EvTheme t, EvScale s, Duration pos, String? chapter) {
+    final paper = t.isPaper;
+    final r = BorderRadius.circular(s.rem(0.75));
+    final bg = paper ? const Color(0xF5FAF9F5) : const Color(0xC71A1A20);
+    final border = paper ? const Color(0xFFE8E6DC) : const Color(0x26FFFFFF);
+    final timeFg = paper ? const Color(0xFF141413) : _kWhite;
+    final chapFg = paper ? const Color(0xFF66655F) : const Color(0xBFFFFFFF);
+    final content = Container(
+      key: const Key('ev_player_trick_compact'),
+      padding: EdgeInsets.symmetric(
+        horizontal: s.rem(0.875),
+        vertical: s.rem(0.45),
+      ),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: r,
+        border: Border.all(color: border),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            evFormatPlayerTime(pos),
+            maxLines: 1,
+            style: t
+                .bodyStyle(
+                  s.rem(0.9375),
+                  fontWeight: FontWeight.w700,
+                  color: timeFg,
+                )
+                .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
           ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(math.max(0.0, r - 1.5)),
-            child: AspectRatio(
-              aspectRatio: 16 / 9,
-              child: _thumb != null
-                  ? Image(
-                      key: ValueKey('ev_trick_img_${_thumb!.image.cacheKey}'),
-                      image: _thumb!.image.image, fit: BoxFit.cover, gaplessPlayback: true,
-                      filterQuality: FilterQuality.medium,
-                      errorBuilder: (_, _, _) => const ColoredBox(color: _kDarkBg),
-                    )
-                  : const ColoredBox(color: _kDarkBg),
+          if (chapter != null && chapter.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.only(top: s.rem(0.1)),
+              child: Text(
+                chapter,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.bodyStyle(
+                  s.rem(0.8125),
+                  fontWeight: FontWeight.w500,
+                  color: chapFg,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: r,
+        boxShadow: [
+          BoxShadow(
+            offset: Offset(0, s.rem(0.45)),
+            blurRadius: s.rem(1.25),
+            color: paper ? const Color(0x2E141413) : const Color(0x66000000),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: r,
+        child: paper
+            ? content
+            : BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                child: content,
+              ),
+      ),
+    );
+  }
+
+  Widget _previewCard(EvTheme t, EvScale s, Duration pos, String? chapter) {
+    final hasThumb = _thumb != null && !_thumbLoadFailed;
+    final Widget body;
+    if (!hasThumb) {
+      body = _compactPreviewPill(t, s, pos, chapter);
+    } else {
+      final thumb = _thumb!;
+      final r = s.rem(0.75);
+      const sh = [Shadow(offset: Offset(0, 1), blurRadius: 4, color: Color(0xCC000000))];
+      body = Column(
+        key: const Key('ev_player_trick_card'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              color: _kDarkBg, borderRadius: BorderRadius.circular(r),
+              border: Border.all(color: const Color(0xBFFFFFFF), width: 1.5),
+              boxShadow: [BoxShadow(offset: Offset(0, s.rem(1.0)), blurRadius: s.rem(2.0), color: const Color(0x80000000))],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(math.max(0.0, r - 1.5)),
+              child: AspectRatio(
+                aspectRatio: 16 / 9,
+                child: Image(
+                  key: ValueKey('ev_trick_img_${thumb.image.cacheKey}'),
+                  image: thumb.image.image, fit: BoxFit.cover, gaplessPlayback: true,
+                  filterQuality: FilterQuality.medium,
+                  errorBuilder: (_, _, _) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted && !_thumbLoadFailed && _thumb == thumb) {
+                        setState(() => _thumbLoadFailed = true);
+                      }
+                    });
+                    return const SizedBox.shrink();
+                  },
+                ),
+              ),
             ),
           ),
-        ),
-        SizedBox(height: s.rem(0.5)),
-        Text(
-          evFormatPlayerTime(pos), maxLines: 1,
-          style: t.bodyStyle(s.rem(0.9375), fontWeight: FontWeight.w600, color: _kWhite)
-              .copyWith(fontFeatures: const [FontFeature.tabularFigures()], shadows: sh),
-        ),
-        if (chapter != null && chapter.isNotEmpty)
+          SizedBox(height: s.rem(0.5)),
           Text(
-            chapter, maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w500, color: const Color(0xBFFFFFFF)).copyWith(shadows: sh),
+            evFormatPlayerTime(pos), maxLines: 1,
+            style: t.bodyStyle(s.rem(0.9375), fontWeight: FontWeight.w600, color: _kWhite)
+                .copyWith(fontFeatures: const [FontFeature.tabularFigures()], shadows: sh),
           ),
-      ],
+          if (chapter != null && chapter.isNotEmpty)
+            Text(
+              chapter, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w500, color: const Color(0xBFFFFFFF)).copyWith(shadows: sh),
+            ),
+        ],
+      );
+    }
+    return Align(
+      alignment: Alignment.bottomCenter,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 180),
+        switchInCurve: EvCurves.soft,
+        switchOutCurve: EvCurves.soft,
+        child: body,
+      ),
     );
   }
 
@@ -270,6 +372,12 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
     final chaps = hasDur
         ? [for (final c in widget.chapters) if (c.start.inMilliseconds > 0 && c.start.inMilliseconds < total) c.start.inMilliseconds / total]
         : const <double>[];
+    final loopFrac = hasDur && widget.loopRange != null && widget.loopRange!.end > widget.loopRange!.start
+        ? (
+            (widget.loopRange!.start.inMilliseconds / total).clamp(0.0, 1.0),
+            (widget.loopRange!.end.inMilliseconds / total).clamp(0.0, 1.0),
+          )
+        : null;
     final timeStyle = theme.bodyStyle(scale.rem(0.875), color: const Color(0xC7FFFFFF))
         .copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
 
@@ -314,7 +422,7 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
                         children: [
                           AnimatedContainer(
                             duration: _kMs300, curve: EvCurves.out, height: barH, width: w,
-                            child: CustomPaint(painter: _ScrubTrackPainter(prog, buf, chaps)),
+                            child: CustomPaint(painter: _ScrubTrackPainter(prog, buf, chaps, loopFrac)),
                           ),
                           if (_auroraOn)
                             Positioned(
@@ -388,9 +496,10 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
 }
 
 class _ScrubTrackPainter extends CustomPainter {
-  const _ScrubTrackPainter(this.progress, this.buffered, this.chapters);
+  const _ScrubTrackPainter(this.progress, this.buffered, this.chapters, this.loopRange);
   final double progress, buffered;
   final List<double> chapters;
+  final (double, double)? loopRange;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -400,6 +509,14 @@ class _ScrubTrackPainter extends CustomPainter {
     canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0x38FFFFFF));
     if (buffered > 0) canvas.drawRect(Rect.fromLTWH(0, 0, size.width * buffered, size.height), Paint()..color = const Color(0x42FFFFFF));
     if (progress > 0) canvas.drawRect(Rect.fromLTWH(0, 0, size.width * progress, size.height), Paint()..color = _kWhite);
+    if (loopRange case (final start, final end)) {
+      final left = start * size.width;
+      final width = math.max(4.0, (end - start) * size.width);
+      canvas.drawRect(
+        Rect.fromLTWH(left.clamp(0.0, math.max(0.0, size.width - width)), 0, width, size.height),
+        Paint()..color = const Color(0xFFD97757),
+      );
+    }
     if (chapters.isNotEmpty) {
       final cp = Paint()..color = const Color(0x8C000000);
       for (final f in chapters) { canvas.drawRect(Rect.fromLTWH(f * size.width - 1, 0, 2, size.height), cp); }
@@ -409,7 +526,7 @@ class _ScrubTrackPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ScrubTrackPainter o) {
-    if (o.progress != progress || o.buffered != buffered || o.chapters.length != chapters.length) return true;
+    if (o.progress != progress || o.buffered != buffered || o.loopRange != loopRange || o.chapters.length != chapters.length) return true;
     for (var i = 0; i < chapters.length; i++) {
       if (o.chapters[i] != chapters[i]) return true;
     }

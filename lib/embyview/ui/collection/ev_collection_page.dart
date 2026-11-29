@@ -6,6 +6,7 @@ import 'package:flutter/material.dart' show Colors, Tooltip;
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
+import 'package:moonfin/embyview/ui/quicklook/ev_quicklook.dart';
 
 /// Collection / franchise page mirroring `vColl` in `.spec/mockups/proto.js` & `proto.css`.
 class EvCollectionPage extends StatefulWidget {
@@ -930,7 +931,7 @@ class _EvCollectionFilmCardState extends State<_EvCollectionFilmCard> {
             : t.cardShadowHi)
         : t.cardShadow;
 
-    return Semantics(
+    final body = Semantics(
       button: true,
       label: '第 ${widget.index + 1} 部 ${card.title}',
       child: Focus(
@@ -1021,6 +1022,11 @@ class _EvCollectionFilmCardState extends State<_EvCollectionFilmCard> {
           ),
         ),
       ),
+    );
+    return EvQuickLookAnchor(
+      card: card,
+      resume: widget.item.isInProgress ? widget.item.resume : null,
+      child: body,
     );
   }
 }
