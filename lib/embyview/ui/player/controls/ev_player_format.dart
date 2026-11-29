@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/subtitles/model/subtitle_encoding.dart';
+import 'package:moonfin/embyview/ui/player/controls/ev_track_language.dart';
 
 final RegExp _kSeasonNumberRe = RegExp(
   r'^(?:s|sea|season|季|第)[-_\s]*(\d{1,2})(?:\s*季)?$',
@@ -305,14 +306,30 @@ String evPlayerTechSummary(MediaQuality? quality) {
 /// Supported preset playback speeds shown in the video panel and quick cycle button.
 const List<double> evPlaybackSpeedOptions = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
-/// Formats a playback speed multiplier cleanly (e.g. `0.75x`, `1.0x`, `1.25x`, `2.0x`).
+/// Formats a playback speed multiplier cleanly (e.g. `0.75×`, `1.0×`, `1.25×`, `2.0×`).
 String evFormatPlaybackSpeed(double speed) {
   final safe = speed.isFinite && speed > 0 ? speed : 1.0;
   final rounded2 = (safe * 100).round();
   if (rounded2 % 10 == 0) {
-    return '${(rounded2 / 100).toStringAsFixed(1)}x';
+    return '${(rounded2 / 100).toStringAsFixed(1)}×';
   }
-  return '${(rounded2 / 100).toStringAsFixed(2)}x';
+  return '${(rounded2 / 100).toStringAsFixed(2)}×';
+}
+
+/// Steps up (`delta > 0`) or down (`delta < 0`) in [evPlaybackSpeedOptions] without wrapping.
+double evStepPlaybackSpeed(double current, int delta) {
+  if (evPlaybackSpeedOptions.isEmpty) return 1.0;
+  var closest = 0;
+  var minDiff = double.infinity;
+  for (var i = 0; i < evPlaybackSpeedOptions.length; i++) {
+    final diff = (evPlaybackSpeedOptions[i] - current).abs();
+    if (diff < minDiff) {
+      minDiff = diff;
+      closest = i;
+    }
+  }
+  final nextIdx = (closest + delta).clamp(0, evPlaybackSpeedOptions.length - 1);
+  return evPlaybackSpeedOptions[nextIdx];
 }
 
 /// Cycles to the next preset speed in [evPlaybackSpeedOptions].
@@ -396,28 +413,109 @@ bool evIsGenericEpisodeTitle(String title, {int? episodeNumber}) {
   return episodeNumber == null || digits.isEmpty || int.tryParse(digits) == episodeNumber;
 }
 
-/// Formats a concise episode heading for pause overlays (`第 N 集 · 集名` or `第 N 集`),
+/// Formats compact season/episode code (`S02E05` or `E05`), or `null` for non-episodes.
+String? evFormatSeasonEpisodeCode(MediaCard? item, PlayTarget target) {
+  final epNum = item?.episodeNumber ?? target.episodeNumber;
+  if (item?.kind != MediaKind.episode && epNum == null) return null;
+  final seasonNum =
+      item?.seasonNumber ?? _parseSeasonNumber(item?.seasonId ?? target.seasonId);
+  if (seasonNum != null && epNum != null) {
+    return 'S${seasonNum.toString().padLeft(2, '0')}E${epNum.toString().padLeft(2, '0')}';
+  }
+  if (epNum != null) return 'E${epNum.toString().padLeft(2, '0')}';
+  return null;
+}
+
+/// Returns the active chapter index (0-based), formatted code (`CH04`), and
+/// display name at [position], or `null` when [chapters] is empty.
+({int index, String code, String title})? evActiveChapterInfo(
+  List<ChapterMark> chapters,
+  Duration position,
+) {
+  if (chapters.isEmpty) return null;
+  var idx = 0;
+  for (var i = 0; i < chapters.length; i++) {
+    if (chapters[i].start <= position) idx = i;
+  }
+  final code = 'CH${(idx + 1).toString().padLeft(2, '0')}';
+  final title = evFormatChapterLabel(chapters[idx].name, index: idx) ?? '第 ${idx + 1} 章';
+  return (index: idx, code: code, title: title);
+}
+
+/// Short current-value label for the player bottom-bar subtitle chip (e.g. `中文`, `双语`, `英语`, `关闭`).
+String evFormatSubtitleChipLabel(PlaybackSnapshot snap) {
+  final selId = snap.selectedSubtitleId;
+  if (selId == null || selId.isEmpty) return '关闭';
+  final track = snap.subtitleTracks.where((t) => t.id == selId).firstOrNull;
+  if (track == null) return '字幕';
+  if (track.source == PlaybackTrackSource.ai) return 'AI 中字';
+  final lower = track.name.toLowerCase();
+  if (track.name.contains('双语') || lower.contains('bilingual') || lower.contains('dual')) {
+    return '双语';
+  }
+  final lang = evTrackLanguage(track.language, track.name);
+  if (lang.code == 'zh') return '中文';
+  if (lang.code == 'en') return '英语';
+  if (lang.code != null && lang.title.isNotEmpty) return lang.title;
+  return lang.title.isNotEmpty && lang.title != '未标明语言' ? lang.title : '字幕';
+}
+
+/// Short current-value label for the player bottom-bar audio chip (e.g. `英语 5.1`, `日语 2.0`).
+String evFormatAudioChipLabel(PlaybackSnapshot snap) {
+  final selId = snap.selectedAudioId;
+  final track = (selId != null
+          ? snap.audioTracks.where((t) => t.id == selId).firstOrNull
+          : null) ??
+      snap.audioTracks.firstOrNull;
+  if (track == null) return '音轨';
+  final lang = evTrackLanguage(track.language, track.name);
+  final langLabel = lang.code == 'en'
+      ? '英语'
+      : lang.code == 'zh'
+          ? '中文'
+          : (lang.code != null && lang.title.isNotEmpty)
+              ? lang.title
+              : (lang.title.isNotEmpty && lang.title != '未标明语言' ? lang.title : '音轨');
+  final rawLayout = track.layout?.trim() ?? '';
+  String? chLabel;
+  if (rawLayout.isNotEmpty) {
+    final m = RegExp(r'\b(\d+\.\d+)\b').firstMatch(rawLayout);
+    if (m != null) {
+      chLabel = m.group(1);
+    } else if (rawLayout.toLowerCase().contains('stereo')) {
+      chLabel = '2.0';
+    } else if (rawLayout.toLowerCase().contains('mono')) {
+      chLabel = '1.0';
+    }
+  }
+  return chLabel != null ? '$langLabel $chLabel' : langLabel;
+}
+
+/// Formats a concise episode heading for pause overlays (`S02E05 · 集名` or `第 N 集 · 集名`),
 /// or returns `null` for non-episodes.
 String? evFormatPauseEpisodeTitle(MediaCard? item, PlayTarget target) {
   final epNum = item?.episodeNumber ?? target.episodeNumber;
   final raw = item?.title.trim() ?? '';
   if (item?.kind == MediaKind.episode || epNum != null) {
-    if (epNum == null) return raw.isNotEmpty ? raw : null;
+    final code = evFormatSeasonEpisodeCode(item, target);
     final distinct = raw.isNotEmpty && !evIsGenericEpisodeTitle(raw, episodeNumber: epNum);
+    if (code != null) return distinct ? '$code · $raw' : code;
+    if (epNum == null) return raw.isNotEmpty ? raw : null;
     return distinct ? '第 $epNum 集 · $raw' : '第 $epNum 集';
   }
   return null;
 }
 
-/// Formats episode (`第 X 季 · 第 Y 集` + episode title) or movie (`年份` + `时长`) meta.
+/// Formats episode (`S02E05` + episode title) or movie (`年份` + `时长`) meta.
 ({String primary, String secondary}) evPlayerEpisodeMeta(
   MediaCard? item,
   PlayTarget target,
 ) {
   final epNum = item?.episodeNumber ?? target.episodeNumber;
   if (item?.kind == MediaKind.episode || epNum != null) {
+    final code = evFormatSeasonEpisodeCode(item, target);
     final seasonNum = item?.seasonNumber ?? _parseSeasonNumber(item?.seasonId ?? target.seasonId);
-    final primary = [if (seasonNum != null) '第 $seasonNum 季', if (epNum != null) '第 $epNum 集'].join(' · ');
+    final primary = code ?? [if (seasonNum != null) '第 $seasonNum 季', if (epNum != null) '第 $epNum 集'].join(' · ');
     final raw = item?.title.trim() ?? '';
     final secondary = epNum != null && evIsGenericEpisodeTitle(raw, episodeNumber: epNum) ? '' : raw;
     return (primary: primary, secondary: secondary);

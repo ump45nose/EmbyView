@@ -459,21 +459,29 @@ void main() {
     expect(session.resumeCalls, 1);
     expect(tester.widget<AnimatedOpacity>(find.ancestor(of: find.byKey(const Key('ev_player_pause_card')), matching: find.byType(AnimatedOpacity)).first).opacity, 0.0);
 
-    // 5. Keyboard shortcuts: Left/Right ±10s, Up/Down volume, M mute, F fullscreen
+    // 5. Keyboard shortcuts: Left/Right ±10s, Up/Down volume, M mute, F fullscreen, -/=/0 speed
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyEvent(LogicalKeyboardKey.equal);
+    await tester.sendKeyEvent(LogicalKeyboardKey.minus);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit0);
     await tester.pump(const Duration(milliseconds: 200));
     expect(session.seekByCalls, [const Duration(seconds: 10), const Duration(seconds: -10)]);
     expect(session.volumeCalls.length, 2);
     expect(session.muteCalls, [true]);
     expect(session.fullscreenCalls, [true]);
+    expect(session.speedCalls, [1.25, 1.0, 1.0]);
 
-    // 6. Open panel -> video frame insets for panel; typing in search box does not trigger Space shortcut
+    // 6. Subtitle chip opens quick popover; tapping style opens full right panel; typing in search box does not trigger Space
     await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('ev_player_popover_subs')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ev_pop_sub_style')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 800));
     expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).panelOpen, isTrue);
@@ -524,7 +532,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     expect(session.playNextFinish, [true]);
 
-    // 9. Final Esc exits player, closes session & subtitle panel, restores play button focus
+    // 9. Esc exits fullscreen FIRST (because step 5 entered fullscreen) without closing player!
+    expect(session.snapshot.fullscreen, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(session.snapshot.fullscreen, isFalse);
+    expect(find.byType(EvPlayerPage), findsOneWidget);
+    expect(session.closeCalls, 0);
+
+    // 10. Next Esc exits player, closes session & subtitle panel, restores play button focus
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.byType(EvPlayerPage), findsNothing);
@@ -608,13 +624,17 @@ void main() {
     final playerEl = tester.element(find.byType(EvPlayerPage));
     expect(EvTheme.of(playerEl).isPaper, isTrue);
 
-    // Verify terracotta play button (paper theme) and full subtitle panel (AI card + online search).
+    // Verify v2 cinema play button (#F5F5F7) even in paper theme, and subtitle popover -> full subtitle panel.
     final playBox = tester.widget<AnimatedContainer>(
       find.descendant(of: find.byKey(const Key('ev_player_play_pause')), matching: find.byType(AnimatedContainer)),
     );
-    expect((playBox.decoration as BoxDecoration).color, const Color(0xFFB5532F));
+    expect((playBox.decoration as BoxDecoration).color, const Color(0xFFF5F5F7));
 
     await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('ev_player_popover_subs')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ev_pop_sub_style')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 800));
     expect(find.byKey(const Key('ev_ai_card')), findsOneWidget);
@@ -886,9 +906,11 @@ void main() {
     expect(closed, 0);
     expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).panelOpen, isFalse);
 
-    // Re-open panel and trigger EvMenuAction.back via shell controller: still closes panel first.
+    // Re-open panel via subtitle popover -> style and trigger EvMenuAction.back via shell controller: still closes panel first.
     await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
-    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.byKey(const Key('ev_pop_sub_style')));
+    await tester.pump(const Duration(milliseconds: 250));
     expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).panelOpen, isTrue);
 
     final shell = EvShellController();
@@ -949,19 +971,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_player_bottom_sheet')), findsOneWidget);
     expect(find.byKey(const Key('ev_sheet_pane_chapters')), findsOneWidget);
-    expect(find.text('片头'), findsOneWidget);
-    expect(find.text('第 2 章'), findsOneWidget);
-    expect(find.text('决战时刻'), findsOneWidget);
+    expect(find.text('1 · 片头'), findsOneWidget);
+    expect(find.text('2 · 第 2 章'), findsOneWidget);
+    expect(find.text('3 · 决战时刻'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('ev_sheet_chapter_2')));
     await tester.pump();
     expect(session.seekCalls, [const Duration(minutes: 12)]);
     expect(find.text('已跳转至 12:00'), findsOneWidget);
 
-    // Opening right panel closes bottom sheet; 4-tab adaptive header expands active tab.
+    // Opening subtitle popover closes bottom sheet; style opens right panel with 4-tab adaptive header.
     await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
     await tester.pumpAndSettle();
     expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).sheetOpen, isFalse);
+    await tester.tap(find.byKey(const Key('ev_pop_sub_style')));
+    await tester.pumpAndSettle();
     expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).panelOpen, isTrue);
     final activeTabW = tester.getSize(find.byKey(const Key('ev_panel_tab_subs'))).width;
     final inactiveTabW = tester.getSize(find.byKey(const Key('ev_panel_tab_audio'))).width;
@@ -1070,14 +1094,29 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 900));
 
-    // 1. Quick speed button cycles 1.0 -> 1.25 and displays toast
+    // 1. Quick speed button opens speed popover; tapping 1.25× sets speed and closes popover
     expect(find.byKey(const Key('ev_player_speed')), findsOneWidget);
     await tester.tap(find.byKey(const Key('ev_player_speed')));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_player_popover_speed')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ev_pop_speed_1.25')));
+    await tester.pumpAndSettle();
     expect(session.speedCalls, [1.25]);
-    expect(find.text('播放倍速 1.25x'), findsOneWidget);
+    expect(find.text('播放倍速 1.25×'), findsOneWidget);
+    expect(find.byKey(const Key('ev_player_popover_speed')), findsNothing);
 
-    // 2. Top-right tech pill opens stats popover; tapping blank area closes it WITHOUT pausing playback
+    // 1b. Keyboard C / V toggle subtitle & audio quick popovers directly
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_player_popover_subs')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_player_popover_audio')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_player_popover_audio')), findsNothing);
+
+    // 2. Top-right stats button opens stats popover; tapping blank area closes it WITHOUT pausing playback
     await tester.tap(find.byKey(const Key('ev_player_tech_pill')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_stats_popover')), findsOneWidget);
@@ -1098,8 +1137,10 @@ void main() {
     expect(find.byKey(const Key('ev_stats_popover')), findsNothing);
     expect(find.byType(EvPlayerPage), findsOneWidget);
 
-    // 3. Open panel -> switch to Video tab -> set speed 0.75 & zoom mode fill
+    // 3. Open panel via subtitle popover -> switch to Video tab -> set speed 0.75 & zoom mode fill
     await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ev_pop_sub_style')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ev_panel_tab_video')));
     await tester.pumpAndSettle();

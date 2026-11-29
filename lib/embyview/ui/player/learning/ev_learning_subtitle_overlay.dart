@@ -9,7 +9,6 @@ import 'package:moonfin/embyview/ui/player/learning/ev_word_details.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
 const _kWhite = Color(0xFFFFFFFF);
-const _kTerracotta = Color(0xFFD97757);
 const _kTerracottaDeep = Color(0xFFB5532F);
 
 /// Interactive bilingual subtitle overlay rendered over video during Learning Mode.
@@ -21,6 +20,7 @@ class EvLearningSubtitleOverlay extends StatelessWidget {
     required this.controller,
     required this.controlsVisible,
     required this.panelOpen,
+    this.bottomOffset,
     this.scrubHovering = false,
     this.creditsActive = false,
     this.hidden = false,
@@ -32,6 +32,7 @@ class EvLearningSubtitleOverlay extends StatelessWidget {
   final EvLearningController controller;
   final bool controlsVisible;
   final bool panelOpen;
+  final double? bottomOffset;
   final bool scrubHovering;
   final bool creditsActive;
   final bool hidden;
@@ -64,17 +65,17 @@ class EvLearningSubtitleOverlay extends StatelessWidget {
         }
         final theme = EvTheme.of(context);
         final scale = EvScale.of(context);
-        final bottomOffset = controlsVisible
-            ? scale.rem(13.5)
-            : scale.rem(4.25);
+        // Learning subtitle height stays fixed regardless of controls visibility
+        // so words never jump away from the pointer while hovering or clicking.
+        final resolvedBottom = bottomOffset ?? scale.rem(10.5);
 
         return AnimatedPositioned(
           key: const Key('ev_learning_subtitle_overlay'),
-          duration: const Duration(milliseconds: 450),
-          curve: EvCurves.out,
+          duration: const Duration(milliseconds: 350),
+          curve: const Cubic(0.2, 0.8, 0.2, 1.0),
           left: scale.rem(1.5),
           right: panelOpen ? scale.rem(30.5) : scale.rem(1.5),
-          bottom: bottomOffset,
+          bottom: resolvedBottom,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -83,7 +84,7 @@ class EvLearningSubtitleOverlay extends StatelessWidget {
                   padding: EdgeInsets.only(bottom: scale.rem(0.75)),
                   child: _FloatingLookupCard(
                     controller: ctrl,
-                    maxHeight: (scale.size.height - bottomOffset - scale.rem(7))
+                    maxHeight: (scale.size.height - resolvedBottom - scale.rem(7))
                         .clamp(scale.rem(6), scale.rem(26))
                         .toDouble(),
                     onOpenPanel: onOpenLearningPanel,
@@ -152,10 +153,13 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
 
     var wordOrdinal = -1;
     final hasTranslation = cue.translation?.trim().isNotEmpty == true;
-    final wantTranslation = mask == LearningMaskMode.bilingual || revealAll;
-    final showTranslation = hasTranslation && wantTranslation;
+    final unmaskedTranslation =
+        mask == LearningMaskMode.bilingual || revealAll || _cueHovered;
+    final showBlurredTranslation =
+        hasTranslation && mask == LearningMaskMode.foreignOnly && !unmaskedTranslation;
+    final showTranslation = hasTranslation && unmaskedTranslation;
     final showTranslating =
-        !hasTranslation && wantTranslation && controller.translatingCurrentCue;
+        !hasTranslation && (mask == LearningMaskMode.bilingual || revealAll) && controller.translatingCurrentCue;
 
     final foreignBase =
         (theme.isPaper
@@ -206,28 +210,30 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
       },
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: scale.rem(54.0)),
-        child: AnimatedContainer(
-          key: Key('ev_learning_cue_${cue.id}'),
-          duration: const Duration(milliseconds: 180),
-          padding: EdgeInsets.symmetric(
-            horizontal: scale.rem(1.125),
-            vertical: scale.rem(0.5625),
-          ),
-          decoration: BoxDecoration(
-            color: showBackdrop
-                ? const Color(0xAD101014)
-                : const Color(0x00000000),
-            borderRadius: BorderRadius.circular(scale.rem(0.875)),
-            border: Border.all(
-              color: controller.loopingCue?.id == cue.id
-                  ? (theme.isPaper
-                        ? _kTerracotta.withValues(alpha: 0.75)
-                        : const Color(0x66FFFFFF))
-                  : showBackdrop
-                  ? const Color(0x21FFFFFF)
-                  : const Color(0x00000000),
-            ),
-          ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(scale.rem(1.0)),
+          child: BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+            child: AnimatedContainer(
+              key: Key('ev_learning_cue_${cue.id}'),
+              duration: const Duration(milliseconds: 180),
+              padding: EdgeInsets.symmetric(
+                horizontal: scale.rem(1.6),
+                vertical: scale.rem(0.9),
+              ),
+              decoration: BoxDecoration(
+                color: showBackdrop
+                    ? const Color(0x99101014)
+                    : const Color(0x6B000000),
+                borderRadius: BorderRadius.circular(scale.rem(1.0)),
+                border: Border.all(
+                  color: controller.loopingCue?.id == cue.id
+                      ? const Color(0x99F3B48F)
+                      : showBackdrop
+                      ? const Color(0x24FFFFFF)
+                      : const Color(0x00000000),
+                ),
+              ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -274,11 +280,9 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                               );
 
                               final bg = isSelected || isFocused
-                                  ? (theme.isPaper
-                                        ? _kTerracottaDeep
-                                        : const Color(0x4DFFFFFF))
+                                  ? const Color(0x38F3B48F)
                                   : isHovered
-                                  ? const Color(0x2EFFFFFF)
+                                  ? const Color(0x2EF3B48F)
                                   : const Color(0x00000000);
 
                               return MouseRegion(
@@ -305,22 +309,18 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                                     decoration: BoxDecoration(
                                       color: bg,
                                       borderRadius: BorderRadius.circular(
-                                        scale.rem(0.35),
+                                        scale.rem(0.25),
                                       ),
                                       border: isFocused
                                           ? Border.all(
-                                              color: theme.isPaper
-                                                  ? const Color(0xFFFFD6C4)
-                                                  : const Color(0xCCFFFFFF),
+                                              color: const Color(0xFFF3B48F),
                                               width: 1.5,
                                             )
-                                          : isSaved && !isSelected
-                                          ? Border(
+                                          : (isSelected || isHovered || isSaved)
+                                          ? const Border(
                                               bottom: BorderSide(
-                                                color: theme.isPaper
-                                                    ? _kTerracotta
-                                                    : const Color(0xB3FFFFFF),
-                                                width: 1.75,
+                                                color: Color(0xFFF3B48F),
+                                                width: 2.0,
                                               ),
                                             )
                                           : null,
@@ -346,7 +346,7 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                     overflow: TextOverflow.ellipsis,
                     style: theme
                         .bodyStyle(
-                          scale.font(1.125),
+                          scale.font(1.25),
                           fontWeight: FontWeight.w500,
                           color: const Color(0xE6F5F5F7),
                           height: 1.35,
@@ -360,6 +360,26 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                             ),
                           ],
                         ),
+                  ),
+                )
+              else if (showBlurredTranslation)
+                Padding(
+                  padding: EdgeInsets.only(top: scale.rem(0.375)),
+                  child: ImageFiltered(
+                    key: const Key('ev_learning_cue_translation_masked'),
+                    imageFilter: ui.ImageFilter.blur(sigmaX: 5.0, sigmaY: 5.0),
+                    child: Text(
+                      cue.translation!,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.bodyStyle(
+                        scale.font(1.25),
+                        fontWeight: FontWeight.w500,
+                        color: const Color(0x8CFFFFFF),
+                        height: 1.35,
+                      ),
+                    ),
                   ),
                 )
               else if (showTranslating)
@@ -389,6 +409,8 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                   ),
                 ),
             ],
+          ),
+            ),
           ),
         ),
       ),

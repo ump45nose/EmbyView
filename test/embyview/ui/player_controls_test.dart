@@ -246,7 +246,7 @@ void main() {
         ep,
         const PlayTarget(itemId: 'ep9', seasonId: 'sea1', episodeNumber: 9),
       );
-      expect(epMeta.primary, '第 1 季 · 第 9 集');
+      expect(epMeta.primary, 'S01E09');
       expect(epMeta.secondary, '出征的号角');
 
       final genericEp = _sampleEpisode(title: '第 9 集', seasonId: 'opaque_uuid');
@@ -254,7 +254,7 @@ void main() {
         genericEp,
         const PlayTarget(itemId: 'ep9', episodeNumber: 9),
       );
-      expect(genericMeta.primary, '第 9 集');
+      expect(genericMeta.primary, 'E09');
       expect(genericMeta.secondary, '');
 
       final unnumbered = evPlayerEpisodeMeta(
@@ -264,7 +264,7 @@ void main() {
       final nonDuplicate = evPlayerEpisodeMeta(
         _sampleEpisode(seasonId: '12', episodeNumber: 2, title: '第 3 集'), const PlayTarget(itemId: '20806'),
       );
-      expect(nonDuplicate, (primary: '第 2 集', secondary: '第 3 集'));
+      expect(nonDuplicate, (primary: 'E02', secondary: '第 3 集'));
 
       final movie = _sampleMovie();
       final movieMeta = evPlayerEpisodeMeta(
@@ -274,15 +274,56 @@ void main() {
       expect(movieMeta.primary, '2024');
       expect(movieMeta.secondary, '166 分钟');
 
-      expect(evFormatPlaybackSpeed(0.5), '0.5x');
-      expect(evFormatPlaybackSpeed(0.75), '0.75x');
-      expect(evFormatPlaybackSpeed(1.0), '1.0x');
-      expect(evFormatPlaybackSpeed(1.25), '1.25x');
-      expect(evFormatPlaybackSpeed(1.5), '1.5x');
-      expect(evFormatPlaybackSpeed(2.0), '2.0x');
+      expect(evFormatPlaybackSpeed(0.5), '0.5×');
+      expect(evFormatPlaybackSpeed(0.75), '0.75×');
+      expect(evFormatPlaybackSpeed(1.0), '1.0×');
+      expect(evFormatPlaybackSpeed(1.25), '1.25×');
+      expect(evFormatPlaybackSpeed(1.5), '1.5×');
+      expect(evFormatPlaybackSpeed(2.0), '2.0×');
+      expect(evStepPlaybackSpeed(1.0, 1), 1.25);
+      expect(evStepPlaybackSpeed(1.0, -1), 0.75);
+      expect(evStepPlaybackSpeed(0.5, -1), 0.5);
+      expect(evStepPlaybackSpeed(2.0, 1), 2.0);
       expect(evNextPlaybackSpeed(1.0), 1.25);
       expect(evNextPlaybackSpeed(2.0), 0.5);
       expect(evNextPlaybackSpeed(0.75), 1.0);
+      expect(
+        evActiveChapterInfo(
+          const [
+            ChapterMark(start: Duration(minutes: 2), name: '片头曲'),
+            ChapterMark(start: Duration(minutes: 8), name: '城墙夜战'),
+          ],
+          const Duration(minutes: 9),
+        ),
+        (index: 1, code: 'CH02', title: '城墙夜战'),
+      );
+      expect(evFormatSubtitleChipLabel(_sampleSnapshot()), '关闭');
+      expect(
+        evFormatSubtitleChipLabel(
+          PlaybackSnapshot(
+            generation: 1,
+            target: const PlayTarget(itemId: 'ep9'),
+            selectedSubtitleId: 'zh',
+            subtitleTracks: const [
+              PlaybackTrack(id: 'zh', name: '简体中文', language: 'chi', source: PlaybackTrackSource.embedded),
+            ],
+          ),
+        ),
+        '中文',
+      );
+      expect(
+        evFormatAudioChipLabel(
+          PlaybackSnapshot(
+            generation: 1,
+            target: const PlayTarget(itemId: 'ep9'),
+            selectedAudioId: 'en',
+            audioTracks: const [
+              PlaybackTrack(id: 'en', name: 'English', language: 'eng', layout: '5.1', source: PlaybackTrackSource.embedded),
+            ],
+          ),
+        ),
+        '英语 5.1',
+      );
       expect(evZoomModeLabel(VideoZoomMode.fit), '适应');
       expect(evZoomModeLabel(VideoZoomMode.fill), '铺满');
       expect(evZoomModeLabel(VideoZoomMode.stretch), '拉伸');
@@ -676,10 +717,9 @@ void main() {
   });
 
   group('C5.3: EvPlayerControls', () {
-    testWidgets('episode heading uses series art or name, real season number and a distinct episode title', (tester) async {
+    testWidgets('episode heading uses series name, SxxExx code and distinct episode title, with top-right stats icon', (tester) async {
       _setViewport(tester, const Size(1440, 900));
       const series = '北斗神拳 拳王军杂兵们的挽歌';
-      const secondary = '第 1 季 · 第 2 集';
       Future<void> show(String title, {bool logo = false}) async {
         final card = MediaCard(
           id: '20806', kind: MediaKind.episode, title: title, seriesId: '20800', seriesName: series,
@@ -696,14 +736,12 @@ void main() {
       await show('第2集');
       final top = find.byKey(const Key('ev_player_top_title'));
       expect(find.descendant(of: top, matching: find.text(series)), findsOneWidget);
-      expect(find.descendant(of: top, matching: find.text(secondary)), findsOneWidget);
+      expect(find.descendant(of: top, matching: find.text('S01E02')), findsOneWidget);
       expect(find.text('第2集'), findsNothing);
-      expect(find.text('1080p · DD+ 2.0'), findsOneWidget);
+      expect(find.byKey(const Key('ev_player_tech_pill')), findsOneWidget);
       expect(find.textContaining('115 直连'), findsNothing);
       await show('挽歌', logo: true);
-      expect(find.descendant(of: top, matching: find.byType(Image)), findsOneWidget);
-      expect(find.descendant(of: top, matching: find.text(series)), findsNothing);
-      expect(find.descendant(of: top, matching: find.text('$secondary · 挽歌')), findsOneWidget);
+      expect(find.descendant(of: top, matching: find.text('S01E02　挽歌')), findsOneWidget);
     });
 
     for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
@@ -738,12 +776,11 @@ void main() {
             expect(tester.takeException(), isNull);
             expect(find.byKey(const Key('ev_player_back')), findsOneWidget);
             expect(find.byKey(const Key('ev_player_tech_pill')), findsOneWidget);
-            expect(
-              find.byKey(const Key('ev_player_bottom_title')),
-              findsOneWidget,
-            );
+            expect(find.byKey(const Key('ev_player_top_title')), findsOneWidget);
             expect(find.byKey(const Key('ev_player_play_pause')), findsOneWidget);
             expect(find.byKey(const Key('ev_player_next')), findsOneWidget);
+            expect(find.byKey(const Key('ev_player_episodes')), findsOneWidget);
+            expect(find.text('CH01'), findsOneWidget);
 
             // Switch to panelOpen = true
             await tester.pumpWidget(
@@ -763,10 +800,6 @@ void main() {
             await tester.pump(const Duration(milliseconds: 650));
             expect(tester.takeException(), isNull);
             expect(
-              find.byKey(const Key('ev_player_bottom_title')),
-              findsNothing,
-            );
-            expect(
               find.byKey(const Key('ev_player_top_title')),
               findsOneWidget,
             );
@@ -783,10 +816,10 @@ void main() {
               techRect.right,
               lessThanOrEqualTo(size.width - scale.rem(29.0) + 1.0),
             );
-            expect(scrubRect.left, closeTo(scale.rem(2.5), 1.5));
+            expect(scrubRect.left, closeTo(scale.rem(2.0), 1.5));
             expect(
               scrubRect.right,
-              closeTo(size.width - scale.rem(31.5), 1.5),
+              closeTo(size.width - scale.rem(31.0), 1.5),
             );
           },
         );
@@ -885,17 +918,6 @@ void main() {
         await tester.pump(const Duration(milliseconds: 250));
         expect(find.byKey(const ValueKey('play')), findsOneWidget);
 
-        // Pause card hides bottom title opacity
-        final titleOpacity = tester.widget<AnimatedOpacity>(
-          find
-              .ancestor(
-                of: find.byKey(const Key('ev_player_bottom_title')),
-                matching: find.byType(AnimatedOpacity),
-              )
-              .first,
-        );
-        expect(titleOpacity.opacity, 0.0);
-
         // Nonce increment triggers spin animation without error
         await tester.pumpWidget(
           buildControls(
@@ -938,7 +960,7 @@ void main() {
       },
     );
 
-    testWidgets('paper theme applies terracotta play button and ink active state', (
+    testWidgets('player always uses dark cinema styling even in paper theme, with tooltips in 名字 · 键 format', (
       tester,
     ) async {
       _setViewport(tester, const Size(1440, 900));
@@ -970,7 +992,7 @@ void main() {
       );
       expect(
         (playBox.decoration as BoxDecoration).color,
-        const Color(0xFFB5532F),
+        const Color(0xFFF5F5F7),
       );
 
       final a4kContainer = tester.widget<Container>(
@@ -979,10 +1001,15 @@ void main() {
           matching: find.byType(Container),
         ),
       );
-      expect(
-        (a4kContainer.decoration as BoxDecoration).color,
-        const Color(0xFF141413),
+      expect((a4kContainer.decoration as BoxDecoration).gradient, isNotNull);
+
+      final fullTip = tester.widget<Tooltip>(
+        find.descendant(
+          of: find.byKey(const Key('ev_player_fullscreen')),
+          matching: find.byType(Tooltip),
+        ),
       );
+      expect(fullTip.message, '全屏 · F');
     });
 
     test('evFormatChapterLabel localizes generic English chapter markers, repairs UTF-8-as-GBK mojibake, and keeps normal Chinese titles', () {
@@ -1028,7 +1055,7 @@ void main() {
       expect(evFormatChapterLabel('Tokyo Rain'), 'Tokyo Rain');
     });
 
-    testWidgets('always shows bottom sheet toggle button, highlights when sheetOpen, and hides scrub bar/title', (tester) async {
+    testWidgets('always shows drawer toggle buttons, highlights when sheetOpen, and keeps scrub bar visible', (tester) async {
       _setViewport(tester, const Size(1440, 900));
 
       for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
@@ -1049,11 +1076,12 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 200));
         expect(tester.takeException(), isNull, reason: 'mode=$mode');
+        expect(find.byKey(const Key('ev_player_episodes')), findsOneWidget);
         expect(find.byKey(const Key('ev_player_chapters')), findsOneWidget);
         expect(find.byKey(const Key('ev_player_cast')), findsOneWidget);
         expect(find.byKey(const Key('ev_player_tab_chapters')), findsNothing);
-        expect(find.byKey(const Key('ev_player_scrub_bar')), findsNothing);
-        expect(find.byKey(const Key('ev_player_bottom_title')), findsNothing);
+        // v2: scrub bar stays visible even when drawer is open.
+        expect(find.byKey(const Key('ev_player_scrub_bar')), findsOneWidget);
         expect(
           tester.widget<Semantics>(
             find.descendant(
@@ -1073,37 +1101,15 @@ void main() {
           isFalse,
         );
 
+        await tester.tap(find.byKey(const Key('ev_player_episodes')));
         await tester.tap(find.byKey(const Key('ev_player_chapters')));
         await tester.tap(find.byKey(const Key('ev_player_cast')));
         await tester.pump();
-        expect(toggledTabs, ['chapters', 'cast']);
+        expect(toggledTabs, ['episodes', 'chapters', 'cast']);
       }
-
-      // Still visible when there are no chapters and sheet is closed; info trigger works too.
-      var infoToggles = 0;
-      await tester.pumpWidget(
-        _harness(
-          child: EvPlayerControls(
-            snapshot: _sampleSnapshot(chapters: const []),
-            visible: true,
-            panelOpen: false,
-            sheetOpen: false,
-            onToggleInfo: () => infoToggles++,
-            onSeek: (_) {},
-          ),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(find.byKey(const Key('ev_player_chapters')), findsOneWidget);
-      expect(find.byKey(const Key('ev_player_cast')), findsOneWidget);
-      expect(find.byKey(const Key('ev_player_info_btn')), findsOneWidget);
-      expect(find.byKey(const Key('ev_player_scrub_bar')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('ev_player_info_btn')));
-      await tester.pump();
-      expect(infoToggles, 1);
     });
 
-    testWidgets('quick speed button cycles speed presets, highlights non-1.0x, and tech pill toggles stats', (tester) async {
+    testWidgets('quick speed button formats × suffix, highlights non-1.0×, and stats button toggles stats', (tester) async {
       _setViewport(tester, const Size(1440, 900));
 
       for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
@@ -1144,7 +1150,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
 
         expect(find.byKey(const Key('ev_player_speed')), findsOneWidget);
-        expect(find.text('1.0x'), findsOneWidget);
+        expect(find.text('1.0×'), findsOneWidget);
         expect(
           tester.widget<Semantics>(
             find.descendant(
@@ -1158,7 +1164,7 @@ void main() {
         await tester.tap(find.byKey(const Key('ev_player_speed')));
         await tester.pump();
         expect(speeds.last, 1.25);
-        expect(find.text('1.25x'), findsOneWidget);
+        expect(find.text('1.25×'), findsOneWidget);
         expect(
           tester.widget<Semantics>(
             find.descendant(

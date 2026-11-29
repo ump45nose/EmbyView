@@ -1014,14 +1014,14 @@ void main() {
         expect(slotRenderedOpacity(1), 1.0);
 
         // 2. Preview backdrop switches 1 -> 0: slot 0 moves to top (not occluded by slot 1)
-        //    and fades in with 240ms / EvCurves.out, reaching 1.0 within 240ms.
+        //    and fades in with 450ms / EvCurves.out, reaching 1.0 within 450ms.
         stage
           ..setVeilLifted(true)
           ..setPreviewBackdrop(_card('ep-1').art.stage);
         await tester.pump();
         expect(backdropStack().children[0].key, const ValueKey<String>('ev_stage_slot_1'));
         expect(backdropStack().children[1].key, const ValueKey<String>('ev_stage_slot_0'));
-        expect(slotAnimatedOpacity(0).duration, const Duration(milliseconds: 240));
+        expect(slotAnimatedOpacity(0).duration, const Duration(milliseconds: 450));
         expect(slotAnimatedOpacity(0).curve, EvCurves.out);
         expect(slotAnimatedOpacity(0).opacity, 1.0);
         expect(
@@ -1032,12 +1032,17 @@ void main() {
           findsOneWidget,
         );
 
-        await tester.pump(const Duration(milliseconds: 240));
+        await tester.pump(const Duration(milliseconds: 450));
         expect(slotRenderedOpacity(0), 1.0);
         expect(slotRenderedOpacity(1), 0.0);
 
-        // Veil lift completes by 260ms total (240ms + 20ms).
-        await tester.pump(const Duration(milliseconds: 20));
+        // Unwatched preview sets previewBlur=true and clears it on clearPreviewBackdrop.
+        stage.setPreviewBackdrop(_card('ep-2').art.stage, blurred: true);
+        await tester.pump();
+        expect(stage.previewBlur, isTrue);
+        expect(find.byType(ImageFiltered), findsOneWidget);
+
+        // Veil lift completes by 260ms total.
         final liftedVeil = tester.widget<ColoredBox>(find.byKey(const Key('ev_stage_veil_fill')));
         expect(liftedVeil.color.a, closeTo(0.30, 0.01));
         expect(
@@ -1054,10 +1059,11 @@ void main() {
           ..setVeilLifted(false)
           ..clearPreviewBackdrop();
         await tester.pump();
-        expect(backdropStack().children[0].key, const ValueKey<String>('ev_stage_slot_0'));
-        expect(backdropStack().children[1].key, const ValueKey<String>('ev_stage_slot_1'));
-        expect(slotAnimatedOpacity(1).duration, EvDurations.crossfade);
-        expect(slotAnimatedOpacity(1).curve, EvCurves.soft);
+        expect(stage.previewBlur, isFalse);
+        expect(backdropStack().children[0].key, const ValueKey<String>('ev_stage_slot_1'));
+        expect(backdropStack().children[1].key, const ValueKey<String>('ev_stage_slot_0'));
+        expect(slotAnimatedOpacity(0).duration, EvDurations.crossfade);
+        expect(slotAnimatedOpacity(0).curve, EvCurves.soft);
 
         await tester.pump(const Duration(milliseconds: 300));
         final loweringVeil = tester.widget<ColoredBox>(find.byKey(const Key('ev_stage_veil_fill')));

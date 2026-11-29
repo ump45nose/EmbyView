@@ -621,8 +621,11 @@ void main() {
     await tester.pump();
     expect(session.seeks, contains(const Duration(seconds: 10)));
 
-    // Open Learning side panel tab (only 3 chips: loop, autopause, hoverpause; no slow chip).
-    await tester.tap(find.byKey(const Key('ev_learn_osd_panel')));
+    // Open Learning side panel tab via learning menu popover (ev_player_learning -> ev_pop_learn_settings).
+    await tester.tap(find.byKey(const Key('ev_player_learning')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_player_popover_learn')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ev_pop_learn_settings')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_learning_tab')), findsOneWidget);
     expect(find.byKey(const Key('ev_learn_chip_loop')), findsOneWidget);
@@ -989,90 +992,36 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
     await tester.pumpAndSettle();
 
-    // Locked via K after opening: Lock top bar mounted, but BOTH exit and unlock
-    // icons stay completely hidden (not painted) until the pointer moves near them.
+    // Locked via K after opening: v2 lock screen shows only top-right 「已锁定」 pill.
     expect(find.byKey(const Key('ev_lock_top_bar')), findsOneWidget);
     expect(find.byKey(const Key('ev_lock_unlock')), findsOneWidget);
-    expect(find.byKey(const Key('ev_lock_exit_player')), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byKey(const Key('ev_lock_exit_player')),
-        matching: find.byType(Opacity),
-      ),
-      findsNothing,
-    );
-    expect(
-      find.descendant(
-        of: find.byKey(const Key('ev_lock_unlock')),
-        matching: find.byType(Opacity),
-      ),
-      findsNothing,
-    );
+    expect(find.byKey(const Key('ev_lock_exit_player')), findsNothing);
 
-    // Moving mouse near the exit button reveals ONLY exit, keeping unlock hidden.
+    // After 2.4s idle, the lock pill dims to 0.42; hovering brightens back to 1.0.
+    await tester.pump(const Duration(milliseconds: 2500));
+    await tester.pumpAndSettle();
+    final dimmedOpacity = tester.widget<AnimatedOpacity>(
+      find.descendant(
+        of: find.byKey(const Key('ev_lock_top_bar')),
+        matching: find.byType(AnimatedOpacity),
+      ).first,
+    );
+    expect(dimmedOpacity.opacity, closeTo(0.42, 0.05));
+
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: const Offset(640, 450));
     await tester.pumpAndSettle();
-    await mouse.moveTo(tester.getCenter(find.byKey(const Key('ev_lock_exit_zone'))));
+    await mouse.moveTo(tester.getCenter(find.byKey(const Key('ev_lock_unlock'))));
     await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<Opacity>(
-            find.descendant(
-              of: find.byKey(const Key('ev_lock_exit_player')),
-              matching: find.byType(Opacity),
-            ),
-          )
-          .opacity,
-      greaterThanOrEqualTo(0.8),
-    );
-    expect(
+    final hoveredOpacity = tester.widget<AnimatedOpacity>(
       find.descendant(
-        of: find.byKey(const Key('ev_lock_unlock')),
-        matching: find.byType(Opacity),
-      ),
-      findsNothing,
+        of: find.byKey(const Key('ev_lock_top_bar')),
+        matching: find.byType(AnimatedOpacity),
+      ).first,
     );
-
-    // Moving mouse near the unlock button reveals ONLY unlock and hides exit again.
-    await mouse.moveTo(tester.getCenter(find.byKey(const Key('ev_lock_unlock_zone'))));
-    await tester.pumpAndSettle();
-    expect(
-      find.descendant(
-        of: find.byKey(const Key('ev_lock_exit_player')),
-        matching: find.byType(Opacity),
-      ),
-      findsNothing,
-    );
-    expect(
-      tester
-          .widget<Opacity>(
-            find.descendant(
-              of: find.byKey(const Key('ev_lock_unlock')),
-              matching: find.byType(Opacity),
-            ),
-          )
-          .opacity,
-      greaterThanOrEqualTo(0.8),
-    );
-
-    // Moving mouse back to video center hides BOTH controls completely.
+    expect(hoveredOpacity.opacity, closeTo(1.0, 0.05));
     await mouse.moveTo(const Offset(640, 450));
     await tester.pumpAndSettle();
-    expect(
-      find.descendant(
-        of: find.byKey(const Key('ev_lock_exit_player')),
-        matching: find.byType(Opacity),
-      ),
-      findsNothing,
-    );
-    expect(
-      find.descendant(
-        of: find.byKey(const Key('ev_lock_unlock')),
-        matching: find.byType(Opacity),
-      ),
-      findsNothing,
-    );
     await mouse.removePointer();
 
     // Clicking a word in Lock mode looks it up & auto-saves WITHOUT pausing playback!
@@ -1098,11 +1047,14 @@ void main() {
     expect(find.byKey(const Key('ev_lock_top_bar')), findsNothing);
     expect(find.byKey(const Key('ev_player_lock')), findsOneWidget);
 
-    // Re-lock via independent lock icon button, then tap exit icon to exit player.
+    // Re-lock via independent lock icon button, then tap unlock pill to unlock, and back button to exit.
     await tester.tap(find.byKey(const Key('ev_player_lock')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_lock_top_bar')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('ev_lock_exit_player')));
+    await tester.tap(find.byKey(const Key('ev_lock_unlock')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_lock_top_bar')), findsNothing);
+    await tester.tap(find.byKey(const Key('ev_player_back')));
     await tester.pump();
     expect(exited, isTrue);
   });
@@ -1441,7 +1393,9 @@ void main() {
     await tester.tap(find.byKey(const Key('ev_floating_save_btn')));
     await tester.pumpAndSettle();
     final id = learning.vocab.single.id;
-    await tester.tap(find.byKey(const Key('ev_learn_osd_panel')));
+    await tester.tap(find.byKey(const Key('ev_player_learning')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ev_pop_learn_settings')));
     await tester.pumpAndSettle();
     expect(find.descendant(of: find.byKey(const Key('ev_embedded_save_btn')), matching: find.text('移出生词本')), findsOneWidget);
     await tester.tap(find.byKey(const Key('ev_learn_subtab_vocab')));
@@ -1781,7 +1735,9 @@ void main() {
       for (final text in ['昏昏欲睡的（本机词典）', 'GRE', '常用', '第 4200 位', '词形  比较级 drowsier', '经典台词用词']) {
         expect(tester.widget<Text>(find.text(text)).style?.fontSize, greaterThanOrEqualTo(minFont));
       }
-      await tester.tap(find.byKey(const Key('ev_learn_osd_panel')));
+      await tester.tap(find.byKey(const Key('ev_player_learning')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ev_pop_learn_settings')));
       await tester.pumpAndSettle();
       for (final text in ['昏昏欲睡的（本机词典）', 'GRE', '第 4200 位', '经典台词用词']) {
         expect(tester.widget<Text>(find.text(text)).style?.fontSize, greaterThanOrEqualTo(minFont));
@@ -2049,12 +2005,14 @@ void main() {
     // Immediately enters foreign-only learning mode and requests hideNative: true
     // so the next embedded Chinese line will not flash natively.
     expect(find.byKey(const Key('ev_player_learning_bar')), findsOneWidget);
-    expect(find.byKey(const Key('ev_learn_osd_exit')), findsOneWidget);
     expect(session.suppressions, contains(true));
     expect(session.suppressions.last, isTrue);
 
-    // Tapping the dedicated "退出外语" button exits learning mode and restores native subtitles.
-    await tester.tap(find.byKey(const Key('ev_learn_osd_exit')));
+    // Open learning menu popover via ev_player_learning and tap 「退出外语学习」 to exit and restore native subtitles.
+    await tester.tap(find.byKey(const Key('ev_player_learning')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_pop_learn_exit')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ev_pop_learn_exit')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_player_learning_bar')), findsNothing);
     expect(session.suppressions.last, isFalse);
@@ -2251,14 +2209,14 @@ void main() {
     final cue1Finder = find.byKey(const Key('ev_learning_cue_c1'));
     expect(cue1Finder, findsOneWidget);
 
-    // Move mouse over cue 1 -> dark hover backdrop appears.
+    // Move mouse over cue 1 -> darker hover backdrop appears.
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
     addTearDown(mouse.removePointer);
     await mouse.moveTo(tester.getCenter(cue1Finder));
     await tester.pumpAndSettle();
     final cue1Box = tester.widget<AnimatedContainer>(cue1Finder);
-    expect((cue1Box.decoration as BoxDecoration).color, const Color(0xAD101014));
+    expect((cue1Box.decoration as BoxDecoration).color, const Color(0x99101014));
 
     // Cue 1 ends while pointer was hovering (advance into gap at 8s), then move pointer away.
     session.emit(PlaybackSnapshot(
@@ -2278,7 +2236,7 @@ void main() {
     await mouse.moveTo(const Offset(20, 20));
     await tester.pumpAndSettle();
 
-    // Cue 2 appears while mouse is far away -> backdrop must be transparent (not stuck selected).
+    // Cue 2 appears while mouse is far away -> returns to resting frosted pill backdrop (not stuck hovered).
     session.emit(PlaybackSnapshot(
       generation: baseSnap.generation,
       target: baseSnap.target,
@@ -2295,7 +2253,32 @@ void main() {
     final cue2Finder = find.byKey(const Key('ev_learning_cue_c2'));
     expect(cue2Finder, findsOneWidget);
     final cue2Box = tester.widget<AnimatedContainer>(cue2Finder);
-    expect((cue2Box.decoration as BoxDecoration).color, const Color(0x00000000));
+    expect((cue2Box.decoration as BoxDecoration).color, const Color(0x6B000000));
+  });
+
+  testWidgets('v2 learning mode: subtitle bottom position stays fixed at 10.5rem when controls fade out', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final session = lookupSession();
+    await tester.pumpWidget(_wrap(EvPlayerPage(
+      session: session,
+      subtitles: _FakeSubtitles(lookupPanel()),
+      learning: _FakeLearning(),
+      initialLearningEnabled: true,
+    )));
+    await tester.pumpAndSettle();
+
+    final cueFinder = find.byKey(const Key('ev_learning_cue_c1'));
+    expect(cueFinder, findsOneWidget);
+    final bottomWithControls = tester.getBottomLeft(cueFinder).dy;
+
+    // Wait >3.2s for controls to hide -> learning subtitle MUST NOT jump down!
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    final bottomHiddenControls = tester.getBottomLeft(cueFinder).dy;
+    expect(bottomHiddenControls, closeTo(bottomWithControls, 1.0));
   });
 
 }

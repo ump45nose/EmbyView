@@ -157,6 +157,10 @@ class PlayTarget {
     this.episodeNumber,
     this.mediaSourceId,
     this.queueItemIds = const [],
+    this.preferredSubtitleStreamIndex,
+    this.preferredSubtitleOff = false,
+    this.startAiSubtitle = false,
+    this.openSubtitleSearch = false,
   });
 
   final String itemId;
@@ -166,6 +170,10 @@ class PlayTarget {
   final int? episodeNumber;
   final String? mediaSourceId;
   final List<String> queueItemIds;
+  final int? preferredSubtitleStreamIndex;
+  final bool preferredSubtitleOff;
+  final bool startAiSubtitle;
+  final bool openSubtitleSearch;
 }
 
 class ResumeCard {

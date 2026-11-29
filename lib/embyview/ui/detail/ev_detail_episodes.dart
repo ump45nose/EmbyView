@@ -1,20 +1,44 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/detail/ev_episode_card.dart';
-import 'package:moonfin/embyview/ui/detail/ev_theme_capsule.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
-/// Series seasons selector, AI Chinese subtitle trigger + quote dialog,
-/// and horizontal episode track mirroring `#eps` in `proto.js` / `proto.css`.
+const _kTabular = [FontFeature.tabularFigures()];
+
+/// Series seasons selector (with inline watched progress), v2 AI season progress
+/// trigger, season load error retry card, and auto-scrolling horizontal episode rail.
 class EvDetailEpisodesSection extends StatefulWidget {
   const EvDetailEpisodesSection({
-    super.key, required this.seriesId, required this.seriesTitle, required this.seasons,
-    required this.selectedSeasonIndex, required this.seasonEpisodes, required this.loadingEpisodes,
-    required this.hideUnwatchedOverview, required this.navigationStyle, required this.subtitlesEnabled,
-    required this.availabilityByEpisode, required this.activeSeasonJob, required this.completedJobEpisodeIds,
-    required this.quotingSeason, this.subtitleError, this.onDismissSubtitleError,
-    required this.onSelectSeason, required this.onRequestSeasonQuote, required this.onCancelSeasonJob,
-    required this.onCancelEpisodeJob, required this.onPlayEpisode, required this.onEpisodeHoverChanged,
+    super.key,
+    required this.seriesId,
+    required this.seriesTitle,
+    required this.seasons,
+    required this.selectedSeasonIndex,
+    required this.seasonEpisodes,
+    this.episodesBySeason = const {},
+    this.nextUpEpisodeId,
+    this.seasonLoadError,
+    this.onRetrySeason,
+    required this.loadingEpisodes,
+    required this.hideUnwatchedOverview,
+    required this.navigationStyle,
+    required this.subtitlesEnabled,
+    required this.availabilityByEpisode,
+    required this.activeSeasonJob,
+    required this.completedJobEpisodeIds,
+    required this.quotingSeason,
+    this.subtitleError,
+    this.onDismissSubtitleError,
+    required this.onSelectSeason,
+    required this.onRequestSeasonQuote,
+    this.onOpenAiPopover,
+    required this.onCancelSeasonJob,
+    required this.onCancelEpisodeJob,
+    required this.onPlayEpisode,
+    this.onOpenEpisodeInfo,
+    required this.onEpisodeHoverChanged,
     required this.onEpisodeFocusChanged,
   });
 
@@ -22,6 +46,10 @@ class EvDetailEpisodesSection extends StatefulWidget {
   final List<SeasonSummary> seasons;
   final int selectedSeasonIndex;
   final SeasonEpisodes? seasonEpisodes;
+  final Map<String, SeasonEpisodes> episodesBySeason;
+  final String? nextUpEpisodeId;
+  final String? seasonLoadError;
+  final VoidCallback? onRetrySeason;
   final bool loadingEpisodes, hideUnwatchedOverview, subtitlesEnabled, quotingSeason;
   final NavigationStyle navigationStyle;
   final Map<String, SubtitleAvailability> availabilityByEpisode;
@@ -30,10 +58,12 @@ class EvDetailEpisodesSection extends StatefulWidget {
   final String? subtitleError;
   final VoidCallback? onDismissSubtitleError;
   final VoidCallback onRequestSeasonQuote;
+  final void Function(Rect anchorRect)? onOpenAiPopover;
   final ValueChanged<int> onSelectSeason;
   final ValueChanged<String> onCancelSeasonJob;
   final void Function(String jobId, String episodeId) onCancelEpisodeJob;
   final void Function(EpisodeCard ep, Rect origin) onPlayEpisode;
+  final void Function(EpisodeCard ep, Rect anchorRect)? onOpenEpisodeInfo;
   final void Function(EpisodeCard ep, bool active) onEpisodeHoverChanged, onEpisodeFocusChanged;
 
   static String formatSeasonName(SeasonSummary s) {
@@ -44,16 +74,73 @@ class EvDetailEpisodesSection extends StatefulWidget {
   static bool isJobActive(SeasonJob? job) =>
       job != null && job.episodes.any((e) => e.state == EpisodeJobState.queued || e.state == EpisodeJobState.reading || e.state == EpisodeJobState.transcribing || e.state == EpisodeJobState.translating);
 
-  @override State<EvDetailEpisodesSection> createState() => _EvDetailEpisodesSectionState();
+  @override
+  State<EvDetailEpisodesSection> createState() => _EvDetailEpisodesSectionState();
 }
 
 class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
   final _track = ScrollController();
   bool _hovered = false;
   int _metricsRev = 0;
+  String? _autoScrolledSeasonId;
 
-  @override void didUpdateWidget(EvDetailEpisodesSection old) { super.didUpdateWidget(old); if (old.selectedSeasonIndex != widget.selectedSeasonIndex && _track.hasClients) _track.jumpTo(0); }
-  @override void dispose() { _track.dispose(); super.dispose(); }
+  @override
+  void initState() {
+    super.initState();
+    _scheduleAutoScrollToNextUp();
+  }
+
+  @override
+  void didUpdateWidget(EvDetailEpisodesSection old) {
+    super.didUpdateWidget(old);
+    final curSeasonId = widget.seasonEpisodes?.season.id;
+    if (old.selectedSeasonIndex != widget.selectedSeasonIndex ||
+        old.seasonEpisodes?.season.id != curSeasonId ||
+        old.nextUpEpisodeId != widget.nextUpEpisodeId) {
+      if (old.selectedSeasonIndex != widget.selectedSeasonIndex) {
+        _autoScrolledSeasonId = null;
+      }
+      _scheduleAutoScrollToNextUp();
+    }
+  }
+
+  @override
+  void dispose() {
+    _track.dispose();
+    super.dispose();
+  }
+
+  String? _resolveNextUpId(List<EpisodeCard> eps) {
+    if (eps.isEmpty) return null;
+    if (widget.nextUpEpisodeId != null && eps.any((e) => e.card.id == widget.nextUpEpisodeId)) {
+      return widget.nextUpEpisodeId;
+    }
+    final inProgress = eps.where((e) => (e.resumePosition ?? Duration.zero) > Duration.zero && e.played != true).firstOrNull;
+    if (inProgress != null) return inProgress.card.id;
+    final firstUnwatched = eps.where((e) => e.played != true).firstOrNull;
+    return firstUnwatched?.card.id;
+  }
+
+  void _scheduleAutoScrollToNextUp() {
+    final se = widget.seasonEpisodes;
+    if (se == null || se.episodes.isEmpty) return;
+    if (_autoScrolledSeasonId == se.season.id) return;
+    final nextId = _resolveNextUpId(se.episodes);
+    final idx = nextId != null ? se.episodes.indexWhere((e) => e.card.id == nextId) : 0;
+    _autoScrolledSeasonId = se.season.id;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_track.hasClients || !_track.position.hasContentDimensions) return;
+      final s = EvScale.of(context);
+      final cardW = s.rem(17.0);
+      final gap = s.rem(1.1);
+      // Show previous watched episode peeking on the left when idx > 0.
+      final targetIdx = math.max(0, idx - 1);
+      final offset = (targetIdx * (cardW + gap)).clamp(0.0, _track.position.maxScrollExtent);
+      if ((offset - _track.offset).abs() > 1.0) {
+        _track.jumpTo(offset);
+      }
+    });
+  }
 
   static const _aiDone = EvEpisodeSubtitleBadge(kind: EvEpisodeSubtitleBadgeKind.completeAi, label: 'AI 中字', tooltip: 'AI 中文字幕已就绪');
 
@@ -76,7 +163,8 @@ class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
     if (av == null) return EvEpisodeSubtitleBadge.none;
     return switch (av.chinese) {
       ChineseSubtitleState.complete => av.hasAiChinese == true
-          ? _aiDone : const EvEpisodeSubtitleBadge(kind: EvEpisodeSubtitleBadgeKind.completeChinese, label: '中字', tooltip: '中文字幕已就绪'),
+          ? _aiDone
+          : const EvEpisodeSubtitleBadge(kind: EvEpisodeSubtitleBadgeKind.completeChinese, label: '中字', tooltip: '中文字幕已就绪'),
       ChineseSubtitleState.partial => EvEpisodeSubtitleBadge(kind: EvEpisodeSubtitleBadgeKind.partial, label: '部分字幕', tooltip: av.reason ?? '仅覆盖部分时段，未完整覆盖本集'),
       ChineseSubtitleState.canGenerate || ChineseSubtitleState.unknown => EvEpisodeSubtitleBadge.none,
     };
@@ -85,7 +173,8 @@ class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
   int _completeCount(List<EpisodeCard> eps) {
     final doneIds = <String>{
       ...widget.completedJobEpisodeIds,
-      for (final ej in widget.activeSeasonJob?.episodes ?? const <EpisodeJob>[]) if (ej.state == EpisodeJobState.completed) ej.episodeId,
+      for (final ej in widget.activeSeasonJob?.episodes ?? const <EpisodeJob>[])
+        if (ej.state == EpisodeJobState.completed) ej.episodeId,
     };
     return eps.where((ep) => doneIds.contains(ep.card.id) || widget.availabilityByEpisode[ep.card.id]?.chinese == ChineseSubtitleState.complete).length;
   }
@@ -93,188 +182,514 @@ class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
   void _ensureVisible(int i, double w, double gap, double gutter, double vw) {
     if (!_track.hasClients || !_track.position.hasContentDimensions) return;
     final pos = _track.position, l = gutter + i * (w + gap), r = l + w;
-    final target = l - gutter < pos.pixels ? (l - gutter).clamp(0.0, pos.maxScrollExtent) : (r + gutter > pos.pixels + vw ? (r + gutter - vw).clamp(0.0, pos.maxScrollExtent) : null);
-    if (target != null && (target - pos.pixels).abs() > 0.5) _track.animateTo(target, duration: EvDurations.normal, curve: EvCurves.out);
+    final target = l - gutter < pos.pixels
+        ? (l - gutter).clamp(0.0, pos.maxScrollExtent)
+        : (r + gutter > pos.pixels + vw ? (r + gutter - vw).clamp(0.0, pos.maxScrollExtent) : null);
+    if (target != null && (target - pos.pixels).abs() > 0.5) {
+      _track.animateTo(target, duration: EvDurations.normal, curve: EvCurves.out);
+    }
+  }
+
+  void _scrollRight(double step) {
+    if (!_track.hasClients || !_track.position.hasContentDimensions) return;
+    final target = (_track.offset + step).clamp(0.0, _track.position.maxScrollExtent);
+    _track.animateTo(target, duration: const Duration(milliseconds: 320), curve: EvCurves.out);
   }
 
   @override
   Widget build(BuildContext context) {
-    final t = EvTheme.of(context), s = EvScale.of(context), g = s.gutter, gap = EvShelfLayout.gap(s);
+    final t = EvTheme.of(context), s = EvScale.of(context), g = s.gutter;
     final se = widget.seasonEpisodes, eps = se?.episodes ?? const <EpisodeCard>[];
-    final played = se?.playedCount ?? 0;
-    final total = se != null ? (se.season.total > 0 ? se.season.total : eps.length)
-        : (widget.seasons.isNotEmpty ? widget.seasons[widget.selectedSeasonIndex.clamp(0, widget.seasons.length - 1)].total : 0);
     final job = widget.activeSeasonJob, active = EvDetailEpisodesSection.isJobActive(job);
+    final nextUpId = _resolveNextUpId(eps);
+    final hasError = widget.seasonLoadError != null && widget.seasonLoadError!.isNotEmpty && eps.isEmpty && !widget.loadingEpisodes;
+    final curSeason = widget.seasons.isNotEmpty
+        ? widget.seasons[widget.selectedSeasonIndex.clamp(0, widget.seasons.length - 1)]
+        : null;
 
     return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true), onExit: (_) => setState(() => _hovered = false),
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
       child: Padding(
-        key: const Key('ev_detail_episodes_section'), padding: EdgeInsets.only(bottom: s.rem(1.5)),
+        key: const Key('ev_detail_episodes_section'),
+        padding: EdgeInsets.only(bottom: s.rem(1.5)),
         child: LayoutBuilder(builder: (ctx, c) {
           final vw = c.hasBoundedWidth && c.maxWidth > 0 ? c.maxWidth : s.size.width;
-          final cardW = EvShelfLayout.cardWidth(viewportWidth: vw, scale: s, style: EvCardStyle.landscape, baseRem: EvShelfLayout.episodeBaseRem);
-          return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: g),
-              child: SizedBox(height: s.rem(2.75), child: Row(children: [
-                Expanded(child: ScrollConfiguration(
-                  behavior: ScrollConfiguration.of(ctx).copyWith(scrollbars: false),
-                  child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    for (var i = 0; i < widget.seasons.length; i++) ...[
-                      if (i > 0) SizedBox(width: s.rem(0.25)),
-                      _SeasonTab(key: Key('ev_detail_season_tab_${widget.seasons[i].id}'), label: EvDetailEpisodesSection.formatSeasonName(widget.seasons[i]), selected: i == widget.selectedSeasonIndex, onTap: () => widget.onSelectSeason(i)),
-                    ],
-                  ])),
-                )),
-                SizedBox(width: s.rem(0.75)),
-                Text('$played / $total 已看', key: const Key('ev_detail_season_played_count'), style: t.bodyStyle(s.font(0.9375), color: t.ink3)),
-                if (widget.subtitlesEnabled) ...[
-                  SizedBox(width: s.rem(0.75)),
-                  _AiSeasonButton(
-                    complete: _completeCount(eps), epTotal: eps.length, job: job, active: active, quoting: widget.quotingSeason,
-                    compactIcon: widget.navigationStyle == NavigationStyle.icon,
-                    onTap: active ? () { if (job != null) widget.onCancelSeasonJob(job.id); } : widget.onRequestSeasonQuote,
-                    onCancel: active && job != null ? () => widget.onCancelSeasonJob(job.id) : null,
-                  ),
-                ],
-              ])),
-            ),
-            if (widget.subtitleError?.isNotEmpty ?? false)
-              Padding(padding: EdgeInsets.fromLTRB(g, s.rem(0.5), g, 0), child: EvGlass(
-                key: const Key('ev_detail_sub_error'), solid: true, borderRadius: BorderRadius.circular(s.rem(0.75)),
-                padding: EdgeInsets.symmetric(horizontal: s.rem(1), vertical: s.rem(0.5)),
-                child: Row(children: [
-                  Expanded(child: Text(widget.subtitleError!, style: t.bodyStyle(s.font(0.875), color: t.ink))),
-                  if (widget.onDismissSubtitleError != null) EvButton.ghost(label: '关闭', small: true, glass: false, onPressed: widget.onDismissSubtitleError),
-                ]),
-              )),
-            if (widget.loadingEpisodes && eps.isEmpty)
-              const EvShelfSkeleton(style: EvCardStyle.landscape, count: 5, baseRem: EvShelfLayout.episodeBaseRem)
-            else ...[
-              NotificationListener<ScrollMetricsNotification>(
-                onNotification: (_) { WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) setState(() => _metricsRev++); }); return false; },
-                child: ScrollConfiguration(
-                  behavior: ScrollConfiguration.of(ctx).copyWith(scrollbars: false),
-                  child: SingleChildScrollView(
-                    key: const Key('ev_detail_episodes_track'), controller: _track, scrollDirection: Axis.horizontal,
-                    clipBehavior: Clip.none, padding: EdgeInsets.fromLTRB(g, s.rem(1), g, s.rem(1.25)),
-                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      for (var i = 0; i < eps.length; i++) ...[
-                        if (i > 0) SizedBox(width: gap),
-                        EvEpisodeCard(
-                          key: Key('ev_episode_card_${eps[i].card.id}'), card: eps[i].card, episode: eps[i],
-                          seriesTitle: widget.seriesTitle, width: cardW, hideUnwatchedOverview: widget.hideUnwatchedOverview,
-                          subtitleBadge: _badgeFor(eps[i]), accentColor: t.tv,
-                          onActivateWithOrigin: (o) => widget.onPlayEpisode(eps[i], o),
-                          onHoverChanged: (h) => widget.onEpisodeHoverChanged(eps[i], h),
-                          onFocusChanged: (f) { if (f) _ensureVisible(i, cardW, gap, g, vw); widget.onEpisodeFocusChanged(eps[i], f); },
-                          onCancelSubtitleJob: active && job != null ? () => widget.onCancelEpisodeJob(job.id, eps[i].card.id) : null,
+          final cardW = s.rem(17.0);
+          final gap = s.rem(1.1);
+
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Season header row: glass pill of season tabs with inline progress + right AI pill
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: g),
+                child: SizedBox(
+                  height: s.rem(2.75),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: ScrollConfiguration(
+                            behavior: ScrollConfiguration.of(ctx).copyWith(scrollbars: false),
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: EvGlass(
+                                borderRadius: BorderRadius.circular(999),
+                                padding: EdgeInsets.all(s.rem(0.25)),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: s.rem(0.25),
+                                  children: [
+                                    for (var i = 0; i < widget.seasons.length; i++)
+                                      _buildSeasonTab(widget.seasons[i], i),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (widget.subtitlesEnabled && !hasError) ...[
+                        SizedBox(width: s.rem(0.75)),
+                        _AiSeasonPill(
+                          complete: _completeCount(eps),
+                          epTotal: eps.length,
+                          job: job,
+                          active: active,
+                          quoting: widget.quotingSeason,
+                          onTapWithAnchor: (rect) {
+                            if (active && widget.onOpenAiPopover != null) {
+                              widget.onOpenAiPopover!(rect);
+                            } else if (active && job != null) {
+                              widget.onCancelSeasonJob(job.id);
+                            } else {
+                              widget.onRequestSeasonQuote();
+                            }
+                          },
                         ),
                       ],
-                    ]),
+                    ],
                   ),
                 ),
               ),
-              Transform.translate(offset: Offset(0, -s.rem(0.375)), child: EvShelfScrollbar(controller: _track, shelfHovered: _hovered, margin: EdgeInsets.symmetric(horizontal: g), metricsRevision: _metricsRev)),
+              if (widget.subtitleError?.isNotEmpty ?? false)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(g, s.rem(0.5), g, 0),
+                  child: EvGlass(
+                    key: const Key('ev_detail_sub_error'),
+                    solid: true,
+                    borderRadius: BorderRadius.circular(s.rem(0.75)),
+                    padding: EdgeInsets.symmetric(horizontal: s.rem(1), vertical: s.rem(0.5)),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text(widget.subtitleError!, style: t.bodyStyle(s.font(0.875), color: t.ink))),
+                        if (widget.onDismissSubtitleError != null)
+                          EvButton.ghost(label: '关闭', small: true, glass: false, onPressed: widget.onDismissSubtitleError),
+                      ],
+                    ),
+                  ),
+                ),
+              if (hasError)
+                _buildErrorCard(t, s, g, curSeason)
+              else if (widget.loadingEpisodes && eps.isEmpty)
+                const EvShelfSkeleton(style: EvCardStyle.landscape, count: 5, baseRem: 17.0)
+              else ...[
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    NotificationListener<ScrollMetricsNotification>(
+                      onNotification: (_) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted) setState(() => _metricsRev++);
+                        });
+                        return false;
+                      },
+                      child: ScrollConfiguration(
+                        behavior: ScrollConfiguration.of(ctx).copyWith(scrollbars: false),
+                        child: SingleChildScrollView(
+                          key: const Key('ev_detail_episodes_track'),
+                          controller: _track,
+                          scrollDirection: Axis.horizontal,
+                          clipBehavior: Clip.none,
+                          padding: EdgeInsets.fromLTRB(g, s.rem(1.0), g, s.rem(1.25)),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              for (var i = 0; i < eps.length; i++) ...[
+                                if (i > 0) SizedBox(width: gap),
+                                EvEpisodeCard(
+                                  key: Key('ev_episode_card_${eps[i].card.id}'),
+                                  card: eps[i].card,
+                                  episode: eps[i],
+                                  seriesTitle: widget.seriesTitle,
+                                  width: cardW,
+                                  isNextUp: eps[i].card.id == nextUpId,
+                                  hideUnwatchedOverview: widget.hideUnwatchedOverview,
+                                  subtitleBadge: _badgeFor(eps[i]),
+                                  accentColor: t.tv,
+                                  onActivateWithOrigin: (o) => widget.onPlayEpisode(eps[i], o),
+                                  onOpenInfo: widget.onOpenEpisodeInfo != null
+                                      ? (rect) => widget.onOpenEpisodeInfo!(eps[i], rect)
+                                      : null,
+                                  onHoverChanged: (h) => widget.onEpisodeHoverChanged(eps[i], h),
+                                  onFocusChanged: (f) {
+                                    if (f) _ensureVisible(i, cardW, gap, g, vw);
+                                    widget.onEpisodeFocusChanged(eps[i], f);
+                                  },
+                                  onCancelSubtitleJob: active && job != null ? () => widget.onCancelEpisodeJob(job.id, eps[i].card.id) : null,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (_hovered && eps.length > 4)
+                      Positioned(
+                        right: s.rem(1.5),
+                        top: s.rem(4.5),
+                        child: EvInteractive(
+                          label: '向右查看更多剧集',
+                          onTap: () => _scrollRight((cardW + gap) * 2),
+                          builder: (_, hov, _) => EvGlass(
+                            borderRadius: BorderRadius.circular(999),
+                            color: hov ? t.fill3 : null,
+                            child: SizedBox(
+                              width: s.rem(2.5),
+                              height: s.rem(2.5),
+                              child: Center(child: EvIcon(EvIcons.right, size: s.rem(1.1), color: t.ink)),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                Transform.translate(
+                  offset: Offset(0, -s.rem(0.375)),
+                  child: EvShelfScrollbar(
+                    controller: _track,
+                    shelfHovered: _hovered,
+                    margin: EdgeInsets.symmetric(horizontal: g),
+                    metricsRevision: _metricsRev,
+                  ),
+                ),
+              ],
             ],
-          ]);
+          );
         }),
       ),
     );
   }
+
+  Widget _buildSeasonTab(SeasonSummary season, int index) {
+    final cached = widget.episodesBySeason[season.id] ??
+        (widget.seasonEpisodes?.season.id == season.id ? widget.seasonEpisodes : null);
+    final played = cached?.playedCount ?? 0;
+    final total = cached != null
+        ? (cached.season.total > 0 ? cached.season.total : cached.episodes.length)
+        : season.total;
+    final allWatched = cached != null && total > 0 && played >= total;
+    final partialLabel = (!allWatched && played > 0 && total > 0) ? '$played / $total' : null;
+
+    return _SeasonTab(
+      key: Key('ev_detail_season_tab_${season.id}'),
+      label: EvDetailEpisodesSection.formatSeasonName(season),
+      selected: index == widget.selectedSeasonIndex,
+      allWatched: allWatched,
+      progressLabel: partialLabel,
+      onTap: () => widget.onSelectSeason(index),
+    );
+  }
+
+  Widget _buildErrorCard(EvTheme t, EvScale s, double g, SeasonSummary? season) {
+    final title = season != null ? '${EvDetailEpisodesSection.formatSeasonName(season)}加载失败' : '剧集加载失败';
+    final warnColor = t.isPaper ? const Color(0xFFB56B12) : const Color(0xFFF0B35C);
+    return Padding(
+      key: const Key('ev_detail_season_error_card'),
+      padding: EdgeInsets.fromLTRB(g, s.rem(1.0), g, s.rem(1.25)),
+      child: CustomPaint(
+        painter: _DashedBorderPainter(color: t.line, radius: s.rem(t.isPaper ? 0.5 : 0.75)),
+        child: Container(
+          height: s.rem(9.6),
+          padding: EdgeInsets.symmetric(horizontal: s.rem(2.0)),
+          child: Row(
+            children: [
+              EvIcon(EvIcons.warn, size: s.rem(1.6), color: warnColor),
+              SizedBox(width: s.rem(1.0)),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: t.bodyStyle(s.rem(1.0), fontWeight: FontWeight.w600, color: t.ink)),
+                    SizedBox(height: s.rem(0.25)),
+                    Text(
+                      widget.seasonLoadError!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.bodyStyle(s.rem(0.875), color: t.ink3),
+                    ),
+                  ],
+                ),
+              ),
+              if (widget.onRetrySeason != null) ...[
+                SizedBox(width: s.rem(1.0)),
+                EvButton.ghost(
+                  key: const Key('ev_detail_season_retry_btn'),
+                  icon: EvIcons.retry,
+                  label: '重试',
+                  small: true,
+                  onPressed: widget.onRetrySeason,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DashedBorderPainter extends CustomPainter {
+  const _DashedBorderPainter({required this.color, required this.radius});
+  final Color color;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rr = RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(radius));
+    final path = Path()..addRRect(rr);
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+    const dash = 6.0;
+    const gap = 4.0;
+    for (final metric in path.computeMetrics()) {
+      var dist = 0.0;
+      while (dist < metric.length) {
+        final next = math.min(dist + dash, metric.length);
+        canvas.drawPath(metric.extractPath(dist, next), paint);
+        dist = next + gap;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedBorderPainter old) => old.color != color || old.radius != radius;
 }
 
 class _SeasonTab extends StatefulWidget {
-  const _SeasonTab({super.key, required this.label, required this.selected, required this.onTap});
+  const _SeasonTab({
+    super.key,
+    required this.label,
+    required this.selected,
+    this.allWatched = false,
+    this.progressLabel,
+    required this.onTap,
+  });
   final String label;
   final bool selected;
+  final bool allWatched;
+  final String? progressLabel;
   final VoidCallback onTap;
-  @override State<_SeasonTab> createState() => _SeasonTabState();
+
+  @override
+  State<_SeasonTab> createState() => _SeasonTabState();
 }
 
 class _SeasonTabState extends State<_SeasonTab> {
   bool _hov = false, _foc = false;
+
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context);
-    return Semantics(button: true, selected: widget.selected, label: widget.label, child: Focus(
-      onFocusChange: (v) => setState(() => _foc = v),
-      onKeyEvent: (_, e) { if (!evIsActivateKey(e)) return KeyEventResult.ignored; widget.onTap(); return KeyEventResult.handled; },
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click, onEnter: (_) => setState(() => _hov = true), onExit: (_) => setState(() => _hov = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque, onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: EvDurations.fast, curve: EvCurves.soft, height: s.rem(2.375), padding: EdgeInsets.symmetric(horizontal: s.rem(1.0625)), alignment: Alignment.center,
-            decoration: BoxDecoration(color: widget.selected ? t.indBg : const Color(0x00000000), borderRadius: BorderRadius.circular(999)),
-            child: Text(widget.label, style: t.bodyStyle(s.font(1), fontWeight: FontWeight.w600, color: widget.selected ? t.indFg : (_hov || _foc ? t.ink : t.ink3))),
+    final priBg = t.isPaper ? const Color(0xFFB5532F) : const Color(0xFFF5F5F7);
+    final priFg = t.isPaper ? const Color(0xFFFFFFFF) : const Color(0xFF0B0B0D);
+    final okColor = t.isPaper ? const Color(0xFF5F7346) : const Color(0xFF7FD3A6);
+    final fg = widget.selected ? priFg : (_hov || _foc ? t.ink : t.ink2);
+
+    return Semantics(
+      button: true,
+      selected: widget.selected,
+      label: widget.label,
+      child: Focus(
+        onFocusChange: (v) => setState(() => _foc = v),
+        onKeyEvent: (_, e) {
+          if (!evIsActivateKey(e)) return KeyEventResult.ignored;
+          widget.onTap();
+          return KeyEventResult.handled;
+        },
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hov = true),
+          onExit: (_) => setState(() => _hov = false),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: AnimatedContainer(
+              duration: EvDurations.fast,
+              curve: EvCurves.soft,
+              height: s.rem(2.25),
+              padding: EdgeInsets.symmetric(horizontal: s.rem(1.0)),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: widget.selected ? priBg : (_hov ? t.fill2 : const Color(0x00000000)),
+                borderRadius: BorderRadius.circular(999),
+                border: _foc ? Border.all(color: t.focusColor, width: 1.5) : null,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: s.rem(0.4),
+                children: [
+                  Text(
+                    widget.label,
+                    style: t.bodyStyle(s.rem(0.9375), fontWeight: FontWeight.w500, color: fg),
+                  ),
+                  if (widget.allWatched)
+                    EvIcon(EvIcons.check, size: s.rem(0.9), color: widget.selected ? priFg : okColor)
+                  else if (widget.progressLabel != null)
+                    Text(
+                      widget.progressLabel!,
+                      style: t
+                          .bodyStyle(
+                            s.rem(0.78),
+                            fontWeight: FontWeight.w500,
+                            color: widget.selected ? priFg.withValues(alpha: 0.65) : t.ink3,
+                          )
+                          .copyWith(fontFeatures: _kTabular),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
-    ));
+    );
   }
 }
 
-class _AiSeasonButton extends StatefulWidget {
-  const _AiSeasonButton({required this.complete, required this.epTotal, required this.job, required this.active, required this.quoting, required this.compactIcon, required this.onTap, required this.onCancel});
+class _AiSeasonPill extends StatefulWidget {
+  const _AiSeasonPill({
+    required this.complete,
+    required this.epTotal,
+    required this.job,
+    required this.active,
+    required this.quoting,
+    required this.onTapWithAnchor,
+  });
+
   final int complete, epTotal;
   final SeasonJob? job;
-  final bool active, quoting, compactIcon;
-  final VoidCallback onTap;
-  final VoidCallback? onCancel;
-  @override State<_AiSeasonButton> createState() => _AiSeasonButtonState();
+  final bool active, quoting;
+  final void Function(Rect anchorRect) onTapWithAnchor;
+
+  @override
+  State<_AiSeasonPill> createState() => _AiSeasonPillState();
 }
 
-class _AiSeasonButtonState extends State<_AiSeasonButton> {
+class _AiSeasonPillState extends State<_AiSeasonPill> {
+  final _btnKey = GlobalKey();
   bool _hov = false, _pressed = false;
+
   @override
   Widget build(BuildContext context) {
-    final t = EvTheme.of(context), s = EvScale.of(context), ringC = t.isPaper ? const Color(0xFFD97757) : const Color(0xFFB9A0FF);
+    final t = EvTheme.of(context), s = EvScale.of(context);
+    final accent = t.isPaper ? const Color(0xFFB5532F) : const Color(0xFFF3B48F);
     final total = widget.active && (widget.job?.total ?? 0) > 0 ? widget.job!.total : widget.epTotal;
     final done = widget.active && widget.job != null ? widget.job!.completedCount : widget.complete;
-    final prog = total > 0 ? (done / total).clamp(0.0, 1.0) : 0.0, allDone = !widget.active && total > 0 && done >= total;
-    final (lbl, cnt, tip) = widget.active
-        ? ('正在生成 $done / $total', '', '正在生成 $done / $total · 点击取消')
-        : widget.quoting ? ('正在估算费用…', '', '正在估算本季生成费用…')
-        : allDone ? ('整季中字已就绪', '$done / $total 已有', '整季中字已就绪（$done / $total 已有）')
-        : ('AI 中字 · 整季生成', '$done / $total 已有', 'AI 中字 · 整季生成（$done / $total 已有）');
+    final prog = total > 0 ? (done / total).clamp(0.0, 1.0) : 0.0;
+    final allDone = !widget.active && total > 0 && done >= total;
 
-    final compact = widget.compactIcon && !widget.active, rSz = s.rem(compact ? 2.75 : 1.75);
-    final ring = SizedBox(width: rSz, height: rSz, child: Stack(alignment: Alignment.center, children: [
-      CustomPaint(key: const Key('ev_detail_ai_progress_ring'), size: Size.square(rSz), painter: EvRingProgressPainter(progress: prog, trackColor: t.fill3, progressColor: ringC, strokeWidth: 2)),
-      EvIcon(allDone ? EvIcons.ok : EvIcons.aisub, size: s.rem(compact ? 1.25 : 1), color: t.ink),
-    ]));
-    final body = compact ? ring : Padding(
-      padding: EdgeInsets.fromLTRB(s.rem(0.5), 0, s.rem(1), 0),
-      child: SizedBox(height: s.rem(2.5), child: Row(mainAxisSize: MainAxisSize.min, children: [
-        ring, SizedBox(width: s.rem(0.5)),
-        Text(lbl, style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w600, color: t.ink)),
-        if (cnt.isNotEmpty) ...[SizedBox(width: s.rem(0.5)), Text(cnt, style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w500, color: t.ink3))],
-      ])),
-    );
+    final String label;
+    if (widget.active) {
+      label = 'AI 中字 $done / $total';
+    } else if (widget.quoting) {
+      label = '估算中…';
+    } else if (allDone) {
+      label = 'AI 中字已就绪';
+    } else if (total > 0 && done > 0) {
+      label = 'AI 中字 $done / $total';
+    } else {
+      label = 'AI 中字';
+    }
 
-    final trig = Semantics(button: true, label: tip, tooltip: tip, child: MouseRegion(
-      cursor: SystemMouseCursors.click, onEnter: (_) => setState(() => _hov = true), onExit: (_) => setState(() { _hov = false; _pressed = false; }),
-      child: Stack(clipBehavior: Clip.none, alignment: Alignment.centerRight, children: [
-        GestureDetector(
-          key: const Key('ev_detail_ai_season_btn'), behavior: HitTestBehavior.opaque,
-          onTapDown: (_) => setState(() => _pressed = true), onTapUp: (_) => setState(() => _pressed = false), onTapCancel: () => setState(() => _pressed = false),
-          onTap: widget.quoting ? null : widget.onTap,
-          child: AnimatedScale(scale: _pressed ? 0.94 : 1, duration: EvDurations.normal, curve: EvCurves.spring,
-              child: EvGlass(borderRadius: BorderRadius.circular(999), color: _hov ? t.fill3 : null, child: body)),
+    return Semantics(
+      button: true,
+      label: label,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hov = true),
+        onExit: (_) => setState(() {
+          _hov = false;
+          _pressed = false;
+        }),
+        child: GestureDetector(
+          key: const Key('ev_detail_ai_season_btn'),
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
+          onTap: widget.quoting
+              ? null
+              : () {
+                  final box = _btnKey.currentContext?.findRenderObject() as RenderBox?;
+                  final rect = box != null && box.hasSize
+                      ? (box.localToGlobal(Offset.zero) & box.size)
+                      : Rect.fromLTWH(s.size.width - s.rem(16), s.vh(68), s.rem(12), s.rem(2.25));
+                  widget.onTapWithAnchor(rect);
+                },
+          child: AnimatedScale(
+            scale: _pressed ? 0.94 : 1.0,
+            duration: EvDurations.normal,
+            curve: EvCurves.spring,
+            child: EvGlass(
+              key: _btnKey,
+              borderRadius: BorderRadius.circular(999),
+              color: _hov ? t.fill3 : null,
+              padding: EdgeInsets.symmetric(horizontal: s.rem(0.9)),
+              child: SizedBox(
+                height: s.rem(2.25),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: s.rem(0.5),
+                  children: [
+                    EvIcon(allDone ? EvIcons.ok : EvIcons.aisub, size: s.rem(1.1), color: widget.active ? accent : t.ink2),
+                    Text(
+                      label,
+                      style: t
+                          .bodyStyle(s.rem(0.875), fontWeight: FontWeight.w600, color: t.ink2)
+                          .copyWith(fontFeatures: _kTabular),
+                    ),
+                    if (widget.active)
+                      ClipRRect(
+                        key: const Key('ev_detail_ai_progress_bar'),
+                        borderRadius: BorderRadius.circular(2),
+                        child: SizedBox(
+                          width: s.rem(4.5),
+                          height: 4,
+                          child: Stack(
+                            children: [
+                              Positioned.fill(child: ColoredBox(color: t.fill2)),
+                              FractionallySizedBox(
+                                widthFactor: prog,
+                                child: ColoredBox(color: accent),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
-        if (compact && _hov)
-          Positioned(right: 0, bottom: s.rem(3.25), child: IgnorePointer(child: EvGlass(
-            key: const Key('ev_detail_ai_icon_tip'), solid: true, borderRadius: BorderRadius.circular(s.rem(0.5)),
-            padding: EdgeInsets.symmetric(horizontal: s.rem(0.625), vertical: s.rem(0.375)),
-            child: Text(tip, softWrap: false, style: t.bodyStyle(s.font(0.8125), fontWeight: FontWeight.w500, color: t.ink)),
-          ))),
-      ]),
-    ));
-    return (!widget.active || widget.onCancel == null) ? trig : Row(mainAxisSize: MainAxisSize.min, children: [
-      trig, SizedBox(width: s.rem(0.5)),
-      EvButton.ghost(key: const Key('ev_detail_ai_cancel_btn'), label: '取消', small: true, glass: true, onPressed: widget.onCancel),
-    ]);
+      ),
+    );
   }
 }
 

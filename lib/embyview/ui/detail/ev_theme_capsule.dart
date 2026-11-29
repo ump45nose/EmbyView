@@ -1,10 +1,13 @@
 import 'dart:math' as math;
 
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' show Tooltip;
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
-/// Frosted theme / BGM capsule mirroring `.theme.glass` in `proto.css` / `proto.js`.
+/// Compact frosted theme / BGM capsule placed inside [EvTopBar] rightActions
+/// matching `.theme-cap` in v2: music icon + animated 4-bar EQ + round mute button.
 class EvThemeCapsule extends StatefulWidget {
   const EvThemeCapsule({
     super.key,
@@ -23,11 +26,17 @@ class EvThemeCapsule extends StatefulWidget {
 }
 
 class _EvThemeCapsuleState extends State<EvThemeCapsule> with SingleTickerProviderStateMixin {
-  late final _eq = AnimationController(vsync: this, duration: const Duration(seconds: 1));
+  late final _eq = AnimationController(vsync: this, duration: const Duration(milliseconds: 2200));
   bool _muteHov = false, _noAnim = false;
   bool get _runEq => widget.enableAnimations && !_noAnim && !widget.snapshot.themeMuted;
 
-  void _sync() { if (_runEq) { if (!_eq.isAnimating) _eq.repeat(reverse: true); } else if (_eq.isAnimating) { _eq.stop(); } }
+  void _sync() {
+    if (_runEq) {
+      if (!_eq.isAnimating) _eq.repeat();
+    } else if (_eq.isAnimating) {
+      _eq.stop();
+    }
+  }
 
   @override void initState() { super.initState(); _sync(); }
   @override void didChangeDependencies() { super.didChangeDependencies(); _noAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false; _sync(); }
@@ -36,71 +45,107 @@ class _EvThemeCapsuleState extends State<EvThemeCapsule> with SingleTickerProvid
 
   @override
   Widget build(BuildContext context) {
-    final t = EvTheme.of(context), s = EvScale.of(context), muted = widget.snapshot.themeMuted, rSz = s.rem(1.75);
-    final dur = widget.snapshot.themeDuration;
-    final p = (dur == null || dur <= Duration.zero) ? 0.0 : (widget.snapshot.themePosition.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0);
-    const phases = [0.0, 0.38, 0.72], rest = [0.45, 0.85, 0.6];
+    final t = EvTheme.of(context), s = EvScale.of(context), muted = widget.snapshot.themeMuted;
+    final accent = t.isPaper ? const Color(0xFFB5532F) : const Color(0xFFF3B48F);
+    final muteBtnSize = s.rem(1.9);
+    const freqs = [2.4, 1.9, 2.9, 1.7];
+    const phases = [0.0, 0.35, 0.18, 0.55];
+    const rest = [0.40, 0.90, 0.60, 0.75];
 
-    return EvGlass(
-      key: const Key('ev_detail_theme_capsule'), borderRadius: BorderRadius.circular(999),
-      padding: EdgeInsets.fromLTRB(s.rem(0.5), 0, s.rem(0.375), 0),
+    Widget capsule = EvGlass(
+      key: const Key('ev_detail_theme_capsule'),
+      borderRadius: BorderRadius.circular(999),
+      padding: EdgeInsets.fromLTRB(s.rem(0.85), 0, s.rem(0.45), 0),
       child: SizedBox(
         height: s.rem(2.5),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          SizedBox(
-            key: const Key('ev_detail_theme_ring'), width: rSz, height: rSz,
-            child: Stack(alignment: Alignment.center, children: [
-              CustomPaint(size: Size.square(rSz),
-                  painter: EvRingProgressPainter(progress: p, trackColor: t.fill3, progressColor: t.ink, strokeWidth: 2)),
-              AnimatedBuilder(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            EvIcon(EvIcons.music, size: s.rem(1.1), color: t.ink2),
+            SizedBox(width: s.rem(0.55)),
+            SizedBox(
+              key: const Key('ev_detail_theme_ring'),
+              height: s.rem(0.9),
+              child: AnimatedBuilder(
                 animation: _eq,
                 builder: (_, _) {
-                  final h = s.rem(0.7);
-                  return SizedBox(height: h, child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
-                    for (var i = 0; i < 3; i++) ...[
-                      if (i > 0) const SizedBox(width: 1.5),
-                      Container(
-                        width: 1.5, decoration: BoxDecoration(color: t.ink, borderRadius: BorderRadius.circular(1)),
-                        height: muted ? h * 0.22 : (_runEq ? h * (0.22 + 0.78 * (0.5 + 0.5 * math.sin((_eq.value + phases[i]) * 2 * math.pi))) : h * rest[i]),
-                      ),
+                  final h = s.rem(0.9);
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (var i = 0; i < 4; i++) ...[
+                        if (i > 0) const SizedBox(width: 2),
+                        Container(
+                          width: 3,
+                          decoration: BoxDecoration(
+                            color: muted ? t.ink3 : accent,
+                            borderRadius: BorderRadius.circular(1.5),
+                          ),
+                          height: muted
+                              ? h * 0.25
+                              : (_runEq
+                                  ? h * (0.30 + 0.70 * (0.5 + 0.5 * math.sin((_eq.value * freqs[i] + phases[i]) * 2 * math.pi)))
+                                  : h * rest[i]),
+                        ),
+                      ],
                     ],
-                  ]));
+                  );
                 },
               ),
-            ]),
-          ),
-          SizedBox(width: s.rem(0.625)),
-          Text(widget.label, style: t.bodyStyle(s.font(0.875), color: t.ink2)),
-          SizedBox(width: s.rem(0.625)),
-          ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: s.rem(11)),
-            child: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w500, color: t.ink)),
-          ),
-          SizedBox(width: s.rem(0.375)),
-          Semantics(
-            button: true, label: muted ? '取消静音' : '静音',
-            child: Focus(
-              onKeyEvent: (_, e) { if (!evIsActivateKey(e)) return KeyEventResult.ignored; widget.onToggleMute(); return KeyEventResult.handled; },
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click, onEnter: (_) => setState(() => _muteHov = true), onExit: (_) => setState(() => _muteHov = false),
-                child: GestureDetector(
-                  key: const Key('ev_detail_theme_mute'), behavior: HitTestBehavior.opaque, onTap: widget.onToggleMute,
-                  child: AnimatedContainer(
-                    duration: EvDurations.fast, curve: EvCurves.soft, width: rSz, height: rSz, alignment: Alignment.center,
-                    decoration: BoxDecoration(shape: BoxShape.circle, color: _muteHov ? t.fill2 : const Color(0x00000000)),
-                    child: EvIcon(muted ? EvIcons.mute : EvIcons.vol, size: s.rem(1), color: t.ink),
+            ),
+            SizedBox(width: s.rem(0.55)),
+            Semantics(
+              button: true,
+              label: muted ? '取消静音' : '静音',
+              child: Focus(
+                onKeyEvent: (_, e) {
+                  if (!evIsActivateKey(e)) return KeyEventResult.ignored;
+                  widget.onToggleMute();
+                  return KeyEventResult.handled;
+                },
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  onEnter: (_) => setState(() => _muteHov = true),
+                  onExit: (_) => setState(() => _muteHov = false),
+                  child: GestureDetector(
+                    key: const Key('ev_detail_theme_mute'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.onToggleMute,
+                    child: AnimatedContainer(
+                      duration: EvDurations.fast,
+                      curve: EvCurves.soft,
+                      width: muteBtnSize,
+                      height: muteBtnSize,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: _muteHov ? t.fill3 : t.fill2,
+                      ),
+                      child: EvIcon(muted ? EvIcons.mute : EvIcons.vol, size: s.rem(0.95), color: t.ink),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ]),
+          ],
+        ),
       ),
     );
+
+    if (Overlay.maybeOf(context) != null) {
+      capsule = Tooltip(
+        message: widget.label,
+        waitDuration: const Duration(milliseconds: 350),
+        preferBelow: true,
+        child: capsule,
+      );
+    }
+    return capsule;
   }
 }
 
-/// Circular progress ring shared by theme capsule, countdown, resume pill, and AI season button.
+/// Circular progress ring shared by countdown and progress indicators.
 class EvRingProgressPainter extends CustomPainter {
   const EvRingProgressPainter({required this.progress, required this.trackColor, required this.progressColor, required this.strokeWidth});
   final double progress, strokeWidth;

@@ -24,6 +24,7 @@ String stageArtworkKey(ArtworkPlan? plan) {
 class EvStageController extends ChangeNotifier {
   ArtworkPlan? _baseBackdrop;
   ArtworkPlan? _previewBackdrop;
+  bool _previewBlur = false;
   EvStageMode _mode = EvStageMode.hero;
   double _scrollProgress = 0.0;
   bool _detailNoBlur = false;
@@ -34,6 +35,7 @@ class EvStageController extends ChangeNotifier {
 
   ArtworkPlan? get baseBackdrop => _baseBackdrop;
   ArtworkPlan? get previewBackdrop => _previewBackdrop;
+  bool get previewBlur => _previewBlur;
   ArtworkPlan? get activeBackdrop => _previewBackdrop ?? _baseBackdrop;
   String get activeBackdropKey => stageArtworkKey(activeBackdrop);
 
@@ -51,17 +53,21 @@ class EvStageController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setPreviewBackdrop(ArtworkPlan? plan) {
-    if (stageArtworkKey(_previewBackdrop) == stageArtworkKey(plan) && (_previewBackdrop == null) == (plan == null)) {
+  void setPreviewBackdrop(ArtworkPlan? plan, {bool blurred = false}) {
+    if (stageArtworkKey(_previewBackdrop) == stageArtworkKey(plan) &&
+        (_previewBackdrop == null) == (plan == null) &&
+        _previewBlur == blurred) {
       return;
     }
     _previewBackdrop = plan;
+    _previewBlur = plan != null && blurred;
     notifyListeners();
   }
 
   void clearPreviewBackdrop() {
-    if (_previewBackdrop == null) return;
+    if (_previewBackdrop == null && !_previewBlur) return;
     _previewBackdrop = null;
+    _previewBlur = false;
     notifyListeners();
   }
 
@@ -107,11 +113,12 @@ class EvStageController extends ChangeNotifier {
   }
 
   void reset() {
-    final changed = _baseBackdrop != null || _previewBackdrop != null || _mode != EvStageMode.hero ||
+    final changed = _baseBackdrop != null || _previewBackdrop != null || _previewBlur || _mode != EvStageMode.hero ||
         _scrollProgress != 0.0 || _detailNoBlur || _veilLifted || _videoVisible ||
         _videoLabel != null || _ambientColor != null;
     if (!changed) return;
     _baseBackdrop = _previewBackdrop = null;
+    _previewBlur = false;
     _mode = EvStageMode.hero;
     _scrollProgress = 0.0;
     _detailNoBlur = _veilLifted = _videoVisible = false;

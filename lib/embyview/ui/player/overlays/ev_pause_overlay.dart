@@ -148,10 +148,7 @@ class EvPauseOverlay extends StatelessWidget {
         dvJoined.isNotEmpty ||
         (qAudio != null && qAudio.isNotEmpty);
 
-    final tapAction = isManualInfo ? (onDismiss ?? onResume) : onResume;
-    final tapLabel = isManualInfo ? '收起影片信息' : '恢复播放';
-
-    Widget infoHeaderAndBody = Column(
+    final infoHeaderAndBody = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -284,65 +281,60 @@ class EvPauseOverlay extends StatelessWidget {
       ],
     );
 
-    if (tapAction != null) {
-      infoHeaderAndBody = MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: tapAction,
-          child: Semantics(button: true, label: tapLabel, child: infoHeaderAndBody),
-        ),
-      );
-    }
-
     final hasActions = onToggleFavorite != null || onTogglePlayed != null;
-    final card = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        infoHeaderAndBody,
-        if (meta != null || hasActions)
-          Padding(
-            padding: EdgeInsets.only(top: scale.rem(0.875)),
-            child: Wrap(
-              spacing: scale.rem(0.625),
-              runSpacing: scale.rem(0.5),
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (meta != null)
-                  Text(
-                    meta,
-                    style: theme
-                        .bodyStyle(
-                          scale.rem(0.9375),
-                          color: const Color.fromRGBO(255, 255, 255, 0.62),
-                        )
-                        .copyWith(fontFeatures: _kTabular),
-                  ),
-                if (onToggleFavorite != null)
-                  _PauseActionButton(
-                    key: const Key('ev_pause_favorite_btn'),
-                    icon: EvIcons.heart,
-                    label: isFavorite ? '已收藏' : '收藏',
-                    active: isFavorite,
-                    busy: favoriteBusy,
-                    paper: paper,
-                    onTap: onToggleFavorite,
-                  ),
-                if (onTogglePlayed != null)
-                  _PauseActionButton(
-                    key: const Key('ev_pause_played_btn'),
-                    icon: EvIcons.check,
-                    label: isPlayed ? '已看' : '标为已看',
-                    active: isPlayed,
-                    busy: playedBusy,
-                    paper: paper,
-                    onTap: onTogglePlayed,
-                  ),
-              ],
+    final card = GestureDetector(
+      // Clicking the pause card itself must not accidentally resume playback.
+      // Playback resumes via the play button, Space, or clicking outside the card.
+      behavior: HitTestBehavior.opaque,
+      onTap: () {},
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          infoHeaderAndBody,
+          if (meta != null || hasActions)
+            Padding(
+              padding: EdgeInsets.only(top: scale.rem(0.875)),
+              child: Wrap(
+                spacing: scale.rem(0.625),
+                runSpacing: scale.rem(0.5),
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (meta != null)
+                    Text(
+                      meta,
+                      style: theme
+                          .bodyStyle(
+                            scale.rem(0.9375),
+                            color: const Color.fromRGBO(255, 255, 255, 0.62),
+                          )
+                          .copyWith(fontFeatures: _kTabular),
+                    ),
+                  if (onToggleFavorite != null)
+                    _PauseActionButton(
+                      key: const Key('ev_pause_favorite_btn'),
+                      icon: EvIcons.heart,
+                      label: isFavorite ? '已收藏' : '收藏',
+                      active: isFavorite,
+                      busy: favoriteBusy,
+                      paper: paper,
+                      onTap: onToggleFavorite,
+                    ),
+                  if (onTogglePlayed != null)
+                    _PauseActionButton(
+                      key: const Key('ev_pause_played_btn'),
+                      icon: EvIcons.check,
+                      label: isPlayed ? '已看' : '标为已看',
+                      active: isPlayed,
+                      busy: playedBusy,
+                      paper: paper,
+                      onTap: onTogglePlayed,
+                    ),
+                ],
+              ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
 
     return IgnorePointer(
@@ -353,17 +345,17 @@ class EvPauseOverlay extends StatelessWidget {
           if (includeScrim) EvPauseOverlayScrim(visible: visible),
           Positioned(
             left: scale.gutter,
-            bottom: scale.rem(13.5),
+            bottom: scale.rem(12.0),
             width: math.min(scale.rem(38), scale.size.width * 0.48),
             child: AnimatedOpacity(
               opacity: visible ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 600),
-              curve: EvCurves.soft,
+              duration: const Duration(milliseconds: 450),
+              curve: const Cubic(0.2, 0.8, 0.2, 1.0),
               child: AnimatedContainer(
                 key: const Key('ev_player_pause_card'),
-                duration: const Duration(milliseconds: 800),
-                curve: EvCurves.out,
-                transform: Matrix4.translationValues(0.0, visible ? 0.0 : scale.rem(1.0), 0.0),
+                duration: const Duration(milliseconds: 450),
+                curve: const Cubic(0.2, 0.8, 0.2, 1.0),
+                transform: Matrix4.translationValues(0.0, visible ? 0.0 : scale.rem(2.0), 0.0),
                 child: card,
               ),
             ),

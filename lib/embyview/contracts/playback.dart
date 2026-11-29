@@ -232,6 +232,7 @@ class PlaybackSnapshot {
     this.zoomMode = VideoZoomMode.fit,
     this.stats,
     this.nativeSubtitlesSuppressed = false,
+    this.previousEpisode,
     this.nextEpisode,
     this.creditsPrompt = CreditsPromptState.hidden,
     this.creditsStart,
@@ -278,6 +279,7 @@ class PlaybackSnapshot {
   final VideoZoomMode zoomMode;
   final PlaybackStats? stats;
   final bool nativeSubtitlesSuppressed;
+  final MediaCard? previousEpisode;
   final MediaCard? nextEpisode;
   final CreditsPromptState creditsPrompt;
   final Duration? creditsStart;
@@ -357,6 +359,13 @@ abstract interface class PlaybackSession {
   /// a fresh stream URL before reopening playback (e.g. after a 115 HTTP 403).
   Future<void> retryOpen();
   Future<void> close();
+}
+
+/// Optional queue-navigation capability implemented by sessions backed by a
+/// multi-episode queue (e.g. [MoonfinPlaybackSession]).
+abstract interface class PlaybackQueueControl {
+  Future<void> playPrevious();
+  Future<bool> playEpisode(String itemId);
 }
 
 abstract interface class ImmersionPlayback {

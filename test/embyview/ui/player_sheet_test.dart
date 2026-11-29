@@ -342,24 +342,24 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('ev_sheet_pane_cast')), findsOneWidget);
 
-      // Video frame reflows upward with 1rem (16px) corner radius.
+      // v2: drawer floats above bottom bar without shrinking or rounding video.
       final videoFrame = tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame));
       expect(videoFrame.sheetOpen, isTrue);
       expect(videoFrame.panelOpen, isFalse);
       final frameBox = tester.widget<AnimatedContainer>(find.byKey(const Key('ev_credits_video_frame_box')));
-      expect((frameBox.decoration as BoxDecoration).borderRadius, BorderRadius.circular(16.0));
-      final videoRect = tester.getRect(find.byKey(const Key('ev_credits_video_frame_box')));
-      final sheetRect = tester.getRect(find.byKey(const Key('ev_player_bottom_sheet')));
-      expect(videoRect.bottom, lessThan(sheetRect.top));
+      expect((frameBox.decoration as BoxDecoration).borderRadius, BorderRadius.zero);
 
       // OSD controls stay visible past the 3.2s idle timer while sheet is open.
       await tester.pump(const Duration(seconds: 4));
       expect(tester.widget<EvPlayerControls>(find.byType(EvPlayerControls)).visible, isTrue);
 
-      // Opening right panel closes bottom sheet.
+      // Tapping subtitle chip opens quick popover and closes bottom drawer; tapping style opens right panel.
       await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
       await tester.pumpAndSettle();
       expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).sheetOpen, isFalse);
+      expect(find.byKey(const Key('ev_player_popover_subs')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('ev_pop_sub_style')));
+      await tester.pumpAndSettle();
       expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).panelOpen, isTrue);
 
       // Opening bottom sheet closes right panel (and uses cached data without re-fetching).
@@ -392,7 +392,7 @@ void main() {
       await session.close();
     });
 
-    testWidgets('Info trigger recalls unified pause info overlay with rating, overview, favorite/played and Esc dismiss', (tester) async {
+    testWidgets('Pause card appears after 1.5s pause with rating, overview, favorite/played and does not resume when card itself is tapped', (tester) async {
       await tester.binding.setSurfaceSize(const Size(1440, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -409,11 +409,12 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 900));
 
-      // Click bottom-left info trigger while playing -> recalls pause-style info overlay without pausing
-      await tester.tap(find.byKey(const Key('ev_player_info_btn')));
+      // Pause playback via Space -> after 1.5s pause card rises with film metadata.
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump(const Duration(milliseconds: 1600));
       await tester.pumpAndSettle();
-      expect(session.pauseCalls, 0);
-      expect(find.text('影片信息'), findsOneWidget);
+      expect(session.pauseCalls, 1);
+      expect(find.text('已暂停'), findsOneWidget);
       expect(find.text('8.8'), findsOneWidget);
       expect(find.text('2010'), findsOneWidget);
       expect(find.text('148 分钟'), findsOneWidget);
@@ -427,14 +428,19 @@ void main() {
         findsOneWidget,
       );
 
-      // Favorite toggle succeeds directly on pause/info card without resuming/pausing
+      // Clicking the pause card itself must NOT resume playback.
+      await tester.tap(find.byKey(const Key('ev_player_pause_card')));
+      await tester.pump();
+      expect(session.resumeCalls, 0);
+
+      // Favorite toggle succeeds directly on pause card without resuming.
       expect(find.text('收藏'), findsOneWidget);
       await tester.tap(find.byKey(const Key('ev_pause_favorite_btn')));
       await tester.pumpAndSettle();
       expect(data.favoriteCalls, [('m_inception', true)]);
       expect(find.text('已收藏'), findsOneWidget);
       expect(find.text('已加入收藏'), findsOneWidget);
-      expect(session.pauseCalls, 0);
+      expect(session.resumeCalls, 0);
 
       // Favorite toggle fails -> rolls back to 已收藏 and shows failure toast
       data.failFavorite = true;
@@ -457,9 +463,10 @@ void main() {
       expect(find.text('已看'), findsOneWidget);
       expect(find.text('已看同步失败'), findsOneWidget);
 
-      // Esc closes manual info overlay cleanly
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      // Space resumes playback and hides pause card cleanly
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
       await tester.pumpAndSettle();
+      expect(session.resumeCalls, 1);
       final opacity = tester.widget<AnimatedOpacity>(
         find.ancestor(of: find.byKey(const Key('ev_player_pause_card')), matching: find.byType(AnimatedOpacity)).first,
       );
@@ -469,7 +476,7 @@ void main() {
       await session.close();
     });
 
-    testWidgets('Chapters tab renders thumbnail & blurred fallback, highlights active chapter, seeks, and shows empty state', (tester) async {
+    testWidgets('Chapters tab renders cards without redundant header, highlights active chapter, seeks, and shows empty state', (tester) async {
       await tester.binding.setSurfaceSize(const Size(1440, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -487,18 +494,13 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('ev_sheet_pane_chapters')), findsOneWidget);
-      expect(find.text('点击章节直接跳转'), findsOneWidget);
-      // Chapter 0 has thumbnail; chapters 1 & 2 fall back to blurred film still + serif index '02' / '03'
+      expect(find.text('点击章节直接跳转'), findsNothing);
+      expect(find.text('1 · 梦境边缘'), findsOneWidget);
+      expect(find.text('2 · 暴雨酒店失重'), findsOneWidget);
+      expect(find.text('3 · 雪山要塞'), findsOneWidget);
       expect(find.byKey(const Key('ev_sheet_chapter_fallback_0')), findsNothing);
       expect(find.byKey(const Key('ev_sheet_chapter_fallback_1')), findsOneWidget);
-      expect(find.text('02'), findsOneWidget);
       expect(find.byKey(const Key('ev_sheet_chapter_fallback_2')), findsOneWidget);
-      expect(find.text('03'), findsOneWidget);
-      // Position 56:14 is inside chapter 1 (48:30..1:16:05) -> 正在播放
-      expect(
-        find.descendant(of: find.byKey(const Key('ev_sheet_chapter_1')), matching: find.text('正在播放')),
-        findsOneWidget,
-      );
 
       await tester.tap(find.byKey(const Key('ev_sheet_chapter_2')));
       await tester.pump();
@@ -509,6 +511,7 @@ void main() {
       final emptySession = _SheetTestSession(_inceptionSnapshot(chapters: const []));
       await tester.pumpWidget(_wrapPlayer(
         child: EvPlayerPage(
+          key: const ValueKey('empty_chapters'),
           session: emptySession,
           data: data,
           initialSheetOpen: true,
@@ -524,7 +527,7 @@ void main() {
       await emptySession.close();
     });
 
-    testWidgets('Cast tab renders portraits & monogram fallback, opens person overlay with auto-pause & seamless Esc/button resume', (tester) async {
+    testWidgets('Cast tab renders circular portraits, opens person overlay without pausing playback, and closes on Esc', (tester) async {
       await tester.binding.setSurfaceSize(const Size(1440, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -542,21 +545,17 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('ev_sheet_pane_cast')), findsOneWidget);
-      expect(find.byKey(const Key('ev_sheet_cast_prev')), findsOneWidget);
-      expect(find.byKey(const Key('ev_sheet_cast_next')), findsOneWidget);
       expect(find.byKey(const Key('ev_sheet_cast_0')), findsOneWidget);
-      expect(find.byKey(const Key('ev_sheet_cast_monogram_1')), findsOneWidget);
       expect(find.text('基'), findsOneWidget);
-      expect(find.text('饰 Dom Cobb'), findsOneWidget);
+      expect(find.text('Dom Cobb'), findsOneWidget);
       expect(find.text('导演'), findsWidgets);
 
-      // Clicking actor card pauses playback and opens person overlay
+      // v2: clicking actor card opens person overlay WITHOUT pausing playback.
       await tester.tap(find.byKey(const Key('ev_sheet_cast_0')));
       await tester.pumpAndSettle();
-      expect(session.pauseCalls, 1);
+      expect(session.pauseCalls, 0);
       expect(data.personCalls, ['p_leo']);
       expect(find.byKey(const Key('ev_person_overlay')), findsOneWidget);
-      expect(find.text('播放已自动暂停在 56:14，关闭即无缝续播'), findsOneWidget);
       expect(find.text('星际穿越'), findsOneWidget);
 
       // Tapping same movie inside works shows "already playing" toast and stays open
@@ -565,24 +564,22 @@ void main() {
       expect(find.text('当前正在播放《盗梦空间》'), findsOneWidget);
       expect(find.byKey(const Key('ev_person_overlay')), findsOneWidget);
 
-      // Esc closes person overlay first (NOT the bottom sheet) and seamlessly resumes playback
+      // Esc closes person overlay first (NOT the bottom sheet)
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('ev_person_overlay')), findsNothing);
-      expect(session.resumeCalls, 1);
       expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).sheetOpen, isTrue);
 
-      // Re-opening via second cast card (director) works; button closes & resumes
+      // Re-opening via director card works; close button closes cleanly
       await tester.tap(find.byKey(const Key('ev_sheet_cast_2')));
       await tester.pumpAndSettle();
-      expect(session.pauseCalls, 2);
+      expect(session.pauseCalls, 0);
       expect(find.byKey(const Key('ev_person_overlay')), findsOneWidget);
       expect(find.text('克里斯托弗·诺兰'), findsWidgets);
 
       await tester.tap(find.byKey(const Key('ev_person_overlay_resume')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('ev_person_overlay')), findsNothing);
-      expect(session.resumeCalls, 2);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await session.close();

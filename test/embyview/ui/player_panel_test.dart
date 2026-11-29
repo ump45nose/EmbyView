@@ -706,7 +706,7 @@ void main() {
 
         expect(find.byKey(const Key('ev_video_speed_seg')), findsOneWidget);
         expect(find.byKey(const Key('ev_video_zoom_seg')), findsOneWidget);
-        expect(find.text('1.0x'), findsOneWidget);
+        expect(find.text('1.0×'), findsOneWidget);
         expect(find.text('适应'), findsWidgets);
 
         for (final rate in const [0.5, 0.75, 1.25, 1.5, 2.0]) {
@@ -714,7 +714,7 @@ void main() {
           await tester.pumpAndSettle();
         }
         expect(speeds, [0.5, 0.75, 1.25, 1.5, 2.0]);
-        expect(find.text('2.0x'), findsOneWidget);
+        expect(find.text('2.0×'), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('ev_video_zoom_fill')));
         await tester.pumpAndSettle();

@@ -35,7 +35,7 @@ class EvStage extends StatefulWidget {
   final bool enableMotion;
 
   static const Duration _videoFadeDuration = Duration(milliseconds: 1400);
-  static const Duration _previewFadeDuration = Duration(milliseconds: 240);
+  static const Duration _previewFadeDuration = Duration(milliseconds: 450);
   static const Duration _veilLiftDuration = Duration(milliseconds: 260);
   static const Duration _veilTransitionDuration = Duration(milliseconds: 900);
   static const Duration _scrimCinemaDuration = Duration(milliseconds: 800);
@@ -203,9 +203,11 @@ class _EvStageState extends State<EvStage>
     final scale = EvScale.of(context);
     final c = widget.controller;
     final isAmbient = c.mode == EvStageMode.ambient;
+    final isHoverBlur = !isAmbient && c.previewBackdrop != null && c.previewBlur;
     final hasBackdrop = c.activeBackdrop != null;
-    final frameOpacity = isAmbient ? (theme.isPaper ? 0.14 : 0.30) : 1.0;
-    final frameBlur = isAmbient ? (theme.isPaper ? 70.0 : 60.0) : 0.0;
+    final frameOpacity = isAmbient ? (theme.isPaper ? 0.14 : 0.30) : (isHoverBlur ? 0.85 : 1.0);
+    final frameBlur = isAmbient ? (theme.isPaper ? 70.0 : 60.0) : (isHoverBlur ? 10.0 : 0.0);
+    final frameScale = isAmbient ? 1.15 : (isHoverBlur ? 1.03 : 1.0);
     final frameSat = isAmbient ? (theme.isPaper ? 1.1 : 1.4) : 1.0;
 
     final veil = EvStage.computeVeil(
@@ -270,12 +272,12 @@ class _EvStageState extends State<EvStage>
                   curve: EvCurves.soft,
                   child: AnimatedScale(
                     key: const Key('ev_stage_frame_scale'),
-                    scale: isAmbient ? 1.15 : 1.0,
-                    duration: EvDurations.ambient,
+                    scale: frameScale,
+                    duration: isHoverBlur ? const Duration(milliseconds: 450) : EvDurations.ambient,
                     curve: EvCurves.out,
                     child: TweenAnimationBuilder<double>(
                       tween: Tween<double>(end: frameBlur),
-                      duration: EvDurations.stage,
+                      duration: isHoverBlur ? const Duration(milliseconds: 450) : EvDurations.stage,
                       curve: EvCurves.soft,
                       builder: (_, sigma, child) => ImageFiltered(
                         key: const Key('ev_stage_frame_blur'),

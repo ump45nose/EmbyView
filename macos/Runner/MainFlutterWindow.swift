@@ -200,9 +200,77 @@ class MainFlutterWindow: NSWindow {
   private var previewChannel: AppleTvPreviewChannel?
   // Retained so the security-scoped access stays open for the session.
   private var accessedDownloadURL: URL?
+  private var fullscreenObservers: [NSObjectProtocol] = []
+
+  /// Keep the window opaque even when window_manager toggles hidden titlebar
+  /// styles; non-opaque macOS windows show a bright edge/hairline in fullscreen.
+  override var isOpaque: Bool {
+    get { true }
+    set { super.isOpaque = true }
+  }
+
+  deinit {
+    let nc = NotificationCenter.default
+    for obs in fullscreenObservers {
+      nc.removeObserver(obs)
+    }
+    fullscreenObservers.removeAll()
+  }
+
+  private func configureFullscreenChrome() {
+    let nc = NotificationCenter.default
+    fullscreenObservers.append(
+      nc.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: self, queue: .main) { [weak self] _ in
+        guard let self else { return }
+        self.isOpaque = true
+        self.hasShadow = false
+        self.backgroundColor = .black
+        if #available(macOS 11.0, *) {
+          self.titlebarSeparatorStyle = .none
+        }
+        self.contentView?.wantsLayer = true
+        self.contentView?.layer?.backgroundColor = NSColor.black.cgColor
+      }
+    )
+    fullscreenObservers.append(
+      nc.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: self, queue: .main) { [weak self] _ in
+        guard let self else { return }
+        self.isOpaque = true
+        self.hasShadow = false
+        self.backgroundColor = .black
+        if #available(macOS 11.0, *) {
+          self.titlebarSeparatorStyle = .none
+        }
+        self.contentView?.wantsLayer = true
+        self.contentView?.layer?.backgroundColor = NSColor.black.cgColor
+        self.contentView?.needsLayout = true
+        self.contentView?.layoutSubtreeIfNeeded()
+      }
+    )
+    fullscreenObservers.append(
+      nc.addObserver(forName: NSWindow.didExitFullScreenNotification, object: self, queue: .main) { [weak self] _ in
+        guard let self else { return }
+        let baseBg = NSColor(white: 0.04, alpha: 1.0)
+        self.isOpaque = true
+        self.hasShadow = true
+        self.backgroundColor = baseBg
+        self.styleMask.insert(.fullSizeContentView)
+        self.titlebarAppearsTransparent = true
+        self.titleVisibility = .hidden
+        if #available(macOS 11.0, *) {
+          self.titlebarSeparatorStyle = .none
+        }
+        self.contentView?.layer?.backgroundColor = baseBg.cgColor
+        self.contentView?.needsLayout = true
+        self.contentView?.layoutSubtreeIfNeeded()
+      }
+    )
+  }
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController(project: MoonfinDartProject())
+    let baseBg = NSColor(white: 0.04, alpha: 1.0)
+    flutterViewController.backgroundColor = baseBg
     let minimumWindowSize = NSSize(width: 1200, height: 760)
     self.minSize = minimumWindowSize
 
@@ -224,9 +292,17 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     self.styleMask.insert(.fullSizeContentView)
+    self.collectionBehavior.insert(.fullScreenPrimary)
     self.titlebarAppearsTransparent = true
     self.titleVisibility = .hidden
-    self.backgroundColor = NSColor(white: 0.04, alpha: 1.0)
+    if #available(macOS 11.0, *) {
+      self.titlebarSeparatorStyle = .none
+    }
+    super.isOpaque = true
+    self.backgroundColor = baseBg
+    self.contentView?.wantsLayer = true
+    self.contentView?.layer?.backgroundColor = baseBg.cgColor
+    configureFullscreenChrome()
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 

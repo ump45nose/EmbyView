@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart' show Colors;
 import 'package:flutter/widgets.dart';
@@ -230,9 +229,10 @@ class _EvPersonTileState extends State<_EvPersonTile> {
   }
 }
 
-/// Detail metadata table (`.facts`) with interactive genre/studio/external-link
-/// chips and the responsive multi-column Media Info track cards below.
-class EvDetailFactsSection extends StatelessWidget {
+/// Unified v2 "关于这部剧 / 关于这部电影" section merging basic metadata and
+/// concise file/track summary into a 2-column grid (`1fr : 1.25fr`), with the
+/// full track grid collapsed by default behind `全部 N 条轨道`.
+class EvDetailFactsSection extends StatefulWidget {
   const EvDetailFactsSection({
     super.key,
     required this.detail,
@@ -241,6 +241,7 @@ class EvDetailFactsSection extends StatelessWidget {
     this.subtitlesEnabled = false,
     this.subtitleAvailability,
     this.activeVersion,
+    this.sampleEpisodeCode,
     this.onOpenGenre,
     this.onOpenStudio,
     this.onOpenExternalUrl,
@@ -253,16 +254,24 @@ class EvDetailFactsSection extends StatelessWidget {
   final bool subtitlesEnabled;
   final SubtitleAvailability? subtitleAvailability;
   final MediaVersion? activeVersion;
+  final String? sampleEpisodeCode;
   final ValueChanged<NamedRef>? onOpenGenre;
   final ValueChanged<NamedRef>? onOpenStudio;
   final FutureOr<void> Function(Uri url)? onOpenExternalUrl;
   final bool enableAnimations;
 
+  @override
+  State<EvDetailFactsSection> createState() => _EvDetailFactsSectionState();
+}
+
+class _EvDetailFactsSectionState extends State<EvDetailFactsSection> {
+  bool _tracksExpanded = false;
+
   Future<void> _handleOpenExternalUrl(String rawUrl) async {
     final uri = evParseExternalHttpUri(rawUrl);
     if (uri == null) return;
-    if (onOpenExternalUrl != null) {
-      await onOpenExternalUrl!(uri);
+    if (widget.onOpenExternalUrl != null) {
+      await widget.onOpenExternalUrl!(uri);
       return;
     }
     try {
@@ -270,46 +279,21 @@ class EvDetailFactsSection extends StatelessWidget {
     } catch (_) {}
   }
 
+  List<MediaStreamDetail> _resolvedStreams() {
+    final v = widget.activeVersion ?? (widget.detail.versions.length == 1 ? widget.detail.versions.first : null);
+    return (v != null && v.streams.isNotEmpty) ? v.streams : widget.detail.streams;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final t = EvTheme.of(context), s = EvScale.of(context), card = detail.card;
-    final v = activeVersion;
-    final isSeries = card.kind == MediaKind.series, isCol = card.kind == MediaKind.collection;
-    final base = t.bodyStyle(s.font(0.9375), color: t.ink, height: 1.5);
-
-    final sCount = seasons.isNotEmpty ? seasons.length : (card.childCount ?? 0);
-    final eCount = detail.episodeCount ?? seasons.fold<int>(0, (a, x) => a + x.total);
-    final cCount = detail.collectionItems.isNotEmpty ? detail.collectionItems.length : (card.childCount ?? 0);
-    final scaleVal = isSeries
-        ? [if (sCount > 0) '$sCount 季', if (eCount > 0) '$eCount 集'].join(' · ')
-        : isCol
-        ? (cCount > 0 ? '$cCount 部' : '—')
-        : (card.duration != null && card.duration! > Duration.zero ? '${math.max(1, card.duration!.inMinutes)} 分钟' : '—');
-
-    final versionSummary = detail.versions.length > 1 && v != null
-        ? '${detail.versions.length} 个 · 正在用 ${v.resolution} ${v.name}${v.formattedSizeGb.isNotEmpty ? '（${v.formattedSizeGb}）' : ''}'
-        : null;
-
-    Widget txt(String val) => Text(val.isEmpty ? '—' : val, style: base);
-    final scalarEntries = <(String, Widget)>[
-      (isSeries ? '首播' : '上映', txt(card.year?.toString() ?? '—')),
-      (isSeries || isCol ? '规模' : '片长', txt(scaleVal)),
-      (
-        '评分',
-        txt([
-          if (card.score != null && card.score! > 0) '★ ${card.score!.toStringAsFixed(1)}',
-          if (card.rating?.trim().isNotEmpty ?? false) card.rating!.trim(),
-        ].join(' · ')),
-      ),
-      if (versionSummary != null)
-        ('版本', Text(versionSummary, key: const Key('ev_detail_facts_version'), style: base)),
-    ];
-
-    final hasGenreRefs = detail.genreRefs.isNotEmpty;
-    final hasGenreFallback = !hasGenreRefs && card.genres.isNotEmpty;
-    final hasStudioRefs = detail.studioRefs.isNotEmpty;
-    final hasStudioFallback = !hasStudioRefs && detail.studios.isNotEmpty;
-    final hasExternalLinks = detail.externalLinks.isNotEmpty;
+    final t = EvTheme.of(context), s = EvScale.of(context), detail = widget.detail, card = detail.card;
+    final v = widget.activeVersion ?? (detail.versions.length == 1 ? detail.versions.first : null);
+    final q = v != null ? v.toQuality() : (widget.quality ?? card.quality);
+    final isSeries = card.kind == MediaKind.series;
+    final isCol = card.kind == MediaKind.collection;
+    final sectionTitle = isSeries ? '关于这部剧' : (isCol ? '关于这个合集' : '关于这部电影');
+    final base = t.bodyStyle(s.rem(0.9375), color: t.ink, height: 1.5);
+    final streams = _resolvedStreams();
 
     final linkKeys = <String, int>{};
     Key externalLinkKey(String name) {
@@ -318,52 +302,55 @@ class EvDetailFactsSection extends StatelessWidget {
       return Key(count == 1 ? 'ev_detail_ext_link_$name' : 'ev_detail_ext_link_${name}_$count');
     }
 
-    final wideEntries = <(String, Widget)>[
-      if (hasGenreRefs)
+    final leftRows = <(String, Widget)>[
+      if (card.year != null) (isSeries ? '首播' : '上映', Text('${card.year}', style: base)),
+      if (detail.genreRefs.isNotEmpty)
         (
           '类型',
           Wrap(
             key: const Key('ev_detail_facts_genres'),
-            spacing: s.rem(0.5),
-            runSpacing: s.rem(0.5),
+            spacing: s.rem(0.45),
+            runSpacing: s.rem(0.45),
             children: [
               for (final ref in detail.genreRefs)
                 _EvDetailMetaChip(
                   key: Key('ev_detail_genre_${ref.id}'),
                   label: ref.name,
-                  onTap: onOpenGenre != null ? () => onOpenGenre!(ref) : null,
+                  onTap: widget.onOpenGenre != null ? () => widget.onOpenGenre!(ref) : null,
                 ),
             ],
           ),
         )
-      else if (hasGenreFallback)
-        ('类型', txt(card.genres.join('、'))),
-      if (hasStudioRefs)
+      else if (card.genres.isNotEmpty)
+        ('类型', Text(card.genres.join(' / '), style: base)),
+      if (detail.studioRefs.isNotEmpty)
         (
-          '工作室',
+          '出品',
           Wrap(
             key: const Key('ev_detail_facts_studios'),
-            spacing: s.rem(0.5),
-            runSpacing: s.rem(0.5),
+            spacing: s.rem(0.45),
+            runSpacing: s.rem(0.45),
             children: [
               for (final ref in detail.studioRefs)
                 _EvDetailMetaChip(
                   key: Key('ev_detail_studio_${ref.id}'),
                   label: ref.name,
-                  onTap: onOpenStudio != null ? () => onOpenStudio!(ref) : null,
+                  onTap: widget.onOpenStudio != null ? () => widget.onOpenStudio!(ref) : null,
                 ),
             ],
           ),
         )
-      else if (hasStudioFallback)
-        ('工作室', txt(detail.studios.join('、'))),
-      if (hasExternalLinks)
+      else if (detail.studios.isNotEmpty)
+        ('出品', Text(detail.studios.join(' · '), style: base)),
+      if (card.rating?.trim().isNotEmpty ?? false) ('分级', Text(card.rating!.trim(), style: base)),
+      if (card.score != null && card.score! > 0) ('评分', Text('★ ${card.score!.toStringAsFixed(1)}', style: base)),
+      if (detail.externalLinks.isNotEmpty)
         (
-          '数据库链接',
+          '链接',
           Wrap(
             key: const Key('ev_detail_facts_external_links'),
-            spacing: s.rem(0.5),
-            runSpacing: s.rem(0.5),
+            spacing: s.rem(0.45),
+            runSpacing: s.rem(0.45),
             children: [
               for (final link in detail.externalLinks)
                 _EvDetailMetaChip(
@@ -377,62 +364,228 @@ class EvDetailFactsSection extends StatelessWidget {
         ),
     ];
 
-    Widget row(String dt, Widget dd, {bool alignCenter = false}) => Container(
-      padding: EdgeInsets.symmetric(vertical: s.rem(0.6875)),
-      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: t.line))),
-      child: Row(
-        crossAxisAlignment: alignCenter ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+    final videoStreams = streams.where((x) => x.type == MediaStreamType.video).toList();
+    final audioStreams = streams.where((x) => x.type == MediaStreamType.audio).toList();
+    final subStreams = streams.where((x) => x.type == MediaStreamType.subtitle).toList();
+
+    final firstVideo = videoStreams.firstOrNull;
+    final videoMain = [
+      if (q?.resolution?.trim().isNotEmpty == true) q!.resolution!.trim()
+      else if (firstVideo?.height != null) '${firstVideo!.height}p',
+      if (firstVideo?.codec?.trim().isNotEmpty == true) firstVideo!.codec!.trim().toUpperCase(),
+      if (q?.videoRange?.trim().isNotEmpty == true) q!.videoRange!.trim() else if (firstVideo != null) 'SDR',
+    ].join(' · ');
+    final videoExtra = EvDetailMediaInfoSection.formatFrameRate(firstVideo?.frameRate);
+
+    final firstAudio = audioStreams.where((x) => x.isDefault).firstOrNull ?? audioStreams.firstOrNull;
+    final audioMain = firstAudio != null
+        ? [
+            if (firstAudio.language?.trim().isNotEmpty == true) EvDetailMediaInfoSection.formatLanguage(firstAudio.language!),
+            if (firstAudio.codec?.trim().isNotEmpty == true) firstAudio.codec!.trim().toUpperCase(),
+            if (firstAudio.channelLayout?.trim().isNotEmpty == true) firstAudio.channelLayout!.trim(),
+            if (firstAudio.isDefault) '（默认）',
+          ].join(' ')
+        : (q?.audioLabel?.trim() ?? '');
+    final audioExtra = audioStreams.length > 1 ? '另 ${audioStreams.length - 1} 条' : null;
+
+    final subPreview = subStreams.take(3).map((st) {
+      final lang = st.language?.trim().isNotEmpty == true
+          ? EvDetailMediaInfoSection.formatLanguage(st.language!)
+          : (st.title?.trim() ?? '字幕');
+      final rawCodec = st.codec?.trim() ?? '';
+      final codec = switch (rawCodec.toLowerCase()) {
+        '' => null,
+        'subrip' => 'SRT',
+        'pgssub' => 'PGS',
+        'dvdsub' => 'VobSub',
+        'mov_text' => 'TX3G',
+        _ => rawCodec.toUpperCase(),
+      };
+      final baseName = codec != null && codec.isNotEmpty ? '$lang $codec' : lang;
+      return st.isDefault ? '$baseName（默认）' : baseName;
+    }).join(' · ');
+    final subExtra = subStreams.length > 3 ? '另 ${subStreams.length - 3} 条' : null;
+
+    final origin = v?.origin ?? q?.origin;
+    final originName = origin == MediaOrigin.direct115 ? '115 直连' : (origin == MediaOrigin.nasLocal ? '本地片库' : null);
+    final sizeStr = EvDetailMediaInfoSection.formatSizeBytes(v?.sizeBytes);
+    final sourceMain = [if (originName != null) originName, if (sizeStr != null) sizeStr].join(' · ');
+
+    final rightRows = <(String, String, String?, Key?)>[
+      if (detail.versions.length > 1 && v != null)
+        ('版本', v.name.trim().isNotEmpty ? v.name.trim() : v.resolution, '共 ${detail.versions.length} 个', const Key('ev_detail_facts_version')),
+      if (videoMain.isNotEmpty) ('视频', videoMain, videoExtra, null),
+      if (audioMain.isNotEmpty) ('音频', audioMain, audioExtra, null),
+      if (subPreview.isNotEmpty)
+        ('字幕', subPreview, subExtra, null)
+      else if (widget.subtitleAvailability?.hasAiChinese == true)
+        ('字幕', 'AI 中字已就绪', null, null)
+      else if (widget.subtitleAvailability?.chinese == ChineseSubtitleState.complete)
+        ('字幕', '中文字幕已就绪', null, null),
+      if (sourceMain.isNotEmpty) ('来源', sourceMain, null, null),
+    ];
+
+    Widget cardBox({required Widget child}) => Container(
+      decoration: BoxDecoration(
+        color: t.isPaper ? const Color(0xFFFFFFFF) : t.fill,
+        borderRadius: BorderRadius.circular(s.rem(1.0)),
+        border: Border.all(color: t.isPaper ? t.line : t.glassBorder),
+        boxShadow: t.isPaper ? t.cardShadow : null,
+      ),
+      padding: EdgeInsets.symmetric(horizontal: s.rem(1.5), vertical: s.rem(1.25)),
+      child: child,
+    );
+
+    final basicCard = cardBox(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(
-            width: s.rem(5.5),
-            child: Text(dt, style: t.bodyStyle(s.font(0.9375), color: t.ink3, height: 1.5)),
+          Text('基本信息', style: t.bodyStyle(s.rem(0.875), fontWeight: FontWeight.w600, color: t.ink3)),
+          SizedBox(height: s.rem(0.8)),
+          for (var i = 0; i < leftRows.length; i++) ...[
+            if (i > 0) SizedBox(height: s.rem(0.55)),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: s.rem(4.6),
+                  child: Text(leftRows[i].$1, style: t.bodyStyle(s.rem(0.9375), color: t.ink3, height: 1.5)),
+                ),
+                SizedBox(width: s.rem(0.75)),
+                Expanded(child: leftRows[i].$2),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+
+    final tracksCard = cardBox(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text('文件与轨道', style: t.bodyStyle(s.rem(0.875), fontWeight: FontWeight.w600, color: t.ink3)),
+              const Spacer(),
+              if (widget.sampleEpisodeCode != null && widget.sampleEpisodeCode!.isNotEmpty)
+                Text(
+                  widget.sampleEpisodeCode!,
+                  style: t.bodyStyle(s.rem(0.875), fontWeight: FontWeight.w500, color: t.ink3),
+                ),
+            ],
           ),
-          SizedBox(width: s.rem(1.25)),
-          Expanded(child: dd),
+          SizedBox(height: s.rem(0.8)),
+          if (rightRows.isEmpty)
+            Text('暂无轨道信息', style: t.bodyStyle(s.rem(0.9375), color: t.ink3))
+          else
+            for (var i = 0; i < rightRows.length; i++) ...[
+              if (i > 0) SizedBox(height: s.rem(0.6)),
+              Row(
+                key: rightRows[i].$4,
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  SizedBox(
+                    width: s.rem(3.8),
+                    child: Text(rightRows[i].$1, style: t.bodyStyle(s.rem(0.9375), color: t.ink3)),
+                  ),
+                  SizedBox(width: s.rem(0.65)),
+                  Expanded(
+                    child: Text(
+                      rightRows[i].$2,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: base,
+                    ),
+                  ),
+                  if (rightRows[i].$3 != null && rightRows[i].$3!.isNotEmpty) ...[
+                    SizedBox(width: s.rem(0.75)),
+                    Text(
+                      rightRows[i].$3!,
+                      style: t.bodyStyle(s.rem(0.8125), color: t.ink3),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          if (streams.isNotEmpty) ...[
+            SizedBox(height: s.rem(1.0)),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: EvInteractive(
+                key: const Key('ev_detail_tracks_toggle'),
+                label: _tracksExpanded ? '收起轨道' : '全部 ${streams.length} 条轨道',
+                onTap: () => setState(() => _tracksExpanded = !_tracksExpanded),
+                builder: (_, hov, _) => Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: s.rem(0.35),
+                  children: [
+                    Text(
+                      _tracksExpanded ? '收起轨道' : '全部 ${streams.length} 条轨道',
+                      style: t.bodyStyle(s.rem(0.875), fontWeight: FontWeight.w600, color: hov ? t.ink : t.ink2),
+                    ),
+                    AnimatedRotation(
+                      turns: _tracksExpanded ? 0.5 : 0.0,
+                      duration: const Duration(milliseconds: 200),
+                      child: EvIcon(EvIcons.down, size: s.rem(0.95), color: hov ? t.ink : t.ink2),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
 
     return Padding(
       key: const Key('ev_detail_facts'),
-      padding: EdgeInsets.fromLTRB(s.gutter, 0, s.gutter, s.rem(6)),
+      padding: EdgeInsets.fromLTRB(s.gutter, s.rem(1.25), s.gutter, s.rem(5.0)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: EdgeInsets.only(bottom: s.rem(0.75)),
-            child: Text('信息', style: t.shelfStyle(s.font(1.5))),
+            padding: EdgeInsets.only(bottom: s.rem(1.0)),
+            child: Text(sectionTitle, style: t.shelfStyle(s.rem(1.375))),
           ),
           ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: s.rem(64)),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < scalarEntries.length; i += 2)
-                  Row(
+            constraints: BoxConstraints(maxWidth: s.rem(84)),
+            child: LayoutBuilder(
+              builder: (_, c) {
+                final wide = c.maxWidth >= s.rem(48);
+                if (wide) {
+                  return Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(child: row(scalarEntries[i].$1, scalarEntries[i].$2)),
-                      SizedBox(width: s.rem(3)),
-                      Expanded(
-                        child: i + 1 < scalarEntries.length
-                            ? row(scalarEntries[i + 1].$1, scalarEntries[i + 1].$2)
-                            : const SizedBox.shrink(),
-                      ),
+                      Expanded(flex: 100, child: basicCard),
+                      SizedBox(width: s.rem(1.25)),
+                      Expanded(flex: 125, child: tracksCard),
                     ],
-                  ),
-                for (final entry in wideEntries)
-                  row(entry.$1, entry.$2, alignCenter: true),
-              ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: s.rem(1.0),
+                  children: [basicCard, tracksCard],
+                );
+              },
             ),
           ),
-          EvDetailMediaInfoSection(
-            detail: detail,
-            quality: quality,
-            subtitlesEnabled: subtitlesEnabled,
-            subtitleAvailability: subtitleAvailability,
-            activeVersion: activeVersion,
-            enableAnimations: enableAnimations,
+          AnimatedSize(
+            duration: const Duration(milliseconds: 260),
+            curve: EvCurves.out,
+            alignment: Alignment.topCenter,
+            child: _tracksExpanded
+                ? EvDetailMediaInfoSection(
+                    detail: detail,
+                    quality: widget.quality,
+                    subtitlesEnabled: widget.subtitlesEnabled,
+                    subtitleAvailability: widget.subtitleAvailability,
+                    activeVersion: widget.activeVersion,
+                    enableAnimations: widget.enableAnimations,
+                  )
+                : const SizedBox.shrink(),
           ),
         ],
       ),

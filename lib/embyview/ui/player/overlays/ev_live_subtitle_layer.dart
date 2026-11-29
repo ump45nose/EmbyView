@@ -10,12 +10,14 @@ class EvLiveSubtitleLayer extends StatelessWidget {
   const EvLiveSubtitleLayer({
     super.key, required this.snapshot, this.subtitleSnapshot,
     required this.controlsVisible, required this.panelOpen,
+    this.bottomOffset,
     this.scrubHovering = false, this.paused = false, this.creditsActive = false,
   });
 
   final PlaybackSnapshot snapshot;
   final SubtitleSnapshot? subtitleSnapshot;
   final bool controlsVisible, panelOpen, scrubHovering, paused, creditsActive;
+  final double? bottomOffset;
 
   /// Resolves the active cue matching [position], or `null` when none matches.
   static SubtitleCue? activeCueAt(List<SubtitleCue> cues, Duration position) {
@@ -52,8 +54,8 @@ class EvLiveSubtitleLayer extends StatelessWidget {
 
     return AnimatedPositioned(
       key: const Key('ev_player_live_subtitle'),
-      duration: const Duration(milliseconds: 500), curve: EvCurves.out,
-      left: 0, right: panelOpen ? scale.rem(29.0) : 0, bottom: controlsVisible ? scale.rem(13.0) : scale.rem(7.0),
+      duration: const Duration(milliseconds: 350), curve: const Cubic(0.2, 0.8, 0.2, 1.0),
+      left: 0, right: panelOpen ? scale.rem(29.0) : 0, bottom: bottomOffset ?? (controlsVisible ? scale.rem(10.5) : scale.rem(4.5)),
       child: IgnorePointer(
         child: AnimatedOpacity(
           opacity: visible ? 1.0 : 0.0, duration: const Duration(milliseconds: 200), curve: EvCurves.soft,

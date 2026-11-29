@@ -4,9 +4,19 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
-/// Top-centered player toast pill mirroring `.ptoast` across cinema & paper themes.
+/// Player toast pill: top-centered by default, or positioned above the learning
+/// subtitle (`bottomOffset != null`) in foreign-language learning mode.
 class EvPlayerToast extends StatelessWidget {
-  const EvPlayerToast({super.key, required this.visible, required this.message, this.icon, this.iconColor, this.actionLabel, this.onAction});
+  const EvPlayerToast({
+    super.key,
+    required this.visible,
+    required this.message,
+    this.icon,
+    this.iconColor,
+    this.actionLabel,
+    this.onAction,
+    this.bottomOffset,
+  });
 
   final bool visible;
   final String message;
@@ -16,6 +26,9 @@ class EvPlayerToast extends StatelessWidget {
   /// Optional single action (e.g. 撤销); only then does the toast take taps.
   final String? actionLabel;
   final VoidCallback? onAction;
+
+  /// When non-null, positions the toast above the bottom subtitle area instead of top.
+  final double? bottomOffset;
 
   @override
   Widget build(BuildContext context) {
@@ -96,22 +109,26 @@ class EvPlayerToast extends StatelessWidget {
       ),
     );
 
+    final isBottom = bottomOffset != null;
     return IgnorePointer(
       ignoring: !visible || actionLabel == null || onAction == null,
       child: Align(
-        alignment: Alignment.topCenter,
+        alignment: isBottom ? Alignment.bottomCenter : Alignment.topCenter,
         child: Padding(
-          padding: EdgeInsets.only(top: scale.rem(5.5)),
+          padding: isBottom
+              ? EdgeInsets.only(bottom: bottomOffset!)
+              : EdgeInsets.only(top: scale.rem(5.5)),
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: math.max(0.0, scale.size.width - scale.gutter * 2)),
             child: AnimatedOpacity(
-              opacity: visible ? 1.0 : 0.0, duration: const Duration(milliseconds: 300), curve: EvCurves.soft,
+              opacity: visible ? 1.0 : 0.0, duration: const Duration(milliseconds: 260), curve: EvCurves.soft,
               child: AnimatedContainer(
                 key: const Key('ev_player_toast'),
-                duration: const Duration(milliseconds: 450), curve: EvCurves.spring,
+                duration: const Duration(milliseconds: 260), curve: const Cubic(0.2, 0.8, 0.2, 1.0),
                 transform: visible
                     ? Matrix4.identity()
-                    : (Matrix4.translationValues(0.0, -scale.rem(0.5), 0.0)..multiply(Matrix4.diagonal3Values(0.96, 0.96, 1.0))),
+                    : (Matrix4.translationValues(0.0, isBottom ? scale.rem(0.6) : -scale.rem(0.5), 0.0)
+                        ..multiply(Matrix4.diagonal3Values(0.96, 0.96, 1.0))),
                 transformAlignment: Alignment.center,
                 child: surface,
               ),

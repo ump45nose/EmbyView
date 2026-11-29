@@ -4,7 +4,6 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
-import 'package:moonfin/embyview/ui/player/sheet/ev_player_bottom_sheet.dart';
 
 /// Transforms the player video frame between full-bleed playback, side-panel
 /// inset (`.player.paneled .pic`), bottom-sheet reflow (`.player.sheeted .pic`),
@@ -31,7 +30,6 @@ class EvCreditsVideoFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final scale = EvScale.of(context);
     final insetForPanel = !creditsActive && panelOpen;
-    final insetForSheet = !creditsActive && !panelOpen && sheetOpen;
     final duration = Duration(milliseconds: creditsActive ? 900 : 600);
     final ar = (videoAspectRatio.isFinite && videoAspectRatio > 0) ? videoAspectRatio : (16 / 9);
 
@@ -45,13 +43,11 @@ class EvCreditsVideoFrame extends StatelessWidget {
         var right = 0.0;
         var bottom = 0.0;
 
-        if (insetForPanel || insetForSheet) {
+        if (insetForPanel) {
           final availLeft = scale.rem(1);
           final availTop = scale.rem(1);
-          final availRight = insetForPanel ? scale.rem(30) : scale.rem(1);
-          final availBottom = insetForPanel
-              ? scale.rem(1)
-              : EvPlayerBottomSheet.videoReservedBottom(scale, h);
+          final availRight = scale.rem(30);
+          final availBottom = scale.rem(1);
           final availW = math.max(0.0, w - availLeft - availRight);
           final availH = math.max(0.0, h - availTop - availBottom);
           if (availW > 0 && availH > 0) {
@@ -84,7 +80,7 @@ class EvCreditsVideoFrame extends StatelessWidget {
             Positioned.fill(
               child: IgnorePointer(
                 child: ColoredBox(
-                  color: (insetForPanel || insetForSheet)
+                  color: insetForPanel
                       ? const Color(0xFF000000)
                       : const Color(0x00000000),
                 ),
@@ -107,12 +103,12 @@ class EvCreditsVideoFrame extends StatelessWidget {
                         ..multiply(Matrix4.diagonal3Values(0.36, 0.36, 1)))
                     : Matrix4.identity(),
                 transformAlignment: Alignment.bottomLeft,
-                clipBehavior: (creditsActive || insetForSheet) ? Clip.antiAlias : Clip.hardEdge,
+                clipBehavior: creditsActive ? Clip.antiAlias : Clip.hardEdge,
                 decoration: BoxDecoration(
                   color: const Color(0xFF000000),
                   borderRadius: creditsActive
                       ? BorderRadius.circular(scale.rem(2.5))
-                      : (insetForSheet ? BorderRadius.circular(scale.rem(1.0)) : BorderRadius.zero),
+                      : BorderRadius.zero,
                   boxShadow: creditsActive
                       ? [BoxShadow(offset: Offset(0, scale.rem(1.5)), blurRadius: scale.rem(4), color: const Color.fromRGBO(0, 0, 0, 0.6))]
                       : const [],

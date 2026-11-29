@@ -159,7 +159,8 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
 
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
-    final paper = t.isPaper;
+    // Player chrome is always Cinema dark regardless of the app's browse theme.
+    const paper = false;
     final vw = s.size.width > 0 ? s.size.width : 1440.0;
     final vh = s.size.height > 0 ? s.size.height : 900.0;
     final cardW = math.min(s.rem(23.5), math.max(s.rem(18.0), vw - s.gutter * 2));

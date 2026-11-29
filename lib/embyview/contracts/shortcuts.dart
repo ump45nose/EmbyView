@@ -10,11 +10,18 @@ enum ShortcutAction {
   playPause,
   seekBackward,
   seekForward,
+  previousEpisode,
+  nextEpisode,
   previousCue,
   nextCue,
   volumeUp,
   volumeDown,
   toggleMute,
+  toggleSubtitleMenu,
+  toggleAudioMenu,
+  speedDown,
+  speedUp,
+  speedReset,
   toggleFullscreen,
   toggleScreenLock,
   toggleLearningMode,
@@ -373,6 +380,18 @@ final List<ShortcutActionSpec> evShortcutActionSpecs = List.unmodifiable([
     defaultBinding: ShortcutBinding.key(LogicalKeyboardKey.arrowRight),
   ),
   ShortcutActionSpec(
+    action: ShortcutAction.previousEpisode,
+    scope: ShortcutScope.playback,
+    label: '上一集',
+    defaultBinding: ShortcutBinding.key(LogicalKeyboardKey.keyN, shift: true),
+  ),
+  ShortcutActionSpec(
+    action: ShortcutAction.nextEpisode,
+    scope: ShortcutScope.playback,
+    label: '下一集',
+    defaultBinding: ShortcutBinding.key(LogicalKeyboardKey.keyN),
+  ),
+  ShortcutActionSpec(
     action: ShortcutAction.previousCue,
     scope: ShortcutScope.playback,
     label: '上一句',
@@ -405,6 +424,36 @@ final List<ShortcutActionSpec> evShortcutActionSpecs = List.unmodifiable([
     defaultBinding: ShortcutBinding.key(LogicalKeyboardKey.keyM),
   ),
   ShortcutActionSpec(
+    action: ShortcutAction.toggleSubtitleMenu,
+    scope: ShortcutScope.playback,
+    label: '字幕',
+    defaultBinding: ShortcutBinding.key(LogicalKeyboardKey.keyC),
+  ),
+  ShortcutActionSpec(
+    action: ShortcutAction.toggleAudioMenu,
+    scope: ShortcutScope.playback,
+    label: '音轨',
+    defaultBinding: ShortcutBinding.key(LogicalKeyboardKey.keyV),
+  ),
+  ShortcutActionSpec(
+    action: ShortcutAction.speedDown,
+    scope: ShortcutScope.playback,
+    label: '减慢倍速',
+    defaultBinding: ShortcutBinding.key(LogicalKeyboardKey.minus),
+  ),
+  ShortcutActionSpec(
+    action: ShortcutAction.speedUp,
+    scope: ShortcutScope.playback,
+    label: '加快倍速',
+    defaultBinding: ShortcutBinding.key(LogicalKeyboardKey.equal),
+  ),
+  ShortcutActionSpec(
+    action: ShortcutAction.speedReset,
+    scope: ShortcutScope.playback,
+    label: '恢复原速',
+    defaultBinding: ShortcutBinding.key(LogicalKeyboardKey.digit0),
+  ),
+  ShortcutActionSpec(
     action: ShortcutAction.toggleFullscreen,
     scope: ShortcutScope.playback,
     label: '全屏',
@@ -413,7 +462,7 @@ final List<ShortcutActionSpec> evShortcutActionSpecs = List.unmodifiable([
   ShortcutActionSpec(
     action: ShortcutAction.toggleLearningMode,
     scope: ShortcutScope.playback,
-    label: '学习模式',
+    label: '外语学习',
     defaultBinding: ShortcutBinding.key(LogicalKeyboardKey.keyL),
   ),
   ShortcutActionSpec(
@@ -550,6 +599,12 @@ class ShortcutBindings {
   String tooltipWithKey(String base, ShortcutAction action) {
     final key = shortLabelFor(action);
     return key == null || key.isEmpty ? base : '$base ($key)';
+  }
+
+  /// Appends ` · KEY` to [base] when [action] has an active binding (v2 style).
+  String tooltipDotKey(String base, ShortcutAction action) {
+    final key = shortLabelFor(action);
+    return key == null || key.isEmpty ? base : '$base · $key';
   }
 
   /// Whether two scopes share the same live input domain and thus can conflict.

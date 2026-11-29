@@ -40,6 +40,7 @@ abstract final class EvIcons {
   // Solid icons (identical in cinema and paper)
   static const play = EvIconData('play', 'solid_play', solid: true);
   static const pause = EvIconData('pause', 'solid_pause', solid: true);
+  static const prev = EvIconData('prev', 'solid_prev', solid: true);
   static const next = EvIconData('next', 'solid_next', solid: true);
   static const more = EvIconData('more', 'solid_more', solid: true);
   static const star = EvIconData('star', 'solid_star', solid: true);
@@ -55,7 +56,10 @@ abstract final class EvIcons {
   static const sort = EvIconData('sort', 'p 4,7 20,7 | p 7,12 17,12 | p 10,17 14,17');
   static const filter = EvIconData('filter', 'p 4,6.5 20,6.5 | p 7.5,12 16.5,12 | p 10.5,17.5 13.5,17.5');
   static const spark = EvIconData('spark', 'B 12,3 13.9,10.1 21,12 13.9,13.9 12,21 10.1,13.9 3,12 10.1,10.1');
-  static const aisub = EvIconData('aisub', 'r 2.4,7,14.6,11.8 | p 5.4,11.6 12.4,11.6 | p 5.4,15 8.8,15 | p 11,15 14,15 | B 19.6,1.4 20.4,3.8 22.8,4.6 20.4,5.4 19.6,7.8 18.8,5.4 16.4,4.6 18.8,3.8');
+  static const aisub = EvIconData(
+    'aisub',
+    'openbox_tr | p 7,11.5 14,11.5 | p 7,15 10,15 | p 12.5,15 17,15 | star4 19,5,3.2',
+  );
   static const cc = EvIconData('cc', 'r 3,5,18,14 | a 9.6,12,2.6,40,320 | a 15.8,12,2.6,40,320');
   static const audio = EvIconData('audio', 'p 4,10 4,14 | p 8,7 8,17 | p 12,4 12,20 | p 16,8 16,16 | p 20,10.5 20,13.5');
   static const image = EvIconData('image', 'r 3,5,18,14 | C 9,10,1.8 | B 3.4,17.6 9,12.6 12.6,15.6 15.4,13 20.6,17.6');
@@ -64,7 +68,10 @@ abstract final class EvIcons {
   static const mute = EvIconData('mute', 'B 3.8,9.4 7.4,9.4 12,5.4 12,18.6 7.4,14.6 3.8,14.6 | p 16.2,9.4 21,14.6 | p 21,9.4 16.2,14.6');
   static const back10 = EvIconData('back10', 'a 12,12,7.8,180,-130 | p 4.2,4.4 4.2,9.2 9,9.2 | lbl 12.4,15.4,6.6,10');
   static const fwd10 = EvIconData('fwd10', 'a 12,12,7.8,0,310 | p 19.8,4.4 19.8,9.2 15,9.2 | lbl 11.6,15.4,6.6,10');
-  static const pip = EvIconData('pip', 'r 3,5,18,14 | R 12,11,6,5');
+  static const pip = EvIconData(
+    'pip',
+    'openbox_br | R 13.5,13.5,7.5,5.5 | p 7.5,8.8 11.1,12.4 | p 11.1,9.4 11.1,12.4 8.1,12.4',
+  );
   static const full = EvIconData('full', 'p 4,9 4,4 9,4 | p 15,4 20,4 20,9 | p 4,15 4,20 9,20 | p 15,20 20,20 20,15');
   static const gear = EvIconData('gear', 'O 12,12,6.6 | c 12,12,3 | c 12,12,6.6 | p 19,12 21.4,12 | p 16.9,16.9 18.6,18.6 | p 12,19 12,21.4 | p 7.1,16.9 5.4,18.6 | p 5,12 2.6,12 | p 7.1,7.1 5.4,5.4 | p 12,5 12,2.6 | p 16.9,7.1 18.6,5.4');
   static const users = EvIconData('users', 'C 9,8,3.4 | a 9,21.5,6.6,195,345 | c 16.8,8.6,2.7 | a 16.8,20.2,5,235,335');
@@ -74,8 +81,26 @@ abstract final class EvIcons {
   static const info = EvIconData('info', 'c 12,12,9 | p 12,11 12,17 | d 12,7.6');
   static const shuffle = EvIconData('shuffle', 'p 16,4 20,4 20,8 | p 4,20 20,4 | p 20,16 20,20 16,20 | p 14.6,14.6 20,20 | p 4,4 9.4,9.4');
   static const grid = EvIconData('grid', 'R 4,4,6.5,6.5 | r 13.5,4,6.5,6.5 | r 4,13.5,6.5,6.5 | R 13.5,13.5,6.5,6.5');
+  static const eps = EvIconData('eps', 'r 3.5,5,7,6 | r 13.5,5,7,6 | r 3.5,14,7,6 | r 13.5,14,7,6');
   static const ok = EvIconData('ok', 'O 12,12,9 | c 12,12,9 | p 7.6,12.4 10.6,15.4 16.6,9');
-  static const a4k = EvIconData('a4k', 'p 3.6,19 8.8,6 14,19 | p 5.6,14.6 12,14.6 | B 17.5,3 18.4,5.6 21,6.5 18.4,7.4 17.5,10 16.6,7.4 14,6.5 16.6,5.6');
+  static const a4k = EvIconData(
+    'a4k',
+    'openbox_tr | lbl 12,15.5,7.6,4K | star4 19,5,3.2',
+  );
+  static const learn = EvIconData(
+    'learn',
+    'B 2.5,9.5 12,5 21.5,9.5 12,14 | learn_cap | p 21.5,9.5 21.5,15',
+  );
+  static const repeat = EvIconData(
+    'repeat',
+    'p 4,11 4,9 6,6 19,6 16,3 | p 20,13 20,15 18,18 5,18 8,21',
+    cinemaSpec: 'repeat_arrows',
+  );
+  static const endpause = EvIconData('endpause', 'p 4,12 13,12 | p 15,6 15,18 | p 19.5,6 19.5,18');
+  static const mask = EvIconData('mask', 'r 3,7,18,10 | p 7,12 9.2,12 | p 11,12 13,12 | p 14.8,12 17,12');
+  static const warn = EvIconData('warn', 'B 12,4 21,20 3,20 | p 12,10 12,14.5 | d 12,17.2');
+  static const retry = EvIconData('retry', 'a 12,12,7.5,-135,180 | p 4.5,4.5 4.5,8.5 8.5,8.5');
+  static const list = EvIconData('list', 'p 5,7 19,7 | p 5,12 19,12 | p 5,17 14,17');
   static const cmp = EvIconData('cmp', 'p 9,6.5 4,12 9,17.5 | p 15,6.5 20,12 15,17.5');
   static const palette = EvIconData('palette', 'O 15.4,15,2.2 | c 12,12,8.8 | d 8,9.4 | d 12,6.8 | d 16,9.2 | d 7.6,14', cinemaSpec: 'palette_shape | d 7.5,11 | d 10.5,7.2 | d 15,7.5');
   static const lang = EvIconData('lang', 'p 3.4,6.4 12.6,6.4 | p 8,4 8,6.4 | p 10.8,6.4 6,15 | p 5.4,9.6 11,15 | B 12.4,20 16.4,10.4 20.6,20 | p 13.8,16.8 19.2,16.8');
@@ -141,10 +166,11 @@ abstract final class EvIcons {
   /// Complete catalog of every defined icon.
   static const List<EvIconData> all = [
     navHome, navAnime, navMovie, navTv, navDoc, navBox, navSearch,
-    play, pause, next, more, star, plus, check, left, right, down, x,
+    play, pause, prev, next, more, star, plus, check, left, right, down, x,
     search, sort, filter, spark, aisub, cc, audio, image, chapters, vol, mute,
     back10, fwd10, pip, full, gear, users, film, wave, key, info,
-    shuffle, grid, ok, a4k, cmp, palette, lang, stack, edit, zones,
+    shuffle, grid, eps, ok, a4k, learn, repeat, endpause, mask, warn, retry, list,
+    cmp, palette, lang, stack, edit, zones,
     heart, rocket, ghost, music, balloon, ball, book, globe, crown,
     clock, leaf, flame, cat,
     server, folder, download, lock, unlock, prevCue, nextCue, slowSpeed, eye, eyeOff, pauseCue, panelRight, logout, keyboard, nowifi, hourglass, shield, refresh, externalLink, ccOff, mic,
@@ -288,11 +314,18 @@ class EvIconPainter extends CustomPainter {
       }
     }
 
+    if (compiled.solidFills.isNotEmpty) {
+      final solidPaint = Paint()..color = strokeColor..style = PaintingStyle.fill..isAntiAlias = true;
+      for (final path in compiled.solidFills) {
+        canvas.drawPath(path, solidPaint);
+      }
+    }
+
     for (final (x, y, fs, text) in compiled.labels) {
       final tp = TextPainter(
         text: TextSpan(
           text: text,
-          style: TextStyle(color: strokeColor, fontSize: fs, fontWeight: FontWeight.w700, fontFamily: 'SF Pro Rounded', height: 1.0),
+          style: TextStyle(color: strokeColor, fontSize: fs, fontWeight: FontWeight.w800, fontFamily: 'SF Pro Rounded', height: 1.0),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
@@ -310,6 +343,9 @@ class EvIconPainter extends CustomPainter {
       case 'solid_pause':
         canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(6, 4.5, 4, 15), const Radius.circular(1.2)), p);
         canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(14, 4.5, 4, 15), const Radius.circular(1.2)), p);
+      case 'solid_prev':
+        canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(5, 5, 2.5, 14), const Radius.circular(1)), p);
+        canvas.drawPath(_solidPrevPath, p);
       case 'solid_next':
         canvas.drawPath(_solidNextPath, p);
         canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(16.5, 5, 2.5, 14), const Radius.circular(1)), p);
@@ -326,6 +362,11 @@ class EvIconPainter extends CustomPainter {
     ..moveTo(7, 4.8)..lineTo(7, 19.2)..cubicTo(7, 20.0, 7.9, 20.5, 8.6, 20.1)
     ..lineTo(19.9, 12.9)..cubicTo(20.5, 12.5, 20.5, 11.5, 19.9, 11.1)
     ..lineTo(8.6, 3.9)..cubicTo(7.9, 3.5, 7, 4.0, 7, 4.8)..close();
+
+  static final Path _solidPrevPath = Path()
+    ..moveTo(19, 6.2)..lineTo(19, 17.8)..cubicTo(19, 18.6, 18.1, 19.0, 17.5, 18.6)
+    ..lineTo(9.2, 12.8)..cubicTo(8.7, 12.4, 8.7, 11.6, 9.2, 11.2)
+    ..lineTo(17.5, 5.4)..cubicTo(18.1, 5.0, 19, 5.4, 19, 6.2)..close();
 
   static final Path _solidNextPath = Path()
     ..moveTo(5, 6.2)..lineTo(5, 17.8)..cubicTo(5, 18.6, 5.9, 19.0, 6.5, 18.6)
@@ -350,8 +391,8 @@ typedef _DotRec = (Offset, double);
 typedef _LblRec = (double, double, double, String);
 
 class _CompiledIcon {
-  const _CompiledIcon(this.fills, this.strokes, this.dots, this.labels);
-  final List<Path> fills, strokes;
+  const _CompiledIcon(this.fills, this.strokes, this.dots, this.labels, [this.solidFills = const []]);
+  final List<Path> fills, strokes, solidFills;
   final List<_DotRec> dots;
   final List<_LblRec> labels;
 }
@@ -367,8 +408,63 @@ abstract final class _IconCompiler {
             : _compileClean(icon.cinemaSpec ?? icon.spec),
       );
 
+  static Path _star4Path(double cx, double cy, double r) {
+    final k = r * 0.10625; // matches v2.html M19 1.8 C19.34 3.88 20.12 4.66 22.2 5 ...
+    final c = r * 0.35;
+    return Path()
+      ..moveTo(cx, cy - r)
+      ..cubicTo(cx + k, cy - c, cx + c, cy - k, cx + r, cy)
+      ..cubicTo(cx + c, cy + k, cx + k, cy + c, cx, cy + r)
+      ..cubicTo(cx - k, cy + c, cx - c, cy + k, cx - r, cy)
+      ..cubicTo(cx - c, cy - k, cx - k, cy - c, cx, cy - r)
+      ..close();
+  }
+
+  /// Rounded box open at top-right (M20.5 12v4.5a2.5 2.5 0 0 1-2.5 2.5H6a2.5 2.5 0 0 1-2.5-2.5v-9A2.5 2.5 0 0 1 6 5h8).
+  static Path _openBoxTopRight() => Path()
+    ..moveTo(20.5, 12)
+    ..lineTo(20.5, 16.5)
+    ..arcToPoint(const Offset(18, 19), radius: const Radius.circular(2.5))
+    ..lineTo(6, 19)
+    ..arcToPoint(const Offset(3.5, 16.5), radius: const Radius.circular(2.5))
+    ..lineTo(3.5, 7.5)
+    ..arcToPoint(const Offset(6, 5), radius: const Radius.circular(2.5))
+    ..lineTo(14, 5);
+
+  /// Rounded box open at bottom-right (M20.5 10.5v-3A2.5 2.5 0 0 0 18 5H6a2.5 2.5 0 0 0-2.5 2.5v9A2.5 2.5 0 0 0 6 19h4.5).
+  static Path _openBoxBottomRight() => Path()
+    ..moveTo(20.5, 10.5)
+    ..lineTo(20.5, 7.5)
+    ..arcToPoint(const Offset(18, 5), radius: const Radius.circular(2.5), clockwise: false)
+    ..lineTo(6, 5)
+    ..arcToPoint(const Offset(3.5, 7.5), radius: const Radius.circular(2.5), clockwise: false)
+    ..lineTo(3.5, 16.5)
+    ..arcToPoint(const Offset(6, 19), radius: const Radius.circular(2.5), clockwise: false)
+    ..lineTo(10.5, 19);
+
+  /// Lower mortarboard body (M6.5 11.9v4.3c1.6 1.4 3.4 2.1 5.5 2.1s3.9-.7 5.5-2.1v-4.3).
+  static Path _learnCapBody() => Path()
+    ..moveTo(6.5, 11.9)
+    ..lineTo(6.5, 16.2)
+    ..cubicTo(8.1, 17.6, 9.9, 18.3, 12.0, 18.3)
+    ..cubicTo(14.1, 18.3, 15.9, 17.6, 17.5, 16.2)
+    ..lineTo(17.5, 11.9);
+
+  /// Repeat arrows (M4 11V9a3 3 0 0 1 3-3h12l-3-3M20 13v2a3 3 0 0 1-3 3H5l3 3).
+  static Path _repeatArrows() => Path()
+    ..moveTo(4, 11)
+    ..lineTo(4, 9)
+    ..arcToPoint(const Offset(7, 6), radius: const Radius.circular(3))
+    ..lineTo(19, 6)
+    ..lineTo(16, 3)
+    ..moveTo(20, 13)
+    ..lineTo(20, 15)
+    ..arcToPoint(const Offset(17, 18), radius: const Radius.circular(3))
+    ..lineTo(5, 18)
+    ..lineTo(8, 21);
+
   static _CompiledIcon _compileClean(String spec) {
-    final fills = <Path>[], strokes = <Path>[];
+    final fills = <Path>[], strokes = <Path>[], solidFills = <Path>[];
     final dots = <_DotRec>[];
     final labels = <_LblRec>[];
     for (final raw in spec.split('|')) {
@@ -387,6 +483,27 @@ abstract final class _IconCompiler {
         final p = _palettePath();
         fills.add(p);
         strokes.add(p);
+        continue;
+      }
+      if (op == 'openbox_tr') {
+        strokes.add(_openBoxTopRight());
+        continue;
+      }
+      if (op == 'openbox_br') {
+        strokes.add(_openBoxBottomRight());
+        continue;
+      }
+      if (op == 'learn_cap') {
+        strokes.add(_learnCapBody());
+        continue;
+      }
+      if (op == 'repeat_arrows') {
+        strokes.add(_repeatArrows());
+        continue;
+      }
+      if (op == 'star4') {
+        final a = parts[1].split(',').map(double.parse).toList();
+        solidFills.add(_star4Path(a[0], a[1], a[2]));
         continue;
       }
       if (op == 'lbl') {
@@ -421,7 +538,7 @@ abstract final class _IconCompiler {
         dots.add((Offset(nums.first[0], nums.first[1]), 1.2));
       }
     }
-    return _CompiledIcon(fills, strokes, dots, labels);
+    return _CompiledIcon(fills, strokes, dots, labels, solidFills);
   }
 
   static _CompiledIcon _compileDoodle(String name, String spec, double size) {
@@ -480,13 +597,34 @@ abstract final class _IconCompiler {
     List<Offset> off(List<Offset> pts) => [for (final p in pts) Offset(p.dx + 0.75 * k, p.dy + 0.65 * k)];
     List<Offset> jit(List<Offset> pts) => [for (final p in pts) Offset(p.dx + rnd() * amp * 0.45, p.dy + rnd() * amp * 0.45)];
 
-    final fills = <Path>[], strokes = <Path>[];
+    final fills = <Path>[], strokes = <Path>[], solidFills = <Path>[];
     final dots = <_DotRec>[];
     final labels = <_LblRec>[];
     for (final raw in spec.split('|')) {
       final parts = raw.trim().split(RegExp(r'\s+'));
       if (parts.isEmpty || parts.first.isEmpty) continue;
       final op = parts.first;
+      if (op == 'openbox_tr') {
+        strokes.add(_openBoxTopRight());
+        continue;
+      }
+      if (op == 'openbox_br') {
+        strokes.add(_openBoxBottomRight());
+        continue;
+      }
+      if (op == 'learn_cap') {
+        strokes.add(_learnCapBody());
+        continue;
+      }
+      if (op == 'repeat_arrows') {
+        strokes.add(_repeatArrows());
+        continue;
+      }
+      if (op == 'star4') {
+        final a = parts[1].split(',').map(double.parse).toList();
+        solidFills.add(_star4Path(a[0], a[1], a[2]));
+        continue;
+      }
       if (op == 'lbl') {
         final a = parts[1].split(',');
         labels.add((double.parse(a[0]), double.parse(a[1]), double.parse(a[2]), a[3]));
@@ -521,7 +659,7 @@ abstract final class _IconCompiler {
         dots.add((Offset(n[0] + rnd() * 0.3, n[1] + rnd() * 0.3), 1.15 * k));
       }
     }
-    return _CompiledIcon(fills, strokes, dots, labels);
+    return _CompiledIcon(fills, strokes, dots, labels, solidFills);
   }
 
   static Path _polyline(List<Offset> pts, {required bool closed}) {

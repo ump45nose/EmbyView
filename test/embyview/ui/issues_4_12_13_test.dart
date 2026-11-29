@@ -309,10 +309,7 @@ void main() {
     await settle();
 
     expect(find.byKey(const Key('ev_detail_collection_link')), findsOneWidget);
-    expect(find.byKey(const Key('ev_detail_collection_thumb')), findsOneWidget);
-    expect(find.descendant(of: find.byKey(const Key('ev_detail_collection_thumb')), matching: find.byType(Image)), findsOneWidget);
-    expect(find.descendant(of: find.byKey(const Key('ev_detail_collection_link')), matching: find.text('蝙蝠侠：黑暗骑士 系列')), findsNothing);
-    expect(find.descendant(of: find.byKey(const Key('ev_detail_collection_link')), matching: find.text('2 / 3')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('ev_detail_collection_link')), matching: find.textContaining('蝙蝠侠：黑暗骑士')), findsOneWidget);
     expect(find.byKey(const Key('ev_detail_franchise_shelf')), findsOneWidget);
     expect(find.byKey(const Key('ev_detail_franchise_here_badge')), findsOneWidget);
 
@@ -562,9 +559,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Multi-version button & facts row visible
+    // Multi-version button shows only current value (e.g. '4K · 杜比视界'), not '2 个版本'.
     expect(find.byKey(const Key('ev_detail_version_btn')), findsOneWidget);
-    expect(find.text('2 个版本'), findsOneWidget);
+    expect(find.text('2 个版本'), findsNothing);
+    expect(
+      find.descendant(of: find.byKey(const Key('ev_detail_version_btn')), matching: find.textContaining('4K')),
+      findsOneWidget,
+    );
     expect(find.byKey(const Key('ev_detail_facts_version')), findsOneWidget);
 
     // Open popover, check >40 Mbps warning, pick NAS version

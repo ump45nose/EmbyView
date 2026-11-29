@@ -140,14 +140,15 @@ void main() {
       expect(find.byKey(const Key('ev_player_pause_card')), findsOneWidget);
       expect(find.byType(Image), findsOneWidget);
       expect(find.text('已暂停'), findsOneWidget);
-      expect(find.text('第 9 集 · 决战前夜'), findsOneWidget);
+      expect(find.text('E09 · 决战前夜'), findsOneWidget);
       expect(find.textContaining('城墙上的火把'), findsOneWidget);
       // Remaining = 14m45s -> ceil = 15 分钟; 21:05 + 14m45s = 21:19
       expect(find.text('剩 15 分钟 · 21:19 结束'), findsOneWidget);
 
+      // v2: tapping the pause card itself absorbs the tap and does not accidentally resume.
       await tester.tap(find.byKey(const Key('ev_player_pause_card')));
       await tester.pump();
-      expect(resumed, 1);
+      expect(resumed, 0);
     });
 
     testWidgets('formats generic episode title without duplicate name and respects movie logo rule', (
@@ -156,7 +157,7 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(1440, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      // Generic episode title like "第 3 集" -> only "第 3 集"
+      // Generic episode title like "第 3 集" -> only "E03"
       final genericEp = _sampleEpisode(id: 'ep-3', episodeNumber: 3, title: '第 3 集');
       await tester.pumpWidget(
         _wrap(
@@ -168,7 +169,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('第 3 集'), findsOneWidget);
+      expect(find.text('E03'), findsOneWidget);
 
       // Movie without logo -> displays movie title
       const movieNoLogo = MediaCard(

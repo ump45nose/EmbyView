@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' show Tooltip;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
@@ -8,6 +10,7 @@ import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/learning/ev_vocab_page.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_controls.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
+import 'package:moonfin/embyview/ui/player/controls/ev_player_popovers.dart';
 import 'package:moonfin/embyview/ui/player/learning/ev_learning_controller.dart';
 import 'package:moonfin/embyview/ui/player/learning/ev_learning_subtitle_overlay.dart';
 import 'package:moonfin/embyview/ui/player/open/ev_player_opening.dart';
@@ -123,8 +126,13 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   late bool _sheetOpen = widget.initialSheetOpen && !widget.initialPanelOpen;
   late String _panelTab = widget.initialPanelTab;
   late String _sheetTab = _normalizeSheetTab(widget.initialSheetTab);
+  EvPlayerPopoverKind? _activePopover;
+  int _popoverHighlightIndex = -1;
+  int _vocabCount = 0;
+  String? _panelLowerTabOverride;
   late double _compareSplit = (widget.initialCompareSplit ?? 0.5).clamp(0.04, 0.96);
   bool _subBound = false, _openingDone = false, _controlsVisible = true, _pauseCardVisible = false, _infoOverlayOpen = false;
+  bool _appliedTargetSubtitleHints = false;
   bool _screenLocked = false, _statsOpen = false;
   bool _scrubHovering = false, _scrubbing = false, _bottomBarHover = false, _flashAuroraTip = false, _toastVisible = false;
   bool _autoCompareSwept = false;
@@ -150,7 +158,25 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   bool? _sheetFavoriteOverride, _sheetPlayedOverride;
   bool _sheetFavoriteBusy = false, _sheetPlayedBusy = false;
 
-  static String _normalizeSheetTab(String tab) => tab == 'cast' ? 'cast' : 'chapters';
+  String? _sheetSeriesId;
+  List<SeasonSummary> _sheetSeasons = const [];
+  int _sheetSelectedSeasonIdx = 0;
+  final Map<String, List<EpisodeCard>> _sheetEpisodesBySeason = {};
+  bool _sheetLoadingEpisodes = false;
+  int _sheetEpisodesToken = 0;
+
+  static String _normalizeSheetTab(String tab) {
+    if (tab == 'episodes') return 'episodes';
+    if (tab == 'cast') return 'cast';
+    return 'chapters';
+  }
+
+  bool get _hasEpisodes =>
+      (_snap.item?.seriesId ?? _snap.target.seriesId)?.isNotEmpty == true ||
+      _snap.item?.kind == MediaKind.episode ||
+      _snap.nextEpisode != null ||
+      _snap.previousEpisode != null ||
+      _sheetSeasons.isNotEmpty;
 
   bool get _creditsActive => _snap.creditsPrompt == CreditsPromptState.countingDown && _snap.nextEpisode != null;
   SubtitleSnapshot? get _activeSubSnap => _subSnap?.generation == _snap.generation ? _subSnap : null;
@@ -162,7 +188,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   void initState() {
     super.initState();
     final skip = widget.holdOpening || widget.initialPanelOpen || widget.initialSheetOpen || widget.initialCompareSplit != null || widget.initialScrubHoverFraction != null;
-    _openCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 750), value: skip ? 1.0 : 0.0);
+    _openCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 450), value: skip ? 1.0 : 0.0);
     if (!skip) _openCtrl.forward();
     _snap = widget.session.snapshot;
     _snapNotifier = ValueNotifier<PlaybackSnapshot>(_snap);
@@ -358,6 +384,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _controlsVisible = false;
       _panelOpen = false;
       _sheetOpen = false;
+      _activePopover = null;
+      _popoverHighlightIndex = -1;
       _statsOpen = false;
       _pauseCardVisible = false;
       _infoOverlayOpen = false;
@@ -370,8 +398,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     _reclaimPlayerFocus();
     final lockKey = _shortcuts.shortLabelFor(ShortcutAction.toggleScreenLock);
     final unlockHint = lockKey == null
-        ? '已锁定画面 · 点左侧锁图标解锁'
-        : '已锁定画面 · 按 $lockKey 或点左侧锁图标解锁';
+        ? '已锁定画面 · 点右上角胶囊解锁'
+        : '已锁定画面 · 按 $lockKey 或点右上角胶囊解锁';
     _showToast(
       value ? unlockHint : '已解除锁定',
       icon: value ? EvIcons.lock : EvIcons.unlock,
@@ -401,8 +429,37 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   void _observeFirstFrame(PlaybackSnapshot snap) => _firstFrame.observe(snap, onRecorded: () {
     if (!mounted) return;
     setState(() => _openingDone = true);
+    _applyTargetSubtitleHintsIfNeeded(snap);
     _pokeControls();
   });
+
+  void _applyTargetSubtitleHintsIfNeeded(PlaybackSnapshot snap) {
+    if (_appliedTargetSubtitleHints) return;
+    final target = snap.target;
+    final wantsTrack = target.preferredSubtitleStreamIndex != null;
+    if (wantsTrack && snap.subtitleTracks.isEmpty) return;
+    _appliedTargetSubtitleHints = true;
+    if (target.openSubtitleSearch) {
+      _openPanelTab('subs', lowerTab: 'search');
+      return;
+    }
+    if (target.startAiSubtitle) {
+      _triggerAiSubtitleFromMenu();
+      return;
+    }
+    if (target.preferredSubtitleOff) {
+      unawaited(_selectTrack(null));
+      return;
+    }
+    final idx = target.preferredSubtitleStreamIndex;
+    if (idx != null) {
+      final match = snap.subtitleTracks.where((t) => t.id == '$idx' || t.id.endsWith(':$idx') || t.id.endsWith('_$idx')).firstOrNull ??
+          (idx >= 0 && idx < snap.subtitleTracks.length ? snap.subtitleTracks[idx] : null);
+      if (match != null) {
+        unawaited(_selectTrack(match.id));
+      }
+    }
+  }
 
   void _resetForGeneration(PlaybackSnapshot next) {
     _pauseTimer?.cancel(); _pauseTimer = null;
@@ -410,6 +467,9 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     _toastTimer?.cancel(); _toastTimer = null;
     _firstFrame.reset(generation: next.generation);
     _openingDone = _pauseCardVisible = _infoOverlayOpen = _flashAuroraTip = _compareActive = _comparePersistent = _statsOpen = _sheetOpen = false;
+    _appliedTargetSubtitleHints = false;
+    _activePopover = null;
+    _popoverHighlightIndex = -1;
     _toastVisible = _scrubHovering = _scrubbing = _autoCompareSwept = false;
     _compareSplit = 0.5;
     _clearSheetCache(notify: false);
@@ -445,6 +505,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       prev.stats == next.stats &&
       prev.nativeSubtitlesSuppressed == next.nativeSubtitlesSuppressed &&
       prev.liveNativeSubtitle == next.liveNativeSubtitle &&
+      prev.previousEpisode == next.previousEpisode &&
       prev.nextEpisode == next.nextEpisode &&
       prev.creditsPrompt == next.creditsPrompt &&
       prev.fullscreen == next.fullscreen &&
@@ -481,13 +542,21 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       }
       if (itemChanged) {
         _sheetOpen = false;
+        _activePopover = null;
+        _popoverHighlightIndex = -1;
         _infoOverlayOpen = false;
         _clearSheetCache(notify: false);
       }
       genChanged ? _resetForGeneration(next) : _observeFirstFrame(next);
+      if (_openingDone && !_appliedTargetSubtitleHints) {
+        _applyTargetSubtitleHintsIfNeeded(next);
+      }
       if (nowCredits || next.phase == PlaybackPhase.failed) {
-        closedPanel = _panelOpen || _sheetOpen || _infoOverlayOpen;
-        _panelOpen = _sheetOpen = _statsOpen = _pauseCardVisible = _infoOverlayOpen = _compareActive = false; _pauseTimer?.cancel(); _pauseTimer = null;
+        closedPanel = _panelOpen || _sheetOpen || _infoOverlayOpen || _activePopover != null;
+        _panelOpen = _sheetOpen = _statsOpen = _pauseCardVisible = _infoOverlayOpen = _compareActive = false;
+        _activePopover = null;
+        _popoverHighlightIndex = -1;
+        _pauseTimer?.cancel(); _pauseTimer = null;
         _discardPersonVisit(notify: false);
       }
       if (next.anime4k.state != Anime4kState.active && _compareActive && widget.initialCompareSplit == null) _compareActive = false;
@@ -568,7 +637,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   void _scheduleIdleHide() {
     _idleTimer?.cancel();
     _idleTimer = Timer(widget.idleHideDelay, () {
-      if (mounted && !_panelOpen && !_sheetOpen && !_statsOpen && !_infoOverlayOpen && _personVisit == null && _snap.phase == PlaybackPhase.playing && !_bottomBarHover && !_scrubbing && !_creditsActive && widget.initialScrubHoverFraction == null) {
+      if (mounted && !_panelOpen && !_sheetOpen && _activePopover == null && !_statsOpen && !_infoOverlayOpen && _personVisit == null && _snap.phase == PlaybackPhase.playing && !_bottomBarHover && !_scrubbing && !_creditsActive && widget.initialScrubHoverFraction == null) {
         setState(() => _controlsVisible = false);
       }
     });
@@ -624,6 +693,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       if (_statsOpen) {
         _panelOpen = false;
         _sheetOpen = false;
+        _activePopover = null;
+        _popoverHighlightIndex = -1;
         _infoOverlayOpen = false;
       }
     });
@@ -637,6 +708,105 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     _pokeControls();
   }
 
+  void _togglePopover(EvPlayerPopoverKind kind) {
+    if (_activePopover == kind) {
+      _closePopover();
+      return;
+    }
+    setState(() {
+      _activePopover = kind;
+      _popoverHighlightIndex = _initialPopoverIndex(kind);
+      _sheetOpen = false;
+      _panelOpen = false;
+      _statsOpen = false;
+      _infoOverlayOpen = false;
+      _controlsVisible = true;
+    });
+    _idleTimer?.cancel();
+    if (kind == EvPlayerPopoverKind.learn) {
+      _refreshVocabCount();
+    }
+  }
+
+  void _closePopover() {
+    if (_activePopover == null) return;
+    setState(() {
+      _activePopover = null;
+      _popoverHighlightIndex = -1;
+    });
+    _reclaimPlayerFocus();
+    _pokeControls();
+  }
+
+  int _initialPopoverIndex(EvPlayerPopoverKind kind) {
+    if (kind == EvPlayerPopoverKind.subs) {
+      if (_snap.selectedSubtitleId == null) return 0;
+      final idx = _snap.subtitleTracks.indexWhere((t) => t.id == _snap.selectedSubtitleId);
+      return idx >= 0 ? idx + 1 : 0;
+    }
+    if (kind == EvPlayerPopoverKind.audio) {
+      final idx = _snap.audioTracks.indexWhere((t) => t.id == _snap.selectedAudioId);
+      return idx >= 0 ? idx : 0;
+    }
+    return -1;
+  }
+
+  void _stepPopoverHighlight(int delta) {
+    final kind = _activePopover;
+    final count = EvPlayerQuickPopover.selectableCount(kind, _snap);
+    if (count <= 0) return;
+    final cur = _popoverHighlightIndex < 0 ? 0 : _popoverHighlightIndex;
+    final next = (cur + delta) % count;
+    setState(() => _popoverHighlightIndex = next < 0 ? next + count : next);
+  }
+
+  void _confirmPopoverHighlight() {
+    final kind = _activePopover;
+    final idx = _popoverHighlightIndex;
+    if (kind == EvPlayerPopoverKind.subs) {
+      if (idx == 0) {
+        unawaited(_selectTrack(null));
+        _closePopover();
+      } else if (idx > 0 && idx - 1 < _snap.subtitleTracks.length) {
+        unawaited(_selectTrack(_snap.subtitleTracks[idx - 1].id));
+        _closePopover();
+      }
+    } else if (kind == EvPlayerPopoverKind.audio) {
+      if (idx >= 0 && idx < _snap.audioTracks.length) {
+        unawaited(_selectTrack(_snap.audioTracks[idx].id, audio: true));
+        _closePopover();
+      }
+    }
+  }
+
+  void _refreshVocabCount() {
+    final learning = widget.learning ?? EvScope.maybeOf(context)?.services.learning;
+    if (learning == null) return;
+    setState(() => _vocabCount = learning.vocab.length);
+  }
+
+  void _openPanelTab(String tab, {String? lowerTab}) {
+    setState(() {
+      _panelOpen = true;
+      _panelTab = tab;
+      _panelLowerTabOverride = lowerTab;
+      _sheetOpen = false;
+      _activePopover = null;
+      _popoverHighlightIndex = -1;
+      _statsOpen = false;
+      _infoOverlayOpen = false;
+    });
+    _pokeControls();
+  }
+
+  void _playPreviousEpisode() {
+    final session = widget.session;
+    if (session case final PlaybackQueueControl queue) {
+      unawaited(queue.playPrevious());
+      _pokeControls();
+    }
+  }
+
   void _toggleInfoOverlay() {
     if (_infoOverlayOpen) {
       _closeInfoOverlay();
@@ -645,6 +815,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         _infoOverlayOpen = true;
         _panelOpen = false;
         _sheetOpen = false;
+        _activePopover = null;
+        _popoverHighlightIndex = -1;
         _statsOpen = false;
         _controlsVisible = true;
       });
@@ -675,14 +847,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     if (closing) {
       _closePanel();
     } else {
-      setState(() {
-        _panelOpen = true;
-        _panelTab = tab;
-        _sheetOpen = false;
-        _statsOpen = false;
-        _infoOverlayOpen = false;
-      });
-      _pokeControls();
+      _openPanelTab(tab);
     }
   }
 
@@ -702,6 +867,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _sheetOpen = true;
       if (tab != null) _sheetTab = _normalizeSheetTab(tab);
       _panelOpen = false;
+      _activePopover = null;
+      _popoverHighlightIndex = -1;
       _statsOpen = false;
       _pauseCardVisible = false;
       _infoOverlayOpen = false;
@@ -709,6 +876,9 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     });
     _idleTimer?.cancel();
     _ensureSheetDataLoaded();
+    if (_sheetTab == 'episodes') {
+      _ensureEpisodesLoaded();
+    }
   }
 
   void _closeSheet() {
@@ -723,6 +893,106 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     if (_sheetTab == normalized) return;
     setState(() => _sheetTab = normalized);
     _ensureSheetDataLoaded();
+    if (normalized == 'episodes') {
+      _ensureEpisodesLoaded();
+    }
+  }
+
+  void _ensureEpisodesLoaded() {
+    final data = _resolvedData ?? widget.data;
+    final seriesId = _snap.item?.seriesId ?? _snap.target.seriesId;
+    if (data == null || seriesId == null || seriesId.isEmpty) return;
+    if (_sheetSeriesId == seriesId && _sheetSeasons.isNotEmpty) {
+      final sel = _sheetSeasons[_sheetSelectedSeasonIdx.clamp(0, _sheetSeasons.length - 1)];
+      if (!_sheetEpisodesBySeason.containsKey(sel.id)) {
+        _loadEpisodesForSeason(data, seriesId, sel.id, _sheetEpisodesToken);
+      }
+      return;
+    }
+    final token = ++_sheetEpisodesToken;
+    _sheetSeriesId = seriesId;
+    _sheetSeasons = const [];
+    _sheetSelectedSeasonIdx = 0;
+    _sheetEpisodesBySeason.clear();
+    _sheetLoadingEpisodes = true;
+    if (mounted) setState(() {});
+
+    unawaited(() async {
+      try {
+        final seasons = await data.seasons(seriesId);
+        if (!mounted || token != _sheetEpisodesToken) return;
+        final curSeasonNum = _snap.item?.seasonNumber;
+        var idx = 0;
+        if (curSeasonNum != null) {
+          final found = seasons.indexWhere((s) => s.number == curSeasonNum);
+          if (found >= 0) idx = found;
+        }
+        setState(() {
+          _sheetSeasons = seasons;
+          _sheetSelectedSeasonIdx = idx;
+          if (seasons.isEmpty) _sheetLoadingEpisodes = false;
+        });
+        if (seasons.isNotEmpty) {
+          _loadEpisodesForSeason(data, seriesId, seasons[idx].id, token);
+        }
+      } catch (_) {
+        if (!mounted || token != _sheetEpisodesToken) return;
+        setState(() => _sheetLoadingEpisodes = false);
+      }
+    }());
+  }
+
+  void _loadEpisodesForSeason(EmbyViewData data, String seriesId, String seasonId, int token) {
+    if (_sheetEpisodesBySeason.containsKey(seasonId)) {
+      if (_sheetLoadingEpisodes && mounted) setState(() => _sheetLoadingEpisodes = false);
+      return;
+    }
+    if (mounted) setState(() => _sheetLoadingEpisodes = true);
+    unawaited(() async {
+      try {
+        final se = await data.episodes(seriesId, seasonId);
+        if (!mounted || token != _sheetEpisodesToken) return;
+        setState(() {
+          _sheetEpisodesBySeason[seasonId] = se.episodes;
+          _sheetLoadingEpisodes = false;
+        });
+      } catch (_) {
+        if (!mounted || token != _sheetEpisodesToken) return;
+        setState(() => _sheetLoadingEpisodes = false);
+      }
+    }());
+  }
+
+  void _selectSheetSeason(int index) {
+    if (index < 0 || index >= _sheetSeasons.length) return;
+    setState(() => _sheetSelectedSeasonIdx = index);
+    final data = _resolvedData ?? widget.data;
+    final seriesId = _sheetSeriesId;
+    if (data != null && seriesId != null) {
+      _loadEpisodesForSeason(data, seriesId, _sheetSeasons[index].id, _sheetEpisodesToken);
+    }
+  }
+
+  Future<void> _selectSheetEpisode(EpisodeCard ep) async {
+    _closeSheet();
+    if (ep.card.id == _snap.target.itemId) return;
+    final session = widget.session;
+    if (session case final PlaybackQueueControl queue) {
+      final switched = await queue.playEpisode(ep.card.id);
+      if (switched) return;
+    }
+    if (!mounted) return;
+    final seriesId = _snap.item?.seriesId ?? _snap.target.seriesId;
+    EvPlayer.replaceActiveTarget(
+      context,
+      session,
+      PlayTarget(
+        itemId: ep.card.id,
+        startAt: ep.resumePosition,
+        seriesId: seriesId,
+        episodeNumber: ep.episodeNumber,
+      ),
+    );
   }
 
   void _clearSheetCache({bool notify = true}) {
@@ -880,19 +1150,12 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       pausedAt: snapshot.position,
       credit: credit,
     );
+    // Per v2 spec, opening the cast person overlay keeps playback running.
+    visit.pause = Future<void>.value();
     setState(() {
       _personVisit = visit;
       _pauseCardVisible = false;
     });
-    visit.pause = snapshot.phase != PlaybackPhase.paused
-        ? Future<void>.sync(session.pause)
-        : Future<void>.value();
-    unawaited(visit.pause.catchError((Object _) {
-      if (_ownsPersonVisit(visit)) {
-        _discardPersonVisit();
-        _showToast('暂时无法暂停播放，请重试。', icon: EvIcons.info);
-      }
-    }));
   }
 
   void _discardPersonVisit({bool notify = true}) {
@@ -934,22 +1197,12 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         _showToast('当前无法切换播放《${switchToWork.title}》', icon: EvIcons.info);
         return;
       }
-      if (visit.wasPlaying) {
-        await session.resume();
-        if (!_ownsPersonVisit(visit)) return;
-      }
-      final resumed = visit.wasPlaying;
-      final pausedAt = visit.pausedAt;
       _discardPersonVisit();
       _reclaimPlayerFocus();
       _pokeControls();
-      if (resumed) {
-        _showToast('已恢复 ${evFormatPlayerTime(pausedAt)} 播放', icon: EvIcons.play);
-      }
     } catch (_) {
       if (_ownsPersonVisit(visit)) {
         _discardPersonVisit();
-        _showToast('无法恢复播放，请重试。', icon: EvIcons.info);
         _reclaimPlayerFocus();
       }
     }
@@ -1123,6 +1376,10 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _closeInfoOverlay();
       return;
     }
+    if (_activePopover != null) {
+      _closePopover();
+      return;
+    }
     if (_sheetOpen) {
       _closeSheet();
       return;
@@ -1139,10 +1396,15 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       final lockKey = _shortcuts.shortLabelFor(ShortcutAction.toggleScreenLock);
       _showToast(
         lockKey == null
-            ? '已锁定画面 · 点左侧锁图标解锁'
-            : '已锁定画面 · 按 $lockKey 或点左侧锁图标解锁',
+            ? '已锁定画面 · 点右上角胶囊解锁'
+            : '已锁定画面 · 按 $lockKey 或点右上角胶囊解锁',
         icon: EvIcons.lock,
       );
+      return;
+    }
+    if (_snap.fullscreen) {
+      unawaited(widget.session.setFullscreen(false));
+      _pokeControls();
       return;
     }
     _handleClose();
@@ -1179,6 +1441,11 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     final peekBinding = shortcuts.bindingFor(ShortcutAction.learningPeek);
     final allowWhenPanelOpen =
         key == LogicalKeyboardKey.escape ||
+        (_activePopover != null &&
+            (key == LogicalKeyboardKey.arrowUp ||
+                key == LogicalKeyboardKey.arrowDown ||
+                key == LogicalKeyboardKey.enter ||
+                key == LogicalKeyboardKey.numpadEnter)) ||
         (event is KeyUpEvent &&
             _learningCtrl.peeking &&
             (peekBinding == null ||
@@ -1237,6 +1504,23 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       return KeyEventResult.handled;
     }
     if (_snap.phase == PlaybackPhase.failed) return KeyEventResult.ignored;
+
+    if (_activePopover == EvPlayerPopoverKind.subs ||
+        _activePopover == EvPlayerPopoverKind.audio) {
+      if (key == LogicalKeyboardKey.arrowUp) {
+        _stepPopoverHighlight(-1);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowDown) {
+        _stepPopoverHighlight(1);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.numpadEnter) {
+        if (isDown) _confirmPopoverHighlight();
+        return KeyEventResult.handled;
+      }
+    }
 
     if (_learningCtrl.enabled) {
       final isConfirmKey =
@@ -1372,6 +1656,30 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       case ShortcutAction.seekForward:
         _seekBy(const Duration(seconds: 10));
         return KeyEventResult.handled;
+      case ShortcutAction.previousEpisode:
+        if (isDown) _playPreviousEpisode();
+        return KeyEventResult.handled;
+      case ShortcutAction.nextEpisode:
+        if (isDown && _snap.nextEpisode != null) {
+          unawaited(widget.session.playNext(finishCurrent: true));
+          _pokeControls();
+        }
+        return KeyEventResult.handled;
+      case ShortcutAction.toggleSubtitleMenu:
+        if (isDown) _togglePopover(EvPlayerPopoverKind.subs);
+        return KeyEventResult.handled;
+      case ShortcutAction.toggleAudioMenu:
+        if (isDown) _togglePopover(EvPlayerPopoverKind.audio);
+        return KeyEventResult.handled;
+      case ShortcutAction.speedDown:
+        if (isDown) _setPlaybackSpeed(evStepPlaybackSpeed(_snap.playbackSpeed, -1));
+        return KeyEventResult.handled;
+      case ShortcutAction.speedUp:
+        if (isDown) _setPlaybackSpeed(evStepPlaybackSpeed(_snap.playbackSpeed, 1));
+        return KeyEventResult.handled;
+      case ShortcutAction.speedReset:
+        if (isDown) _setPlaybackSpeed(1.0);
+        return KeyEventResult.handled;
       case ShortcutAction.volumeUp:
         _adjustVolume(0.1);
         return KeyEventResult.handled;
@@ -1452,12 +1760,22 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         : 16 / 9;
 
     final sheetActive = _sheetOpen && !creditsActive && !failed && !isLocked;
+    final popoverActive = _activePopover != null && !creditsActive && !failed && !isLocked;
+    final drawerSubtitleBottom = sheetActive
+        ? EvPlayerBottomSheet.subtitleBottomOffset(
+            scale,
+            _sheetTab,
+            scale.size.height,
+            hasMultiSeason: _sheetSeasons.length > 1,
+          )
+        : null;
     final pauseInfoManual = _infoOverlayOpen && !(_pauseCardVisible && !_learningCtrl.enabled);
     final showPauseInfo =
         ((_pauseCardVisible && !_learningCtrl.enabled) || _infoOverlayOpen) &&
         !creditsActive &&
         !failed &&
         !sheetActive &&
+        !popoverActive &&
         !isLocked &&
         _personVisit == null;
 
@@ -1502,7 +1820,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                 valueListenable: _snapNotifier,
                 builder: (_, liveSnap, _) => EvLiveSubtitleLayer(
                   snapshot: liveSnap, subtitleSnapshot: _activeSubSnap, controlsVisible: showControls, panelOpen: _panelOpen,
-                  scrubHovering: _scrubHovering || _scrubbing || widget.initialScrubHoverFraction != null, paused: showPauseInfo || sheetActive || _personVisit != null, creditsActive: creditsActive,
+                  bottomOffset: drawerSubtitleBottom,
+                  scrubHovering: _scrubHovering || _scrubbing || widget.initialScrubHoverFraction != null, paused: showPauseInfo || _personVisit != null, creditsActive: creditsActive,
                 ),
               ),
             Positioned.fill(child: EvPauseOverlayScrim(visible: showPauseInfo)),
@@ -1538,29 +1857,19 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                 controller: _learningCtrl,
                 controlsVisible: showControls,
                 panelOpen: _panelOpen,
+                bottomOffset: drawerSubtitleBottom,
                 scrubHovering: _scrubHovering || _scrubbing || widget.initialScrubHoverFraction != null,
                 creditsActive: creditsActive,
-                hidden: showPauseInfo || sheetActive || _personVisit != null,
+                hidden: showPauseInfo || _personVisit != null,
                 onOpenSubtitlesTab: isLocked ? null : () => _togglePanelTab('subs'),
                 onStartAiSubtitles: !isLocked && _subtitlePanel != null ? _triggerAiSubtitleFromMenu : null,
                 onOpenLearningPanel: isLocked
                     ? null
-                    : () {
-                        if (!_panelOpen || _panelTab != 'learn') {
-                          setState(() {
-                            _panelOpen = true;
-                            _panelTab = 'learn';
-                            _sheetOpen = false;
-                            _statsOpen = false;
-                          });
-                        }
-                        _pokeControls();
-                      },
+                    : () => _openPanelTab('learn'),
               ),
             if (isLocked && openingDone && !creditsActive && !failed)
-              _EvLockTopBar(
+              _EvLockPill(
                 shortcuts: _shortcuts,
-                onExit: _handleClose,
                 onUnlock: () => _setScreenLocked(false),
               ),
             Positioned.fill(child: AnimatedPadding(
@@ -1587,6 +1896,50 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                     builder: (_, liveSnap, _) => _buildBottomSheet(liveSnap, open: true),
                   )
                 : _buildBottomSheet(_snap, open: false),
+            EvPlayerQuickPopover(
+              kind: popoverActive && showControls ? _activePopover : null,
+              snapshot: _snap,
+              subtitleSnapshot: _activeSubSnap,
+              hasSubtitlePanel: _subtitlePanel != null,
+              vocabCount: _vocabCount,
+              highlightedIndex: _popoverHighlightIndex,
+              onSelectSubtitle: (id) {
+                unawaited(_selectTrack(id));
+                _closePopover();
+              },
+              onSelectSecondarySubtitle: (id) {
+                unawaited(_selectTrack(id, secondary: true));
+              },
+              onSelectAudio: (id) {
+                unawaited(_selectTrack(id, audio: true));
+                _closePopover();
+              },
+              onSetSpeed: (speed) {
+                _setPlaybackSpeed(speed);
+                _closePopover();
+              },
+              onStartAiSubtitle: _subtitlePanel != null
+                  ? () {
+                      _closePopover();
+                      _triggerAiSubtitleFromMenu();
+                    }
+                  : null,
+              onOpenSubtitleSearch: () => _openPanelTab('subs', lowerTab: 'search'),
+              onOpenSubtitleStyle: () => _openPanelTab('subs'),
+              onOpenAudioSync: () => _openPanelTab('audio'),
+              onOpenVocab: () {
+                _closePopover();
+                _openNotebook();
+              },
+              onOpenLearningSettings: () => _openPanelTab('learn'),
+              onExitLearning: () {
+                _closePopover();
+                _learningCtrl.setEnabled(false);
+                _reclaimPlayerFocus();
+                _pokeControls();
+              },
+              onClose: _closePopover,
+            ),
             (_panelOpen && !creditsActive && !isLocked && _panelTab == 'subs')
                 ? ValueListenableBuilder<PlaybackSnapshot>(
                     valueListenable: _snapNotifier,
@@ -1605,6 +1958,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               ),
             Positioned.fill(child: EvPlayerToast(
               visible: _toastVisible, message: _toastMessage, icon: _toastIcon,
+              bottomOffset: _learningCtrl.enabled ? scale.rem(18.1) : null,
               actionLabel: _toastAction?.label,
               onAction: _toastAction == null ? null : () {
                 final action = _toastAction!;
@@ -1650,18 +2004,32 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     );
   }
 
-  Widget _buildBottomSheet(PlaybackSnapshot snap, {required bool open}) => EvPlayerBottomSheet(
-    open: open,
-    activeTab: _sheetTab,
-    snapshot: snap,
-    art: widget.art,
-    people: _sheetPeople,
-    loadingPeople: _sheetLoadingPeople,
-    onSelectTab: _selectSheetTab,
-    onClose: _closeSheet,
-    onSeekChapter: _seekToChapter,
-    onSelectPerson: _openPersonOverlay,
-  );
+  Widget _buildBottomSheet(PlaybackSnapshot snap, {required bool open}) {
+    final selectedSeasonId = _sheetSeasons.isNotEmpty
+        ? _sheetSeasons[_sheetSelectedSeasonIdx.clamp(0, _sheetSeasons.length - 1)].id
+        : null;
+    final episodes = selectedSeasonId != null
+        ? (_sheetEpisodesBySeason[selectedSeasonId] ?? const <EpisodeCard>[])
+        : const <EpisodeCard>[];
+    return EvPlayerBottomSheet(
+      open: open,
+      activeTab: _sheetTab,
+      snapshot: snap,
+      art: widget.art,
+      seasons: _sheetSeasons,
+      selectedSeasonIndex: _sheetSelectedSeasonIdx,
+      episodes: episodes,
+      loadingEpisodes: _sheetLoadingEpisodes,
+      people: _sheetPeople,
+      loadingPeople: _sheetLoadingPeople,
+      onSelectTab: _selectSheetTab,
+      onClose: _closeSheet,
+      onSelectSeason: _selectSheetSeason,
+      onSelectEpisode: (ep) => unawaited(_selectSheetEpisode(ep)),
+      onSeekChapter: _seekToChapter,
+      onSelectPerson: _openPersonOverlay,
+    );
+  }
 
   Widget _buildPlayerControls(
     PlaybackSnapshot snap, {
@@ -1673,6 +2041,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       EvPlayerControls(
         snapshot: snap, art: widget.art, aiRun: _activeSubSnap?.ai, flashAuroraTip: _flashAuroraTip, visible: showControls,
         panelOpen: _panelOpen, sheetOpen: sheetOpen, activePanelTab: _panelTab, activeSheetTab: _sheetTab,
+        activePopover: _activePopover, hasEpisodes: _hasEpisodes,
         pauseCardVisible: _pauseCardVisible && !_learningCtrl.enabled, infoOpen: infoOpen,
         screenLocked: isLocked,
         onToggleLock: () => _setScreenLocked(!_screenLocked),
@@ -1680,12 +2049,14 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         onToggleStats: _toggleStats,
         onToggleInfo: _toggleInfoOverlay,
         onToggleSheetTab: _toggleSheetTab,
+        onTogglePopover: _togglePopover,
         learningController: _learningCtrl,
         onToggleLearning: () { _learningCtrl.toggleEnabled(); _reclaimPlayerFocus(); _pokeControls(); },
         seekLeftNonce: _seekLeftNonce, seekRightNonce: _seekRightNonce, forcedScrubHoverFraction: widget.initialScrubHoverFraction, clock: widget.clock,
         onBack: _handleClose, onTogglePlay: _togglePlayPause, onSeek: (p) { unawaited(widget.session.seek(p)); _pokeControls(); }, onSeekBy: _seekBy,
         onSetVolume: (v) { unawaited(widget.session.setVolume(v)); _pokeControls(); }, onToggleMute: () { unawaited(widget.session.setMuted(!snap.muted)); _pokeControls(); },
         onSetPlaybackSpeed: _setPlaybackSpeed,
+        onPlayPrevious: _playPreviousEpisode,
         onPlayNext: () => unawaited(widget.session.playNext(finishCurrent: true)), onOpenPanelTab: _togglePanelTab,
         onToggleAnime4k: () { unawaited(widget.session.setAnime4k(!snap.anime4k.requested)); _pokeControls(); },
         onTogglePip: () { unawaited(widget.session.setPictureInPicture(!snap.pictureInPicture)); _pokeControls(); },
@@ -1694,6 +2065,14 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         onScrubbingChanged: (s) { setState(() => _scrubbing = s); if (!s) _scheduleIdleHide(); },
         onBottomBarHoverChanged: (h) { _bottomBarHover = h; if (!h) _scheduleIdleHide(); },
         onBackdropTap: () {
+          if (_activePopover != null) {
+            _closePopover();
+            return;
+          }
+          if (_sheetOpen) {
+            _closeSheet();
+            return;
+          }
           if (_statsOpen) {
             _closeStats();
             return;
@@ -1709,7 +2088,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   Widget _buildPlayerPanel(PlaybackSnapshot snap, {required bool creditsActive, required bool isLocked}) =>
       EvPlayerPanel(
         open: _panelOpen && !creditsActive && !isLocked, activeTab: _panelTab, snapshot: snap, subtitleSnapshot: _activeSubSnap,
-        subtitlePanel: _subtitlePanel, subtitles: _resolvedSubtitles, initialLowerTab: widget.initialLowerTab,
+        subtitlePanel: _subtitlePanel, subtitles: _resolvedSubtitles, initialLowerTab: _panelLowerTabOverride ?? widget.initialLowerTab,
         learningController: _learningCtrl,
         onOpenVocab: _openNotebook,
         onStartAiSubtitles: _subtitlePanel != null ? _triggerAiSubtitleFromMenu : null,
@@ -1724,193 +2103,120 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       );
 }
 
-/// Minimal translucent circular controls shown only when player screen lock is
-/// active: exit button at top-left (same spot as normal back) and unlock button
-/// at center-left (same spot as normal lock). Both remain completely hidden
-/// until the pointer moves near the respective control.
-class _EvLockTopBar extends StatefulWidget {
-  const _EvLockTopBar({
+/// Top-right translucent glass `已锁定` pill shown when screen lock is active.
+/// Starts at opacity 1.0, dims to 0.42 after 2.4s, and brightens to 1.0 on hover.
+class _EvLockPill extends StatefulWidget {
+  const _EvLockPill({
     required this.shortcuts,
-    required this.onExit,
     required this.onUnlock,
   });
 
   final ShortcutBindings shortcuts;
-  final VoidCallback onExit;
   final VoidCallback onUnlock;
 
   @override
-  State<_EvLockTopBar> createState() => _EvLockTopBarState();
+  State<_EvLockPill> createState() => _EvLockPillState();
 }
 
-class _EvLockTopBarState extends State<_EvLockTopBar> {
-  bool _exitNear = false;
-  bool _exitHovered = false;
-  bool _lockNear = false;
-  bool _lockHovered = false;
+class _EvLockPillState extends State<_EvLockPill> {
+  bool _hovered = false;
+  bool _dimmed = false;
+  Timer? _dimTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _dimTimer = Timer(const Duration(milliseconds: 1440), () {
+      if (mounted) setState(() => _dimmed = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _dimTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
-    final paper = t.isPaper;
-    final fg = paper ? const Color(0xFF141413) : const Color(0xFFF5F5F7);
-    final bg = paper ? const Color(0xEBFAF9F5) : const Color(0x7528282E);
-    final border = paper ? const Color(0x14141413) : const Color(0x14FFFFFF);
+    final targetOpacity = _hovered ? 1.0 : (_dimmed ? 0.42 : 1.0);
+    final tip = widget.shortcuts.tooltipDotKey('解锁画面', ShortcutAction.toggleScreenLock);
 
-    Widget circleBtn({
-      required Key key,
-      required Key opacityKey,
-      required String tooltip,
-      required EvIconData icon,
-      required double size,
-      required double iconSize,
-      required bool near,
-      required bool hovered,
-      required ValueChanged<bool> onHover,
-      required VoidCallback onTap,
-    }) {
-      final targetOpacity = hovered ? 1.0 : (near ? 0.85 : 0.0);
-      return Semantics(
-        button: true,
-        label: tooltip,
-        child: MouseRegion(
-          cursor: near || hovered
-              ? SystemMouseCursors.click
-              : SystemMouseCursors.basic,
-          onEnter: (_) => onHover(true),
-          onExit: (_) => onHover(false),
-          child: GestureDetector(
-            key: key,
-            behavior: HitTestBehavior.opaque,
-            onTap: onTap,
-            child: TweenAnimationBuilder<double>(
-              key: opacityKey,
-              tween: Tween<double>(end: targetOpacity),
-              duration: const Duration(milliseconds: 220),
-              curve: EvCurves.soft,
-              builder: (_, opacity, child) {
-                if (opacity <= 0.001) {
-                  return SizedBox(width: size, height: size);
-                }
-                return Opacity(
-                  opacity: opacity.clamp(0.0, 1.0),
-                  child: AnimatedScale(
-                    duration: const Duration(milliseconds: 220),
-                    curve: EvCurves.spring,
-                    scale: hovered ? 1.08 : 1.0,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(999),
-                      child: BackdropFilter(
-                        filter: ui.ImageFilter.blur(
-                          sigmaX: paper ? 20 : 30,
-                          sigmaY: paper ? 20 : 30,
+    return Positioned(
+      key: const Key('ev_lock_top_bar'),
+      right: s.rem(1.5),
+      top: s.rem(1.25),
+      child: Tooltip(
+        message: tip,
+        waitDuration: const Duration(milliseconds: 350),
+        preferBelow: true,
+        verticalOffset: s.rem(1.6),
+        padding: EdgeInsets.symmetric(horizontal: s.rem(0.65), vertical: s.rem(0.4)),
+        decoration: BoxDecoration(
+          color: const Color.fromRGBO(20, 20, 24, 0.94),
+          borderRadius: BorderRadius.circular(s.rem(0.5)),
+        ),
+        textStyle: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w500, color: const Color(0xFFF5F5F7)),
+        child: Semantics(
+          button: true,
+          label: tip,
+          child: MouseRegion(
+            key: const Key('ev_lock_unlock_zone'),
+            cursor: SystemMouseCursors.click,
+            onEnter: (_) => setState(() => _hovered = true),
+            onExit: (_) => setState(() => _hovered = false),
+            child: GestureDetector(
+              key: const Key('ev_lock_unlock'),
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.onUnlock,
+              child: AnimatedOpacity(
+                key: const Key('ev_lock_unlock_opacity'),
+                opacity: targetOpacity,
+                duration: Duration(milliseconds: _hovered ? 200 : 960),
+                curve: Curves.ease,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: BackdropFilter(
+                    filter: ui.ImageFilter.blur(sigmaX: 32, sigmaY: 32),
+                    child: Container(
+                      height: s.rem(2.5),
+                      padding: EdgeInsets.symmetric(horizontal: s.rem(1.0)),
+                      decoration: BoxDecoration(
+                        color: const Color.fromRGBO(30, 30, 36, 0.56),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: const Color.fromRGBO(255, 255, 255, 0.14),
+                          width: 1,
                         ),
-                        child: child,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: s.rem(0.55),
+                        children: [
+                          EvIcon(
+                            _hovered ? EvIcons.unlock : EvIcons.lock,
+                            size: s.rem(1.1),
+                            color: const Color(0xFFF5F5F7),
+                          ),
+                          Text(
+                            '已锁定',
+                            style: t.bodyStyle(
+                              s.rem(0.875),
+                              fontWeight: FontWeight.w500,
+                              color: const Color(0xFFF5F5F7),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                );
-              },
-              child: Container(
-                width: size,
-                height: size,
-                decoration: BoxDecoration(
-                  color: bg,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: border),
-                  boxShadow: [
-                    BoxShadow(
-                      offset: Offset(0, s.rem(0.35)),
-                      blurRadius: s.rem(1.25),
-                      color: const Color(0x4D000000),
-                    ),
-                  ],
-                ),
-                child: Center(
-                  child: EvIcon(icon, size: iconSize, color: fg),
                 ),
               ),
             ),
           ),
         ),
-      );
-    }
-
-    return Positioned.fill(
-      key: const Key('ev_lock_top_bar'),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Positioned(
-            top: 0,
-            left: 0,
-            child: MouseRegion(
-              key: const Key('ev_lock_exit_zone'),
-              opaque: false,
-              onEnter: (_) => setState(() => _exitNear = true),
-              onExit: (_) => setState(() {
-                _exitNear = false;
-                _exitHovered = false;
-              }),
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  s.rem(5.75),
-                  s.rem(0.875),
-                  s.rem(2.75),
-                  s.rem(2.5),
-                ),
-                child: circleBtn(
-                  key: const Key('ev_lock_exit_player'),
-                  opacityKey: const Key('ev_lock_exit_opacity'),
-                  tooltip: '退出播放',
-                  icon: EvIcons.left,
-                  size: s.rem(2.5),
-                  iconSize: s.rem(1.125),
-                  near: _exitNear,
-                  hovered: _exitHovered,
-                  onHover: (v) => setState(() => _exitHovered = v),
-                  onTap: widget.onExit,
-                ),
-              ),
-            ),
-          ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: MouseRegion(
-              key: const Key('ev_lock_unlock_zone'),
-              opaque: false,
-              onEnter: (_) => setState(() => _lockNear = true),
-              onExit: (_) => setState(() {
-                _lockNear = false;
-                _lockHovered = false;
-              }),
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  s.gutter,
-                  s.rem(3.0),
-                  s.rem(3.0),
-                  s.rem(3.0),
-                ),
-                child: circleBtn(
-                  key: const Key('ev_lock_unlock'),
-                  opacityKey: const Key('ev_lock_unlock_opacity'),
-                  tooltip: widget.shortcuts.tooltipWithKey(
-                    '解锁画面',
-                    ShortcutAction.toggleScreenLock,
-                  ),
-                  icon: _lockHovered ? EvIcons.unlock : EvIcons.lock,
-                  size: s.rem(2.75),
-                  iconSize: s.rem(1.25),
-                  near: _lockNear,
-                  hovered: _lockHovered,
-                  onHover: (v) => setState(() => _lockHovered = v),
-                  onTap: widget.onUnlock,
-                ),
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

@@ -9,7 +9,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_page.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_sections.dart';
-import 'package:moonfin/embyview/ui/detail/ev_theme_capsule.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
 final Uint8List _kPngBytes = base64Decode(
@@ -791,6 +790,7 @@ Widget _wrapDetail(
                       showBack: h.shell.showBack,
                       scrolled: h.shell.scrolled,
                       topFade: h.shell.topFade,
+                      rightActions: h.shell.rightActions,
                     ),
                   ),
                 ),
@@ -876,55 +876,15 @@ void main() {
         expect(h.immersionPlayback.playThemeCalls.length, 1);
         expect(h.immersionPlayback.playThemeCalls.first?.id, 'song_m1');
 
-        // 2. Shell chrome updated for detail page (center tabs remain visible).
+        // 2. Shell chrome updated for detail page (center tabs remain visible, theme capsule in topbar rightActions).
         expect(h.shell.hideTabs, isFalse);
         expect(h.shell.hideAvatar, isTrue);
         expect(h.shell.showBack, isTrue);
-        // Studio info merged into meta line; non-resume status pill omitted.
         expect(find.byKey(const Key('ev_detail_status_pill')), findsNothing);
-        expect(
-          find.descendant(
-            of: find.byKey(const Key('ev_detail_meta')),
-            matching: find.byKey(const Key('ev_detail_meta_studio')),
-          ),
-          findsOneWidget,
-        );
 
-        // 3. Theme capsule visible and progress ring updates with ImmersionSnapshot.
+        // 3. Compact v2 theme capsule visible in top bar with EQ bars and mute button.
         expect(find.byKey(const Key('ev_detail_theme_capsule')), findsOneWidget);
-        expect(find.text('主题曲'), findsOneWidget);
-
-        h.immersionPlayback.emit(
-          const ImmersionSnapshot(
-            theme: PreviewState.ready,
-            themePosition: Duration(seconds: 40),
-            themeDuration: Duration(seconds: 100),
-            themeMuted: false,
-          ),
-        );
-        await tester.pump();
-
-        final ringFinder = find.descendant(
-          of: find.byKey(const Key('ev_detail_theme_ring')),
-          matching: find.byType(CustomPaint),
-        );
-        final ringPaint = tester.widget<CustomPaint>(ringFinder);
-        final ringRenderBefore = tester.renderObject(ringFinder);
-        expect(ringPaint.key, isNull);
-        expect((ringPaint.painter! as EvRingProgressPainter).progress, closeTo(0.4, 0.01));
-
-        h.immersionPlayback.emit(
-          const ImmersionSnapshot(
-            theme: PreviewState.ready,
-            themePosition: Duration(seconds: 75),
-            themeDuration: Duration(seconds: 100),
-            themeMuted: false,
-          ),
-        );
-        await tester.pump();
-        final ringPaint2 = tester.widget<CustomPaint>(ringFinder);
-        expect(tester.renderObject(ringFinder), same(ringRenderBefore));
-        expect((ringPaint2.painter! as EvRingProgressPainter).progress, closeTo(0.75, 0.01));
+        expect(find.byKey(const Key('ev_detail_theme_ring')), findsOneWidget);
 
         // 4. Mute toggle calls setThemeMuted.
         await tester.tap(find.byKey(const Key('ev_detail_theme_mute')));
@@ -1013,7 +973,10 @@ void main() {
 
               final scale = EvScale.fromSize(size);
               final heroRect = tester.getRect(find.byKey(const Key('ev_detail_hero')));
-              expect(heroRect.height, closeTo(scale.vh(100) - scale.peek, 0.5));
+              final expectedHeroH = itemId == 's1'
+                  ? (scale.vh(100) - scale.rem(19.25)).clamp(scale.rem(26.0), scale.vh(100) - scale.rem(14.0))
+                  : (scale.vh(100) - scale.rem(10.5)).clamp(scale.rem(28.0), scale.vh(100) - scale.rem(8.0));
+              expect(heroRect.height, closeTo(expectedHeroH, 1.0));
               expect(find.byKey(const Key('ev_detail_more_btn')), findsNothing);
               for (final btnKey in const [Key('ev_detail_favorite_btn'), Key('ev_detail_played_btn')]) {
                 final btnFinder = find.byKey(btnKey);
@@ -1065,14 +1028,13 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
 
-        // Hero content: studio pill, logo, meta, tagline, overview, credits (max 2 directors, max 4 actors).
+        // Hero content: logo, meta, tagline, overview, credits (max 2 directors, max 4 actors).
         final heroFinder = find.byKey(const Key('ev_detail_hero'));
-        expect(find.descendant(of: heroFinder, matching: find.text('华纳兄弟')), findsOneWidget);
         expect(find.byKey(const ValueKey<String>('ev_detail_logo_detail_test_logo_m1')), findsOneWidget);
-        expect(find.descendant(of: heroFinder, matching: find.text('9.4')), findsOneWidget);
+        expect(find.descendant(of: heroFinder, matching: find.textContaining('9.4')), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.text('科幻 / 动作 / 悬疑')), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.text('4K')), findsOneWidget);
-        expect(find.descendant(of: heroFinder, matching: find.text('杜比视界')), findsOneWidget);
+        expect(find.descendant(of: heroFinder, matching: find.text('DOLBY VISION')), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.text('Atmos')), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.text('115 直连')), findsNothing);
         expect(find.descendant(of: heroFinder, matching: find.text('你的头脑就是犯罪现场。')), findsOneWidget);
@@ -1088,12 +1050,9 @@ void main() {
         expect(creditsText, contains('莱昂纳多·迪卡普里奥、约瑟夫·高登-莱维特、艾略特·佩吉、汤姆·哈迪'));
         expect(creditsText, isNot(contains('第五主演')));
 
-        // Initial backdrop is index 0; after 7s rotates to index 1.
+        // Initial backdrop is index 0; after 8s rotates to index 1 (and trailer triggers at 8s).
         expect(h.stage.activeBackdropKey, contains('detail_test_bd_m1_0'));
         await tester.pump(const Duration(seconds: 7));
-        expect(h.stage.activeBackdropKey, contains('detail_test_bd_m1_1'));
-
-        // Trailer countdown ticked down from 8s to 1s -> 1 more second triggers trailer!
         expect(find.text('1 秒后播放预告'), findsOneWidget);
         await tester.pump(const Duration(seconds: 1));
         expect(find.text('预告片播放中 · 点此停止'), findsOneWidget);
@@ -1108,12 +1067,13 @@ void main() {
         expect(h.stage.mode, EvStageMode.detail);
         expect(h.stage.detailNoBlur, isFalse);
 
-        // People carousel and bottom facts table exist.
+        // People carousel and bottom About grid (facts) exist, with studio moved into About card.
         expect(find.byKey(const Key('ev_detail_people_shelf')), findsOneWidget);
         expect(find.text('第五主演仅在演职员表'), findsOneWidget);
         expect(find.byKey(const Key('ev_detail_facts')), findsOneWidget);
+        expect(find.text('华纳兄弟 · 传奇影业'), findsOneWidget);
         expect(find.text('来源'), findsOneWidget);
-        expect(find.text('云盘直连'), findsOneWidget);
+        expect(find.textContaining('115 直连'), findsOneWidget);
         expect(find.text('148 分钟'), findsOneWidget);
       },
     );
@@ -1254,8 +1214,14 @@ void main() {
         expect(h.stage.mode, EvStageMode.detail);
         expect(h.stage.detailNoBlur, isTrue);
 
-        // Season 1 has all episodes watched -> auto-selected Season 2!
-        expect(find.text('1 / 3 已看'), findsOneWidget);
+        // Season 1 has all episodes watched -> auto-selected Season 2 (progress shown inline in tab: 1 / 3).
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('ev_detail_season_tab_sea2')),
+            matching: find.text('1 / 3'),
+          ),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('ev_episode_card_s2_e1')), findsOneWidget);
         expect(find.byKey(const Key('ev_episode_card_s2_e3')), findsOneWidget);
 
@@ -1269,9 +1235,8 @@ void main() {
         expect(find.byKey(const Key('ev_episode_played_s2_e2')), findsNothing);
         expect(find.byKey(const Key('ev_episode_played_s2_e3')), findsNothing);
 
-        // Watched (s2_e1) and in-progress (s2_e2) show overview immediately; unwatched (s2_e3) hides overview.
-        expect(find.byKey(const Key('ev_episode_overview_s2_e1')), findsOneWidget);
-        expect(find.byKey(const Key('ev_episode_overview_s2_e2')), findsOneWidget);
+        // v2: overview appears on hover (and after 0.6s for unwatched spoiler protection), not at rest.
+        expect(find.byKey(const Key('ev_episode_overview_s2_e1')), findsNothing);
         expect(find.byKey(const Key('ev_episode_overview_s2_e3')), findsNothing);
 
         // Scroll down so episode cards are comfortably visible.
@@ -1280,8 +1245,7 @@ void main() {
 
         // Hover unwatched episode s2_e3:
         // - before 100ms: rapid sweep does not switch backdrop yet
-        // - at 100ms: stage switches to crisp episode still (veilLifted: true)
-        // - by 400ms: top backdrop slot has faded in to 1.0, overview still hidden
+        // - at 100ms: stage switches to blurred episode still (previewBlur: true, veilLifted: true)
         // - at 600ms: unwatched overview reveals!
         final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
         await mouse.addPointer(location: Offset.zero);
@@ -1296,6 +1260,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 350));
         expect(h.stage.veilLifted, isTrue);
         expect(h.stage.previewBackdrop, isNotNull);
+        expect(h.stage.previewBlur, isTrue);
         expect(h.stage.activeBackdropKey, contains('detail_test_still_s2_e3'));
         expect(find.byKey(const Key('ev_episode_overview_s2_e3')), findsNothing);
 
@@ -1308,6 +1273,7 @@ void main() {
         expect(find.byKey(const Key('ev_episode_overview_s2_e3')), findsNothing);
         await tester.pump(const Duration(milliseconds: 750));
         expect(h.stage.veilLifted, isFalse);
+        expect(h.stage.previewBlur, isFalse);
         expect(h.stage.activeBackdropKey, contains('detail_test_bd_s1_0'));
 
         // Tap episode s2_e2 to play with resumePosition & season/episode metadata.
@@ -1319,11 +1285,10 @@ void main() {
         expect(epTarget?.seasonId, 'sea2');
         expect(epTarget?.episodeNumber, 2);
 
-        // Switch to Season 1 (normalized label 「第 1 季」) and verify 2 / 2 已看.
+        // Switch to Season 1 (normalized label 「第 1 季」 with completed check icon).
         await tester.tap(find.byKey(const Key('ev_detail_season_tab_sea1')));
         await tester.pumpAndSettle();
         expect(find.text('第 1 季'), findsOneWidget);
-        expect(find.text('2 / 2 已看'), findsOneWidget);
         expect(find.byKey(const Key('ev_episode_card_s1_e1')), findsOneWidget);
       },
     );
@@ -1392,10 +1357,10 @@ void main() {
             ).first,
           );
 
-          // Hover episode s2_e2 and advance exactly 400ms (100ms debounce + 300ms transition).
+          // Hover episode s2_e2 and advance 550ms (100ms debounce + 450ms v2 transition).
           await mouse.moveTo(tester.getCenter(find.byKey(const Key('ev_episode_card_s2_e2'))));
           await tester.pump(const Duration(milliseconds: 100));
-          await tester.pump(const Duration(milliseconds: 300));
+          await tester.pump(const Duration(milliseconds: 450));
 
           expect(h.stage.previewBackdrop, isNotNull);
           expect(stageArtworkKey(h.stage.previewBackdrop), contains('detail_test_still_s2_e2'));
@@ -1432,10 +1397,10 @@ void main() {
             findsNothing,
           );
 
-          // Hover a second episode s2_e3 (toggling slot again) and verify 400ms top-slot full opacity.
+          // Hover a second episode s2_e3 (toggling slot again) and verify 450ms top-slot full opacity.
           await mouse.moveTo(tester.getCenter(find.byKey(const Key('ev_episode_card_s2_e3'))));
           await tester.pump(const Duration(milliseconds: 100));
-          await tester.pump(const Duration(milliseconds: 300));
+          await tester.pump(const Duration(milliseconds: 450));
 
           expect(stageArtworkKey(h.stage.previewBackdrop), contains('detail_test_still_s2_e3'));
           final topKey2 = backdropStack().children[1].key! as ValueKey<String>;
@@ -1562,8 +1527,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Only s2_e1 (complete) counts toward 「1 / 3 已有」; s2_e2 (partial) shows 「部分字幕」 and does NOT count.
-        expect(find.text('1 / 3 已有'), findsOneWidget);
+        // Only s2_e1 (complete) counts toward 「AI 中字 1 / 3」; s2_e2 is next-up so top-left badge shows 「下一集」.
+        expect(find.text('AI 中字 1 / 3'), findsOneWidget);
         expect(
           find.descendant(
             of: find.byKey(const Key('ev_episode_sub_badge_s2_e1')),
@@ -1573,26 +1538,12 @@ void main() {
         );
         expect(
           find.descendant(
-            of: find.byKey(const Key('ev_episode_sub_badge_s2_e2')),
-            matching: find.text('部分字幕'),
+            of: find.byKey(const Key('ev_episode_card_s2_e2')),
+            matching: find.text('下一集'),
           ),
           findsOneWidget,
         );
         expect(find.byKey(const Key('ev_episode_sub_badge_s2_e3')), findsNothing);
-
-        // Verify compact icon mode hides inline count text and keeps outer ring.
-        await h.prefs.update(
-          const LocalPreferences(navigation: NavigationStyle.icon, detailTrailerDelay: null),
-        );
-        await tester.pumpAndSettle();
-        expect(find.text('1 / 3 已有'), findsNothing);
-        expect(find.byKey(const Key('ev_detail_ai_progress_ring')), findsOneWidget);
-
-        // Switch back to iconAndText to continue interactive quote flow.
-        await h.prefs.update(
-          const LocalPreferences(navigation: NavigationStyle.iconAndText, detailTrailerDelay: null),
-        );
-        await tester.pumpAndSettle();
 
         // Scroll episodes bar into clear view.
         await tester.drag(find.byKey(const Key('ev_detail_scroller')), const Offset(0, -300));
@@ -1644,7 +1595,7 @@ void main() {
         ]);
         await tester.pumpAndSettle();
 
-        expect(find.text('正在生成 1 / 3'), findsOneWidget);
+        expect(find.text('AI 中字 1 / 3'), findsOneWidget);
         expect(
           find.descendant(
             of: find.byKey(const Key('ev_episode_sub_badge_s2_e2')),
@@ -1682,7 +1633,7 @@ void main() {
           ),
         ]);
         await tester.pumpAndSettle();
-        expect(find.text('正在生成 2 / 3'), findsOneWidget);
+        expect(find.text('AI 中字 2 / 3'), findsOneWidget);
         expect(
           find.descendant(
             of: find.byKey(const Key('ev_episode_sub_badge_s2_e2')),
@@ -1698,9 +1649,15 @@ void main() {
           findsOneWidget,
         );
 
-        // Season cancel button calls cancelJob(jobId) without episodeId.
-        await tester.tap(find.byKey(const Key('ev_detail_ai_cancel_btn')));
-        await tester.pump();
+        // v2: Clicking AI pill while active opens EvAiSeasonPopover -> click 「取消整季…」 -> in-place confirm -> 「取消整季」.
+        await tester.tap(find.byKey(const Key('ev_detail_ai_season_btn')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_detail_ai_popover')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('ev_detail_ai_cancel_trigger')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_detail_ai_confirm_box')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('ev_detail_ai_confirm_cancel_btn')));
+        await tester.pumpAndSettle();
         expect(subs.cancelCalls.last, ('job_sea2', null));
 
         // Final failed state renders 「失败」.
@@ -1809,10 +1766,9 @@ void main() {
       h.immersionPlayback.emit(const ImmersionSnapshot(video: PreviewState.idle));
       await tester.pump();
       expect(find.text('4 秒后播放预告'), findsOneWidget);
-      // Let 3s pass (still before 4s trailer restart, and total 7s since start -> backdrop rotated!).
-      await tester.pump(const Duration(seconds: 3));
+      // Let 4s pass (total 8s since start -> v2 backdrop rotated on 8s interval!).
+      await tester.pump(const Duration(seconds: 4));
       expect(h.stage.activeBackdropKey, isNot(initialBd));
-      expect(find.text('1 秒后播放预告'), findsOneWidget);
     });
 
     testWidgets('starts seasons and safeEpisodeStills concurrently in _loadSeries', (tester) async {
@@ -1978,15 +1934,27 @@ void main() {
 
         const playedKey = Key('ev_detail_played_btn');
         expect(buttonTooltip(tester, playedKey).message, '标为已看');
-        expect(find.text('1 / 2 已看'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('ev_detail_season_tab_sea1')),
+            matching: find.text('1 / 2'),
+          ),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('ev_episode_played_e2')), findsNothing);
 
-        // Tap played -> calls setPlayed with seriesId, highlights button, refreshes episodes to 2 / 2 已看.
+        // Tap played -> calls setPlayed with seriesId, highlights button, refreshes episodes to all played.
         await tester.tap(find.byKey(playedKey));
         await tester.pumpAndSettle();
         expect(data.playedCalls, [('s_play', true)]);
         expect(buttonTooltip(tester, playedKey).message, '已看');
-        expect(find.text('2 / 2 已看'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('ev_detail_season_tab_sea1')),
+            matching: find.text('1 / 2'),
+          ),
+          findsNothing,
+        );
         expect(find.byKey(const Key('ev_episode_played_e2')), findsOneWidget);
 
         // Verify active highlight fill color on played button (terracotta brand color).
@@ -2404,7 +2372,7 @@ void main() {
         expect(find.byKey(const Key('ev_detail_facts_studios')), findsNothing);
         expect(find.byKey(const Key('ev_detail_facts_external_links')), findsNothing);
         final factsFinder = find.byKey(const Key('ev_detail_facts'));
-        expect(find.descendant(of: factsFinder, matching: find.text('悬疑、犯罪')), findsOneWidget);
+        expect(find.descendant(of: factsFinder, matching: find.text('悬疑 / 犯罪')), findsOneWidget);
         expect(find.descendant(of: factsFinder, matching: find.text('独立制片厂')), findsOneWidget);
         expect(evParseExternalHttpUri('ftp://example.com/a'), isNull);
         expect(evParseExternalHttpUri('not a url'), isNull);
@@ -2498,14 +2466,25 @@ void main() {
           );
           await tester.pumpAndSettle();
 
-          // Summary bar shows origin, container, size, bitrate, filename.
+          // v2: File summary and tracks live inside About -> 「文件与轨道」, with full track cards collapsed by default behind ev_detail_tracks_toggle.
+          expect(find.byKey(const Key('ev_detail_facts')), findsOneWidget);
+          expect(find.textContaining('60.0 GB'), findsOneWidget);
+          expect(find.byKey(const Key('ev_detail_tracks_toggle')), findsOneWidget);
+          expect(find.byKey(const Key('ev_detail_media_card_video_0')), findsNothing);
+
+          // Expand tracks to reveal EvDetailMediaInfoSection with full track cards & filename.
+          await tester.ensureVisible(find.byKey(const Key('ev_detail_tracks_toggle')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('ev_detail_tracks_toggle')));
+          await tester.pumpAndSettle();
+
           final summary = find.byKey(const Key('ev_detail_media_summary'));
           expect(summary, findsOneWidget);
+          expect(find.text('Dune.2021.2160p.Remux.mkv'), findsOneWidget);
           expect(find.descendant(of: summary, matching: find.text('云盘直连')), findsOneWidget);
           expect(find.descendant(of: summary, matching: find.text('MKV')), findsOneWidget);
           expect(find.descendant(of: summary, matching: find.text('60.0 GB')), findsOneWidget);
           expect(find.descendant(of: summary, matching: find.text('62 Mbps')), findsOneWidget);
-          expect(find.text('Dune.2021.2160p.Remux.mkv'), findsOneWidget);
 
           // All 3 track cards (Video, Audio, Subtitle) render on row 0 in 4-column wide layout.
           expect(find.byKey(const Key('ev_detail_media_row_0')), findsOneWidget);
@@ -2517,7 +2496,7 @@ void main() {
           // Check rich field values across video, audio, subtitle cards.
           expect(find.text('4K HEVC Dolby Vision'), findsOneWidget);
           expect(find.text('3840×2160'), findsOneWidget);
-          expect(find.text('23.976 fps'), findsOneWidget);
+          expect(find.text('23.976 fps'), findsWidgets);
           expect(find.text('yuv420p10le'), findsOneWidget);
           expect(find.text('Atmos 7.1'), findsOneWidget);
           expect(find.text('48000 Hz'), findsOneWidget);
@@ -2547,7 +2526,7 @@ void main() {
 
           expect(find.descendant(of: summary, matching: find.text('本地片库')), findsOneWidget);
           expect(find.descendant(of: summary, matching: find.text('MP4')), findsOneWidget);
-          expect(find.text('Dune.2021.1080p.mp4'), findsOneWidget);
+          expect(find.text('Dune.2021.1080p.mp4'), findsWidgets);
           expect(find.text('1080p H.264'), findsOneWidget);
           expect(find.text('1920×1080'), findsOneWidget);
           expect(
@@ -2595,7 +2574,7 @@ void main() {
             expect(tester.takeException(), isNull);
           }
 
-          // Fallback when streams are empty: shows compact fallback card without blank grid.
+          // Fallback when streams are empty: shows About card file info cleanly without track grid or toggle.
           tester.view.physicalSize = const Size(1440, 900);
           await tester.pumpWidget(
             _wrapDetail(
@@ -2606,9 +2585,8 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(find.byKey(const Key('ev_detail_media_grid')), findsNothing);
-          expect(find.byKey(const Key('ev_detail_media_fallback')), findsOneWidget);
+          expect(find.byKey(const Key('ev_detail_tracks_toggle')), findsNothing);
           expect(find.text('1080p · HDR10'), findsOneWidget);
-          expect(find.text('内嵌 简体中文、英文'), findsOneWidget);
           expect(tester.takeException(), isNull);
 
           await tester.pumpWidget(const SizedBox.shrink());
@@ -2619,5 +2597,125 @@ void main() {
         tester.view.resetDevicePixelRatio();
       },
     );
+
+    testWidgets(
+      'v2 detail popovers: pre-play subtitle picker (off & movie AI subtitle), episode info ⓘ popover, and season error retry',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        // 1. Movie pre-play subtitle picker: select 关闭, then select 生成 AI 中字
+        final playedTargets = <PlayTarget>[];
+        final hMovie = _createHarness(
+          initialPrefs: const LocalPreferences(detailTrailerDelay: null, themeMusic: false),
+        );
+        addTearDown(hMovie.dispose);
+
+        await tester.pumpWidget(
+          _wrapDetail(
+            hMovie,
+            child: EvDetailPage(
+              itemId: 'm1',
+              enableAnimations: false,
+              onPlayTarget: (t, _, _) => playedTargets.add(t),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('ev_detail_sub_btn')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('ev_detail_sub_btn')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_detail_sub_popover')), findsOneWidget);
+        expect(find.byKey(const Key('ev_detail_sub_ai_action')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('ev_detail_sub_opt_off')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_detail_sub_popover')), findsNothing);
+        await tester.tap(find.byKey(const Key('ev_detail_play_btn')));
+        await tester.pump();
+        expect(playedTargets.last.preferredSubtitleOff, isTrue);
+
+        // Movie AI subtitle action launches player with startAiSubtitle: true
+        await tester.tap(find.byKey(const Key('ev_detail_sub_btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('ev_detail_sub_ai_action')));
+        await tester.pumpAndSettle();
+        expect(playedTargets.last.startAiSubtitle, isTrue);
+
+        // 2. Series: hover episode card -> click ⓘ -> episode info popover opens; and season error card retries cleanly
+        var failSeason2 = true;
+        final baseData = _buildFixtureData();
+        final flakyData = _FlakySeasonData(
+          baseData,
+          shouldFailSeason: (sid) => sid == 'sea2' && failSeason2,
+        );
+        final hSeries = _createHarness(
+          initialPrefs: const LocalPreferences(detailTrailerDelay: null, themeMusic: false),
+          data: flakyData,
+        );
+        addTearDown(hSeries.dispose);
+
+        await tester.pumpWidget(
+          _wrapDetail(
+            hSeries,
+            child: EvDetailPage(
+              itemId: 's1',
+              enableAnimations: false,
+              onPlayTarget: (t, _, _) => playedTargets.add(t),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Season 2 failed to load -> error card visible with retry button
+        expect(find.byKey(const Key('ev_detail_season_error_card')), findsOneWidget);
+        failSeason2 = false;
+        await tester.tap(find.text('重试'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_detail_season_error_card')), findsNothing);
+        expect(find.byKey(const Key('ev_episode_card_s2_e2')), findsOneWidget);
+
+        // Hover episode s2_e2 -> click ⓘ -> episode info popover opens
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        addTearDown(mouse.removePointer);
+        await mouse.moveTo(tester.getCenter(find.byKey(const Key('ev_episode_card_s2_e2'))));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('ev_episode_info_s2_e2')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_detail_epinfo_popover')), findsOneWidget);
+      },
+    );
   });
+}
+
+class _FlakySeasonData extends _FakeDetailData {
+  _FlakySeasonData(
+    _FakeDetailData base, {
+    required this.shouldFailSeason,
+  }) : super(
+         details: base.details,
+         seasonsBySeries: base.seasonsBySeries,
+         episodesBySeason: base.episodesBySeason,
+         peopleByItem: base.peopleByItem,
+         similarByItem: base.similarByItem,
+         themeByItem: base.themeByItem,
+         safeStillsBySeries: base.safeStillsBySeries,
+         qualityByItem: base.qualityByItem,
+       );
+
+  final bool Function(String seasonId) shouldFailSeason;
+
+  @override
+  Future<SeasonEpisodes> episodes(String seriesId, String seasonId) async {
+    if (shouldFailSeason(seasonId)) {
+      throw const EmbyViewFailure('连接服务器超时');
+    }
+    return super.episodes(seriesId, seasonId);
+  }
 }

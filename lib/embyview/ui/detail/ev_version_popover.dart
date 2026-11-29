@@ -60,49 +60,41 @@ class _EvVersionButtonState extends State<EvVersionButton> {
       useGlass = !_hi;
     }
 
-    final pillBg = t.indBg;
-    final pillFg = t.indFg;
+    final range = v.videoRange?.trim() ?? '';
+    final codec = v.videoCodec?.trim().toUpperCase() ?? '';
+    final detailTag = range.isNotEmpty
+        ? range
+        : (codec.isNotEmpty
+            ? switch (codec) {
+                'H265' || 'HEVC' => 'HEVC',
+                'H264' || 'AVC' => 'H.264',
+                _ => codec,
+              }
+            : '');
+    final valueLabel = detailTag.isNotEmpty && detailTag.toLowerCase() != v.resolution.trim().toLowerCase()
+        ? '${v.resolution} · $detailTag'
+        : v.resolution;
 
     final inner = SizedBox(
       height: height,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(s.rem(0.5), 0, s.rem(1.125), 0),
+        padding: EdgeInsets.symmetric(horizontal: s.rem(1.15)),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              height: s.rem(2.125),
-              constraints: BoxConstraints(minWidth: s.rem(2.75)),
-              padding: EdgeInsets.symmetric(horizontal: s.rem(0.5)),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: pillBg,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(
-                v.resolution,
-                style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w800, color: pillFg).copyWith(
-                  letterSpacing: s.font(0.875) * 0.02,
-                ),
-              ),
-            ),
-            SizedBox(width: s.rem(0.625)),
+            EvIcon(EvIcons.list, size: s.rem(1.15), color: fgColor),
+            SizedBox(width: s.rem(0.5)),
             Text(
-              v.buttonSubtitle,
+              valueLabel,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: t.bodyStyle(s.font(1.0625), fontWeight: FontWeight.w600, color: fgColor),
+              style: t.bodyStyle(s.font(1.0), fontWeight: FontWeight.w600, color: fgColor),
             ),
-            SizedBox(width: s.rem(0.625)),
-            Text(
-              '${widget.totalCount} 个版本',
-              style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w500, color: t.ink3),
-            ),
-            SizedBox(width: s.rem(0.5)),
+            SizedBox(width: s.rem(0.45)),
             EvIcon(
               EvIcons.down,
-              size: s.rem(1.0),
-              color: fgColor.withValues(alpha: fgColor.a * 0.7),
+              size: s.rem(0.9),
+              color: fgColor.withValues(alpha: fgColor.a * 0.6),
             ),
           ],
         ),

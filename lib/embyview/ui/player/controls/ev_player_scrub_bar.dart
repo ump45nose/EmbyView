@@ -9,7 +9,6 @@ import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 
 const _kWhite = Color(0xFFFFFFFF);
 const _kDarkBg = Color(0xFF111111);
-const _kMs300 = Duration(milliseconds: 300);
 
 /// Full-width player scrub bar (`.scrub`, `.aurora`, `.trick`, `.times`) with
 /// chapter ticks, buffer bar, hover/drag thumbnail preview, and AI aurora stream.
@@ -366,7 +365,7 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
     final hover = widget.forcedHoverFraction?.clamp(0.0, 1.0) ??
         (_scrubbing ? _scrubFrac : (_hovered ? _hoverFrac : null));
     final expanded = _hovered || _scrubbing || widget.forcedHoverFraction != null;
-    final trackH = scale.rem(1.5), barH = scale.rem(expanded ? 0.5625 : 0.3125), knob = scale.rem(1.125);
+    final trackH = scale.rem(1.4), barH = expanded ? 8.0 : 5.0, knob = scale.rem(1.0);
     final segs = _auroraOn ? EvPlayerScrubBar.computeAuroraSegments(widget.aiRun, widget.position, widget.duration) : const <(double, double)>[];
     final tip = _auroraOn ? _auroraTip() : null;
     final chaps = hasDur
@@ -421,7 +420,7 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
                         clipBehavior: Clip.none, alignment: Alignment.centerLeft,
                         children: [
                           AnimatedContainer(
-                            duration: _kMs300, curve: EvCurves.out, height: barH, width: w,
+                            duration: const Duration(milliseconds: 150), curve: EvCurves.out, height: barH, width: w,
                             child: CustomPaint(painter: _ScrubTrackPainter(prog, buf, chaps, loopFrac)),
                           ),
                           if (_auroraOn)
@@ -439,12 +438,18 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
                             top: (trackH - knob) / 2,
                             child: IgnorePointer(
                               child: AnimatedScale(
-                                scale: expanded ? 1.0 : 0.0, duration: _kMs300, curve: EvCurves.spring,
+                                scale: expanded ? 1.2 : 1.0, duration: const Duration(milliseconds: 150), curve: EvCurves.out,
                                 child: Container(
                                   width: knob, height: knob,
-                                  decoration: const BoxDecoration(
+                                  decoration: BoxDecoration(
                                     shape: BoxShape.circle, color: _kWhite,
-                                    boxShadow: [BoxShadow(offset: Offset(0, 2), blurRadius: 8, color: Color(0x66000000))],
+                                    boxShadow: [
+                                      BoxShadow(
+                                        spreadRadius: scale.rem(0.25),
+                                        blurRadius: 0,
+                                        color: const Color.fromRGBO(255, 255, 255, 0.18),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),

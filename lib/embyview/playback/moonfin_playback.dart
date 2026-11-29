@@ -494,7 +494,7 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
   }();
 }
 
-class MoonfinPlaybackSession with WindowListener implements PlaybackSession, PlaybackSubtitleInput {
+class MoonfinPlaybackSession with WindowListener implements PlaybackSession, PlaybackQueueControl, PlaybackSubtitleInput {
   MoonfinPlaybackSession._(this._owner, this._target)
     : _snapshot = PlaybackSnapshot(generation: 0, target: _target),
       _animeRequested = _owner.anime4k,
@@ -515,6 +515,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
   bool _failed = false;
   bool _retryUsed = false;
   bool _fullscreen = false;
+  bool _enteredFullscreenInSession = false;
   bool _creditsDismissed = false;
   bool _creditsShown = false;
   bool _binding = false;
@@ -566,6 +567,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
   Map<String, dynamic> _raw = {};
   List<ChapterMark> _chapters = const [];
   MediaCard? _item;
+  MediaCard? _previous;
   MediaCard? _next;
   MediaQuality? _quality;
   VideoZoomMode _zoomMode = VideoZoomMode.fit;
@@ -683,6 +685,14 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
     if (_binding) return;
     _binding = true;
     windowManager.addListener(this);
+    unawaited(
+      FullscreenHelper.isFullscreen().then((value) {
+        if (_current && _fullscreen != value) {
+          _fullscreen = value;
+          _emit();
+        }
+      }).catchError((Object _) {}),
+    );
     final state = _manager.state;
     _subscriptions.addAll([
       state.positionStream.listen((_) => _emit()),
@@ -810,6 +820,11 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
         ..reset()
         ..start();
     }
+    final prevIndex = _manager.queueService.currentIndex - 1;
+    final prevRaw = prevIndex >= 0 && prevIndex < _manager.queueService.length
+        ? playbackItemData(_manager.queueService.items[prevIndex])
+        : const <String, dynamic>{};
+    _previous = prevRaw.isEmpty ? null : _owner._mapper.card(prevRaw);
     final next = playbackItemData(_manager.queueService.peekNext);
     _next = next.isEmpty ? null : _owner._mapper.card(next);
     _emit();
@@ -1167,6 +1182,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       zoomMode: _zoomMode,
       stats: _stats,
       nativeSubtitlesSuppressed: _nativeSubtitlesSuppressed,
+      previousEpisode: _previous,
       nextEpisode: _next,
       creditsStart: credits,
       creditsPrompt: _creditsDismissed
@@ -1926,14 +1942,41 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
   @override
   Future<void> setFullscreen(bool enabled) async {
     if (!_current) return;
+    if (enabled && !_fullscreen) {
+      _enteredFullscreenInSession = true;
+    } else if (!enabled) {
+      _enteredFullscreenInSession = false;
+    }
     await FullscreenHelper.setFullscreen(enabled);
-    _fullscreen = await FullscreenHelper.isFullscreen();
+    final actual = await FullscreenHelper.isFullscreen();
+    // macOS toggleFullScreen animates asynchronously, so reflect the requested
+    // state until onWindowEnterFullScreen / onWindowLeaveFullScreen confirms.
+    _fullscreen = enabled ? (actual || true) : actual;
     _emit();
   }
 
   @override
+  Future<void> playPrevious() => _control(() async {
+    final prevIndex = _manager.queueService.currentIndex - 1;
+    if (prevIndex >= 0 && prevIndex < _manager.queueService.length) {
+      await _manager.playFromQueue(prevIndex);
+    }
+  });
+
+  @override
   Future<void> playNext({bool finishCurrent = false}) =>
       _control(finishCurrent ? _manager.nextInQueueAsFinished : _manager.nextInQueue);
+
+  @override
+  Future<bool> playEpisode(String itemId) async {
+    if (!_current || itemId.isEmpty) return false;
+    final items = _manager.queueService.items;
+    final index = items.indexWhere((item) => playbackItemId(item) == itemId);
+    if (index < 0) return false;
+    if (index == _manager.queueService.currentIndex) return true;
+    await _control(() => _manager.playFromQueue(index));
+    return true;
+  }
 
   Future<void> _control(Future<void> Function() action) async {
     if (!_current) return;
@@ -1999,6 +2042,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       muted: _snapshot.muted,
       zoomMode: _zoomMode,
       stats: _stats,
+      previousEpisode: _previous,
       nextEpisode: _next,
       fullscreenSupported: _snapshot.fullscreenSupported,
       fullscreen: _fullscreen,
@@ -2167,7 +2211,9 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       await subscription.cancel();
     }
     if (_binding) {
-      if (_fullscreen) await FullscreenHelper.setFullscreen(false);
+      if (_fullscreen && _enteredFullscreenInSession) {
+        await FullscreenHelper.setFullscreen(false);
+      }
       await _manager.stopAndDrainReports();
       try {
         await audioInput.stop();
