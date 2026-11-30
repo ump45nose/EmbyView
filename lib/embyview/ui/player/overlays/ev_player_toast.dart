@@ -5,8 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
-/// Player toast pill: top-centered by default, or positioned above the learning
-/// subtitle (`bottomOffset != null`) in foreign-language learning mode.
+/// Player toast pill displayed near the top center of the player surface.
 class EvPlayerToast extends StatelessWidget {
   const EvPlayerToast({
     super.key,
@@ -14,22 +13,12 @@ class EvPlayerToast extends StatelessWidget {
     required this.message,
     this.icon,
     this.iconColor,
-    this.actionLabel,
-    this.onAction,
-    this.bottomOffset,
   });
 
   final bool visible;
   final String message;
   final EvIconData? icon;
   final Color? iconColor;
-
-  /// Optional single action (e.g. 撤销); only then does the toast take taps.
-  final String? actionLabel;
-  final VoidCallback? onAction;
-
-  /// When non-null, positions the toast above the bottom subtitle area instead of top.
-  final double? bottomOffset;
 
   @override
   Widget build(BuildContext context) {
@@ -82,25 +71,6 @@ class EvPlayerToast extends StatelessWidget {
                           style: theme.bodyStyle(scale.rem(0.875), fontWeight: FontWeight.w500, color: fgColor),
                         ),
                       ),
-                      if (actionLabel != null && onAction != null) ...[
-                        SizedBox(width: scale.rem(0.75)),
-                        GestureDetector(
-                          key: const Key('ev_player_toast_action'),
-                          behavior: HitTestBehavior.opaque,
-                          onTap: onAction,
-                          child: MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            child: Text(
-                              actionLabel!,
-                              style: theme.bodyStyle(
-                                scale.rem(0.875),
-                                fontWeight: FontWeight.w700,
-                                color: isPaper ? pal.accent : const Color(0xFF8AB4FF),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
                     ],
                   ),
                 ),
@@ -111,15 +81,11 @@ class EvPlayerToast extends StatelessWidget {
       ),
     );
 
-    final isBottom = bottomOffset != null;
     return IgnorePointer(
-      ignoring: !visible || actionLabel == null || onAction == null,
       child: Align(
-        alignment: isBottom ? Alignment.bottomCenter : Alignment.topCenter,
+        alignment: Alignment.topCenter,
         child: Padding(
-          padding: isBottom
-              ? EdgeInsets.only(bottom: bottomOffset!)
-              : EdgeInsets.only(top: scale.rem(5.5)),
+          padding: EdgeInsets.only(top: scale.rem(5.5)),
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: math.max(0.0, scale.size.width - scale.gutter * 2)),
             child: AnimatedOpacity(
@@ -129,7 +95,7 @@ class EvPlayerToast extends StatelessWidget {
                 duration: const Duration(milliseconds: 260), curve: const Cubic(0.2, 0.8, 0.2, 1.0),
                 transform: visible
                     ? Matrix4.identity()
-                    : (Matrix4.translationValues(0.0, isBottom ? scale.rem(0.6) : -scale.rem(0.5), 0.0)
+                    : (Matrix4.translationValues(0.0, -scale.rem(0.5), 0.0)
                         ..multiply(Matrix4.diagonal3Values(0.96, 0.96, 1.0))),
                 transformAlignment: Alignment.center,
                 child: surface,

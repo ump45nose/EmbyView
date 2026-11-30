@@ -139,7 +139,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   int _seekLeftNonce = 0, _seekRightNonce = 0, _compareSweepNonce = 0;
   int _retryAttempt = 1, _retryNonce = 0;
   String _toastMessage = '';
-  ({String label, VoidCallback onTap})? _toastAction;
   int _trackSelection = 0;
   KeyEvent? _lastHandledKeyEvent;
   EvIconData? _toastIcon;
@@ -197,7 +196,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       learning: widget.learning,
       preferences: widget.preferences,
       onToast: (msg) => _showToast(msg, icon: EvIcons.book),
-      onActionToast: (msg, label, action) => _showToast(msg, icon: EvIcons.book, actionLabel: label, onAction: action),
       onCueJump: _onCueJump,
     );
     if (widget.initialLearningEnabled) {
@@ -657,11 +655,10 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     }
   }
 
-  void _showToast(String message, {EvIconData? icon, String? actionLabel, VoidCallback? onAction}) {
+  void _showToast(String message, {EvIconData? icon}) {
     _toastTimer?.cancel();
-    final action = actionLabel != null && onAction != null ? (label: actionLabel, onTap: onAction) : null;
-    setState(() { _toastMessage = message; _toastIcon = icon; _toastAction = action; _toastVisible = true; });
-    _toastTimer = Timer(Duration(milliseconds: action == null ? 3200 : 5000), () { if (mounted) setState(() { _toastVisible = false; _toastAction = null; }); });
+    setState(() { _toastMessage = message; _toastIcon = icon; _toastVisible = true; });
+    _toastTimer = Timer(const Duration(milliseconds: 3200), () { if (mounted) setState(() => _toastVisible = false); });
   }
 
   void _togglePlayPause() { unawaited(_snap.phase == PlaybackPhase.playing ? widget.session.pause() : widget.session.resume()); _pokeControls(); }
@@ -1958,14 +1955,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               ),
             Positioned.fill(child: EvPlayerToast(
               visible: _toastVisible, message: _toastMessage, icon: _toastIcon,
-              bottomOffset: _learningCtrl.enabled ? scale.rem(18.1) : null,
-              actionLabel: _toastAction?.label,
-              onAction: _toastAction == null ? null : () {
-                final action = _toastAction!;
-                _toastTimer?.cancel();
-                setState(() { _toastVisible = false; _toastAction = null; });
-                action.onTap();
-              },
             )),
           ]),
         ),

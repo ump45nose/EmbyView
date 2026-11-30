@@ -21,7 +21,6 @@ class EvLearningController extends ChangeNotifier {
     EmbyViewLearning? learning,
     LocalPreferences Function()? preferences,
     this.onToast,
-    this.onActionToast,
     this.onCueJump,
   }) : _session = session,
        _learning = learning,
@@ -33,10 +32,6 @@ class EvLearningController extends ChangeNotifier {
   EmbyViewLearning? _learning;
   LocalPreferences Function()? _preferences;
   final void Function(String message)? onToast;
-
-  /// Toast with one action button (e.g. 撤销); falls back to [onToast].
-  final void Function(String message, String actionLabel, VoidCallback onAction)?
-      onActionToast;
   final CueJumpCallback? onCueJump;
 
   LocalPreferences get _prefs => _preferences?.call() ?? const LocalPreferences();
@@ -1191,13 +1186,6 @@ class EvLearningController extends ChangeNotifier {
       if (ai != null && !saved.hasAiDetails) {
         await service.updateVocab(saved.id, (e) => e.withLookup(ai));
       }
-      final message = '已自动加入生词本「${saved.word}」';
-      final undo = onActionToast;
-      if (undo != null) {
-        undo(message, '撤销', () => unawaited(_removeSaved(saved, undone: true)));
-      } else {
-        onToast?.call(message);
-      }
       _notify();
     } catch (error) {
       // Keep the successful word lookup visible; the user can save it again.
@@ -1205,16 +1193,16 @@ class EvLearningController extends ChangeNotifier {
     }
   }
 
-  /// Removes a notebook entry (undo, 移出生词本, 本片生词 list).
+  /// Removes a notebook entry (移出生词本, 本片生词 list).
   Future<void> removeVocabEntry(VocabEntry entry) => _removeSaved(entry);
 
-  Future<void> _removeSaved(VocabEntry entry, {bool undone = false}) async {
+  Future<void> _removeSaved(VocabEntry entry) async {
     final service = _learning;
     if (service == null) return;
     try {
       await service.removeVocab(entry.id);
       if (!_disposed) {
-        onToast?.call(undone ? '已撤销，「${entry.word}」移出生词本' : '已从生词本移除「${entry.word}」');
+        onToast?.call('已从生词本移除「${entry.word}」');
       }
       _notify();
     } catch (error) {

@@ -1361,26 +1361,27 @@ void main() {
     expect(find.byKey(const Key('ev_word_ai_details')), findsNothing);
   });
 
-  testWidgets('auto-save toast undo, 移出生词本 button and 本片生词 remove all take the word out', (tester) async {
+  testWidgets('auto-save stays silent, 移出生词本 button and 本片生词 remove take the word out', (tester) async {
     final learning = _FakeLearning()..enableFastLookupReturn = true;
     await pumpLookupPage(tester, learning, prefs: const LocalPreferences());
     Finder saveLabel(String text) => find.descendant(
       of: find.byKey(const Key('ev_floating_save_btn')), matching: find.text(text));
 
-    // Auto-save shows an undo toast; the AI supplement lands in the saved entry.
+    // Auto-save saves silently without popping a toast; the AI supplement lands in the saved entry.
     await tester.tap(find.byKey(const Key('ev_learning_word_c1_0')));
     await tester.pumpAndSettle();
     expect(learning.vocab, hasLength(1));
     expect(learning.vocab.single.examTags, isNotEmpty);
     expect(learning.vocab.single.collocations, ['in fear of 害怕']);
-    expect(find.textContaining('已自动加入生词本'), findsOneWidget);
+    expect(find.textContaining('已自动加入生词本'), findsNothing);
     expect(saveLabel('移出生词本'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('ev_player_toast_action')));
+
+    // The card button removes, then saves, then removes again.
+    await tester.tap(find.byKey(const Key('ev_floating_save_btn')));
     await tester.pumpAndSettle();
     expect(learning.vocab, isEmpty);
     expect(saveLabel('生词本'), findsOneWidget);
 
-    // The card button saves, then 移出生词本 removes.
     await tester.tap(find.byKey(const Key('ev_floating_save_btn')));
     await tester.pumpAndSettle();
     expect(learning.vocab, hasLength(1));
@@ -2209,14 +2210,14 @@ void main() {
     final cue1Finder = find.byKey(const Key('ev_learning_cue_c1'));
     expect(cue1Finder, findsOneWidget);
 
-    // Move mouse over cue 1 -> darker hover backdrop appears.
+    // Move mouse over cue 1 -> dark hover backdrop appears.
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
     addTearDown(mouse.removePointer);
     await mouse.moveTo(tester.getCenter(cue1Finder));
     await tester.pumpAndSettle();
     final cue1Box = tester.widget<AnimatedContainer>(cue1Finder);
-    expect((cue1Box.decoration as BoxDecoration).color, const Color(0x99101014));
+    expect((cue1Box.decoration as BoxDecoration).color, const Color(0xAD101014));
 
     // Cue 1 ends while pointer was hovering (advance into gap at 8s), then move pointer away.
     session.emit(PlaybackSnapshot(
@@ -2236,7 +2237,7 @@ void main() {
     await mouse.moveTo(const Offset(20, 20));
     await tester.pumpAndSettle();
 
-    // Cue 2 appears while mouse is far away -> returns to resting frosted pill backdrop (not stuck hovered).
+    // Cue 2 appears while mouse is far away -> backdrop must be transparent (not stuck hovered).
     session.emit(PlaybackSnapshot(
       generation: baseSnap.generation,
       target: baseSnap.target,
@@ -2253,10 +2254,10 @@ void main() {
     final cue2Finder = find.byKey(const Key('ev_learning_cue_c2'));
     expect(cue2Finder, findsOneWidget);
     final cue2Box = tester.widget<AnimatedContainer>(cue2Finder);
-    expect((cue2Box.decoration as BoxDecoration).color, const Color(0x6B000000));
+    expect((cue2Box.decoration as BoxDecoration).color, const Color(0x00000000));
   });
 
-  testWidgets('v2 learning mode: subtitle bottom position stays fixed at 10.5rem when controls fade out', (tester) async {
+  testWidgets('learning mode: foreign-only hides Chinese mask and subtitle drops down when controls fade out', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -2272,13 +2273,18 @@ void main() {
 
     final cueFinder = find.byKey(const Key('ev_learning_cue_c1'));
     expect(cueFinder, findsOneWidget);
+    // Switch bilingual -> foreign-only: Chinese is hidden cleanly without blur mask.
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_learning_cue_translation')), findsNothing);
+    expect(find.byKey(const Key('ev_learning_cue_translation_masked')), findsNothing);
     final bottomWithControls = tester.getBottomLeft(cueFinder).dy;
 
-    // Wait >3.2s for controls to hide -> learning subtitle MUST NOT jump down!
+    // Wait >3.2s for controls to hide -> learning subtitle drops closer to bottom.
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
     final bottomHiddenControls = tester.getBottomLeft(cueFinder).dy;
-    expect(bottomHiddenControls, closeTo(bottomWithControls, 1.0));
+    expect(bottomHiddenControls, greaterThan(bottomWithControls + 40.0));
   });
 
 }

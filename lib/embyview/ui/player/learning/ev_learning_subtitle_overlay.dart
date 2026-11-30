@@ -65,9 +65,9 @@ class EvLearningSubtitleOverlay extends StatelessWidget {
         }
         final theme = EvTheme.of(context);
         final scale = EvScale.of(context);
-        // Learning subtitle height stays fixed regardless of controls visibility
-        // so words never jump away from the pointer while hovering or clicking.
-        final resolvedBottom = bottomOffset ?? scale.rem(10.5);
+        final resolvedBottom =
+            bottomOffset ??
+            (controlsVisible ? scale.rem(10.5) : scale.rem(4.25));
 
         return AnimatedPositioned(
           key: const Key('ev_learning_subtitle_overlay'),
@@ -153,13 +153,10 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
 
     var wordOrdinal = -1;
     final hasTranslation = cue.translation?.trim().isNotEmpty == true;
-    final unmaskedTranslation =
-        mask == LearningMaskMode.bilingual || revealAll || _cueHovered;
-    final showBlurredTranslation =
-        hasTranslation && mask == LearningMaskMode.foreignOnly && !unmaskedTranslation;
-    final showTranslation = hasTranslation && unmaskedTranslation;
+    final wantTranslation = mask == LearningMaskMode.bilingual || revealAll;
+    final showTranslation = hasTranslation && wantTranslation;
     final showTranslating =
-        !hasTranslation && (mask == LearningMaskMode.bilingual || revealAll) && controller.translatingCurrentCue;
+        !hasTranslation && wantTranslation && controller.translatingCurrentCue;
 
     final foreignBase =
         (theme.isPaper
@@ -210,32 +207,28 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
       },
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: scale.rem(54.0)),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(scale.rem(1.0)),
-          child: BackdropFilter(
-            filter: ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-            child: AnimatedContainer(
-              key: Key('ev_learning_cue_${cue.id}'),
-              duration: const Duration(milliseconds: 180),
-              padding: EdgeInsets.symmetric(
-                horizontal: scale.rem(1.6),
-                vertical: scale.rem(0.9),
-              ),
-              decoration: BoxDecoration(
-                color: showBackdrop
-                    ? const Color(0x99101014)
-                    : const Color(0x6B000000),
-                borderRadius: BorderRadius.circular(scale.rem(1.0)),
-                border: Border.all(
-                  color: controller.loopingCue?.id == cue.id
-                      ? (theme.isPaper
-                            ? const Color.fromRGBO(217, 119, 87, 0.65)
-                            : const Color(0x99F3B48F))
-                      : showBackdrop
-                      ? const Color(0x24FFFFFF)
-                      : const Color(0x00000000),
-                ),
-              ),
+        child: AnimatedContainer(
+          key: Key('ev_learning_cue_${cue.id}'),
+          duration: const Duration(milliseconds: 180),
+          padding: EdgeInsets.symmetric(
+            horizontal: scale.rem(1.125),
+            vertical: scale.rem(0.5625),
+          ),
+          decoration: BoxDecoration(
+            color: showBackdrop
+                ? const Color(0xAD101014)
+                : const Color(0x00000000),
+            borderRadius: BorderRadius.circular(scale.rem(0.875)),
+            border: Border.all(
+              color: controller.loopingCue?.id == cue.id
+                  ? (theme.isPaper
+                        ? const Color.fromRGBO(217, 119, 87, 0.75)
+                        : const Color(0x66FFFFFF))
+                  : showBackdrop
+                  ? const Color(0x21FFFFFF)
+                  : const Color(0x00000000),
+            ),
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -288,7 +281,7 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                                   ? (theme.isPaper
                                         ? const Color.fromRGBO(217, 119, 87, 0.30)
                                         : const Color(0x38F3B48F))
-                                  : (isHovered || isSaved)
+                                  : isHovered
                                   ? (theme.isPaper
                                         ? const Color.fromRGBO(217, 119, 87, 0.22)
                                         : const Color(0x2EF3B48F))
@@ -355,7 +348,7 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                     overflow: TextOverflow.ellipsis,
                     style: theme
                         .bodyStyle(
-                          scale.font(1.25),
+                          scale.font(1.125),
                           fontWeight: FontWeight.w500,
                           color: const Color(0xE6F5F5F7),
                           height: 1.35,
@@ -369,26 +362,6 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                             ),
                           ],
                         ),
-                  ),
-                )
-              else if (showBlurredTranslation)
-                Padding(
-                  padding: EdgeInsets.only(top: scale.rem(0.375)),
-                  child: ImageFiltered(
-                    key: const Key('ev_learning_cue_translation_masked'),
-                    imageFilter: ui.ImageFilter.blur(sigmaX: 5.0, sigmaY: 5.0),
-                    child: Text(
-                      cue.translation!,
-                      textAlign: TextAlign.center,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.bodyStyle(
-                        scale.font(1.25),
-                        fontWeight: FontWeight.w500,
-                        color: const Color(0x8CFFFFFF),
-                        height: 1.35,
-                      ),
-                    ),
                   ),
                 )
               else if (showTranslating)
@@ -418,8 +391,6 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                   ),
                 ),
             ],
-          ),
-            ),
           ),
         ),
       ),
