@@ -215,7 +215,6 @@ class EvPanelHairlineTag extends StatelessWidget {
     return Container(
       height: s.rem(1.0625),
       padding: EdgeInsets.symmetric(horizontal: s.rem(0.35)),
-      alignment: Alignment.center,
       decoration: BoxDecoration(
         color: pal.isPaper ? const Color(0xFFF0EEE6) : const Color(0x00000000),
         borderRadius: BorderRadius.circular(s.rem(0.25)),
@@ -223,18 +222,21 @@ class EvPanelHairlineTag extends StatelessWidget {
           color: pal.isPaper ? const Color(0xFFE2DFD4) : const Color.fromRGBO(245, 245, 247, 0.22),
         ),
       ),
-      child: Text(
-        label,
-        maxLines: 1,
-        softWrap: false,
-        style: t
-            .bodyStyle(
-              s.font(0.6875),
-              fontWeight: FontWeight.w600,
-              color: pal.isPaper ? const Color(0xFF3D3D3A) : const Color.fromRGBO(245, 245, 247, 0.84),
-              height: 1.0,
-            )
-            .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+      child: Center(
+        widthFactor: 1.0,
+        child: Text(
+          label,
+          maxLines: 1,
+          softWrap: false,
+          style: t
+              .bodyStyle(
+                s.font(0.6875),
+                fontWeight: FontWeight.w600,
+                color: pal.isPaper ? const Color(0xFF3D3D3A) : const Color.fromRGBO(245, 245, 247, 0.84),
+                height: 1.0,
+              )
+              .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+        ),
       ),
     );
   }

@@ -50,6 +50,22 @@ class EmbySubtitleLibrary implements SubtitleIndexPort {
         .resolve(item, mediaSourceId: sourceId, enableTranscoding: false);
     final sources = _rows(item['MediaSources']);
     final source = sources.where((row) => row['Id'] == resolved.mediaSourceId).firstOrNull;
+    final rawSourcePath = source?['Path'] as String?;
+    final sourceItemId = playbackMediaSourceItemId(source, resolved.mediaSourceId);
+    var resolvedSourcePath = rawSourcePath;
+    if (!isEmbyPosixFilePath(rawSourcePath) &&
+        sourceItemId != null &&
+        sourceItemId != id) {
+      try {
+        final versionItem = await client.itemsApi.getItem(sourceItemId, fields: 'Path');
+        final versionPath = versionItem['Path'] as String?;
+        if (isEmbyPosixFilePath(versionPath)) {
+          resolvedSourcePath = versionPath;
+        }
+      } catch (_) {
+        // Leave unresolved rather than falling back to another version's path or an HTTP URL.
+      }
+    }
     final address = Uri.parse(resolved.streamUrl);
     final server = Uri.parse(client.baseUrl);
     final ticks = (source?['RunTimeTicks'] ?? item['RunTimeTicks']) as num?;
@@ -68,7 +84,8 @@ class EmbySubtitleLibrary implements SubtitleIndexPort {
         ),
         userAgent: embyViewPlaybackUserAgent,
         itemFilePath: item['Path'] as String?,
-        mediaSourceFilePath: source?['Path'] as String?,
+        mediaSourceFilePath: resolvedSourcePath,
+        mediaSourceItemId: sourceItemId,
       ),
       streams: resolved.mediaStreams,
       duration: ticks == null ? null : Duration(microseconds: ticks ~/ 10),

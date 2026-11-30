@@ -691,11 +691,24 @@ class BoundSubtitlePanel implements SubtitlePanel {
   @override
   Future<void> retrySave(String trackId) async {
     final scope = _active;
-    final track = scope.retained[trackId];
+    var track = scope.retained[trackId];
     if (track == null || scope.saves[trackId]?.state != SubtitleSaveState.failed) {
       return;
     }
-    await _save(scope, trackId, track, original: scope.originals[trackId]);
+    var original = scope.originals[trackId];
+    if (track.media.embyFilePath == null) {
+      final refreshed = await _media(scope);
+      _check(scope);
+      if (refreshed.embyFilePath != null) {
+        track = track.withMedia(refreshed);
+        scope.retained[trackId] = track;
+        if (original != null) {
+          original = original.withMedia(refreshed);
+          scope.originals[trackId] = original;
+        }
+      }
+    }
+    await _save(scope, trackId, track, original: original);
   }
 
   @override

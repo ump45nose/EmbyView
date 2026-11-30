@@ -15,6 +15,7 @@ class PlaybackSubtitleSource {
     required this.userAgent,
     this.itemFilePath,
     this.mediaSourceFilePath,
+    this.mediaSourceItemId,
     this.subtitleSwitchFrom,
     this.subtitlesExplicitlyDisabled = false,
   });
@@ -28,6 +29,9 @@ class PlaybackSubtitleSource {
   /// Preserve the actual .strm item path even when PlaybackInfo names an HTTP path.
   final String? itemFilePath;
   final String? mediaSourceFilePath;
+
+  /// Emby item ID backing [mediaSourceId] on merged multi-version items.
+  final String? mediaSourceItemId;
 
   /// The source generation reopened by a subtitle selection on this media.
   final int? subtitleSwitchFrom;
@@ -105,3 +109,16 @@ String playbackItemId(dynamic item) => item == null
     : item is Map
     ? (item['Id'] ?? item['id'] ?? '').toString()
     : MediaStreamResolver.extractItemId(item);
+
+/// Extracts the backing Emby item ID of a merged [MediaSource], falling back
+/// to Emby's `mediasource_<itemId>` naming convention when `ItemId` is absent.
+String? playbackMediaSourceItemId(Map<dynamic, dynamic>? source, String? mediaSourceId) {
+  final direct = source?['ItemId']?.toString().trim();
+  if (direct != null && direct.isNotEmpty) return direct;
+  final id = mediaSourceId?.trim();
+  if (id != null && id.startsWith('mediasource_')) {
+    final parsed = id.substring('mediasource_'.length).trim();
+    if (parsed.isNotEmpty) return parsed;
+  }
+  return null;
+}

@@ -12,7 +12,7 @@ import '../../playback/playback_subtitle_input.dart';
 import '../model/subtitle_document.dart';
 import 'subtitle_media.dart';
 
-export 'subtitle_media.dart' show SubtitleMedia;
+export 'subtitle_media.dart' show SubtitleMedia, isEmbyPosixFilePath;
 
 abstract interface class SubtitleIndexPort {
   Future<void> notify(SubtitleMedia media, String embyPath);
@@ -58,6 +58,21 @@ final class StoredSubtitle {
   bool get isComplete => _complete(coverage, media.duration);
   bool get _isUnmanaged => _owningSourceId == null;
   bool get _differentSource => _owningSourceId != null && _owningSourceId != media.mediaSourceId;
+
+  StoredSubtitle withMedia(SubtitleMedia nextMedia) => StoredSubtitle._(
+    media: nextMedia,
+    document: document,
+    language: language,
+    origin: origin,
+    coverage: coverage,
+    filename: filename,
+    candidateId: candidateId,
+    pairId: pairId,
+    localFile: localFile,
+    nasPath: nasPath,
+    isForced: isForced,
+    owningSourceId: _owningSourceId,
+  );
 }
 
 final class SubtitleSaveResult {
@@ -195,7 +210,9 @@ final class SubtitleStore {
     }
     final base = media.embyFilePath;
     final stem = base == null ? '' : p.posix.basenameWithoutExtension(base);
-    final filename = '$stem.$normalized.${document.format}';
+    final filename = stem.isEmpty
+        ? '$normalized.${document.format}'
+        : '$stem.$normalized.${document.format}';
     final effectiveCoverage = _trackCoverage(origin, coverage);
     final file = await _localCopy(
       media,
@@ -314,7 +331,19 @@ final class SubtitleStore {
           final origin = SubtitleOrigin.values
               .where((o) => o.name == originName)
               .firstOrNull ?? SubtitleOrigin.online;
-          final filename = (record['filename'] as String? ?? '').trim();
+          final rawFilename = (record['filename'] as String? ?? '').trim();
+          final corruptedUrlName =
+              rawFilename.isEmpty ||
+              rawFilename.contains('?') ||
+              rawFilename.contains('://');
+          final mediaBase = media.embyFilePath;
+          final mediaStem =
+              mediaBase == null ? '' : p.posix.basenameWithoutExtension(mediaBase);
+          final resolvedFilename = !corruptedUrlName
+              ? rawFilename
+              : (mediaStem.isNotEmpty
+                    ? '$mediaStem.$language.$format'
+                    : '$language.$format');
           final values = record['coverage'] as List<dynamic>?;
           final document = SubtitleDocument.parse(
             await subFile.readAsBytes(),
@@ -328,7 +357,7 @@ final class SubtitleStore {
               language: language,
               origin: origin,
               coverage: _trackCoverage(origin, values?.map(_rangeFromRecord)),
-              filename: filename.isNotEmpty ? filename : '$language.$format',
+              filename: resolvedFilename,
               candidateId: record['candidateId'] as String?,
               pairId: record['pairId'] as String?,
               localFile: subFile,

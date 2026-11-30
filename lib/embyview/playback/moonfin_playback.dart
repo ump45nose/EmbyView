@@ -894,6 +894,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       itemFilePath: playbackItemPath(item),
       subtitleSwitchFrom: reopensForSubtitle ? subtitleSwitchFrom : null,
       mediaSourceFilePath: source?['Path'] as String?,
+      mediaSourceItemId: playbackMediaSourceItemId(source, result.mediaSourceId),
       subtitlesExplicitlyDisabled:
           (!_owner._lastSubtitleDisableWasForExternal &&
               _manager.lastExplicitSubtitleEnabled == false) ||

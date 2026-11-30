@@ -391,4 +391,42 @@ void main() {
     final off = await reloaded.getLoaded('movie-off');
     expect(off?.off, isTrue);
   });
+
+  test('merged multi-version HTTP STRM never treats redirect URL as path and saves next to version STRM', () async {
+    // Unresolved merged STRM: primary item is a local MKV, selected media source is an HTTP redirect URL
+    // belonging to a different merged item ID (53672). Must return null instead of picking the URL or MKV.
+    const unresolved = SubtitleMedia(
+      itemId: '22581',
+      mediaSourceId: 'mediasource_53672',
+      itemFilePath: '/mnt/media/Series/E1.1080p.mkv',
+      mediaSourceFilePath: 'http://192.168.31.201:28300/api/v1/plugin/P115StrmHelper/redirect_url?pickcode=a7l',
+      mediaSourceItemId: '53672',
+    );
+    expect(unresolved.embyFilePath, isNull);
+
+    // Once resolved to the backing version item's .strm path, saving writes next to the .strm file.
+    const resolved = SubtitleMedia(
+      itemId: '22581',
+      mediaSourceId: 'mediasource_53672',
+      itemFilePath: '/mnt/media/Series/E1.1080p.mkv',
+      mediaSourceFilePath: '/mnt/media/Series/电影.strm',
+      mediaSourceItemId: '53672',
+    );
+    expect(resolved.embyFilePath, '/mnt/media/Series/电影.strm');
+
+    // Simulate a previously cached broken URL filename in local storage -> scanLocal sanitizes it cleanly.
+    final legacyMetaDir = await Directory(p.join(work.path, 'retained', 'subtitle-legacy-url')).create(recursive: true);
+    await File(p.join(legacyMetaDir.path, 'subtitle.srt')).writeAsBytes(_srt('老缓存字幕').playbackBytes);
+    await File(p.join(legacyMetaDir.path, 'meta.json')).writeAsString(
+      '{"itemId":"22581","mediaSourceId":"mediasource_53672","language":"zh","format":"srt","origin":"online","filename":"redirect_url?pickcode=a7l.zh.srt"}',
+    );
+    final scanned = await store.scanLocal(resolved);
+    expect(scanned, hasLength(1));
+    expect(scanned.single.filename, '电影.zh.srt');
+
+    final saved = await store.save(scanned.single);
+    expect(saved.state, SubtitleSaveState.saved);
+    expect(p.basename(saved.path!), '电影.zh.srt');
+    expect(await sidecar('电影.zh.srt').exists(), isTrue);
+  });
 }

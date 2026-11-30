@@ -169,11 +169,24 @@ class SubtitleRuntime {
                 .whereType<Map>()
                 .where((row) => row['Id'] == media.mediaSourceId)
                 .firstOrNull;
+            final rawSourcePath = source?['Path'] as String?;
+            final sourceItemId = playbackMediaSourceItemId(source, media.mediaSourceId);
+            var resolvedSourcePath = rawSourcePath;
+            if (!isEmbyPosixFilePath(rawSourcePath) &&
+                sourceItemId != null &&
+                sourceItemId != request.episodeId) {
+              final versionItem = await verification.itemsApi.getItem(sourceItemId, fields: 'Path');
+              final versionPath = versionItem['Path'] as String?;
+              if (isEmbyPosixFilePath(versionPath)) {
+                resolvedSourcePath = versionPath;
+              }
+            }
             final fresh = SubtitleMedia(
               itemId: request.episodeId,
               mediaSourceId: media.mediaSourceId,
               itemFilePath: playbackItemPath(current),
-              mediaSourceFilePath: source?['Path'] as String?,
+              mediaSourceFilePath: resolvedSourcePath,
+              mediaSourceItemId: sourceItemId,
             );
             if (current['Id'] != request.episodeId ||
                 (source == null && media.mediaSourceFilePath != null) ||

@@ -6,12 +6,16 @@ import '../../contracts/common.dart';
 import '../../contracts/preferences.dart';
 import '../../playback/playback_subtitle_input.dart';
 
+bool isEmbyPosixFilePath(String? path) =>
+    path != null && path.startsWith('/') && !path.startsWith('//');
+
 final class SubtitleMedia {
   const SubtitleMedia({
     required this.itemId,
     required this.mediaSourceId,
     this.itemFilePath,
     this.mediaSourceFilePath,
+    this.mediaSourceItemId,
     this.duration,
   });
 
@@ -20,6 +24,7 @@ final class SubtitleMedia {
     mediaSourceId: source.mediaSourceId,
     itemFilePath: source.itemFilePath,
     mediaSourceFilePath: source.mediaSourceFilePath,
+    mediaSourceItemId: source.mediaSourceItemId,
     duration: duration,
   );
 
@@ -27,12 +32,24 @@ final class SubtitleMedia {
   final String mediaSourceId;
   final String? itemFilePath;
   final String? mediaSourceFilePath;
+  final String? mediaSourceItemId;
   final Duration? duration;
 
   String? get embyFilePath {
     final item = itemFilePath;
-    if (item != null && p.posix.extension(item).toLowerCase() == '.strm') return item;
-    return mediaSourceFilePath ?? item;
+    final source = mediaSourceFilePath;
+    final sameItem =
+        mediaSourceItemId == null ||
+        mediaSourceItemId!.isEmpty ||
+        mediaSourceItemId == itemId;
+    if (sameItem &&
+        isEmbyPosixFilePath(item) &&
+        p.posix.extension(item!).toLowerCase() == '.strm') {
+      return item;
+    }
+    if (isEmbyPosixFilePath(source)) return source;
+    if (sameItem && isEmbyPosixFilePath(item)) return item;
+    return null;
   }
 }
 
