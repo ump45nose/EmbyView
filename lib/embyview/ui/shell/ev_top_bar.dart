@@ -64,6 +64,8 @@ class _EvTopBarState extends State<EvTopBar> with SingleTickerProviderStateMixin
 
   double _fromLeft = 0.0, _fromW = 0.0, _toLeft = 0.0, _toW = 0.0;
   bool _measured = false, _tucked = false, _hovered = false, _focused = false;
+  bool _measureScheduled = false, _pendingInstantMeasure = false;
+  int _measureRetries = 0;
   Timer? _tuckTimer;
   String? _hoveredTabId;
 
@@ -108,8 +110,18 @@ class _EvTopBarState extends State<EvTopBar> with SingleTickerProviderStateMixin
       _tucked = false;
       _armTuck(widget.tuckDelay);
     }
-    if (tabChanged || styleChanged || zonesChanged || (wasTucked && !_tucked)) {
-      _scheduleMeasure(instant: styleChanged || zonesChanged || wasTucked);
+    final unhidTabs = old.hideTabs && !widget.hideTabs;
+    final needsMeasure =
+        !_measured && !_tucked && !widget.hideTabs && widget.activeTabId != null;
+    if (tabChanged ||
+        styleChanged ||
+        zonesChanged ||
+        (wasTucked && !_tucked) ||
+        unhidTabs ||
+        needsMeasure) {
+      _scheduleMeasure(
+        instant: styleChanged || zonesChanged || wasTucked || unhidTabs || needsMeasure,
+      );
     }
   }
 
@@ -144,8 +156,17 @@ class _EvTopBarState extends State<EvTopBar> with SingleTickerProviderStateMixin
     }
   }
 
-  void _scheduleMeasure({bool instant = false}) =>
-      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _measure(instant: instant); });
+  void _scheduleMeasure({bool instant = false}) {
+    if (instant) _pendingInstantMeasure = true;
+    if (_measureScheduled) return;
+    _measureScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _measureScheduled = false;
+      final useInstant = _pendingInstantMeasure;
+      _pendingInstantMeasure = false;
+      if (mounted) _measure(instant: useInstant);
+    });
+  }
 
   double get _curLeft => ui.lerpDouble(_fromLeft, _toLeft, _indCurve.value) ?? _toLeft;
   double get _curW => (ui.lerpDouble(_fromW, _toW, _indCurve.value) ?? _toW).clamp(0.0, double.infinity);
@@ -153,13 +174,29 @@ class _EvTopBarState extends State<EvTopBar> with SingleTickerProviderStateMixin
   void _measure({bool instant = false}) {
     if (_tucked || widget.hideTabs) return;
     final id = widget.activeTabId;
-    if (id == null) { if (_measured) setState(() => _measured = false); return; }
+    if (id == null) {
+      _measureRetries = 0;
+      if (_measured) setState(() => _measured = false);
+      return;
+    }
     final rowBox = _tabsRowKey.currentContext?.findRenderObject() as RenderBox?;
     final tabBox = _tabKeys[id]?.currentContext?.findRenderObject() as RenderBox?;
-    if (rowBox == null || tabBox == null || !rowBox.hasSize || !tabBox.hasSize) return;
+    if (rowBox == null ||
+        tabBox == null ||
+        !rowBox.hasSize ||
+        !tabBox.hasSize ||
+        tabBox.size.width <= 0) {
+      if (_measureRetries < 6) {
+        _measureRetries++;
+        _scheduleMeasure(instant: instant || !_measured);
+      }
+      return;
+    }
+    _measureRetries = 0;
 
     final nextL = tabBox.localToGlobal(Offset.zero, ancestor: rowBox).dx, nextW = tabBox.size.width;
-    if (!_measured || instant) {
+    final tickersEnabled = TickerMode.valuesOf(context).enabled;
+    if (!_measured || instant || !tickersEnabled) {
       setState(() { _fromLeft = _toLeft = nextL; _fromW = _toW = nextW; _measured = true; });
       _indCtrl.value = 1.0;
       return;
@@ -322,34 +359,64 @@ class _EvTopBarState extends State<EvTopBar> with SingleTickerProviderStateMixin
                     : NotificationListener<SizeChangedLayoutNotification>(
                         onNotification: (_) { _scheduleMeasure(); return false; },
                         child: SizeChangedLayoutNotifier(
-                          child: Stack(
-                            key: _tabsRowKey, clipBehavior: Clip.none,
-                            children: [
-                              if (_measured && widget.activeTabId != null)
-                                AnimatedBuilder(
-                                  animation: _indCurve,
-                                  builder: (_, _) => Positioned(
-                                    left: _curLeft, top: 0, width: _curW, height: itemH,
-                                    child: DecoratedBox(
-                                      key: const Key('ev_topbar_indicator'),
-                                      decoration: BoxDecoration(color: theme.indBg, borderRadius: BorderRadius.circular(999)),
+                          child: Builder(
+                            builder: (_) {
+                              final hasMeasuredIndicator =
+                                  _measured && _curW > 0 && widget.activeTabId != null;
+                              if (!hasMeasuredIndicator &&
+                                  !_tucked &&
+                                  !widget.hideTabs &&
+                                  widget.activeTabId != null) {
+                                _scheduleMeasure(instant: true);
+                              }
+                              return Stack(
+                                key: _tabsRowKey,
+                                clipBehavior: Clip.none,
+                                children: [
+                                  if (hasMeasuredIndicator)
+                                    Positioned.fill(
+                                      child: IgnorePointer(
+                                        child: AnimatedBuilder(
+                                          animation: _indCurve,
+                                          builder: (_, _) => Stack(
+                                            clipBehavior: Clip.none,
+                                            children: [
+                                              Positioned(
+                                                left: _curLeft,
+                                                top: 0,
+                                                width: _curW,
+                                                height: itemH,
+                                                child: DecoratedBox(
+                                                  key: const Key('ev_topbar_indicator'),
+                                                  decoration: BoxDecoration(
+                                                    color: theme.indBg,
+                                                    borderRadius: BorderRadius.circular(999),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                ),
-                              Row(mainAxisSize: MainAxisSize.min, children: [
-                                for (var i = 0; i < items.length; i++) ...[
-                                  if (i > 0) SizedBox(width: scale.rem(0.125)),
-                                  _EvTabButton(
-                                    key: _keyFor(items[i].id), item: items[i],
-                                    selected: widget.activeTabId == items[i].id, style: widget.navigationStyle,
-                                    height: itemH, focusNode: _focusFor(items[i].id),
-                                    autoSelectOnFocus: items[i].id != 'search',
-                                    onHover: (h) { if (mounted) setState(() => _hoveredTabId = h ? items[i].id : (_hoveredTabId == items[i].id ? null : _hoveredTabId)); },
-                                    onTap: () => widget.onSelectTab?.call(items[i].id),
-                                  ),
+                                  Row(mainAxisSize: MainAxisSize.min, children: [
+                                    for (var i = 0; i < items.length; i++) ...[
+                                      if (i > 0) SizedBox(width: scale.rem(0.125)),
+                                      _EvTabButton(
+                                        key: _keyFor(items[i].id), item: items[i],
+                                        selected: widget.activeTabId == items[i].id,
+                                        showOwnIndicator: !hasMeasuredIndicator,
+                                        style: widget.navigationStyle,
+                                        height: itemH, focusNode: _focusFor(items[i].id),
+                                        autoSelectOnFocus: items[i].id != 'search',
+                                        onHover: (h) { if (mounted) setState(() => _hoveredTabId = h ? items[i].id : (_hoveredTabId == items[i].id ? null : _hoveredTabId)); },
+                                        onTap: () => widget.onSelectTab?.call(items[i].id),
+                                      ),
+                                    ],
+                                  ]),
                                 ],
-                              ]),
-                            ],
+                              );
+                            },
                           ),
                         ),
                       ),
@@ -395,6 +462,7 @@ class _EvTabButton extends StatefulWidget {
     super.key,
     required this.item,
     required this.selected,
+    required this.showOwnIndicator,
     required this.style,
     required this.height,
     required this.focusNode,
@@ -404,6 +472,7 @@ class _EvTabButton extends StatefulWidget {
   });
   final _NavItem item;
   final bool selected;
+  final bool showOwnIndicator;
   final NavigationStyle style;
   final double height;
   final FocusNode focusNode;
@@ -422,6 +491,9 @@ class _EvTabButtonState extends State<_EvTabButton> {
     final showLabel = widget.style != NavigationStyle.icon || widget.selected;
     final hi = _hovered || _focused;
     final fg = widget.selected ? theme.indFg : (hi ? theme.ink : theme.ink2);
+    final bgColor = widget.selected
+        ? (widget.showOwnIndicator ? theme.indBg : const Color(0x00000000))
+        : (hi ? theme.fill : const Color(0x00000000));
     return Semantics(
       key: Key('ev_topbar_tab_${widget.item.id}'), button: true, selected: widget.selected, focused: _focused, label: widget.item.label,
       child: Focus(
@@ -442,7 +514,7 @@ class _EvTabButtonState extends State<_EvTabButton> {
             child: AnimatedContainer(
               duration: EvDurations.fast, curve: EvCurves.soft, height: widget.height,
               padding: EdgeInsets.symmetric(horizontal: scale.rem(widget.style == NavigationStyle.text ? 1.0625 : 0.8125)),
-              decoration: BoxDecoration(color: !widget.selected && hi ? theme.fill : const Color(0x00000000), borderRadius: BorderRadius.circular(999)),
+              decoration: BoxDecoration(color: bgColor, borderRadius: BorderRadius.circular(999)),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 if (showIcon) AnimatedScale(scale: _hovered ? 1.08 : 1.0, duration: EvDurations.medium, curve: EvCurves.spring,
                     child: EvIcon(widget.item.icon, size: scale.rem(1.375), color: fg, active: widget.selected || hi)),

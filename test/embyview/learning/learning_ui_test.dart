@@ -997,31 +997,41 @@ void main() {
     expect(find.byKey(const Key('ev_lock_unlock')), findsOneWidget);
     expect(find.byKey(const Key('ev_lock_exit_player')), findsNothing);
 
-    // After 2.4s idle, the lock pill dims to 0.42; hovering brightens back to 1.0.
+    // After 2.4s idle, the lock pill hides completely (0.0); moving the pointer or
+    // hovering the top-right corner wakes it back to 1.0, and idle hides it again.
     await tester.pump(const Duration(milliseconds: 2500));
     await tester.pumpAndSettle();
-    final dimmedOpacity = tester.widget<AnimatedOpacity>(
-      find.descendant(
-        of: find.byKey(const Key('ev_lock_top_bar')),
-        matching: find.byType(AnimatedOpacity),
-      ).first,
+    AnimatedOpacity lockPillOpacity() => tester.widget<AnimatedOpacity>(
+      find.byKey(const Key('ev_lock_unlock_opacity')),
     );
-    expect(dimmedOpacity.opacity, closeTo(0.42, 0.05));
+    expect(lockPillOpacity().opacity, closeTo(0.0, 0.01));
 
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: const Offset(640, 450));
     await tester.pumpAndSettle();
+    // Moving the pointer in the player wakes the lock pill.
+    await mouse.moveTo(const Offset(660, 450));
+    await tester.pumpAndSettle();
+    expect(lockPillOpacity().opacity, closeTo(1.0, 0.05));
+
+    // After pointer stops moving away from the corner, it hides again.
+    await tester.pump(const Duration(milliseconds: 2500));
+    await tester.pumpAndSettle();
+    expect(lockPillOpacity().opacity, closeTo(0.0, 0.01));
+
+    // Moving near/over the top-right unlock pill wakes and keeps it visible.
     await mouse.moveTo(tester.getCenter(find.byKey(const Key('ev_lock_unlock'))));
     await tester.pumpAndSettle();
-    final hoveredOpacity = tester.widget<AnimatedOpacity>(
-      find.descendant(
-        of: find.byKey(const Key('ev_lock_top_bar')),
-        matching: find.byType(AnimatedOpacity),
-      ).first,
-    );
-    expect(hoveredOpacity.opacity, closeTo(1.0, 0.05));
-    await mouse.moveTo(const Offset(640, 450));
+    expect(lockPillOpacity().opacity, closeTo(1.0, 0.05));
+    await tester.pump(const Duration(milliseconds: 3000));
     await tester.pumpAndSettle();
+    expect(lockPillOpacity().opacity, closeTo(1.0, 0.05));
+
+    // Leaving the corner hides it again after delay.
+    await mouse.moveTo(const Offset(640, 450));
+    await tester.pump(const Duration(milliseconds: 2500));
+    await tester.pumpAndSettle();
+    expect(lockPillOpacity().opacity, closeTo(0.0, 0.01));
     await mouse.removePointer();
 
     // Clicking a word in Lock mode looks it up & auto-saves WITHOUT pausing playback!
@@ -2285,6 +2295,68 @@ void main() {
     await tester.pumpAndSettle();
     final bottomHiddenControls = tester.getBottomLeft(cueFinder).dy;
     expect(bottomHiddenControls, greaterThan(bottomWithControls + 40.0));
+  });
+
+  testWidgets('removing a word from vocab immediately clears its saved underline and terracotta highlight', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final session = lookupSession();
+    final learning = _FakeLearning();
+    // Seed same word saved in a DIFFERENT film to verify current-item removal clears subtitle underline.
+    await learning.saveVocab(VocabEntry(
+      id: 'other_fear',
+      kind: VocabKind.word,
+      word: 'fear',
+      meaning: '恐惧',
+      sentenceForeign: 'Other film.',
+      itemId: 'other-film',
+      itemTitle: 'Other',
+      timestamp: Duration.zero,
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+    ));
+
+    await tester.pumpWidget(_wrap(EvPlayerPage(
+      session: session,
+      subtitles: _FakeSubtitles(lookupPanel()),
+      learning: learning,
+      preferences: () => const LocalPreferences(learningAutoSaveWord: true),
+      initialLearningEnabled: true,
+    ), mode: ThemeMode.paper));
+    await tester.pumpAndSettle();
+
+    BoxDecoration wordDecoration() {
+      final wordBox = tester.widget<AnimatedContainer>(
+        find.descendant(
+          of: find.byKey(const Key('ev_learning_word_c1_0')),
+          matching: find.byType(AnimatedContainer),
+        ),
+      );
+      return wordBox.decoration as BoxDecoration;
+    }
+
+    // Initially not saved in current film -> no saved underline.
+    expect(wordDecoration().border, isNull);
+
+    // Tap "Fear" -> auto-saved to current film -> shows terracotta underline & tint.
+    await tester.tap(find.byKey(const Key('ev_learning_word_c1_0')));
+    await tester.pumpAndSettle();
+    expect(wordDecoration().border, isNotNull);
+    expect(wordDecoration().color, const Color.fromRGBO(217, 119, 87, 0.28));
+
+    // Click 「移出生词本」 -> terracotta underline & tint vanish immediately even while lookup card stays open.
+    await tester.tap(find.byKey(const Key('ev_floating_save_btn')));
+    await tester.pumpAndSettle();
+    expect(wordDecoration().border, isNull);
+    expect(wordDecoration().color, const Color(0x26FFFFFF));
+
+    // Closing lookup card restores completely plain transparent word with no underline.
+    await tester.tap(find.byKey(const Key('ev_floating_lookup_close')));
+    await tester.pumpAndSettle();
+    expect(wordDecoration().border, isNull);
+    expect(wordDecoration().color, const Color(0x00000000));
   });
 
 }

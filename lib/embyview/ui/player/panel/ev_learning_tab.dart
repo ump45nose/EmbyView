@@ -818,6 +818,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
                                             ),
                                             decoration: ctrl.isWordSaved(
                                               token.lookupWord ?? token.text,
+                                              currentItemOnly: true,
                                             )
                                                 ? BoxDecoration(
                                                     border: Border(

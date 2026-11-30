@@ -1308,10 +1308,17 @@ class EvLearningController extends ChangeNotifier {
     final entry = _entryFor(word, cue, _wordResult, play);
     try {
       await service.load();
-      final existing = service.findWord(entry.word, itemId: play.target.itemId) ??
-          service.findWord(word, itemId: play.target.itemId);
-      if (existing != null) {
-        await service.removeVocab(existing.id);
+      final matches = <VocabEntry>[];
+      final byLemma = service.findWord(entry.word, itemId: play.target.itemId);
+      if (byLemma != null) matches.add(byLemma);
+      final bySurface = service.findWord(word, itemId: play.target.itemId);
+      if (bySurface != null && !matches.any((e) => e.id == bySurface.id)) {
+        matches.add(bySurface);
+      }
+      if (matches.isNotEmpty) {
+        for (final existing in matches) {
+          await service.removeVocab(existing.id);
+        }
         if (!_disposed) onToast?.call('已从生词本移除「$word」');
       } else {
         await service.saveVocab(entry);

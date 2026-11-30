@@ -272,19 +272,28 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                               final isHovered = _hoveredWordKey == wordKey;
                               final isSaved = controller.isWordSaved(
                                 lookupWord,
+                                currentItemOnly: true,
                               );
 
                               final wordAccent = theme.isPaper
                                   ? const Color(0xFFD97757)
                                   : const Color(0xFFF3B48F);
-                              final bg = isSelected || isFocused
+                              final bg = isFocused
                                   ? (theme.isPaper
                                         ? const Color.fromRGBO(217, 119, 87, 0.30)
                                         : const Color(0x38F3B48F))
+                                  : isSelected
+                                  ? (isSaved
+                                        ? (theme.isPaper
+                                              ? const Color.fromRGBO(217, 119, 87, 0.28)
+                                              : const Color(0x38F3B48F))
+                                        : const Color(0x26FFFFFF))
                                   : isHovered
-                                  ? (theme.isPaper
-                                        ? const Color.fromRGBO(217, 119, 87, 0.22)
-                                        : const Color(0x2EF3B48F))
+                                  ? (isSaved
+                                        ? (theme.isPaper
+                                              ? const Color.fromRGBO(217, 119, 87, 0.22)
+                                              : const Color(0x2EF3B48F))
+                                        : const Color(0x1EFFFFFF))
                                   : const Color(0x00000000);
 
                               return MouseRegion(
@@ -318,7 +327,7 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                                               color: wordAccent,
                                               width: 1.5,
                                             )
-                                          : (isSelected || isHovered || isSaved)
+                                          : isSaved
                                           ? Border(
                                               bottom: BorderSide(
                                                 color: wordAccent,

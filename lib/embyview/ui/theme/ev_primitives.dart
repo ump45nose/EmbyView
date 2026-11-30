@@ -31,13 +31,18 @@ class EvOnImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!enabled) return child;
-    final t = EvTheme.of(context).toOnImage();
+    final baseTheme = Theme.of(context);
+    final t = enabled ? EvTheme.of(context).toOnImage() : null;
     return Theme(
-      data: t.toThemeData(),
+      data: t != null ? t.toThemeData() : baseTheme,
       child: DefaultTextStyle.merge(
-        style: TextStyle(color: t.ink, decoration: TextDecoration.none),
-        child: IconTheme.merge(data: IconThemeData(color: t.ink), child: child),
+        style: t != null
+            ? TextStyle(color: t.ink, decoration: TextDecoration.none)
+            : const TextStyle(),
+        child: IconTheme.merge(
+          data: t != null ? IconThemeData(color: t.ink) : const IconThemeData(),
+          child: child,
+        ),
       ),
     );
   }

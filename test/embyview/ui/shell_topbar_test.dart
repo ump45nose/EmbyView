@@ -1661,6 +1661,66 @@ void main() {
         expect(playback.sessions.single.closed, isTrue);
       },
     );
+
+    testWidgets(
+      'paper theme top bar on image keeps warm-white active indicator across hideTabs and onImage transitions',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        Widget buildBar({required bool hideTabs, required bool onImageBackdrop}) => _appShell(
+          EvThemeScope(
+            themeMode: ThemeMode.paper,
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: EvTopBar(
+                zones: _kDefaultZones,
+                activeTabId: 'home',
+                navigationStyle: NavigationStyle.icon,
+                hideTabs: hideTabs,
+                onImageBackdrop: onImageBackdrop,
+                showSearchTab: true,
+              ),
+            ),
+          ),
+        );
+
+        // Mount initially with hideTabs: true (e.g. returning from Users/Person/Collection).
+        await tester.pumpWidget(buildBar(hideTabs: true, onImageBackdrop: true));
+        await tester.pumpAndSettle();
+
+        // Reveal tabs on image backdrop -> warm-white indicator must appear behind 首页.
+        await tester.pumpWidget(buildBar(hideTabs: false, onImageBackdrop: true));
+        await tester.pumpAndSettle();
+
+        final homeRect = tester.getRect(find.byKey(const Key('ev_topbar_tab_home')));
+        final indFinder = find.byKey(const Key('ev_topbar_indicator'));
+        expect(indFinder, findsOneWidget);
+        final indRect = tester.getRect(indFinder);
+        expect(indRect.left, closeTo(homeRect.left, 1.0));
+        expect(indRect.width, closeTo(homeRect.width, 1.0));
+        final indBox = tester.widget<DecoratedBox>(indFinder).decoration as BoxDecoration;
+        expect(indBox.color, const Color(0xFFFAF9F5));
+
+        // Toggling onImageBackdrop false -> true keeps the indicator intact with matching contrast.
+        await tester.pumpWidget(buildBar(hideTabs: false, onImageBackdrop: false));
+        await tester.pumpAndSettle();
+        expect(
+          (tester.widget<DecoratedBox>(indFinder).decoration as BoxDecoration).color,
+          EvTheme.paper.indBg,
+        );
+
+        await tester.pumpWidget(buildBar(hideTabs: false, onImageBackdrop: true));
+        await tester.pumpAndSettle();
+        expect(indFinder, findsOneWidget);
+        expect(
+          (tester.widget<DecoratedBox>(indFinder).decoration as BoxDecoration).color,
+          const Color(0xFFFAF9F5),
+        );
+      },
+    );
   });
 }
 
