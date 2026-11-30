@@ -63,13 +63,11 @@ class EvStage extends StatefulWidget {
           : const EvStageVeilSpec(opacity: 0.58, blurSigma: 28.0),
       EvStageMode.detail => veilLifted
           ? EvStageVeilSpec(opacity: p * 0.30, blurSigma: 0.0)
+          : isPaper
+          ? const EvStageVeilSpec(opacity: 0.0, blurSigma: 0.0)
           : detailNoBlur
-          ? (isPaper
-                ? EvStageVeilSpec(opacity: p * 0.64, blurSigma: p * 22.0)
-                : EvStageVeilSpec(opacity: p * 0.62, blurSigma: 0.0))
-          : (isPaper
-                ? EvStageVeilSpec(opacity: p * 0.50, blurSigma: p * 36.0)
-                : EvStageVeilSpec(opacity: p * 0.78, blurSigma: p * 26.0)),
+          ? EvStageVeilSpec(opacity: p * 0.62, blurSigma: 0.0)
+          : EvStageVeilSpec(opacity: p * 0.78, blurSigma: p * 26.0),
     };
   }
 
@@ -204,11 +202,45 @@ class _EvStageState extends State<EvStage>
     final c = widget.controller;
     final isAmbient = c.mode == EvStageMode.ambient;
     final isHoverBlur = !isAmbient && c.previewBackdrop != null && c.previewBlur;
+    final isPaperDetailScroll =
+        theme.isPaper && c.mode == EvStageMode.detail && !c.veilLifted && !isHoverBlur;
+    final scrollP = c.scrollProgress.clamp(0.0, 1.0);
     final hasBackdrop = c.activeBackdrop != null;
-    final frameOpacity = isAmbient ? (theme.isPaper ? 0.14 : 0.30) : (isHoverBlur ? 0.85 : 1.0);
-    final frameBlur = isAmbient ? (theme.isPaper ? 70.0 : 60.0) : (isHoverBlur ? 10.0 : 0.0);
-    final frameScale = isAmbient ? 1.15 : (isHoverBlur ? 1.03 : 1.0);
-    final frameSat = isAmbient ? (theme.isPaper ? 1.1 : 1.4) : 1.0;
+    final frameOpacity = isAmbient
+        ? (theme.isPaper ? 0.14 : 0.30)
+        : isPaperDetailScroll
+        ? ui.lerpDouble(1.0, 0.14, scrollP)!
+        : (isHoverBlur ? 0.85 : 1.0);
+    final frameBlur = isAmbient
+        ? (theme.isPaper ? 70.0 : 60.0)
+        : isPaperDetailScroll
+        ? scrollP * 70.0
+        : (isHoverBlur ? 10.0 : 0.0);
+    final frameScale = isAmbient
+        ? 1.15
+        : isPaperDetailScroll
+        ? ui.lerpDouble(1.0, 1.10, scrollP)!
+        : (isHoverBlur ? 1.03 : 1.0);
+    final frameSat = isAmbient
+        ? (theme.isPaper ? 1.1 : 1.4)
+        : isPaperDetailScroll
+        ? ui.lerpDouble(1.0, 1.1, scrollP)!
+        : 1.0;
+    final frameFadeDuration = isPaperDetailScroll && !_veilAnimating
+        ? Duration.zero
+        : (c.mode == EvStageMode.detail && theme.isPaper && _veilAnimating
+              ? (c.veilLifted ? EvStage._veilLiftDuration : EvStage._veilTransitionDuration)
+              : EvDurations.stage);
+    final frameScaleDuration = isPaperDetailScroll && !_veilAnimating
+        ? Duration.zero
+        : (isHoverBlur ? const Duration(milliseconds: 450) : EvDurations.ambient);
+    final frameBlurDuration = isPaperDetailScroll && !_veilAnimating
+        ? Duration.zero
+        : (isHoverBlur
+              ? const Duration(milliseconds: 450)
+              : (c.mode == EvStageMode.detail && theme.isPaper && _veilAnimating
+                    ? (c.veilLifted ? EvStage._veilLiftDuration : EvStage._veilTransitionDuration)
+                    : EvDurations.stage));
 
     final veil = EvStage.computeVeil(
       mode: c.mode,
@@ -268,16 +300,16 @@ class _EvStageState extends State<EvStage>
                 child: AnimatedOpacity(
                   key: const Key('ev_stage_frame'),
                   opacity: frameOpacity,
-                  duration: EvDurations.stage,
+                  duration: frameFadeDuration,
                   curve: EvCurves.soft,
                   child: AnimatedScale(
                     key: const Key('ev_stage_frame_scale'),
                     scale: frameScale,
-                    duration: isHoverBlur ? const Duration(milliseconds: 450) : EvDurations.ambient,
+                    duration: frameScaleDuration,
                     curve: EvCurves.out,
                     child: TweenAnimationBuilder<double>(
                       tween: Tween<double>(end: frameBlur),
-                      duration: isHoverBlur ? const Duration(milliseconds: 450) : EvDurations.stage,
+                      duration: frameBlurDuration,
                       curve: EvCurves.soft,
                       builder: (_, sigma, child) => ImageFiltered(
                         key: const Key('ev_stage_frame_blur'),

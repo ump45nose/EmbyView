@@ -40,7 +40,9 @@ Widget evPanelTap({
       : child,
 );
 
-/// Palette projection derived from [EvTheme] for the translucent player side panel.
+/// Palette projection derived from [EvTheme] shared across all player chrome
+/// surfaces (control islands, popovers, bottom drawer, lock pill, toast,
+/// pause card, stats popover, learning lookup, and side panel).
 class EvPanelPalette {
   const EvPanelPalette._(this.theme);
   factory EvPanelPalette.of(EvTheme theme) => EvPanelPalette._(theme);
@@ -50,9 +52,102 @@ class EvPanelPalette {
 
   final EvTheme theme;
   bool get isPaper => theme.isPaper;
-  Color get ink => theme.ink;
+
+  // Typography & semantic ink on floating surfaces
+  Color get ink => isPaper ? const Color(0xFF141413) : const Color(0xFFF5F5F7);
+  Color get ink2 =>
+      isPaper ? const Color(0xFF3D3D3A) : const Color.fromRGBO(245, 245, 247, 0.78);
+  Color get ink3 =>
+      isPaper ? const Color(0xFF66655F) : const Color.fromRGBO(245, 245, 247, 0.55);
   Color get subInk =>
       isPaper ? theme.ink3 : const Color.fromRGBO(255, 255, 255, 0.56);
+
+  // Neutral fills & hairlines on floating surfaces
+  Color get line =>
+      isPaper ? const Color(0xFFE8E6DC) : const Color.fromRGBO(255, 255, 255, 0.12);
+  Color get fill =>
+      isPaper ? const Color.fromRGBO(20, 20, 19, 0.05) : const Color.fromRGBO(255, 255, 255, 0.08);
+  Color get fill2 =>
+      isPaper ? const Color(0xFFF0EEE6) : const Color.fromRGBO(255, 255, 255, 0.14);
+
+  // Accent tokens (terracotta on paper surfaces / video overlays; peach in cinema)
+  Color get accent => isPaper ? const Color(0xFFB5532F) : const Color(0xFFF3B48F);
+  Color get videoAccent => isPaper ? const Color(0xFFD97757) : const Color(0xFFF3B48F);
+
+  // Translucent glass pills (islands, round buttons, lock pill, toast)
+  Color get glassBg =>
+      isPaper ? const Color.fromRGBO(250, 249, 245, 0.92) : const Color.fromRGBO(30, 30, 36, 0.56);
+  Color get glassHoverBg =>
+      isPaper ? const Color.fromRGBO(250, 249, 245, 0.98) : const Color.fromRGBO(38, 38, 46, 0.72);
+  Color get glassActiveBg =>
+      isPaper ? const Color(0xFFFFFFFF) : const Color.fromRGBO(46, 46, 56, 0.82);
+  Color get glassBorder =>
+      isPaper ? const Color.fromRGBO(20, 20, 19, 0.08) : const Color.fromRGBO(255, 255, 255, 0.08);
+  Color get glassActiveBorder =>
+      isPaper ? const Color.fromRGBO(20, 20, 19, 0.16) : const Color.fromRGBO(255, 255, 255, 0.24);
+  Color get glassEdgeTop =>
+      isPaper ? const Color(0x00000000) : const Color.fromRGBO(255, 255, 255, 0.14);
+
+  // Solid paper / dark popovers & drawers
+  Color get solidBg =>
+      isPaper ? const Color(0xFFFFFFFF) : const Color.fromRGBO(26, 26, 31, 0.95);
+  Color get solidBorder =>
+      isPaper ? const Color(0xFFE8E6DC) : const Color.fromRGBO(255, 255, 255, 0.10);
+  Color get paperCardBg =>
+      isPaper ? const Color(0xFFFAF9F5) : const Color.fromRGBO(26, 26, 31, 0.95);
+  double get blurSigma => isPaper ? 18.0 : 32.0;
+
+  // Player primary / active control fills
+  Color get playBtnBg => isPaper ? const Color(0xFFB5532F) : const Color(0xFFF5F5F7);
+  Color get playBtnHoverBg => isPaper ? const Color(0xFF9F4829) : const Color(0xFFFFFFFF);
+  Color get playBtnFg => isPaper ? const Color(0xFFFFFFFF) : const Color(0xFF0B0B0D);
+  Color get selectedChipBg =>
+      isPaper ? const Color(0xFF141413) : const Color.fromRGBO(255, 255, 255, 0.14);
+  Color get selectedChipFg =>
+      isPaper ? const Color(0xFFFAF9F5) : const Color(0xFFF5F5F7);
+  Color get speedSelectedBg =>
+      isPaper ? const Color(0xFF141413) : const Color(0xFFF5F5F7);
+  Color get speedSelectedFg =>
+      isPaper ? const Color(0xFFFAF9F5) : const Color(0xFF0B0B0D);
+  Color get seasonActiveBg =>
+      isPaper ? const Color(0xFFB5532F) : const Color(0xFFF5F5F7);
+  Color get seasonActiveFg =>
+      isPaper ? const Color(0xFFFFFFFF) : const Color(0xFF0B0B0D);
+
+  // Volume & scrub bar tokens
+  Color get volTrackBg =>
+      isPaper ? const Color(0xFFE8E6DC) : const Color.fromRGBO(255, 255, 255, 0.25);
+  Color get volTrackFill =>
+      isPaper ? const Color(0xFF141413) : const Color(0xFFFFFFFF);
+  Color get scrubPlayed =>
+      isPaper ? const Color(0xFFD97757) : const Color(0xFFFFFFFF);
+  Color get scrubKnobBg =>
+      isPaper ? const Color(0xFFFAF9F5) : const Color(0xFFFFFFFF);
+  Color get scrubKnobHalo =>
+      isPaper ? const Color.fromRGBO(217, 119, 87, 0.35) : const Color.fromRGBO(255, 255, 255, 0.18);
+
+  // Radii & drawer card tokens
+  double get popoverRadiusRem => isPaper ? 0.75 : 1.0;
+  double get drawerRadiusRem => isPaper ? 0.75 : 1.25;
+  double get drawerCardRadiusRem => isPaper ? 0.375 : 0.625;
+  Color get drawerActiveFrame =>
+      isPaper ? const Color(0xFF141413) : const Color(0xFFFFFFFF);
+  Color get drawerThumbBg =>
+      isPaper ? const Color(0xFFF0EEE6) : const Color(0xFF18181D);
+  Color get drawerThumbBorder =>
+      isPaper ? const Color(0xFFE8E6DC) : const Color.fromRGBO(255, 255, 255, 0.10);
+  Color get drawerThumbHoverBorder =>
+      isPaper ? const Color.fromRGBO(20, 20, 19, 0.35) : const Color.fromRGBO(255, 255, 255, 0.45);
+
+  List<BoxShadow> softShadow(EvScale s) => [
+    BoxShadow(
+      offset: Offset(0, s.rem(isPaper ? 0.5 : 0.75)),
+      blurRadius: s.rem(isPaper ? 2.0 : 2.5),
+      color: Color.fromRGBO(0, 0, 0, isPaper ? 0.28 : 0.45),
+    ),
+  ];
+
+  // Side panel tokens
   Color get cardBg =>
       isPaper ? const Color(0xFFFFFFFF) : const Color.fromRGBO(255, 255, 255, 0.05);
   Color get cardBorder =>

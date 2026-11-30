@@ -6,20 +6,10 @@ import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_track_language.dart';
+import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
 /// Which quick popover is open above the right side of the player control row.
 enum EvPlayerPopoverKind { subs, audio, speed, learn }
-
-const _kInk = Color(0xFFF5F5F7);
-const _kInk2 = Color.fromRGBO(245, 245, 247, 0.78);
-const _kInk3 = Color.fromRGBO(245, 245, 247, 0.55);
-const _kLine = Color.fromRGBO(255, 255, 255, 0.12);
-const _kFill2 = Color.fromRGBO(255, 255, 255, 0.14);
-const _kSolidBg = Color.fromRGBO(26, 26, 31, 0.95);
-const _kAccent = Color(0xFFF3B48F);
-const _kOk = Color(0xFF7FD3A6);
-const _kPriBg = Color(0xFFF5F5F7);
-const _kPriFg = Color(0xFF0B0B0D);
 
 /// Right-aligned quick popover anchored above `.crow` so center subtitles are
 /// never covered. Supports `subs`, `audio`, `speed`, and `learn` menus with
@@ -231,6 +221,7 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
     final kind = activeKind!;
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
+    final pal = EvPanelPalette.of(t);
     final vh = s.size.height > 0 ? s.size.height : 900.0;
     final maxH = math.max(s.rem(14.0), vh - s.rem(12.0));
 
@@ -242,42 +233,41 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
     };
 
     final Widget body = switch (kind) {
-      EvPlayerPopoverKind.subs => _buildSubs(t, s, maxH),
-      EvPlayerPopoverKind.audio => _buildAudio(t, s, maxH),
+      EvPlayerPopoverKind.subs => _buildSubs(t, s, pal, maxH),
+      EvPlayerPopoverKind.audio => _buildAudio(t, s, pal, maxH),
       EvPlayerPopoverKind.speed => _buildSpeed(t, s),
-      EvPlayerPopoverKind.learn => _buildLearn(t, s),
+      EvPlayerPopoverKind.learn => _buildLearn(t, s, pal),
     };
 
-    final radius = BorderRadius.circular(s.rem(1.0));
-    final card = ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 32, sigmaY: 32),
-        child: Container(
-          key: Key('ev_player_popover_${kind.name}'),
-          width: width,
-          padding: EdgeInsets.all(kind == EvPlayerPopoverKind.speed ? s.rem(0.6) : s.rem(0.5)),
-          decoration: BoxDecoration(
-            color: _kSolidBg,
-            borderRadius: radius,
-            border: Border.all(color: const Color.fromRGBO(255, 255, 255, 0.10)),
-            boxShadow: [
-              BoxShadow(
-                offset: Offset(0, s.rem(0.75)),
-                blurRadius: s.rem(2.5),
-                color: const Color.fromRGBO(0, 0, 0, 0.45),
+    final radius = BorderRadius.circular(s.rem(pal.popoverRadiusRem));
+    final card = Container(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: pal.softShadow(s),
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: pal.blurSigma, sigmaY: pal.blurSigma),
+          child: Container(
+            key: Key('ev_player_popover_${kind.name}'),
+            width: width,
+            padding: EdgeInsets.all(kind == EvPlayerPopoverKind.speed ? s.rem(0.6) : s.rem(0.5)),
+            decoration: BoxDecoration(
+              color: pal.solidBg,
+              borderRadius: radius,
+              border: Border.all(color: pal.solidBorder),
+            ),
+            child: AnimatedSize(
+              duration: const Duration(milliseconds: 220),
+              curve: const Cubic(0.2, 0.8, 0.2, 1.0),
+              alignment: Alignment.bottomRight,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 160),
+                switchInCurve: Curves.easeOut,
+                switchOutCurve: Curves.easeIn,
+                child: KeyedSubtree(key: ValueKey('${kind.name}_$_secondaryMode'), child: body),
               ),
-            ],
-          ),
-          child: AnimatedSize(
-            duration: const Duration(milliseconds: 220),
-            curve: const Cubic(0.2, 0.8, 0.2, 1.0),
-            alignment: Alignment.bottomRight,
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 160),
-              switchInCurve: Curves.easeOut,
-              switchOutCurve: Curves.easeIn,
-              child: KeyedSubtree(key: ValueKey('${kind.name}_$_secondaryMode'), child: body),
             ),
           ),
         ),
@@ -329,27 +319,27 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
     );
   }
 
-  Widget _header(EvTheme t, EvScale s, String title, {Widget? trailing}) => Padding(
+  Widget _header(EvTheme t, EvScale s, EvPanelPalette pal, String title, {Widget? trailing}) => Padding(
     padding: EdgeInsets.fromLTRB(s.rem(0.75), s.rem(0.55), s.rem(0.75), s.rem(0.45)),
     child: Row(
       children: [
         Text(
           title,
-          style: t.bodyStyle(s.font(0.8125), fontWeight: FontWeight.w600, color: _kInk3).copyWith(letterSpacing: 0.25),
+          style: t.bodyStyle(s.font(0.8125), fontWeight: FontWeight.w600, color: pal.ink3).copyWith(letterSpacing: 0.25),
         ),
         const Spacer(),
-        if (trailing != null) trailing,
+        ?trailing,
       ],
     ),
   );
 
-  Widget _sep(EvScale s) => Container(
+  Widget _sep(EvScale s, EvPanelPalette pal) => Container(
     height: 1,
     margin: EdgeInsets.symmetric(horizontal: s.rem(0.5), vertical: s.rem(0.35)),
-    color: _kLine,
+    color: pal.line,
   );
 
-  Widget _buildSubs(EvTheme t, EvScale s, double maxH) {
+  Widget _buildSubs(EvTheme t, EvScale s, EvPanelPalette pal, double maxH) {
     final snap = widget.snapshot;
     final tracks = snap.subtitleTracks;
     final hasAiTrack = tracks.any((tr) => tr.source == PlaybackTrackSource.ai);
@@ -372,14 +362,14 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
                 mainAxisSize: MainAxisSize.min,
                 spacing: s.rem(0.45),
                 children: [
-                  Text('第二字幕', style: t.bodyStyle(s.font(0.8125), fontWeight: FontWeight.w500, color: _kInk3)),
+                  Text('第二字幕', style: t.bodyStyle(s.font(0.8125), fontWeight: FontWeight.w500, color: pal.ink3)),
                   AnimatedContainer(
                     duration: const Duration(milliseconds: 180),
                     width: s.rem(2.3),
                     height: s.rem(1.35),
                     padding: EdgeInsets.all(s.rem(0.15)),
                     decoration: BoxDecoration(
-                      color: _secondaryMode ? _kOk : _kFill2,
+                      color: _secondaryMode ? pal.toggleOn : pal.toggleOff,
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: AnimatedAlign(
@@ -484,7 +474,7 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _header(t, s, '字幕', trailing: toggle),
+        _header(t, s, pal, '字幕', trailing: toggle),
         ConstrainedBox(
           constraints: BoxConstraints(maxHeight: math.max(s.rem(8), maxH - s.rem(9))),
           child: SingleChildScrollView(
@@ -495,7 +485,7 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
             ),
           ),
         ),
-        _sep(s),
+        _sep(s, pal),
         if (widget.onOpenSubtitleSearch != null)
           _PopActionRow(
             key: const Key('ev_pop_sub_search'),
@@ -521,18 +511,18 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
     );
   }
 
-  Widget _buildAudio(EvTheme t, EvScale s, double maxH) {
+  Widget _buildAudio(EvTheme t, EvScale s, EvPanelPalette pal, double maxH) {
     final snap = widget.snapshot;
     final tracks = snap.audioTracks;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _header(t, s, '音轨'),
+        _header(t, s, pal, '音轨'),
         if (tracks.isEmpty)
           Padding(
             padding: EdgeInsets.symmetric(horizontal: s.rem(0.75), vertical: s.rem(0.75)),
-            child: Text('无可选音轨', style: t.bodyStyle(s.font(0.875), color: _kInk3)),
+            child: Text('无可选音轨', style: t.bodyStyle(s.font(0.875), color: pal.ink3)),
           )
         else
           ConstrainedBox(
@@ -560,7 +550,7 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
             ),
           ),
         if (widget.onOpenAudioSync != null) ...[
-          _sep(s),
+          _sep(s, pal),
           _PopActionRow(
             key: const Key('ev_pop_audio_sync'),
             icon: EvIcons.gear,
@@ -596,12 +586,12 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
     );
   }
 
-  Widget _buildLearn(EvTheme t, EvScale s) {
+  Widget _buildLearn(EvTheme t, EvScale s, EvPanelPalette pal) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _header(t, s, '外语学习'),
+        _header(t, s, pal, '外语学习'),
         if (widget.onOpenVocab != null)
           _PopActionRow(
             key: const Key('ev_pop_learn_vocab'),
@@ -625,7 +615,7 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
               widget.onOpenLearningSettings!();
             },
           ),
-        _sep(s),
+        _sep(s, pal),
         if (widget.onExitLearning != null)
           _PopActionRow(
             key: const Key('ev_pop_learn_exit'),
@@ -668,8 +658,8 @@ class _PopOptionState extends State<_PopOption> {
 
   @override
   Widget build(BuildContext context) {
-    final t = EvTheme.of(context), s = EvScale.of(context);
-    final activeBg = (_hov || widget.highlighted || widget.checked) ? _kFill2 : const Color(0x00000000);
+    final t = EvTheme.of(context), s = EvScale.of(context), pal = EvPanelPalette.of(t);
+    final activeBg = (_hov || widget.highlighted || widget.checked) ? pal.fill2 : const Color(0x00000000);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hov = true),
@@ -686,7 +676,7 @@ class _PopOptionState extends State<_PopOption> {
               SizedBox(
                 width: s.rem(1.15),
                 child: widget.checked
-                    ? EvIcon(EvIcons.check, size: s.rem(1.05), color: _kAccent)
+                    ? EvIcon(EvIcons.check, size: s.rem(1.05), color: pal.accent, forcePaper: false)
                     : null,
               ),
               SizedBox(width: s.rem(0.65)),
@@ -699,7 +689,7 @@ class _PopOptionState extends State<_PopOption> {
                       widget.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: t.bodyStyle(s.font(0.9375), fontWeight: widget.checked ? FontWeight.w600 : FontWeight.w400, color: _kInk),
+                      style: t.bodyStyle(s.font(0.9375), fontWeight: widget.checked ? FontWeight.w600 : FontWeight.w400, color: pal.ink),
                     ),
                     if (widget.subtitle != null && widget.subtitle!.isNotEmpty)
                       Padding(
@@ -708,7 +698,7 @@ class _PopOptionState extends State<_PopOption> {
                           widget.subtitle!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: t.bodyStyle(s.font(0.8125), color: _kInk3),
+                          style: t.bodyStyle(s.font(0.8125), color: pal.ink3),
                         ),
                       ),
                   ],
@@ -720,14 +710,14 @@ class _PopOptionState extends State<_PopOption> {
                   padding: EdgeInsets.symmetric(horizontal: s.rem(0.35), vertical: s.rem(0.06)),
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(s.rem(0.3)),
-                    border: Border.all(color: _kLine),
+                    border: Border.all(color: pal.line),
                   ),
-                  child: Text(widget.tag!, style: t.bodyStyle(s.font(0.75), color: _kInk3)),
+                  child: Text(widget.tag!, style: t.bodyStyle(s.font(0.75), color: pal.ink3)),
                 ),
               ],
               if (widget.trailingIcon != null) ...[
                 SizedBox(width: s.rem(0.5)),
-                EvIcon(widget.trailingIcon!, size: s.rem(1.15), color: _kInk2),
+                EvIcon(widget.trailingIcon!, size: s.rem(1.15), color: pal.ink2, forcePaper: false),
               ],
             ],
           ),
@@ -762,7 +752,7 @@ class _PopActionRowState extends State<_PopActionRow> {
 
   @override
   Widget build(BuildContext context) {
-    final t = EvTheme.of(context), s = EvScale.of(context);
+    final t = EvTheme.of(context), s = EvScale.of(context), pal = EvPanelPalette.of(t);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hov = true),
@@ -774,19 +764,19 @@ class _PopActionRowState extends State<_PopActionRow> {
           duration: const Duration(milliseconds: 140),
           padding: EdgeInsets.symmetric(horizontal: s.rem(0.75), vertical: s.rem(0.58)),
           decoration: BoxDecoration(
-            color: _hov ? _kFill2 : const Color(0x00000000),
+            color: _hov ? pal.fill2 : const Color(0x00000000),
             borderRadius: BorderRadius.circular(s.rem(0.6)),
           ),
           child: Row(
             children: [
-              EvIcon(widget.icon, size: s.rem(1.15), color: _kInk2),
+              EvIcon(widget.icon, size: s.rem(1.15), color: pal.ink2, forcePaper: false),
               SizedBox(width: s.rem(0.7)),
               Expanded(
                 child: Text(
                   widget.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: t.bodyStyle(s.font(0.9375), color: _kInk),
+                  style: t.bodyStyle(s.font(0.9375), color: pal.ink),
                 ),
               ),
               if (widget.badge != null) ...[
@@ -794,17 +784,17 @@ class _PopActionRowState extends State<_PopActionRow> {
                   padding: EdgeInsets.symmetric(horizontal: s.rem(0.4), vertical: s.rem(0.06)),
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(s.rem(0.3)),
-                    border: Border.all(color: _kLine),
+                    border: Border.all(color: pal.line),
                   ),
                   child: Text(
                     widget.badge!,
-                    style: t.bodyStyle(s.font(0.75), color: _kInk3).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                    style: t.bodyStyle(s.font(0.75), color: pal.ink3).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
                   ),
                 ),
                 SizedBox(width: s.rem(0.35)),
               ],
               if (widget.showChevron)
-                EvIcon(EvIcons.right, size: s.rem(1.0), color: _kInk3),
+                EvIcon(EvIcons.right, size: s.rem(1.0), color: pal.ink3, forcePaper: false),
             ],
           ),
         ),
@@ -834,13 +824,13 @@ class _SpeedChipState extends State<_SpeedChip> {
 
   @override
   Widget build(BuildContext context) {
-    final t = EvTheme.of(context), s = EvScale.of(context);
+    final t = EvTheme.of(context), s = EvScale.of(context), pal = EvPanelPalette.of(t);
     final bg = widget.selected
-        ? _kPriBg
+        ? pal.speedSelectedBg
         : _hov
-            ? _kFill2
+            ? pal.fill2
             : const Color(0x00000000);
-    final fg = widget.selected ? _kPriFg : _kInk;
+    final fg = widget.selected ? pal.speedSelectedFg : pal.ink;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hov = true),

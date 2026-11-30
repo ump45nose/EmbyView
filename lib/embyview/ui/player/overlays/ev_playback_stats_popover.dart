@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
+import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
 /// Top-right technical playback statistics popover anchored below the player
 /// tech pill. Expands with a spring scale + fade motion and supports both
@@ -159,8 +160,8 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
 
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
-    // Player chrome is always Cinema dark regardless of the app's browse theme.
-    const paper = false;
+    final pal = EvPanelPalette.of(t);
+    final paper = pal.isPaper;
     final vw = s.size.width > 0 ? s.size.width : 1440.0;
     final vh = s.size.height > 0 ? s.size.height : 900.0;
     final cardW = math.min(s.rem(23.5), math.max(s.rem(18.0), vw - s.gutter * 2));
@@ -213,29 +214,18 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
   }
 
   Widget _buildCard(EvTheme t, EvScale s, bool paper, double maxH) {
-    final radius = BorderRadius.circular(s.rem(1.25));
+    final pal = EvPanelPalette.of(t);
+    final radius = BorderRadius.circular(s.rem(paper ? pal.popoverRadiusRem : 1.25));
     final bg = paper
-        ? const Color(0xFFFAF9F5)
+        ? pal.paperCardBg
         : const Color.fromRGBO(24, 24, 30, 0.84);
-    final border = paper
-        ? const Color(0xFFE8E6DC)
-        : const Color.fromRGBO(255, 255, 255, 0.10);
-    final ink = paper ? const Color(0xFF141413) : const Color(0xFFF5F5F7);
-    final sub = paper
-        ? const Color(0xFF66655F)
-        : const Color.fromRGBO(245, 245, 247, 0.58);
+    final border = pal.solidBorder;
+    final ink = pal.ink;
+    final sub = pal.ink3;
     final divider = paper
-        ? const Color(0xFFE8E6DC)
+        ? pal.line
         : const Color.fromRGBO(255, 255, 255, 0.08);
-    final shadows = paper
-        ? t.glassShadow
-        : const [
-            BoxShadow(
-              offset: Offset(0, 12),
-              blurRadius: 36,
-              color: Color.fromRGBO(0, 0, 0, 0.45),
-            ),
-          ];
+    final shadows = pal.softShadow(s);
 
     final sections = _buildSections(t, s, paper, ink, sub);
 

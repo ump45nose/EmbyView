@@ -228,7 +228,9 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                 borderRadius: BorderRadius.circular(scale.rem(1.0)),
                 border: Border.all(
                   color: controller.loopingCue?.id == cue.id
-                      ? const Color(0x99F3B48F)
+                      ? (theme.isPaper
+                            ? const Color.fromRGBO(217, 119, 87, 0.65)
+                            : const Color(0x99F3B48F))
                       : showBackdrop
                       ? const Color(0x24FFFFFF)
                       : const Color(0x00000000),
@@ -279,10 +281,17 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                                 lookupWord,
                               );
 
+                              final wordAccent = theme.isPaper
+                                  ? const Color(0xFFD97757)
+                                  : const Color(0xFFF3B48F);
                               final bg = isSelected || isFocused
-                                  ? const Color(0x38F3B48F)
-                                  : isHovered
-                                  ? const Color(0x2EF3B48F)
+                                  ? (theme.isPaper
+                                        ? const Color.fromRGBO(217, 119, 87, 0.30)
+                                        : const Color(0x38F3B48F))
+                                  : (isHovered || isSaved)
+                                  ? (theme.isPaper
+                                        ? const Color.fromRGBO(217, 119, 87, 0.22)
+                                        : const Color(0x2EF3B48F))
                                   : const Color(0x00000000);
 
                               return MouseRegion(
@@ -313,13 +322,13 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                                       ),
                                       border: isFocused
                                           ? Border.all(
-                                              color: const Color(0xFFF3B48F),
+                                              color: wordAccent,
                                               width: 1.5,
                                             )
                                           : (isSelected || isHovered || isSaved)
-                                          ? const Border(
+                                          ? Border(
                                               bottom: BorderSide(
-                                                color: Color(0xFFF3B48F),
+                                                color: wordAccent,
                                                 width: 2.0,
                                               ),
                                             )

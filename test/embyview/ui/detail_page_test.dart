@@ -1067,12 +1067,15 @@ void main() {
         expect(h.stage.mode, EvStageMode.detail);
         expect(h.stage.detailNoBlur, isFalse);
 
-        // People carousel and bottom About grid (facts) exist, with studio moved into About card.
+        // People carousel and bottom 3-column facts exist, with studio moved into 信息 column.
         expect(find.byKey(const Key('ev_detail_people_shelf')), findsOneWidget);
         expect(find.text('第五主演仅在演职员表'), findsOneWidget);
         expect(find.byKey(const Key('ev_detail_facts')), findsOneWidget);
+        expect(find.text('关于这部电影'), findsNothing);
+        expect(find.text('信息'), findsOneWidget);
+        expect(find.text('规格'), findsOneWidget);
         expect(find.text('华纳兄弟 · 传奇影业'), findsOneWidget);
-        expect(find.text('来源'), findsOneWidget);
+        expect(find.text('文件'), findsOneWidget);
         expect(find.textContaining('115 直连'), findsOneWidget);
         expect(find.text('148 分钟'), findsOneWidget);
       },
@@ -1336,14 +1339,14 @@ void main() {
           expect(h.stage.scrollProgress, closeTo(1.0, 1e-6));
 
           if (themeMode == ThemeMode.paper) {
-            final preVeil = tester.widget<ColoredBox>(find.byKey(const Key('ev_stage_veil_fill')));
-            expect(preVeil.color.a, closeTo(0.64, 0.01));
+            expect(find.byKey(const Key('ev_stage_veil_fill')), findsNothing);
             expect(
-              find.descendant(
-                of: find.byKey(const Key('ev_stage_veil')),
-                matching: find.byType(BackdropFilter),
-              ),
-              findsOneWidget,
+              tester.widget<AnimatedOpacity>(find.byKey(const Key('ev_stage_frame'))).opacity,
+              closeTo(0.14, 0.01),
+            );
+            expect(
+              tester.widget<ImageFiltered>(find.byKey(const Key('ev_stage_frame_blur'))).enabled,
+              isTrue,
             );
           }
 
@@ -2326,15 +2329,23 @@ void main() {
         expect(openedWalls.last.$2, 'Warner Bros.');
 
         // Tap external links: https & http succeed, javascript: is rejected.
+        // v2: plain underlined text links (no icon), with TheMovieDb mapped to TMDB.
         expect(
           find.descendant(
             of: find.byKey(const Key('ev_detail_ext_link_IMDb')),
             matching: find.byType(EvIcon),
           ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('ev_detail_ext_link_TMDB')),
+            matching: find.text('TMDB'),
+          ),
           findsOneWidget,
         );
         await tester.tap(find.byKey(const Key('ev_detail_ext_link_IMDb')));
-        await tester.tap(find.byKey(const Key('ev_detail_ext_link_TheMovieDb')));
+        await tester.tap(find.byKey(const Key('ev_detail_ext_link_TMDB')));
         await tester.tap(find.byKey(const Key('ev_detail_ext_link_BadScheme')));
         await tester.pump();
         expect(openedUrls.map((u) => u.toString()), [
@@ -2372,7 +2383,7 @@ void main() {
         expect(find.byKey(const Key('ev_detail_facts_studios')), findsNothing);
         expect(find.byKey(const Key('ev_detail_facts_external_links')), findsNothing);
         final factsFinder = find.byKey(const Key('ev_detail_facts'));
-        expect(find.descendant(of: factsFinder, matching: find.text('悬疑 / 犯罪')), findsOneWidget);
+        expect(find.descendant(of: factsFinder, matching: find.text('悬疑 · 犯罪')), findsOneWidget);
         expect(find.descendant(of: factsFinder, matching: find.text('独立制片厂')), findsOneWidget);
         expect(evParseExternalHttpUri('ftp://example.com/a'), isNull);
         expect(evParseExternalHttpUri('not a url'), isNull);
@@ -2689,6 +2700,191 @@ void main() {
         await tester.tap(find.byKey(const Key('ev_episode_info_s2_e2')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('ev_detail_epinfo_popover')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'v2 facts section: 3 borderless columns (信息/语言/规格) without total heading, deduplicated subtitle languages, SXXEXX badge for series only, external link abbreviations, and 1280x800 3-column fit',
+      (tester) async {
+        expect(evFormatExternalLinkName('TheMovieDb'), 'TMDB');
+        expect(evFormatExternalLinkName('TheTVDB'), 'TVDB');
+        expect(evFormatExternalLinkName('IMDb'), 'IMDb');
+        expect(evFormatExternalLinkName('Trakt'), 'Trakt');
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        const seriesFactsDetail = MediaDetail(
+          card: MediaCard(
+            id: 's_v2',
+            kind: MediaKind.series,
+            title: '绝命毒师',
+            year: 2008,
+            genres: ['剧情', '犯罪', '惊悚'],
+            rating: 'TV-MA',
+            score: 8.9,
+            quality: MediaQuality(
+              origin: MediaOrigin.direct115,
+              resolution: '1080p',
+              videoRange: 'SDR',
+              audioLabel: 'TrueHD 5.1',
+            ),
+          ),
+          genreRefs: [
+            NamedRef(id: 'g1', name: '剧情'),
+            NamedRef(id: 'g2', name: '犯罪'),
+            NamedRef(id: 'g3', name: '惊悚'),
+          ],
+          studios: ['AMC', 'High Bridge Productions'],
+          studioRefs: [
+            NamedRef(id: 'st1', name: 'AMC'),
+            NamedRef(id: 'st2', name: 'High Bridge Productions'),
+          ],
+          externalLinks: [
+            ExternalLink(name: 'IMDb', url: 'https://www.imdb.com/title/tt0903747'),
+            ExternalLink(name: 'TheMovieDb', url: 'https://www.themoviedb.org/tv/1396'),
+            ExternalLink(name: 'TheTVDB', url: 'https://thetvdb.com/series/breaking-bad'),
+            ExternalLink(name: 'Trakt', url: 'https://trakt.tv/shows/breaking-bad'),
+          ],
+          versions: [
+            MediaVersion(
+              id: 'v_ep',
+              name: '1080p',
+              resolution: '1080p',
+              width: 1920,
+              height: 1080,
+              videoRange: 'SDR',
+              sizeBytes: 3435973837,
+              origin: MediaOrigin.direct115,
+              streams: [
+                MediaStreamDetail(
+                  index: 0,
+                  type: MediaStreamType.video,
+                  title: '1080p HEVC',
+                  codec: 'hevc',
+                  width: 1920,
+                  height: 1080,
+                  frameRate: 23.976,
+                ),
+                MediaStreamDetail(
+                  index: 1,
+                  type: MediaStreamType.audio,
+                  title: 'TrueHD 5.1',
+                  codec: 'truehd',
+                  channels: 6,
+                  channelLayout: '5.1',
+                  language: 'eng',
+                  isDefault: true,
+                ),
+                MediaStreamDetail(
+                  index: 2,
+                  type: MediaStreamType.subtitle,
+                  codec: 'ass',
+                  language: 'chs',
+                  title: '简体中文 ASS',
+                ),
+                MediaStreamDetail(
+                  index: 3,
+                  type: MediaStreamType.subtitle,
+                  codec: 'subrip',
+                  language: 'chs',
+                  title: '简体中文 SRT',
+                ),
+                MediaStreamDetail(
+                  index: 4,
+                  type: MediaStreamType.subtitle,
+                  codec: 'ass',
+                  language: 'zh',
+                  title: '中英双语 ASS',
+                ),
+                MediaStreamDetail(
+                  index: 5,
+                  type: MediaStreamType.subtitle,
+                  codec: 'ass',
+                  language: 'cht',
+                  title: '繁体中文',
+                ),
+              ],
+            ),
+          ],
+        );
+
+        for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: MediaQuery(
+                data: const MediaQueryData(size: Size(1280, 800), devicePixelRatio: 1.0),
+                child: EvThemeScope(
+                  themeMode: mode,
+                  child: SingleChildScrollView(
+                    child: EvDetailFactsSection(
+                      detail: seriesFactsDetail,
+                      activeVersion: seriesFactsDetail.versions.first,
+                      sampleEpisodeCode: 'S02E05',
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(tester.takeException(), isNull, reason: 'mode=$mode');
+          expect(find.text('关于这部剧'), findsNothing);
+          expect(find.text('关于这部电影'), findsNothing);
+          expect(find.text('关于这个合集'), findsNothing);
+          expect(find.text('信息'), findsOneWidget);
+          expect(find.text('语言'), findsOneWidget);
+          expect(find.text('规格'), findsOneWidget);
+          expect(find.text('S02E05'), findsOneWidget);
+          expect(find.text('评分'), findsNothing);
+          expect(find.text('分级'), findsNothing);
+          expect(find.text('首播'), findsNothing);
+          expect(find.text('英语 · TrueHD 5.1'), findsOneWidget);
+          expect(find.text('简体中文、中英双语、繁体中文'), findsOneWidget);
+          expect(find.text('1080p · HEVC · SDR · 23.976 fps'), findsOneWidget);
+          expect(find.text('3.2 GB · 115 直连'), findsOneWidget);
+          expect(find.text('IMDb'), findsOneWidget);
+          expect(find.text('TMDB'), findsOneWidget);
+          expect(find.text('TVDB'), findsOneWidget);
+          expect(find.text('Trakt'), findsOneWidget);
+
+          // At 1280x800, all 3 columns sit horizontally side-by-side on the same y.
+          final yInfo = tester.getTopLeft(find.text('信息')).dy;
+          final yLang = tester.getTopLeft(find.text('语言')).dy;
+          final ySpec = tester.getTopLeft(find.text('规格')).dy;
+          expect(yLang, closeTo(yInfo, 1.0));
+          expect(ySpec, closeTo(yInfo, 1.0));
+        }
+
+        // Empty media info omits the 规格 column completely.
+        const noSpecDetail = MediaDetail(
+          card: MediaCard(
+            id: 'col_v2',
+            kind: MediaKind.collection,
+            title: '三部曲合集',
+            genres: ['科幻'],
+          ),
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            home: MediaQuery(
+              data: const MediaQueryData(size: Size(1280, 800), devicePixelRatio: 1.0),
+              child: EvThemeScope(
+                themeMode: ThemeMode.paper,
+                child: const SingleChildScrollView(
+                  child: EvDetailFactsSection(detail: noSpecDetail),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('信息'), findsOneWidget);
+        expect(find.text('语言'), findsNothing);
+        expect(find.text('规格'), findsNothing);
       },
     );
   });

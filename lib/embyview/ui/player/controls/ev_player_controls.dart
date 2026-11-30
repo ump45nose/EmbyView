@@ -10,17 +10,11 @@ import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_popovers.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_scrub_bar.dart';
 import 'package:moonfin/embyview/ui/player/learning/ev_learning_controller.dart';
+import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
-const _kWhite = Color(0xFFFFFFFF), _kClear = Color(0x00000000);
-const _kInk = Color(0xFFF5F5F7);
-const _kInk2 = Color.fromRGBO(245, 245, 247, 0.78);
-const _kFill2 = Color.fromRGBO(255, 255, 255, 0.14);
-const _kGlass = Color.fromRGBO(30, 30, 36, 0.56);
-const _kGlassHover = Color.fromRGBO(38, 38, 46, 0.72);
-const _kGlassActive = Color.fromRGBO(46, 46, 56, 0.82);
-const _kAccent = Color(0xFFF3B48F);
-const _kPriBg = Color(0xFFF5F5F7);
-const _kPriFg = Color(0xFF0B0B0D);
+const _kClear = Color(0x00000000);
+const _kOnVideoInk = Color(0xFFF5F5F7);
+const _kOnVideoInk2 = Color.fromRGBO(245, 245, 247, 0.78);
 const _kTabular = [FontFeature.tabularFigures()];
 const _kMs180 = Duration(milliseconds: 180);
 const _kMs300 = Duration(milliseconds: 300);
@@ -161,7 +155,8 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
   );
 
   Widget _iconBtn(
-    EvScale s, {
+    EvScale s,
+    EvPanelPalette pal, {
     required String keyId,
     required String label,
     String? tooltip,
@@ -183,8 +178,8 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
       pressScale: 0.94,
       onTap: onTap,
       builder: (hov) {
-        final bg = (active || hov) ? _kFill2 : _kClear;
-        final fg = accentOn ? _kAccent : _kInk;
+        final bg = active ? pal.selectedChipBg : (hov ? pal.fill2 : _kClear);
+        final fg = active ? pal.selectedChipFg : (accentOn ? pal.accent : pal.ink);
         Widget ic = EvIcon(icon, size: s.rem(1.25), color: fg, forcePaper: false);
         if (spin != null) {
           ic = AnimatedBuilder(
@@ -209,7 +204,8 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
 
   Widget _chipBtn(
     EvTheme t,
-    EvScale s, {
+    EvScale s,
+    EvPanelPalette pal, {
     required String keyId,
     required String label,
     required String tooltip,
@@ -232,8 +228,11 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
       pressScale: 0.94,
       onTap: onTap,
       builder: (hov) {
-        final bg = (active || hov) ? _kFill2 : _kClear;
-        final fg = accentOn ? _kAccent : _kInk;
+        final bg = active ? pal.selectedChipBg : (hov ? pal.fill2 : _kClear);
+        final fg = active ? pal.selectedChipFg : (accentOn ? pal.accent : pal.ink);
+        final fg2 = active
+            ? pal.selectedChipFg
+            : (accentOn ? pal.accent.withValues(alpha: 0.85) : pal.ink2);
         return AnimatedContainer(
           duration: _kMs180,
           height: s.rem(2.65),
@@ -261,10 +260,15 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                   text2,
                   maxLines: 1,
                   softWrap: false,
-                  style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w500, color: accentOn ? _kAccent.withValues(alpha: 0.85) : _kInk2),
+                  style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w500, color: fg2),
                 ),
               if (showDown)
-                EvIcon(EvIcons.down, size: s.rem(0.8), color: fg.withValues(alpha: 0.55), forcePaper: false),
+                EvIcon(
+                  EvIcons.down,
+                  size: s.rem(0.8),
+                  color: active ? fg : fg.withValues(alpha: 0.55),
+                  forcePaper: false,
+                ),
             ],
           ),
         );
@@ -272,7 +276,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
     );
   }
 
-  Widget _playBtn(EvScale s, bool playing, String tooltip) {
+  Widget _playBtn(EvScale s, EvPanelPalette pal, bool playing, String tooltip) {
     final sz = s.rem(3.4);
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: s.rem(0.18)),
@@ -287,7 +291,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
           duration: _kMs180,
           width: sz,
           height: sz,
-          decoration: BoxDecoration(color: hov ? _kWhite : _kPriBg, shape: BoxShape.circle),
+          decoration: BoxDecoration(color: hov ? pal.playBtnHoverBg : pal.playBtnBg, shape: BoxShape.circle),
           child: Center(
             child: AnimatedSwitcher(
               duration: _kMs450,
@@ -308,7 +312,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                 playing ? EvIcons.pause : EvIcons.play,
                 key: ValueKey(playing ? 'pause' : 'play'),
                 size: s.rem(1.4),
-                color: _kPriFg,
+                color: pal.playBtnFg,
                 forcePaper: false,
               ),
             ),
@@ -318,9 +322,9 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
     );
   }
 
-  Widget _a4kBtn(EvScale s) {
+  Widget _a4kBtn(EvScale s, EvPanelPalette pal) {
     final sz = s.rem(2.65), on = _a4kActive;
-    final fg = on ? const Color(0xFF1C1206) : _kInk;
+    final fg = on ? const Color(0xFF1C1206) : pal.ink;
     return _Btn(
       key: const Key('ev_player_a4k'),
       label: 'Anime4K 画质增强',
@@ -347,7 +351,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                     ),
                   ],
                 )
-              : BoxDecoration(shape: BoxShape.circle, color: hov ? _kFill2 : _kClear);
+              : BoxDecoration(shape: BoxShape.circle, color: hov ? pal.fill2 : _kClear);
           return Container(width: sz, height: sz, decoration: deco, child: child);
         },
         child: Center(
@@ -357,7 +361,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
     );
   }
 
-  Widget _volumeBar(EvScale s, double vol) {
+  Widget _volumeBar(EvScale s, EvPanelPalette pal, double vol) {
     void emit(double dx, double w) {
       if (w > 0) widget.onSetVolume?.call((dx / w).clamp(0.0, 1.0));
     }
@@ -385,16 +389,18 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
               child: Center(
                 child: AnimatedContainer(
                   duration: _kMs180,
+                  width: cw,
                   height: _volDrag ? 6.0 : 4.0,
                   clipBehavior: Clip.antiAlias,
                   alignment: Alignment.centerLeft,
                   decoration: BoxDecoration(
-                    color: const Color.fromRGBO(255, 255, 255, 0.25),
+                    color: pal.volTrackBg,
                     borderRadius: BorderRadius.circular(3),
                   ),
                   child: FractionallySizedBox(
                     widthFactor: vol.clamp(0.0, 1.0),
-                    child: const ColoredBox(color: _kWhite),
+                    heightFactor: 1.0,
+                    child: SizedBox.expand(child: ColoredBox(color: pal.volTrackFill)),
                   ),
                 ),
               ),
@@ -405,7 +411,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
     );
   }
 
-  Widget _topBar(EvTheme t, EvScale s, ShortcutBindings sc) {
+  Widget _topBar(EvTheme t, EvScale s, EvPanelPalette pal, ShortcutBindings sc) {
     final snap = widget.snapshot;
     final item = snap.item;
     final isEp = item?.kind == MediaKind.episode || (item?.episodeNumber ?? snap.target.episodeNumber) != null;
@@ -440,7 +446,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                 width: s.rem(2.75),
                 height: s.rem(2.75),
                 hovered: hov,
-                child: Center(child: EvIcon(EvIcons.left, size: s.rem(1.25), color: _kInk, forcePaper: false)),
+                child: Center(child: EvIcon(EvIcons.left, size: s.rem(1.25), color: pal.ink, forcePaper: false)),
               ),
             ),
             SizedBox(width: s.rem(1.0)),
@@ -455,7 +461,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                       mainTitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: t.bodyStyle(s.font(1.35), fontWeight: FontWeight.w700, color: _kInk),
+                      style: t.displayStyle(s.font(1.35), color: _kOnVideoInk),
                     ),
                   if (meta.primary.isNotEmpty || meta.secondary.isNotEmpty)
                     Padding(
@@ -464,12 +470,15 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         TextSpan(
-                          style: t.bodyStyle(s.font(0.9375), color: _kInk2),
+                          style: t.bodyStyle(s.font(0.9375), color: _kOnVideoInk2),
                           children: [
                             if (meta.primary.isNotEmpty)
                               TextSpan(
                                 text: meta.primary,
-                                style: const TextStyle(color: _kInk, fontWeight: FontWeight.w600),
+                                style: TextStyle(
+                                  color: _kOnVideoInk,
+                                  fontWeight: t.isPaper ? FontWeight.w500 : FontWeight.w600,
+                                ),
                               ),
                             if (meta.secondary.isNotEmpty)
                               TextSpan(
@@ -501,7 +510,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                   child: EvIcon(
                     EvIcons.info,
                     size: s.rem(1.25),
-                    color: widget.statsOpen ? _kAccent : _kInk,
+                    color: widget.statsOpen ? pal.accent : pal.ink,
                     forcePaper: false,
                   ),
                 ),
@@ -522,7 +531,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                   width: s.rem(2.5),
                   height: s.rem(2.5),
                   hovered: hov,
-                  child: Center(child: EvIcon(EvIcons.lock, size: s.rem(1.15), color: _kInk, forcePaper: false)),
+                  child: Center(child: EvIcon(EvIcons.lock, size: s.rem(1.15), color: pal.ink, forcePaper: false)),
                 ),
               ),
             ],
@@ -534,7 +543,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
 
   @override
   Widget build(BuildContext context) {
-    final t = EvTheme.of(context), s = EvScale.of(context);
+    final t = EvTheme.of(context), s = EvScale.of(context), pal = EvPanelPalette.of(t);
     final snap = widget.snapshot;
     final ctrl = widget.learningController;
     final isLearning = ctrl?.enabled == true;
@@ -615,7 +624,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                 ),
               ),
             ),
-            _topBar(t, s, sc),
+            _topBar(t, s, pal, sc),
             AnimatedPositioned(
               duration: _kMs350,
               curve: _kEaseOut,
@@ -674,13 +683,14 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                     children: [
                                       _iconBtn(
                                         s,
+                                        pal,
                                         keyId: 'ev_player_mute',
                                         label: snap.muted ? '取消静音' : '静音',
                                         tooltip: sc.tooltipDotKey(snap.muted ? '取消静音' : '静音', ShortcutAction.toggleMute),
                                         icon: snap.muted || snap.volume <= 0 ? EvIcons.mute : EvIcons.vol,
                                         onTap: widget.onToggleMute,
                                       ),
-                                      if (!compact) _volumeBar(s, snap.muted ? 0.0 : snap.volume),
+                                      if (!compact) _volumeBar(s, pal, snap.muted ? 0.0 : snap.volume),
                                     ],
                                   ),
                                 ),
@@ -697,6 +707,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                         children: [
                                           _iconBtn(
                                             s,
+                                            pal,
                                             keyId: 'ev_learn_osd_prev',
                                             label: '上一句',
                                             tooltip: sc.tooltipDotKey('上一句', ShortcutAction.previousCue),
@@ -705,6 +716,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                           ),
                                           _iconBtn(
                                             s,
+                                            pal,
                                             keyId: 'ev_learn_osd_loop',
                                             label: '单句复读',
                                             tooltip: sc.tooltipDotKey('单句复读', ShortcutAction.learningLoopCue),
@@ -714,11 +726,13 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                           ),
                                           _playBtn(
                                             s,
+                                            pal,
                                             snap.phase == PlaybackPhase.playing,
                                             sc.tooltipDotKey('播放 / 暂停', ShortcutAction.playPause),
                                           ),
                                           _iconBtn(
                                             s,
+                                            pal,
                                             keyId: 'ev_learn_osd_next',
                                             label: '下一句',
                                             tooltip: sc.tooltipDotKey('下一句', ShortcutAction.nextCue),
@@ -739,6 +753,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                         _chipBtn(
                                           t,
                                           s,
+                                          pal,
                                           keyId: 'ev_learn_osd_autopause',
                                           label: '句末自动暂停',
                                           tooltip: sc.tooltipDotKey('句末自动暂停', ShortcutAction.learningAutoPause),
@@ -751,6 +766,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                         _chipBtn(
                                           t,
                                           s,
+                                          pal,
                                           keyId: 'ev_learn_osd_mask',
                                           label: '字幕遮罩',
                                           tooltip: sc.tooltipDotKey('字幕遮罩', ShortcutAction.learningCycleMask),
@@ -764,6 +780,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                         _chipBtn(
                                           t,
                                           s,
+                                          pal,
                                           keyId: 'ev_learn_osd_peek',
                                           label: '偷看译文',
                                           tooltip: sc.tooltipDotKey('偷看译文', ShortcutAction.learningPeek),
@@ -792,6 +809,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                         if (snap.previousEpisode != null)
                                           _iconBtn(
                                             s,
+                                            pal,
                                             keyId: 'ev_player_prev',
                                             label: '上一集',
                                             tooltip: sc.tooltipDotKey('上一集', ShortcutAction.previousEpisode),
@@ -800,6 +818,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                           ),
                                         _iconBtn(
                                           s,
+                                          pal,
                                           keyId: 'ev_player_back10',
                                           label: '后退 10 秒',
                                           tooltip: sc.tooltipDotKey('后退 10 秒', ShortcutAction.seekBackward),
@@ -810,11 +829,13 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                         ),
                                         _playBtn(
                                           s,
+                                          pal,
                                           snap.phase == PlaybackPhase.playing,
                                           sc.tooltipDotKey('播放 / 暂停', ShortcutAction.playPause),
                                         ),
                                         _iconBtn(
                                           s,
+                                          pal,
                                           keyId: 'ev_player_fwd10',
                                           label: '前进 10 秒',
                                           tooltip: sc.tooltipDotKey('前进 10 秒', ShortcutAction.seekForward),
@@ -826,6 +847,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                         if (snap.nextEpisode != null)
                                           _iconBtn(
                                             s,
+                                            pal,
                                             keyId: 'ev_player_next',
                                             label: '下一集',
                                             tooltip: sc.tooltipDotKey('下一集', ShortcutAction.nextEpisode),
@@ -850,6 +872,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                       _chipBtn(
                                         t,
                                         s,
+                                        pal,
                                         keyId: 'ev_player_tab_subs',
                                         label: '字幕 $subLabel',
                                         tooltip: sc.tooltipDotKey('字幕', ShortcutAction.toggleSubtitleMenu),
@@ -870,6 +893,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                       _chipBtn(
                                         t,
                                         s,
+                                        pal,
                                         keyId: 'ev_player_tab_audio',
                                         label: '音轨 $audioLabel',
                                         tooltip: sc.tooltipDotKey('音轨', ShortcutAction.toggleAudioMenu),
@@ -890,6 +914,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                       _chipBtn(
                                         t,
                                         s,
+                                        pal,
                                         keyId: 'ev_player_speed',
                                         label: '播放倍速 $speedLabel',
                                         tooltip: '倍速 · - / =',
@@ -922,6 +947,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                         _chipBtn(
                                           t,
                                           s,
+                                          pal,
                                           keyId: 'ev_player_episodes',
                                           label: '选集',
                                           tooltip: '选集',
@@ -937,6 +963,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                       _chipBtn(
                                         t,
                                         s,
+                                        pal,
                                         keyId: 'ev_player_chapters',
                                         label: '章节',
                                         tooltip: chInfo != null ? '章节 · ${chInfo.title}' : '章节',
@@ -951,6 +978,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                       ),
                                       _iconBtn(
                                         s,
+                                        pal,
                                         keyId: 'ev_player_cast',
                                         label: '人物',
                                         tooltip: '人物',
@@ -974,6 +1002,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                       if (widget.learningController != null || widget.onToggleLearning != null)
                                         _iconBtn(
                                           s,
+                                          pal,
                                           keyId: 'ev_player_learning',
                                           label: '外语学习',
                                           tooltip: sc.tooltipDotKey('外语学习', ShortcutAction.toggleLearningMode),
@@ -988,9 +1017,10 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                             }
                                           },
                                         ),
-                                      _a4kBtn(s),
+                                      _a4kBtn(s, pal),
                                       _iconBtn(
                                         s,
+                                        pal,
                                         keyId: 'ev_player_pip',
                                         label: '画中画',
                                         tooltip: '画中画',
@@ -1000,6 +1030,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                       ),
                                       _iconBtn(
                                         s,
+                                        pal,
                                         keyId: 'ev_player_fullscreen',
                                         label: snap.fullscreen ? '退出全屏' : '全屏',
                                         tooltip: sc.tooltipDotKey(snap.fullscreen ? '退出全屏' : '全屏', ShortcutAction.toggleFullscreen),
@@ -1046,19 +1077,21 @@ class _GlassPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = EvScale.of(context);
+    final pal = EvPanelPalette.of(EvTheme.of(context));
     final r = BorderRadius.circular(999);
-    final bg = active ? _kGlassActive : (hovered ? _kGlassHover : _kGlass);
+    final bg = active ? pal.glassActiveBg : (hovered ? pal.glassHoverBg : pal.glassBg);
     return Container(
       width: width,
       height: height,
       decoration: BoxDecoration(
         borderRadius: r,
-        boxShadow: const [BoxShadow(offset: Offset(0, 8), blurRadius: 30, color: Color(0x47000000))],
+        boxShadow: pal.softShadow(s),
       ),
       child: ClipRRect(
         borderRadius: r,
         child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+          filter: ui.ImageFilter.blur(sigmaX: pal.blurSigma, sigmaY: pal.blurSigma),
           child: AnimatedContainer(
             duration: _kMs180,
             padding: padding,
@@ -1066,19 +1099,20 @@ class _GlassPill extends StatelessWidget {
               color: bg,
               borderRadius: r,
               border: Border.all(
-                color: active ? const Color.fromRGBO(255, 255, 255, 0.24) : const Color.fromRGBO(255, 255, 255, 0.08),
+                color: active ? pal.glassActiveBorder : pal.glassBorder,
               ),
             ),
             child: Stack(
               alignment: Alignment.center,
               children: [
-                const Positioned(
-                  left: 12,
-                  right: 12,
-                  top: 0,
-                  height: 1,
-                  child: IgnorePointer(child: ColoredBox(color: Color.fromRGBO(255, 255, 255, 0.14))),
-                ),
+                if (pal.glassEdgeTop.a > 0)
+                  Positioned(
+                    left: 12,
+                    right: 12,
+                    top: 0,
+                    height: 1,
+                    child: IgnorePointer(child: ColoredBox(color: pal.glassEdgeTop)),
+                  ),
                 child,
               ],
             ),
@@ -1162,7 +1196,7 @@ class _BtnState extends State<_Btn> {
           ],
         ),
         textStyle: TextStyle(
-          color: _kInk,
+          color: _kOnVideoInk,
           fontSize: s.font(0.8125),
           fontWeight: FontWeight.w500,
           decoration: TextDecoration.none,

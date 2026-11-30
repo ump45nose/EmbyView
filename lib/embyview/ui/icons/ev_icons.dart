@@ -153,7 +153,6 @@ abstract final class EvIcons {
   static const hourglass = EvIconData('hourglass', 'p 6,3 18,3 | p 6,21 18,21 | p 7.5,3 7.5,6.5 12,12 7.5,17.5 7.5,21 | p 16.5,3 16.5,6.5 12,12 16.5,17.5 16.5,21 | F 9,19.8 15,19.8 12,15.8');
   static const shield = EvIconData('shield', 'B 12,2.8 19.5,5.5 19,13.5 12,21 5,13.5 4.5,5.5 | p 12,8 12,12.6 | d 12,16');
   static const refresh = EvIconData('refresh', 'a 12,12,7.5,40,320 | p 18.6,3.4 17.8,7.3 13.9,6.6');
-  static const externalLink = EvIconData('external_link', 'p 18,13 18,19 5,19 5,6 11,6 | p 14.5,5 19,5 19,9.5 | p 10.5,13.5 19,5');
   static const ccOff = EvIconData('cc_off', 'r 3,5,18,14 | p 4.5,4.5 19.5,19.5');
   static const mic = EvIconData('mic', 'R 9,3.5,6,10 | a 12,11.5,6,0,180 | p 12,17.5 12,20.5 | p 8.8,20.5 15.2,20.5');
 
@@ -173,7 +172,7 @@ abstract final class EvIcons {
     cmp, palette, lang, stack, edit, zones,
     heart, rocket, ghost, music, balloon, ball, book, globe, crown,
     clock, leaf, flame, cat,
-    server, folder, download, lock, unlock, prevCue, nextCue, slowSpeed, eye, eyeOff, pauseCue, panelRight, logout, keyboard, nowifi, hourglass, shield, refresh, externalLink, ccOff, mic,
+    server, folder, download, lock, unlock, prevCue, nextCue, slowSpeed, eye, eyeOff, pauseCue, panelRight, logout, keyboard, nowifi, hourglass, shield, refresh, ccOff, mic,
     illClock, illTv, illEmpty, illSofa, faceSfw, faceFamily, faceGuest,
   ];
 

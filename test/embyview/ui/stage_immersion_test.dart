@@ -749,6 +749,8 @@ void main() {
         expect(cinemaSeries.opacity, closeTo(0.62, 1e-6));
         expect(cinemaSeries.blurSigma, 0.0);
 
+        // Paper detail lower page uses flat paper bg with blurred low-opacity backdrop
+        // (no separate veil tint/BackdropFilter when veil is not lifted).
         final paperSeries = EvStage.computeVeil(
           mode: EvStageMode.detail,
           scrollProgress: 1.0,
@@ -756,8 +758,8 @@ void main() {
           veilLifted: false,
           isPaper: true,
         );
-        expect(paperSeries.opacity, closeTo(0.64, 1e-6));
-        expect(paperSeries.blurSigma, closeTo(22.0, 1e-6));
+        expect(paperSeries.opacity, closeTo(0.0, 1e-6));
+        expect(paperSeries.blurSigma, closeTo(0.0, 1e-6));
 
         // Ambient mode hides scrim, applies blur + scale + opacity inside RepaintBoundary, and adds 0.35 veil.
         stage
@@ -881,7 +883,7 @@ void main() {
         expect(positioned.top, closeTo(scale.rem(4.75), 1e-6));
 
         // 2. Paper detail scrolled down: lifting veil + setting episode preview animates smoothly
-        //    over 260ms (not 0ms snap) and settles to soft warm-white alpha = 0.30 * p, blur = 0.
+        //    over 260ms (not 0ms snap) from 0.0 -> 0.30 * p while restoring backdrop frame opacity.
         stage
           ..setVideoState(visible: false)
           ..setVeilLifted(true)
@@ -889,9 +891,10 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
 
-        // Mid-transition at 50ms: veil opacity has not snapped directly to 0.24 yet.
+        // Mid-transition at 50ms: veil opacity is between 0.0 and settled 0.24 (not snapped).
         final midVeil = tester.widget<ColoredBox>(find.byKey(const Key('ev_stage_veil_fill')));
-        expect(midVeil.color.a, greaterThan(0.35));
+        expect(midVeil.color.a, greaterThan(0.0));
+        expect(midVeil.color.a, lessThan(0.22));
 
         // By 260ms total (50ms + 210ms), veil lift has finished smoothly.
         await tester.pump(const Duration(milliseconds: 220));
@@ -1067,12 +1070,19 @@ void main() {
 
         await tester.pump(const Duration(milliseconds: 300));
         final loweringVeil = tester.widget<ColoredBox>(find.byKey(const Key('ev_stage_veil_fill')));
-        expect(loweringVeil.color.a, lessThan(0.60));
-        expect(loweringVeil.color.a, greaterThan(0.32));
+        expect(loweringVeil.color.a, lessThan(0.28));
+        expect(loweringVeil.color.a, greaterThan(0.02));
 
         await tester.pumpAndSettle();
-        final loweredVeil = tester.widget<ColoredBox>(find.byKey(const Key('ev_stage_veil_fill')));
-        expect(loweredVeil.color.a, closeTo(0.64, 0.01));
+        expect(find.byKey(const Key('ev_stage_veil_fill')), findsNothing);
+        expect(
+          tester.widget<AnimatedOpacity>(find.byKey(const Key('ev_stage_frame'))).opacity,
+          closeTo(0.14, 1e-6),
+        );
+        expect(
+          tester.widget<ImageFiltered>(find.byKey(const Key('ev_stage_frame_blur'))).enabled,
+          isTrue,
+        );
 
         stage.dispose();
       },

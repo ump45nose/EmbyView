@@ -91,6 +91,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
   Object? _error;
 
   MediaDetail? _detail;
+  MediaDetail? _sampleEpisodeDetail;
   MediaQuality? _quality;
   SubtitleAvailability? _itemAvail;
   ThemeMedia _themeMedia = const ThemeMedia();
@@ -275,6 +276,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
     final scope = _scope, data = scope?.services.data, id = widget.itemId, token = ++_loadToken;
     _stopTimers(stopMedia: false);
     _detail = null;
+    _sampleEpisodeDetail = null;
     _quality = null;
     _itemAvail = null;
     _subError = null;
@@ -429,6 +431,17 @@ class _EvDetailPageState extends State<EvDetailPage> {
       _loadingEps = false;
     });
     _querySeasonAvail();
+    final sampleEpId = _resolveNextUpInfo().episode?.card.id ??
+        _detail?.resume?.target.itemId ??
+        _detail?.playTarget?.itemId;
+    unawaited(_loadSampleEpisodeDetail(data, sampleEpId, token));
+  }
+
+  Future<void> _loadSampleEpisodeDetail(EmbyViewData data, String? epId, int token) async {
+    if (epId == null || epId.isEmpty) return;
+    final epDetail = await _safe<MediaDetail?>(() => data.detail(epId), null);
+    if (!mounted || token != _loadToken || epDetail == null) return;
+    setState(() => _sampleEpisodeDetail = epDetail);
   }
 
   Future<SeasonEpisodes?> _fetchSeasonEpisodes(
@@ -1483,19 +1496,43 @@ class _EvDetailPageState extends State<EvDetailPage> {
             key: const Key('ev_detail_collection_shelf'),
             title: '合集内容',
             badge: '${d.collectionItems.length} 部',
-            items: d.collectionItems,
+            itemCount: d.collectionItems.length,
             style: EvCardStyle.poster,
-            onCardTap: open,
-            onCardPlay: (c) => _playTarget(PlayTarget(itemId: c.id), c.art, null),
+            itemBuilder: (_, i) {
+              final item = d.collectionItems[i];
+              return EvCard(
+                card: item,
+                style: EvCardStyle.poster,
+                alwaysShowLabel: true,
+                accentColor: t.isPaper ? t.brand : null,
+                restingShadows: t.isPaper
+                    ? [BoxShadow(offset: Offset(s.rem(0.25), s.rem(0.25)), color: const Color.fromRGBO(20, 20, 19, 0.12))]
+                    : null,
+                onTap: () => open(item),
+                onPlay: () => _playTarget(PlayTarget(itemId: item.id), item.art, null),
+              );
+            },
           ),
         if (_similar.isNotEmpty)
           EvShelf(
             key: const Key('ev_detail_similar_shelf'),
             title: '相似推荐',
-            items: _similar,
+            itemCount: _similar.length,
             style: EvCardStyle.poster,
-            onCardTap: open,
-            onCardPlay: (c) => _playTarget(PlayTarget(itemId: c.id), c.art, null),
+            itemBuilder: (_, i) {
+              final item = _similar[i];
+              return EvCard(
+                card: item,
+                style: EvCardStyle.poster,
+                alwaysShowLabel: true,
+                accentColor: t.isPaper ? t.brand : null,
+                restingShadows: t.isPaper
+                    ? [BoxShadow(offset: Offset(s.rem(0.25), s.rem(0.25)), color: const Color.fromRGBO(20, 20, 19, 0.12))]
+                    : null,
+                onTap: () => open(item),
+                onPlay: () => _playTarget(PlayTarget(itemId: item.id), item.art, null),
+              );
+            },
           ),
         EvDetailPeopleShelf(people: _people, onOpenPerson: _openPerson),
         EvDetailFactsSection(
@@ -1505,6 +1542,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
           subtitlesEnabled: subsOn,
           subtitleAvailability: _itemAvail,
           activeVersion: activeVer,
+          sampleEpisodeDetail: _sampleEpisodeDetail,
           sampleEpisodeCode: nextUp.code,
           onOpenGenre: _openGenre,
           onOpenStudio: _openStudio,

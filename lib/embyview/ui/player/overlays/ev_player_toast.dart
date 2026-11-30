@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
+import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
 /// Player toast pill: top-centered by default, or positioned above the learning
 /// subtitle (`bottomOffset != null`) in foreign-language learning mode.
@@ -34,29 +35,30 @@ class EvPlayerToast extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final scale = EvScale.of(context);
-    final isPaper = theme.isPaper;
-    final fgColor = isPaper ? const Color(0xFF141413) : const Color(0xFFF5F5F7);
+    final pal = EvPanelPalette.of(theme);
+    final isPaper = pal.isPaper;
+    final fgColor = pal.ink;
     final resolvedIconColor = iconColor ??
         (icon == EvIcons.ok
             ? (isPaper ? const Color(0xFF5F7346) : const Color(0xFF7BE0A5))
-            : (isPaper ? const Color(0xFF141413) : const Color(0xD9FFFFFF)));
+            : (isPaper ? pal.ink : const Color(0xD9FFFFFF)));
     final pillRadius = BorderRadius.circular(999);
 
     final surface = DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: pillRadius,
-        boxShadow: [BoxShadow(offset: Offset(0, scale.rem(0.5)), blurRadius: scale.rem(2.0), color: Color.fromRGBO(0, 0, 0, isPaper ? 0.22 : 0.28))],
+        boxShadow: pal.softShadow(scale),
       ),
       child: ClipRRect(
         borderRadius: pillRadius,
         child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: isPaper ? 20 : 30, sigmaY: isPaper ? 20 : 30),
+          filter: ui.ImageFilter.blur(sigmaX: pal.blurSigma, sigmaY: pal.blurSigma),
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: isPaper ? const Color(0xEBFAF9F5) : const Color(0x7528282E),
+              color: isPaper ? pal.glassBg : const Color(0x7528282E),
               borderRadius: pillRadius,
               border: Border.all(
-                color: isPaper ? const Color(0x14141413) : const Color(0x14FFFFFF),
+                color: pal.glassBorder,
                 width: 1,
               ),
             ),
@@ -71,7 +73,7 @@ class EvPlayerToast extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (icon != null) ...[
-                        EvIcon(icon!, size: scale.rem(1.0625), color: resolvedIconColor),
+                        EvIcon(icon!, size: scale.rem(1.0625), color: resolvedIconColor, forcePaper: false),
                         SizedBox(width: scale.rem(0.5)),
                       ],
                       Flexible(
@@ -93,7 +95,7 @@ class EvPlayerToast extends StatelessWidget {
                               style: theme.bodyStyle(
                                 scale.rem(0.875),
                                 fontWeight: FontWeight.w700,
-                                color: isPaper ? const Color(0xFFB5532F) : const Color(0xFF8AB4FF),
+                                color: isPaper ? pal.accent : const Color(0xFF8AB4FF),
                               ),
                             ),
                           ),

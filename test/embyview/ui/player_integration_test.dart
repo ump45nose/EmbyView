@@ -624,11 +624,11 @@ void main() {
     final playerEl = tester.element(find.byType(EvPlayerPage));
     expect(EvTheme.of(playerEl).isPaper, isTrue);
 
-    // Verify v2 cinema play button (#F5F5F7) even in paper theme, and subtitle popover -> full subtitle panel.
+    // Verify v2 paper play button (#B5532F) in paper theme, and subtitle popover -> full subtitle panel.
     final playBox = tester.widget<AnimatedContainer>(
       find.descendant(of: find.byKey(const Key('ev_player_play_pause')), matching: find.byType(AnimatedContainer)),
     );
-    expect((playBox.decoration as BoxDecoration).color, const Color(0xFFF5F5F7));
+    expect((playBox.decoration as BoxDecoration).color, const Color(0xFFB5532F));
 
     await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
     await tester.pump();

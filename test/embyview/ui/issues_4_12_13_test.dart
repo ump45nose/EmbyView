@@ -566,7 +566,6 @@ void main() {
       find.descendant(of: find.byKey(const Key('ev_detail_version_btn')), matching: find.textContaining('4K')),
       findsOneWidget,
     );
-    expect(find.byKey(const Key('ev_detail_facts_version')), findsOneWidget);
 
     // Open popover, check >40 Mbps warning, pick NAS version
     await tester.tap(find.byKey(const Key('ev_detail_version_btn')));
@@ -615,7 +614,6 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_detail_version_btn')), findsNothing);
-    expect(find.byKey(const Key('ev_detail_facts_version')), findsNothing);
 
     stage.dispose();
     imm.dispose();

@@ -960,7 +960,7 @@ void main() {
       },
     );
 
-    testWidgets('player always uses dark cinema styling even in paper theme, with tooltips in 名字 · 键 format', (
+    testWidgets('player uses paper chrome in paper theme (terracotta play button, paper islands, ink active chip) with tooltips in 名字 · 键 format', (
       tester,
     ) async {
       _setViewport(tester, const Size(1440, 900));
@@ -992,8 +992,27 @@ void main() {
       );
       expect(
         (playBox.decoration as BoxDecoration).color,
-        const Color(0xFFF5F5F7),
+        const Color(0xFFB5532F),
       );
+
+      final activeSubsChip = tester.widget<AnimatedContainer>(
+        find.descendant(
+          of: find.byKey(const Key('ev_player_tab_subs')),
+          matching: find.byType(AnimatedContainer),
+        ),
+      );
+      expect(
+        (activeSubsChip.decoration as BoxDecoration).color,
+        const Color(0xFF141413),
+      );
+
+      // Volume slider track & fill must have non-zero rendered geometry (not collapsed inside Center).
+      final volFill = find.descendant(
+        of: find.byKey(const Key('ev_player_volume_slider')),
+        matching: find.byType(ColoredBox),
+      );
+      expect(tester.getSize(volFill).width, greaterThan(10));
+      expect(tester.getSize(volFill).height, greaterThanOrEqualTo(4));
 
       final a4kContainer = tester.widget<Container>(
         find.descendant(
