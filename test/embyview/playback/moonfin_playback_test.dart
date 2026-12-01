@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/painting.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
@@ -61,12 +61,14 @@ class _Backend extends PlayerBackend implements AetherBackend {
     #position => at,
     #duration => const Duration(minutes: 30),
     #buffer => Duration.zero,
+    #downloadSpeedBytesPerSec => null,
     #isPlaying || #playWhenReady => playing,
     #isBuffering || #isSubtitleLoading => false,
     #playbackSpeed => 1.0,
     #supportsRuntimeTrackSelection => runtimeTracks,
     #canRenderBitmapSubtitles => true,
     #positionStream || #durationStream || #bufferStream => const Stream<Duration>.empty(),
+    #downloadSpeedStream => const Stream<int?>.empty(),
     #playingStream || #bufferingStream || #completedStream || #subtitleLoadingStream => const Stream<bool>.empty(),
     #remoteCommandStream => const Stream<Map<String, dynamic>>.empty(),
     #getDeviceProfile => <String, dynamic>{},
@@ -1811,7 +1813,7 @@ void main() {
     expect(session.snapshot.phase, isNot(PlaybackPhase.failed));
     expect(backend.urls.last, startsWith('https://backup.ts.net:8920/'));
     expect(session.snapshot.quality?.origin, MediaOrigin.nasLocal);
-    final poster = session.snapshot.item?.art.poster.layers.first.source.image as NetworkImage?;
+    final poster = session.snapshot.item?.art.poster.layers.first.source.image as CachedNetworkImageProvider?;
     expect(poster?.url, startsWith('https://backup.ts.net:8920/'));
     await session.close();
   });
@@ -2132,12 +2134,12 @@ void main() {
       ('中段', 2),
       ('后段', 0),
     ]);
-    final openThumb = session.snapshot.chapters[0].thumbnail!.image as NetworkImage;
+    final openThumb = session.snapshot.chapters[0].thumbnail!.image as CachedNetworkImageProvider;
     expect(openThumb.url, contains('/Items/stats_movie/Images/Chapter/1'));
     expect(openThumb.url, contains('tag=img-open'));
     expect(openThumb.url, contains('maxWidth=480'));
     expect(session.snapshot.chapters[1].thumbnail, isNull);
-    final lateThumb = session.snapshot.chapters[2].thumbnail!.image as NetworkImage;
+    final lateThumb = session.snapshot.chapters[2].thumbnail!.image as CachedNetworkImageProvider;
     expect(lateThumb.url, contains('/Items/stats_movie/Images/Chapter/0'));
     expect(lateThumb.url, contains('tag=img-late'));
 

@@ -367,6 +367,9 @@ final class AetherVideoChannel: NSObject, FlutterStreamHandler {
             state["liveWindowStartMs"] = Int((range.lowerBound * 1000).rounded())
             state["liveEdgeMs"] = Int((range.upperBound * 1000).rounded())
         }
+        if let downloadSpeedBytesPerSec = p.sampleDownloadSpeedBytesPerSec() {
+            state["downloadSpeedBytesPerSec"] = Int(downloadSpeedBytesPerSec.rounded())
+        }
         send(state)
         #if os(macOS)
         send(p.nativePlaybackPayload())
@@ -411,19 +414,13 @@ final class AetherVideoChannel: NSObject, FlutterStreamHandler {
 /// software dav1d covering the rest, and VP9, MPEG-2, VC-1 and interlaced
 /// H.264 route through the engine's software path.
 ///
-/// Every iOS device that reaches the deployment floor has an HDR capable
-/// screen. A Mac may be driving anything, so there HDR and Dolby Vision are
-/// advertised only when the display has the headroom to show them, and an SDR
-/// monitor gets a tone mapped transcode instead.
+/// HDR10 and Dolby Vision decode capabilities are advertised unconditionally on
+/// Apple platforms — including SDR Mac displays such as MacBook Air — because
+/// VideoToolbox/Metal decodes HDR/DV locally and AetherEngine tone-maps to the
+/// real panel reported by `AetherPlayerWrapper.panelIsInHDRMode()`, avoiding
+/// unnecessary server-side transcoding.
 enum AetherVideoCapabilities {
-    private static var displaySupportsHdr: Bool {
-        #if os(macOS)
-            guard let screen = NSScreen.main else { return false }
-            return screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1.0
-        #else
-            return true
-        #endif
-    }
+    private static var supportsHdrDecode: Bool { true }
 
     private static var deviceModel: String {
         #if os(macOS)
@@ -452,7 +449,7 @@ enum AetherVideoCapabilities {
         let fullAv1 = hardwareAv1 || softwareAv1HandlesUhd
         let av1Width = fullAv1 ? 3840 : 1920
         let av1Height = fullAv1 ? 2160 : 1080
-        let hdr = displaySupportsHdr
+        let hdr = supportsHdrDecode
         return [
             "supportsAvc": true,
             "avcMainLevel": 52,

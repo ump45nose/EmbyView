@@ -386,6 +386,22 @@ String? evFormatFileSizeBytes(int? bytes) {
   return '${(bytes / kib).toStringAsFixed(0)} KB';
 }
 
+/// Formats a real-time download rate in bytes/sec (e.g. `18.4 MB/s`, `680 KB/s`,
+/// `0 KB/s`), or returns `null` when unavailable.
+String? evFormatDownloadSpeed(int? bytesPerSec) {
+  if (bytesPerSec == null || bytesPerSec < 0) return null;
+  if (bytesPerSec == 0) return '0 KB/s';
+  const mib = 1024 * 1024;
+  const kib = 1024;
+  if (bytesPerSec >= mib) {
+    final mb = bytesPerSec / mib;
+    return mb >= 100 ? '${mb.round()} MB/s' : '${mb.toStringAsFixed(1)} MB/s';
+  }
+  final kb = (bytesPerSec / kib).round();
+  if (kb >= 1024) return '1.0 MB/s';
+  return '${kb > 0 ? kb : 1} KB/s';
+}
+
 /// Formats frame rate cleanly (e.g. `23.976 fps`, `24 fps`, `60 fps`).
 String? evFormatFrameRate(double? fps) {
   if (fps == null || !fps.isFinite || fps <= 0) return null;

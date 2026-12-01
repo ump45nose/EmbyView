@@ -484,6 +484,11 @@ void main() {
 
       // Tap series card 's1' on Home
       final s1Card = find.byWidgetPredicate((w) => w is EvCard && w.card.id == 's1');
+      await tester.scrollUntilVisible(
+        s1Card,
+        360,
+        scrollable: find.descendant(of: find.byType(EvHomePage), matching: find.byType(Scrollable)).first,
+      );
       await tester.ensureVisible(s1Card);
       await _pumpFrames(tester, 100);
       await tester.tap(s1Card);
@@ -556,6 +561,11 @@ void main() {
 
       // 3a. Home EvCard: Space opens, Space closes, Cmd+K suppresses Space, Enter plays
       final homeCard = find.byWidgetPredicate((w) => w is EvCard && w.card.id == 'm1');
+      await tester.scrollUntilVisible(
+        homeCard,
+        360,
+        scrollable: find.descendant(of: find.byType(EvHomePage), matching: find.byType(Scrollable)).first,
+      );
       await tester.ensureVisible(homeCard);
       await _focusWidget(tester, homeCard);
       await tester.sendKeyEvent(LogicalKeyboardKey.space);

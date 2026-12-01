@@ -131,12 +131,34 @@ class EvButton extends StatefulWidget {
   State<EvButton> createState() => _EvButtonState();
 }
 
+final Expando<bool> _kInteractiveFocusNodes = Expando<bool>('ev_interactive_focus');
+
+/// Marks [node] as belonging to a clickable button/control so pointer clicks on
+/// another control can dismiss stale keyboard focus rings without disturbing
+/// page-level keyboard shortcut nodes (such as the video player's focus node).
+void evMarkInteractiveFocusNode(FocusNode node) {
+  _kInteractiveFocusNodes[node] = true;
+}
+
+/// Dismisses keyboard focus if it currently rests on a tagged interactive
+/// control, while leaving page-level shortcut nodes and text inputs intact.
+void evDismissStaleInteractiveFocus() {
+  final primary = FocusManager.instance.primaryFocus;
+  if (primary != null && _kInteractiveFocusNodes[primary] == true) {
+    primary.unfocus();
+  }
+}
+
 class _EvButtonState extends State<EvButton> {
   FocusNode? _ownedFocusNode;
-  bool _hovered = false, _focused = false, _pressed = false;
+  bool _hovered = false, _focused = false, _pressed = false, _focusFromPointer = false;
   bool get _enabled => widget.onPressed != null;
-  bool get _highlighted => _hovered || _focused;
-  FocusNode get _focusNode => widget.focusNode ?? (_ownedFocusNode ??= FocusNode(debugLabel: 'ev_button'));
+  bool get _highlighted => _hovered || (_focused && !_focusFromPointer);
+  FocusNode get _focusNode {
+    final node = widget.focusNode ?? (_ownedFocusNode ??= FocusNode(debugLabel: 'ev_button'));
+    evMarkInteractiveFocusNode(node);
+    return node;
+  }
 
   @override
   void didUpdateWidget(EvButton oldWidget) {
@@ -157,11 +179,13 @@ class _EvButtonState extends State<EvButton> {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final scale = EvScale.of(context);
+    final disableAnimations = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final height = scale.rem(widget.small ? 2.375 : 3.25);
     final hPad = widget.round ? 0.0 : scale.rem(widget.small ? 1.0625 : 1.625);
     final fontSize = scale.rem(widget.small ? 0.9375 : 1.0625);
     final radius = BorderRadius.circular(theme.isPaper ? scale.rem(0.625) : 999.0);
     final isPrimary = widget.variant == EvButtonVariant.primary;
+    final useCinemaGlass = !isPrimary && widget.glass && !theme.isPaper;
 
     final Color fgColor;
     final Color bgColor;
@@ -235,23 +259,66 @@ class _EvButtonState extends State<EvButton> {
       ),
     );
 
-    final surface = !isPrimary && widget.glass && !theme.isPaper && !_highlighted
-        ? EvGlass(borderRadius: radius, color: bgColor, borderColor: borderColor, shadows: shadows, child: body)
-        : AnimatedContainer(
-            duration: EvDurations.fast, curve: EvCurves.soft,
-            decoration: BoxDecoration(
-              color: bgColor, borderRadius: radius,
-              border: borderColor != null ? Border.all(color: borderColor, width: 1) : null,
-              boxShadow: shadows,
-            ),
-            child: body,
-          );
+    final fastDuration = disableAnimations ? Duration.zero : EvDurations.fast;
+    // Keep a single stable AnimatedContainer widget tree across resting,
+    // hovered, focused, and pressed states so ghost glass transitions smoothly.
+    Widget surface = AnimatedContainer(
+      duration: fastDuration,
+      curve: EvCurves.soft,
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: radius,
+        border: borderColor != null ? Border.all(color: borderColor, width: 1) : null,
+        boxShadow: useCinemaGlass ? null : shadows,
+      ),
+      child: useCinemaGlass && theme.glassEdge.a > 0
+          ? Stack(
+              fit: StackFit.passthrough,
+              children: [
+                Positioned(
+                  left: 1,
+                  right: 1,
+                  top: 0,
+                  height: 1,
+                  child: IgnorePointer(
+                    child: AnimatedOpacity(
+                      opacity: _highlighted ? 0.0 : 1.0,
+                      duration: fastDuration,
+                      curve: EvCurves.soft,
+                      child: ColoredBox(color: theme.glassEdge),
+                    ),
+                  ),
+                ),
+                body,
+              ],
+            )
+          : body,
+    );
+    if (useCinemaGlass) {
+      final sigma = theme.blurSigma;
+      if (sigma > 0) {
+        surface = BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+          child: surface,
+        );
+      }
+      surface = DecoratedBox(
+        decoration: BoxDecoration(borderRadius: radius, boxShadow: shadows),
+        child: ClipRRect(borderRadius: radius, child: surface),
+      );
+    }
 
     Widget button = Focus(
       focusNode: _focusNode,
       canRequestFocus: _enabled,
-      onFocusChange: (v) => setState(() => _focused = v),
+      onFocusChange: (v) => setState(() {
+        _focused = v;
+        if (!v) _focusFromPointer = false;
+      }),
       onKeyEvent: (_, event) {
+        if (_focusFromPointer && event is KeyDownEvent) {
+          setState(() => _focusFromPointer = false);
+        }
         if (!_enabled || !evIsActivateKey(event)) return KeyEventResult.ignored;
         widget.onPressed!();
         return KeyEventResult.handled;
@@ -267,13 +334,19 @@ class _EvButtonState extends State<EvButton> {
           onTapCancel: _enabled ? () => setState(() => _pressed = false) : null,
           onTap: _enabled
               ? () {
-                  if (_focusNode.canRequestFocus) _focusNode.requestFocus();
+                  if (_focusNode.canRequestFocus) {
+                    if (!_focusFromPointer) {
+                      setState(() => _focusFromPointer = true);
+                    }
+                    _focusNode.requestFocus();
+                  }
                   widget.onPressed?.call();
                 }
               : null,
           child: AnimatedScale(
             scale: !_enabled ? 1.0 : _pressed ? 0.96 : _highlighted ? 1.04 : 1.0,
-            duration: EvDurations.normal, curve: EvCurves.spring,
+            duration: disableAnimations ? Duration.zero : EvDurations.normal,
+            curve: EvCurves.spring,
             child: Opacity(opacity: _enabled ? 1.0 : 0.45, child: surface),
           ),
         ),

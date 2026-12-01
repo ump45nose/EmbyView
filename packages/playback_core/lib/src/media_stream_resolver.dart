@@ -263,9 +263,9 @@ abstract class MediaStreamResolver {
   static bool _isLoopbackHost(String host) =>
       host == 'localhost' || host == '::1' || host.startsWith('127.');
 
-  /// Hosts that only resolve inside the server's own network: RFC1918 and
-  /// link-local ranges, unique-local and link-local IPv6, mDNS names, and bare
-  /// single-label hostnames.
+  /// Hosts that only resolve inside the server's own network: RFC1918,
+  /// CGNAT/Tailscale (`100.64.0.0/10`), and link-local ranges, unique-local and
+  /// link-local IPv6, mDNS names, and bare single-label hostnames.
   static bool _isPrivateHost(String host) {
     if (_isLoopbackHost(host)) return true;
     if (host.contains(':')) return _privateIpv6.hasMatch(host);
@@ -279,6 +279,25 @@ abstract class MediaStreamResolver {
       final secondOctet = parts.length > 1 ? int.tryParse(parts[1]) : null;
       if (secondOctet != null && secondOctet >= 16 && secondOctet <= 31) {
         return true;
+      }
+    }
+    if (host.startsWith('100.')) {
+      final parts = host.split('.');
+      if (parts.length == 4) {
+        final secondOctet = int.tryParse(parts[1]);
+        final thirdOctet = int.tryParse(parts[2]);
+        final fourthOctet = int.tryParse(parts[3]);
+        if (secondOctet != null &&
+            secondOctet >= 64 &&
+            secondOctet <= 127 &&
+            thirdOctet != null &&
+            thirdOctet >= 0 &&
+            thirdOctet <= 255 &&
+            fourthOctet != null &&
+            fourthOctet >= 0 &&
+            fourthOctet <= 255) {
+          return true;
+        }
       }
     }
     if (host.endsWith('.local')) return true;

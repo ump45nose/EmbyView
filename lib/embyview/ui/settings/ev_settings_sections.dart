@@ -976,6 +976,31 @@ class EvPlaySettingsPane extends StatelessWidget {
               EvSegmentOption(key: Key('ev_readahead_256mb'), value: _mb256, label: '256 MB'),
               EvSegmentOption(key: Key('ev_readahead_1gb'), value: _gb1, label: '1 GB'),
             ])),
+        EvSettingsRow(
+          title: '下载速度',
+          subtitle: '在播放画面显示实时下载速度',
+          trailing: EvSegmentedControl<DownloadSpeedDisplayMode>(
+            value: prefs.downloadSpeedDisplay,
+            onChanged: (v) => onUpdatePrefs(prefs.copyWith(downloadSpeedDisplay: v)),
+            options: const [
+              EvSegmentOption(
+                key: Key('ev_speed_display_off'),
+                value: DownloadSpeedDisplayMode.off,
+                label: '关闭',
+              ),
+              EvSegmentOption(
+                key: Key('ev_speed_display_buffering'),
+                value: DownloadSpeedDisplayMode.bufferingOnly,
+                label: '仅缓冲时',
+              ),
+              EvSegmentOption(
+                key: Key('ev_speed_display_always'),
+                value: DownloadSpeedDisplayMode.always,
+                label: '始终显示',
+              ),
+            ],
+          ),
+        ),
         EvSettingsRow(title: '本地片库', subtitle: '直接播放原画，不转码', trailing: evValueText(t, s, '直接播放')),
       ]),
       EvSettingsGroup(title: '默认音轨', children: [

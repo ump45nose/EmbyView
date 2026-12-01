@@ -344,6 +344,12 @@ void main() {
 
     // Focus regular movie card -> shows 「播放」, NumpadEnter plays, and Esc/Close button close it.
     final recentFinder = find.byWidgetPredicate((w) => w is EvCard && w.card.id == 'm_recent');
+    await tester.scrollUntilVisible(
+      recentFinder,
+      360,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     await _focusWidget(tester, recentFinder);
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await tester.pumpAndSettle();

@@ -28,6 +28,8 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     DateTime Function()? now,
     SharedPreferences? indexStorage,
     BackdropTextDetector? backdropTextDetector,
+    Duration requestTimeout = const Duration(seconds: 20),
+    Duration backdropPrefetchDelay = const Duration(seconds: 2),
   }) : _client = client,
        _serverId = serverId,
        _activeServerId = activeServerId,
@@ -38,7 +40,9 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
        _zonePreferences = zonePreferences ?? (() => const []),
        _transliterate = transliterate ?? MacPinyin.transliterate,
        _now = now ?? DateTime.now,
-       _providedStorage = indexStorage {
+       _providedStorage = indexStorage,
+       _requestTimeout = requestTimeout,
+       _backdropPrefetchDelay = backdropPrefetchDelay {
     _check();
     _backdrops = BackdropTextSelector(
       storage: () => _storage,
@@ -65,6 +69,9 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   final Transliterate _transliterate;
   final DateTime Function() _now;
   final SharedPreferences? _providedStorage;
+  final Duration _requestTimeout;
+  final Duration _backdropPrefetchDelay;
+  static const _requestTimeoutReason = 'embyview_request_timeout';
   Future<SharedPreferences>? _storageLoad;
   Future<SharedPreferences> get _storage =>
       _storageLoad ??= _providedStorage == null ? SharedPreferences.getInstance() : Future.value(_providedStorage);
@@ -76,10 +83,14 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   String get _versionChoiceCacheKey =>
       "embyview.version_picks.v1.${base64Url.encode(utf8.encode(jsonEncode([_cacheIdentity, _user])))}";
   final CancelToken _cancel = CancelToken();
+  final Set<CancelToken> _activeRequestCancels = {};
+  Timer? _deferredPrefetchTimer;
+  final List<List<BackdropCandidate>> _deferredBackdropQueue = [];
   late final BackdropTextSelector _backdrops;
   late final MediaMapper _mapper;
   bool _disposed = false;
   int _revision = 0;
+  final _zonesCache = <String, Future<List<ZoneTile>>>{};
   final _zoneCache = <String, Future<ZoneData>>{};
   final _facetCache = <Object, Future<WallFacets>>{};
   final _wallCache = <Object, Future<WallListing>>{};
@@ -92,6 +103,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
 
   void _invalidateBrowse() {
     _revision++;
+    _zonesCache.clear();
     _zoneCache.clear();
     _facetCache.clear();
     _wallCache.clear();
@@ -195,6 +207,8 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
 
   static const _fields =
       'OriginalTitle,SortName,PrimaryImageAspectRatio,Overview,Genres,GenreItems,People,Studios,Taglines,RunTimeTicks,ProductionYear,CommunityRating,UserData,MediaStreams,MediaSources,ChildCount,RecursiveItemCount,DateCreated,DateLastSaved,ParentId,SeriesId,SeasonId,IndexNumber,BackdropImageTags,ParentBackdropItemId,ParentBackdropImageTags,ParentLogoItemId,ParentLogoImageTag';
+  static const _cardFields =
+      'OriginalTitle,SortName,PrimaryImageAspectRatio,Overview,Genres,GenreItems,RunTimeTicks,ProductionYear,CommunityRating,UserData,MediaStreams,MediaSources,ChildCount,RecursiveItemCount,DateCreated,DateLastSaved,ParentId,SeriesId,SeasonId,IndexNumber,BackdropImageTags,ParentBackdropItemId,ParentBackdropImageTags,ParentLogoItemId,ParentLogoImageTag';
   static const _featureFields = 'PrimaryImageAspectRatio,RunTimeTicks,CommunityRating,UserData';
   static const _hdrVideoTypes = ['Hdr10', 'Hdr10Plus', 'HyperLogGamma', 'DolbyVision'];
   static const _indexFields =
@@ -203,7 +217,14 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _deferredPrefetchTimer?.cancel();
+    _deferredPrefetchTimer = null;
+    _deferredBackdropQueue.clear();
     _cancel.cancel('Browse session ended');
+    for (final token in [..._activeRequestCancels]) {
+      if (!token.isCancelled) token.cancel('Browse session ended');
+    }
+    _activeRequestCancels.clear();
     _backdrops.dispose();
     _index = null;
     _visibleViews = const [];
@@ -231,6 +252,9 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     final current = _client.baseUrl;
     if (current == _lastBaseUrl) return;
     _lastBaseUrl = current;
+    _deferredPrefetchTimer?.cancel();
+    _deferredPrefetchTimer = null;
+    _deferredBackdropQueue.clear();
     _invalidateBrowse();
     _viewLoad = null;
     _collectionArt.clear();
@@ -252,9 +276,28 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   Future<dynamic> _get(String resource, {String? id, Json params = const {}}) async {
     _check();
     try {
-      final result = await _boundedRequest(
-        () => _client.itemsApi.browse(resource, itemId: id, parameters: params, cancelToken: _cancel),
-      );
+      final result = await _boundedRequest(() async {
+        final requestCancel = CancelToken();
+        _activeRequestCancels.add(requestCancel);
+        final timer = _requestTimeout > Duration.zero
+            ? Timer(_requestTimeout, () {
+                if (!requestCancel.isCancelled) {
+                  requestCancel.cancel(_requestTimeoutReason);
+                }
+              })
+            : null;
+        try {
+          return await _client.itemsApi.browse(
+            resource,
+            itemId: id,
+            parameters: params,
+            cancelToken: requestCancel,
+          );
+        } finally {
+          timer?.cancel();
+          _activeRequestCancels.remove(requestCancel);
+        }
+      });
       _check();
       if (resource == 'item' && id != null) _forbiddenScopes.remove(id);
       if (resource == 'items' && params['ParentId'] != null) _forbiddenScopes.remove(params['ParentId'].toString());
@@ -284,7 +327,9 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
         }
         throw const EmbyViewFailure('没有访问此资源的权限', code: 'forbidden');
       }
+      final timedOut = e.type == DioExceptionType.cancel && e.error == _requestTimeoutReason;
       final network =
+          timedOut ||
           e.type == DioExceptionType.connectionError ||
           e.type == DioExceptionType.connectionTimeout ||
           e.type == DioExceptionType.receiveTimeout ||
@@ -482,7 +527,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       'IncludeItemTypes': 'Movie,Series,BoxSet',
       'EnableUserData': true,
       'EnableImageTypes': 'Primary,Backdrop,Logo,Thumb',
-      'Fields': _fields,
+      'Fields': _cardFields,
     };
     switch (query.scope) {
       case ZoneWallScope(:final zoneId):
@@ -803,11 +848,23 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     _collectionIndexReady = true;
   }
 
-  Future<List<MediaCard>> _cards(List<Json> rows, {String? library}) async {
-    // Reuse the light, user-scoped index rather than opening every container.
+  Future<List<MediaCard>> _cards(
+    List<Json> rows, {
+    String? library,
+    bool resolveCollectionIndex = true,
+  }) async {
     if (!_collectionIndexReady && rows.any((e) => e['Type'] == 'BoxSet')) {
-      final index = await _catalog();
-      if (!_collectionIndexReady) _indexCollections(index);
+      // First reuse any locally persisted index without hitting the network.
+      await _restoreIndex();
+      if (!_collectionIndexReady && _index != null) {
+        _indexCollections(_index!);
+      }
+      // Only full wall views may trigger a remote catalog sync for BoxSet stacks;
+      // home shelves and zone tiles must never block first paint on full catalog fetch.
+      if (!_collectionIndexReady && resolveCollectionIndex) {
+        final index = await _catalog();
+        if (!_collectionIndexReady) _indexCollections(index);
+      }
     }
     return rows.map((row) => _card(row, library: library)).toList();
   }
@@ -1113,19 +1170,62 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     _check();
   }
 
-  void _prefetchBackdrops(Iterable<Json> items) {
+  void _prefetchBackdrops(Iterable<Json> items, {Json? parent}) {
     if (_disposed || !_sessionMatches) return;
-    final groups = [for (final item in items) _mapper.backdropCandidates(item)];
-    if (groups.every((g) => g.length <= 1)) return;
-    unawaited(
-      _backdrops
-          .prepare(
-            groups,
-            uriFor: (c) => _mapper.backdropUri(c, maxWidth: 512),
-            headers: {'X-Emby-Token': _token!},
-            concurrency: 2,
-          )
-          .catchError((_) {}),
+    final groups = [
+      for (final item in items)
+        if (_mapper.backdropCandidates(item, parent: parent) case final g when g.length > 1) g,
+    ];
+    if (groups.isEmpty) return;
+    _deferredBackdropQueue.addAll(groups);
+    if (_deferredPrefetchTimer != null) return;
+    void run() {
+      _deferredPrefetchTimer = null;
+      if (_disposed || !_sessionMatches || _deferredBackdropQueue.isEmpty) {
+        _deferredBackdropQueue.clear();
+        return;
+      }
+      final batch = List<List<BackdropCandidate>>.of(_deferredBackdropQueue);
+      _deferredBackdropQueue.clear();
+      unawaited(
+        _backdrops
+            .prepare(
+              batch,
+              uriFor: (c) => _mapper.backdropUri(c, maxWidth: 512),
+              headers: {'X-Emby-Token': _token!},
+              concurrency: 1,
+            )
+            .catchError((_) {}),
+      );
+    }
+
+    if (_backdropPrefetchDelay <= Duration.zero) {
+      scheduleMicrotask(run);
+    } else {
+      _deferredPrefetchTimer = Timer(_backdropPrefetchDelay, run);
+    }
+  }
+
+  Future<({String id, String title, WallQuery more, int total, List<Json> rows, String? library})> _homeShelfRaw(
+    String id,
+    String title,
+    WallQuery query, {
+    int limit = 16,
+  }) async {
+    final params = await _params(query);
+    final response = await _get(
+      'items',
+      params: {...params, 'StartIndex': 0, 'Limit': limit, 'EnableTotalRecordCount': true},
+    );
+    final rows = itemRecords(response);
+    final total = response is Map ? (integer(response['TotalRecordCount']) ?? rows.length) : rows.length;
+    return (
+      id: id,
+      title: title,
+      more: query,
+      total: total,
+      rows: rows,
+      library: params['ParentId'] as String?,
     );
   }
 
@@ -1148,31 +1248,87 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   }
 
   Future<HomeShelf> _buildShelf(
-    ({String id, String title, WallQuery more, int total, List<Json> rows, String? library}) raw,
-  ) async => HomeShelf(
+    ({String id, String title, WallQuery more, int total, List<Json> rows, String? library}) raw, {
+    bool resolveCollectionIndex = true,
+  }) async => HomeShelf(
     id: raw.id,
     title: raw.title,
     more: raw.more,
     total: raw.total,
-    items: await _cards(raw.rows, library: raw.library),
+    items: await _cards(
+      raw.rows,
+      library: raw.library,
+      resolveCollectionIndex: resolveCollectionIndex,
+    ),
   );
 
   Future<HomeShelf> _shelf(String id, String title, WallQuery query, {int limit = 16}) async =>
       _buildShelf(await _shelfRaw(id, title, query, limit: limit));
 
+  Future<FeatureSpread> _homeFeature(HomeFeature feature) async {
+    final query = _query(WallScope.feature(feature), sort: WallSort.score);
+    final params = await _params(query);
+    final pageLimit = feature == HomeFeature.shortHighRated ? 100 : 32;
+    final maxPages = feature == HomeFeature.shortHighRated ? 2 : 1;
+    final matched = <Json>[];
+    var offset = 0;
+    int? serverTotal;
+    var exhausted = false;
+    for (var page = 0; page < maxPages; page++) {
+      final response = await _get(
+        'items',
+        params: {...params, 'StartIndex': offset, 'Limit': pageLimit, 'EnableTotalRecordCount': true},
+      );
+      final rows = itemRecords(response);
+      serverTotal ??= response is Map ? integer(response['TotalRecordCount']) : null;
+      offset += rows.length;
+      for (final row in rows) {
+        if (_featureMatch(row, feature)) matched.add(row);
+      }
+      if (rows.isEmpty || (serverTotal != null ? offset >= serverTotal : rows.length < pageLimit)) {
+        exhausted = true;
+        break;
+      }
+      if (matched.length >= 16) break;
+    }
+    final int total;
+    if (exhausted || serverTotal == null) {
+      total = matched.length;
+    } else if (feature == HomeFeature.uhdDolbyVision) {
+      total = serverTotal;
+    } else if (offset > 0 && matched.isNotEmpty) {
+      total = math.max(matched.length, (serverTotal * matched.length / offset).round());
+    } else {
+      total = matched.length;
+    }
+    return FeatureSpread(
+      feature: feature,
+      posters: await _cards(matched.take(16).toList(), resolveCollectionIndex: false),
+      total: total,
+      query: query,
+    );
+  }
+
   Future<ZoneTile> _tile(ZonePreference pref) async {
     final params = await _params(_query(WallScope.zone(pref.id), sort: WallSort.score));
-    final result = await _get('items', params: {...params, 'Limit': 1, 'EnableTotalRecordCount': true});
+    final series = params['IncludeItemTypes'] == 'Series';
+    final repFuture = _get('items', params: {...params, 'Limit': 1, 'EnableTotalRecordCount': true});
+    final epCountFuture = series ? _count({...params, 'IncludeItemTypes': 'Episode'}) : Future<int?>.value(null);
+    await _backdrops.ensureLoaded();
+    final tileWait = await Future.wait<Object?>([repFuture, epCountFuture]);
+    final result = tileWait[0];
+    final episodeTotal = tileWait[1] as int?;
     final representative = itemRecords(result).firstOrNull;
     if (representative != null) {
-      await _prepareBackdrops([representative]);
+      _prefetchBackdrops([representative]);
     }
     final card = representative == null
         ? null
-        : (await _cards([
-            representative,
-          ], library: pref.rule is LibraryZoneRule ? (pref.rule as LibraryZoneRule).libraryId : null)).single;
-    final series = params['IncludeItemTypes'] == 'Series';
+        : (await _cards(
+            [representative],
+            library: pref.rule is LibraryZoneRule ? (pref.rule as LibraryZoneRule).libraryId : null,
+            resolveCollectionIndex: false,
+          )).single;
     return ZoneTile(
       id: pref.id,
       name: pref.name,
@@ -1184,14 +1340,17 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
           : pref.rule is TechnologyZoneRule
           ? '部 / 集'
           : '部',
-      episodeTotal: series ? await _count({...params, 'IncludeItemTypes': 'Episode'}) : null,
+      episodeTotal: episodeTotal,
       representative: card,
       art: card?.art.stage.layers.firstOrNull?.source,
     );
   }
 
   @override
-  Future<List<ZoneTile>> zones() async => [for (final p in await _preferences()) await _tile(p)];
+  Future<List<ZoneTile>> zones() => _cached(_zonesCache, 'zones', () async {
+    final prefs = await _preferences();
+    return Future.wait(prefs.map(_tile));
+  });
 
   List<HomeRecommendation> _recommend(List<ResumeCard> resume, List<MediaCard> candidates) => [
     ...resume
@@ -1223,11 +1382,12 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     final now = _now();
     final month = DateTime(now.year, now.month).toUtc();
     final nextMonth = DateTime(now.year, now.month + 1).toUtc();
+    await _backdrops.ensureLoaded();
     final results = await Future.wait<Object>([
       _shelfRaw('latest', '最近添加', _query(scope, sort: WallSort.added)),
       _shelfRaw('score', '高分精选', _query(scope, sort: WallSort.score)),
       wallFacets(_query(scope)),
-      continueWatching(zoneId: zoneId),
+      _continueWatchingInternal(zoneId: zoneId, awaitBackdrops: false),
       _tile(preference),
       _count({
         ...params,
@@ -1247,19 +1407,18 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       if (resume.isEmpty && recRows.isEmpty && latestRaw.rows.isNotEmpty) latestRaw.rows.first,
       if (resume.isEmpty && recRows.isEmpty && latestRaw.rows.isEmpty && highRaw.rows.isNotEmpty) highRaw.rows.first,
     ];
-    await _prepareBackdrops(stageRows);
-    final latest = await _buildShelf(latestRaw);
-    final high = await _buildShelf(highRaw);
+    final latest = await _buildShelf(latestRaw, resolveCollectionIndex: false);
+    final high = await _buildShelf(highRaw, resolveCollectionIndex: false);
     final rawGenres = await mapBounded(
       facets.genres.where((e) => e.count != 0).toList(),
       4,
-      (g) => _shelfRaw('genre:${g.value}', g.label, _query(scope, sort: WallSort.score, genre: g.value)),
+      (g) => _homeShelfRaw('genre:${g.value}', g.label, _query(scope, sort: WallSort.score, genre: g.value)),
     );
     final genreShelves = <HomeShelf>[];
-    final prefetchRows = <Json>[...latestRaw.rows, ...highRaw.rows];
+    final prefetchRows = <Json>[...stageRows, ...latestRaw.rows, ...highRaw.rows];
     for (final raw in rawGenres) {
       if (raw == null) continue;
-      genreShelves.add(await _buildShelf(raw));
+      genreShelves.add(await _buildShelf(raw, resolveCollectionIndex: false));
       prefetchRows.addAll(raw.rows);
     }
     _prefetchBackdrops(prefetchRows);
@@ -1283,26 +1442,61 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
 
   @override
   Future<HomeData> home({required ShelfSort seriesSort}) async {
-    final views = await _views();
-    final tiles = await zones();
-    final prefs = await _preferences();
+    final initResults = await Future.wait<Object?>([
+      _views(),
+      _preferences(),
+      _backdrops.ensureLoaded(),
+    ]);
+    final views = initResults[0] as List<Json>;
+    final prefs = initResults[1] as List<ZonePreference>;
     ZonePreference? prefFor(Json v) =>
         prefs.where((p) => p.rule is LibraryZoneRule && (p.rule as LibraryZoneRule).libraryId == v['Id']).firstOrNull;
     final sort = [WallSort.added, WallSort.score, WallSort.title][seriesSort.index];
-    final rawShelves =
-        <String, ({String id, String title, WallQuery more, int total, List<Json> rows, String? library})>{};
+    final shelfSpecs = <String, ({ZonePreference pref, WallSort sort})>{};
     for (final v in views) {
       final pref = prefFor(v);
       if (pref == null) continue;
       final category = _homeCategory(v);
-      if (category == null || rawShelves.containsKey(category)) continue;
-      rawShelves[category] = await _shelfRaw(
-        pref.id,
-        pref.name,
-        _query(WallScope.zone(pref.id), sort: category == 'anime' || category == 'series' ? sort : WallSort.added),
+      if (category == null || shelfSpecs.containsKey(category)) continue;
+      shelfSpecs[category] = (
+        pref: pref,
+        sort: category == 'anime' || category == 'series' ? sort : WallSort.added,
       );
     }
-    final resume = (await continueWatching()).items;
+
+    // Fire zones, shelves, continue watching, and feature spreads in parallel.
+    final tilesFuture = zones();
+    final resumeFuture = _continueWatchingInternal(awaitBackdrops: false);
+    final shortFeatureFuture = _homeFeature(HomeFeature.shortHighRated);
+    final dvFeatureFuture = _homeFeature(HomeFeature.uhdDolbyVision);
+    final shelfFutures = <String, Future<({String id, String title, WallQuery more, int total, List<Json> rows, String? library})>>{
+      for (final entry in shelfSpecs.entries)
+        entry.key: _homeShelfRaw(
+          entry.value.pref.id,
+          entry.value.pref.name,
+          _query(WallScope.zone(entry.value.pref.id), sort: entry.value.sort),
+        ),
+    };
+
+    final homeResults = await Future.wait<Object?>([
+      tilesFuture,
+      resumeFuture,
+      shortFeatureFuture,
+      dvFeatureFuture,
+      Future.wait([
+        for (final entry in shelfFutures.entries)
+          entry.value.then((raw) => MapEntry(entry.key, raw)),
+      ]),
+    ]);
+    final tiles = homeResults[0] as List<ZoneTile>;
+    final resumePage = homeResults[1] as Page<ResumeCard>;
+    final shortHighRated = homeResults[2] as FeatureSpread;
+    final uhdDolbyVision = homeResults[3] as FeatureSpread;
+    final rawShelfEntries = homeResults[4]
+        as List<MapEntry<String, ({String id, String title, WallQuery more, int total, List<Json> rows, String? library})>>;
+
+    final resume = resumePage.items;
+    final rawShelves = Map<String, ({String id, String title, WallQuery more, int total, List<Json> rows, String? library})>.fromEntries(rawShelfEntries);
     final sortedCandidates = rawShelves.values.expand((s) => s.rows).toList()
       ..sort(
         (a, b) => ((b['CommunityRating'] as num?)?.toDouble() ?? 0).compareTo(
@@ -1313,25 +1507,17 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       for (final row in rawShelves['documentaries']?.rows ?? const <Json>[])
         if (_mapper.image(row, 'Thumb') == null) row,
     ];
-    await _prepareBackdrops([
-      ..._recommendationCandidateRows(resume, sortedCandidates),
-      ...docFallbackRows,
-    ]);
     final shelves = <String, HomeShelf>{};
     for (final entry in rawShelves.entries) {
-      shelves[entry.key] = await _buildShelf(entry.value);
+      shelves[entry.key] = await _buildShelf(entry.value, resolveCollectionIndex: false);
     }
-    _prefetchBackdrops(rawShelves.values.expand((s) => s.rows));
-    Future<FeatureSpread> feature(HomeFeature f) async {
-      final query = _query(WallScope.feature(f), sort: WallSort.score);
-      final wall = await openWall(query);
-      return FeatureSpread(
-        feature: f,
-        posters: (await wall.page(offset: 0, limit: 16)).items,
-        total: wall.info.total,
-        query: query,
-      );
-    }
+    // Never block home() first paint on Vision OCR backdrop checks; queue them
+    // with low priority after visible covers have a head start.
+    _prefetchBackdrops([
+      ..._recommendationCandidateRows(resume, sortedCandidates),
+      ...docFallbackRows,
+      ...rawShelves.values.expand((s) => s.rows),
+    ]);
 
     return HomeData(
       zones: tiles,
@@ -1345,8 +1531,8 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       series: shelves['series'],
       collections: shelves['collections'],
       documentaries: shelves['documentaries'],
-      shortHighRated: await feature(HomeFeature.shortHighRated),
-      uhdDolbyVision: await feature(HomeFeature.uhdDolbyVision),
+      shortHighRated: shortHighRated,
+      uhdDolbyVision: uhdDolbyVision,
     );
   }
 
@@ -1990,11 +2176,19 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   }
 
   @override
-  Future<Page<ResumeCard>> continueWatching({String? zoneId, int offset = 0, int limit = 20}) async {
+  Future<Page<ResumeCard>> continueWatching({String? zoneId, int offset = 0, int limit = 20}) =>
+      _continueWatchingInternal(zoneId: zoneId, offset: offset, limit: limit, awaitBackdrops: false);
+
+  Future<Page<ResumeCard>> _continueWatchingInternal({
+    String? zoneId,
+    int offset = 0,
+    int limit = 20,
+    bool awaitBackdrops = false,
+  }) async {
     _pageBounds(offset, limit);
     Json? scope;
     if (zoneId != null) scope = await _params(_query(WallScope.zone(zoneId)));
-    final params = <String, dynamic>{'MediaTypes': 'Video', 'Fields': _fields};
+    final params = <String, dynamic>{'MediaTypes': 'Video', 'Fields': _cardFields};
     if (scope?['ParentId'] != null) params['ParentId'] = scope!['ParentId'];
     final custom = scope != null && scope['ParentId'] == null;
     List<Json> rows;
@@ -2020,8 +2214,16 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
         .map((e) => e['SeriesId'].toString())
         .toSet()
         .toList();
-    final series = {for (final s in await _byIds(seriesIds)) s['Id'].toString(): s};
-    await _prepareBackdrops([for (final e in rows) series[e['SeriesId']] ?? e]);
+    final series = seriesIds.isEmpty
+        ? const <String, Json>{}
+        : {for (final s in await _byIds(seriesIds)) s['Id'].toString(): s};
+    final backdropTargets = [for (final e in rows) series[e['SeriesId']] ?? e];
+    if (awaitBackdrops) {
+      await _prepareBackdrops(backdropTargets);
+    } else {
+      await _backdrops.ensureLoaded();
+      _prefetchBackdrops(backdropTargets);
+    }
     final cards = [
       for (final e in rows)
         ResumeCard(

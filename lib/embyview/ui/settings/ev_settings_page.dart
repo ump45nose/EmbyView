@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:moonfin/embyview/embyview.dart';
@@ -35,13 +36,29 @@ class EvSettingsPage extends StatefulWidget {
   @override State<EvSettingsPage> createState() => _EvSettingsPageState();
 }
 
-class _EvSettingsPageState extends State<EvSettingsPage> {
+class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProviderStateMixin {
   late EvSettingsSection _section = (widget.openZoneEditorOnMount || widget.editZoneId != null)
       ? EvSettingsSection.zones : widget.initialSection;
   EmbyViewServices? _boundServices;
   StreamSubscription<LocalPreferences>? _prefsSub;
   StreamSubscription<AccountSnapshot>? _accountsSub;
   StreamSubscription<List<SeasonJob>>? _jobsSub;
+
+  final GlobalKey _navListKey = GlobalKey();
+  final Map<EvSettingsSection, GlobalKey> _navItemKeys = {
+    for (final s in EvSettingsSection.values) s: GlobalKey(),
+  };
+  late final AnimationController _navIndCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 300),
+  );
+  late final CurvedAnimation _navIndCurve = CurvedAnimation(
+    parent: _navIndCtrl,
+    curve: EvCurves.spring,
+  );
+  double _navFromTop = 0.0, _navFromH = 0.0, _navToTop = 0.0, _navToH = 0.0;
+  bool _navMeasured = false, _navMeasureScheduled = false, _navPendingInstant = false;
+  int _navMeasureRetries = 0;
 
   LocalPreferences _prefs = const LocalPreferences();
   AccountSnapshot _account = const AccountSnapshot(phase: AccountPhase.signedOut);
@@ -58,6 +75,59 @@ class _EvSettingsPageState extends State<EvSettingsPage> {
   String? _savedNotice;
   int _loadToken = 0, _secretLoadToken = 0;
   bool _savingTranslationAddress = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleNavMeasure(instant: true);
+  }
+
+  double get _curNavTop => ui.lerpDouble(_navFromTop, _navToTop, _navIndCurve.value) ?? _navToTop;
+  double get _curNavH => (ui.lerpDouble(_navFromH, _navToH, _navIndCurve.value) ?? _navToH).clamp(0.0, double.infinity);
+
+  void _scheduleNavMeasure({bool instant = false}) {
+    if (instant) _navPendingInstant = true;
+    if (_navMeasureScheduled) return;
+    _navMeasureScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _navMeasureScheduled = false;
+      final useInstant = _navPendingInstant;
+      _navPendingInstant = false;
+      if (mounted) _measureNavIndicator(instant: useInstant);
+    });
+  }
+
+  void _measureNavIndicator({bool instant = false}) {
+    final listBox = _navListKey.currentContext?.findRenderObject() as RenderBox?;
+    final itemBox = _navItemKeys[_section]?.currentContext?.findRenderObject() as RenderBox?;
+    if (listBox == null || itemBox == null || !listBox.hasSize || !itemBox.hasSize || itemBox.size.height <= 0) {
+      if (_navMeasureRetries < 6) {
+        _navMeasureRetries++;
+        _scheduleNavMeasure(instant: instant || !_navMeasured);
+      }
+      return;
+    }
+    _navMeasureRetries = 0;
+    final nextTop = itemBox.localToGlobal(Offset.zero, ancestor: listBox).dy;
+    final nextH = itemBox.size.height;
+    final disableAnimations = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final tickersEnabled = TickerMode.valuesOf(context).enabled;
+    if (!_navMeasured || instant || disableAnimations || !tickersEnabled) {
+      setState(() {
+        _navFromTop = _navToTop = nextTop;
+        _navFromH = _navToH = nextH;
+        _navMeasured = true;
+      });
+      _navIndCtrl.value = 1.0;
+      return;
+    }
+    if ((_navToTop - nextTop).abs() < 0.5 && (_navToH - nextH).abs() < 0.5) return;
+    _navFromTop = _curNavTop;
+    _navFromH = _curNavH;
+    _navToTop = nextTop;
+    _navToH = nextH;
+    _navIndCtrl.forward(from: 0.0);
+  }
 
   // The sidebar only warns about selected search providers that cannot work
   // without a key. Embedded/local subtitles and free sources need none;
@@ -206,17 +276,25 @@ class _EvSettingsPageState extends State<EvSettingsPage> {
     unawaited(_guard(() => services.preferences.reorderZones(ids)));
   }
 
-  @override void dispose() { _cancelSubs(); super.dispose(); }
+  @override
+  void dispose() {
+    _cancelSubs();
+    _navIndCurve.dispose();
+    _navIndCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final scope = EvScope.of(context), t = EvTheme.of(context), s = EvScale.of(context), services = _boundServices ?? scope.services;
+    final disableAnimations = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final editTile = _editingZone != null ? _tilesById[_editingZone!.id] : null;
+    final paneKey = ValueKey<EvSettingsSection>(_section);
     return Stack(fit: StackFit.expand, children: [
       Padding(
         padding: EdgeInsets.fromLTRB(s.gutter, s.rem(6.0), s.gutter, 0),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(width: s.rem(15.5), child: _sidebar(scope, t, s)),
+          SizedBox(width: s.rem(15.5), child: _sidebar(scope, t, s, disableAnimations)),
           SizedBox(width: s.rem(2.5)),
           Expanded(child: Align(alignment: Alignment.topLeft, child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: s.rem(48.0)),
@@ -232,10 +310,38 @@ class _EvSettingsPageState extends State<EvSettingsPage> {
                       if (n.depth == 0 && n.metrics.axis == Axis.vertical) scope.shell.setScrollOffset(n.metrics.pixels);
                       return false;
                     },
-                    child: SingleChildScrollView(
-                      key: ValueKey<EvSettingsSection>(_section),
-                      padding: EdgeInsets.only(bottom: s.rem(4.0)),
-                      child: _buildPane(services),
+                    child: AnimatedSwitcher(
+                      key: const Key('ev_settings_pane_switcher'),
+                      duration: disableAnimations ? Duration.zero : EvDurations.fast,
+                      reverseDuration: disableAnimations ? Duration.zero : const Duration(milliseconds: 140),
+                      switchInCurve: EvCurves.out,
+                      switchOutCurve: EvCurves.soft,
+                      layoutBuilder: (cur, prevs) => Stack(
+                        alignment: Alignment.topLeft,
+                        fit: StackFit.expand,
+                        children: [
+                          for (final p in prevs) IgnorePointer(child: p),
+                          ?cur,
+                        ],
+                      ),
+                      transitionBuilder: (child, anim) {
+                        if (disableAnimations) return child;
+                        final entering = child.key == paneKey;
+                        return FadeTransition(
+                          opacity: anim,
+                          child: SlideTransition(
+                            position: entering
+                                ? Tween<Offset>(begin: const Offset(0, 0.015), end: Offset.zero).animate(anim)
+                                : const AlwaysStoppedAnimation<Offset>(Offset.zero),
+                            child: child,
+                          ),
+                        );
+                      },
+                      child: SingleChildScrollView(
+                        key: paneKey,
+                        padding: EdgeInsets.only(bottom: s.rem(4.0)),
+                        child: _buildPane(services),
+                      ),
                     ),
                   ),
                 ),
@@ -255,7 +361,7 @@ class _EvSettingsPageState extends State<EvSettingsPage> {
     ]);
   }
 
-  Widget _sidebar(EvScope scope, EvTheme t, EvScale s) {
+  Widget _sidebar(EvScope scope, EvTheme t, EvScale s, bool disableAnimations) {
     final cur = _account.current;
     const navItems = [
       (EvSettingsSection.account, '用户与服务器', EvIcons.users), (EvSettingsSection.look, '外观', EvIcons.palette),
@@ -266,6 +372,8 @@ class _EvSettingsPageState extends State<EvSettingsPage> {
       (EvSettingsSection.shortcuts, '快捷键', EvIcons.keyboard),
       (EvSettingsSection.about, '关于', EvIcons.info),
     ];
+    final hasMeasuredIndicator = _navMeasured && _curNavH > 0;
+    final accentDotColor = t.isPaper ? t.brand : t.ink;
     return SingleChildScrollView(
       padding: EdgeInsets.only(bottom: s.rem(3.0)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -282,36 +390,112 @@ class _EvSettingsPageState extends State<EvSettingsPage> {
             ])),
           ]),
         )),
-        for (final (sec, label, icon) in navItems) ...[
-          EvInteractive(
-            key: Key('ev_settings_nav_${sec.name}'), selected: _section == sec, label: label,
-            onTap: () {
-              if (_section == sec) return;
-              scope.shell.setScrollOffset(0.0);
-              setState(() { _section = sec; _bannerError = null; _savedNotice = null; });
-              if (sec == EvSettingsSection.ai && _boundServices?.subtitles != null) unawaited(_refreshAiUsage(_boundServices!));
-              if ((sec == EvSettingsSection.keys || sec == EvSettingsSection.ai) && _boundServices != null) unawaited(_refreshSecrets(_boundServices!));
-            },
-            builder: (_, hovered, focused) {
-              final sel = _section == sec, fg = (sel || hovered || focused) ? t.ink : t.ink2;
-              return AnimatedContainer(
-                duration: EvDurations.fast, curve: EvCurves.soft, height: s.rem(2.875), padding: EdgeInsets.symmetric(horizontal: s.rem(0.875)),
-                decoration: BoxDecoration(color: sel ? t.fill2 : hovered ? t.fill : evTransparent, borderRadius: BorderRadius.circular(s.rem(0.75)),
-                  border: focused ? Border.all(color: t.focusColor, width: 1.5) : null),
-                child: Row(children: [
-                  EvIcon(icon, size: s.rem(1.25), color: fg, active: sel || hovered),
-                  SizedBox(width: s.rem(0.75)),
-                  Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: t.bodyStyle(s.font(1.0), fontWeight: sel ? FontWeight.w500 : FontWeight.w400, color: fg))),
-                  if (sec == EvSettingsSection.keys && _hasMissingSecrets)
-                    Container(key: const Key('ev_settings_keys_badge'), width: s.rem(0.5), height: s.rem(0.5),
-                      decoration: const BoxDecoration(color: Color(0xFFFF5F57), shape: BoxShape.circle)),
-                ]),
-              );
-            },
+        NotificationListener<SizeChangedLayoutNotification>(
+          onNotification: (_) {
+            _scheduleNavMeasure(instant: true);
+            return false;
+          },
+          child: SizeChangedLayoutNotifier(
+            child: Stack(
+              key: _navListKey,
+              clipBehavior: Clip.none,
+              children: [
+                if (hasMeasuredIndicator)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: AnimatedBuilder(
+                        animation: _navIndCurve,
+                        builder: (_, _) => Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              top: _curNavTop,
+                              height: _curNavH,
+                              child: DecoratedBox(
+                                key: const Key('ev_settings_nav_indicator'),
+                                decoration: BoxDecoration(
+                                  color: t.fill2,
+                                  borderRadius: BorderRadius.circular(s.rem(0.75)),
+                                ),
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Padding(
+                                    padding: EdgeInsets.only(left: s.rem(0.25)),
+                                    child: Container(
+                                      key: const Key('ev_settings_nav_indicator_dot'),
+                                      width: 3.0,
+                                      height: _curNavH * 0.42,
+                                      decoration: BoxDecoration(
+                                        color: accentDotColor,
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final (sec, label, icon) in navItems) ...[
+                      KeyedSubtree(
+                        key: _navItemKeys[sec],
+                        child: EvInteractive(
+                          key: Key('ev_settings_nav_${sec.name}'),
+                          selected: _section == sec,
+                          label: label,
+                          pressScale: 0.985,
+                          onTap: () {
+                            if (_section == sec) return;
+                            scope.shell.setScrollOffset(0.0);
+                            setState(() { _section = sec; _bannerError = null; _savedNotice = null; });
+                            _measureNavIndicator();
+                            if (sec == EvSettingsSection.ai && _boundServices?.subtitles != null) unawaited(_refreshAiUsage(_boundServices!));
+                            if ((sec == EvSettingsSection.keys || sec == EvSettingsSection.ai) && _boundServices != null) unawaited(_refreshSecrets(_boundServices!));
+                          },
+                          builder: (_, hovered, focused) {
+                            final sel = _section == sec, fg = (sel || hovered || focused) ? t.ink : t.ink2;
+                            final bgColor = sel
+                                ? (hasMeasuredIndicator ? evTransparent : t.fill2)
+                                : (hovered ? t.fill : evTransparent);
+                            return AnimatedContainer(
+                              duration: disableAnimations ? Duration.zero : EvDurations.fast,
+                              curve: EvCurves.soft,
+                              height: s.rem(2.875),
+                              padding: EdgeInsets.symmetric(horizontal: s.rem(0.875)),
+                              decoration: BoxDecoration(
+                                color: bgColor,
+                                borderRadius: BorderRadius.circular(s.rem(0.75)),
+                                border: focused ? Border.all(color: t.focusColor, width: 1.5) : null,
+                              ),
+                              child: Row(children: [
+                                EvIcon(icon, size: s.rem(1.25), color: fg, active: sel || hovered),
+                                SizedBox(width: s.rem(0.75)),
+                                Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                  style: t.bodyStyle(s.font(1.0), fontWeight: sel ? FontWeight.w500 : FontWeight.w400, color: fg))),
+                                if (sec == EvSettingsSection.keys && _hasMissingSecrets)
+                                  Container(key: const Key('ev_settings_keys_badge'), width: s.rem(0.5), height: s.rem(0.5),
+                                    decoration: const BoxDecoration(color: Color(0xFFFF5F57), shape: BoxShape.circle)),
+                              ]),
+                            );
+                          },
+                        ),
+                      ),
+                      SizedBox(height: s.rem(0.125)),
+                    ],
+                  ],
+                ),
+              ],
+            ),
           ),
-          SizedBox(height: s.rem(0.125)),
-        ],
+        ),
       ]),
     );
   }

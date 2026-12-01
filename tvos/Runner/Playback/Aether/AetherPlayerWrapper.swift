@@ -853,6 +853,20 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         stallCheckTimer = nil
     }
 
+    private struct DownloadSpeedSample {
+        let timestamp: TimeInterval
+        let bytes: Int64
+    }
+
+    private static let downloadSpeedWindowSeconds: TimeInterval = 3.0
+    private var downloadSpeedSamples: [DownloadSpeedSample] = []
+    private var downloadSpeedUsingDemuxer = false
+
+    private func resetDownloadSpeedTracking() {
+        downloadSpeedSamples.removeAll()
+        downloadSpeedUsingDemuxer = false
+    }
+
     // MARK: - Now Playing
 
     private func wireNowPlaying() {
@@ -1329,6 +1343,7 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         didEmitLoadError = false
         didEmitAudioDrop = false
         resetStallTracking()
+        resetDownloadSpeedTracking()
         resetAssState()
         subtitleOverlay.clear()
         secondarySubtitleOverlay.clear()
@@ -1373,6 +1388,14 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
             let preserveASS = false
         #endif
         #if os(macOS)
+        let sessionCacheByteBudget = sourceConfiguration.sessionCacheByteBudget
+        // AetherEngine defaults forwardBufferSegments to 10 (~40 s), which caps
+        // read-ahead long before a 256 MB / 1 GB byte budget is reached. For VOD
+        // with an explicit byte budget, lift the segment cap to Int.max (clamped
+        // safely by HLSVideoEngine to 2700) so sessionCacheByteBudget governs.
+        let forwardBufferSegments: Int? = (!isLiveSession && (sessionCacheByteBudget ?? 0) > 0)
+            ? Int.max
+            : nil
         let options = LoadOptions(
             httpHeaders: sourceConfiguration.headers,
             dolbyVisionHandling: sourceConfiguration.dolbyVisionBaseLayerOnly
@@ -1393,7 +1416,9 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
             probesize: isLiveSession ? Self.liveProbeBytes : nil,
             maxAnalyzeDuration: isLiveSession ? Self.liveProbeMicroseconds : nil,
             externalSubtitles: sourceConfiguration.externalSubtitles,
-            sessionCacheByteBudget: sourceConfiguration.sessionCacheByteBudget,
+            forwardBufferSegments: forwardBufferSegments,
+            sessionCacheByteBudget: sessionCacheByteBudget,
+            progressiveSegmentDelivery: !isLiveSession,
             autoplay: sourceConfiguration.autoPlay
         )
 
@@ -1588,6 +1613,7 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
             Self.sharedEngine()?.stop(resetDisplayCriteria: false)
         #endif
         resetStallTracking()
+        resetDownloadSpeedTracking()
         state = .stopped
         subtitleOverlay.clear()
         resetAssState()
@@ -1625,6 +1651,7 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         }
         nativeSubtitleItem = nil
         resetStallTracking()
+        resetDownloadSpeedTracking()
         engine.unbind(view: playerView)
         subtitleOverlay.clear()
         resetAssState()
@@ -3013,6 +3040,68 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
     /// can't count them.
     var droppedFrameCount: Int? {
         Self.sharedEngine()?.liveTelemetry?.droppedFrameCount
+    }
+
+    /// Real-time source download rate in bytes/sec smoothed over a ~3 s sliding
+    /// window. DirectPlay / local demuxer sessions read `demuxerBytesFetched`
+    /// (origin link, not loopback); Remote Bypass sessions (`demuxerBytesFetched == 0`)
+    /// fall back to `networkTransferredBytes`.
+    func sampleDownloadSpeedBytesPerSec() -> Double? {
+        switch state {
+        case .opening, .buffering, .playing, .paused:
+            break
+        default:
+            resetDownloadSpeedTracking()
+            return nil
+        }
+        guard ownsEngine, let telemetry = Self.sharedEngine()?.liveTelemetry else {
+            return nil
+        }
+
+        let counter: Int64
+        if telemetry.demuxerBytesFetched > 0 {
+            if !downloadSpeedUsingDemuxer && !downloadSpeedSamples.isEmpty {
+                downloadSpeedSamples.removeAll()
+            }
+            downloadSpeedUsingDemuxer = true
+            counter = telemetry.demuxerBytesFetched
+        } else if downloadSpeedUsingDemuxer {
+            resetDownloadSpeedTracking()
+            return nil
+        } else if let networkBytes = telemetry.networkTransferredBytes, networkBytes >= 0 {
+            counter = networkBytes
+        } else {
+            return nil
+        }
+
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = downloadSpeedSamples.last, counter < last.bytes {
+            downloadSpeedSamples.removeAll()
+        }
+        downloadSpeedSamples.append(DownloadSpeedSample(timestamp: now, bytes: counter))
+
+        let cutoff = now - Self.downloadSpeedWindowSeconds
+        var keepFrom = 0
+        while keepFrom + 1 < downloadSpeedSamples.count
+            && downloadSpeedSamples[keepFrom + 1].timestamp <= cutoff
+        {
+            keepFrom += 1
+        }
+        if keepFrom > 0 {
+            downloadSpeedSamples.removeFirst(keepFrom)
+        }
+
+        guard let oldest = downloadSpeedSamples.first else { return nil }
+        let elapsed = now - oldest.timestamp
+        let delta = max(Int64(0), counter - oldest.bytes)
+        if elapsed < 0.5 && delta == 0 {
+            return nil
+        }
+        if delta == 0 && state == .opening {
+            return nil
+        }
+        let denominator = max(elapsed, 1.0)
+        return Double(delta) / denominator
     }
 }
 

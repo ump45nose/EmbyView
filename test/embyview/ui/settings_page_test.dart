@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_page.dart';
-import 'package:moonfin/embyview/ui/settings/ev_settings_widgets.dart';
 import 'package:moonfin/embyview/ui/settings/ev_zone_editor.dart';
 
 const List<ZonePreference> _kDefaultZones = [
@@ -1523,6 +1522,111 @@ void main() {
       await tester.pumpAndSettle();
       expect(toastFinder, findsOneWidget);
       expect(tester.getTopLeft(toastFinder).dy, closeTo(topBeforeScroll, 0.5));
+    });
+
+    testWidgets('mouse click animations match keyboard transitions across sidebar, segmented control, toggle, and ghost button', (tester) async {
+      final env = await _pumpSettings(
+        tester,
+        initialPrefs: const LocalPreferences(theme: ThemeMode.cinema),
+      );
+
+      // 1. Sidebar sliding indicator + accent dot appear and glide smoothly on mouse tap.
+      final navInd = find.byKey(const Key('ev_settings_nav_indicator'));
+      final navDot = find.byKey(const Key('ev_settings_nav_indicator_dot'));
+      expect(navInd, findsOneWidget);
+      expect(navDot, findsOneWidget);
+      final initialTop = tester.getTopLeft(navInd).dy;
+
+      await tester.tap(find.byKey(const Key('ev_settings_nav_look')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      final midTop = tester.getTopLeft(navInd).dy;
+      await tester.pumpAndSettle();
+      final settledTop = tester.getTopLeft(navInd).dy;
+      expect(settledTop, greaterThan(initialTop));
+      expect(midTop, greaterThan(initialTop));
+      expect(midTop, lessThanOrEqualTo(settledTop + 10));
+
+      // Right content pane uses AnimatedSwitcher.
+      expect(find.byKey(const Key('ev_settings_pane_switcher')), findsOneWidget);
+
+      // 2. EvSegmentedControl renders sliding pill indicator with clear Cinema contrast and slides on tap.
+      final segInd = find.byKey(const Key('ev_segmented_indicator'));
+      expect(segInd, findsWidgets);
+      final navSegLeftBefore = tester.getTopLeft(segInd.first).dx;
+      final segBox = tester.widget<DecoratedBox>(segInd.first).decoration as BoxDecoration;
+      expect(segBox.color, isNotNull);
+      expect(segBox.color!.a, greaterThan(0.9));
+
+      // Tap another option in the navigation segmented control.
+      await tester.tap(find.byKey(const Key('ev_nav_style_text')));
+      await tester.pumpAndSettle();
+      final navSegLeftAfter = tester.getTopLeft(segInd.first).dx;
+      expect(navSegLeftAfter, greaterThan(navSegLeftBefore));
+
+      // 3. EvToggle reacts to press down (thumb stretches) and releases smoothly on mouse click.
+      await tester.tap(find.byKey(const Key('ev_settings_nav_play')));
+      await tester.pumpAndSettle();
+      final toggleFinder = find.byKey(const Key('ev_toggle_preresolve115'));
+      expect(toggleFinder, findsOneWidget);
+      final pressGesture = await tester.startGesture(tester.getCenter(toggleFinder));
+      // Inside a scrollable pane, TapGestureRecognizer fires onTapDown after kPressTimeout (100ms).
+      await tester.pump(const Duration(milliseconds: 120));
+      final toggleScales = tester.widgetList<AnimatedScale>(
+        find.descendant(of: toggleFinder, matching: find.byType(AnimatedScale)),
+      );
+      expect(toggleScales.any((w) => w.scale < 1.0), isTrue);
+      await pressGesture.up();
+      await tester.pumpAndSettle();
+
+      // 4. EvButton.ghost keeps a stable AnimatedContainer tree on hover without swapping widget type.
+      await tester.tap(find.byKey(const Key('ev_settings_nav_account')));
+      await tester.pumpAndSettle();
+      final ghostFinder = find.byType(EvButton).first;
+      expect(
+        find.descendant(of: ghostFinder, matching: find.byType(AnimatedContainer)),
+        findsOneWidget,
+      );
+
+      // 5. disableAnimations disables transitions cleanly without throwing.
+      final disabledServices = EmbyViewServices(
+        preferences: env.prefs,
+        accounts: env.accounts,
+        sessionId: 'sess_sfw',
+        data: env.data,
+        immersion: env.immersionPlayback,
+        subtitles: env.subtitles,
+      );
+      await tester.pumpWidget(
+        WidgetsApp(
+          color: const Color(0xFF09090B),
+          pageRouteBuilder: <T>(settings, builder) => PageRouteBuilder<T>(
+            settings: settings,
+            pageBuilder: (context, _, _) => builder(context),
+          ),
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(1440, 900),
+              disableAnimations: true,
+            ),
+            child: EvThemeScope(
+              preferences: env.prefs,
+              child: EvScope(
+                services: disabledServices,
+                stage: env.stage,
+                immersion: env.immersion,
+                shell: env.shell,
+                child: const EvSettingsPage(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final switcher = tester.widget<AnimatedSwitcher>(
+        find.byKey(const Key('ev_settings_pane_switcher')),
+      );
+      expect(switcher.duration, Duration.zero);
     });
   });
 }

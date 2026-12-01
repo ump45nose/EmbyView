@@ -138,6 +138,12 @@ abstract final class EvIcons {
   static const server = EvIconData('server', 'R 4,4,16,6.5 | R 4,13.5,16,6.5 | d 7.5,7.2 | d 7.5,16.7 | p 11,7.2 16.5,7.2 | p 11,16.7 16.5,16.7');
   static const folder = EvIconData('folder', 'B 3,6 9.5,6 11.5,8.5 21,8.5 21,19 3,19');
   static const download = EvIconData('download', 'p 12,3.5 12,14.5 | p 7.5,10.5 12,15 16.5,10.5 | p 4,15.5 4,20 20,20 20,15.5');
+  static const halfArrowDown = EvIconData(
+    'half_arrow_down',
+    'p 10,4.5 10,19.5 15.6,13.9',
+    cinemaStrokeWidth: 2.1,
+    doodleStrokeWidth: 2.0,
+  );
   static const lock = EvIconData('lock', 'R 5,10.5,14,10 | a 12,10.5,4.2,180,360 | d 12,15.4');
   static const unlock = EvIconData('unlock', 'R 5,11,14,9.5 | a 12,9.5,4.2,180,315 | d 12,15.6');
   static const prevCue = EvIconData('prev_cue', 'p 6.5,6.5 6.5,17.5 | p 17,6.5 10.5,12 17,17.5', cinemaStrokeWidth: 2.0);
@@ -172,7 +178,7 @@ abstract final class EvIcons {
     cmp, palette, lang, stack, edit, zones,
     heart, rocket, ghost, music, balloon, ball, book, globe, crown,
     clock, leaf, flame, cat,
-    server, folder, download, lock, unlock, prevCue, nextCue, slowSpeed, eye, eyeOff, pauseCue, panelRight, logout, keyboard, nowifi, hourglass, shield, refresh, ccOff, mic,
+    server, folder, download, halfArrowDown, lock, unlock, prevCue, nextCue, slowSpeed, eye, eyeOff, pauseCue, panelRight, logout, keyboard, nowifi, hourglass, shield, refresh, ccOff, mic,
     illClock, illTv, illEmpty, illSofa, faceSfw, faceFamily, faceGuest,
   ];
 

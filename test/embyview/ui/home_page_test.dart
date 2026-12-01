@@ -600,7 +600,7 @@ void main() {
     addTearDown(h.dispose);
     await tester.pumpWidget(_wrapHome(h));
     await tester.pumpAndSettle();
-    final scroller = tester.widget<SingleChildScrollView>(find.byKey(const Key('ev_home_scroller')));
+    final scroller = tester.widget<ScrollView>(find.byKey(const Key('ev_home_scroller')));
     scroller.controller!.jumpTo(300);
     await tester.pumpAndSettle();
     final offset = scroller.controller!.offset;
@@ -621,6 +621,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(h.shell.cachedHomeFor(h.services.sessionId, h.data), isNotNull);
     expect(scroller.controller!.offset, offset);
+    // Scroll down to the lazily-built anime shelf to verify updated data.
+    await tester.scrollUntilVisible(
+      find.text('高分番剧一'),
+      400,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('ev_home_scroller')),
+        matching: find.byType(Scrollable),
+      ).first,
+    );
     expect(find.text('高分番剧一'), findsOneWidget);
   });
 
@@ -667,7 +676,6 @@ void main() {
         final heroFinder = find.byKey(const Key('ev_hero'));
         expect(heroFinder, findsOneWidget);
         expect(find.byType(EvHero), findsOneWidget);
-        expect(find.byType(EvZoneStrip), findsOneWidget);
         expect(
           find.descendant(of: heroFinder, matching: find.byType(EvOnImage)),
           findsOneWidget,
@@ -733,7 +741,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.descendant(of: heroFinder, matching: find.text('奥本海默')), findsOneWidget);
 
-        // Verify all 9 sections exist in strict top-to-bottom order.
+        // Verify all 9 sections exist in strict top-to-bottom order and match expected card styles.
         const sectionKeys = [
           Key('ev_home_section_continue'),
           Key('ev_home_section_zones'),
@@ -745,24 +753,23 @@ void main() {
           Key('ev_home_section_collections'),
           Key('ev_home_section_docs'),
         ];
-        double prevTop = tester.getTopLeft(heroFinder).dy;
-        for (final k in sectionKeys) {
-          final finder = find.byKey(k);
-          expect(finder, findsOneWidget, reason: 'Expected section $k');
-          final top = tester.getTopLeft(finder).dy;
-          expect(top, greaterThan(prevTop), reason: 'Section $k should appear below previous section');
-          prevTop = top;
-        }
+        final expectedStyles = <Key, EvCardStyle>{
+          Key('ev_home_section_continue'): EvCardStyle.landscape,
+          Key('ev_home_section_recent'): EvCardStyle.poster,
+          Key('ev_home_section_anime'): EvCardStyle.poster,
+          Key('ev_home_section_series'): EvCardStyle.poster,
+          Key('ev_home_section_collections'): EvCardStyle.collection,
+          Key('ev_home_section_docs'): EvCardStyle.landscape,
+        };
+        final homeController = tester.widget<ScrollView>(find.byKey(const Key('ev_home_scroller'))).controller!;
+        final homeScrollable = find.descendant(
+          of: find.byKey(const Key('ev_home_scroller')),
+          matching: find.byType(Scrollable),
+        ).first;
 
-        // Verify card styles match proto.js: continue=landscape, recent/anime/series=poster, collections=collection, docs=landscape.
-        expect(tester.widget<EvShelf>(find.byKey(const Key('ev_home_section_continue'))).style, EvCardStyle.landscape);
-        expect(tester.widget<EvShelf>(find.byKey(const Key('ev_home_section_recent'))).style, EvCardStyle.poster);
-        expect(tester.widget<EvShelf>(find.byKey(const Key('ev_home_section_anime'))).style, EvCardStyle.poster);
-        expect(tester.widget<EvShelf>(find.byKey(const Key('ev_home_section_series'))).style, EvCardStyle.poster);
-        expect(tester.widget<EvShelf>(find.byKey(const Key('ev_home_section_collections'))).style, EvCardStyle.collection);
-        expect(tester.widget<EvShelf>(find.byKey(const Key('ev_home_section_docs'))).style, EvCardStyle.landscape);
-
-        // Verify 5 default zones + 1 custom zone & manage button.
+        // Verify 5 default zones + 1 custom zone & manage button near the top.
+        await tester.scrollUntilVisible(find.byKey(const Key('ev_home_section_zones')), 350, scrollable: homeScrollable);
+        expect(find.byType(EvZoneStrip), findsOneWidget);
         expect(find.byKey(const Key('ev_zone_tile_anime')), findsOneWidget);
         expect(find.byKey(const Key('ev_zone_tile_movie')), findsOneWidget);
         expect(find.byKey(const Key('ev_zone_tile_tv')), findsOneWidget);
@@ -770,6 +777,26 @@ void main() {
         expect(find.byKey(const Key('ev_zone_tile_box')), findsOneWidget);
         expect(find.byKey(const Key('ev_zone_tile_custom_scifi')), findsOneWidget);
         expect(find.byKey(const Key('ev_zone_manage')), findsOneWidget);
+
+        homeController.jumpTo(0);
+        await tester.pump();
+        double prevDocTop = tester.getTopLeft(heroFinder).dy;
+        for (final k in sectionKeys) {
+          final finder = find.byKey(k);
+          if (finder.evaluate().isEmpty) {
+            await tester.scrollUntilVisible(finder, 350, scrollable: homeScrollable);
+          }
+          await tester.ensureVisible(finder);
+          await tester.pump();
+          expect(finder, findsOneWidget, reason: 'Expected section $k');
+          final docTop = homeController.offset + tester.getTopLeft(finder).dy;
+          expect(docTop, greaterThan(prevDocTop), reason: 'Section $k should appear below previous section');
+          prevDocTop = docTop;
+          final expectedStyle = expectedStyles[k];
+          if (expectedStyle != null) {
+            expect(tester.widget<EvShelf>(finder).style, expectedStyle);
+          }
+        }
       },
     );
 
@@ -820,16 +847,30 @@ void main() {
         await h.prefs.update(const LocalPreferences(theme: ThemeMode.paper));
         await tester.pumpAndSettle();
 
-        // Paper theme: both feature spreads show hand-drawn doodle icons.
-        expect(find.byKey(const Key('ev_feature_doodle_shortHighRated')), findsOneWidget);
-        expect(find.byKey(const Key('ev_feature_doodle_uhdDolbyVision')), findsOneWidget);
-
         // Hero still uses EvOnImage with light onImage ink even in paper theme.
         final reasonCtx = tester.element(find.byKey(const Key('ev_hero_reason')));
         final heroTheme = EvTheme.of(reasonCtx);
         expect(heroTheme.isPaper, isTrue);
         expect(heroTheme.onImage, isTrue);
         expect(heroTheme.ink, const Color(0xFFF5F5F7));
+
+        // Paper theme: scrolling to both feature spreads shows hand-drawn doodle icons.
+        final homeScrollable = find.descendant(
+          of: find.byKey(const Key('ev_home_scroller')),
+          matching: find.byType(Scrollable),
+        ).first;
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('ev_feature_doodle_shortHighRated')),
+          400,
+          scrollable: homeScrollable,
+        );
+        expect(find.byKey(const Key('ev_feature_doodle_shortHighRated')), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('ev_feature_doodle_uhdDolbyVision')),
+          400,
+          scrollable: homeScrollable,
+        );
+        expect(find.byKey(const Key('ev_feature_doodle_uhdDolbyVision')), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -893,8 +934,6 @@ void main() {
         await h.prefs.update(const LocalPreferences(seriesSort: ShelfSort.score));
         await tester.pumpAndSettle();
         expect(h.data.homeCalls, [ShelfSort.added, ShelfSort.added, ShelfSort.score]);
-        expect(find.text('高分番剧一'), findsOneWidget);
-        expect(find.text('评分最高'), findsWidgets);
 
         // 4. Scrolling updates stage.scrollProgress and shell.topFade.
         await tester.drag(find.byKey(const Key('ev_home_scroller')), const Offset(0, -450));
@@ -903,8 +942,13 @@ void main() {
         expect(h.shell.scrolled, isTrue);
         expect(h.shell.topFade, greaterThan(0.5));
 
+        final homeScrollable = find.descendant(
+          of: find.byKey(const Key('ev_home_scroller')),
+          matching: find.byType(Scrollable),
+        ).first;
+
         // 5. Clicking a zone tile calls shell.openZone.
-        await tester.ensureVisible(find.byKey(const Key('ev_zone_tile_movie')));
+        await tester.scrollUntilVisible(find.byKey(const Key('ev_zone_tile_movie')), 300, scrollable: homeScrollable);
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('ev_zone_tile_movie')));
         await tester.pump();
@@ -920,7 +964,7 @@ void main() {
 
         // 7. Clicking feature spread 「看看这 N 部」 calls shell.openWall.
         final shortFeature = find.byKey(const Key('ev_feature_shortHighRated'));
-        await tester.ensureVisible(shortFeature);
+        await tester.scrollUntilVisible(shortFeature, 350, scrollable: homeScrollable);
         await tester.pumpAndSettle();
         expect(find.text('看看这 42 部'), findsOneWidget);
         await tester.tap(shortFeature);
@@ -929,6 +973,12 @@ void main() {
         final wallDest = h.shell.current as EvWallDestination;
         expect(wallDest.query.scope, isA<FeatureWallScope>());
         expect((wallDest.query.scope as FeatureWallScope).feature, HomeFeature.shortHighRated);
+        h.shell.goHome();
+
+        // Scroll to anime shelf to verify seriesSort=score content.
+        await tester.scrollUntilVisible(find.text('高分番剧一'), 400, scrollable: homeScrollable);
+        expect(find.text('高分番剧一'), findsOneWidget);
+        expect(find.text('评分最高'), findsWidgets);
       },
     );
 
@@ -947,22 +997,25 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
 
+        final scroller = tester.widget<ScrollView>(find.byKey(const Key('ev_home_scroller'))).controller!;
+        final homeScrollable = find.descendant(
+          of: find.byKey(const Key('ev_home_scroller')),
+          matching: find.byType(Scrollable),
+        ).first;
         final featureFinder = find.byKey(const Key('ev_home_section_short_feature'));
+
+        // Initially below the fold at scroll=0 -> lazily not even built yet!
+        expect(featureFinder, findsNothing);
+
+        // Scroll feature spread into view -> mounts, filters portrait posters, and animates.
+        await tester.scrollUntilVisible(featureFinder, 350, scrollable: homeScrollable);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
         final state = tester.state<EvFeatureSpreadState>(featureFinder);
 
         // Verify portrait-only filtering (only sp_1, sp_2, sp_3 pass; sp_land, sp_sq, sp_bd filtered out).
         final keptIds = state.portraitPosters.map((r) => r.id).toSet();
         expect(keptIds, {'poster_sp_1', 'poster_sp_2', 'poster_sp_3'});
-
-        // Initially below the fold at scroll=0 -> paused!
-        expect(state.isWallAnimating, isFalse);
-
-        // Scroll feature spread into view -> resumes animation and moves column transforms.
-        final scroller = tester.widget<SingleChildScrollView>(find.byKey(const Key('ev_home_scroller'))).controller!;
-        final featureTop = tester.getTopLeft(featureFinder).dy;
-        scroller.jumpTo(featureTop - 200);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 50));
         expect(state.isWallAnimating, isTrue);
 
         double col0Offset() =>
@@ -972,16 +1025,17 @@ void main() {
         final yAfter = col0Offset();
         expect((yAfter - yBefore).abs(), greaterThan(1.0));
 
-        // Scroll feature spread completely above the viewport -> pauses animation & freezes transform.
+        // Scroll feature spread completely above the viewport -> pauses animation (or unmounts lazily).
         scroller.jumpTo(scroller.position.maxScrollExtent);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
-        expect(state.isWallAnimating, isFalse);
-
-        final yFrozen1 = col0Offset();
-        await tester.pump(const Duration(seconds: 2));
-        final yFrozen2 = col0Offset();
-        expect(yFrozen2, equals(yFrozen1));
+        if (featureFinder.evaluate().isNotEmpty) {
+          expect(state.isWallAnimating, isFalse);
+          final yFrozen1 = col0Offset();
+          await tester.pump(const Duration(seconds: 2));
+          final yFrozen2 = col0Offset();
+          expect(yFrozen2, equals(yFrozen1));
+        }
       },
     );
 
@@ -1383,7 +1437,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final scroller = tester.widget<SingleChildScrollView>(find.byKey(const Key('ev_home_scroller'))).controller!;
+        final scroller = tester.widget<ScrollView>(find.byKey(const Key('ev_home_scroller'))).controller!;
         final heroFinder = find.byKey(const Key('ev_hero'));
         expect(scroller.offset, closeTo(0.0, 0.5));
 

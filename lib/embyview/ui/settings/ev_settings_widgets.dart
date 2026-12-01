@@ -160,8 +160,9 @@ class EvSettingsRow extends StatelessWidget {
   }
 }
 
-/// Toggle switch mirroring `.toggle` in `proto.css`.
-class EvToggle extends StatelessWidget {
+/// Toggle switch mirroring `.toggle` in `proto.css` with hover glow,
+/// elastic press scale, and thumb stretch feedback.
+class EvToggle extends StatefulWidget {
   const EvToggle({
     super.key,
     required this.value,
@@ -173,53 +174,133 @@ class EvToggle extends StatelessWidget {
   final String? semanticLabel;
 
   @override
+  State<EvToggle> createState() => _EvToggleState();
+}
+
+class _EvToggleState extends State<EvToggle> {
+  bool _pressed = false;
+
+  @override
+  void didUpdateWidget(EvToggle oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onChanged == null && _pressed) {
+      _pressed = false;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context);
+    final disableAnimations =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final enabled = widget.onChanged != null;
     final onColor = t.isPaper
         ? const Color(0xFFB5532F)
         : const Color(0xFF34C759);
+    final thumbSize = s.rem(1.3125);
+    final thumbWidth = _pressed && enabled ? thumbSize * 1.24 : thumbSize;
+
     return EvInteractive(
-      toggled: value,
-      label: semanticLabel,
-      enabled: onChanged != null,
-      onTap: onChanged == null ? null : () => onChanged!(!value),
-      builder: (_, _, focused) => Opacity(
-        opacity: onChanged != null ? 1.0 : 0.45,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 250),
-          curve: EvCurves.soft,
-          width: s.rem(2.875),
-          height: s.rem(1.6875),
-          padding: EdgeInsets.all(s.rem(0.1875)),
-          decoration: BoxDecoration(
-            color: value ? onColor : t.fill3,
-            borderRadius: BorderRadius.circular(999),
-            border: focused
-                ? Border.all(color: t.focusColor, width: 1.5)
-                : null,
-          ),
-          child: AnimatedAlign(
-            duration: EvDurations.normal,
-            curve: EvCurves.spring,
-            alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-            child: Container(
-              width: s.rem(1.3125),
-              height: s.rem(1.3125),
-              decoration: const BoxDecoration(
-                color: Color(0xFFFFFFFF),
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                    offset: Offset(0, 1),
-                    blurRadius: 3,
-                    color: Color.fromRGBO(0, 0, 0, 0.3),
+      toggled: widget.value,
+      label: widget.semanticLabel,
+      enabled: enabled,
+      pressScale: 1.0,
+      onPressedChanged: (pressed) {
+        if (_pressed != pressed) setState(() => _pressed = pressed);
+      },
+      onTap: enabled ? () => widget.onChanged!(!widget.value) : null,
+      builder: (_, hovered, focused) {
+        final activeHover = enabled && (hovered || focused);
+        final offColor = activeHover
+            ? (t.isPaper
+                  ? const Color(0xFFDAD7CC)
+                  : const Color.fromRGBO(245, 245, 247, 0.30))
+            : t.fill3;
+        final trackColor = widget.value
+            ? (activeHover
+                  ? (t.isPaper
+                        ? const Color(0xFFC45C36)
+                        : const Color(0xFF3FD265))
+                  : onColor)
+            : offColor;
+        final List<BoxShadow>? trackGlow = activeHover
+            ? [
+                BoxShadow(
+                  color: widget.value
+                      ? onColor.withValues(alpha: t.isPaper ? 0.28 : 0.34)
+                      : (t.isPaper
+                            ? const Color.fromRGBO(20, 20, 19, 0.08)
+                            : const Color.fromRGBO(255, 255, 255, 0.12)),
+                  blurRadius: 8,
+                  spreadRadius: 1,
+                ),
+              ]
+            : null;
+
+        return Opacity(
+          opacity: enabled ? 1.0 : 0.45,
+          child: AnimatedScale(
+            scale: !enabled
+                ? 1.0
+                : _pressed
+                ? 0.94
+                : activeHover
+                ? 1.03
+                : 1.0,
+            duration: disableAnimations
+                ? Duration.zero
+                : (_pressed
+                      ? const Duration(milliseconds: 100)
+                      : const Duration(milliseconds: 220)),
+            curve: _pressed ? EvCurves.soft : EvCurves.spring,
+            child: AnimatedContainer(
+              duration: disableAnimations
+                  ? Duration.zero
+                  : const Duration(milliseconds: 250),
+              curve: EvCurves.soft,
+              width: s.rem(2.875),
+              height: s.rem(1.6875),
+              padding: EdgeInsets.all(s.rem(0.1875)),
+              decoration: BoxDecoration(
+                color: trackColor,
+                borderRadius: BorderRadius.circular(999),
+                border: focused
+                    ? Border.all(color: t.focusColor, width: 1.5)
+                    : null,
+                boxShadow: trackGlow,
+              ),
+              child: AnimatedAlign(
+                duration: disableAnimations
+                    ? Duration.zero
+                    : EvDurations.normal,
+                curve: EvCurves.spring,
+                alignment: widget.value
+                    ? Alignment.centerRight
+                    : Alignment.centerLeft,
+                child: AnimatedContainer(
+                  duration: disableAnimations
+                      ? Duration.zero
+                      : const Duration(milliseconds: 160),
+                  curve: _pressed ? EvCurves.soft : EvCurves.spring,
+                  width: thumbWidth,
+                  height: thumbSize,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFFFF),
+                    borderRadius: BorderRadius.circular(999),
+                    boxShadow: const [
+                      BoxShadow(
+                        offset: Offset(0, 1),
+                        blurRadius: 3,
+                        color: Color.fromRGBO(0, 0, 0, 0.3),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

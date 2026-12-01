@@ -3,8 +3,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
@@ -416,8 +416,8 @@ void main() {
     final second = (await other.detail('b')).card.art.poster.layers.first.source;
     expect(first.art.poster.layers.first.source.cacheKey, isNot(second.cacheKey));
     expect(first.art.poster.layers.first.source.image, isNot(second.image));
-    expect((second.image as NetworkImage).url, isNot(contains('fixture-token')));
-    expect((second.image as NetworkImage).headers?['X-Emby-Token'], 'fixture-token');
+    expect((second.image as CachedNetworkImageProvider).url, isNot(contains('fixture-token')));
+    expect((second.image as CachedNetworkImageProvider).headers?['X-Emby-Token'], 'fixture-token');
   });
   test('first collection posters reuse reverse membership, numeric IDs and the detail order without N+1', () async {
     final f = Fixture();
@@ -980,14 +980,14 @@ void main() {
     f.hook = (o) async => o.path.endsWith('/Items/b') ? f.items.firstWhere((e) => e['Id'] == 'b') : null;
 
     final before = await f.data.detail('b');
-    final beforeImg = before.card.art.poster.layers.first.source.image as NetworkImage;
+    final beforeImg = before.card.art.poster.layers.first.source.image as CachedNetworkImageProvider;
     expect(beforeImg.url, startsWith('http://example.test/emby/'));
 
     // Simulate multi-address failover to a backup address on the same server/user session.
     f.client.baseUrl = 'https://backup.ts.net/emby';
 
     final after = await f.data.detail('b');
-    final afterImg = after.card.art.poster.layers.first.source.image as NetworkImage;
+    final afterImg = after.card.art.poster.layers.first.source.image as CachedNetworkImageProvider;
     expect(afterImg.url, startsWith('https://backup.ts.net/emby/'));
     expect(after.card.art.poster.layers.first.source.cacheKey, contains('https://backup.ts.net/emby'));
 
@@ -1025,12 +1025,12 @@ void main() {
       ('第二章', 0, const Duration(minutes: 10)),
     ]);
     final firstThumb = marks[0].thumbnail!;
-    final firstImg = firstThumb.image as NetworkImage;
+    final firstImg = firstThumb.image as CachedNetworkImageProvider;
     expect(firstThumb.id, 'chap1:Chapter:1');
     expect(firstImg.url, 'http://example.test/emby/Items/chap1/Images/Chapter/1?tag=tag-zero&maxWidth=480&UserId=u1');
     expect(firstImg.headers, {'X-Emby-Token': 'fixture-token'});
     expect(marks[1].thumbnail, isNull);
-    final thirdImg = marks[2].thumbnail!.image as NetworkImage;
+    final thirdImg = marks[2].thumbnail!.image as CachedNetworkImageProvider;
     expect(thirdImg.url, 'http://example.test/emby/Items/chap1/Images/Chapter/0?tag=tag-late&maxWidth=480&UserId=u1');
   });
 
@@ -1223,5 +1223,135 @@ void main() {
     expect(f.requests.any((r) => r.queryParameters['StudioIds'] == 'st1'), isTrue);
     final studioFacets = await f.data.wallFacets(studioQuery);
     expect(studioFacets.genres.map((g) => g.value), ['g1', 'g2']);
+  });
+
+  test('home parallelizes independent queries, coalesces zones, skips catalog on BoxSet/title sort, and bounds feature queries', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+    var active = 0;
+    var peak = 0;
+    var viewRequests = 0;
+    final boxSetItem = {
+      'Id': 'box1',
+      'Name': '三部曲合集',
+      'Type': 'BoxSet',
+      'ImageTags': {'Primary': 'box_p'},
+      'BackdropImageTags': ['box_b'],
+    };
+    f.hook = (o) async {
+      active++;
+      if (active > peak) peak = active;
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      active--;
+      if (o.path.endsWith('/Views')) {
+        viewRequests++;
+        return {
+          'Items': [
+            {'Id': 'movies', 'Name': '电影', 'CollectionType': 'movies'},
+            {'Id': 'series', 'Name': '剧集', 'CollectionType': 'tvshows'},
+            {'Id': 'boxes', 'Name': '合集', 'CollectionType': 'boxsets'},
+          ],
+        };
+      }
+      if (o.path.endsWith('/Items') && o.queryParameters['ParentId'] == 'boxes') {
+        return {'Items': [boxSetItem], 'TotalRecordCount': 1};
+      }
+      if (o.path.endsWith('/Items') && o.queryParameters['ParentId'] == 'series') {
+        return {
+          'Items': [
+            {
+              'Id': 's1',
+              'Name': '剧集一',
+              'Type': 'Series',
+              'CommunityRating': 8.8,
+              'ImageTags': {'Primary': 'sp1', 'Thumb': 'st1', 'Logo': 'sl1'},
+              'BackdropImageTags': ['sb1'],
+            },
+          ],
+          'TotalRecordCount': 1,
+        };
+      }
+      return null;
+    };
+
+    // Concurrent EvShell.zones() + EvHomePage.home(seriesSort: title) must coalesce zones() and run in parallel.
+    final (shellZones, home) = await (
+      f.data.zones(),
+      f.data.home(seriesSort: ShelfSort.title),
+    ).wait;
+
+    expect(viewRequests, 1);
+    expect(shellZones.length, 3);
+    expect(home.zones.length, 3);
+    expect(peak, greaterThanOrEqualTo(2));
+    expect(home.collections?.items.single.id, 'box1');
+    // Must NEVER trigger full _catalog() (which requests Collections or Series,Episode or Limit: 500) during home().
+    expect(
+      f.requests.any((r) => (r.queryParameters['Limit'] as int? ?? 0) >= 500),
+      isFalse,
+    );
+    expect(
+      f.requests.any((r) => r.queryParameters['Fields'].toString().contains('Collections')),
+      isFalse,
+    );
+    // Home shelf queries omit heavy People/Studios/Taglines fields.
+    final homeItemRequests = f.requests.where((r) => r.path.endsWith('/Items')).toList();
+    expect(
+      homeItemRequests.any((r) => r.queryParameters['Fields'].toString().contains('People')),
+      isFalse,
+    );
+
+    // Artwork uses CachedNetworkImageProvider with sized maxWidth per role.
+    final seriesCard = home.series!.items.single;
+    final posterImg = seriesCard.art.poster.layers.first.source.image as CachedNetworkImageProvider;
+    final thumbImg = seriesCard.art.landscape.layers.first.source.image as CachedNetworkImageProvider;
+    final stageImg = seriesCard.art.stage.layers.first.source.image as CachedNetworkImageProvider;
+    final logoImg = seriesCard.art.logo!.image as CachedNetworkImageProvider;
+    expect(posterImg.url, contains('maxWidth=480'));
+    expect(thumbImg.url, contains('maxWidth=640'));
+    expect(stageImg.url, contains('maxWidth=1280'));
+    expect(logoImg.url, contains('maxWidth=600'));
+    expect(posterImg.url, isNot(contains('fixture-token')));
+    expect(posterImg.headers?['X-Emby-Token'], 'fixture-token');
+  });
+
+  test('EmbyMediaData enforces per-request timeout and converts stalled requests to retryable network failure', () async {
+    final completer = Completer<void>();
+    final client = EmbyMediaServerClient(
+      baseUrl: 'http://example.test/emby',
+      deviceInfo: const DeviceInfo(id: 'test', name: 'test', appName: 'test', appVersion: '1'),
+      interceptors: [
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            options.cancelToken?.whenCancel.then((err) {
+              handler.reject(err);
+            });
+            // Never resolves unless cancelled by request timeout.
+            completer.future.then((_) {});
+          },
+        ),
+      ],
+    )
+      ..userId = 'u1'
+      ..accessToken = 'tok';
+
+    final data = EmbyMediaData(
+      client: client,
+      requestTimeout: const Duration(milliseconds: 50),
+    );
+    addTearDown(() {
+      if (!completer.isCompleted) completer.complete();
+      data.dispose();
+      client.dispose();
+    });
+
+    await expectLater(
+      data.zones(),
+      throwsA(
+        isA<EmbyViewFailure>()
+            .having((e) => e.code, 'code', 'network')
+            .having((e) => e.retryable, 'retryable', isTrue),
+      ),
+    );
   });
 }

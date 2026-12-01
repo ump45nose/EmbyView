@@ -75,10 +75,12 @@ class BackdropTextSelector {
     _inFlight.clear();
   }
 
-  Future<void> _ensureLoaded() {
+  Future<void> ensureLoaded() {
     if (_loaded) return Future.value();
     return _loadFuture ??= _readCache();
   }
+
+  Future<void> _ensureLoaded() => ensureLoaded();
 
   Future<void> _readCache() async {
     try {

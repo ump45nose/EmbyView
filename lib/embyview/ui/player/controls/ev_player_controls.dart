@@ -10,6 +10,7 @@ import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_popovers.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_scrub_bar.dart';
 import 'package:moonfin/embyview/ui/player/learning/ev_learning_controller.dart';
+import 'package:moonfin/embyview/ui/player/overlays/ev_download_speed_overlays.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
 const _kClear = Color(0x00000000);
@@ -47,6 +48,7 @@ class EvPlayerControls extends StatefulWidget {
     this.onToggleLock,
     this.statsOpen = false,
     this.onToggleStats,
+    this.downloadSpeedDisplay = DownloadSpeedDisplayMode.always,
     this.onToggleInfo,
     this.onToggleSheetTab,
     this.onTogglePopover,
@@ -81,6 +83,7 @@ class EvPlayerControls extends StatefulWidget {
   final AiRun? aiRun;
   final bool flashAuroraTip, visible, panelOpen, sheetOpen, hasEpisodes;
   final bool pauseCardVisible, infoOpen, screenLocked, statsOpen;
+  final DownloadSpeedDisplayMode downloadSpeedDisplay;
   final EvPlayerPopoverKind? activePopover;
   final VoidCallback? onToggleLock, onToggleStats, onToggleInfo;
   final ValueChanged<String>? onToggleSheetTab;
@@ -420,6 +423,15 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
         : (item?.title.trim() ?? '');
     final meta = evPlayerEpisodeMeta(item, snap.target);
     final leftPad = snap.fullscreen ? s.rem(1.5) : s.rem(5.75);
+    final speedBytes = snap.downloadSpeedBytesPerSec;
+    final speedText = evFormatDownloadSpeed(speedBytes);
+    final showSpeedPill =
+        speedBytes != null &&
+        speedText != null &&
+        (widget.downloadSpeedDisplay == DownloadSpeedDisplayMode.always ||
+            (widget.downloadSpeedDisplay ==
+                    DownloadSpeedDisplayMode.bufferingOnly &&
+                snap.phase == PlaybackPhase.buffering));
 
     return AnimatedPositioned(
       duration: _kMs350,
@@ -492,6 +504,33 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
               ),
             ),
             SizedBox(width: s.rem(1.0)),
+            if (showSpeedPill) ...[
+              _Btn(
+                key: const Key('ev_player_speed_pill'),
+                label: '下载速度 $speedText',
+                tooltip: '播放统计 · 下载速度',
+                preferBelow: true,
+                selected: widget.statsOpen,
+                hoverScale: 1.04,
+                pressScale: 0.94,
+                onTap: widget.onToggleStats,
+                builder: (hov) => _GlassPill(
+                  height: s.rem(2.75),
+                  padding: EdgeInsets.symmetric(horizontal: s.rem(0.75)),
+                  hovered: hov,
+                  active: widget.statsOpen,
+                  child: EvDownloadSpeedReadout(
+                    bytesPerSec: speedBytes,
+                    phase: snap.phase,
+                    label: speedText,
+                    iconSize: s.rem(1.0),
+                    fontSize: s.font(0.875),
+                    spacing: s.rem(0.32),
+                  ),
+                ),
+              ),
+              SizedBox(width: s.rem(0.6)),
+            ],
             _Btn(
               key: const Key('ev_player_tech_pill'),
               label: '播放统计',

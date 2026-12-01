@@ -215,6 +215,7 @@ class PlaybackSnapshot {
     this.position = Duration.zero,
     this.duration,
     this.bufferedUntil = Duration.zero,
+    this.downloadSpeedBytesPerSec,
     this.mediaSourceId,
     this.quality,
     this.chapters = const [],
@@ -252,6 +253,9 @@ class PlaybackSnapshot {
   final Duration position;
   final Duration? duration;
   final Duration bufferedUntil;
+
+  /// Real-time source download rate in bytes/sec, or `null` when unavailable.
+  final int? downloadSpeedBytesPerSec;
   final String? mediaSourceId;
   final MediaQuality? quality;
   final List<ChapterMark> chapters;

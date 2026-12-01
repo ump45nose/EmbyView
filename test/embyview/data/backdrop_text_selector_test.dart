@@ -1,4 +1,5 @@
 // dart format width=120
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -209,37 +210,48 @@ void main() {
     expect(restartedCalls, 0);
   });
 
-  test('resolves clean backdrops up front for home hero, zone stage, and zone tiles without flicker', () async {
+  test('home returns immediately without blocking on backdrop OCR, while background prefetch warms subsequent loads', () async {
     final items = [
       _movie('h1', 'HeroTextFirst', ['h1_text', 'h1_clean'], rating: 9.5),
       _movie('h2', 'HeroCleanFirst', ['h2_clean', 'h2_text'], rating: 9.0),
     ];
     final client = _makeClient(items: items);
     final calls = <String>[];
+    final gate = Completer<void>();
     final data = EmbyMediaData(
       client: client,
       serverId: 'srv-home',
+      backdropPrefetchDelay: Duration.zero,
       backdropTextDetector: (uri, _) async {
         final tag = uri.queryParameters['tag']!;
         calls.add(tag);
+        await gate.future;
         return tag.endsWith('_text');
       },
     );
     addTearDown(() {
+      if (!gate.isCompleted) gate.complete();
       data.dispose();
       client.dispose();
     });
 
+    // home() must complete immediately without waiting for slow OCR detection.
     final home = await data.home(seriesSort: ShelfSort.score);
-    expect(home.zones.single.art?.id, 'h1:Backdrop:1');
-    expect(home.recommendations.first.card.art.stage.layers.first.source.id, 'h1:Backdrop:1');
+    expect(home.zones.single.art?.id, 'h1:Backdrop:0');
+    expect(home.recommendations.first.card.art.stage.layers.first.source.id, 'h1:Backdrop:0');
     expect(home.recommendations[1].card.art.stage.layers.first.source.id, 'h2:Backdrop:0');
 
-    final countAfterHome = calls.length;
+    // Allow background detection to finish and populate cache.
+    gate.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(calls, containsAll(['h1_text', 'h1_clean', 'h2_clean']));
+
+    // Subsequent loads read cached verdicts synchronously with zero extra OCR calls.
+    final countAfterPrefetch = calls.length;
     final zone = await data.zone('movies');
     expect(zone.zone.art?.id, 'h1:Backdrop:1');
     expect(zone.recommendations.first.card.art.stage.layers.first.source.id, 'h1:Backdrop:1');
-    expect(calls.length, countAfterHome);
+    expect(calls.length, countAfterPrefetch);
   });
 
   test('treats detector failure as unknown without poisoning cache or demoting index 0', () async {

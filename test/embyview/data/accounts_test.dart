@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/painting.dart' show NetworkImage;
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/auth/models/server.dart';
 import 'package:moonfin/auth/models/user.dart';
@@ -713,7 +713,7 @@ void main() {
     // 1. Initial avatar uses active server address + X-Emby-Token header.
     final avatar1 = accounts.snapshot.current?.avatar;
     expect(avatar1, isNotNull);
-    final img1 = avatar1!.image as NetworkImage;
+    final img1 = avatar1!.image as CachedNetworkImageProvider;
     expect(
       img1.url,
       'http://nas.local:8096/Users/old/Images/Primary?tag=tag-v1&maxWidth=256',
@@ -728,7 +728,7 @@ void main() {
         .firstWhere((p) => p.id == 'server/new')
         .avatar;
     expect(newProfileAvatar, isNotNull);
-    expect((newProfileAvatar!.image as NetworkImage).headers, isNull);
+    expect((newProfileAvatar!.image as CachedNetworkImageProvider).headers, isNull);
 
     // 2. Switching active server address updates avatar URL & cacheKey.
     await accounts.setServerAddresses(const [
@@ -739,7 +739,7 @@ void main() {
     final avatar2 = accounts.snapshot.current?.avatar;
     expect(avatar2, isNotNull);
     expect(
-      (avatar2!.image as NetworkImage).url,
+      (avatar2!.image as CachedNetworkImageProvider).url,
       'https://nas.tail.ts.net/Users/old/Images/Primary?tag=tag-v1&maxWidth=256',
     );
     expect(avatar2.cacheKey, isNot(avatar1.cacheKey));
@@ -753,7 +753,7 @@ void main() {
     final updatedSnap = await updatedTagFuture.timeout(const Duration(seconds: 2));
     expect(store.getUser('server', 'old')?.imageTag, 'tag-v2');
     expect(
-      (updatedSnap.current!.avatar!.image as NetworkImage).url,
+      (updatedSnap.current!.avatar!.image as CachedNetworkImageProvider).url,
       'https://nas.tail.ts.net/Users/old/Images/Primary?tag=tag-v2&maxWidth=256',
     );
 

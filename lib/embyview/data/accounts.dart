@@ -1,8 +1,8 @@
 import 'dart:async';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show listEquals;
-import 'package:flutter/painting.dart' show NetworkImage;
 import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
 import 'package:uuid/uuid.dart';
@@ -17,6 +17,7 @@ import '../../auth/store/authentication_store.dart';
 import '../../auth/store/credential_store.dart';
 import '../../data/services/connectivity_service.dart';
 import '../../data/services/media_server_client_factory.dart';
+import '../../util/image_fetch_priority.dart';
 import '../contracts/accounts.dart';
 import '../contracts/common.dart';
 import '../contracts/internal/authorized_resources.dart';
@@ -201,13 +202,21 @@ class MoonfinEmbyViewAccounts implements EmbyViewAccounts {
     final url =
         '$cleanBase/Users/${Uri.encodeComponent(user.id)}/Images/Primary'
         '?tag=${Uri.encodeComponent(tag)}&maxWidth=256';
+    final cacheKey = 'user_avatar|$cleanBase|${user.id}|$tag';
     final token = user.accessToken.trim();
     return AuthorizedArtworkRef(
       id: 'user:${user.id}:Primary',
-      cacheKey: 'user_avatar|$cleanBase|${user.id}|$tag',
-      image: NetworkImage(
+      cacheKey: cacheKey,
+      image: CachedNetworkImageProvider(
         url,
-        headers: token.isNotEmpty ? {'X-Emby-Token': token} : null,
+        cacheKey: cacheKey,
+        headers: token.isNotEmpty
+            ? artworkFetchHeaders(
+                url,
+                ImageFetchPriority.normal,
+                headers: {'X-Emby-Token': token},
+              )
+            : null,
       ),
     );
   }

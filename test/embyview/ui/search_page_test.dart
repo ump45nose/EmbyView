@@ -820,7 +820,9 @@ void main() {
       final horizFinder = find.descendant(
         of: shelfFinder,
         matching: find.byWidgetPredicate(
-          (w) => w is SingleChildScrollView && w.scrollDirection == Axis.horizontal,
+          (w) =>
+              (w is SingleChildScrollView && w.scrollDirection == Axis.horizontal) ||
+              (w is ListView && w.scrollDirection == Axis.horizontal),
         ),
       );
       expect(horizFinder, findsOneWidget);
@@ -842,7 +844,10 @@ void main() {
       expect(tester.widget<AnimatedOpacity>(opacityFinder).opacity, 0.0);
 
       // Horizontal scroll reveals scrollbar transiently, then fades out after 900ms idle timeout.
-      final sc = tester.widget<SingleChildScrollView>(horizFinder).controller!;
+      final horizWidget = tester.widget(horizFinder);
+      final sc = horizWidget is SingleChildScrollView
+          ? horizWidget.controller!
+          : (horizWidget as ListView).controller!;
       sc.jumpTo(120);
       await tester.pump();
       expect(tester.widget<AnimatedOpacity>(opacityFinder).opacity, 1.0);

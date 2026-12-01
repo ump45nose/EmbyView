@@ -370,6 +370,9 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
     Color sub,
   ) {
     final stats = widget.snapshot.stats;
+    final downloadSpeed = evFormatDownloadSpeed(
+      widget.snapshot.downloadSpeedBytesPerSec,
+    );
     if (stats == null) {
       final fallbackRows = <(String, Widget)>[];
       final quality = widget.snapshot.quality;
@@ -382,6 +385,9 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
       }
       if (quality?.audioLabel?.trim().isNotEmpty == true) {
         fallbackRows.add(('音频', _valText(t, s, quality!.audioLabel!.trim(), ink)));
+      }
+      if (downloadSpeed != null) {
+        fallbackRows.add(('下载速度', _valText(t, s, downloadSpeed, ink)));
       }
       final origin = _formatOrigin(quality?.origin);
       if (origin != null) {
@@ -407,6 +413,9 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
     final totalBps = evFormatBitrateBps(_totalBitrate(stats));
     if (totalBps != null) {
       playRows.add(('总码率', _valText(t, s, totalBps, ink)));
+    }
+    if (downloadSpeed != null) {
+      playRows.add(('下载速度', _valText(t, s, downloadSpeed, ink)));
     }
     final origin = _formatOrigin(stats.origin ?? widget.snapshot.quality?.origin);
     if (origin != null) {

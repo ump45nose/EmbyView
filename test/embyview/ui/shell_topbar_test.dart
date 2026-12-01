@@ -1151,7 +1151,7 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
         await tester.pump();
 
-        final scroller = tester.widget<SingleChildScrollView>(find.byKey(const Key('ev_home_scroller'))).controller!;
+        final scroller = tester.widget<ScrollView>(find.byKey(const Key('ev_home_scroller'))).controller!;
         expect(scroller.offset, closeTo(0.0, 0.5));
 
         final focusedCardNode = FocusManager.instance.primaryFocus;
@@ -1177,8 +1177,18 @@ void main() {
         expect(focusedCardNode.hasFocus, isTrue);
 
         // Now scroll down to a lower shelf, focus a card there, open detail, and Esc back -> both scroll and focus restore.
-        scroller.jumpTo(520);
+        final homeScrollable = find.descendant(
+          of: find.byKey(const Key('ev_home_scroller')),
+          matching: find.byType(Scrollable),
+        ).first;
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('ev_home_section_recent')),
+          350,
+          scrollable: homeScrollable,
+        );
         await tester.pump();
+        final recentOffset = scroller.offset;
+        expect(recentOffset, greaterThan(0));
         final recentCardFinder = find.descendant(
           of: find.byKey(const Key('ev_home_section_recent')),
           matching: find.byType(EvCard),
@@ -1203,7 +1213,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 120));
         expect(find.byKey(const Key('ev_topbar_back')), findsNothing);
-        expect(scroller.offset, closeTo(520.0, 1.0));
+        expect(scroller.offset, closeTo(recentOffset, 1.0));
         expect(recentNode.hasFocus, isTrue);
       },
     );

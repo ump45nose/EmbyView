@@ -272,6 +272,7 @@ class MachinePreferences implements EmbyViewPreferences {
     'hideOverview': p.hideUnwatchedOverview,
     'preResolve115': p.preResolve115,
     'readAheadBytes': p.readAheadBytes,
+    'downloadSpeedDisplay': p.downloadSpeedDisplay.name,
     'autoPlayNext': p.autoPlayNext,
     'defaultVersionRule': p.defaultVersionRule.name,
     'warnHighBitrateOnExternalNetwork': p.warnHighBitrateOnExternalNetwork,
@@ -338,6 +339,11 @@ class MachinePreferences implements EmbyViewPreferences {
       hideUnwatchedOverview: p['hideOverview'] as bool,
       preResolve115: p['preResolve115'] as bool,
       readAheadBytes: (p['readAheadBytes'] as int).clamp(0, 1024 * 1024 * 1024),
+      downloadSpeedDisplay: _enum(
+        DownloadSpeedDisplayMode.values,
+        p['downloadSpeedDisplay'],
+        d.downloadSpeedDisplay,
+      ),
       autoPlayNext: p['autoPlayNext'] as bool,
       defaultVersionRule: _enum(
         DefaultVersionRule.values,

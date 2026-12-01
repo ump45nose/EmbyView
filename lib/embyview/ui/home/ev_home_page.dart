@@ -468,10 +468,10 @@ class _EvHomePageState extends State<EvHomePage> {
       _previewCard.value = null;
       scope.shell.cacheHome(scope.services.sessionId, data, result);
       _setHasVisibleLibraries(scope.shell, true);
-      if (refreshZones) {
+      if (refreshZones || scope.shell.zones.isEmpty) {
         if (result.zones.isNotEmpty) {
           scope.shell.setZones(result.zones);
-        } else {
+        } else if (refreshZones) {
           unawaited(() async {
             try {
               final loaded = await data.zones();
@@ -690,78 +690,87 @@ class _EvHomePageState extends State<EvHomePage> {
       );
     }
 
+    final sectionBuilders = home != null ? _buildSectionBuilders(theme, home) : const <WidgetBuilder>[];
+
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-      child: SingleChildScrollView(
+      child: CustomScrollView(
         key: const Key('ev_home_scroller'),
         controller: _scrollController,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (_loading && home == null)
-              SizedBox(height: math.max(0.0, scale.vh(100) - scale.peek))
-            else
-              Focus(
-                focusNode: _heroFocusHost,
-                canRequestFocus: false,
-                skipTraversal: true,
-                onFocusChange: (focused) {
-                  _heroFocused = focused;
-                  if (focused) {
-                    _clearInteractionTimer?.cancel();
-                    _clearInteractionTimer = null;
-                  } else if (_hoveredCard == null && _focusedCard == null && _activeInteractionCardId != null) {
-                    _scheduleClearInteraction(_activeInteractionCardId!);
-                  }
-                },
-                child: ValueListenableBuilder<MediaCard?>(
-                  valueListenable: _previewCard,
-                  builder: (_, preview, _) => EvHero(
-                  recommendations: home?.recommendations ?? const [],
-                  previewCard: preview,
-                  defaultReasonLabel: '今日推荐',
-                  enableAutoRotate: widget.enableAnimations,
-                  pauseAutoRotate: _hoverPaused,
-                  onActiveChanged: (rec) {
-                    _activeHero = rec;
-                    final scope = _scope;
-                    if (scope != null && scope.shell.current is EvHomeDestination) {
-                      scope.stage.setBaseBackdrop(rec.card.art.stage);
-                    }
-                    _syncBrowseBgm(scope);
-                  },
-                  onDetail: () {
-                    final card = _previewCard.value ?? _activeHero?.card;
-                    if (card != null) _openDetail(card);
-                  },
-                  onPlay: (rec, origin) =>
-                      _play(rec.resume?.target ?? PlayTarget(itemId: rec.card.id), rec.card.art, origin: origin),
+        scrollCacheExtent: const ScrollCacheExtent.pixels(300.0),
+        slivers: [
+          SliverToBoxAdapter(
+            child: _loading && home == null
+                ? SizedBox(height: math.max(0.0, scale.vh(100) - scale.peek))
+                : Focus(
+                    focusNode: _heroFocusHost,
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onFocusChange: (focused) {
+                      _heroFocused = focused;
+                      if (focused) {
+                        _clearInteractionTimer?.cancel();
+                        _clearInteractionTimer = null;
+                      } else if (_hoveredCard == null && _focusedCard == null && _activeInteractionCardId != null) {
+                        _scheduleClearInteraction(_activeInteractionCardId!);
+                      }
+                    },
+                    child: ValueListenableBuilder<MediaCard?>(
+                      valueListenable: _previewCard,
+                      builder: (_, preview, _) => EvHero(
+                        recommendations: home?.recommendations ?? const [],
+                        previewCard: preview,
+                        defaultReasonLabel: '今日推荐',
+                        enableAutoRotate: widget.enableAnimations,
+                        pauseAutoRotate: _hoverPaused,
+                        onActiveChanged: (rec) {
+                          _activeHero = rec;
+                          final scope = _scope;
+                          if (scope != null && scope.shell.current is EvHomeDestination) {
+                            scope.stage.setBaseBackdrop(rec.card.art.stage);
+                          }
+                          _syncBrowseBgm(scope);
+                        },
+                        onDetail: () {
+                          final card = _previewCard.value ?? _activeHero?.card;
+                          if (card != null) _openDetail(card);
+                        },
+                        onPlay: (rec, origin) =>
+                            _play(rec.resume?.target ?? PlayTarget(itemId: rec.card.id), rec.card.art, origin: origin),
+                      ),
+                    ),
+                  ),
+          ),
+          if (_loading && home == null)
+            SliverPadding(
+              padding: EdgeInsets.only(bottom: scale.rem(6.0)),
+              sliver: const SliverToBoxAdapter(
+                child: Column(
+                  key: Key('ev_home_skeletons'),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    EvShelfSkeleton(style: EvCardStyle.landscape, count: 5),
+                    EvShelfSkeleton(style: EvCardStyle.poster, count: 9),
+                    EvShelfSkeleton(style: EvCardStyle.poster, count: 9),
+                  ],
                 ),
               ),
-              ),
-            Padding(
+            )
+          else if (home != null)
+            SliverPadding(
               padding: EdgeInsets.only(bottom: scale.rem(6.0)),
-              child: _loading && home == null
-                  ? const Column(
-                      key: Key('ev_home_skeletons'),
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        EvShelfSkeleton(style: EvCardStyle.landscape, count: 5),
-                        EvShelfSkeleton(style: EvCardStyle.poster, count: 9),
-                        EvShelfSkeleton(style: EvCardStyle.poster, count: 9),
-                      ],
-                    )
-                  : home != null
-                  ? _buildSections(theme, home)
-                  : const SizedBox.shrink(),
+              sliver: SliverList.builder(
+                key: const Key('ev_home_sections'),
+                itemCount: sectionBuilders.length,
+                itemBuilder: (context, index) => sectionBuilders[index](context),
+              ),
             ),
-          ],
-        ),
+        ],
       ),
     );
   }
 
-  Widget _buildSections(EvTheme theme, HomeData home) {
+  List<WidgetBuilder> _buildSectionBuilders(EvTheme theme, HomeData home) {
     final sortLabel = switch (_seriesSort) {
       ShelfSort.added => '最近添加',
       ShelfSort.score => '评分最高',
@@ -797,85 +806,81 @@ class _EvHomePageState extends State<EvHomePage> {
       onTap: () => _scope?.shell.openWall(sp.query, title: title.replaceAll('\n', '')),
     );
 
-    return Column(
-      key: const Key('ev_home_sections'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (home.continueWatching.isNotEmpty)
-          EvShelf(
-            key: const Key('ev_home_section_continue'),
-            title: '继续观看',
-            resumeItems: home.continueWatching,
-            style: EvCardStyle.landscape,
-            onCardTap: _openDetail,
-            onCardPlay: (c) => _play(resumeById[c.id]?.target ?? PlayTarget(itemId: c.id), c.art),
-            onCardHoverChanged: _onCardHover,
-            onCardFocusChanged: _onCardFocus,
-          ),
-        if (home.zones.isNotEmpty)
-          EvZoneStrip(
-            key: const Key('ev_home_section_zones'),
-            zones: home.zones,
-            onZoneTap: (z) => _scope?.shell.openZone(z.id),
-            onManageZones: () => _scope?.shell.onManageZones?.call(),
-          ),
-        if (home.shortHighRated != null && home.shortHighRated!.total > 0)
-          feature(
-            const Key('ev_home_section_short_feature'),
-            home.shortHighRated!,
-            '100 分钟以内\n的高分电影',
-            theme.movie,
-            EvIcons.illClock,
-          ),
-        if (home.recentMovies != null && home.recentMovies!.items.isNotEmpty)
-          shelf(
-            const Key('ev_home_section_recent'),
-            home.recentMovies!,
-            EvCardStyle.poster,
-            title: '最近添加',
-            badge: home.recentMovies!.title.isNotEmpty && home.recentMovies!.title != '最近添加'
-                ? home.recentMovies!.title
-                : '电影',
-          ),
-        if (home.anime != null && home.anime!.items.isNotEmpty)
-          shelf(
-            const Key('ev_home_section_anime'),
-            home.anime!,
-            EvCardStyle.poster,
-            title: home.anime!.title.isNotEmpty ? home.anime!.title : '番剧',
-            badge: sortLabel,
-          ),
-        if (home.uhdDolbyVision != null && home.uhdDolbyVision!.total > 0)
-          feature(
-            const Key('ev_home_section_dv_feature'),
-            home.uhdDolbyVision!,
-            '4K 杜比视界',
-            theme.tv,
-            EvIcons.illTv,
-          ),
-        if (home.series != null && home.series!.items.isNotEmpty)
-          shelf(
-            const Key('ev_home_section_series'),
-            home.series!,
-            EvCardStyle.poster,
-            title: home.series!.title.isNotEmpty ? home.series!.title : '剧集',
-            badge: sortLabel,
-          ),
-        if (home.collections != null && home.collections!.items.isNotEmpty)
-          shelf(
-            const Key('ev_home_section_collections'),
-            home.collections!,
-            EvCardStyle.collection,
-            title: home.collections!.title.isNotEmpty ? home.collections!.title : '合集',
-          ),
-        if (home.documentaries != null && home.documentaries!.items.isNotEmpty)
-          shelf(
-            const Key('ev_home_section_docs'),
-            home.documentaries!,
-            EvCardStyle.landscape,
-            title: home.documentaries!.title.isNotEmpty ? home.documentaries!.title : '纪录片',
-          ),
-      ],
-    );
+    return <WidgetBuilder>[
+      if (home.continueWatching.isNotEmpty)
+        (_) => EvShelf(
+          key: const Key('ev_home_section_continue'),
+          title: '继续观看',
+          resumeItems: home.continueWatching,
+          style: EvCardStyle.landscape,
+          onCardTap: _openDetail,
+          onCardPlay: (c) => _play(resumeById[c.id]?.target ?? PlayTarget(itemId: c.id), c.art),
+          onCardHoverChanged: _onCardHover,
+          onCardFocusChanged: _onCardFocus,
+        ),
+      if (home.zones.isNotEmpty)
+        (_) => EvZoneStrip(
+          key: const Key('ev_home_section_zones'),
+          zones: home.zones,
+          onZoneTap: (z) => _scope?.shell.openZone(z.id),
+          onManageZones: () => _scope?.shell.onManageZones?.call(),
+        ),
+      if (home.shortHighRated != null && home.shortHighRated!.total > 0)
+        (_) => feature(
+          const Key('ev_home_section_short_feature'),
+          home.shortHighRated!,
+          '100 分钟以内\n的高分电影',
+          theme.movie,
+          EvIcons.illClock,
+        ),
+      if (home.recentMovies != null && home.recentMovies!.items.isNotEmpty)
+        (_) => shelf(
+          const Key('ev_home_section_recent'),
+          home.recentMovies!,
+          EvCardStyle.poster,
+          title: '最近添加',
+          badge: home.recentMovies!.title.isNotEmpty && home.recentMovies!.title != '最近添加'
+              ? home.recentMovies!.title
+              : '电影',
+        ),
+      if (home.anime != null && home.anime!.items.isNotEmpty)
+        (_) => shelf(
+          const Key('ev_home_section_anime'),
+          home.anime!,
+          EvCardStyle.poster,
+          title: home.anime!.title.isNotEmpty ? home.anime!.title : '番剧',
+          badge: sortLabel,
+        ),
+      if (home.uhdDolbyVision != null && home.uhdDolbyVision!.total > 0)
+        (_) => feature(
+          const Key('ev_home_section_dv_feature'),
+          home.uhdDolbyVision!,
+          '4K 杜比视界',
+          theme.tv,
+          EvIcons.illTv,
+        ),
+      if (home.series != null && home.series!.items.isNotEmpty)
+        (_) => shelf(
+          const Key('ev_home_section_series'),
+          home.series!,
+          EvCardStyle.poster,
+          title: home.series!.title.isNotEmpty ? home.series!.title : '剧集',
+          badge: sortLabel,
+        ),
+      if (home.collections != null && home.collections!.items.isNotEmpty)
+        (_) => shelf(
+          const Key('ev_home_section_collections'),
+          home.collections!,
+          EvCardStyle.collection,
+          title: home.collections!.title.isNotEmpty ? home.collections!.title : '合集',
+        ),
+      if (home.documentaries != null && home.documentaries!.items.isNotEmpty)
+        (_) => shelf(
+          const Key('ev_home_section_docs'),
+          home.documentaries!,
+          EvCardStyle.landscape,
+          title: home.documentaries!.title.isNotEmpty ? home.documentaries!.title : '纪录片',
+        ),
+    ];
   }
 }

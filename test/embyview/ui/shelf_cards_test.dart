@@ -868,5 +868,30 @@ void main() {
       );
       expect(img.fit, BoxFit.cover);
     });
+
+    testWidgets('EvShelf lazily builds only visible and adjacent cards instead of mounting all items', (tester) async {
+      const size = Size(1440, 900);
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final items = List.generate(30, (i) => _card('lazy_$i', title: '影片 $i'));
+      await tester.pumpWidget(
+        _harness(
+          size: size,
+          child: EvShelf(
+            title: '懒加载货架',
+            items: items,
+            style: EvCardStyle.poster,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final mountedCards = find.byType(EvCard).evaluate().length;
+      expect(mountedCards, greaterThan(0));
+      expect(mountedCards, lessThan(15));
+    });
   });
 }

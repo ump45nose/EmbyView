@@ -12,6 +12,8 @@ enum SecretKind { openAi, assrt, openSubtitles }
 
 enum SubtitleAutoMode { always, foreignOnly, off }
 
+enum DownloadSpeedDisplayMode { off, bufferingOnly, always }
+
 enum BrowseBgmMode { off, movieTheme, preset }
 
 enum BrowseBgmPreset { cinemaNight, warmPaper, custom }
@@ -170,6 +172,7 @@ class LocalPreferences {
     this.hideUnwatchedOverview = true,
     this.preResolve115 = true,
     this.readAheadBytes = 256 * 1024 * 1024,
+    this.downloadSpeedDisplay = DownloadSpeedDisplayMode.always,
     this.autoPlayNext = true,
     this.defaultVersionRule = DefaultVersionRule.bestQuality,
     this.warnHighBitrateOnExternalNetwork = true,
@@ -218,6 +221,7 @@ class LocalPreferences {
   final bool hideUnwatchedOverview;
   final bool preResolve115;
   final int readAheadBytes;
+  final DownloadSpeedDisplayMode downloadSpeedDisplay;
   final bool autoPlayNext;
   final DefaultVersionRule defaultVersionRule;
   final bool warnHighBitrateOnExternalNetwork;
@@ -261,6 +265,7 @@ class LocalPreferences {
     bool? hideUnwatchedOverview,
     bool? preResolve115,
     int? readAheadBytes,
+    DownloadSpeedDisplayMode? downloadSpeedDisplay,
     bool? autoPlayNext,
     DefaultVersionRule? defaultVersionRule,
     bool? warnHighBitrateOnExternalNetwork,
@@ -307,6 +312,7 @@ class LocalPreferences {
         hideUnwatchedOverview ?? this.hideUnwatchedOverview,
     preResolve115: preResolve115 ?? this.preResolve115,
     readAheadBytes: readAheadBytes ?? this.readAheadBytes,
+    downloadSpeedDisplay: downloadSpeedDisplay ?? this.downloadSpeedDisplay,
     autoPlayNext: autoPlayNext ?? this.autoPlayNext,
     defaultVersionRule: defaultVersionRule ?? this.defaultVersionRule,
     warnHighBitrateOnExternalNetwork:

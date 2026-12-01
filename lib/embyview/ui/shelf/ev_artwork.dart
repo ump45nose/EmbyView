@@ -173,7 +173,9 @@ class _EvArtworkState extends State<EvArtwork> {
     final alignment = isPortrait && fit == BoxFit.cover && hasOverlay
         ? const Alignment(-0.4, 0.0)
         : Alignment.center;
-    final ImageProvider<Object> provider = widget.decodeWidth != null && widget.decodeWidth! > 0
+    final ImageProvider<Object> provider = widget.decodeWidth != null &&
+            widget.decodeWidth! > 0 &&
+            layer.source.image is! MemoryImage
         ? ResizeImage.resizeIfNeeded(
             math.max(1, (widget.decodeWidth! * dpr).round()),
             null,

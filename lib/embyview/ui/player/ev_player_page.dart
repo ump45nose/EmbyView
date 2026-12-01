@@ -16,6 +16,7 @@ import 'package:moonfin/embyview/ui/player/learning/ev_learning_subtitle_overlay
 import 'package:moonfin/embyview/ui/player/open/ev_player_opening.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_anime4k_compare.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_credits_overlay.dart';
+import 'package:moonfin/embyview/ui/player/overlays/ev_download_speed_overlays.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_live_subtitle_layer.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_pause_overlay.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_playback_stats_popover.dart';
@@ -1797,6 +1798,17 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     final openingDone = _openingDone && !widget.holdOpening && !failed;
     final isLocked = _screenLocked;
     final showControls = _controlsVisible && openingDone && !creditsActive && !failed && !isLocked;
+    final downloadSpeedDisplay =
+        _resolvePreferences(EvScope.maybeOf(context)?.services)().downloadSpeedDisplay;
+    final showCollapsedSpeedZone =
+        !showControls &&
+        openingDone &&
+        !creditsActive &&
+        !failed &&
+        !isLocked &&
+        downloadSpeedDisplay == DownloadSpeedDisplayMode.always;
+    final showBufferingZone = openingDone && !creditsActive && !failed;
+    final statsPopoverOpen = _statsOpen && openingDone && !creditsActive && !failed && !isLocked;
     final origSize = _snap.anime4k.originalSize;
     final videoAspectRatio = (origSize != null && origSize.width > 0 && origSize.height > 0)
         ? origSize.width / origSize.height
@@ -1872,9 +1884,23 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               child: showControls
                   ? ValueListenableBuilder<PlaybackSnapshot>(
                       valueListenable: _snapNotifier,
-                      builder: (_, liveSnap, _) => _buildPlayerControls(liveSnap, showControls: true, isLocked: isLocked, sheetOpen: sheetActive, infoOpen: showPauseInfo),
+                      builder: (_, liveSnap, _) => _buildPlayerControls(
+                        liveSnap,
+                        showControls: true,
+                        isLocked: isLocked,
+                        sheetOpen: sheetActive,
+                        infoOpen: showPauseInfo,
+                        downloadSpeedDisplay: downloadSpeedDisplay,
+                      ),
                     )
-                  : _buildPlayerControls(_snap, showControls: false, isLocked: isLocked, sheetOpen: sheetActive, infoOpen: showPauseInfo),
+                  : _buildPlayerControls(
+                      _snap,
+                      showControls: false,
+                      isLocked: isLocked,
+                      sheetOpen: sheetActive,
+                      infoOpen: showPauseInfo,
+                      downloadSpeedDisplay: downloadSpeedDisplay,
+                    ),
             ),
             Positioned.fill(
               child: EvPauseOverlay(
@@ -1917,6 +1943,19 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                 onHoverZoneChanged: _setLockPillHovered,
                 onUnlock: () => _setScreenLocked(false),
               ),
+            if (showCollapsedSpeedZone)
+              Positioned.fill(
+                child: ValueListenableBuilder<PlaybackSnapshot>(
+                  valueListenable: _snapNotifier,
+                  builder: (_, liveSnap, _) => EvCollapsedDownloadSpeedPill(
+                    visible: liveSnap.phase != PlaybackPhase.buffering,
+                    bytesPerSec: liveSnap.downloadSpeedBytesPerSec,
+                    phase: liveSnap.phase,
+                    panelOpen: _panelOpen,
+                    onTap: _toggleStats,
+                  ),
+                ),
+              ),
             Positioned.fill(child: AnimatedPadding(
               duration: const Duration(milliseconds: 600), curve: EvCurves.out,
               padding: _panelOpen && !creditsActive ? EdgeInsets.fromLTRB(scale.rem(1), scale.rem(1), scale.rem(30), scale.rem(1)) : EdgeInsets.zero,
@@ -1929,12 +1968,22 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               ),
             )),
             Positioned.fill(child: EvSeekFeedbackOverlay(leftNonce: _seekLeftNonce, rightNonce: _seekRightNonce)),
-            EvPlaybackStatsPopover(
-              open: _statsOpen && openingDone && !creditsActive && !failed && !isLocked,
-              snapshot: _snap,
-              panelOpen: _panelOpen,
-              onClose: _closeStats,
-            ),
+            statsPopoverOpen
+                ? ValueListenableBuilder<PlaybackSnapshot>(
+                    valueListenable: _snapNotifier,
+                    builder: (_, liveSnap, _) => EvPlaybackStatsPopover(
+                      open: true,
+                      snapshot: liveSnap,
+                      panelOpen: _panelOpen,
+                      onClose: _closeStats,
+                    ),
+                  )
+                : EvPlaybackStatsPopover(
+                    open: false,
+                    snapshot: _snap,
+                    panelOpen: _panelOpen,
+                    onClose: _closeStats,
+                  ),
             sheetActive
                 ? ValueListenableBuilder<PlaybackSnapshot>(
                     valueListenable: _snapNotifier,
@@ -2000,6 +2049,25 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                 data: _resolvedData ?? widget.data,
                 onClose: () => unawaited(_closePersonOverlay()),
                 onSelectWork: (workCard) => unawaited(_closePersonOverlay(switchToWork: workCard)),
+              ),
+            if (showBufferingZone)
+              Positioned.fill(
+                child: _snap.phase == PlaybackPhase.buffering
+                    ? ValueListenableBuilder<PlaybackSnapshot>(
+                        valueListenable: _snapNotifier,
+                        builder: (_, liveSnap, _) => EvBufferingPill(
+                          visible: liveSnap.phase == PlaybackPhase.buffering,
+                          displayMode: downloadSpeedDisplay,
+                          bytesPerSec: liveSnap.downloadSpeedBytesPerSec,
+                          toastVisible: _toastVisible,
+                        ),
+                      )
+                    : EvBufferingPill(
+                        visible: false,
+                        displayMode: downloadSpeedDisplay,
+                        bytesPerSec: _snap.downloadSpeedBytesPerSec,
+                        toastVisible: _toastVisible,
+                      ),
               ),
             Positioned.fill(child: EvPlayerToast(
               visible: _toastVisible, message: _toastMessage, icon: _toastIcon,
@@ -2074,6 +2142,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     required bool isLocked,
     required bool sheetOpen,
     required bool infoOpen,
+    required DownloadSpeedDisplayMode downloadSpeedDisplay,
   }) =>
       EvPlayerControls(
         snapshot: snap, art: widget.art, aiRun: _activeSubSnap?.ai, flashAuroraTip: _flashAuroraTip, visible: showControls,
@@ -2084,6 +2153,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         onToggleLock: () => _setScreenLocked(!_screenLocked),
         statsOpen: _statsOpen,
         onToggleStats: _toggleStats,
+        downloadSpeedDisplay: downloadSpeedDisplay,
         onToggleInfo: _toggleInfoOverlay,
         onToggleSheetTab: _toggleSheetTab,
         onTogglePopover: _togglePopover,

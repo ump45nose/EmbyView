@@ -52,13 +52,15 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
     bool? anime4kForOther,
     this.anime4kDefaults,
     this.isAnimeItem,
-    this.sessionCacheByteBudget,
+    int? sessionCacheByteBudget,
+    this.sessionCacheByteBudgetProvider,
     PlaybackRedirectCache? redirectCache,
     NativePlaybackAudioInput? audioInput,
   }) : _serverId = serverId,
        _activeServerId = activeServerId,
        anime4kForAnime = anime4kForAnime ?? anime4k,
        anime4kForOther = anime4kForOther ?? anime4k,
+       _fallbackSessionCacheByteBudget = sessionCacheByteBudget,
        _cache = redirectCache ?? PlaybackRedirectCache(),
        audioInput = audioInput ?? NativePlaybackAudioInput() {
     _lastBaseUrl = client.baseUrl;
@@ -102,7 +104,13 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
 
   /// Uses the data adapter's known library membership; null means unknown.
   final bool? Function(Map<String, dynamic> item)? isAnimeItem;
-  final int? sessionCacheByteBudget;
+  final int? _fallbackSessionCacheByteBudget;
+  final int? Function()? sessionCacheByteBudgetProvider;
+
+  int? get sessionCacheByteBudget =>
+      sessionCacheByteBudgetProvider?.call() ??
+      _fallbackSessionCacheByteBudget ??
+      preferences?.call().readAheadBytes;
   final NativePlaybackAudioInput audioInput;
   final PlaybackRedirectCache _cache;
   final diagnostics = PlaybackDiagnostics();
@@ -698,6 +706,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       state.positionStream.listen((_) => _emit()),
       state.durationStream.listen((_) => _emit()),
       state.bufferStream.listen((_) => _emit()),
+      _owner.native.backend.downloadSpeedStream.listen((_) => _emit()),
       state.playingStream.listen((_) => _emit()),
       state.bufferingStream.listen((_) => _emit()),
       _manager.volumeStream.listen((_) => _emit()),
@@ -1146,6 +1155,10 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       position: position,
       duration: duration,
       bufferedUntil: state.buffer,
+      downloadSpeedBytesPerSec:
+          _acceptNativeEvents && !_failed && !_ended
+          ? _owner.native.backend.downloadSpeedBytesPerSec
+          : null,
       mediaSourceId: _subtitleSource?.mediaSourceId,
       quality: _quality,
       chapters: List.unmodifiable(_chapters),

@@ -55,6 +55,7 @@ class AetherBackend
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   Duration _buffer = Duration.zero;
+  int? _downloadSpeedBytesPerSec;
   LiveSeekWindow? _liveSeekWindow;
   bool _isPlaying = false;
   bool _isBuffering = false;
@@ -168,6 +169,7 @@ class AetherBackend
   final _positionStream = StreamController<Duration>.broadcast();
   final _durationStream = StreamController<Duration>.broadcast();
   final _bufferStream = StreamController<Duration>.broadcast();
+  final _downloadSpeedStream = StreamController<int?>.broadcast();
   final _playingStream = StreamController<bool>.broadcast();
   final _bufferingStream = StreamController<bool>.broadcast();
   final _completedStream = StreamController<bool>.broadcast();
@@ -225,6 +227,17 @@ class AetherBackend
   @override
   Stream<bool> get subtitleLoadingStream => _subtitleLoadingStream.stream;
 
+  /// Real-time source download rate in bytes/sec sampled from native telemetry.
+  int? get downloadSpeedBytesPerSec => _downloadSpeedBytesPerSec;
+
+  Stream<int?> get downloadSpeedStream => _downloadSpeedStream.stream;
+
+  void _setDownloadSpeed(int? bytesPerSec) {
+    if (_disposed || _downloadSpeedBytesPerSec == bytesPerSec) return;
+    _downloadSpeedBytesPerSec = bytesPerSec;
+    _downloadSpeedStream.add(bytesPerSec);
+  }
+
   void _setSubtitleLoading(bool loading) {
     if (_disposed || _isSubtitleLoading == loading) return;
     _isSubtitleLoading = loading;
@@ -251,6 +264,12 @@ class AetherBackend
         _isPlaying = _toBool(map['isPlaying']);
         _isBuffering = _toBool(map['isBuffering']);
         _setSubtitleLoading(_toBool(map['isSubtitleLoading']));
+        final rawSpeed = map['downloadSpeedBytesPerSec'];
+        _setDownloadSpeed(
+          rawSpeed is num && rawSpeed.isFinite && rawSpeed >= 0
+              ? rawSpeed.round()
+              : null,
+        );
         if (_isPlaying) _stallSawPlayback = true;
 
         _positionStream.add(_position);
@@ -295,6 +314,7 @@ class AetherBackend
         _logPlaybackError(map);
         _errorStream.add(map.cast<String, dynamic>());
         _setSubtitleLoading(false);
+        _setDownloadSpeed(null);
         _isPlaying = false;
         _isBuffering = false;
         _completed = false;
@@ -391,6 +411,7 @@ class AetherBackend
     _position = startPosition;
     _positionStream.add(_position);
     _setSubtitleLoading(false);
+    _setDownloadSpeed(null);
     _tracksKnown = false;
     _textTrackCount = 0;
     _activeSubtitleTrackIndex = null;
@@ -491,6 +512,7 @@ class AetherBackend
       _bufferingStream.add(false);
     }
     _setSubtitleLoading(false);
+    _setDownloadSpeed(null);
   }
 
   void _startStallWatchdog() {
@@ -927,6 +949,7 @@ class AetherBackend
     _positionStream.close();
     _durationStream.close();
     _bufferStream.close();
+    _downloadSpeedStream.close();
     _playingStream.close();
     _bufferingStream.close();
     _completedStream.close();

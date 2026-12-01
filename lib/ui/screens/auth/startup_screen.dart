@@ -84,7 +84,10 @@ class _StartupScreenState extends State<StartupScreen>
     if (connectivity.isOnline &&
         GetIt.instance.isRegistered<MediaServerClient>()) {
       try {
-        await connectivity.recheckNow();
+        await connectivity.recheckNow().timeout(
+          const Duration(seconds: 4),
+          onTimeout: () {},
+        );
       } catch (_) {}
     }
   }

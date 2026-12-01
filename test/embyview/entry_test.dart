@@ -484,9 +484,18 @@ void main() {
       const ev.LocalPreferences(
         preResolve115: false,
         autoPlayNext: false,
+        readAheadBytes: 512 * 1024 * 1024,
+      ),
+    );
+    expect(playback.sessionCacheByteBudget, 512 * 1024 * 1024);
+    await preferences.update(
+      const ev.LocalPreferences(
+        preResolve115: false,
+        autoPlayNext: false,
         readAheadBytes: 1048576,
       ),
     );
+    expect(playback.sessionCacheByteBudget, 1048576);
     await preferences.saveZone(
       const ev.ZonePreference(
         id: 'custom',

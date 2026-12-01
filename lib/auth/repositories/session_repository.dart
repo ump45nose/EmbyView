@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:custom_tv_text_field/custom_tv_text_field.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/widgets.dart'
     show
         Actions,
@@ -113,6 +115,9 @@ class SessionRepository {
 
   static const double _volumeStep = 10;
   static const Duration _initialLoginSyncWait = Duration(seconds: 3);
+  static const Duration _tokenValidationTimeout = Duration(seconds: 8);
+  static const Duration _embyAddressProbeTimeout = Duration(seconds: 3);
+  static const String _embyViewMachinePrefsKey = 'embyview.machine.v1';
 
   final AuthenticationStore _authStore;
   final AuthenticationPreferences _authPrefs;
@@ -153,11 +158,18 @@ class SessionRepository {
     this._userRepository,
     this._pluginSyncService, {
     GoRouter? router,
-  }) : _router = router ?? appRouter;
+    @visibleForTesting
+    Future<bool> Function(String url, Duration timeout)? embyAddressProbe,
+    @visibleForTesting Duration? tokenValidationTimeout,
+  }) : _router = router ?? appRouter,
+       _embyAddressProbe = embyAddressProbe ?? _defaultEmbyAddressProbe,
+       _tokenValidationTimeoutOverride = tokenValidationTimeout;
 
   late final _siloTokens = SiloTokenStorage(_authStore);
 
   final GoRouter _router;
+  final Future<bool> Function(String url, Duration timeout) _embyAddressProbe;
+  final Duration? _tokenValidationTimeoutOverride;
 
   String get _remoteRoutePath =>
       _router.routerDelegate.currentConfiguration.isEmpty
@@ -302,10 +314,14 @@ class SessionRepository {
     }
 
     // An address that never answers would hold startup for the whole probe,
-    // so the saved one is used past a short wait. The probe carries on and
-    // saves a better one for next time.
-    final address = await _bestPlexAddress(server)
-        .timeout(const Duration(seconds: 2), onTimeout: () => server.address);
+    // so Plex uses a short wait while Emby fails over across its ordered
+    // addresses with a bounded per-address probe before token validation.
+    final address = server.serverType == ServerType.emby
+        ? await _bestEmbyAddress(server)
+        : await _bestPlexAddress(server).timeout(
+            const Duration(seconds: 2),
+            onTimeout: () => server.address,
+          );
     final client = _clientFactory.getClient(
       serverId: serverId,
       serverType: server.serverType,
@@ -329,10 +345,14 @@ class SessionRepository {
     // A stored token can be long dead, and everything past this point fires
     // authenticated requests in parallel. One rejected probe here keeps a dead
     // token to a single 401 instead of a burst that trips fail2ban jails.
+    // Bounded by [_tokenValidationTimeout] so a stalled/unreachable host never
+    // hangs cold start for Dio's 3-minute default receiveTimeout.
     ServerUser? validatedUser;
     if (validateToken) {
       try {
-        validatedUser = await client.usersApi.getCurrentUser();
+        validatedUser = await client.usersApi
+            .getCurrentUser()
+            .timeout(_tokenValidationTimeoutOverride ?? _tokenValidationTimeout);
       } on DioException catch (e) {
         if (e.response?.statusCode == 401) {
           _logger.w('Stored access token was rejected. Logging out.');
@@ -431,6 +451,124 @@ class SessionRepository {
     if (best == null || best == server.address) return server.address;
     await _serverRepository.saveServer(server.copyWith(address: best));
     return best;
+  }
+
+  static String _normalizeAddressKey(String url) =>
+      url.trim().replaceFirst(RegExp(r'/+$'), '').toLowerCase();
+
+  Future<({bool autoSwitch, List<String> urls})> _readEmbyViewStoredAddresses(
+    String serverId,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_embyViewMachinePrefsKey);
+      if (raw == null || raw.isEmpty) {
+        return (autoSwitch: true, urls: const <String>[]);
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        return (autoSwitch: true, urls: const <String>[]);
+      }
+      final autoSwitch = decoded['autoSwitchServerAddress'] is bool
+          ? decoded['autoSwitchServerAddress'] as bool
+          : true;
+      final map = decoded['serverAddresses'];
+      final urls = <String>[];
+      if (map is Map) {
+        final entries = map[serverId];
+        if (entries is List) {
+          for (final entry in entries) {
+            if (entry is Map) {
+              final url = (entry['url'] as String?)?.trim() ?? '';
+              if (url.isNotEmpty) urls.add(url);
+            }
+          }
+        }
+      }
+      return (autoSwitch: autoSwitch, urls: urls);
+    } catch (_) {
+      return (autoSwitch: true, urls: const <String>[]);
+    }
+  }
+
+  /// Probes the ordered addresses of an Emby server with a short timeout so
+  /// cold-start session recovery switches off an unreachable LAN URL quickly
+  /// instead of stalling on the client's 3-minute default receiveTimeout.
+  Future<String> _bestEmbyAddress(Server server) async {
+    final stored = await _readEmbyViewStoredAddresses(server.id);
+    if (!stored.autoSwitch) return server.address;
+
+    final candidates = <String>[];
+    final seen = <String>{};
+    void addCandidate(String raw) {
+      final trimmed = raw.trim().replaceFirst(RegExp(r'/+$'), '');
+      if (trimmed.isEmpty) return;
+      final key = _normalizeAddressKey(trimmed);
+      if (seen.add(key)) candidates.add(trimmed);
+    }
+
+    addCandidate(server.address);
+    for (final url in stored.urls) {
+      addCandidate(url);
+    }
+    for (final url in server.candidateAddresses) {
+      addCandidate(url);
+    }
+    if (candidates.length < 2) return server.address;
+
+    final currentKey = _normalizeAddressKey(server.address);
+    for (final candidate in candidates) {
+      var reachable = false;
+      try {
+        reachable = await _embyAddressProbe(
+          candidate,
+          _embyAddressProbeTimeout,
+        ).timeout(
+          _embyAddressProbeTimeout + const Duration(seconds: 1),
+          onTimeout: () => false,
+        );
+      } catch (_) {
+        reachable = false;
+      }
+      if (!reachable) continue;
+      if (_normalizeAddressKey(candidate) != currentKey) {
+        final updated = server.copyWith(
+          address: candidate,
+          clearDisplayAddress: true,
+          dateLastAccessed: DateTime.now(),
+        );
+        await _serverRepository.updateServer(updated);
+        if (_authStore.getServer(server.id)?.address != updated.address) {
+          await _authStore.putServer(updated);
+        }
+      }
+      return candidate;
+    }
+    return server.address;
+  }
+
+  static Future<bool> _defaultEmbyAddressProbe(
+    String url,
+    Duration timeout,
+  ) async {
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: timeout,
+        receiveTimeout: timeout,
+        sendTimeout: timeout,
+        followRedirects: false,
+        validateStatus: (status) => status != null && status < 400,
+      ),
+    );
+    configureServerDio(dio);
+    try {
+      final result = await probeServerPublicInfo(dio, url);
+      return result != null;
+    } catch (_) {
+      return false;
+    } finally {
+      dio.close();
+    }
   }
 
   Future<void> _postLoginSync(

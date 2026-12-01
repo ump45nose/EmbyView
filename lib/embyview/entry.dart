@@ -1316,7 +1316,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         subtitleMemory: subtitleMemory,
         prefetch115: settings.preResolve115,
         autoNext: settings.autoPlayNext,
-        sessionCacheByteBudget: settings.readAheadBytes,
+        sessionCacheByteBudgetProvider: () => preferences.current.readAheadBytes,
         anime4kForAnime: settings.anime4kForAnime,
         anime4kForOther: settings.anime4kForOther,
         anime4kDefaults: () => (

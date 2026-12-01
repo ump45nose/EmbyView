@@ -396,21 +396,7 @@ class _EvShelfState extends State<EvShelf> {
                   },
                   child: ScrollConfiguration(
                     behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-                    child: SingleChildScrollView(
-                      controller: _controller,
-                      scrollDirection: Axis.horizontal,
-                      clipBehavior: Clip.none,
-                      padding: EdgeInsets.fromLTRB(gutter, scale.rem(1.0), gutter, scale.rem(1.25)),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          for (var i = 0; i < count; i++) ...[
-                            if (i > 0) SizedBox(width: gap),
-                            _buildItem(context, i, cardW, gap, gutter, vw),
-                          ],
-                        ],
-                      ),
-                    ),
+                    child: _buildShelfRail(context, scale, count, cardW, gap, gutter, vw),
                   ),
                 ),
                 Transform.translate(
@@ -497,6 +483,69 @@ class _EvShelfState extends State<EvShelf> {
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildShelfRail(
+    BuildContext context,
+    EvScale scale,
+    int count,
+    double cardW,
+    double gap,
+    double gutter,
+    double vw,
+  ) {
+    final topPad = scale.rem(1.0);
+    final bottomPad = scale.rem(1.25);
+    if (widget.itemBuilder != null) {
+      return SingleChildScrollView(
+        controller: _controller,
+        scrollDirection: Axis.horizontal,
+        clipBehavior: Clip.none,
+        padding: EdgeInsets.fromLTRB(gutter, topPad, gutter, bottomPad),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var i = 0; i < count; i++) ...[
+              if (i > 0) SizedBox(width: gap),
+              _buildItem(context, i, cardW, gap, gutter, vw),
+            ],
+          ],
+        ),
+      );
+    }
+
+    // Standard EvCard shelves use a lazy horizontal ListView with fixed
+    // itemExtent so only visible + adjacent cards mount and fetch covers.
+    final artHeight = cardW / EvCard.aspectRatioFor(widget.style);
+    final collectionTopPad = widget.style == EvCardStyle.collection ? scale.rem(0.625) : 0.0;
+    final hasSubtitle = widget.resumeItems != null ||
+        widget.style == EvCardStyle.collection ||
+        widget.items.any((c) => c.year != null || c.genres.isNotEmpty);
+    final titleBlockHeight = scale.rem(0.875) +
+        scale.font(1.0) * 1.45 +
+        (hasSubtitle ? scale.rem(0.25) + scale.font(0.875) * 1.45 : 0.0) +
+        scale.rem(0.4);
+    final listHeight = topPad + collectionTopPad + artHeight + titleBlockHeight + bottomPad;
+
+    return SizedBox(
+      height: listHeight,
+      child: ListView.builder(
+        controller: _controller,
+        scrollDirection: Axis.horizontal,
+        clipBehavior: Clip.none,
+        scrollCacheExtent: ScrollCacheExtent.pixels(cardW + gap),
+        itemExtent: cardW + gap,
+        padding: EdgeInsets.fromLTRB(gutter, topPad, math.max(0.0, gutter - gap), bottomPad),
+        itemCount: count,
+        itemBuilder: (context, i) => Padding(
+          padding: EdgeInsets.only(right: gap),
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: _buildItem(context, i, cardW, gap, gutter, vw),
+          ),
+        ),
       ),
     );
   }

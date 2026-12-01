@@ -345,7 +345,7 @@ class _EvCardState extends State<EvCard> {
       width: hasFixedArtSize ? widget.width : null,
       height: hasFixedArtSize ? widget.posterHeight : null,
       aspectRatio: hasFixedArtSize ? null : aspect,
-      decodeWidth: hasFixedArtSize ? widget.width : null,
+      decodeWidth: widget.width,
       overrideFit: BoxFit.cover,
       animateFade: widget.animateArtworkFade,
       borderRadius: radius,
@@ -396,7 +396,18 @@ class _EvCardState extends State<EvCard> {
               fit: StackFit.expand,
               children: [
                 ColoredBox(color: theme.cardBg),
-                Image(image: ref.image, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => ColoredBox(color: theme.fill2)),
+                Image(
+                  image: widget.width != null && widget.width! > 0 && ref.image is! MemoryImage
+                      ? ResizeImage.resizeIfNeeded(
+                          math.max(1, (widget.width! * (MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0)).round()),
+                          null,
+                          ref.image,
+                        )
+                      : ref.image,
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                  errorBuilder: (_, _, _) => ColoredBox(color: theme.fill2),
+                ),
                 if (!theme.isPaper) ColoredBox(color: Color.fromRGBO(0, 0, 0, cinemaScrim)),
                 if (theme.isPaper)
                   DecoratedBox(decoration: BoxDecoration(borderRadius: radius, border: Border.all(color: const Color(0xFFD1CFC5), width: 1))),

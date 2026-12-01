@@ -1,9 +1,11 @@
 // dart format width=120
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/painting.dart';
 
 import '../contracts/internal/authorized_resources.dart';
 import '../contracts/media.dart';
 import '../../data/models/aggregated_item.dart';
+import '../../util/image_fetch_priority.dart';
 import '../../util/subtitle_track_logic.dart' show isForcedSubtitleStream, isSdhSubtitleStream;
 import 'backdrop_text_selector.dart';
 
@@ -102,15 +104,39 @@ class MediaMapper {
   String get server => _serverUrl?.call() ?? _fixedServer!;
   String get scope => '$server|$user';
 
-  Uri backdropUri(BackdropCandidate candidate, {int maxWidth = 1920}) =>
+  static const int stageBackdropMaxWidth = 1280;
+  static const int cardBackdropMaxWidth = 720;
+  static const int primaryPosterMaxWidth = 480;
+  static const int collectionStackMaxWidth = 360;
+  static const int thumbMaxWidth = 640;
+  static const int logoMaxWidth = 600;
+  static const int chapterMaxWidth = 480;
+
+  ImageProvider<Object> _cachedImage(
+    Uri uri, {
+    required String cacheKey,
+    ImageFetchPriority priority = ImageFetchPriority.normal,
+  }) {
+    final url = uri.toString();
+    return CachedNetworkImageProvider(
+      url,
+      cacheKey: cacheKey,
+      headers: artworkFetchHeaders(
+        url,
+        priority,
+        headers: {'X-Emby-Token': token},
+      ),
+    );
+  }
+
+  Uri backdropUri(BackdropCandidate candidate, {int maxWidth = stageBackdropMaxWidth}) =>
       Uri.parse(
         '${server.replaceFirst(RegExp(r'/$'), '')}/Items/${Uri.encodeComponent(candidate.itemId)}/Images/Backdrop/${candidate.index}',
       ).replace(
         queryParameters: {
           'tag': candidate.tag,
           'maxWidth': '$maxWidth',
-          // NetworkImage's cache key omits headers. Include the user in
-          // the resource identity without putting credentials in its URL.
+          // Keep user scope in the resource identity without leaking tokens in URLs.
           'UserId': user,
         },
       );
@@ -140,24 +166,47 @@ class MediaMapper {
     return const [];
   }
 
-  ArtworkRef _backdropRef(BackdropCandidate candidate) {
+  ArtworkRef _backdropRef(
+    BackdropCandidate candidate, {
+    int maxWidth = stageBackdropMaxWidth,
+    ImageFetchPriority priority = ImageFetchPriority.normal,
+  }) {
     final currentServer = server;
-    final uri = backdropUri(candidate);
-    final key = '$currentServer|$user|${candidate.itemId}|Backdrop|${candidate.index}|${candidate.tag}';
+    final uri = backdropUri(candidate, maxWidth: maxWidth);
+    final key = '$currentServer|$user|${candidate.itemId}|Backdrop|${candidate.index}|${candidate.tag}|w$maxWidth';
     return AuthorizedArtworkRef(
       id: '${candidate.itemId}:Backdrop:${candidate.index}',
       cacheKey: key,
-      image: NetworkImage(uri.toString(), headers: {'X-Emby-Token': token}),
+      image: _cachedImage(uri, cacheKey: key, priority: priority),
     );
   }
 
-  ArtworkRef? image(Json item, String type, {int index = 0}) {
+  static int _defaultMaxWidthFor(String type) => switch (type) {
+    'Primary' => primaryPosterMaxWidth,
+    'Thumb' => thumbMaxWidth,
+    'Logo' => logoMaxWidth,
+    'Backdrop' => cardBackdropMaxWidth,
+    _ => primaryPosterMaxWidth,
+  };
+
+  ArtworkRef? image(
+    Json item,
+    String type, {
+    int index = 0,
+    int? maxWidth,
+    ImageFetchPriority priority = ImageFetchPriority.normal,
+  }) {
     final tags = item['ImageTags'] as Map? ?? const {};
     final backdrops = item['BackdropImageTags'] as List? ?? const [];
     final tag = type == 'Backdrop' ? (index < backdrops.length ? backdrops[index] : null) : tags[type];
     if (tag == null) return null;
+    final width = maxWidth ?? _defaultMaxWidthFor(type);
     if (type == 'Backdrop') {
-      return _backdropRef((itemId: item['Id'].toString(), index: index, tag: tag.toString()));
+      return _backdropRef(
+        (itemId: item['Id'].toString(), index: index, tag: tag.toString()),
+        maxWidth: width,
+        priority: priority,
+      );
     }
     final currentServer = server;
     final id = item['Id'].toString();
@@ -166,17 +215,16 @@ class MediaMapper {
             .replace(
               queryParameters: {
                 'tag': tag.toString(),
-                'maxWidth': '900',
-                // NetworkImage's cache key omits headers. Include the user in
-                // the resource identity without putting credentials in its URL.
+                'maxWidth': '$width',
+                // Keep user scope in the resource identity without leaking tokens in URLs.
                 'UserId': user,
               },
             );
-    final key = '$currentServer|$user|$id|$type|$index|$tag';
+    final key = '$currentServer|$user|$id|$type|$index|$tag|w$width';
     return AuthorizedArtworkRef(
       id: '$id:$type:$index',
       cacheKey: key,
-      image: NetworkImage(uri.toString(), headers: {'X-Emby-Token': token}),
+      image: _cachedImage(uri, cacheKey: key, priority: priority),
       aspectRatio: type == 'Primary' ? (item['PrimaryImageAspectRatio'] as num?)?.toDouble() : null,
     );
   }
@@ -191,54 +239,69 @@ class MediaMapper {
         ).replace(
           queryParameters: {
             'tag': tag,
-            'maxWidth': '480',
-            // NetworkImage's cache key omits headers. Include the user in
-            // the resource identity without putting credentials in its URL.
+            'maxWidth': '$chapterMaxWidth',
+            // Keep user scope in the resource identity without leaking tokens in URLs.
             'UserId': user,
           },
         );
-    final key = '$currentServer|$user|$itemId|Chapter|$index|$tag';
+    final key = '$currentServer|$user|$itemId|Chapter|$index|$tag|w$chapterMaxWidth';
     return AuthorizedArtworkRef(
       id: '$itemId:Chapter:$index',
       cacheKey: key,
-      image: NetworkImage(uri.toString(), headers: {'X-Emby-Token': token}),
+      image: _cachedImage(uri, cacheKey: key),
     );
   }
 
   CardArtwork artwork(Json item, {Json? parent, List<Json> collection = const []}) {
     final title = item['Name'] as String? ?? '';
-    final primary = image(item, 'Primary');
-    final thumb = image(item, 'Thumb');
+    final primary = image(item, 'Primary', maxWidth: primaryPosterMaxWidth);
+    final thumb = image(item, 'Thumb', maxWidth: thumbMaxWidth);
     final episode = item['Type'] == 'Episode';
     final parentId = item['ParentLogoItemId'];
     final inherited = parentId != null && (!episode || parentId == item['SeriesId'])
-        ? image({'Id': parentId, 'ImageTags': {'Logo': item['ParentLogoImageTag']}}, 'Logo')
+        ? image({'Id': parentId, 'ImageTags': {'Logo': item['ParentLogoImageTag']}}, 'Logo', maxWidth: logoMaxWidth)
         : null;
-    final parentLogo = parent == null || (episode && parent['Id'] != item['SeriesId']) ? null : image(parent, 'Logo');
-    final logo = (episode ? null : image(item, 'Logo')) ?? parentLogo ?? inherited;
+    final parentLogo = parent == null || (episode && parent['Id'] != item['SeriesId'])
+        ? null
+        : image(parent, 'Logo', maxWidth: logoMaxWidth);
+    final logo = (episode ? null : image(item, 'Logo', maxWidth: logoMaxWidth)) ?? parentLogo ?? inherited;
     final rawCandidates = backdropCandidates(item, parent: parent);
     final orderedCandidates = _orderBackdrops?.call(rawCandidates) ?? rawCandidates;
-    final backs = <ArtworkRef>[for (final c in orderedCandidates) _backdropRef(c)];
-    final backdrop = backs.firstOrNull;
+    final stageBacks = <ArtworkRef>[
+      for (final c in orderedCandidates)
+        _backdropRef(c, maxWidth: stageBackdropMaxWidth, priority: ImageFetchPriority.high),
+    ];
+    final stageBackdrop = stageBacks.firstOrNull;
+    final cardBackdrop = orderedCandidates.isEmpty
+        ? null
+        : _backdropRef(orderedCandidates.first, maxWidth: cardBackdropMaxWidth);
     ArtworkPlan plan(List<ArtworkLayer> layers, {List<ArtworkRef> stack = const []}) =>
         ArtworkPlan(layers: List.unmodifiable(layers), fallbackTitle: title, stack: stack);
     return CardArtwork(
       landscape: plan([
         if (thumb != null) ArtworkLayer(source: thumb, fit: ArtworkFit.cover),
-        if (backdrop != null)
-          ArtworkLayer(source: backdrop, fit: ArtworkFit.cover, logo: logo, text: logo == null ? title : null),
-        if (backdrop != null && logo != null) ArtworkLayer(source: backdrop, fit: ArtworkFit.cover, text: title),
+        if (cardBackdrop != null)
+          ArtworkLayer(source: cardBackdrop, fit: ArtworkFit.cover, logo: logo, text: logo == null ? title : null),
+        if (cardBackdrop != null && logo != null) ArtworkLayer(source: cardBackdrop, fit: ArtworkFit.cover, text: title),
       ]),
-      poster: plan([
-        if (primary != null) ArtworkLayer(source: primary, fit: ArtworkFit.cover),
-        if (backdrop != null) ArtworkLayer(source: backdrop, fit: ArtworkFit.cover, text: title),
-      ], stack: collection.skip(1).take(2).map((e) => image(e, 'Primary')).whereType<ArtworkRef>().toList()),
+      poster: plan(
+        [
+          if (primary != null) ArtworkLayer(source: primary, fit: ArtworkFit.cover),
+          if (cardBackdrop != null) ArtworkLayer(source: cardBackdrop, fit: ArtworkFit.cover, text: title),
+        ],
+        stack: collection
+            .skip(1)
+            .take(2)
+            .map((e) => image(e, 'Primary', maxWidth: collectionStackMaxWidth))
+            .whereType<ArtworkRef>()
+            .toList(),
+      ),
       stage: plan([
-        if (backdrop != null)
-          ArtworkLayer(source: backdrop, fit: ArtworkFit.cover, logo: logo, text: logo == null ? title : null),
+        if (stageBackdrop != null)
+          ArtworkLayer(source: stageBackdrop, fit: ArtworkFit.cover, logo: logo, text: logo == null ? title : null),
         if (primary != null) ArtworkLayer(source: primary, fit: ArtworkFit.cover, blurred: true, text: title),
       ]),
-      backdrops: List.unmodifiable(backs),
+      backdrops: List.unmodifiable(stageBacks),
       logo: logo,
     );
   }
