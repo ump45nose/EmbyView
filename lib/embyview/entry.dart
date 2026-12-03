@@ -61,6 +61,7 @@ import 'ui/player/ev_player_page.dart';
 import 'ui/quicklook/ev_quicklook.dart';
 import 'ui/search/ev_search_page.dart';
 import 'ui/settings/ev_settings_page.dart';
+import 'ui/shell/ev_screensaver.dart';
 import 'ui/splash/ev_splash_page.dart';
 import 'ui/users/ev_users_page.dart';
 import 'ui/wall/ev_wall_page.dart';
@@ -700,6 +701,8 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     _lastShortcutsOpen = _shell.shortcutsOpen;
     _lastNotice = _shell.notice;
     _shell.addListener(_onShellChanged);
+    _quickLook.addListener(_onHostOverlayChanged);
+    _palette.addListener(_onHostOverlayChanged);
     if (widget.initialEntry != null) { _s4Stack.add((entry: widget.initialEntry!, saved: null, savedFocus: null)); _shellMounted = false; }
     _attachServices(widget.services);
     HardwareKeyboard.instance.addHandler(_onGlobalHardwareKey);
@@ -853,9 +856,15 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     unawaited(_accountsSub?.cancel());
     unawaited(_noticeSub?.cancel());
     _shell.removeListener(_onShellChanged);
+    _quickLook.removeListener(_onHostOverlayChanged);
+    _palette.removeListener(_onHostOverlayChanged);
     if (_ownsShell) _shell.dispose();
     _quickLook.dispose(); _palette.dispose(); _shellScope.dispose(); _s4Scope.dispose(); _s4MenuScope.dispose();
     _runtime.release(); super.dispose();
+  }
+
+  void _onHostOverlayChanged() {
+    if (mounted) setState(() {});
   }
 
   void _onShellChanged() {
@@ -878,6 +887,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     _quickLook.close();
     _palette.close();
     _shell.closeShortcuts();
+    _shell.onCloseAvatarMenu?.call();
     if (_avatarMenuOpen) { _avatarMenuOpen = false; if (rebuild && mounted) setState(() {}); }
   }
 
@@ -966,6 +976,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
 
   bool _onGlobalHardwareKey(KeyEvent event) {
     if (!mounted || event is! KeyDownEvent) return false;
+    if (_shell.screensaverActive) return false;
     if (EvMenuChannel.instance.isRecordingShortcut) return false;
     if (ModalRoute.of(context)?.isCurrent == false) return false;
     if (event.logicalKey == LogicalKeyboardKey.escape) {
@@ -1201,7 +1212,10 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
       preferences: widget.services.preferences,
       child: EvScope(
         services: widget.services, stage: _runtime.stage, immersion: _runtime.immersion, shell: _shell,
-        child: Stack(fit: StackFit.expand, children: [
+        child: EvScreensaverHost(
+          services: widget.services, shell: _shell, immersion: _runtime.immersion,
+          modalBlocked: _avatarMenuOpen || _palette.isOpen || _quickLook.isOpen || showOnboarding,
+          child: Stack(fit: StackFit.expand, children: [
           EvQuickLookHost(
             controller: _quickLook,
             isSuppressed: () => showOnboarding || _palette.isOpen || shortcutsOpen || ModalRoute.of(context)?.isCurrent == false,
@@ -1267,6 +1281,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
               ),
             ),
         ]),
+        ),
       ),
     );
   }
@@ -1631,7 +1646,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
       final idle = AccountIdleService(
         preferences: preferences,
         voice: voice,
-        onIdle: tv ? immersion.stop : null,
+        onIdle: immersion.stop,
       );
       final settings = preferences.current;
       final subtitleMemory = SubtitleSelectionMemory(profileScopeId: profileId);

@@ -800,6 +800,21 @@ class EvLookSettingsPane extends StatelessWidget {
               EvSegmentOption(key: Key('ev_shelf_sort_title'), value: ShelfSort.title, label: '按标题'),
             ])),
       ]),
+      EvSettingsGroup(title: '屏保', children: [
+        _toggleRow('ev_toggle_screensaver', '启用片库屏保', '无操作一段时间后轮播片库剧照与时钟；播放中或弹出菜单打开时不进入',
+          prefs.screensaverEnabled, (v) => onUpdatePrefs(prefs.copyWith(screensaverEnabled: v))),
+        EvSettingsRow(title: '屏保等待时间', subtitle: '修改后立即生效',
+          trailing: EvSegmentedControl<int>(
+            value: _nearest(prefs.screensaverDelay.inMinutes > 0 ? prefs.screensaverDelay.inMinutes : 5, const [1, 3, 5, 10, 15]),
+            onChanged: (m) => onUpdatePrefs(prefs.copyWith(screensaverDelay: Duration(minutes: m))),
+            options: const [
+              EvSegmentOption(key: Key('ev_screensaver_delay_1m'), value: 1, label: '1 分钟'),
+              EvSegmentOption(key: Key('ev_screensaver_delay_3m'), value: 3, label: '3 分钟'),
+              EvSegmentOption(key: Key('ev_screensaver_delay_5m'), value: 5, label: '5 分钟'),
+              EvSegmentOption(key: Key('ev_screensaver_delay_10m'), value: 10, label: '10 分钟'),
+              EvSegmentOption(key: Key('ev_screensaver_delay_15m'), value: 15, label: '15 分钟'),
+            ])),
+      ]),
     ]);
   }
 
@@ -1002,6 +1017,33 @@ class EvPlaySettingsPane extends StatelessWidget {
           ),
         ),
         EvSettingsRow(title: '本地片库', subtitle: '直接播放原画，不转码', trailing: evValueText(t, s, '直接播放')),
+      ]),
+      EvSettingsGroup(title: '显示', children: [
+        EvSettingsRow(
+          title: '帧率匹配',
+          subtitle: '全屏接外接显示器时按片源帧率切换刷新率，退出后自动恢复',
+          trailing: EvSegmentedControl<FrameRateMode>(
+            value: prefs.frameRateMode,
+            onChanged: (v) => onUpdatePrefs(prefs.copyWith(frameRateMode: v)),
+            options: const [
+              EvSegmentOption(
+                key: Key('ev_framerate_off'),
+                value: FrameRateMode.off,
+                label: '关闭',
+              ),
+              EvSegmentOption(
+                key: Key('ev_framerate_auto'),
+                value: FrameRateMode.auto,
+                label: '自动',
+              ),
+              EvSegmentOption(
+                key: Key('ev_framerate_only24p'),
+                value: FrameRateMode.only24p,
+                label: '仅 24p',
+              ),
+            ],
+          ),
+        ),
       ]),
       EvSettingsGroup(title: '默认音轨', children: [
         EvSettingsRow(

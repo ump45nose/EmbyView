@@ -34,8 +34,16 @@ class _FakeArt implements ArtworkRef {
 }
 
 class _TestSession implements PlaybackSession {
+  int skipIntroCalls = 0;
+
   @override
-  Future<void> skipIntro() async {}
+  Future<void> skipIntro() async {
+    skipIntroCalls++;
+    final range = _snapshot.introRange;
+    if (_snapshot.canSkipIntro && range != null) {
+      emit(_copy(position: range.end));
+    }
+  }
   @override
   Future<void> toggleAudioOutput() async {}
   @override
@@ -112,6 +120,8 @@ class _TestSession implements PlaybackSession {
     bool? pip,
     bool? fullscreen,
     CreditsPromptState? creditsPrompt,
+    TimeRange? introRange,
+    bool clearIntro = false,
     Anime4kSnapshot? anime4k,
   }) => PlaybackSnapshot(
     generation: generation ?? _snapshot.generation,
@@ -137,6 +147,7 @@ class _TestSession implements PlaybackSession {
     stats: stats ?? _snapshot.stats,
     nextEpisode: _snapshot.nextEpisode,
     creditsPrompt: creditsPrompt ?? _snapshot.creditsPrompt,
+    introRange: clearIntro ? null : (introRange ?? _snapshot.introRange),
     fullscreenSupported: true,
     fullscreen: fullscreen ?? _snapshot.fullscreen,
     pictureInPictureSupported: true,
@@ -1167,6 +1178,129 @@ void main() {
     await tester.pumpAndSettle();
     expect(session.speedCalls, [1.25, 0.75]);
     expect(session.zoomCalls, [VideoZoomMode.fill]);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('C4.1: skip intro pill shows in intro range, triggers via tap or Return, auto-hides after intro, and is mutually exclusive with credits overlay', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    const intro = TimeRange(start: Duration(seconds: 10), end: Duration(seconds: 95));
+    const nextEp = MediaCard(
+      id: 'ep-6',
+      kind: MediaKind.episode,
+      title: '下一集标题',
+      episodeNumber: 6,
+      seasonNumber: 1,
+    );
+    final session = _TestSession(
+      const PlaybackSnapshot(
+        generation: 1,
+        target: PlayTarget(itemId: 'ep-5'),
+        item: MediaCard(
+          id: 'ep-5',
+          kind: MediaKind.episode,
+          title: '第五集',
+          seriesName: '测试剧集',
+          seasonNumber: 1,
+          episodeNumber: 5,
+        ),
+        phase: PlaybackPhase.playing,
+        firstFrameLatency: Duration(milliseconds: 120),
+        position: Duration(seconds: 2),
+        duration: Duration(minutes: 45),
+        introRange: intro,
+        nextEpisode: nextEp,
+      ),
+    );
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(size: Size(1440, 900)),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: EvThemeScope(
+            themeMode: ThemeMode.cinema,
+            child: EvPlayerPage(session: session, autoTickCredits: false),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
+
+    // Before intro range: pill hidden and Return does not invoke skipIntro.
+    expect(find.byKey(const Key('ev_player_skip_intro')), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(session.skipIntroCalls, 0);
+
+    // Pure progress tick enters intro range -> pill appears.
+    session.emit(session._copy(position: const Duration(seconds: 20)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_player_skip_intro')), findsOneWidget);
+    expect(find.text('跳过片头'), findsOneWidget);
+
+    // Clicking pill calls skipIntro(), jumps to intro end, and hides pill.
+    await tester.tap(find.byKey(const Key('ev_player_skip_intro')));
+    await tester.pumpAndSettle();
+    expect(session.skipIntroCalls, 1);
+    expect(session.snapshot.position, intro.end);
+    expect(find.byKey(const Key('ev_player_skip_intro')), findsNothing);
+
+    // Re-enter intro range -> Return with modifiers (e.g. Shift+Enter) must NOT trigger skipIntro,
+    // allowing user-bound modified Enter shortcuts to execute instead.
+    session.emit(session._copy(position: const Duration(seconds: 30)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_player_skip_intro')), findsOneWidget);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(session.skipIntroCalls, 1);
+    expect(find.byKey(const Key('ev_player_skip_intro')), findsOneWidget);
+
+    // Unmodified Return key skips intro and hides pill.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(session.skipIntroCalls, 2);
+    expect(session.snapshot.position, intro.end);
+    expect(find.byKey(const Key('ev_player_skip_intro')), findsNothing);
+
+    // Re-enter intro range -> leaving intro via normal progress tick auto-hides pill.
+    session.emit(session._copy(position: const Duration(seconds: 94)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_player_skip_intro')), findsOneWidget);
+    session.emit(session._copy(position: const Duration(seconds: 96)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_player_skip_intro')), findsNothing);
+
+    // Mutual exclusion with credits overlay: when credits countdown is active,
+    // skip intro pill stays hidden and Return does not skip intro.
+    session.emit(session._copy(
+      position: const Duration(seconds: 40),
+      creditsPrompt: CreditsPromptState.countingDown,
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_player_skip_intro')), findsNothing);
+    final creditsIgnore = tester.widget<IgnorePointer>(
+      find.byKey(const Key('ev_player_credits_overlay')),
+    );
+    expect(creditsIgnore.ignoring, isFalse);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(session.skipIntroCalls, 2);
+
+    // Dismissing credits restores normal playback and pill visibility while still in intro.
+    await tester.tap(find.byKey(const Key('ev_credits_stay')));
+    await tester.pumpAndSettle();
+    expect(session.dismissCreditsCalls, 1);
+    expect(find.byKey(const Key('ev_player_skip_intro')), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await session.close();

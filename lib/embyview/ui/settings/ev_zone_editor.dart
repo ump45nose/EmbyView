@@ -43,6 +43,8 @@ class _EvZoneEditorOverlayState extends State<EvZoneEditorOverlay> {
   ZoneFacets? _facets;
   bool _loadingFacets = false, _submitting = false, _facetsRequested = false;
   String? _facetsError, _submitError;
+  EvShellController? _modalShell;
+  Object? _modalToken;
 
   bool get _isNew => widget.initialZone == null;
   bool get _isBuiltInLibrary => !_isNew && !widget.initialZone!.custom && widget.initialZone!.rule is LibraryZoneRule;
@@ -57,10 +59,13 @@ class _EvZoneEditorOverlayState extends State<EvZoneEditorOverlay> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final nextShell = EvScope.maybeOf(context)?.shell;
+    if (!identical(nextShell, _modalShell)) { _modalShell?.releaseModalBlock(_modalToken); _modalShell = nextShell; _modalToken = nextShell?.acquireModalBlock(); }
     if (!_facetsRequested) { _facetsRequested = true; unawaited(_fetchFacets()); }
   }
 
-  @override void dispose() { _nameController.dispose(); _scopeNode.dispose(); super.dispose(); }
+  @override
+  void dispose() { _modalShell?.releaseModalBlock(_modalToken); _modalToken = null; _modalShell = null; _nameController.dispose(); _scopeNode.dispose(); super.dispose(); }
 
   Future<void> _fetchFacets() async {
     final loader = widget.loadFacets ?? EvScope.maybeOf(context)?.services.data?.customZoneFacets;

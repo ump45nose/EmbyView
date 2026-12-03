@@ -38,6 +38,8 @@ class _EvShortcutsSettingsPaneState extends State<EvShortcutsSettingsPane> {
     ShortcutBinding candidate,
     ShortcutAction conflict,
   })? _pendingConflict;
+  EvShellController? _modalShell;
+  Object? _modalToken;
 
   bool get _canEdit => widget.onUpdatePrefs != null && widget.groups == null;
 
@@ -48,8 +50,27 @@ class _EvShortcutsSettingsPaneState extends State<EvShortcutsSettingsPane> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = EvScope.maybeOf(context)?.shell;
+    if (!identical(next, _modalShell)) {
+      _releaseModalBlock();
+      _modalShell = next;
+      if (_recordingAction != null) _modalToken ??= _modalShell?.acquireModalBlock();
+    }
+  }
+
+  void _releaseModalBlock() {
+    if (_modalToken == null) return;
+    _modalShell?.releaseModalBlock(_modalToken);
+    _modalToken = null;
+  }
+
+  @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
+    _releaseModalBlock();
+    _modalShell = null;
     if (_recordingAction != null) {
       EvMenuChannel.instance.setRecordingShortcut(false);
     }
@@ -69,11 +90,13 @@ class _EvShortcutsSettingsPaneState extends State<EvShortcutsSettingsPane> {
       _errorMessage = null;
       _pendingConflict = null;
     });
+    _modalToken ??= _modalShell?.acquireModalBlock();
     EvMenuChannel.instance.setRecordingShortcut(true);
   }
 
   void _stopRecording({bool clearMessages = true}) {
     final wasRecording = _recordingAction != null;
+    _releaseModalBlock();
     if (wasRecording) {
       EvMenuChannel.instance.setRecordingShortcut(false);
     }
@@ -97,6 +120,7 @@ class _EvShortcutsSettingsPaneState extends State<EvShortcutsSettingsPane> {
   bool _onHardwareKey(KeyEvent event) {
     final action = _recordingAction;
     if (!mounted || action == null) return false;
+    if (_modalShell?.screensaverActive == true) return false;
 
     if (event is KeyUpEvent) {
       if (evIsModifierKey(event.logicalKey)) {

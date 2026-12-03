@@ -144,6 +144,9 @@ class EvShellController extends ChangeNotifier {
   bool? _showBackOverride;
   bool _shortcutsOpen = false;
   EvNoticeState? _notice;
+  final Set<Object> _modalBlockTokens = <Object>{};
+  final ValueNotifier<bool> _modalBlocked = ValueNotifier<bool>(false);
+  bool _screensaverActive = false;
 
   ValueChanged<String>? onOpenDetail;
   ValueChanged<String>? onOpenCollection;
@@ -185,6 +188,24 @@ class EvShellController extends ChangeNotifier {
   bool get showBack => _showBackOverride ?? (canPop && current is EvWallDestination);
   bool get shortcutsOpen => _shortcutsOpen;
   EvNoticeState? get notice => _notice;
+  bool get hasModalBlock => _modalBlockTokens.isNotEmpty;
+  Listenable get modalBlockListenable => _modalBlocked;
+  bool get screensaverActive => _screensaverActive;
+  bool _disposed = false;
+
+  Object acquireModalBlock() {
+    final token = Object();
+    _modalBlockTokens.add(token);
+    if (!_disposed && !_modalBlocked.value) _modalBlocked.value = true;
+    return token;
+  }
+
+  void releaseModalBlock(Object? token) {
+    if (token == null || !_modalBlockTokens.remove(token)) return;
+    if (!_disposed && _modalBlockTokens.isEmpty && _modalBlocked.value) _modalBlocked.value = false;
+  }
+
+  void setScreensaverActive(bool value) => _screensaverActive = value;
 
   void _resetChrome() {
     _scrolled = _hideTabs = _hideAvatar = false;
@@ -264,6 +285,9 @@ class EvShellController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _modalBlockTokens.clear();
+    _modalBlocked.dispose();
     unawaited(_playbackEnded.close());
     super.dispose();
   }
@@ -389,6 +413,7 @@ class EvShellController extends ChangeNotifier {
   // --- macOS menu bar & shortcut dispatcher ---
 
   bool handleMenuAction(String action) {
+    if (_screensaverActive) return false;
     final player = (activePlayerResolver ?? () => EvPlayer.activePlayerActions)();
     final playerActive = EvPlayer.isOpening || player != null;
 

@@ -833,6 +833,20 @@ void main() {
       await tester.pumpAndSettle();
       expect(env.prefs.current.readAheadBytes, 1024 * 1024 * 1024);
 
+      // Frame rate matching preference: off -> auto -> only24p -> off
+      await tester.ensureVisible(find.byKey(const Key('ev_framerate_auto')));
+      await tester.tap(find.byKey(const Key('ev_framerate_auto')));
+      await tester.pumpAndSettle();
+      expect(env.prefs.current.frameRateMode, FrameRateMode.auto);
+
+      await tester.tap(find.byKey(const Key('ev_framerate_only24p')));
+      await tester.pumpAndSettle();
+      expect(env.prefs.current.frameRateMode, FrameRateMode.only24p);
+
+      await tester.tap(find.byKey(const Key('ev_framerate_off')));
+      await tester.pumpAndSettle();
+      expect(env.prefs.current.frameRateMode, FrameRateMode.off);
+
       // Default audio language preferences: add, reorder, remove, reset to default
       expect(find.byKey(const Key('ev_audio_lang_default')), findsOneWidget);
       await tester.ensureVisible(find.byKey(const Key('ev_audio_lang_add_ja')));
@@ -1630,6 +1644,87 @@ void main() {
         find.byKey(const Key('ev_settings_pane_switcher')),
       );
       expect(switcher.duration, Duration.zero);
+    });
+
+    testWidgets('C4.2: frameRateMode persists via EmbyViewPreferences, survives reopening settings, and propagates to playback changes', (tester) async {
+      final env = await _pumpSettings(
+        tester,
+        initialSection: EvSettingsSection.play,
+      );
+
+      final observedModes = <FrameRateMode>[];
+      final sub = env.prefs.changes.listen((p) => observedModes.add(p.frameRateMode));
+      addTearDown(sub.cancel);
+
+      expect(env.prefs.current.frameRateMode, FrameRateMode.off);
+      expect(find.text('帧率匹配'), findsOneWidget);
+
+      await tester.ensureVisible(find.byKey(const Key('ev_framerate_only24p')));
+      await tester.tap(find.byKey(const Key('ev_framerate_only24p')));
+      await tester.pumpAndSettle();
+      expect(env.prefs.current.frameRateMode, FrameRateMode.only24p);
+
+      await tester.tap(find.byKey(const Key('ev_framerate_auto')));
+      await tester.pumpAndSettle();
+      expect(env.prefs.current.frameRateMode, FrameRateMode.auto);
+      expect(observedModes, [FrameRateMode.only24p, FrameRateMode.auto]);
+
+      // Unmount and reopen settings page backed by the same persisted preferences:
+      // selected mode remains FrameRateMode.auto and playback reads FrameRateMode.auto.
+      await tester.pumpWidget(const SizedBox.shrink());
+      final reopened = await _pumpSettings(
+        tester,
+        initialSection: EvSettingsSection.play,
+        initialPrefs: env.prefs.current,
+      );
+
+      final seg = tester.widget<EvSegmentedControl<FrameRateMode>>(
+        find.byType(EvSegmentedControl<FrameRateMode>),
+      );
+      expect(seg.value, FrameRateMode.auto);
+      expect(reopened.prefs.current.frameRateMode, FrameRateMode.auto);
+
+      // Switching back to off propagates immediately on reopened page.
+      final reopenedModes = <FrameRateMode>[];
+      final sub2 = reopened.prefs.changes.listen((p) => reopenedModes.add(p.frameRateMode));
+      addTearDown(sub2.cancel);
+
+      await tester.ensureVisible(find.byKey(const Key('ev_framerate_off')));
+      await tester.tap(find.byKey(const Key('ev_framerate_off')));
+      await tester.pumpAndSettle();
+      expect(reopened.prefs.current.frameRateMode, FrameRateMode.off);
+      expect(reopenedModes, [FrameRateMode.off]);
+    });
+
+    testWidgets('W4.2: look pane toggles screensaverEnabled and updates screensaverDelay presets immediately', (tester) async {
+      final env = await _pumpSettings(
+        tester,
+        initialSection: EvSettingsSection.look,
+      );
+
+      expect(env.prefs.current.screensaverEnabled, isTrue);
+      expect(env.prefs.current.screensaverDelay, const Duration(minutes: 5));
+      expect(find.text('屏保'), findsOneWidget);
+      expect(find.text('启用片库屏保'), findsOneWidget);
+      expect(find.text('屏保等待时间'), findsOneWidget);
+
+      await tester.ensureVisible(find.byKey(const Key('ev_screensaver_delay_1m')));
+      await tester.tap(find.byKey(const Key('ev_screensaver_delay_1m')));
+      await tester.pumpAndSettle();
+      expect(env.prefs.current.screensaverDelay, const Duration(minutes: 1));
+
+      await tester.tap(find.byKey(const Key('ev_screensaver_delay_15m')));
+      await tester.pumpAndSettle();
+      expect(env.prefs.current.screensaverDelay, const Duration(minutes: 15));
+
+      await tester.tap(find.byKey(const Key('ev_toggle_screensaver')));
+      await tester.pumpAndSettle();
+      expect(env.prefs.current.screensaverEnabled, isFalse);
+
+      await tester.tap(find.byKey(const Key('ev_toggle_screensaver')));
+      await tester.pumpAndSettle();
+      expect(env.prefs.current.screensaverEnabled, isTrue);
+      expect(tester.takeException(), isNull);
     });
   });
 }

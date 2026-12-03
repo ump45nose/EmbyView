@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart' hide ThemeMode;
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/shelf/ev_card.dart';
@@ -9,6 +10,7 @@ import 'package:moonfin/embyview/ui/shell/ev_avatar_menu.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 import 'package:moonfin/embyview/ui/shell/ev_notice_capsule.dart';
 import 'package:moonfin/embyview/ui/shell/ev_scope.dart';
+import 'package:moonfin/embyview/ui/shell/ev_screensaver.dart';
 import 'package:moonfin/embyview/ui/shell/ev_shortcuts_overlay.dart';
 import 'package:moonfin/embyview/ui/shell/ev_top_bar.dart';
 import 'package:moonfin/embyview/ui/stage/ev_stage.dart';
@@ -29,6 +31,8 @@ class EvShell extends StatefulWidget {
     this.homeBuilder, this.zoneBuilder, this.wallBuilder,
     this.configureWindow = true, this.onConfigureWindow, this.windowDragBuilder,
     this.enableStageMotion = true, this.renderGlobalOverlays = true,
+    this.screensaverClock = DateTime.now,
+    this.screensaverCycleDuration = EvDurations.heroCycle,
   });
 
   final EmbyViewServices services;
@@ -43,6 +47,8 @@ class EvShell extends StatefulWidget {
   final bool configureWindow, enableStageMotion, renderGlobalOverlays;
   final FutureOr<void> Function()? onConfigureWindow;
   final WidgetBuilder? windowDragBuilder;
+  final DateTime Function() screensaverClock;
+  final Duration screensaverCycleDuration;
 
   @override
   State<EvShell> createState() => _EvShellState();
@@ -67,6 +73,7 @@ class _EvShellState extends State<EvShell> {
   late LocalPreferences _prefs;
   late AccountSnapshot _account;
   bool _avatarMenuOpen = false;
+  Object? _avatarModalToken;
   int _zonesToken = 0;
 
   late FocusScopeNode _shellScope;
@@ -134,6 +141,8 @@ class _EvShellState extends State<EvShell> {
     }
     if (old.controller != widget.controller) {
       _shell.removeListener(_onShellChanged);
+      _shell.releaseModalBlock(_avatarModalToken);
+      _avatarModalToken = null;
       if (identical(_shell.onCloseAvatarMenu, _closeMenuIfOpen)) {
         _shell.onCloseAvatarMenu = null;
       }
@@ -141,6 +150,7 @@ class _EvShellState extends State<EvShell> {
       _ownsShell = widget.controller == null;
       _shell = widget.controller ?? EvShellController(initial: widget.initialDestination ?? const EvHomeDestination());
       _shell.onCloseAvatarMenu = _closeMenuIfOpen;
+      if (_avatarMenuOpen) _avatarModalToken = _shell.acquireModalBlock();
       _lastDestination = _shell.current;
       _lastZones = _shell.zones;
       _lastHasVisibleLibraries = _shell.hasVisibleLibraries;
@@ -308,7 +318,10 @@ class _EvShellState extends State<EvShell> {
     _lastShortcutsOpen = _shell.shortcutsOpen;
     _lastNotice = _shell.notice;
     if (destChanged) {
-      if (_avatarMenuOpen) _avatarMenuOpen = false;
+      if (_avatarMenuOpen) {
+        _avatarMenuOpen = false;
+        _syncAvatarModalBlock();
+      }
       _syncStageForDestination(_lastDestination);
     }
     setState(() {});
@@ -345,6 +358,7 @@ class _EvShellState extends State<EvShell> {
     if (!mounted || !widget.renderGlobalOverlays || event is! KeyDownEvent) {
       return false;
     }
+    if (_shell.screensaverActive) return false;
     if (EvMenuChannel.instance.isRecordingShortcut) return false;
     if (ModalRoute.of(context)?.isCurrent == false) return false;
     if (event.logicalKey == LogicalKeyboardKey.escape) {
@@ -371,6 +385,11 @@ class _EvShellState extends State<EvShell> {
     );
   }
 
+  void _syncAvatarModalBlock() {
+    if (_avatarMenuOpen) { _avatarModalToken ??= _shell.acquireModalBlock(); }
+    else if (_avatarModalToken != null) { _shell.releaseModalBlock(_avatarModalToken); _avatarModalToken = null; }
+  }
+
   bool _closeMenuIfOpen() {
     if (!_avatarMenuOpen) return false;
     _closeMenu();
@@ -379,10 +398,17 @@ class _EvShellState extends State<EvShell> {
 
   void _toggleMenu() {
     setState(() => _avatarMenuOpen = !_avatarMenuOpen);
+    _syncAvatarModalBlock();
     if (_avatarMenuOpen) WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && _avatarMenuOpen) _menuScope.requestFocus(); });
   }
 
-  void _closeMenu() { if (_avatarMenuOpen) setState(() => _avatarMenuOpen = false); }
+  void _closeMenu() {
+    if (!_avatarMenuOpen) return;
+    _avatarMenuOpen = false; _syncAvatarModalBlock();
+    if (!mounted) return;
+    WidgetsBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks
+        ? WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) setState(() {}); }) : setState(() {});
+  }
 
   void _selectTab(String id) {
     _closeMenu();
@@ -406,6 +432,8 @@ class _EvShellState extends State<EvShell> {
     if (identical(_shell.onCloseAvatarMenu, _closeMenuIfOpen)) {
       _shell.onCloseAvatarMenu = null;
     }
+    _shell.releaseModalBlock(_avatarModalToken);
+    _avatarModalToken = null;
     _shell.removeListener(_onShellChanged);
     if (_ownsShell) _shell.dispose();
     if (_ownsShellScope) _shellScope.dispose();
@@ -417,16 +445,10 @@ class _EvShellState extends State<EvShell> {
 
   @override
   Widget build(BuildContext context) {
-    return EvThemeScope(
-      preferences: widget.services.preferences,
-      child: Material(
-        type: MaterialType.transparency,
-        child: EvScope(
-          services: widget.services, stage: _stage, immersion: _immersion, shell: _shell,
-          child: Builder(
-          builder: (context) {
-            final theme = EvTheme.of(context), scale = EvScale.of(context), dest = _shell.current;
-            return Shortcuts(
+    final Widget body = Builder(
+      builder: (context) {
+        final theme = EvTheme.of(context), scale = EvScale.of(context), dest = _shell.current;
+        return Shortcuts(
               shortcuts: const <ShortcutActivator, Intent>{
                 SingleActivator(LogicalKeyboardKey.arrowUp): DirectionalFocusIntent(TraversalDirection.up),
                 SingleActivator(LogicalKeyboardKey.arrowDown): DirectionalFocusIntent(TraversalDirection.down),
@@ -572,8 +594,17 @@ class _EvShellState extends State<EvShell> {
               ),
             );
           },
+        );
+    return EvThemeScope(
+      preferences: widget.services.preferences,
+      child: Material(
+        type: MaterialType.transparency,
+        child: EvScope(
+          services: widget.services, stage: _stage, immersion: _immersion, shell: _shell,
+          child: widget.renderGlobalOverlays
+              ? EvScreensaverHost(services: widget.services, shell: _shell, immersion: _immersion, clock: widget.screensaverClock, cycleDuration: widget.screensaverCycleDuration, child: body)
+              : body,
         ),
-      ),
       ),
     );
   }

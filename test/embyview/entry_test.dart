@@ -596,8 +596,32 @@ void main() {
     expect(installedEmbyViewEntry, same(entry));
     expect(entry.services.data, isA<EmbyMediaData>());
     expect(entry.services.immersion, isA<MacImmersionPlayback>());
+    expect(entry.services.idle, isNotNull);
     expect(entry.services.accounts, isA<MoonfinEmbyViewAccounts>());
     expect(entry.services.accounts.snapshot.phase, ev.AccountPhase.signedIn);
+
+    // W4.2 Mac composition wires idle entry to immersion.stop().
+    final idle = entry.services.idle!;
+    idle.activity();
+    final stopsBeforeIdle = theme.stops;
+    final idleReached = idle.changes.firstWhere((s) => s.isIdle);
+    await entry.services.preferences.update(
+      entry.services.preferences.current.copyWith(
+        screensaverEnabled: true,
+        screensaverDelay: const Duration(milliseconds: 30),
+      ),
+    );
+    await idleReached;
+    await pumpEventQueue();
+    expect(idle.snapshot.isIdle, isTrue);
+    expect(theme.stops, greaterThan(stopsBeforeIdle));
+    idle.activity();
+    expect(idle.snapshot.isIdle, isFalse);
+    await entry.services.preferences.update(
+      entry.services.preferences.current.copyWith(
+        screensaverDelay: const Duration(minutes: 5),
+      ),
+    );
     final playback = entry.services.playback as MoonfinPlaybackAdapter;
     expect(playback.prefetch115, isFalse);
     expect(playback.autoNext, isFalse);

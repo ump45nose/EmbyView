@@ -22,6 +22,7 @@ import 'package:moonfin/embyview/ui/player/overlays/ev_pause_overlay.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_playback_stats_popover.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_player_toast.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_seek_feedback.dart';
+import 'package:moonfin/embyview/ui/player/overlays/ev_skip_intro_overlay.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_audio_video_tabs.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 import 'package:moonfin/embyview/ui/player/sheet/ev_player_bottom_sheet.dart';
@@ -179,6 +180,18 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _sheetSeasons.isNotEmpty;
 
   bool get _creditsActive => _snap.creditsPrompt == CreditsPromptState.countingDown && _snap.nextEpisode != null;
+  bool get _failed => _snap.phase == PlaybackPhase.failed;
+  bool get _isOpeningDone => _openingDone && !widget.holdOpening && !_failed;
+  bool get _sheetActive => _sheetOpen && !_creditsActive && !_failed && !_screenLocked;
+  bool get _popoverActive => _activePopover != null && !_creditsActive && !_failed && !_screenLocked;
+  bool get _showPauseInfo =>
+      ((_pauseCardVisible && !_learningCtrl.enabled) || _infoOverlayOpen) &&
+      !_creditsActive && !_failed && !_sheetActive && !_popoverActive && !_screenLocked && _personVisit == null;
+  bool get _scrubActive => _scrubHovering || _scrubbing || widget.initialScrubHoverFraction != null;
+  bool get _skipIntroVisible =>
+      _snap.canSkipIntro && _isOpeningDone && !_creditsActive && !_screenLocked &&
+      !_showPauseInfo && !_sheetActive && !_popoverActive && !_scrubActive &&
+      _personVisit == null && _notebookVisit == null;
   SubtitleSnapshot? get _activeSubSnap => _subSnap?.generation == _snap.generation ? _subSnap : null;
   ShortcutBindings get _shortcuts => _learningCtrl.shortcuts;
   bool get _effectiveFavorite => _sheetFavoriteOverride ?? _sheetDetail?.card.favorite ?? _snap.item?.favorite ?? false;
@@ -514,6 +527,9 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       prev.previousEpisode == next.previousEpisode &&
       prev.nextEpisode == next.nextEpisode &&
       prev.creditsPrompt == next.creditsPrompt &&
+      prev.canSkipIntro == next.canSkipIntro &&
+      prev.introRange?.start == next.introRange?.start &&
+      prev.introRange?.end == next.introRange?.end &&
       prev.fullscreen == next.fullscreen &&
       prev.pictureInPicture == next.pictureInPicture &&
       prev.anime4k == next.anime4k &&
@@ -1627,6 +1643,19 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       }
     }
 
+    final hw = HardwareKeyboard.instance;
+    if ((key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter) &&
+        !hw.isMetaPressed &&
+        !hw.isControlPressed &&
+        !hw.isAltPressed &&
+        !hw.isShiftPressed &&
+        _skipIntroVisible &&
+        !_panelOpen) {
+      if (isDown) _skipIntro();
+      return KeyEventResult.handled;
+    }
+
     final action = shortcuts.matchPlayerAction(
       event,
       learningEnabled: _learningCtrl.enabled,
@@ -1791,31 +1820,29 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     _pokeControls();
   }
 
+  void _skipIntro() {
+    if (!_skipIntroVisible) return;
+    unawaited(widget.session.skipIntro());
+  }
+
   @override
   Widget build(BuildContext context) {
-    final scale = EvScale.of(context), creditsActive = _creditsActive;
-    final failed = _snap.phase == PlaybackPhase.failed;
-    final openingDone = _openingDone && !widget.holdOpening && !failed;
-    final isLocked = _screenLocked;
-    final showControls = _controlsVisible && openingDone && !creditsActive && !failed && !isLocked;
+    final scale = EvScale.of(context), creditsActive = _creditsActive, failed = _failed;
+    final openingDone = _isOpeningDone, isLocked = _screenLocked;
+    final showControls = _controlsVisible && openingDone && !creditsActive && !isLocked;
     final downloadSpeedDisplay =
         _resolvePreferences(EvScope.maybeOf(context)?.services)().downloadSpeedDisplay;
     final showCollapsedSpeedZone =
-        !showControls &&
-        openingDone &&
-        !creditsActive &&
-        !failed &&
-        !isLocked &&
+        !showControls && openingDone && !creditsActive && !isLocked &&
         downloadSpeedDisplay == DownloadSpeedDisplayMode.always;
-    final showBufferingZone = openingDone && !creditsActive && !failed;
-    final statsPopoverOpen = _statsOpen && openingDone && !creditsActive && !failed && !isLocked;
+    final showBufferingZone = openingDone && !creditsActive;
+    final statsPopoverOpen = _statsOpen && openingDone && !creditsActive && !isLocked;
     final origSize = _snap.anime4k.originalSize;
     final videoAspectRatio = (origSize != null && origSize.width > 0 && origSize.height > 0)
         ? origSize.width / origSize.height
         : 16 / 9;
 
-    final sheetActive = _sheetOpen && !creditsActive && !failed && !isLocked;
-    final popoverActive = _activePopover != null && !creditsActive && !failed && !isLocked;
+    final sheetActive = _sheetActive, popoverActive = _popoverActive, showPauseInfo = _showPauseInfo;
     final drawerSubtitleBottom = sheetActive
         ? EvPlayerBottomSheet.subtitleBottomOffset(
             scale,
@@ -1825,14 +1852,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
           )
         : null;
     final pauseInfoManual = _infoOverlayOpen && !(_pauseCardVisible && !_learningCtrl.enabled);
-    final showPauseInfo =
-        ((_pauseCardVisible && !_learningCtrl.enabled) || _infoOverlayOpen) &&
-        !creditsActive &&
-        !failed &&
-        !sheetActive &&
-        !popoverActive &&
-        !isLocked &&
-        _personVisit == null;
 
     final videoFrame = EvCreditsVideoFrame(
       key: _videoFrameKey,
@@ -1876,7 +1895,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                 builder: (_, liveSnap, _) => EvLiveSubtitleLayer(
                   snapshot: liveSnap, subtitleSnapshot: _activeSubSnap, controlsVisible: showControls, panelOpen: _panelOpen,
                   bottomOffset: drawerSubtitleBottom,
-                  scrubHovering: _scrubHovering || _scrubbing || widget.initialScrubHoverFraction != null, paused: showPauseInfo || _personVisit != null, creditsActive: creditsActive,
+                  scrubHovering: _scrubActive, paused: showPauseInfo || _personVisit != null, creditsActive: creditsActive,
                 ),
               ),
             Positioned.fill(child: EvPauseOverlayScrim(visible: showPauseInfo)),
@@ -1927,7 +1946,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                 controlsVisible: showControls,
                 panelOpen: _panelOpen,
                 bottomOffset: drawerSubtitleBottom,
-                scrubHovering: _scrubHovering || _scrubbing || widget.initialScrubHoverFraction != null,
+                scrubHovering: _scrubActive,
                 creditsActive: creditsActive,
                 hidden: showPauseInfo || _personVisit != null || _notebookVisit != null,
                 onOpenSubtitlesTab: isLocked ? null : () => _togglePanelTab('subs'),
@@ -1956,6 +1975,14 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                   ),
                 ),
               ),
+            Positioned.fill(
+              child: EvSkipIntroOverlay(
+                visible: _skipIntroVisible,
+                controlsVisible: showControls,
+                panelOpen: _panelOpen,
+                onSkip: _skipIntro,
+              ),
+            ),
             Positioned.fill(child: AnimatedPadding(
               duration: const Duration(milliseconds: 600), curve: EvCurves.out,
               padding: _panelOpen && !creditsActive ? EdgeInsets.fromLTRB(scale.rem(1), scale.rem(1), scale.rem(30), scale.rem(1)) : EdgeInsets.zero,

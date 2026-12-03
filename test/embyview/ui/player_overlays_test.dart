@@ -10,6 +10,7 @@ import 'package:moonfin/embyview/ui/player/overlays/ev_pause_overlay.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_playback_stats_popover.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_player_toast.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_seek_feedback.dart';
+import 'package:moonfin/embyview/ui/player/overlays/ev_skip_intro_overlay.dart';
 
 final Uint8List _kPngBytes = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
@@ -903,6 +904,122 @@ void main() {
       final statsDec = statsBox.decoration as BoxDecoration;
       expect(statsDec.color, const Color(0xFFFAF9F5));
       expect(statsDec.border, Border.all(color: const Color(0xFFE8E6DC)));
+    });
+  });
+
+  group('EvSkipIntroOverlay', () {
+    testWidgets('shows bottom-right pill when visible, invokes onSkip on tap, shifts with controls/panel, and unmounts when hidden', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final scale = EvScale.fromSize(const Size(1440, 900));
+      var skips = 0;
+
+      // Hidden initially -> unmounted.
+      await tester.pumpWidget(
+        _wrap(
+          child: EvSkipIntroOverlay(
+            visible: false,
+            onSkip: () => skips++,
+          ),
+        ),
+      );
+      expect(find.byKey(const Key('ev_player_skip_intro')), findsNothing);
+
+      // Visible with controls hidden.
+      await tester.pumpWidget(
+        _wrap(
+          child: EvSkipIntroOverlay(
+            visible: true,
+            controlsVisible: false,
+            panelOpen: false,
+            onSkip: () => skips++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('ev_player_skip_intro')), findsOneWidget);
+      expect(find.text('跳过片头'), findsOneWidget);
+      final padClosed = tester.widget<AnimatedPadding>(
+        find.byKey(const Key('ev_player_skip_intro_pos')),
+      ).padding as EdgeInsets;
+      expect(padClosed.right, closeTo(scale.rem(3.0), 0.1));
+      expect(padClosed.bottom, closeTo(scale.rem(3.0), 0.1));
+
+      await tester.tap(find.byKey(const Key('ev_player_skip_intro')));
+      await tester.pump();
+      expect(skips, 1);
+
+      // Shifts up when controls are visible and left when side panel is open.
+      await tester.pumpWidget(
+        _wrap(
+          child: EvSkipIntroOverlay(
+            visible: true,
+            controlsVisible: true,
+            panelOpen: true,
+            onSkip: () => skips++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final padOpen = tester.widget<AnimatedPadding>(
+        find.byKey(const Key('ev_player_skip_intro_pos')),
+      ).padding as EdgeInsets;
+      expect(padOpen.right, closeTo(scale.rem(31.0), 0.1));
+      expect(padOpen.bottom, closeTo(scale.rem(8.75), 0.1));
+
+      // Hiding animates out and unmounts cleanly.
+      await tester.pumpWidget(
+        _wrap(
+          child: EvSkipIntroOverlay(
+            visible: false,
+            onSkip: () => skips++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_player_skip_intro')), findsNothing);
+
+      // With disableAnimations: true, toggling visible mounts/unmounts synchronously without animating.
+      Widget wrapReduced(bool visible) => MediaQuery(
+        data: const MediaQueryData(size: Size(1440, 900), disableAnimations: true),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: EvThemeScope(
+            themeMode: ThemeMode.cinema,
+            child: EvSkipIntroOverlay(visible: visible, onSkip: () => skips++),
+          ),
+        ),
+      );
+      await tester.pumpWidget(wrapReduced(false));
+      expect(find.byKey(const Key('ev_player_skip_intro')), findsNothing);
+      await tester.pumpWidget(wrapReduced(true));
+      expect(find.byKey(const Key('ev_player_skip_intro')), findsOneWidget);
+      await tester.pumpWidget(wrapReduced(false));
+      expect(find.byKey(const Key('ev_player_skip_intro')), findsNothing);
+    });
+
+    testWidgets('renders cleanly across Cinema/Paper themes and 1440x900 / 2560x1440 viewports', (tester) async {
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      for (final size in const [Size(1440, 900), Size(2560, 1440)]) {
+        for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
+          await tester.binding.setSurfaceSize(size);
+          await tester.pumpWidget(
+            _wrap(
+              themeMode: mode,
+              size: size,
+              child: EvSkipIntroOverlay(
+                visible: true,
+                controlsVisible: true,
+                onSkip: () {},
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull, reason: 'size=$size mode=$mode');
+          expect(find.byKey(const Key('ev_player_skip_intro')), findsOneWidget);
+        }
+      }
     });
   });
 }
