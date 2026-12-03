@@ -4,6 +4,11 @@
 
 <h1 align="center">EmbyView</h1>
 
+EmbyView 把 Emby 片库、影片速览、原生播放和字幕查词放进同一个客户端。在海报墙选中《爱在午夜降临前》，空格速览，进入正片。在字幕里点到 before，读完词义，下一句对白接着来。
+
+EmbyView brings your Emby library, Quick Look, native playback and subtitle lookup into one client. Pick Before Midnight from the wall, preview it and start the film. Select “before” in a subtitle, read the definition and carry on with the next line.
+
+
 <p align="center">面向 macOS 的 Emby 客户端，基于 <a href="https://github.com/Moonfin-Client/Moonfin-Core">Moonfin 3.1.1</a>（GPL-3.0）构建。</p>
 
 ## 主要特性
