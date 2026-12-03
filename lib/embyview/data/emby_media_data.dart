@@ -38,7 +38,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
        _lastBaseUrl = client.baseUrl,
        _token = client.accessToken,
        _zonePreferences = zonePreferences ?? (() => const []),
-       _transliterate = transliterate ?? MacPinyin.transliterate,
+       _transliterate = transliterate ?? SharedPinyin.transliterate,
        _now = now ?? DateTime.now,
        _providedStorage = indexStorage,
        _requestTimeout = requestTimeout,
@@ -658,7 +658,8 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       _indexedAt = DateTime.parse(envelope['at'] as String);
       _index = [
         for (final row in records(envelope['rows']))
-          _IndexItem(row['raw'] as Json, row['library'] as String, (_) => row['latin'] as String),
+          _IndexItem(row['raw'] as Json, row['library'] as String,
+            envelope['titleMapping'] == 2 && row['latin'] is String ? (_) => row['latin'] as String : _transliterate),
       ];
     } on FormatException {
       _index = null;
@@ -674,6 +675,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       jsonEncode({
         'at': _indexedAt!.toIso8601String(),
         'fields': _indexFields,
+        'titleMapping': 2, // v1 used macOS ICU; recompute those cached title keys once.
         'rows': [
           for (final item in _index!) {'raw': item.raw, 'library': item.library, 'latin': item.title.latin},
         ],

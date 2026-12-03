@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
 import '../../contracts/common.dart';
+import '../../contracts/internal/media_directory.dart';
 import '../../contracts/subtitles.dart';
 import '../ai/subtitle_ai_types.dart';
 import 'subtitle_job_files.dart';
@@ -20,7 +23,7 @@ final class SubtitleBudgetBlocked extends EmbyViewFailure {
 final class SubtitleUsageLedger {
   SubtitleUsageLedger({
     required this.localDirectory,
-    required this.sharedRoot,
+    required this.mediaDirectory,
     required this.machineName,
     required this.budgetMicros,
     required this.checkGeneration,
@@ -36,7 +39,7 @@ final class SubtitleUsageLedger {
   }
 
   final Directory localDirectory;
-  final FutureOr<Directory?> Function() sharedRoot;
+  final MediaDirectoryProvider mediaDirectory;
   final String machineName;
   final int Function() budgetMicros;
   final FutureOr<void> Function() checkGeneration;
@@ -47,6 +50,7 @@ final class SubtitleUsageLedger {
   final _reserved = <String, int>{};
   Completer<void> _settled = Completer<void>();
   Set<String>? _dirtyMonths;
+  String? _sharedIdentity;
 
   String get _month {
     final date = _clock().toUtc();
@@ -166,31 +170,41 @@ final class SubtitleUsageLedger {
     dirty.add(month);
   }
 
-  Future<Directory> _sharedMonth(String month) async {
-    final root = await sharedRoot();
-    if (root == null) throw const FileSystemException('Subtitle usage share is unavailable');
-    var path = await root.resolveSymbolicLinks();
+  Future<String> _sharedMonth(MediaDirectory root, String month) async {
+    var path = '';
     for (final part in ['.embyview', 'usage', month]) {
-      path = p.join(path, part);
-      final type = await FileSystemEntity.type(path, followLinks: false);
-      if (type == FileSystemEntityType.notFound) {
-        await Directory(path).create();
-      } else if (type != FileSystemEntityType.directory) {
-        throw FileSystemException('Invalid subtitle usage directory', path);
+      path = p.posix.join(path, part);
+      final type = await root.type(path);
+      if (type == MediaEntryKind.missing) {
+        await root.createDirectory(path);
+      } else if (type != MediaEntryKind.directory) {
+        throw const FormatException('Invalid subtitle usage directory');
       }
     }
-    return Directory(path);
+    return path;
+  }
+
+  Future<_UsageRecords> _readShared(MediaDirectory root, String path) async {
+    final type = await root.type(path);
+    if (type == MediaEntryKind.missing) return _UsageRecords();
+    if (type != MediaEntryKind.file) throw const FormatException('Invalid subtitle usage file');
+    return _UsageRecords.fromJson(jsonDecode(utf8.decode(await root.read(path))) as Map<String, dynamic>);
   }
 
   Future<void> _sync() async {
     try {
+      final root = await mediaDirectory();
+      if (_sharedIdentity != root.authorizationIdentity) {
+        _sharedIdentity = root.authorizationIdentity;
+        _dirtyMonths = null;
+      }
       final dirty = await _dirty();
       for (final month in dirty.toList()) {
-        final directory = await _sharedMonth(month);
-        final file = File(p.join(directory.path, '$machineName.json'));
+        final directory = await _sharedMonth(root, month);
+        final file = p.posix.join(directory, '$machineName.json');
         final own = await _readLocal(month);
-        final remote = _UsageRecords.fromJson(await readJobJson(file));
-        if (remote.merge(own)) await writeJobJson(file, remote.toJson());
+        final remote = await _readShared(root, file);
+        if (remote.merge(own)) await root.writeAtomic(file, Uint8List.fromList(utf8.encode(jsonEncode(remote.toJson()))));
         dirty.remove(month);
       }
     } on Exception {
@@ -226,11 +240,12 @@ final class SubtitleUsageLedger {
     await _sync();
     try {
       final total = _UsageRecords()..merge(local);
-      final directory = await _sharedMonth(month);
-      await for (final entry in directory.list(followLinks: false)) {
-        if (p.extension(entry.path) != '.json') continue;
-        if (entry is! File) throw const FormatException('Invalid subtitle usage file');
-        total.merge(_UsageRecords.fromJson(await readJobJson(entry)));
+      final root = await mediaDirectory();
+      final directory = await _sharedMonth(root, month);
+      for (final entry in await root.list(directory)) {
+        if (p.posix.extension(entry.name) != '.json') continue;
+        if (entry.kind != MediaEntryKind.file) throw const FormatException('Invalid subtitle usage file');
+        total.merge(await _readShared(root, p.posix.join(directory, entry.name)));
       }
       return result(AiUsageState.available, total);
     } on Exception {

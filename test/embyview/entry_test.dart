@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart' show MaterialApp;
 import 'package:flutter/services.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -30,6 +31,8 @@ import 'package:moonfin/playback/aether_backend.dart';
 import 'package:moonfin/embyview/embyview.dart' as ev;
 import 'package:moonfin/embyview/entry.dart';
 import 'package:moonfin/embyview/ui/wall/ev_wall_page.dart';
+import 'package:moonfin/embyview/ui/tv/ev_tv_placeholder.dart';
+import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_placeholder.dart';
 
 class _Accounts implements ev.EmbyViewAccounts {
   _Accounts(this.snapshot);
@@ -204,8 +207,98 @@ class _PublicFrontend extends StatelessWidget {
   );
 }
 
+class _TvData extends Fake implements ev.EmbyViewData {
+  int homeCalls = 0;
+  final target = const ev.PlayTarget(itemId: 'resume', startAt: Duration(minutes: 18));
+  @override
+  Future<ev.HomeData> home({required ev.ShelfSort seriesSort}) async {
+    ++homeCalls;
+    return ev.HomeData(
+      zones: [const ev.ZoneTile(id: 'library', name: 'From server', iconKey: '', colorSlot: 0, total: 3, unit: 'items')],
+      continueWatching: [ev.ResumeCard(
+        card: const ev.MediaCard(id: 'resume', kind: ev.MediaKind.movie, title: 'Resume film'),
+        target: target, position: target.startAt!,
+      )],
+    );
+  }
+}
+class _TvPlayback extends Fake implements ev.EmbyViewPlayback {
+  ev.PlayTarget? opened;
+  _TvSession? session;
+  @override
+  ev.PlaybackSession open(ev.PlayTarget target) {
+    opened = target;
+    return session = _TvSession(target);
+  }
+}
+class _TvSession extends Fake implements ev.PlaybackSession {
+  _TvSession(this.target);
+  final ev.PlayTarget target;
+  int closes = 0;
+  @override
+  ev.PlaybackSnapshot get snapshot => ev.PlaybackSnapshot(generation: 1, target: target, position: target.startAt!);
+  @override
+  Widget videoSurface({Key? key}) => const SizedBox(key: Key('tv_video_surface'));
+  @override
+  Future<void> close() async { ++closes; }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('TV route requires both Android TV and the EmbyView flavor', () {
+    for (final android in [true, false]) {
+      for (final tv in [true, false]) {
+        for (final flavor in ['embyview', 'moonfin', null]) {
+          expect(isEmbyViewTvDevice(isAndroid: android, isTV: tv, flavor: flavor),
+            android && tv && flavor == 'embyview');
+        }
+      }
+    }
+    expect(embyViewRouteRedirect(path: '/legacy', isMacOS: false,
+      isEmbyTV: true, isEmby: true, authenticated: true,
+      legacyHome: '/legacy', signedOut: '/login'), embyViewHomePath);
+  });
+  testWidgets('TV registration opens the facade resume target and drains its session on back', (tester) async {
+    final accounts = _Accounts(_signedIn('a'));
+    final data = _TvData();
+    final playback = _TvPlayback();
+    final registration = EmbyViewRegistration()
+      ..tvHome = ((_, services) => EvTvPlaceholder(services: services))
+      ..tvPlayer = ((_, session, {origin, art}) => EvTvPlayerPlaceholder(session: session));
+    final entry = (await tester.runAsync(() async {
+      final value = EmbyViewEntry(
+      preferences: _Preferences(), accounts: accounts,
+      registration: registration,
+      createSession: (_) => EmbyViewSessionServices(data: data, playback: playback,
+        immersion: _Immersion(), dispose: () async {}),
+    );
+      await value.ready;
+      return value;
+    }))!;
+    final open = entry.services.openPlayer;
+    expect(open, isNotNull);
+    await tester.pumpWidget(MaterialApp(
+      home: EvTvPlaceholder(services: entry.services),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('From server'), findsOneWidget);
+    await tester.tap(find.text('Resume film'));
+    await tester.pumpAndSettle();
+    expect(playback.opened, same(data.target));
+    expect(find.byKey(const Key('tv_video_surface')), findsOneWidget);
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    expect(playback.session!.closes, 1);
+    expect(data.homeCalls, 2);
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(() async {
+      await entry.releaseCurrentSession();
+      expect(entry.services.openPlayer, isNull);
+      await entry.close();
+      await accounts.controller.close();
+      entry.dispose();
+    });
+  });
   test('only verified Mac Emby sessions enter the new route', () {
     for (final isMac in [true, false]) {
       for (final isEmby in [true, false]) {

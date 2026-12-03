@@ -52,6 +52,7 @@ class BackdropTextSelector {
   }) : _storage = storage,
        _cacheKey = cacheKey,
        _detector = detector ?? MacBackdropTextDetector.detect,
+       _available = detector != null || (!kIsWeb && Platform.isMacOS),
        _maxEntries = maxEntries;
 
   static const int defaultMaxEntries = 2000;
@@ -59,6 +60,7 @@ class BackdropTextSelector {
   final Future<SharedPreferences> Function() _storage;
   final String _cacheKey;
   final BackdropTextDetector _detector;
+  final bool _available;
   final int _maxEntries;
 
   final Map<String, bool> _cache = {};
@@ -174,7 +176,7 @@ class BackdropTextSelector {
     required Map<String, String> headers,
     int concurrency = 4,
   }) async {
-    if (_disposed) return;
+    if (_disposed || !_available) return;
     final multi = <List<BackdropCandidate>>[];
     final seenGroups = <String>{};
     for (final group in groups) {
@@ -204,7 +206,7 @@ class BackdropTextSelector {
   /// prefers clean backdrops first; keeps original order when only one exists,
   /// all backdrops contain text, or no clean alternative is confirmed.
   List<BackdropCandidate> order(List<BackdropCandidate> candidates) {
-    if (candidates.length <= 1) return candidates;
+    if (!_available || candidates.length <= 1) return candidates;
     final clean = <BackdropCandidate>[];
     final unknown = <BackdropCandidate>[];
     final withText = <BackdropCandidate>[];

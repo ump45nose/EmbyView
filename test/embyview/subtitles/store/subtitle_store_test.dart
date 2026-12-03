@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:crypto/crypto.dart';
 import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/playback.dart';
@@ -11,6 +12,7 @@ import 'package:moonfin/embyview/playback/playback_subtitle_input.dart';
 import 'package:moonfin/embyview/subtitles/model/subtitle_document.dart';
 import 'package:moonfin/embyview/subtitles/store/subtitle_selection_store.dart';
 import 'package:moonfin/embyview/subtitles/store/subtitle_store.dart';
+import 'package:moonfin/embyview/subtitles/store/local_media_directory.dart';
 import 'package:path/path.dart' as p;
 
 const _duration = Duration(seconds: 20);
@@ -170,7 +172,7 @@ void main() {
     status = mounted();
     index = _Index();
     store = SubtitleStore(
-      folderStatus: () async => status,
+      mediaDirectory: () => LocalMediaDirectory.open(status),
       localDirectory: () async => Directory(p.join(work.path, 'retained')),
       index: index,
       indexDelays: const [Duration.zero],
@@ -315,6 +317,27 @@ void main() {
     expect((await store.scan(regular)).availability().hasAiChinese, isFalse);
   });
 
+  test('C1.17 marker write failure leaves subtitle usable and restarts repair known exact metadata', () async {
+    const complete = TimeRange(start: Duration.zero, end: _duration);
+    final track = await retain('完整', coverage: [complete]);
+    final markerHash = sha256.convert(utf8.encode(jsonEncode(['E1.4k.zh.srt'.toLowerCase(), track.contentId]))).toString();
+    final blocked = await Directory(p.join(mediaFolder.path, '.embyview-subtitle-$markerHash.json')).create();
+    final result = await store.save(track);
+    expect(result.state, SubtitleSaveState.saved);
+    expect(await File(result.path!).readAsBytes(), track.document.playbackBytes);
+    expect((await store.scan(regular)).nasTracks.single.origin, SubtitleOrigin.ai);
+    // The next process can recover the exact provenance from the local pending record.
+    await blocked.delete();
+    final reopened = SubtitleStore(mediaDirectory: () => LocalMediaDirectory.open(status),
+      localDirectory: () async => Directory(p.join(work.path, 'retained')));
+    final scan = await reopened.scan(regular);
+    expect(scan.nasTracks.single.origin, SubtitleOrigin.ai);
+    expect(scan.nasTracks.single.coverage!.single.start, complete.start);
+    expect(scan.nasTracks.single.coverage!.single.end, complete.end);
+    expect(await File(blocked.path).exists(), isTrue);
+    expect(await Directory(p.join(work.path, 'retained')).list().any((f) => p.basename(f.path).startsWith('pending-')), isFalse);
+  });
+
   test('paired AI files restore timed dialogue and the actual coverage gaps', () async {
     final ja = await retain('日本語', language: 'ja', coverage: [_later, _first], pairId: 'same');
     final zh = await retain('中文字幕', coverage: [_first, _later], pairId: 'same');
@@ -399,7 +422,7 @@ void main() {
       itemId: '22581',
       mediaSourceId: 'mediasource_53672',
       itemFilePath: '/mnt/media/Series/E1.1080p.mkv',
-      mediaSourceFilePath: 'http://192.168.31.201:28300/api/v1/plugin/P115StrmHelper/redirect_url?pickcode=a7l',
+      mediaSourceFilePath: 'http://192.0.2.201:28300/api/v1/plugin/P115StrmHelper/redirect_url?pickcode=a7l',
       mediaSourceItemId: '53672',
     );
     expect(unresolved.embyFilePath, isNull);

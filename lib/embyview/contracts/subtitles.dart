@@ -254,7 +254,18 @@ class AiUsage {
   final String? reason;
 }
 
+class MediaDirectoryVerification {
+  const MediaDirectoryVerification({this.mappedDirectory, this.readable = false,
+    this.writable = false, this.failure});
+  final String? mappedDirectory;
+  final bool readable;
+  final bool writable;
+  final EmbyViewFailure? failure;
+}
+
 abstract interface class EmbyViewSubtitles {
+  bool get supportsLocalAsr;
+  Future<MediaDirectoryVerification> verifyMediaDirectory(String itemId, {String? mediaSourceId});
   Future<SubtitleAvailability> availability(String itemId);
   SubtitlePanel bind(PlaybackSession session);
   Future<SeasonQuote> quoteSeason(String seriesId, String seasonId);

@@ -13,37 +13,33 @@ import 'package:ffi/ffi.dart';
 import '../rar_platform_interface.dart';
 
 // FFI typedefs
-typedef RarExtractC =
-    Int32 Function(
-      Pointer<Utf8> rarPath,
-      Pointer<Utf8> destPath,
-      Pointer<Utf8> password,
-      Pointer<NativeFunction<RarErrorCallbackC>> errorCb,
-    );
+typedef RarExtractC = Int32 Function(
+  Pointer<Utf8> rarPath,
+  Pointer<Utf8> destPath,
+  Pointer<Utf8> password,
+  Pointer<NativeFunction<RarErrorCallbackC>> errorCb,
+);
 
-typedef RarExtractDart =
-    int Function(
-      Pointer<Utf8> rarPath,
-      Pointer<Utf8> destPath,
-      Pointer<Utf8> password,
-      Pointer<NativeFunction<RarErrorCallbackC>> errorCb,
-    );
+typedef RarExtractDart = int Function(
+  Pointer<Utf8> rarPath,
+  Pointer<Utf8> destPath,
+  Pointer<Utf8> password,
+  Pointer<NativeFunction<RarErrorCallbackC>> errorCb,
+);
 
-typedef RarListC =
-    Int32 Function(
-      Pointer<Utf8> rarPath,
-      Pointer<Utf8> password,
-      Pointer<NativeFunction<RarListCallbackC>> listCb,
-      Pointer<NativeFunction<RarErrorCallbackC>> errorCb,
-    );
+typedef RarListC = Int32 Function(
+  Pointer<Utf8> rarPath,
+  Pointer<Utf8> password,
+  Pointer<NativeFunction<RarListCallbackC>> listCb,
+  Pointer<NativeFunction<RarErrorCallbackC>> errorCb,
+);
 
-typedef RarListDart =
-    int Function(
-      Pointer<Utf8> rarPath,
-      Pointer<Utf8> password,
-      Pointer<NativeFunction<RarListCallbackC>> listCb,
-      Pointer<NativeFunction<RarErrorCallbackC>> errorCb,
-    );
+typedef RarListDart = int Function(
+  Pointer<Utf8> rarPath,
+  Pointer<Utf8> password,
+  Pointer<NativeFunction<RarListCallbackC>> listCb,
+  Pointer<NativeFunction<RarErrorCallbackC>> errorCb,
+);
 
 typedef RarGetErrorMessageC = Pointer<Utf8> Function(Int32 errorCode);
 typedef RarGetErrorMessageDart = Pointer<Utf8> Function(int errorCode);
@@ -85,6 +81,29 @@ void _isolateListCallback(Pointer<Utf8> filename) {
 
 class RarFfi extends RarPlatform {
   @override
+  Future<bool> extractMember(
+          {required String archivePath,
+          required String member,
+          required String outputPath,
+          required int maxBytes}) =>
+      Isolate.run(() {
+        final extract = _library.lookupFunction<
+            Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, Int64),
+            int Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>,
+                int)>('rar_extract_member');
+        final input = archivePath.toNativeUtf8();
+        final entry = member.toNativeUtf8();
+        final output = outputPath.toNativeUtf8();
+        try {
+          return extract(input, entry, output, maxBytes) == 0;
+        } finally {
+          calloc.free(input);
+          calloc.free(entry);
+          calloc.free(output);
+        }
+      });
+
+  @override
   Future<Map<String, dynamic>> extractRarFile({
     required String rarFilePath,
     required String destinationPath,
@@ -95,10 +114,10 @@ class RarFfi extends RarPlatform {
       final extractFunc = lib.lookupFunction<RarExtractC, RarExtractDart>(
         'rar_extract',
       );
-      final getErrorFunc = lib
-          .lookupFunction<RarGetErrorMessageC, RarGetErrorMessageDart>(
-            'rar_get_error_message',
-          );
+      final getErrorFunc =
+          lib.lookupFunction<RarGetErrorMessageC, RarGetErrorMessageDart>(
+        'rar_get_error_message',
+      );
 
       final rarPathPtr = rarFilePath.toNativeUtf8();
       final destPathPtr = destinationPath.toNativeUtf8();
@@ -160,10 +179,10 @@ class RarFfi extends RarPlatform {
     try {
       final lib = _library;
       final listFunc = lib.lookupFunction<RarListC, RarListDart>('rar_list');
-      final getErrorFunc = lib
-          .lookupFunction<RarGetErrorMessageC, RarGetErrorMessageDart>(
-            'rar_get_error_message',
-          );
+      final getErrorFunc =
+          lib.lookupFunction<RarGetErrorMessageC, RarGetErrorMessageDart>(
+        'rar_get_error_message',
+      );
 
       final rarPathPtr = rarFilePath.toNativeUtf8();
       final passwordPtr = password?.toNativeUtf8() ?? nullptr;
@@ -216,7 +235,13 @@ class RarFfi extends RarPlatform {
       final file = File(filePath);
       if (!file.existsSync()) return null;
 
-      final bytes = file.openSync().readSync(8);
+      final handle = file.openSync();
+      final List<int> bytes;
+      try {
+        bytes = handle.readSync(8);
+      } finally {
+        handle.closeSync();
+      }
 
       if (bytes.length >= 7) {
         final sig0 = [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00];

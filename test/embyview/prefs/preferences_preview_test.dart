@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/contracts/internal/authorized_resources.dart';
+import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/contracts/learning.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/playback.dart';
@@ -142,6 +143,18 @@ void main() {
     await repaired.close();
   });
 
+  test('frame rate default, all three values and legacy decoding persist', () async {
+    var prefs = await MachinePreferences.open();
+    expect(prefs.current.frameRateMode, FrameRateMode.off);
+    for (final mode in FrameRateMode.values) {
+      await prefs.update(prefs.current.copyWith(frameRateMode: mode));
+      await prefs.close();
+      prefs = await MachinePreferences.open();
+      expect(prefs.current.frameRateMode, mode);
+    }
+    await prefs.close();
+  });
+
   test('machine choices and zone order survive reopening', () async {
     final builtin = _zone('movies');
     final custom = _zone('genre');
@@ -257,6 +270,96 @@ void main() {
       expect((await prefs.mediaFolderStatus()).state, status);
       expect(prefs.current.mediaFolder.localRoot, null);
     }
+    await prefs.close();
+  });
+
+  test('C1.18 SMB configuration stores only non-secrets, survives restart and invalidates old ports', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    const secure = FlutterSecureStorage();
+    const smb = MethodChannel('embyview/smb');
+    final handles = <String>{};
+    final calls = <String>[];
+    var seq = 0;
+    var writable = true;
+    var reachable = true;
+    messenger.setMockMethodCallHandler(smb, (call) async {
+      calls.add(call.method);
+      final args = (call.arguments as Map).cast<String, dynamic>();
+      switch (call.method) {
+        case 'open':
+          expect(args['username'], 'fixture-user');
+          expect(args['password'], 'fixture-password');
+          if (!reachable) throw PlatformException(code: 'unavailable');
+          final handle = 'root-${++seq}';
+          handles.add(handle);
+          return {'handle': handle, 'writable': writable};
+        case 'close': handles.remove(args['handle']); return null;
+        case 'type': return 'directory';
+        case 'isWritable': return writable;
+        default: throw StateError('unexpected method');
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(smb, null));
+    final prefs = await MachinePreferences.open(useSmb: true, secrets: secure);
+    expect(prefs.current.mediaFolder.kind, MediaFolderKind.smb);
+    const config = SmbMediaFolderConfig(host: 'fixture.invalid', share: 'share', directory: '中文 空格', embyRoot: '/media');
+    final status = await prefs.configureSmbMediaFolder(config, username: 'fixture-user', password: 'fixture-password');
+    expect((status.kind, status.writable, status.credentialsConfigured, status.localRoot), (MediaFolderKind.smb, true, true, null));
+    final root = await prefs.mediaDirectory();
+    final identity = root.authorizationIdentity;
+    final raw = (await SharedPreferences.getInstance()).getString('embyview.machine.v1')!;
+    expect(raw, isNot(contains('fixture-user')));
+    expect(raw, isNot(contains('fixture-password')));
+    expect((await secure.readAll()).values.single, contains('fixture-password'));
+    writable = false;
+    expect((await prefs.mediaFolderStatus()).writable, false);
+    expect(identical(root, await prefs.mediaDirectory()), true);
+    await prefs.close();
+    reachable = false;
+    calls.clear();
+    final restored = await MachinePreferences.open(useSmb: true, secrets: secure);
+    final initial = restored.current.mediaFolder;
+    expect(calls, isEmpty);
+    expect(initial.state, MediaFolderState.unmounted);
+    expect(initial.credentialsConfigured, true);
+    expect(initial.smb?.share, config.share);
+    expect(initial.writable, isNull);
+    expect(initial.localRoot, isNull);
+    expect(initial.reason, '尚未连接 SMB 媒体目录。');
+    expect((await restored.mediaFolderStatus()).state, MediaFolderState.unmounted);
+    expect(calls, ['open']);
+    expect(restored.current.mediaFolder.credentialsConfigured, true);
+    reachable = true;
+    expect((await restored.mediaDirectory()).authorizationIdentity, identity);
+    expect(restored.current.mediaFolder.state, MediaFolderState.authorized);
+    final previous = await restored.mediaDirectory();
+    await restored.configureSmbMediaFolder(config, username: 'fixture-user', password: 'fixture-password');
+    expect((await restored.mediaDirectory()).authorizationIdentity, isNot(identity));
+    await expectLater(previous.type('.'), throwsA(isA<EmbyViewFailure>()));
+    await restored.clearSmbMediaFolder();
+    expect(restored.current.mediaFolder.state, MediaFolderState.unconfigured);
+    expect(await secure.readAll(), isEmpty);
+    expect(handles, isEmpty);
+    await restored.close();
+  });
+
+  test('SMB startup reports a configured directory with missing credentials without connecting', () async {
+    SharedPreferences.setMockInitialValues({
+      'embyview.machine.v1': '{"smbMediaFolder":{"host":"fixture.invalid","port":445,"share":"share","directory":"","embyRoot":"/media","identity":"fixture"}}',
+    });
+    FlutterSecureStorage.setMockInitialValues({});
+    const smb = MethodChannel('embyview/smb');
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(smb, (call) async {
+      calls.add(call.method);
+      throw StateError('unexpected SMB connection');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(smb, null));
+    final prefs = await MachinePreferences.open(useSmb: true);
+    expect(prefs.current.mediaFolder.state, MediaFolderState.denied);
+    expect(prefs.current.mediaFolder.credentialsConfigured, false);
+    expect(prefs.current.mediaFolder.smb?.share, 'share');
+    expect(calls, isEmpty);
     await prefs.close();
   });
 

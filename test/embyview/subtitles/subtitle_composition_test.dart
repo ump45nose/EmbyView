@@ -15,6 +15,7 @@ import 'package:moonfin/embyview/subtitles/emby_subtitle_library.dart';
 import 'package:moonfin/embyview/subtitles/model/subtitle_document.dart';
 import 'package:moonfin/embyview/subtitles/sources/subtitle_sources.dart';
 import 'package:moonfin/embyview/subtitles/store/subtitle_store.dart';
+import 'package:moonfin/embyview/subtitles/store/local_media_directory.dart';
 import 'package:moonfin/embyview/subtitles/subtitle_panel.dart';
 
 const _movie = PlayTarget(itemId: 'movie');
@@ -136,6 +137,66 @@ void main() {
     expect(cue.text, '日本語');
     expect(cue.translation, '中文字幕');
   });
+
+  for (final reopens in [false, true]) {
+    test('C1.17 TV text translation preserves the original and saves after selection (reopen=$reopens)', () async {
+      final fixture = await _Fixture.open(supportsLocalAsr: false);
+      addTearDown(fixture.close);
+      fixture.mount();
+      fixture.streams = [{'Type': 'Subtitle', 'Index': 1, 'Language': 'en'}];
+      fixture.documents[1] = SubtitleDocument.parse(utf8.encode(_srt.replaceFirst('中文字幕', 'Hello')), format: 'srt');
+      fixture.aiRequest = (request) async {
+        expect(request.url.path, '/v1/chat/completions');
+        return http.Response.bytes(utf8.encode(jsonEncode({'choices': [{'finish_reason': 'stop', 'message': {'content': '{"lines":[{"id":0,"text":"你好"}]}'}}]})), 200, headers: {'content-type': 'application/json; charset=utf-8'});
+      };
+      fixture.playback.open(_movie, 2, subtitles: const [PlaybackTrack(id: '2:1', name: 'English', language: 'en', source: PlaybackTrackSource.embedded, format: 'srt')]);
+      await fixture.playback.selectSubtitle('2:1');
+      await expectLater(fixture.panel.startAi(), throwsA(isA<EmbyViewFailure>().having((e) => e.code, 'code', 'subtitle_asr_unavailable')));
+      final saved = fixture.panel.changes.firstWhere((state) => state.tracks.any((track) => track.origin == SubtitleOrigin.ai && track.save == SubtitleSaveState.saved));
+      if (reopens) {
+        fixture.playback.onExternalSelection = () => fixture.playback.open(_movie, 3, subtitleSwitchFrom: 2);
+      }
+      await fixture.panel.translate('2:1');
+      await saved.timeout(const Duration(seconds: 3));
+      expect(fixture.playback.audioInput.started.isCompleted, isFalse);
+      final scan = await fixture.store.scan(SubtitleMedia.fromPlayback(fixture.playback.subtitleSource));
+      expect(scan.nasTracks.singleWhere((track) => track.language == 'zh').document.cues!.single.text, '你好');
+      expect(fixture.documents[1]!.cues!.single.text, 'Hello');
+      expect(fixture.panel.snapshot.generation, reopens ? 3 : 2);
+    });
+  }
+
+  test('public online use completes when selecting its retained subtitle reopens the exact source', () async {
+    final f = await _Fixture.open();
+    addTearDown(f.close);
+    f.mount();
+    final candidate = (await f.panel.search(null)).first.candidates.single;
+    final saved = f.panel.changes.firstWhere((state) =>
+        state.generation == 2 && state.tracks.any((track) =>
+            track.origin == SubtitleOrigin.online && track.save == SubtitleSaveState.saved));
+    f.playback.onExternalSelection = () => f.playback.open(_movie, 2, subtitleSwitchFrom: 1);
+    await f.panel.useCandidate(candidate);
+    await saved.timeout(const Duration(seconds: 3));
+    expect(await File('${f.root.path}/movie.zh.srt').readAsString(), _srt);
+    expect(f.panel.snapshot.generation, 2);
+  });
+
+  for (final (name, target, sourceId, switchFrom) in [
+    ('changed episode', const PlayTarget(itemId: 'next'), 'source', 1),
+    ('changed version', _movie, 'other-source', 1),
+    ('ordinary same-item reopen', _movie, 'source', null),
+  ]) {
+    test('public online use rejects $name during selection', () async {
+      final f = await _Fixture.open();
+      addTearDown(f.close);
+      f.mount();
+      final candidate = (await f.panel.search(null)).first.candidates.single;
+      f.playback.onExternalSelection = () => f.playback.open(target, 2, mediaSourceId: sourceId, subtitleSwitchFrom: switchFrom);
+      await expectLater(f.panel.useCandidate(candidate), throwsA(isA<EmbyViewFailure>()));
+      expect(f.panel.snapshot.generation, 2);
+      expect(await File('${f.root.path}/next.zh.srt').exists(), false);
+    });
+  }
 
   test('start AI displays the missing key or unready model reason before acquiring audio', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -708,13 +769,13 @@ class _Fixture {
   bool requestedAiKey = false;
   MediaFolderStatus status = const MediaFolderStatus(state: MediaFolderState.unconfigured);
 
-  static Future<_Fixture> open() async {
+  static Future<_Fixture> open({bool supportsLocalAsr = true}) async {
     final root = await Directory.current.createTemp('.subtitle-composition-');
     await File('${root.path}/movie.strm').writeAsString('https://example.test/media');
     final fixture = _Fixture(root);
     fixture.sources = SubtitleSources(readSecret: (_) async => null, client: MockClient(fixture.request));
     fixture.store = SubtitleStore(
-      folderStatus: () async => fixture.status,
+      mediaDirectory: () => LocalMediaDirectory.open(fixture.status),
       localDirectory: () async => Directory('${root.path}/cache'),
     );
     fixture.panel = BoundSubtitlePanel(
@@ -748,6 +809,7 @@ class _Fixture {
       ),
       onClosed: () {},
       boundaries: fixture.audioBoundaries.stream,
+      supportsLocalAsr: supportsLocalAsr,
     );
     return fixture;
   }
@@ -804,6 +866,7 @@ class _Playback implements PlaybackSession, PlaybackSubtitleInput {
   Completer<void>? registrationGate;
   final registrationStarted = Completer<void>();
   final registered = <String, String>{};
+  void Function()? onExternalSelection;
 
   void open(
     PlayTarget target,
@@ -816,12 +879,13 @@ class _Playback implements PlaybackSession, PlaybackSubtitleInput {
     Duration duration = const Duration(seconds: 10),
     Duration position = Duration.zero,
     int? subtitleSwitchFrom,
+    String mediaSourceId = 'source',
     bool subtitlesExplicitlyDisabled = false,
   }) {
     subtitleSource = PlaybackSubtitleSource(
       generation: generation,
       target: target,
-      mediaSourceId: 'source',
+      mediaSourceId: mediaSourceId,
       address: Uri.https('example.test', '/media'),
       itemFilePath: '/mnt/media/${target.itemId}.strm',
       subtitleSwitchFrom: subtitleSwitchFrom,
@@ -836,6 +900,7 @@ class _Playback implements PlaybackSession, PlaybackSubtitleInput {
     snapshot = PlaybackSnapshot(
       generation: generation,
       target: target,
+      mediaSourceId: mediaSourceId,
       phase: phase,
       duration: duration,
       position: position,
@@ -852,6 +917,7 @@ class _Playback implements PlaybackSession, PlaybackSubtitleInput {
     snapshot = PlaybackSnapshot(
       generation: snapshot.generation,
       target: snapshot.target,
+      mediaSourceId: snapshot.mediaSourceId,
       phase: snapshot.phase,
       duration: snapshot.duration,
       position: snapshot.position,
@@ -867,6 +933,12 @@ class _Playback implements PlaybackSession, PlaybackSubtitleInput {
   @override
   Future<void> selectSubtitle(String? trackId) async {
     subtitleSelectionRevision++;
+    if (trackId != null && registered.containsKey(trackId) && onExternalSelection != null) {
+      final transition = onExternalSelection!;
+      onExternalSelection = null;
+      transition();
+      return;
+    }
     if (trackId != null && trackId == liveTrack && snapshot.selectedSubtitleId != liveTrack) {
       previousTrack = snapshot.selectedSubtitleId;
     }

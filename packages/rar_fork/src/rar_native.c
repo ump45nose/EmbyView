@@ -379,3 +379,41 @@ RAR_EXPORT int rar_list(
 
     return result;
 }
+
+// A subtitle provider's archive is untrusted. Only the exact selected regular
+// member is copied, with bounded output, into a caller-created directory.
+RAR_EXPORT int rar_extract_member(const char* rar_path, const char* member,
+                                  const char* output_path, int64_t max_bytes) {
+    struct archive* a = archive_read_new();
+    struct archive_entry* entry;
+    FILE* output = NULL;
+    int result = RAR_BAD_ARCHIVE;
+    if (!a) return RAR_MEMORY_ERROR;
+    archive_read_support_format_rar(a);
+    archive_read_support_format_rar5(a);
+    if (archive_read_open_filename(a, rar_path, BUFFER_SIZE) != ARCHIVE_OK) goto done;
+    while (archive_read_next_header(a, &entry) == ARCHIVE_OK) {
+        const char* name = archive_entry_pathname(entry);
+        if (!name || strcmp(name, member) != 0) continue;
+        const int64_t size = archive_entry_size(entry);
+        if (archive_entry_filetype(entry) != AE_IFREG || archive_entry_hardlink(entry) ||
+            size <= 0 || size > max_bytes) break;
+        output = fopen(output_path, "wb");
+        if (!output) { result = RAR_CREATE_ERROR; break; }
+        char buffer[BUFFER_SIZE];
+        int64_t total = 0;
+        la_ssize_t n;
+        while ((n = archive_read_data(a, buffer, sizeof(buffer))) > 0) {
+            if (n > max_bytes - total || fwrite(buffer, 1, (size_t)n, output) != (size_t)n) break;
+            total += n;
+        }
+        if (n == 0 && total == size) result = RAR_SUCCESS;
+        if (fclose(output) != 0) result = RAR_CREATE_ERROR;
+        output = NULL;
+        if (result != RAR_SUCCESS) remove(output_path);
+        break;
+    }
+done:
+    archive_read_free(a);
+    return result;
+}

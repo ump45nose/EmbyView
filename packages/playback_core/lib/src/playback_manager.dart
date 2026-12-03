@@ -278,6 +278,7 @@ class PlaybackManager implements AudioOwnable {
   // Unlike the request token, this survives stream and player rebuilds.
   int _subtitleDelaySessionId = 0;
   Future<void>? _externalSubsLoaded;
+  Future<void> _initialTrackSelections = Future<void>.value();
   bool _verifyExternalSubtitles = false;
   Future<void> Function(Object error)? _automaticExternalSubtitleFailure;
   final _mountedExternalSubtitles = <int, ({int ordinal, String url})>{};
@@ -3415,6 +3416,7 @@ class PlaybackManager implements AudioOwnable {
       ),
     );
     _externalSubsLoaded = null;
+    _initialTrackSelections = Future<void>.value();
     _mountedExternalSubtitles.clear();
 
     await _resetSubtitleRendererMode();
@@ -4261,6 +4263,10 @@ class PlaybackManager implements AudioOwnable {
       _externalSubsLoaded = Future.value();
     }
 
+    // Keep a receipt for the initial asynchronous track operations. A
+    // source owner selecting an additional sidecar must not be overwritten
+    // later by this source's initial subtitle-off/default-track commands.
+    final initialTrackSelections = <Future<void>>[];
     if (resolution.playMethod == StreamPlayMethod.directPlay ||
         resolution.playMethod == StreamPlayMethod.directStream) {
       final hasRequestedTrackSelection =
@@ -4268,34 +4274,37 @@ class PlaybackManager implements AudioOwnable {
           (_subtitleStreamIndex != null && _subtitleStreamIndex != -1);
 
       if (hasRequestedTrackSelection) {
-        _waitAndApplyTrackSelections(
+        initialTrackSelections.add(_waitAndApplyTrackSelections(
           sessionToken,
           restorePosition: useNativeStart ? startPosition : null,
           expectedSeekRevision: trackOpenSeekRevision,
-        );
+        ));
       }
       if (_subtitleStreamIndex == -1) {
-        _waitAndDisableSubtitles(sessionToken);
+        initialTrackSelections.add(_waitAndDisableSubtitles(sessionToken));
       }
     } else if (resolution.playMethod == StreamPlayMethod.transcode) {
       if (_subtitleStreamIndex != null && _subtitleStreamIndex != -1) {
         final isBurnedIn = _subtitleIsBurnedIntoVideo(_subtitleStreamIndex);
         if (isBurnedIn) {
-          _waitAndDisableSubtitles(sessionToken, force: true);
+          initialTrackSelections.add(_waitAndDisableSubtitles(sessionToken, force: true));
         } else if (_subtitleRendererModeForStream(_subtitleStreamIndex!) ==
             SubtitleRendererMode.assOverlay) {
-          _waitAndApplyTrackSelections(
+          initialTrackSelections.add(_waitAndApplyTrackSelections(
             sessionToken,
             restorePosition: useNativeStart ? startPosition : null,
             expectedSeekRevision: trackOpenSeekRevision,
-          );
+          ));
         } else {
-          unawaited(_applyExternalSubtitleWhenReady(sessionToken));
+          initialTrackSelections.add(_applyExternalSubtitleWhenReady(sessionToken));
         }
       } else if (_subtitleStreamIndex == -1) {
-        _waitAndDisableSubtitles(sessionToken);
+        initialTrackSelections.add(_waitAndDisableSubtitles(sessionToken));
       }
     }
+
+    _initialTrackSelections = Future.wait(initialTrackSelections).then<void>((_) {});
+    _initialTrackSelections.ignore(); // Existing callers need not await startup track work.
 
     _service?.onPlaybackStart(
       item,
@@ -5429,7 +5438,10 @@ class PlaybackManager implements AudioOwnable {
     } else if (ordinal != null) {
       await _backend?.setSubtitleTrack(
         ordinal, isBitmapSubtitle: bitmap, subtitleCodec: _subtitleCodecForStream(streamIndex),
-        isExternalSubtitle: isExternal, externalSubtitleUrl: _externalSubtitleUrlForStream(streamIndex),
+        isExternalSubtitle: isExternal,
+        // Direct-play embedded subtitles may also have a server extraction URL.
+        // That copy is not mounted in the player, so select the embedded ordinal.
+        externalSubtitleUrl: isExternal ? _externalSubtitleUrlForStream(streamIndex) : null,
       );
     } else {
       _waitAndApplyTrackSelections(_playbackSessionToken);
@@ -5455,6 +5467,11 @@ class PlaybackManager implements AudioOwnable {
     await _resetSubtitleRendererMode();
     await _backend?.disableSubtitleTrack();
   });
+
+  /// Declaring a newly discovered sidecar on engines that can't mount it
+  /// at runtime must renew the same source, not restart its old URL.
+  Future<void> reopenForAdditionalSubtitle(PrepareTrackReopen prepareReopen) =>
+      _reopenForTrack(prepareReopen, () {});
 
   Future<void> _reopenForTrack(PrepareTrackReopen? prepare, void Function() select, {
     int? audioIndex, int? subtitleIndex, bool forceTranscode = false,
@@ -5777,39 +5794,42 @@ class PlaybackManager implements AudioOwnable {
     }
   }
 
-  void _waitAndApplyTrackSelections(
+  Future<void> _waitAndApplyTrackSelections(
     int sessionToken, {
     Duration? restorePosition,
     int? expectedSeekRevision,
-  }) {
-    _backend?.waitForTracksReady().then((_) async {
+  }) async {
+    final backend = _backend;
+    if (backend == null) return;
+    await backend.waitForTracksReady();
+    if (sessionToken != _playbackSessionToken) return;
+
+    // Always wait for external subtitles to load before setting tracks to avoid auto-selection/re-prepare races
+    if (_currentResolution?.externalSubtitles.isNotEmpty ?? false) {
+      await _externalSubsLoaded;
       if (sessionToken != _playbackSessionToken) return;
+    }
 
-      // Always wait for external subtitles to load before setting tracks to avoid auto-selection/re-prepare races
-      if (_currentResolution?.externalSubtitles.isNotEmpty ?? false) {
-        await _externalSubsLoaded;
-        if (sessionToken != _playbackSessionToken) return;
-      }
-
-      _applyStoredTrackSelections(
-        sessionToken,
-        restorePosition: restorePosition,
-        expectedSeekRevision: expectedSeekRevision,
-      );
-    });
+    await _applyStoredTrackSelections(
+      sessionToken,
+      restorePosition: restorePosition,
+      expectedSeekRevision: expectedSeekRevision,
+    );
   }
 
-  void _waitAndDisableSubtitles(int sessionToken, {bool force = false}) {
-    _backend?.waitForTracksReady().then((_) {
-      if (sessionToken != _playbackSessionToken) return;
-      if (!force &&
-          _subtitleStreamIndex != null &&
-          _subtitleStreamIndex! >= 0) {
-        return;
-      }
-      _backend?.disableSubtitleTrack();
-    });
+  Future<void> _waitAndDisableSubtitles(int sessionToken, {bool force = false}) async {
+    final backend = _backend;
+    if (backend == null) return;
+    await backend.waitForTracksReady();
+    if (sessionToken != _playbackSessionToken) return;
+    if (!force && _subtitleStreamIndex != null && _subtitleStreamIndex! >= 0) return;
+    await _backend?.disableSubtitleTrack();
   }
+
+  /// The source owner's additional sidecar selection must follow, not race,
+  /// the initial audio/subtitle restoration for the current source. The owner
+  /// validates its media generation again after awaiting this receipt.
+  Future<void> waitForInitialTrackSelection() => _initialTrackSelections;
 
   Future<void> _applyExternalSubtitleWhenReady(int sessionToken) async {
     await _waitForTracksAndExternals();
@@ -5839,7 +5859,7 @@ class PlaybackManager implements AudioOwnable {
         isBitmapSubtitle: bitmap,
         subtitleCodec: _subtitleCodecForStream(streamIndex),
         isExternalSubtitle: external,
-        externalSubtitleUrl: _externalSubtitleUrlForStream(streamIndex),
+        externalSubtitleUrl: external ? _externalSubtitleUrlForStream(streamIndex) : null,
       );
     } catch (error) {
       final recover = _automaticExternalSubtitleFailure;

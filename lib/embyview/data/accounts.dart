@@ -204,20 +204,32 @@ class MoonfinEmbyViewAccounts implements EmbyViewAccounts {
         '?tag=${Uri.encodeComponent(tag)}&maxWidth=256';
     final cacheKey = 'user_avatar|$cleanBase|${user.id}|$tag';
     final token = user.accessToken.trim();
+    Map<String, String>? fetchHeaders(String targetUrl) => token.isNotEmpty
+        ? artworkFetchHeaders(
+            targetUrl,
+            ImageFetchPriority.normal,
+            headers: {'X-Emby-Token': token},
+          )
+        : null;
     return AuthorizedArtworkRef(
       id: 'user:${user.id}:Primary',
       cacheKey: cacheKey,
       image: CachedNetworkImageProvider(
         url,
         cacheKey: cacheKey,
-        headers: token.isNotEmpty
-            ? artworkFetchHeaders(
-                url,
-                ImageFetchPriority.normal,
-                headers: {'X-Emby-Token': token},
-              )
-            : null,
+        headers: fetchHeaders(url),
       ),
+      sizedImage: (width) {
+        final sizedUrl = Uri.parse(url).replace(queryParameters: {
+          ...Uri.parse(url).queryParameters,
+          'maxWidth': '$width',
+        }).toString();
+        return CachedNetworkImageProvider(
+          sizedUrl,
+          cacheKey: '$cacheKey|w$width',
+          headers: fetchHeaders(sizedUrl),
+        );
+      },
     );
   }
 

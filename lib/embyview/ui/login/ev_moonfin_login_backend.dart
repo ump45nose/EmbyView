@@ -436,6 +436,12 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
 }
 
 class _LoginAvatarRef implements ArtworkRef {
+  @override
+  ImageProvider<Object> imageForWidth(int physicalWidth) {
+    if (physicalWidth <= 0) throw ArgumentError.value(physicalWidth, 'physicalWidth');
+    final uri = Uri.parse(cacheKey);
+    return NetworkImage(uri.replace(queryParameters: {...uri.queryParameters, 'maxWidth': '$physicalWidth'}).toString());
+  }
   _LoginAvatarRef({required this.id, required String url})
     : cacheKey = url,
       image = NetworkImage(url);

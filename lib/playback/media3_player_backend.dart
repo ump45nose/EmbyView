@@ -45,6 +45,82 @@ class Media3PlayerBackend extends PlayerBackend
   }
 
   static const _control = MethodChannel('moonfin/media3_video_control');
+
+  // This bridge shares the existing sole EventChannel subscription. A token
+  // belongs to a native setSource, not a view or a playback-ready event.
+  final _evNativeFacts = StreamController<Map<String, dynamic>>.broadcast();
+  Stream<Map<String, dynamic>> get embyViewNativeFacts => _evNativeFacts.stream;
+  int _evSourceSequence = 0;
+  final _evMountedSidecars = <String>{};
+  List<Map<String, dynamic>> _evAdditionalSubtitles = const [];
+  bool hasMountedEmbyViewSubtitle(String url) => _evMountedSidecars.contains(url);
+  void stageAdditionalEmbyViewSubtitles(List<Map<String, dynamic>> subtitles) {
+    _evAdditionalSubtitles = subtitles;
+  }
+  int? _nextEvGeneration, _evGeneration, _evSourceToken;
+  String _evFrameRateMode = 'off';
+  Future<void> setEmbyViewFrameRateMode(String mode) async {
+    _evFrameRateMode = mode;
+    final token = _evSourceToken;
+    if (token != null) {
+      await _control.invokeMethod<void>('setEmbyViewFrameRateMode', {
+        'mode': mode, 'evSourceToken': token,
+      });
+    }
+  }
+  void configureNextEmbyViewSource(int generation) {
+    _nextEvGeneration = generation;
+    _evFrameRateMode = 'off';
+    _evGeneration = null;
+    _evSourceToken = null;
+    _evMountedSidecars.clear();
+    _evAdditionalSubtitles = const [];
+  }
+  void clearEmbyViewSource() {
+    _nextEvGeneration = null;
+    _evGeneration = null;
+    _evSourceToken = null;
+    _evMountedSidecars.clear();
+    _evAdditionalSubtitles = const [];
+  }
+  Future<void> setEmbyViewLearningCapture({required bool enabled, required bool hideNative}) async {
+    await _control.invokeMethod<void>('setEmbyViewLearningCapture', {
+      'enabled': enabled, 'hideNative': hideNative,
+      'evSourceToken': _evSourceToken,
+    });
+  }
+
+  Future<void> selectEmbyViewExternalSubtitle(String url, {
+    String? title, String? language, String? codec, required int revision,
+  }) async {
+    final token = _evSourceToken;
+    if (token == null) throw StateError('No active source');
+    await _control.invokeMethod<void>('selectEmbyViewExternalSubtitle', {
+      'url': url, 'title': title, 'language': language, 'codec': codec,
+      'evSourceToken': token, 'revision': revision,
+    });
+    if (token != _evSourceToken) throw StateError('Source changed');
+  }
+
+  Future<void> supersedeEmbyViewExternalSubtitle(int revision) async {
+    if (_evSourceToken == null) return;
+    await _control.invokeMethod<void>('supersedeEmbyViewExternalSubtitle', {
+      'evSourceToken': _evSourceToken, 'revision': revision,
+    });
+  }
+
+  Future<void> selectEmbyViewAudioOutput(String deviceId) async {
+    final token = _evSourceToken;
+    if (token == null) throw StateError('No active source');
+    await _control.invokeMethod<void>('selectEmbyViewAudioOutput', {
+      'evSourceToken': token, 'deviceId': deviceId,
+    });
+    if (token != _evSourceToken) throw StateError('Source changed');
+  }
+
+  Future<void> openEmbyViewAudioOutputSettings() =>
+      _control.invokeMethod<void>('openEmbyViewAudioOutputSettings');
+
   static const _events = EventChannel('moonfin/media3_video_events');
   static final _activityActionController =
       StreamController<Map<String, dynamic>>.broadcast();
@@ -277,6 +353,11 @@ class Media3PlayerBackend extends PlayerBackend
     if (_disposed || event is! Map) return;
     final map = event.map((k, v) => MapEntry(k.toString(), v));
     final eventType = map['event']?.toString();
+    final token = map['evSourceToken'];
+    if (token != null && token == _evSourceToken && _evGeneration != null) {
+      _evNativeFacts.add({...map, 'sourceGeneration': _evGeneration});
+    }
+
 
     switch (eventType) {
       case 'state':
@@ -1282,6 +1363,22 @@ class Media3PlayerBackend extends PlayerBackend
         : payload['url']?.toString() ?? '';
     if (_disposed || url.isEmpty) return;
 
+    _evGeneration = _nextEvGeneration;
+    _nextEvGeneration = null;
+    _evSourceToken = _evGeneration != null ? ++_evSourceSequence : null;
+    final declared = <Map<String, dynamic>>[
+      for (final sub in (payload['externalSubtitles'] as List? ?? const []))
+        if (sub is Map) sub.cast<String, dynamic>(),
+    ];
+    if (_evSourceToken != null) {
+      for (final sub in _evAdditionalSubtitles) {
+        if (!declared.any((s) => s['url'] == sub['url'])) declared.add(sub);
+      }
+      _evMountedSidecars
+        ..clear()
+        ..addAll(declared.map((s) => s['url']).whereType<String>());
+    }
+    _evAdditionalSubtitles = const [];
     _setSubtitleLoading(false);
     _currentUrl = url;
     final mediaType = payload['mediaType']?.toString() ?? 'video';
@@ -1383,6 +1480,10 @@ class Media3PlayerBackend extends PlayerBackend
     _sourceIsLive = payload['isLive'] == true;
     updateSubtitleDelaySession(payload['subtitleDelaySessionId'] as int?);
     await _invoke<void>('setSource', {
+      if (_evSourceToken != null) ...{
+        'evSourceToken': _evSourceToken,
+        'evFrameRateMode': _evFrameRateMode,
+      },
       'url': url,
       'headers': headers,
       'autoPlay': autoPlay,
@@ -1407,7 +1508,7 @@ class Media3PlayerBackend extends PlayerBackend
       'skipSilenceEnabled': _skipSilenceEnabled,
       'preferredAudioLanguage': preferredAudioLanguage,
       'preferredTextLanguage': preferredSubtitleLanguage,
-      'externalSubtitles': payload['externalSubtitles'] ?? const [],
+      'externalSubtitles': declared,
       if (payload['secondarySubtitleTrackId'] is int)
         'secondarySubtitleTrackId': payload['secondarySubtitleTrackId'],
       if (payload['secondarySubtitleUrl'] is String)
@@ -1515,6 +1616,9 @@ class Media3PlayerBackend extends PlayerBackend
   }
 
   Future<void> _teardown(String command, [Map<String, Object?>? arguments]) async {
+    _evGeneration = null;
+    _evSourceToken = null;
+    _evMountedSidecars.clear();
     _setSubtitleLoading(false);
     // The watchdogs guard a single item's bring-up, so stopping has to stop
     // the timer too or it keeps warning about a player that was told to stop.
@@ -1749,9 +1853,14 @@ class Media3PlayerBackend extends PlayerBackend
     String? language,
     int? embeddedTrackId,
   }) async {
-    await _invoke<void>('setSecondarySubtitle', {
+    final arguments = <String, dynamic>{
       'url': url, 'codec': codec, 'embeddedTrackId': embeddedTrackId,
-    });
+    };
+    if (_evSourceToken != null) {
+      await _control.invokeMethod<void>('setSecondarySubtitle', arguments);
+    } else {
+      await _invoke<void>('setSecondarySubtitle', arguments);
+    }
   }
 
   @override
@@ -1845,12 +1954,17 @@ class Media3PlayerBackend extends PlayerBackend
     String? language,
     String? codec,
   }) async {
-    await _invoke<void>('addExternalSubtitle', {
+    final arguments = <String, dynamic>{
       'url': url,
       'title': title,
       'language': language,
       'codec': codec,
-    });
+    };
+    if (_evSourceToken != null) {
+      await _control.invokeMethod<void>('addExternalSubtitle', arguments);
+    } else {
+      await _invoke<void>('addExternalSubtitle', arguments);
+    }
   }
 
   @override
@@ -1975,6 +2089,7 @@ class Media3PlayerBackend extends PlayerBackend
     _errorStream.close();
     _tracksChangedController.close();
     _subtitleLoadingStream.close();
+    _evNativeFacts.close();
   }
 }
 

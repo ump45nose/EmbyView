@@ -20,6 +20,8 @@ const _kFamily = AccountProfile(id: 'family', displayName: '家人');
 const _kGuest = AccountProfile(id: 'guest', displayName: '访客');
 
 class _FakeArtworkRef implements ArtworkRef {
+  @override
+  ImageProvider<Object> imageForWidth(int physicalWidth) => image;
   _FakeArtworkRef(this.id)
     : cacheKey = 'users_test_$id',
       image = MemoryImage(_kPngBytes);
@@ -761,6 +763,8 @@ class _FailingAvatarProvider extends ImageProvider<_FailingAvatarProvider> {
 }
 
 class _BrokenArtworkRef implements ArtworkRef {
+  @override
+  ImageProvider<Object> imageForWidth(int physicalWidth) => image;
   _BrokenArtworkRef(this.id)
     : cacheKey = 'broken_$id',
       image = _FailingAvatarProvider(id);

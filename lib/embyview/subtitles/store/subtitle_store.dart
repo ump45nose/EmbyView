@@ -1,12 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../../contracts/common.dart';
 import '../../contracts/playback.dart';
-import '../../contracts/preferences.dart';
+import '../../contracts/internal/media_directory.dart';
+import 'media_directory_paths.dart';
 import '../../contracts/subtitles.dart';
 import '../../playback/playback_subtitle_input.dart';
 import '../model/subtitle_document.dart';
@@ -126,7 +128,7 @@ final class SubtitleScan {
   /// over a filename match when Emby supplied downloadable text.
   StoredSubtitle? matchExternal({String? language, String? filename, SubtitleDocument? document}) {
     final normalized = normalizeSubtitleLanguage(language);
-    final name = filename == null ? null : p.basename(filename).toLowerCase();
+    final name = filename == null ? null : subtitleNameKey(p.basename(filename));
     final contentId = document == null ? null : _hash(document.playbackBytes);
     for (final track in nasTracks) {
       if (normalized != null &&
@@ -135,7 +137,7 @@ final class SubtitleScan {
           !normalized.startsWith('${track.language}-')) {
         continue;
       }
-      if (contentId != null ? track.contentId == contentId : track.filename.toLowerCase() == name) {
+      if (contentId != null ? track.contentId == contentId : subtitleNameKey(track.filename) == name) {
         return track;
       }
     }
@@ -183,17 +185,18 @@ bool _samePair(StoredSubtitle a, StoredSubtitle b) {
 
 final class SubtitleStore {
   SubtitleStore({
-    required this.folderStatus,
+    required this.mediaDirectory,
     required this.localDirectory,
     this.index,
     this.indexDelays = const [Duration.zero, Duration(milliseconds: 500), Duration(seconds: 2)],
   });
 
-  final Future<MediaFolderStatus> Function() folderStatus;
+  final MediaDirectoryProvider mediaDirectory;
   final Future<Directory> Function() localDirectory;
   final SubtitleIndexPort? index;
   final List<Duration> indexDelays;
   static Future<void> _localWrites = Future.value();
+  final _pendingMarkers = <String, Uint8List>{};
 
   Future<StoredSubtitle> retain(
     SubtitleMedia media,
@@ -380,11 +383,23 @@ final class SubtitleStore {
     final tracks = <StoredSubtitle>[];
     EmbyViewFailure? failure;
     try {
-      final mapped = await mapMedia(media, await folderStatus());
-      final entries = Directory(mapped.directory).list(followLinks: false);
-      await for (final entry in entries) {
-        if (entry is! File) continue;
-        final track = await _read(media, mapped, entry);
+      final root = await mediaDirectory();
+      final mapped = await mapMedia(media, root);
+      final entries = await root.list(mapped.directory);
+      final names = <String, List<MediaDirectoryEntry>>{};
+      for (final entry in entries) {
+        if (_nameParts(mapped.baseName, entry.name) != null) {
+          (names[subtitleNameKey(entry.name)] ??= []).add(entry);
+        }
+      }
+      for (final matches in names.values) {
+        if (matches.length != 1) {
+          failure = ambiguousMediaName;
+          continue;
+        }
+        final entry = matches.single;
+        if (entry.kind != MediaEntryKind.file) continue;
+        final track = await _read(media, root, mapped, p.posix.join(mapped.directory, entry.name));
         if (track != null && !track._differentSource) tracks.add(track);
       }
     } on EmbyViewFailure catch (error) {
@@ -414,12 +429,13 @@ final class SubtitleStore {
     final (String, String) saved;
     try {
       final pending = _localWrites.then((_) async {
-        final mapped = await mapMedia(track.media, await folderStatus(), writing: true);
+        final root = await mediaDirectory();
+        final mapped = await mapMedia(track.media, root, writing: true);
         // SMB mounts need not implement advisory file locks. Serialize writes
         // within this process; the final same-directory rename commits each file
         // atomically, including when another client writes concurrently.
-        await verifyMappedDirectory(mapped);
-        return _saveMapped(track, mapped, replaceExisting);
+        await root.verifyDirectory(mapped.directory);
+        return _saveMapped(track, root, mapped, replaceExisting);
       });
       _localWrites = pending.then<void>((_) {}, onError: (Object _) {});
       saved = await pending;
@@ -465,14 +481,15 @@ final class SubtitleStore {
 
   Future<(String, String)> _saveMapped(
     StoredSubtitle track,
+    MediaDirectory root,
     MappedSubtitleMedia mapped,
     bool replaceExisting,
   ) async {
     final extension = track.document.format;
     final stem = '${mapped.baseName}.${track.language}';
-    File sidecar([String suffix = '']) => File(p.join(mapped.directory, '$stem$suffix.$extension'));
-    var target = sidecar();
-    var existing = await _read(track.media, mapped, target);
+    String sidecar([String suffix = '']) => p.posix.join(mapped.directory, '$stem$suffix.$extension');
+    var target = await _actualSubtitlePath(root, mapped.directory, sidecar());
+    var existing = await _read(track.media, root, mapped, target, forWrite: true);
     String? suffix;
     if (existing?._differentSource == true) {
       final sourceTag = _hash(utf8.encode(track.media.mediaSourceId)).substring(0, 12);
@@ -488,11 +505,11 @@ final class SubtitleStore {
       suffix = '.embyview';
     }
     if (suffix != null) {
-      target = sidecar(suffix);
-      existing = await _read(track.media, mapped, target);
+      target = await _actualSubtitlePath(root, mapped.directory, sidecar(suffix));
+      existing = await _read(track.media, root, mapped, target, forWrite: true);
     }
-    await _checkRegularOrMissing(target);
-    if (existing?._differentSource == true || (existing == null && await target.exists())) throw _protected;
+    await _checkRegularOrMissing(root, target);
+    if (existing?._differentSource == true || (existing == null && (await root.type(target) != MediaEntryKind.missing))) throw _protected;
     final sameContent = existing?.contentId == track.contentId;
     if (existing != null && !sameContent) {
       if (existing._isUnmanaged && !replaceExisting) throw _protected;
@@ -500,14 +517,12 @@ final class SubtitleStore {
         throw const EmbyViewFailure('现有字幕的覆盖范围更完整，已保留原文件。', code: 'subtitle_coverage_protected');
       }
     }
-    final filename = p.basename(target.path);
-    final embyPath = p.posix.join(mapped.embyDirectory, filename);
     // Identical external files remain externally authored, including their
     // original encoding and provenance.
-    if (existing?._isUnmanaged == true && sameContent) return (target.path, embyPath);
+    if (existing?._isUnmanaged == true && sameContent) {
+      return (displayMediaDirectory(root, target), p.posix.join(mapped.embyDirectory, p.posix.basename(target)));
+    }
     final effective = sameContent && !_covers(track.coverage, existing?.coverage) ? existing! : track;
-    final marker = _marker(mapped, filename, track.contentId);
-    await _checkRegularOrMissing(marker);
     final record = {
       'source': track.media.mediaSourceId,
       'origin': effective.origin.name,
@@ -515,20 +530,93 @@ final class SubtitleStore {
       'candidateId': effective.candidateId,
       'pairId': effective.pairId,
     };
-    await _atomicWrite(marker, utf8.encode(jsonEncode(record)));
-    if (!sameContent) await _atomicWrite(target, track.document.playbackBytes);
-    return (target.path, embyPath);
+    var actualKnown = true;
+    if (!sameContent) {
+      // Re-confirm the existing spelling before committing. Never create a
+      // canonical-equivalent duplicate if a different name appeared meanwhile.
+      if (await _actualSubtitlePath(root, mapped.directory, target) != target) throw ambiguousMediaName;
+      await root.writeAtomic(target, Uint8List.fromList(track.document.playbackBytes));
+      try {
+        target = await _actualSubtitlePath(root, mapped.directory, target);
+      } catch (_) {
+        // The subtitle committed; resolve its actual name on the next scan
+        // rather than guessing which record filename should be written.
+        actualKnown = false;
+      }
+    }
+    final filename = p.posix.basename(target);
+    final embyPath = p.posix.join(mapped.embyDirectory, filename);
+    final hash = sameContent ? _hash(existing!.document.originalBytes) : track.contentId;
+    final markers = _markerPaths(mapped, filename, hash);
+    var marker = markers.first;
+    final bytes = Uint8List.fromList(utf8.encode(jsonEncode(record)));
+    try {
+      if (!actualKnown) throw ambiguousMediaName;
+      marker = await _actualMarkerPath(root, markers);
+      await _checkRegularOrMissing(root, marker);
+      await root.writeAtomic(marker, bytes);
+    } catch (_) {
+      // The actual subtitle has committed. Persist the known provenance locally
+      // under its exact directory authorization, filename and content hash.
+      final key = _pendingKey(root, marker);
+      _pendingMarkers[key] = bytes;
+      try {
+        final pending = await _pendingMarker(key);
+        await pending.parent.create(recursive: true);
+        await _atomicWrite(pending, bytes);
+      } catch (_) { /* The subtitle is already usable. */ }
+    }
+    return (displayMediaDirectory(root, target), embyPath);
   }
 
-  Future<StoredSubtitle?> _read(SubtitleMedia media, MappedSubtitleMedia mapped, File file) async {
-    final filename = p.basename(file.path);
+  String _pendingKey(MediaDirectory root, String marker) => _key([root.authorizationIdentity, marker]);
+  Future<File> _pendingMarker(String key) async => File(p.join((await localDirectory()).path, 'pending-$key.json'));
+
+  Future<StoredSubtitle?> _read(SubtitleMedia media, MediaDirectory root, MappedSubtitleMedia mapped, String file, {bool forWrite = false}) async {
+    final filename = p.posix.basename(file);
     final parts = _nameParts(mapped.baseName, filename);
-    if (parts == null || await _type(file) != FileSystemEntityType.file) return null;
+    if (parts == null || await root.type(file) != MediaEntryKind.file) return null;
     final (language, format, forced) = parts;
     try {
-      final document = SubtitleDocument.parse(await file.readAsBytes(), format: format, language: language);
-      final marker = _marker(mapped, filename, _hash(document.originalBytes));
-      final record = await _readMarker(marker);
+      final document = SubtitleDocument.parse(await root.read(file), format: format, language: language);
+      final markers = _markerPaths(mapped, filename, _hash(document.originalBytes));
+      String? marker;
+      try {
+        marker = await _actualMarkerPath(root, markers);
+      } catch (error) {
+        if (forWrite && error is EmbyViewFailure && error.code == ambiguousMediaName.code) rethrow;
+        // Ambiguous or unreachable provenance is not evidence of ownership.
+        // Keep the subtitle readable without claiming or rewriting its record.
+      }
+      var record = marker == null ? null : await _readMarker(root, marker).catchError((Object _) => null);
+      if (record == null && marker != null) {
+        try {
+          final known = <String, Uint8List>{};
+          for (final path in markers) {
+            final key = _pendingKey(root, path);
+            final pending = await _pendingMarker(key);
+            final bytes = _pendingMarkers[key] ?? (await pending.exists() ? await pending.readAsBytes() : null);
+            if (bytes != null) known[key] = bytes;
+          }
+          final bytes = known.values.firstOrNull;
+          // Two different pending records are ambiguous; do not invent which
+          // provenance is current or write an additional shared record.
+          final consistent = bytes != null && known.values.every((value) => _hash(value) == _hash(bytes));
+          if (consistent) {
+            record = _parseMarker(bytes);
+            if (record != null) {
+              try {
+                await root.writeAtomic(marker, bytes);
+                for (final key in known.keys) {
+                  _pendingMarkers.remove(key);
+                  final pending = await _pendingMarker(key);
+                  if (await pending.exists()) await pending.delete();
+                }
+              } catch (_) { /* Retry on the next scan. */ }
+            }
+          }
+        } catch (_) { /* Local cache failure must not hide a readable subtitle. */ }
+      }
       return StoredSubtitle._(
         media: media,
         document: document,
@@ -538,7 +626,7 @@ final class SubtitleStore {
         candidateId: record?.$3,
         pairId: record?.$4,
         filename: filename,
-        nasPath: file.path,
+        nasPath: file,
         isForced: forced,
         owningSourceId: record?.$5,
       );
@@ -555,8 +643,8 @@ const _qualifiers = {'default', 'forced', 'sdh', 'hi', 'cc', 'embyview'};
 final _versionQualifier = RegExp(r'^embyview-[a-f0-9]{8,12}$');
 
 (String, String, bool)? _nameParts(String mediaBase, String subtitleName) {
-  final name = subtitleName.toLowerCase();
-  final base = mediaBase.toLowerCase();
+  final name = subtitleNameKey(subtitleName);
+  final base = subtitleNameKey(mediaBase);
   if (!name.startsWith('$base.')) return null;
   final suffix = name.substring(base.length + 1).split('.');
   final format = suffix.removeLast();
@@ -573,15 +661,38 @@ final _versionQualifier = RegExp(r'^embyview-[a-f0-9]{8,12}$');
   return (language, format, suffix.contains('forced'));
 }
 
-File _marker(MappedSubtitleMedia mapped, String filename, String content) {
-  final key = _key([filename.toLowerCase(), content]);
-  return File(p.join(mapped.directory, '.embyview-subtitle-$key.json'));
+Future<String> _actualSubtitlePath(MediaDirectory root, String directory, String requested) async {
+  final key = subtitleNameKey(p.posix.basename(requested));
+  final matches = (await root.list(directory)).where((entry) => subtitleNameKey(entry.name) == key).toList();
+  if (matches.length > 1) throw ambiguousMediaName;
+  return matches.isEmpty ? requested : p.posix.join(directory, matches.single.name);
 }
 
-Future<(SubtitleOrigin, List<TimeRange>?, String?, String?, String?)?> _readMarker(File file) async {
-  if (await _type(file) != FileSystemEntityType.file) return null;
+// Record hashes predate canonical comparison and encode the exact spelling as
+// exposed by the platform that wrote the record. Resolve the equivalence class
+// to its one existing record; new records use the actual listed name's hash.
+List<String> _markerPaths(MappedSubtitleMedia mapped, String filename, String content) => [
+  for (final name in equivalentRecordNames(filename))
+    p.posix.join(mapped.directory, '.embyview-subtitle-${_key([name, content])}.json'),
+];
+
+Future<String> _actualMarkerPath(MediaDirectory root, List<String> paths) async {
+  final matches = <String>[];
+  for (final path in paths) {
+    if (await root.type(path) != MediaEntryKind.missing) matches.add(path);
+  }
+  if (matches.length > 1) throw ambiguousMediaName;
+  return matches.firstOrNull ?? paths.first;
+}
+
+Future<(SubtitleOrigin, List<TimeRange>?, String?, String?, String?)?> _readMarker(MediaDirectory root, String file) async {
+  if (await root.type(file) != MediaEntryKind.file) return null;
+  return _parseMarker(await root.read(file));
+}
+
+(SubtitleOrigin, List<TimeRange>?, String?, String?, String?)? _parseMarker(List<int> bytes) {
   try {
-    final record = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+    final record = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
     final origin = SubtitleOrigin.values.byName(record['origin'] as String);
     final values = record['coverage'] as List<dynamic>?;
     return (
@@ -612,9 +723,9 @@ String _key(List<String> parts) => _hash(utf8.encode(jsonEncode(parts)));
 
 Future<FileSystemEntityType> _type(File file) => FileSystemEntity.type(file.path, followLinks: false);
 
-Future<void> _checkRegularOrMissing(File file) async {
-  final type = await _type(file);
-  if (type != FileSystemEntityType.notFound && type != FileSystemEntityType.file) {
+Future<void> _checkRegularOrMissing(MediaDirectory root, String file) async {
+  final type = await root.type(file);
+  if (type != MediaEntryKind.missing && type != MediaEntryKind.file) {
     throw _protected;
   }
 }

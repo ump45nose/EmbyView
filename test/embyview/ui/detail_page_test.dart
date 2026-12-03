@@ -16,6 +16,8 @@ final Uint8List _kPngBytes = base64Decode(
 );
 
 class _FakeArtworkRef implements ArtworkRef {
+  @override
+  ImageProvider<Object> imageForWidth(int physicalWidth) => image;
   _FakeArtworkRef(
     this.id, {
     this.aspectRatio = 16 / 9,

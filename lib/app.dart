@@ -308,6 +308,7 @@ class _MoonfinAppState extends State<MoonfinApp> {
                                       if (isEmbyViewAppMode(
                                         path: curPath,
                                         isMacOS: PlatformDetection.isMacOS,
+                                        isEmbyTV: isEmbyViewTv,
                                       )) {
                                         return const SizedBox.shrink();
                                       }
@@ -351,7 +352,7 @@ class _MoonfinAppState extends State<MoonfinApp> {
                               ),
                             ),
                             TimesUpFocusGuard(child: shell),
-                            if (PlatformDetection.isTV) const ScreensaverHost(),
+                            if (PlatformDetection.isTV && !isEmbyViewTv) const ScreensaverHost(),
                             // Last, so nothing sits above it and nothing can be
                             // reached through it while the schedule is closed.
                             const TimesUpGate(),
@@ -777,6 +778,7 @@ class _GlobalShortcutScopeState extends State<_GlobalShortcutScope>
   bool _isEmbyViewMode() => isEmbyViewAppMode(
     path: _currentRoutePath(),
     isMacOS: PlatformDetection.isMacOS,
+                                        isEmbyTV: isEmbyViewTv,
   );
 
   bool _shortcutsDialogOpen = false;
@@ -1512,7 +1514,7 @@ class _ConnectivityListenerState extends ConsumerState<_ConnectivityListener>
 
     if (_wasOnline != null && _wasOnline != isOnline) {
       final path = appRouter.routerDelegate.currentConfiguration.uri.path;
-      if (!isEmbyViewAppMode(path: path, isMacOS: PlatformDetection.isMacOS)) {
+      if (!isEmbyViewAppMode(path: path, isMacOS: PlatformDetection.isMacOS, isEmbyTV: isEmbyViewTv)) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           ScaffoldMessenger.of(context).clearSnackBars();

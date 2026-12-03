@@ -22,6 +22,8 @@ import '../data/offline/connectivity_aware_media_server_client.dart';
 import '../data/services/media_server_client_factory.dart';
 import '../data/services/theme_music_service.dart';
 import '../playback/aether_backend.dart';
+import '../playback/media3_player_backend.dart';
+import '../util/platform_detection.dart';
 import '../preference/user_preferences.dart';
 import 'data/accounts.dart';
 import 'data/build_info.dart';
@@ -33,7 +35,13 @@ import 'learning/learning_service.dart';
 import 'playback/immersion.dart';
 import 'playback/moonfin_playback.dart';
 import 'playback/native_playback.dart';
+import 'playback/media3_native_playback.dart';
+import 'playback/android_immersion.dart';
+import 'ui/tv/ev_tv_placeholder.dart';
+import 'ui/tv/player/ev_tv_player_placeholder.dart';
+import 'prefs/account_idle.dart';
 import 'prefs/machine_preferences.dart';
+import 'prefs/speech_voice_input.dart';
 import 'subtitles/store/subtitle_selection_store.dart';
 import 'subtitles/subtitle_service.dart';
 import 'ui/collection/ev_collection_page.dart';
@@ -67,6 +75,10 @@ typedef EmbyViewHomeBuilder = Widget Function(
   BuildContext context,
   EmbyViewServices services,
 );
+typedef EmbyViewTvLoginBuilder = Widget Function(
+  BuildContext context, EmbyViewServices services, {
+  required EvLoginStep initialStep, String? serverId,
+});
 typedef EmbyViewPlayerBuilder = Widget Function(
   BuildContext context,
   PlaybackSession session, {
@@ -84,6 +96,7 @@ class EmbyViewSessionServices {
     this.invalidate,
     this.subtitles,
     this.learning,
+    this.idle,
   });
 
   final EmbyViewData data;
@@ -91,6 +104,7 @@ class EmbyViewSessionServices {
   final ImmersionPlayback immersion;
   final EmbyViewSubtitles? subtitles;
   final EmbyViewLearning? learning;
+  final AccountIdleService? idle;
 
   /// Revoke browsing and start stopping previews in the account event itself.
   final void Function()? invalidate;
@@ -101,6 +115,13 @@ class EmbyViewSessionServices {
 
 /// Each later stage owns one registration section, without modifying app_router.
 class EmbyViewRegistration {
+  // TV registration is independent of the Mac stage-three/five UI.
+  EmbyViewHomeBuilder? tvHome;
+  EmbyViewTvLoginBuilder? tvLogin;
+  EmbyViewHomeBuilder? tvLearning;
+  EmbyViewPlayerBuilder? tvPlayer;
+  final List<RouteBase> tvRoutes = [];
+  bool get isTvRegistered => tvHome != null;
   // Stage two: subtitle capability.
   EmbyViewSubtitlesFactory? stageTwoSubtitles;
 
@@ -129,6 +150,11 @@ final embyViewRegistration = _registerStageFive(
     ),
   ),
 );
+final embyViewTvRegistration = EmbyViewRegistration()
+  ..tvHome = ((context, services) => EvTvPlaceholder(services: services))
+  ..tvPlayer = ((context, session, {origin, art}) => EvTvPlayerPlaceholder(session: session))
+  ..stageTwoSubtitles = (services) => services.subtitles;
+
 final _installedEntry = ValueNotifier<EmbyViewEntry?>(null);
 
 EmbyViewRegistration _registerStageThree(EmbyViewRegistration registration) {
@@ -1209,9 +1235,8 @@ void installEmbyViewEntry(EmbyViewEntry? entry) {
   if (entry == null) _productionInitialization = null;
 }
 
-/// Called by the verified Mac/Emby route after Moonfin has authenticated.
-/// Playback module registration precedes login, so the shared Aether backend
-/// already exists; this does not create another engine or restore another login.
+/// Account factories use the playback module's existing platform backend.
+/// This never creates a second Aether or Media3 engine.
 Future<EmbyViewEntry> ensureMoonfinEmbyViewEntry() async {
   final installed = installedEmbyViewEntry;
   if (installed != null) {
@@ -1261,16 +1286,28 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
     beforeSessionChange: () => entry.releaseCurrentSession(),
     chooseUserOnStartup: () => preferences.current.chooseUserOnStartup,
   );
+  final tv = isEmbyViewTv;
+  final voice = tv
+      ? SpeechVoiceInput(
+          beforeStart: () async {
+            await entry.services.immersion?.stop();
+          },
+        )
+      : null;
   final subtitleRuntime = SubtitleRuntime(
     preferences,
     dependencies<AuthenticationStore>(),
     dependencies<ServerRepository>(),
     dependencies<MediaServerClientFactory>().deviceInfo,
     dependencies<PlaybackManager>(),
+    mediaDirectory: preferences.mediaDirectory,
+    supportsLocalAsr: !tv,
   );
   entry = EmbyViewEntry(
     preferences: preferences,
     accounts: accounts,
+    registration: tv ? embyViewTvRegistration : embyViewRegistration,
+    voice: voice,
     createSession: (account) {
       final active = dependencies<MediaServerClient>();
       final client = active is ConnectivityAwareMediaServerClient
@@ -1285,19 +1322,30 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         throw const EmbyViewFailure('Emby 用户已变更，请重新打开。', retryable: true);
       }
       final manager = dependencies<PlaybackManager>();
-      final native = EmbyViewNativePlayback(dependencies<AetherBackend>());
+      final EmbyViewNativePlayback native = tv
+          ? Media3NativePlayback(dependencies<Media3PlayerBackend>())
+          : AetherNativePlayback(dependencies<AetherBackend>());
       final data = EmbyMediaData(
         client: client,
         serverId: sessions.activeServerId,
         activeServerId: () => sessions.activeServerId,
         zonePreferences: () => preferences.current.zones,
       );
-      final immersion = MacImmersionPlayback(
+      final ImmersionPlayback immersion = tv ? AndroidImmersionPlayback(
+        preferences: preferences,
+        legacyThemeMusic: dependencies.isRegistered<ThemeMusicService>() ? dependencies<ThemeMusicService>() : null,
+        mainPlaybackChanges: manager.state.playingStream,
+      ) : MacImmersionPlayback(
         preferences: preferences,
         legacyThemeMusic: dependencies.isRegistered<ThemeMusicService>()
             ? dependencies<ThemeMusicService>()
             : null,
         mainPlaybackChanges: manager.state.playingStream,
+      );
+      final idle = AccountIdleService(
+        preferences: preferences,
+        voice: voice,
+        onIdle: tv ? immersion.stop : null,
       );
       final settings = preferences.current;
       final subtitleMemory = SubtitleSelectionMemory(profileScopeId: profileId);
@@ -1309,7 +1357,10 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         activeServerId: () => sessions.activeServerId,
         data: data,
         beforeOpen: immersion.stop,
+        onSessionOpened: idle.watchPlayback,
+        supportsLocalAsr: !tv,
         preferences: () => preferences.current,
+        preferenceChanges: preferences.changes,
         userPreferences: dependencies.isRegistered<UserPreferences>()
             ? dependencies<UserPreferences>()
             : null,
@@ -1343,18 +1394,21 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         immersion: immersion,
         subtitles: subtitles,
         learning: learning,
+        idle: idle,
         invalidate: () {
+          unawaited(idle.close().catchError((_) {}));
           closingSubtitles ??= subtitles.close();
           closingLearning ??= learning.close();
           data.dispose();
-          stoppingImmersion ??= immersion.stop();
+          stoppingImmersion ??= immersion is AndroidImmersionPlayback ? immersion.close() : immersion.stop();
           // Observe errors immediately; dispose still awaits the original result.
           unawaited(stoppingImmersion!.catchError((_) {}));
-          unawaited(closingSubtitles!.catchError((_) {}));
+          unawaited(closingSubtitles?.catchError((_) {}));
           unawaited(closingLearning!.catchError((_) {}));
         },
         dispose: () async {
           try {
+            await idle.close();
             await playback.dispose();
             // The stage-one fallback page still opens the shared legacy player.
             await manager.stopAndDrainReports();
@@ -1367,7 +1421,11 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
               } finally {
                 try {
                   await stoppingImmersion;
-                  await immersion.close();
+                  if (immersion is MacImmersionPlayback) {
+                    await immersion.close();
+                  } else if (immersion is AndroidImmersionPlayback) {
+                    await immersion.close();
+                  }
                 } finally {
                   data.dispose();
                   await native.dispose();
@@ -1430,11 +1488,17 @@ class EmbyViewEntry extends ChangeNotifier {
     required EmbyViewPreferences preferences,
     required EmbyViewAccounts accounts,
     required this.createSession,
+    SpeechVoiceInput? voice,
     EmbyViewRegistration? registration,
   }) : _preferences = preferences,
        _accounts = accounts,
+       _voice = voice,
        registration = registration ?? embyViewRegistration {
-    _services = EmbyViewServices(preferences: preferences, accounts: accounts);
+    _services = EmbyViewServices(
+      preferences: preferences,
+      accounts: accounts,
+      voice: voice,
+    );
     _subscription = accounts.changes.listen((account) {
       unawaited(_bind(account));
     });
@@ -1443,6 +1507,7 @@ class EmbyViewEntry extends ChangeNotifier {
 
   final EmbyViewPreferences _preferences;
   final EmbyViewAccounts _accounts;
+  final SpeechVoiceInput? _voice;
   final EmbyViewSessionFactory createSession;
   final EmbyViewRegistration registration;
   late final StreamSubscription<AccountSnapshot> _subscription;
@@ -1464,14 +1529,17 @@ class EmbyViewEntry extends ChangeNotifier {
   Future<void> releaseCurrentSession() {
     if (_closed) return _closeFuture ?? Future.value();
     _session?.invalidate?.call();
+    final cancellingVoice = _cancelVoice();
     ++_revision;
     _bindingKey = null;
     _services = EmbyViewServices(
       preferences: _preferences,
       accounts: _accounts,
+      voice: _voice,
     );
     notifyListeners();
     final released = _release.then((_) async {
+      await cancellingVoice;
       final old = _session;
       if (old != null) await old.dispose();
       _session = null;
@@ -1493,19 +1561,25 @@ class EmbyViewEntry extends ChangeNotifier {
         account.sessionId != null;
     final key = signedIn ? account.sessionId : null;
     if (key != null && key == _bindingKey) return _release;
+    final changingAccount = key != null || _bindingKey != null || _session != null;
     final revision = ++_revision;
     _bindingKey = key;
     _session?.invalidate?.call();
+    // Signed-out discovery and chooser updates must not cancel input in the
+    // device's login screen. Revoke only at an authenticated binding boundary.
+    final cancellingVoice = changingAccount ? _cancelVoice() : Future<void>.value();
     _failure = null;
     _services = EmbyViewServices(
       preferences: _preferences,
       accounts: _accounts,
+      voice: _voice,
     );
     notifyListeners();
     // Serialize creation as well as teardown. A late factory must finish and
     // release its resources before a new account can own the playback manager.
     _release = _release.then((_) async {
       try {
+        await cancellingVoice;
         final old = _session;
         if (old != null) await old.dispose();
         _session = null;
@@ -1524,6 +1598,8 @@ class EmbyViewEntry extends ChangeNotifier {
           immersion: created.immersion,
           subtitles: created.subtitles,
           learning: created.learning,
+          voice: _voice,
+          idle: created.idle,
         );
         try {
           final subtitles = registration.stageTwoSubtitles?.call(base);
@@ -1537,6 +1613,15 @@ class EmbyViewEntry extends ChangeNotifier {
             immersion: created.immersion,
             subtitles: subtitles,
             learning: created.learning,
+            voice: _voice,
+            idle: created.idle,
+            openPlayer: registration.tvPlayer == null ? null :
+                (context, target, {origin, art}) async {
+                  if (_closed || revision != _revision || !identical(_session, created)) return;
+                  await EvPlayer.open(context, target,
+                    origin: origin, art: art, playback: created.playback,
+                    builder: registration.tvPlayer);
+                },
           );
           EvDiagnosticsLog.instance.record(
             'app',
@@ -1571,6 +1656,14 @@ class EmbyViewEntry extends ChangeNotifier {
     return _release;
   }
 
+  Future<void> _cancelVoice() async {
+    try {
+      await _voice?.cancel();
+    } catch (_) {
+      // The revision has already been revoked.
+    }
+  }
+
   /// Await this at application shutdown, before disposing account adapters.
   Future<void> close() => _closeFuture ??= _close();
 
@@ -1578,16 +1671,22 @@ class EmbyViewEntry extends ChangeNotifier {
     _closed = true;
     ++_revision;
     _session?.invalidate?.call();
+    final closingVoice = _voice?.close().catchError((_) {});
     await _subscription.cancel();
     _bindingKey = null;
     _services = EmbyViewServices(
       preferences: _preferences,
       accounts: _accounts,
+      voice: _voice,
     );
     await _release;
     final old = _session;
     _session = null;
-    if (old != null) await old.dispose();
+    try {
+      if (old != null) await old.dispose();
+    } finally {
+      await closingVoice;
+    }
   }
 
   @override
@@ -1613,11 +1712,19 @@ String embyViewLoginRoute({
       : Uri(path: embyViewLoginPath, queryParameters: params).toString();
 }
 
+bool isEmbyViewTvDevice({required bool isAndroid, required bool isTV, required String? flavor}) =>
+    isAndroid && isTV && flavor == 'embyview';
+bool get isEmbyViewTv => isEmbyViewTvDevice(
+  isAndroid: PlatformDetection.isAndroid, isTV: PlatformDetection.isTV && !PlatformDetection.canUsePhoneLayout, flavor: appFlavor,
+);
+bool get isEmbyViewPlatform => PlatformDetection.isMacOS || isEmbyViewTv;
+
 /// Whether the legacy 5-step Moonfin setup wizard must be bypassed for EmbyView.
 bool shouldSkipSetupWizardForEmbyView({
   required bool isMacOS,
   required bool isEmby,
-}) => isMacOS && isEmby;
+  bool isEmbyTV = false,
+}) => (isMacOS || isEmbyTV) && isEmby;
 
 /// Cold-start destination after restoring an EmbyView session.
 String resolveEmbyViewColdStartRoute({required bool chooseUserOnStartup}) =>
@@ -1637,10 +1744,12 @@ bool isEmbyViewRoutePath(String path) =>
 bool isEmbyViewAppMode({
   required String path,
   required bool isMacOS,
+  bool isEmbyTV = false,
   bool? embyServersOnly,
   ServerType? activeServerType,
 }) {
   if (isEmbyViewRoutePath(path)) return true;
+  if (isEmbyTV) return false; // TV stage one keeps legacy auth screens.
   if (!isMacOS) return false;
   if (activeServerType != null) return activeServerType == ServerType.emby;
   if (embyServersOnly != null) return embyServersOnly;
@@ -1671,12 +1780,13 @@ String? embyViewRouteRedirect({
   required bool isMacOS,
   required bool isEmby,
   required bool authenticated,
+  bool isEmbyTV = false,
   required String legacyHome,
   required String signedOut,
   String? setupPath,
   bool homeRegistered = true,
 }) {
-  final allowed = isMacOS && isEmby && authenticated;
+  final allowed = (isMacOS || isEmbyTV) && isEmby && authenticated;
   if (isEmbyViewPath(path) && !allowed) {
     return authenticated ? legacyHome : signedOut;
   }
@@ -1892,13 +2002,13 @@ List<RouteBase> buildEmbyViewRoutes({
   required WidgetBuilder legacyHome,
   EmbyViewRegistration? registration,
 }) {
-  final routes = registration ?? embyViewRegistration;
+  final routes = registration ?? (isEmbyViewTv ? embyViewTvRegistration : embyViewRegistration);
   return [
     GoRoute(
       path: embyViewHomePath,
       builder: (context, state) =>
           _EmbyViewHome(legacyHome: legacyHome, registration: routes),
-      routes: routes.routes,
+      routes: routes.isTvRegistered ? routes.tvRoutes : routes.routes,
     ),
   ];
 }
@@ -1919,9 +2029,24 @@ class _EmbyViewHome extends StatelessWidget {
           listenable: entry,
           builder: (context, _) {
             final services = entry.services;
-            final home = registration.stageThreeHome;
+            final home = registration.tvHome ?? registration.stageThreeHome;
             if (home == null) return legacyHome(context);
             final snap = services.accounts.snapshot;
+            if (registration.isTvRegistered && !services.signedIn) {
+              final login = registration.tvLogin;
+              if (login != null && (snap.phase == AccountPhase.signedOut || snap.phase == AccountPhase.choosing)) {
+                return login(context, services,
+                  initialStep: snap.phase == AccountPhase.choosing ? EvLoginStep.users : EvLoginStep.server,
+                  serverId: snap.profiles.firstOrNull?.serverId);
+              }
+              // Stage one uses the existing Android authentication routes.
+              if (snap.phase == AccountPhase.signedOut || snap.phase == AccountPhase.choosing) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (context.mounted) GoRouter.maybeOf(context)?.go('/');
+                });
+              }
+              return const Center(child: Text('正在连接…', textDirection: TextDirection.ltr));
+            }
             if (!services.signedIn &&
                 snap.phase != AccountPhase.switching &&
                 snap.phase != AccountPhase.signingIn) {

@@ -28,6 +28,57 @@ enum ComparisonState { unavailable, preparing, available }
 
 enum PreviewState { idle, loading, ready, failed }
 
+enum AudioOutputKind { hdmi, bluetooth, speaker, other, unknown }
+enum AudioDelivery { passthrough, decoded, unknown }
+
+class AudioOutputDevice {
+  const AudioOutputDevice({required this.id, required this.name, required this.kind});
+  final String id;
+  final String name;
+  final AudioOutputKind kind;
+}
+
+class AudioOutputSnapshot {
+  const AudioOutputSnapshot({
+    this.switchingSupported = false, this.current, this.devices = const [],
+    this.delivery = AudioDelivery.unknown, this.encoding, this.pendingDeviceId,
+    this.lastBluetoothDeviceId, this.lastBluetoothDeviceName, this.failure,
+  });
+  final bool switchingSupported;
+  final AudioOutputDevice? current;
+  final List<AudioOutputDevice> devices;
+  final AudioDelivery delivery;
+  final String? encoding;
+  final String? pendingDeviceId;
+  final String? lastBluetoothDeviceId;
+  final String? lastBluetoothDeviceName;
+  final EmbyViewFailure? failure;
+
+  AudioOutputSnapshot withFailure(EmbyViewFailure? failure) => AudioOutputSnapshot(
+    switchingSupported: switchingSupported, current: current, devices: devices,
+    delivery: delivery, encoding: encoding, pendingDeviceId: pendingDeviceId,
+    lastBluetoothDeviceId: lastBluetoothDeviceId,
+    lastBluetoothDeviceName: lastBluetoothDeviceName, failure: failure,
+  );
+}
+
+enum FrameRateMode { off, auto, only24p }
+enum FrameRateState { unsupported, idle, switching, matched, unavailable }
+
+class FrameRateSnapshot {
+  const FrameRateSnapshot({this.mode = FrameRateMode.off, this.state = FrameRateState.idle,
+    this.sourceFps, this.displayHz, this.reason});
+  final FrameRateMode mode;
+  final FrameRateState state;
+  final double? sourceFps;
+  final double? displayHz;
+  final String? reason;
+}
+
+typedef EmbyViewPlayerOpener = Future<void> Function(
+  BuildContext context, PlayTarget target, {Rect? origin, CardArtwork? art}
+);
+
 class PlaybackTrack {
   const PlaybackTrack({
     required this.id,
@@ -237,6 +288,9 @@ class PlaybackSnapshot {
     this.nextEpisode,
     this.creditsPrompt = CreditsPromptState.hidden,
     this.creditsStart,
+    this.introRange,
+    this.audioOutput = const AudioOutputSnapshot(),
+    this.frameRate = const FrameRateSnapshot(),
     this.fullscreenSupported = false,
     this.fullscreen = false,
     this.pictureInPictureSupported = false,
@@ -287,6 +341,12 @@ class PlaybackSnapshot {
   final MediaCard? nextEpisode;
   final CreditsPromptState creditsPrompt;
   final Duration? creditsStart;
+  final TimeRange? introRange;
+  final AudioOutputSnapshot audioOutput;
+  final FrameRateSnapshot frameRate;
+  bool get canSkipIntro =>
+      (phase == PlaybackPhase.playing || phase == PlaybackPhase.paused || phase == PlaybackPhase.buffering) &&
+      introRange != null && position >= introRange!.start && position < introRange!.end;
   final bool fullscreenSupported;
   final bool fullscreen;
   final bool pictureInPictureSupported;
@@ -355,6 +415,10 @@ abstract interface class PlaybackSession {
   Future<void> setAnime4kComparison(double? split);
   Future<void> setPictureInPicture(bool enabled);
   Future<void> setFullscreen(bool enabled);
+  Future<void> skipIntro();
+  Future<void> toggleAudioOutput();
+  Future<void> selectAudioOutput(String deviceId);
+  Future<void> openAudioOutputSettings();
   Future<void> playNext({bool finishCurrent = false});
   Future<void> dismissCreditsPrompt();
   Future<ThumbnailFrame?> thumbnailAt(Duration position);

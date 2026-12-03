@@ -1,14 +1,23 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:uuid/uuid.dart';
+import 'package:path/path.dart' as p;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../contracts/accounts.dart';
+import '../contracts/internal/media_directory.dart';
+import '../subtitles/store/local_media_directory.dart';
+import '../subtitles/store/smb_media_directory.dart';
+import '../subtitles/store/media_directory_paths.dart';
 import '../contracts/common.dart';
 import '../contracts/learning.dart';
 import '../contracts/media.dart';
+import '../contracts/playback.dart';
 import '../contracts/preferences.dart';
 import '../contracts/shortcuts.dart';
 import '../contracts/subtitles.dart';
@@ -21,10 +30,21 @@ class MachinePreferences implements EmbyViewPreferences {
     this._folder,
     this._defaults,
     this._loadDefaultZones,
+    this._smbChannel,
+    this._useSmb,
   ) {
     try {
       final raw = _store.getString(_key);
-      _current = _decode(raw == null ? {} : jsonDecode(raw) as Map);
+      final stored = raw == null ? <String, dynamic>{} : jsonDecode(raw) as Map;
+      _current = _decode(stored);
+      final smb = stored['smbMediaFolder'];
+      if (smb is Map) {
+        _smbConfig = SmbMediaFolderConfig(host: smb['host'] as String, port: smb['port'] as int,
+          share: smb['share'] as String, directory: smb['directory'] as String, embyRoot: smb['embyRoot'] as String);
+        _smbIdentity = smb['identity'] as String;
+      }
+      _localIdentity = stored['mediaFolderIdentity'] as String? ?? '';
+
     } catch (_) {
       _current = LocalPreferences(zones: _defaults);
     }
@@ -37,6 +57,8 @@ class MachinePreferences implements EmbyViewPreferences {
       mOptions: MacOsOptions(usesDataProtectionKeychain: false),
     ),
     MethodChannel folder = const MethodChannel('embyview/media_folder'),
+    MethodChannel smbChannel = const MethodChannel('embyview/smb'),
+    bool? useSmb,
     List<ZonePreference> defaultZones = const [],
     Future<List<ZonePreference>> Function()? loadDefaultZones,
   }) async {
@@ -46,14 +68,66 @@ class MachinePreferences implements EmbyViewPreferences {
       folder,
       List.unmodifiable(defaultZones),
       loadDefaultZones,
+      smbChannel,
+      useSmb ?? Platform.isAndroid,
     );
-    await result.mediaFolderStatus();
+    if (result._useSmb || result._smbConfig != null) {
+      await result._openSmb(connect: false);
+    } else {
+      await result.mediaFolderStatus();
+    }
     return result;
   }
 
   final SharedPreferences _store;
   final FlutterSecureStorage _secrets;
   final MethodChannel _folder;
+  final MethodChannel _smbChannel;
+  final bool _useSmb;
+  SmbMediaFolderConfig? _smbConfig;
+  String _smbIdentity = '', _localIdentity = '';
+  MediaDirectory? _directory;
+  Future<void> _directoryTail = Future.value();
+  Future<T> _serialDirectory<T>(Future<T> Function() operation) {
+    final result = _directoryTail.then((_) => operation());
+    _directoryTail = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+  Future<void> _invalidateDirectory() async {
+    final old = _directory;
+    _directory = null;
+    try { await old?.close(); } catch (_) { /* Stale connection is gone. */ }
+  }
+  Future<void> invalidateMediaDirectory() => _serialDirectory(_invalidateDirectory);
+  static String _smbCredentialKey(String identity) => 'embyview.smb.credentials.$identity';
+
+  Future<MediaDirectory> mediaDirectory() => _serialDirectory(() async {
+    if (_useSmb || _smbConfig != null) {
+      final old = _directory;
+      if (old != null) {
+        try { await old.verifyDirectory('.'); return old; } catch (_) { await _invalidateDirectory(); }
+      }
+      final status = await _openSmb();
+      final directory = _directory;
+      if (directory != null) return directory;
+      throw EmbyViewFailure(status.reason ?? folderUnavailable.reason, retryable: true, code: folderUnavailable.code);
+    }
+    final status = await _localFolderStatus();
+    if (status.state != MediaFolderState.authorized || status.localRoot == null) {
+      await _invalidateDirectory();
+      throw EmbyViewFailure(status.reason ?? folderUnavailable.reason, retryable: true, code: folderUnavailable.code);
+    }
+    final candidate = await LocalMediaDirectory.open(status);
+    final identity = '${candidate.authorizationIdentity}:$_localIdentity';
+    if (_directory?.authorizationIdentity == identity && _directory?.status.writable == status.writable) {
+      await candidate.close();
+      return _directory!;
+    }
+    await candidate.close();
+    await _invalidateDirectory();
+    return _directory = await LocalMediaDirectory.open(status, identity: identity, preserveLegacyJobs: _localIdentity.isEmpty);
+  });
+
   final List<ZonePreference> _defaults;
   final Future<List<ZonePreference>> Function()? _loadDefaultZones;
   final _changes = StreamController<LocalPreferences>.broadcast(sync: true);
@@ -145,6 +219,9 @@ class MachinePreferences implements EmbyViewPreferences {
         {'embyRoot': embyRoot},
       );
       if (result?['cancelled'] == true) return false;
+      await invalidateMediaDirectory();
+      _localIdentity = const Uuid().v4();
+      await _save(() => _current);
       _publishFolder(_folderStatus(result ?? {}, embyRoot));
       return _current.mediaFolder.state == MediaFolderState.authorized;
     } on MissingPluginException {
@@ -155,7 +232,25 @@ class MachinePreferences implements EmbyViewPreferences {
   }
 
   @override
-  Future<MediaFolderStatus> mediaFolderStatus() async {
+  Future<MediaFolderStatus> mediaFolderStatus() => _serialDirectory(() async {
+    if (_useSmb || _smbConfig != null) {
+      final root = _directory;
+      if (root is SmbMediaDirectory) {
+        try {
+          final status = await root.refreshStatus();
+          _publishFolder(status);
+          return status;
+        } catch (_) { await _invalidateDirectory(); }
+      }
+      return _openSmb();
+    }
+    final status = await _localFolderStatus();
+    if (status.state != MediaFolderState.authorized || _directory?.status.localRoot != status.localRoot ||
+        _directory?.status.embyRoot != status.embyRoot) await _invalidateDirectory();
+    return status;
+  });
+
+  Future<MediaFolderStatus> _localFolderStatus() async {
     try {
       final result = await _folder.invokeMapMethod<String, dynamic>('status');
       _publishFolder(
@@ -176,6 +271,95 @@ class MachinePreferences implements EmbyViewPreferences {
     }
     return _current.mediaFolder;
   }
+
+  Future<MediaFolderStatus> _openSmb({bool connect = true}) async {
+    final config = _smbConfig;
+    MediaFolderStatus status(MediaFolderState state, {bool configured = false, String? reason}) => MediaFolderStatus(
+      state: state, kind: MediaFolderKind.smb, smb: config, embyRoot: config?.embyRoot ?? '/mnt/media',
+      credentialsConfigured: configured, reason: reason);
+    MediaFolderStatus value;
+    if (config == null) {
+      value = status(MediaFolderState.unconfigured);
+    } else {
+      var configured = false;
+      try {
+        final raw = await _readKey(_smbCredentialKey(_smbIdentity));
+        final credentials = raw == null ? null : jsonDecode(raw);
+        final user = credentials is List && credentials.length == 2 ? credentials[0] as String? : null;
+        final password = credentials is List && credentials.length == 2 ? credentials[1] as String? : null;
+        configured = user?.isNotEmpty == true && password?.isNotEmpty == true;
+        if (!configured) {
+          value = status(MediaFolderState.denied, reason: '请填写 SMB 用户名与密码。');
+        } else if (!connect) {
+          value = status(MediaFolderState.unmounted, configured: true, reason: '尚未连接 SMB 媒体目录。');
+        } else {
+          final root = await SmbMediaDirectory.open(config, user!, password!, identity: _smbIdentity, channel: _smbChannel);
+          _directory = root;
+          value = root.status;
+        }
+      } on EmbyViewFailure catch (error) {
+        value = status(switch (error.code) {
+          'subtitle_smb_denied' => MediaFolderState.denied,
+          'subtitle_path_outside_root' => MediaFolderState.invalid,
+          _ => MediaFolderState.unmounted,
+        }, configured: configured, reason: error.reason);
+      } catch (_) {
+        value = status(MediaFolderState.invalid, configured: configured, reason: '无法读取 SMB 配置与凭据。');
+      }
+    }
+    _publishFolder(value);
+    return value;
+  }
+
+  @override
+  Future<MediaFolderStatus> configureSmbMediaFolder(SmbMediaFolderConfig config, {
+    required String username, required String password,
+  }) => _serialDirectory(() async {
+    final host = config.host.trim();
+    if (host.isEmpty || host.contains(RegExp(r'[/\\@\s]')) || config.port < 1 || config.port > 65535 ||
+        !config.embyRoot.startsWith('/') || config.embyRoot.startsWith('//') ||
+        p.posix.split(config.embyRoot).contains('..') || username.isEmpty || password.isEmpty ||
+        checkedRelativeParts(config.share).length != 1) {
+      throw const EmbyViewFailure('请填写有效的 SMB 主机、共享、媒体根路径与凭据。');
+    }
+    checkedRelativeParts(config.directory);
+    final previous = _smbConfig;
+    final previousIdentity = _smbIdentity;
+    final identity = const Uuid().v4();
+    try {
+      await _secrets.write(key: _smbCredentialKey(identity), value: jsonEncode([username, password]));
+    } catch (_) { throw const EmbyViewFailure('无法保存 SMB 凭据。', retryable: true); }
+    _smbConfig = SmbMediaFolderConfig(host: host, port: config.port, share: config.share,
+      directory: config.directory, embyRoot: p.posix.normalize(config.embyRoot));
+    _smbIdentity = identity;
+    try { await _save(() => _current); }
+    catch (_) {
+      _smbConfig = previous;
+      _smbIdentity = previousIdentity;
+      try { await _secrets.delete(key: _smbCredentialKey(identity)); } catch (_) {}
+      rethrow;
+    }
+    await _invalidateDirectory();
+    if (previousIdentity.isNotEmpty) {
+      try { await _secrets.delete(key: _smbCredentialKey(previousIdentity)); } catch (_) {}
+    }
+    return _openSmb();
+  });
+
+  @override
+  Future<void> clearSmbMediaFolder() => _serialDirectory(() async {
+    final previous = _smbConfig;
+    final identity = _smbIdentity;
+    _smbConfig = null;
+    _smbIdentity = '';
+    try { await _save(() => _current); }
+    catch (_) { _smbConfig = previous; _smbIdentity = identity; rethrow; }
+    await _invalidateDirectory();
+    try {
+      if (identity.isNotEmpty) await _secrets.delete(key: _smbCredentialKey(identity));
+    } catch (_) { throw const EmbyViewFailure('无法清除 SMB 凭据。', retryable: true); }
+    if (_useSmb) { await _openSmb(); } else { await _localFolderStatus(); }
+  });
 
   MediaFolderStatus _folderStatus(Map<String, dynamic> value, String root) {
     final state = value['authorized'] == true
@@ -249,6 +433,11 @@ class MachinePreferences implements EmbyViewPreferences {
   }
 
   Map<String, Object?> _encode(LocalPreferences p) => {
+    'mediaFolderIdentity': _localIdentity,
+    if (_smbConfig case final config?) 'smbMediaFolder': {
+      'host': config.host, 'port': config.port, 'share': config.share,
+      'directory': config.directory, 'embyRoot': config.embyRoot, 'identity': _smbIdentity,
+    },
     'theme': p.theme.name,
     'navigation': p.navigation.name,
     'seriesSort': p.seriesSort.name,
@@ -274,6 +463,9 @@ class MachinePreferences implements EmbyViewPreferences {
     'readAheadBytes': p.readAheadBytes,
     'downloadSpeedDisplay': p.downloadSpeedDisplay.name,
     'autoPlayNext': p.autoPlayNext,
+    'frameRateMode': p.frameRateMode.name,
+    'screensaverEnabled': p.screensaverEnabled,
+    'screensaverDelay': p.screensaverDelay.inMicroseconds,
     'defaultVersionRule': p.defaultVersionRule.name,
     'warnHighBitrateOnExternalNetwork': p.warnHighBitrateOnExternalNetwork,
     'anime4kAnime': p.anime4kForAnime,
@@ -345,6 +537,13 @@ class MachinePreferences implements EmbyViewPreferences {
         d.downloadSpeedDisplay,
       ),
       autoPlayNext: p['autoPlayNext'] as bool,
+      frameRateMode: _enum(FrameRateMode.values, p['frameRateMode'], d.frameRateMode),
+      screensaverEnabled: p['screensaverEnabled'] is bool
+          ? p['screensaverEnabled'] as bool
+          : d.screensaverEnabled,
+      screensaverDelay: p['screensaverDelay'] is int && (p['screensaverDelay'] as int) > 0
+          ? Duration(microseconds: p['screensaverDelay'] as int)
+          : d.screensaverDelay,
       defaultVersionRule: _enum(
         DefaultVersionRule.values,
         p['defaultVersionRule'],
@@ -482,6 +681,7 @@ class MachinePreferences implements EmbyViewPreferences {
 
   Future<void> close() async {
     await _write;
+    await invalidateMediaDirectory();
     await _changes.close();
   }
 }

@@ -1,6 +1,7 @@
 import 'accounts.dart';
 import 'learning.dart';
 import 'media.dart';
+import 'playback.dart';
 import 'shortcuts.dart';
 import 'subtitles.dart';
 
@@ -132,6 +133,18 @@ Uri? parseTranslationBaseUrl(String value) {
 
 enum MediaFolderState { unconfigured, authorized, denied, unmounted, invalid }
 
+enum MediaFolderKind { local, smb }
+
+class SmbMediaFolderConfig {
+  const SmbMediaFolderConfig({required this.host, required this.share, required this.embyRoot,
+    this.port = 445, this.directory = ''});
+  final String host;
+  final int port;
+  final String share;
+  final String directory;
+  final String embyRoot;
+}
+
 class MediaFolderStatus {
   const MediaFolderStatus({
     required this.state,
@@ -139,8 +152,14 @@ class MediaFolderStatus {
     this.localRoot,
     this.writable,
     this.reason,
+    this.kind = MediaFolderKind.local,
+    this.smb,
+    this.credentialsConfigured = false,
   });
 
+  final MediaFolderKind kind;
+  final SmbMediaFolderConfig? smb;
+  final bool credentialsConfigured;
   final MediaFolderState state;
   final String embyRoot;
   final String? localRoot;
@@ -174,6 +193,9 @@ class LocalPreferences {
     this.readAheadBytes = 256 * 1024 * 1024,
     this.downloadSpeedDisplay = DownloadSpeedDisplayMode.always,
     this.autoPlayNext = true,
+    this.frameRateMode = FrameRateMode.off,
+    this.screensaverEnabled = true,
+    this.screensaverDelay = const Duration(minutes: 5),
     this.defaultVersionRule = DefaultVersionRule.bestQuality,
     this.warnHighBitrateOnExternalNetwork = true,
     this.anime4kForAnime = true,
@@ -223,6 +245,9 @@ class LocalPreferences {
   final int readAheadBytes;
   final DownloadSpeedDisplayMode downloadSpeedDisplay;
   final bool autoPlayNext;
+  final FrameRateMode frameRateMode;
+  final bool screensaverEnabled;
+  final Duration screensaverDelay;
   final DefaultVersionRule defaultVersionRule;
   final bool warnHighBitrateOnExternalNetwork;
   final bool anime4kForAnime;
@@ -267,6 +292,9 @@ class LocalPreferences {
     int? readAheadBytes,
     DownloadSpeedDisplayMode? downloadSpeedDisplay,
     bool? autoPlayNext,
+    FrameRateMode? frameRateMode,
+    bool? screensaverEnabled,
+    Duration? screensaverDelay,
     DefaultVersionRule? defaultVersionRule,
     bool? warnHighBitrateOnExternalNetwork,
     bool? anime4kForAnime,
@@ -314,6 +342,9 @@ class LocalPreferences {
     readAheadBytes: readAheadBytes ?? this.readAheadBytes,
     downloadSpeedDisplay: downloadSpeedDisplay ?? this.downloadSpeedDisplay,
     autoPlayNext: autoPlayNext ?? this.autoPlayNext,
+    frameRateMode: frameRateMode ?? this.frameRateMode,
+    screensaverEnabled: screensaverEnabled ?? this.screensaverEnabled,
+    screensaverDelay: screensaverDelay ?? this.screensaverDelay,
     defaultVersionRule: defaultVersionRule ?? this.defaultVersionRule,
     warnHighBitrateOnExternalNetwork:
         warnHighBitrateOnExternalNetwork ?? this.warnHighBitrateOnExternalNetwork,
@@ -344,6 +375,10 @@ abstract interface class EmbyViewPreferences {
   Future<void> resetZones();
   Future<bool> authorizeMediaFolder({required String embyRoot});
   Future<MediaFolderStatus> mediaFolderStatus();
+  Future<MediaFolderStatus> configureSmbMediaFolder(SmbMediaFolderConfig config, {
+    required String username, required String password,
+  });
+  Future<void> clearSmbMediaFolder();
   Future<Set<SecretKind>> configuredSecrets();
   Future<void> setSecret(SecretKind kind, String? value);
 }

@@ -11,6 +11,7 @@ import io.flutter.plugin.common.MethodChannel.Result
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import java.io.File
 import java.io.FileOutputStream
+import java.io.ByteArrayOutputStream
 
 class ArchiveExtractPlugin : FlutterPlugin, MethodCallHandler {
     private lateinit var channel: MethodChannel
@@ -36,6 +37,43 @@ class ArchiveExtractPlugin : FlutterPlugin, MethodCallHandler {
                         mainHandler.post { result.success(files) }
                     } catch (e: Exception) {
                         mainHandler.post { result.error("EXTRACTION_FAILED", e.message, null) }
+                    }
+                }.start()
+            }
+            "list7zMembers", "read7zMember" -> {
+                val archivePath = call.argument<String>("archivePath")
+                val maxBytes = call.argument<Int>("maxBytes")
+                val member = call.argument<String>("member")
+                if (archivePath == null || maxBytes == null || maxBytes <= 0) {
+                    result.error("INVALID_ARGS", "archivePath and maxBytes are required", null)
+                    return
+                }
+                Thread {
+                    try {
+                        val value = SevenZFile.builder().setFile(File(archivePath)).setMaxMemoryLimitKb(128 * 1024).get().use { archive ->
+                            if (call.method == "list7zMembers") {
+                                archive.entries.filter { !it.isDirectory && it.hasStream() && it.size in 1..maxBytes.toLong() }.map { it.name }
+                            } else {
+                                var entry = archive.nextEntry
+                                while (entry != null && entry.name != member) entry = archive.nextEntry
+                                if (entry == null || entry.isDirectory || !entry.hasStream() || entry.size !in 1..maxBytes.toLong()) {
+                                    throw IllegalArgumentException("Invalid archive member")
+                                }
+                                val out = ByteArrayOutputStream()
+                                val buffer = ByteArray(8192)
+                                while (true) {
+                                    val count = archive.read(buffer)
+                                    if (count == -1) break
+                                    if (count > maxBytes - out.size()) throw IllegalArgumentException("Archive member too large")
+                                    out.write(buffer, 0, count)
+                                }
+                                if (out.size().toLong() != entry.size) throw IllegalArgumentException("Incomplete archive member")
+                                out.toByteArray()
+                            }
+                        }
+                        mainHandler.post { result.success(value) }
+                    } catch (_: Exception) {
+                        mainHandler.post { result.error("EXTRACTION_FAILED", "Cannot read archive member", null) }
                     }
                 }.start()
             }

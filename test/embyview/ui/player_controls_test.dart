@@ -19,6 +19,8 @@ final Uint8List _kPngBytes = base64Decode(
 );
 
 class _TestArtworkRef implements ArtworkRef {
+  @override
+  ImageProvider<Object> imageForWidth(int physicalWidth) => image;
   _TestArtworkRef(this.id) : image = MemoryImage(_kPngBytes);
 
   @override

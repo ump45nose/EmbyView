@@ -80,6 +80,9 @@ class _FakeSubtitles implements EmbyViewSubtitles {
   @override Future<AiUsage> usage() async => const AiUsage(month: '2026-11');
   @override Stream<List<SeasonJob>> get jobs => const Stream.empty();
   @override Future<void> cancelJob(String jobId, {String? episodeId}) async {}
+  @override bool get supportsLocalAsr => true;
+  @override Future<MediaDirectoryVerification> verifyMediaDirectory(String itemId, {String? mediaSourceId}) async => const MediaDirectoryVerification();
+
 }
 
 MediaCard _episode({String id = 'ep9', String title = '出征的号角'}) => MediaCard(

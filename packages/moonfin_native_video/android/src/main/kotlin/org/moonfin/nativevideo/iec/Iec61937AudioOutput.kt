@@ -2,6 +2,7 @@ package org.moonfin.nativevideo.iec
 
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioOutput
+import androidx.media3.exoplayer.audio.AudioTrackAudioOutput
 import androidx.media3.exoplayer.audio.AudioOutputProvider.FormatConfig
 import androidx.media3.exoplayer.audio.AudioOutputProvider.OutputConfig
 import androidx.media3.exoplayer.audio.ForwardingAudioOutput
@@ -29,6 +30,8 @@ internal class Iec61937AudioOutput(
     private val packer: Iec61937Packer,
     private val mediaSampleRate: Int,
 ) : ForwardingAudioOutput(delegate) {
+    val audioTrack get() = (delegate as? AudioTrackAudioOutput)?.audioTrack
+
 
     private var staging: ByteBuffer =
         ByteBuffer.allocateDirect(INITIAL_STAGING_BYTES).order(ByteOrder.nativeOrder())

@@ -1,68 +1,21 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../../playback/aether_backend.dart';
+import '../../ui/widgets/aether_video_view.dart';
+import '../../util/fullscreen_helper.dart';
 import '../contracts/playback.dart';
+import '../contracts/internal/playback_kernel.dart';
+export '../contracts/internal/playback_kernel.dart';
 
-/// Native facts only. The playback session owns the intent-to-first-frame stopwatch.
-class NativePlaybackSnapshot {
-  const NativePlaybackSnapshot({
-    this.sourceGeneration = 0,
-    this.engineSourceId,
-    this.firstFrame = false,
-    this.anime4k = const Anime4kSnapshot(),
-    this.pictureInPictureSupported = false,
-    this.pictureInPicture = false,
-  });
-  final int sourceGeneration;
-  final String? engineSourceId;
-  final bool firstFrame;
-  final Anime4kSnapshot anime4k;
-  final bool pictureInPictureSupported;
-  final bool pictureInPicture;
 
-  factory NativePlaybackSnapshot.fromWire(Map<dynamic, dynamic> wire) {
-    T enumValue<T extends Enum>(List<T> values, dynamic name, T fallback) =>
-        values.where((v) => v.name == name).firstOrNull ?? fallback;
-    VideoSize? size(String prefix) {
-      final w = wire['${prefix}Width'];
-      final h = wire['${prefix}Height'];
-      return w is num && h is num && w > 0 && h > 0
-          ? VideoSize(width: w.toInt(), height: h.toInt())
-          : null;
-    }
-
-    return NativePlaybackSnapshot(
-      sourceGeneration: (wire['sourceGeneration'] as num?)?.toInt() ?? 0,
-      engineSourceId: wire['engineSourceId'] as String?,
-      firstFrame: wire['firstFrame'] == true,
-      pictureInPictureSupported: wire['pictureInPictureSupported'] == true,
-      pictureInPicture: wire['pictureInPicture'] == true,
-      anime4k: Anime4kSnapshot(
-        supported: wire['anime4kSupported'] == true,
-        requested: wire['anime4kRequested'] == true,
-        state: enumValue(
-          Anime4kState.values,
-          wire['anime4kState'],
-          Anime4kState.unsupported,
-        ),
-        reason: wire['anime4kReason'] as String?,
-        comparison: enumValue(
-          ComparisonState.values,
-          wire['comparisonState'],
-          ComparisonState.unavailable,
-        ),
-        comparisonSplit: (wire['comparisonSplit'] as num?)?.toDouble(),
-        originalSize: size('original'),
-        enhancedSize: size('enhanced'),
-      ),
-    );
-  }
-}
-
-class EmbyViewNativePlayback {
-  EmbyViewNativePlayback(this.backend) {
+class AetherNativePlayback with WindowListener implements EmbyViewNativePlayback {
+  AetherNativePlayback(this.backend) {
+    windowManager.addListener(this);
+    unawaited(FullscreenHelper.isFullscreen().then(_setFullscreen).catchError((Object _) {}));
     _subscription = backend.nativeEvents.listen((event) {
       final kind = event['event'];
       if (kind == 'nativeSubtitleCue') {
@@ -89,25 +42,34 @@ class EmbyViewNativePlayback {
       if (kind != 'nativePlayback' && kind != 'firstFrame') {
         return;
       }
-      _snapshot = NativePlaybackSnapshot.fromWire(event);
+      final native = NativePlaybackSnapshot.fromWire(event);
+      if (native.sourceGeneration != _snapshot.sourceGeneration) return;
+      _snapshot = native.withFrameRate(_snapshot.frameRate);
       _changes.add(_snapshot);
     });
   }
+  @override
   final AetherBackend backend;
   late final StreamSubscription<Map<String, dynamic>> _subscription;
   final _changes = StreamController<NativePlaybackSnapshot>.broadcast();
   final _subtitleCues =
       StreamController<({int sourceGeneration, LiveNativeSubtitleCue? cue})>.broadcast();
   NativePlaybackSnapshot _snapshot = const NativePlaybackSnapshot();
+  @override
   NativePlaybackSnapshot get snapshot => _snapshot;
+  @override
   Stream<NativePlaybackSnapshot> get changes => _changes.stream;
+  @override
   Stream<({int sourceGeneration, LiveNativeSubtitleCue? cue})> get subtitleCues =>
       _subtitleCues.stream;
+  @override
   void configureNextSource({
     required int sourceGeneration,
     int? sessionCacheByteBudget,
     bool anime4k = false,
   }) {
+    ++_rateRevision;
+    _rateTimer?.cancel();
     _snapshot = NativePlaybackSnapshot(sourceGeneration: sourceGeneration);
     backend.configureNextNativeSource(
       sourceGeneration: sourceGeneration,
@@ -116,14 +78,18 @@ class EmbyViewNativePlayback {
     );
   }
 
+  @override
   Future<void> setAnime4k(bool enabled) =>
       backend.invokeNativeControl<void>('setAnime4k', {'enabled': enabled});
+  @override
   Future<void> setAnime4kComparison(double? split) =>
       backend.invokeNativeControl<void>('setAnime4kComparison', {
         'split': split?.clamp(0.0, 1.0),
       });
+  @override
   Future<void> setPictureInPicture(bool enabled) => backend
       .invokeNativeControl<void>('setPictureInPicture', {'enabled': enabled});
+  @override
   Future<void> setLearningSubtitleCapture({
     required bool enabled,
     required bool hideNative,
@@ -131,6 +97,12 @@ class EmbyViewNativePlayback {
     'enabled': enabled,
     'hideNative': hideNative,
   });
+  @override
+  bool hasMountedSubtitle(String url) => true;
+  @override
+  void stageAdditionalSubtitles(List<NativeSidecar> subtitles) {}
+
+  @override
   Future<void> loadExternalSubtitle(
     String url, {
     String? title,
@@ -138,19 +110,121 @@ class EmbyViewNativePlayback {
     String? codec,
     int? sourceGeneration,
     bool select = true,
-  }) => backend.loadExternalSubtitle(
-    url,
-    title: title,
-    language: language,
-    codec: codec,
-    sourceGeneration: sourceGeneration ?? _snapshot.sourceGeneration,
-    select: select,
-  );
+  }) async {
+    try {
+      await backend.loadExternalSubtitle(
+        url,
+        title: title,
+        language: language,
+        codec: codec,
+        sourceGeneration: sourceGeneration ?? _snapshot.sourceGeneration,
+        select: select,
+      );
+    } on ExternalSubtitleSelectionFailed {
+      throw NativeSubtitleSelectionFailed();
+    }
+  }
 
+  @override
   Future<void> supersedeExternalSubtitleSelection() =>
       backend.supersedeExternalSubtitleSelection();
 
+  final _fullscreenChanges = StreamController<bool>.broadcast();
+  bool _fullscreen = false;
+  bool _disposed = false;
+  void _setFullscreen(bool enabled) {
+    if (_disposed || enabled == _fullscreen) return;
+    _fullscreen = enabled;
+    _fullscreenChanges.add(enabled);
+  }
+  @override
+  bool get fullscreenSupported => true;
+  @override
+  bool get fullscreen => _fullscreen;
+  @override
+  Stream<bool> get fullscreenChanges => _fullscreenChanges.stream;
+  @override
+  void onWindowEnterFullScreen() => _setFullscreen(true);
+  @override
+  void onWindowLeaveFullScreen() => _setFullscreen(false);
+  @override
+  Future<void> setFullscreen(bool enabled) async {
+    await FullscreenHelper.setFullscreen(enabled);
+    final actual = await FullscreenHelper.isFullscreen();
+    _setFullscreen(enabled || actual);
+  }
+  @override
+  Stream<Map<String, dynamic>> get remoteCommands => backend.remoteCommandStream;
+  @override
+  Widget videoSurface({Key? key, required VideoZoomMode zoomMode}) =>
+      AetherVideoView(key: key, zoomMode: switch (zoomMode) {
+        VideoZoomMode.fit => 'fit',
+        VideoZoomMode.fill => 'autoCrop',
+        VideoZoomMode.stretch => 'stretch',
+      });
+  @override
+  Future<void> setFrameRateMode(FrameRateMode mode, {double? sourceFps}) async {
+    final rev = ++_rateRevision;
+    _rateTimer?.cancel();
+    final generation = _snapshot.sourceGeneration;
+    await _displayRequest('set', rev, {'generation': generation, 'mode': mode.name, 'sourceFps': sourceFps});
+    if (!_disposed && rev == _rateRevision && mode != FrameRateMode.off) {
+      _rateTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!_rateQueryPending) unawaited(_displayRequest('status', rev));
+      });
+    }
+  }
+
+  static const _display = MethodChannel('embyview/display_mode');
+  Timer? _rateTimer;
+  int _rateRevision = 0;
+  bool _rateQueryPending = false;
+  Future<void> _displayRequest(String method, int revision, [Map<String, Object?>? args]) async {
+    _rateQueryPending = true;
+    try {
+      final wire = await _display.invokeMapMethod<String, dynamic>(method, args);
+      if (_disposed || revision != _rateRevision || wire?['sourceGeneration'] != _snapshot.sourceGeneration) return;
+      final rate = FrameRateSnapshot(
+        mode: FrameRateMode.values.where((m) => m.name == wire!['mode']).firstOrNull ?? FrameRateMode.off,
+        state: FrameRateState.values.where((m) => m.name == wire!['state']).firstOrNull ?? FrameRateState.unsupported,
+        sourceFps: (wire!['sourceFps'] as num?)?.toDouble(),
+        displayHz: (wire['displayHz'] as num?)?.toDouble(),
+        reason: wire['reason'] as String?,
+      );
+      _snapshot = _snapshot.withFrameRate(rate);
+      _changes.add(_snapshot);
+    } on MissingPluginException {
+      if (!_disposed && revision == _rateRevision) {
+        _snapshot = _snapshot.withFrameRate(const FrameRateSnapshot(state: FrameRateState.unsupported));
+        _changes.add(_snapshot);
+      }
+    } on PlatformException {
+      if (!_disposed && revision == _rateRevision) {
+        _snapshot = _snapshot.withFrameRate(const FrameRateSnapshot(state: FrameRateState.unavailable));
+        _changes.add(_snapshot);
+      }
+    } finally {
+      _rateQueryPending = false;
+    }
+  }
+
+  @override
+  Future<void> restoreDisplayMode() async {
+    ++_rateRevision;
+    _rateTimer?.cancel();
+    try { await _display.invokeMethod<void>('restore'); } on MissingPluginException {} on PlatformException {}
+  }
+  @override
+  Future<void> selectAudioOutput(String deviceId) async {}
+  @override
+  Future<void> openAudioOutputSettings() async {}
+
+  @override
   Future<void> dispose() async {
+    _disposed = true;
+    await restoreDisplayMode();
+    windowManager.removeListener(this);
+    await _fullscreenChanges.close();
     await _subscription.cancel();
     await _changes.close();
     await _subtitleCues.close();

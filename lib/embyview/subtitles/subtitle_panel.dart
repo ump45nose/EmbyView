@@ -36,13 +36,14 @@ class BoundSubtitlePanel implements SubtitlePanel {
     required this.onClosed,
     this.subtitleMemory,
     this.checkAi,
+    this.supportsLocalAsr = true,
     Stream<SubtitleAudioBoundary>? boundaries,
   }) : _ai = SubtitleAiRunController(processor) {
     _subscriptions.addAll([
       session.changes.listen((_) => _refresh()),
       input.subtitleSources.listen((_) => _refresh()),
       _ai.changes.listen((_) => _emit()),
-      (boundaries ?? subtitleAudioBoundaries).listen(_audioBoundary, onError: (Object _) {}),
+      if (supportsLocalAsr) (boundaries ?? subtitleAudioBoundaries).listen(_audioBoundary, onError: (Object _) {}),
     ]);
     _refresh();
   }
@@ -58,6 +59,7 @@ class BoundSubtitlePanel implements SubtitlePanel {
   final void Function() onClosed;
   final SubtitleSelectionMemory? subtitleMemory;
   final Future<void> Function()? checkAi;
+  final bool supportsLocalAsr;
   final SubtitleAiRunController _ai;
   final _subscriptions = <StreamSubscription<dynamic>>[];
   final _changes = StreamController<SubtitleSnapshot>.broadcast();
@@ -658,7 +660,33 @@ class BoundSubtitlePanel implements SubtitlePanel {
       coverage: coverage,
     );
     final id = await _register(scope, track);
-    if (select()) await session.selectSubtitle(id);
+    if (select()) {
+      await session.selectSubtitle(id);
+      final source = input.subtitleSource;
+      final play = session.snapshot;
+      // Selecting a sidecar can legitimately reopen the same media. The new
+      // scope already discovers and saves locally retained tracks in _loadNas.
+      // Do not report an expired operation (or start a second save) in that
+      // precise case, but keep rejecting other source or account changes.
+      if (_closing == null &&
+          source != null &&
+          source.generation != scope.source.generation &&
+          source.subtitleSwitchFrom == scope.source.generation &&
+          source.generation == play.generation &&
+          source.target.itemId == scope.source.target.itemId &&
+          play.target.itemId == source.target.itemId &&
+          source.mediaSourceId == scope.source.mediaSourceId &&
+          play.mediaSourceId == source.mediaSourceId &&
+          play.phase != PlaybackPhase.ended &&
+          play.phase != PlaybackPhase.failed) {
+        if (!identical(_scope?.source, source)) _refresh();
+        final current = _scope;
+        if (current != null && identical(current.source, source)) {
+          _check(current);
+          return;
+        }
+      }
+    }
     _check(scope);
     unawaited(_save(scope, id, track));
   }
@@ -717,6 +745,7 @@ class BoundSubtitlePanel implements SubtitlePanel {
   Future<void> align(String trackId) => _edit(trackId, align: true);
 
   Future<void> _edit(String id, {required bool align}) async {
+    if (align && !supportsLocalAsr) throw const EmbyViewFailure('当前设备未提供声音校正输入。', code: 'subtitle_alignment_unavailable');
     final scope = _active;
     final select = _selectionRequest(scope);
     final cancellation = SubtitleAiCancellation();
@@ -833,6 +862,7 @@ class BoundSubtitlePanel implements SubtitlePanel {
   Future<void> startAi() => _startAi();
 
   Future<void> _startAi({Duration? position, int? streamIndex, bool resume = false, _RunCheckpoint? checkpoint}) async {
+    if (!supportsLocalAsr) throw const EmbyViewFailure('当前设备不支持本机 AI 听写。', code: 'subtitle_asr_unavailable');
     final scope = _active;
     scope.resumeAi = false;
     ++_runNumber;

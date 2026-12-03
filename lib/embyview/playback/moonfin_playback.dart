@@ -5,13 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:playback_emby/playback_emby.dart';
 import 'package:server_core/server_core.dart';
-import 'package:window_manager/window_manager.dart';
 
 import '../../data/models/series_track_preference.dart';
-import '../../playback/aether_backend.dart';
 import '../../preference/user_preferences.dart';
-import '../../ui/widgets/aether_video_view.dart';
-import '../../util/fullscreen_helper.dart';
 import '../../util/playback_track_selection.dart';
 import '../../util/subtitle_track_logic.dart';
 import '../contracts/common.dart';
@@ -21,7 +17,8 @@ import '../contracts/preferences.dart';
 import '../data/diagnostics_exporter.dart';
 import '../data/media_mapper.dart';
 import '../subtitles/store/subtitle_selection_store.dart';
-import 'native_playback.dart';
+import '../contracts/internal/playback_kernel.dart';
+import 'native_playback.dart' show NativePlaybackAudioInput;
 import 'playback_diagnostics.dart';
 import 'playback_subtitle_input.dart';
 import 'playback_thumbnails.dart';
@@ -40,7 +37,9 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
     String? Function()? activeServerId,
     this.data,
     this.beforeOpen,
+    this.onSessionOpened,
     this.preferences,
+    this.preferenceChanges,
     this.userPreferences,
     this.subtitleMemory,
     this.systemLocaleLanguage,
@@ -56,6 +55,7 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
     this.sessionCacheByteBudgetProvider,
     PlaybackRedirectCache? redirectCache,
     NativePlaybackAudioInput? audioInput,
+    this.supportsLocalAsr = true,
   }) : _serverId = serverId,
        _activeServerId = activeServerId,
        anime4kForAnime = anime4kForAnime ?? anime4k,
@@ -90,7 +90,9 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
   final String? Function()? _activeServerId;
   final EmbyViewData? data;
   final Future<void> Function()? beforeOpen;
+  final void Function(PlaybackSession)? onSessionOpened;
   final LocalPreferences Function()? preferences;
+  final Stream<LocalPreferences>? preferenceChanges;
   final UserPreferences? userPreferences;
   final SubtitleSelectionMemory? subtitleMemory;
   final String? Function()? systemLocaleLanguage;
@@ -112,6 +114,7 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
       _fallbackSessionCacheByteBudget ??
       preferences?.call().readAheadBytes;
   final NativePlaybackAudioInput audioInput;
+  final bool supportsLocalAsr;
   final PlaybackRedirectCache _cache;
   final diagnostics = PlaybackDiagnostics();
   late String _lastBaseUrl;
@@ -233,6 +236,7 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
     final previous = _active;
     final session = MoonfinPlaybackSession._(this, target);
     _active = session;
+    onSessionOpened?.call(session);
     _handoff = _handoff
         .catchError((_) {})
         .then((_) async {
@@ -435,6 +439,14 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
       sessionCacheByteBudget: sessionCacheByteBudget,
       anime4k: session._animeRequested,
     );
+    // Scope the engine's extra declarations to this exact media file. A
+    // Media3 re-open can now declare the sidecars without its own re-prepare.
+    if (session._subtitleSource?.target.itemId == playbackItemId(item) &&
+        session._subtitleSource?.mediaSourceId == result.mediaSourceId) {
+      native.stageAdditionalSubtitles(session._additionalNativeSidecars.values.toList());
+    } else {
+      session._additionalNativeSidecars.clear();
+    }
     session._resolved(item, result, generation, infoTime, address, subtitleSwitchFrom, disablesSubtitles);
   }
 
@@ -502,7 +514,7 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
   }();
 }
 
-class MoonfinPlaybackSession with WindowListener implements PlaybackSession, PlaybackQueueControl, PlaybackSubtitleInput {
+class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, PlaybackSubtitleInput {
   MoonfinPlaybackSession._(this._owner, this._target)
     : _snapshot = PlaybackSnapshot(generation: 0, target: _target),
       _animeRequested = _owner.anime4k,
@@ -531,6 +543,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
   bool _animeRequested;
   bool? _animeOverride;
   final _externalSubtitles = <_SessionSubtitle>[];
+  final _additionalNativeSidecars = <String, NativeSidecar>{};
   final _indexedExternalIds = <String, int>{};
   int? _selectedExternal;
   String? _secondaryStreamId;
@@ -552,6 +565,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
   bool _wantsLiveSubtitle = false, _liveRendererReady = false;
   bool _nativeSubtitlesSuppressed = false;
   bool _learningCaptureEnabled = false;
+  bool _restoreLearningCapture = false;
   LiveNativeSubtitleCue? _liveNativeSubtitle;
   int _subtitleChoice = 0;
   ({int revision, String message})? _subtitleSelectionNotice;
@@ -566,6 +580,15 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
   Duration? _reopenPosition;
   Duration? _firstFrame;
   Duration? _creditsStart;
+  TimeRange? _introRange;
+  Duration? _sourceDuration;
+  double? _sourceFps;
+  FrameRateMode _frameRateMode = FrameRateMode.off;
+
+  void _applyFrameRateMode() {
+    if (!_current || _failed || _subtitleSource == null) return;
+    unawaited(_owner.native.setFrameRateMode(_frameRateMode, sourceFps: _sourceFps).catchError((Object _) {}));
+  }
   Duration? _navigationTime;
   Duration? _infoTime;
   Duration? _redirectTime;
@@ -583,6 +606,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
   Object? _statsKey;
   PlaybackSubtitleSource? _subtitleSource;
   NativePlaybackSnapshot _native = const NativePlaybackSnapshot();
+  EmbyViewFailure? _audioControlFailure;
   Object? _lastSourceError;
   Uri? _lastSourceUri;
   bool _lastSourceRemote = false;
@@ -692,17 +716,22 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
   void _bind() {
     if (_binding) return;
     _binding = true;
-    windowManager.addListener(this);
-    unawaited(
-      FullscreenHelper.isFullscreen().then((value) {
-        if (_current && _fullscreen != value) {
-          _fullscreen = value;
-          _emit();
-        }
-      }).catchError((Object _) {}),
-    );
+    _fullscreen = _owner.native.fullscreen;
+    _frameRateMode = _owner.preferences?.call().frameRateMode ?? FrameRateMode.off;
+    final changes = _owner.preferenceChanges;
+    if (changes != null) {
+      _subscriptions.add(changes.listen((prefs) {
+        if (!_current || prefs.frameRateMode == _frameRateMode) return;
+        _frameRateMode = prefs.frameRateMode;
+        _applyFrameRateMode();
+      }));
+    }
     final state = _manager.state;
     _subscriptions.addAll([
+      _owner.native.fullscreenChanges.listen((value) {
+        _fullscreen = value;
+        _emit();
+      }),
       state.positionStream.listen((_) => _emit()),
       state.durationStream.listen((_) => _emit()),
       state.bufferStream.listen((_) => _emit()),
@@ -737,6 +766,12 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
           return;
         }
         _native = native;
+        if (native.firstFrame && _restoreLearningCapture) {
+          _restoreLearningCapture = false;
+          // A replacement player starts with capture off. Restore the viewer's
+          // choice only on the first frame of this same media source.
+          unawaited(_applyLearningCapture());
+        }
         if (native.firstFrame && _firstFrame == null) {
           _firstFrame = _intent.elapsed;
           _record('firstFrame');
@@ -751,7 +786,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
         _liveNativeSubtitle = event.cue;
         _emit();
       }),
-      _owner.native.backend.remoteCommandStream.listen((event) {
+      _owner.native.remoteCommands.listen((event) {
         if (!_current) return;
         switch (event['event']) {
           case 'play':
@@ -767,18 +802,6 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
         }
       }),
     ]);
-  }
-
-  @override
-  void onWindowEnterFullScreen() {
-    _fullscreen = true;
-    _emit();
-  }
-
-  @override
-  void onWindowLeaveFullScreen() {
-    _fullscreen = false;
-    _emit();
   }
 
   void _queueChanged() {
@@ -805,15 +828,20 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       _creditsShown = false;
       _creditsDismissed = false;
       _creditsStart = null;
+      _introRange = null;
+      _sourceDuration = null;
+      _sourceFps = null;
       _firstFrame = null;
       _reopenPosition = null;
       _navigationTime = Duration.zero;
       _engineOpen = null;
       _native = const NativePlaybackSnapshot();
+      _audioControlFailure = null;
       _acceptNativeEvents = false;
       _resetSecondarySelection();
       _nativeSubtitlesSuppressed = false;
       _learningCaptureEnabled = false;
+      _restoreLearningCapture = false;
       _liveNativeSubtitle = null;
       _externalSubtitles.clear();
       ++_subtitleMediaEpoch;
@@ -850,6 +878,8 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
   ) {
     _raw = playbackItemData(item);
     _creditsStart = null;
+    _introRange = null;
+    _sourceDuration = null;
     _infoTime = infoTime;
     _redirectTime = address?.elapsed;
     _cacheHit = address?.cacheHit;
@@ -864,10 +894,15 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
     _reopenedWithoutSubtitles = reopensForSubtitle && disablesSubtitles;
     _clearLiveSubtitle();
     _resetSecondarySelection();
-    _nativeSubtitlesSuppressed = false;
-    _learningCaptureEnabled = false;
+    final sameMedia = _subtitleSource?.target.itemId == _target.itemId &&
+        _subtitleSource?.mediaSourceId == result.mediaSourceId;
+    if (!sameMedia) {
+      _nativeSubtitlesSuppressed = false;
+      _learningCaptureEnabled = false;
+    }
+    _restoreLearningCapture = sameMedia && _learningCaptureEnabled;
     _liveNativeSubtitle = null;
-    _native = NativePlaybackSnapshot(sourceGeneration: generation);
+    _native = _owner.native.snapshot;
     _acceptNativeEvents = true;
     if (_subtitleSource?.mediaSourceId != result.mediaSourceId) {
       _externalSubtitles.clear();
@@ -883,6 +918,13 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
         .whereType<Map>()
         .where((source) => source['Id'].toString() == result.mediaSourceId)
         .firstOrNull;
+    final runtimeTicks = source?['RunTimeTicks'] ?? _raw['RunTimeTicks'];
+    _sourceDuration = runtimeTicks is num && runtimeTicks.isFinite && runtimeTicks > 0
+        ? Duration(microseconds: runtimeTicks.toInt() ~/ 10) : null;
+    final video = result.mediaStreams.where((s) => s['Type'] == 'Video').firstOrNull;
+    _sourceFps = [video?['RealFrameRate'], video?['AverageFrameRate']]
+        .whereType<num>().map((v) => v.toDouble())
+        .where((v) => v.isFinite && v > 0).firstOrNull;
     final seriesId = _target.seriesId ?? _raw['SeriesId'] as String?;
     final seriesSubOff =
         seriesId != null &&
@@ -922,6 +964,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
     _stats = null;
     _statsKey = null;
     _sources.add(_subtitleSource);
+    _applyFrameRateMode();
     _record('resolved');
     _emit();
     unawaited(_refreshFacts(generation, result));
@@ -958,6 +1001,23 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
         }
       }
     }
+    // Source chapters can provide a confirmed interval even if the item API
+    // has no segment metadata. Neither an unbounded start nor a name is a duration.
+    final starts = <int>[];
+    int? begin, end;
+    for (final chapter in chapterMaps) {
+      final ticks = chapter['StartPositionTicks'];
+      if (ticks is! num || !ticks.isFinite) continue;
+      starts.add(ticks.toInt());
+      final marker = chapter['MarkerType'].toString().trim().toLowerCase();
+      if (marker == 'introstart' || marker == '1') begin ??= ticks.toInt();
+      if (marker == 'introend' || marker == '2') end ??= ticks.toInt();
+    }
+    if (begin != null && end == null) {
+      starts.sort();
+      end = starts.where((ticks) => ticks > begin!).firstOrNull;
+    }
+    _introRange = _validatedIntro(begin, end, _sourceDuration);
     _manager.setChapterStarts(_chapters.map((c) => c.start).toList());
     _quality = _sourceQuality(
       result,
@@ -968,7 +1028,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
     _syncStats(result);
     _emit();
     unawaited(_thumbnails.load(_target.itemId, result.mediaSourceId, raw).catchError((_) {}));
-    unawaited(_loadCredits(generation));
+    unawaited(_loadSegments(generation));
     final data = _owner.data;
     if (data == null) return;
     try {
@@ -981,19 +1041,34 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
     }
   }
 
-  Future<void> _loadCredits(int generation) async {
+  TimeRange? _validatedIntro(Object? start, Object? end, Duration? duration) {
+    if (start is! num || end is! num || !start.isFinite || !end.isFinite || start < 0 || end <= start) return null;
+    final range = TimeRange(start: Duration(microseconds: start.toInt() ~/ 10), end: Duration(microseconds: end.toInt() ~/ 10));
+    return range.end > range.start && (duration == null || range.end <= duration) ? range : null;
+  }
+
+  Future<void> _loadSegments(int generation) async {
     try {
       final segments = await _owner.client.itemsApi.getMediaSegments(_target.itemId);
-      if (!_current || _snapshot.generation != generation) return;
+      if (!_current || _subtitleSource?.generation != generation) return;
+      var foundCredits = false;
+      var foundIntro = false;
       for (final segment in segments) {
         final kind = '${segment['Type'] ?? segment['SegmentType'] ?? ''}'.toLowerCase();
         final ticks = segment['StartTicks'] ?? segment['StartPositionTicks'];
-        if (kind.contains('credits') && ticks is num && ticks > 0) {
+        if (!foundCredits && kind.contains('credits') && ticks is num && ticks > 0) {
           _creditsStart = Duration(microseconds: ticks.toInt() ~/ 10);
-          _emit();
-          break;
+          foundCredits = true;
+        }
+        if (!foundIntro && kind == 'intro') {
+          final range = _validatedIntro(ticks, segment['EndTicks'] ?? segment['EndPositionTicks'], _sourceDuration);
+          if (range != null) {
+            _introRange = range;
+            foundIntro = true;
+          }
         }
       }
+      _emit();
     } catch (_) {
       /* Missing segment metadata uses the final five seconds. */
     }
@@ -1089,6 +1164,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
   void _fail(String reason, String category, {Object? error}) {
     if (_closing) return;
     _failed = true;
+    if (_binding && _current) unawaited(_owner.native.restoreDisplayMode().catchError((Object _) {}));
     final failure = _buildFailure(reason, category, error: error);
     EvDiagnosticsLog.instance.record(
       'playback',
@@ -1199,12 +1275,15 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       previousEpisode: _previous,
       nextEpisode: _next,
       creditsStart: credits,
+      introRange: _introRange != null && (duration == null || phase == PlaybackPhase.opening || phase == PlaybackPhase.preparing || _introRange!.end <= duration) ? _introRange : null,
       creditsPrompt: _creditsDismissed
           ? CreditsPromptState.dismissed
           : _creditsShown
           ? CreditsPromptState.countingDown
           : CreditsPromptState.hidden,
-      fullscreenSupported: true,
+      fullscreenSupported: _owner.native.fullscreenSupported,
+      audioOutput: _audioControlFailure == null ? _native.audioOutput : _native.audioOutput.withFailure(_audioControlFailure),
+      frameRate: _native.frameRate,
       fullscreen: _fullscreen,
       pictureInPictureSupported: _native.pictureInPictureSupported,
       pictureInPicture: _native.pictureInPicture,
@@ -1244,12 +1323,6 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
     }
     return int.parse(parts[1]);
   }
-
-  String get _zoomModeWire => switch (_zoomMode) {
-    VideoZoomMode.fit => 'fit',
-    VideoZoomMode.fill => 'autoCrop',
-    VideoZoomMode.stretch => 'stretch',
-  };
 
   void _syncStats(StreamResolutionResult? resolution) {
     if (resolution == null) {
@@ -1378,7 +1451,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
   }
 
   @override
-  Widget videoSurface({Key? key}) => AetherVideoView(key: key, zoomMode: _zoomModeWire);
+  Widget videoSurface({Key? key}) => _owner.native.videoSurface(key: key, zoomMode: _zoomMode);
   @override
   Future<void> resume() => _control(_manager.resume);
 
@@ -1441,17 +1514,23 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
   @override
   Future<void> setLearningCapture({required bool enabled, required bool hideNative}) async {
     if (!_current) return;
-    if (_learningCaptureEnabled == enabled && _nativeSubtitlesSuppressed == hideNative) return;
+    final hidden = enabled && hideNative;
+    if (_learningCaptureEnabled == enabled && _nativeSubtitlesSuppressed == hidden) return;
     _learningCaptureEnabled = enabled;
-    _nativeSubtitlesSuppressed = enabled && hideNative;
+    _nativeSubtitlesSuppressed = hidden;
+    _restoreLearningCapture = enabled && !_native.firstFrame;
     if (!enabled) _liveNativeSubtitle = null;
+    await _applyLearningCapture();
+    _emit();
+  }
+
+  Future<void> _applyLearningCapture() async {
     try {
       await _owner.native.setLearningSubtitleCapture(
-        enabled: enabled,
+        enabled: _learningCaptureEnabled,
         hideNative: _nativeSubtitlesSuppressed,
       );
     } catch (_) {}
-    _emit();
   }
 
   @override
@@ -1473,7 +1552,8 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
     });
   }
 
-  PrepareTrackReopen _prepareTrackReopen(int generation, bool Function() stillSelected, String kind) {
+  PrepareTrackReopen _prepareTrackReopen(int generation, bool Function() stillSelected, String kind,
+      {void Function(int)? onReopened}) {
     final transport = _transportRevision;
     bool current() => _current && !_failed && !_ended && stillSelected() &&
         _transportRevision == transport && _snapshot.generation == generation;
@@ -1498,9 +1578,13 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
           freshAddress: true,
           onPrepared: (item, result, info, address) {
             activate = () {
+              final replacesSource = _current && _subtitleSource?.generation == generation;
               _owner._resolved(item, result, info, address,
                 subtitleSwitchFrom: kind == 'audio' ? null : generation, disablesSubtitles: kind == 'off');
               if (result.mediaSourceId == request.mediaSourceId) _previousTrackGeneration = generation;
+              if (replacesSource && _current && _subtitleSource?.subtitleSwitchFrom == generation) {
+                onReopened?.call(_snapshot.generation);
+              }
               _record('trackReopen.$kind');
               return result;
             };
@@ -1563,7 +1647,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
         try {
           await _selectNativeSubtitle(replacementId, generation, current);
         } catch (error) {
-          if (error is! ExternalSubtitleSelectionFailed && error is! ExternalSubtitleUnavailable) rethrow;
+          if (error is! NativeSubtitleSelectionFailed && error is! ExternalSubtitleUnavailable) rethrow;
           if (!current() || generation != _snapshot.generation) return;
           final revision = _subtitleChoice;
           var restore = _previousSubtitleId;
@@ -1629,9 +1713,56 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
     _emit();
   }
 
+  Future<int> _ensureMountedSidecar(NativeSidecar subtitle, int generation, bool Function() current,
+      {void Function(int)? onReopened}) async {
+    if (_owner.native.hasMountedSubtitle(subtitle.url)) return generation;
+    final previousPrimary = _selectedExternal;
+    final previousSecondaryExternal = _secondaryExternalIndex;
+    final previousSecondaryIndex = _secondaryStreamId == null ? null : _trackIndex(_secondaryStreamId!);
+    final previous = _additionalNativeSidecars[subtitle.url];
+    _additionalNativeSidecars[subtitle.url] = subtitle;
+    try {
+      await _manager.reopenForAdditionalSubtitle(
+        _prepareTrackReopen(generation, current, 'additionalSubtitle', onReopened: onReopened),
+      );
+    } catch (_) {
+      if (previous == null) _additionalNativeSidecars.remove(subtitle.url);
+      rethrow;
+    }
+    final newGeneration = _snapshot.generation;
+    if (!current() || !_current || _subtitleSource?.subtitleSwitchFrom != generation ||
+        !_owner.native.hasMountedSubtitle(subtitle.url)) {
+      throw const EmbyViewFailure('字幕所属的影片已变更或字幕未能加载。', retryable: true);
+    }
+    if (previousPrimary != null) {
+      await _manager.waitForInitialTrackSelection();
+      _checkSubtitleGeneration(newGeneration);
+      if (!current()) return newGeneration;
+      await _loadExternal(_externalSubtitles[previousPrimary], newGeneration, select: true);
+      _checkSubtitleGeneration(newGeneration);
+      _selectedExternal = previousPrimary;
+    }
+    if (previousSecondaryExternal != null) {
+      final sidecar = _externalSubtitles[previousSecondaryExternal];
+      await _owner.native.backend.setSecondarySubtitle(url: sidecar.url, codec: sidecar.codec, language: sidecar.language);
+      _checkSubtitleGeneration(newGeneration);
+      _secondaryExternalIndex = previousSecondaryExternal;
+    } else if (previousSecondaryIndex != null) {
+      final delivery = _manager.secondarySubtitleDelivery(previousSecondaryIndex);
+      if (delivery != null) {
+        await _owner.native.backend.setSecondarySubtitle(
+          embeddedTrackId: delivery.embeddedTrackId, url: delivery.url, codec: delivery.codec, language: delivery.language);
+        _checkSubtitleGeneration(newGeneration);
+        _secondaryStreamId = '$newGeneration:$previousSecondaryIndex';
+      }
+    }
+    return newGeneration;
+  }
+
   @override
   Future<void> selectSecondarySubtitle(String? trackId) {
-    final generation = _snapshot.generation;
+    var generation = _snapshot.generation;
+    final selectionRevision = _subtitleChoice;
     return _subtitleOperation(() async {
       _checkSubtitleGeneration(generation);
       if (trackId == null || trackId == _snapshot.selectedSubtitleId) {
@@ -1657,6 +1788,8 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       final retained = _retainedSubtitleIndex(trackId);
       if (retained != null) {
         final subtitle = _externalSubtitles[retained];
+        generation = await _ensureMountedSidecar(subtitle.nativeSidecar, generation,
+            () => _subtitleChoice == selectionRevision);
         await _owner.native.backend.setSecondarySubtitle(
           url: subtitle.url, codec: subtitle.codec, language: subtitle.language,
         );
@@ -1665,6 +1798,11 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
         if (delivery == null) {
           throw const EmbyViewFailure('此字幕暂不可叠加。', retryable: true);
         }
+        if (delivery.url case final url?) {
+          generation = await _ensureMountedSidecar(
+            (url: url, title: null, language: delivery.language, codec: delivery.codec),
+            generation, () => _subtitleChoice == selectionRevision);
+        }
         await _owner.native.backend.setSecondarySubtitle(
           embeddedTrackId: delivery.embeddedTrackId, url: delivery.url,
           codec: delivery.codec, language: delivery.language,
@@ -1672,13 +1810,13 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       }
       _checkSubtitleGeneration(generation);
       _secondaryExternalIndex = retained;
-      _secondaryStreamId = retained == null ? trackId : null;
+      _secondaryStreamId = retained == null ? '$generation:${trackId.split(':').last}' : null;
       _emit();
       unawaited(
         _owner.subtitleMemory?.updateSecondary(
           _target.itemId,
           mediaSourceId: _subtitleSource?.mediaSourceId,
-          secondaryStreamIndex: retained == null ? _trackIndex(trackId) : null,
+          secondaryStreamIndex: retained == null ? _trackIndex(_secondaryStreamId!) : null,
           secondaryContentKey: retained != null
               ? _externalSubtitles[retained].contentKey
               : null,
@@ -1717,10 +1855,16 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
     _liveRendererReady = false;
     _emit();
     return _subtitleOperation(() async {
+      var targetGeneration = generation;
       bool current() => choice == _subtitleChoice && (!live || trackId == _liveSubtitleId);
+      bool currentSource() => current() && _current && _acceptNativeEvents &&
+          mediaEpoch == _subtitleMediaEpoch && targetGeneration == _snapshot.generation &&
+          targetGeneration == _subtitleSource?.generation;
+      void reopened(int newGeneration) => targetGeneration = newGeneration;
+      String? currentTrackId(String? id) => id != null && id.startsWith('$generation:')
+          ? '$targetGeneration:${id.split(':').last}' : id;
       try {
         if (choice != _subtitleChoice) return;
-        var targetGeneration = generation;
         var rendererId = live ? null : trackId;
         // A pick made after teardown began still belongs to this file. Only
         // carry it through this exact track replacement, never through a
@@ -1739,25 +1883,25 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
           await _clearSecondarySubtitle(targetGeneration);
         }
         if (!current()) return;
-        await _selectNativeSubtitle(rendererId, targetGeneration, current);
-        if (current()) {
+        await _selectNativeSubtitle(rendererId, targetGeneration, current, onReopened: reopened);
+        if (currentSource()) {
           _liveRendererReady = live;
           if (remember && !live) {
             _recordRememberedSubtitle(rendererId);
           }
         }
       } catch (error) {
-        final receiptFailure = error is ExternalSubtitleSelectionFailed || error is ExternalSubtitleUnavailable;
+        final receiptFailure = error is NativeSubtitleSelectionFailed || error is ExternalSubtitleUnavailable;
         final staleReceipt = error is PlatformException &&
             (error.code == 'stale_source' || error.code == 'stale_subtitle_selection');
-        if (staleReceipt || (receiptFailure &&
-            (!current() || !_current || !_acceptNativeEvents || generation != _snapshot.generation))) return;
+        if (staleReceipt || (receiptFailure && !currentSource())) return;
         var restoredId = before.selected;
-        if (current() && _current && generation == _snapshot.generation) {
+        if (currentSource()) {
           var restoreLive = before.live && before.selected == _liveSubtitleId;
           final restore = before.live ? before.previous : before.selected;
+          restoredId = restoreLive ? before.selected : restore;
           _wantsLiveSubtitle = restoreLive;
-          _previousSubtitleId = before.previous;
+          _previousSubtitleId = currentTrackId(before.previous);
           // The manager may already have changed its stream index before the
           // renderer rejected the command. Reapply the last committed choice.
           // If only a disable was attempted, the native renderer was already
@@ -1765,30 +1909,32 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
           final managerIndex = _manager.subtitleStreamIndex;
           final rendererSelection = _selectedExternal != null
               ? _visibleExternalId(_selectedExternal!)
-              : managerIndex != null && managerIndex >= 0 ? '$generation:$managerIndex' : null;
+              : managerIndex != null && managerIndex >= 0 ? '$targetGeneration:$managerIndex' : null;
           final sourceUntouched = receiptFailure &&
               _nativeEnableAttempts == before.nativeEnableAttempts + 1 &&
-              rendererSelection == before.selected || error is EmbyViewFailure &&
+              rendererSelection == currentTrackId(before.selected) || error is EmbyViewFailure &&
               (error.code == 'trackSourceUnavailable' || error.code == 'trackSwitchCancelled');
           if (!sourceUntouched && (!restoreLive || before.nativeEnableAttempts != _nativeEnableAttempts)) {
             try {
-              await _selectNativeSubtitle(restoreLive ? null : restore, generation, current, force: true);
+              await _selectNativeSubtitle(restoreLive ? null : currentTrackId(restore), targetGeneration,
+                  current, force: true, onReopened: reopened);
             } catch (_) {
               if (!receiptFailure) rethrow;
-              if (!current() || !_current || generation != _snapshot.generation) return;
+              if (!currentSource()) return;
               // The original sidecar may have become unreadable as well.
               // In that case an explicit off is the only confirmed fallback.
-              await _selectNativeSubtitle(null, generation, current, force: true);
+              await _selectNativeSubtitle(null, targetGeneration, current, force: true, onReopened: reopened);
+              if (!currentSource()) return;
               restoreLive = false;
               restoredId = null;
               _wantsLiveSubtitle = false;
             }
           }
-          if (current()) _liveRendererReady = restoreLive;
+          if (currentSource()) _liveRendererReady = restoreLive;
         }
         if (receiptFailure) {
-          if (!current() || !_current || generation != _snapshot.generation) return;
-          final name = _snapshot.subtitleTracks.where((track) => track.id == restoredId).firstOrNull?.name;
+          if (!currentSource()) return;
+          final name = _snapshot.subtitleTracks.where((track) => track.id == currentTrackId(restoredId)).firstOrNull?.name;
           final message = '字幕加载失败，已切回 ${name ?? '关闭字幕'}';
           _subtitleSelectionNotice = (revision: choice, message: message);
           throw EmbyViewFailure(message, retryable: true, code: 'subtitleLoadFailed');
@@ -1804,16 +1950,18 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
     });
   }
 
-  Future<void> _selectNativeSubtitle(String? trackId, int generation, bool Function() current, {bool force = false}) async {
+  Future<void> _selectNativeSubtitle(String? trackId, int generation, bool Function() current,
+      {bool force = false, void Function(int)? onReopened}) async {
     _checkSubtitleGeneration(generation);
     final alreadyOff = _reopenedWithoutSubtitles && (_manager.subtitleStreamIndex ?? -1) < 0 &&
         _selectedExternal == null && _pendingExternal == null;
     _reopenedWithoutSubtitles = false;
     if (trackId == null && alreadyOff) return;
-    await _applyNativeSubtitle(trackId, generation, current, force: force);
+    await _applyNativeSubtitle(trackId, generation, current, force: force, onReopened: onReopened);
   }
 
-  Future<void> _applyNativeSubtitle(String? trackId, int generation, bool Function() current, {required bool force}) async {
+  Future<void> _applyNativeSubtitle(String? trackId, int generation, bool Function() current,
+      {required bool force, void Function(int)? onReopened}) async {
     final source = _subtitleSource!;
     final mediaEpoch = _subtitleMediaEpoch;
     int? externalIndex, streamIndex;
@@ -1836,7 +1984,7 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
       // it off first would lose the current subtitle when loading fails.
       if (_selectedExternal == null) {
         _owner._lastSubtitleDisableWasForExternal = true;
-        await _manager.disableSubtitles(prepareReopen: _prepareTrackReopen(generation, current, 'off'));
+        await _manager.disableSubtitles(prepareReopen: _prepareTrackReopen(generation, current, 'off', onReopened: onReopened));
         if (!current()) return;
         if (_subtitleSource?.subtitleSwitchFrom == generation && _subtitleMediaEpoch == mediaEpoch) {
           generation = _snapshot.generation;
@@ -1844,6 +1992,10 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
         _checkSubtitleGeneration(generation);
       }
       try {
+        generation = await _ensureMountedSidecar(subtitle.nativeSidecar, generation, current, onReopened: onReopened);
+        await _manager.waitForInitialTrackSelection();
+        _checkSubtitleGeneration(generation);
+        if (!current()) return;
         await _loadExternal(subtitle, generation, select: true);
       } catch (_) {
         if (_current && generation == _snapshot.generation) _emit();
@@ -1862,10 +2014,10 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
     }
     _owner._lastSubtitleDisableWasForExternal = false;
     if (streamIndex == null) {
-      await _manager.disableSubtitles(prepareReopen: _prepareTrackReopen(generation, current, 'off'));
+      await _manager.disableSubtitles(prepareReopen: _prepareTrackReopen(generation, current, 'off', onReopened: onReopened));
     } else {
       ++_nativeEnableAttempts;
-      await _manager.changeSubtitleTrack(streamIndex, prepareReopen: _prepareTrackReopen(generation, current, 'subtitle'));
+      await _manager.changeSubtitleTrack(streamIndex, prepareReopen: _prepareTrackReopen(generation, current, 'subtitle', onReopened: onReopened));
     }
     // The manager may rebuild the same media source to apply the choice.
     // Only commit it after success; never clear a successor item's state.
@@ -1955,18 +2107,62 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
 
   @override
   Future<void> setFullscreen(bool enabled) async {
-    if (!_current) return;
+    if (!_current || !_owner.native.fullscreenSupported) return;
     if (enabled && !_fullscreen) {
       _enteredFullscreenInSession = true;
     } else if (!enabled) {
       _enteredFullscreenInSession = false;
     }
-    await FullscreenHelper.setFullscreen(enabled);
-    final actual = await FullscreenHelper.isFullscreen();
-    // macOS toggleFullScreen animates asynchronously, so reflect the requested
-    // state until onWindowEnterFullScreen / onWindowLeaveFullScreen confirms.
-    _fullscreen = enabled ? (actual || true) : actual;
+    await _owner.native.setFullscreen(enabled);
+    _fullscreen = _owner.native.fullscreen;
     _emit();
+  }
+
+  @override
+  Future<void> skipIntro() async {
+    if (_current && _acceptNativeEvents && _snapshot.canSkipIntro) await seek(_snapshot.introRange!.end);
+  }
+  @override
+  Future<void> toggleAudioOutput() async {
+    if (!_current) return;
+    final audio = _snapshot.audioOutput;
+    if (!audio.switchingSupported || audio.pendingDeviceId != null) return;
+    if (audio.current?.kind == AudioOutputKind.bluetooth) {
+      final hdmi = audio.devices.where((device) => device.kind == AudioOutputKind.hdmi).firstOrNull;
+      if (hdmi == null) {
+        const failure = EmbyViewFailure('没有已连接的 HDMI 输出设备', code: 'audioOutput');
+        _audioControlFailure = failure;
+        _emit();
+        throw failure;
+      }
+      await selectAudioOutput(hdmi.id);
+    } else {
+      // The native port orders currently connected Bluetooth devices by their
+      // actual use. The most recent remembered device may be disconnected.
+      final bluetooth = audio.devices.where((device) => device.kind == AudioOutputKind.bluetooth);
+      final target = bluetooth.where((device) => device.id == audio.lastBluetoothDeviceId).firstOrNull ?? bluetooth.firstOrNull;
+      if (target == null) await openAudioOutputSettings();
+      else await selectAudioOutput(target.id);
+    }
+  }
+  @override
+  Future<void> selectAudioOutput(String deviceId) =>
+      _audioControl(() => _owner.native.selectAudioOutput(deviceId));
+  @override
+  Future<void> openAudioOutputSettings() => _audioControl(_owner.native.openAudioOutputSettings);
+
+  Future<void> _audioControl(Future<void> Function() action) async {
+    if (!_current || !_snapshot.audioOutput.switchingSupported) return;
+    final generation = _snapshot.generation;
+    _audioControlFailure = null;
+    try {
+      await action();
+    } on EmbyViewFailure catch (failure) {
+      if (_current && _snapshot.generation == generation) _audioControlFailure = failure;
+      rethrow;
+    } finally {
+      if (_current && _snapshot.generation == generation) _emit();
+    }
   }
 
   @override
@@ -2192,6 +2388,9 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
         _checkSubtitleGeneration(generation);
         if (!current()) return;
         if (_pendingExternal case final index?) {
+          await _manager.waitForInitialTrackSelection();
+          _checkSubtitleGeneration(generation);
+          if (!current()) return;
           await _loadExternal(_externalSubtitles[index], generation, select: true);
           _checkSubtitleGeneration(generation);
           if (!current()) return;
@@ -2220,17 +2419,20 @@ class MoonfinPlaybackSession with WindowListener implements PlaybackSession, Pla
   @override
   Future<void> close() => _close ??= () async {
     _intent.stop();
-    windowManager.removeListener(this);
     for (final subscription in _subscriptions) {
       await subscription.cancel();
     }
     if (_binding) {
       if (_fullscreen && _enteredFullscreenInSession) {
-        await FullscreenHelper.setFullscreen(false);
+        await _owner.native.setFullscreen(false);
       }
-      await _manager.stopAndDrainReports();
       try {
-        await audioInput.stop();
+        await _manager.stopAndDrainReports();
+      } finally {
+        await _owner.native.restoreDisplayMode();
+      }
+      try {
+        if (_owner.supportsLocalAsr) await audioInput.stop();
       } catch (_) {}
       _owner._restoreManager?.call();
       _owner._restoreManager = null;
@@ -2251,6 +2453,7 @@ class _SessionSubtitle {
   final String? codec;
   final String? contentKey;
   final PlaybackTrackSource source;
+  NativeSidecar get nativeSidecar => (url: url, title: title, language: language, codec: codec);
 }
 
 MediaQuality _sourceQuality(StreamResolutionResult result, {int? audioIndex, String? server, String? itemPath}) {

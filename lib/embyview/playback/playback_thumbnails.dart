@@ -87,6 +87,11 @@ class PlaybackThumbnails {
 }
 
 class _ThumbnailArtwork implements ArtworkRef {
+  @override
+  ImageProvider<Object> imageForWidth(int physicalWidth) {
+    if (physicalWidth <= 0) throw ArgumentError.value(physicalWidth, 'physicalWidth');
+    return image;
+  }
   const _ThumbnailArtwork(this._image, this.width, this.height);
   final _ThumbnailImage _image;
   @override

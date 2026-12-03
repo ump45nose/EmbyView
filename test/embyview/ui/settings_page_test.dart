@@ -209,6 +209,9 @@ class _FakePreferences implements EmbyViewPreferences {
   }
 
   Future<void> close() => _changes.close();
+  @override Future<MediaFolderStatus> configureSmbMediaFolder(SmbMediaFolderConfig config, {required String username, required String password}) async => current.mediaFolder;
+  @override Future<void> clearSmbMediaFolder() async {}
+
 }
 
 class _FakeAccounts implements EmbyViewAccounts {

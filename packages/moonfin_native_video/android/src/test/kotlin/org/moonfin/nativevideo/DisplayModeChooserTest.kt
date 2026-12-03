@@ -7,6 +7,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DisplayModeChooserTest {
+    @Test fun embyViewOnly24pUsesExactFilmFamily() {
+        assertTrue(DisplayModeChooser.allowsEmbyViewRate("only24p", 23.976f))
+        assertTrue(DisplayModeChooser.allowsEmbyViewRate("only24p", 24f))
+        assertFalse(DisplayModeChooser.allowsEmbyViewRate("only24p", 25f))
+        assertFalse(DisplayModeChooser.allowsEmbyViewRate("only24p", 29.97f))
+        assertFalse(DisplayModeChooser.allowsEmbyViewRate("only24p", Float.NaN))
+        assertTrue(DisplayModeChooser.allowsEmbyViewRate("auto", 50f))
+        assertFalse(DisplayModeChooser.allowsEmbyViewRate("off", 24f))
+    }
+
 
     private fun mode(id: Int, width: Int, height: Int, rate: Float) =
         DisplayModeOption(id, width, height, rate)

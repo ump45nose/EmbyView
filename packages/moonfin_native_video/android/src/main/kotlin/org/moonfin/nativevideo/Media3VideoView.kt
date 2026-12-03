@@ -149,6 +149,7 @@ private class MoonfinRenderersFactory(
     private val stereoDownmixRequested: () -> Boolean,
     private val onPassthroughRecoveryNeeded: (String) -> Unit,
     private val iecOutputProvider: Iec61937AudioOutputProvider?,
+    private val evAudioRoute: EmbyViewAudioRoute?,
     private val onPacedReleaseForAdapter: (() -> ((Long, Long) -> Unit))? = null,
     private val isStartupCodecBlocked: () -> Boolean = { false },
 ) : DefaultRenderersFactory(context) {
@@ -270,7 +271,10 @@ private class MoonfinRenderersFactory(
             )
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
-        if (iecOutputProvider != null) {
+        if (evAudioRoute != null) {
+            val delegate = iecOutputProvider ?: androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider.Builder(context).build()
+            sinkBuilder.setAudioOutputProvider(evAudioRoute.wrap(delegate))
+        } else if (iecOutputProvider != null) {
             // App-side IEC 61937 packing for eligible bitstreams. Everything
             // else routes to the stock provider inside, and when the provider
             // is absent (the default) the builder chain above is untouched.
@@ -942,7 +946,18 @@ class Media3VideoView(
     @Volatile
     private var stripDolbyVision = false
     private var allowExternalAudioEffects = Media3Bridge.allowExternalAudioEffectsEnabled()
-    private var frameRateSwitchingBehavior = Media3Bridge.frameRateSwitchingBehavior()
+    private var moonfinFrameRateBehavior = Media3Bridge.frameRateSwitchingBehavior()
+    private val evFrameRateMode: String?
+        get() = if (embyViewSourceToken == null) null else lastSourceArguments?.get("evFrameRateMode") as? String ?: "off"
+    private val frameRateSwitchingBehavior: String
+        get() = when (evFrameRateMode) {
+            "off" -> "disabled"
+            "auto", "only24p" -> "scaleondevice"
+            else -> moonfinFrameRateBehavior
+        }
+    private var evRateRevision = 0
+    private var evRatePendingSince = 0L
+    private val evAudioRoute = if (role == "main") EmbyViewAudioRoute(context) else null
     private var passthroughMode = Media3Bridge.passthroughMode()
     private var passthroughCodecs = Media3Bridge.passthroughCodecs()
     private var passthroughOutput = Media3Bridge.passthroughOutput()
@@ -1161,7 +1176,121 @@ class Media3VideoView(
     private val externalSubtitleConfigurations = mutableListOf<MediaItem.SubtitleConfiguration>()
 
     /** Clear drawn cues and cached placement after seeks or subtitle timing changes. */
+    private val embyViewSourceToken: Int?
+        get() = (lastSourceArguments?.get("evSourceToken") as? Number)?.toInt()
+    private var evSubtitleRevision = 0
+    private var evCapture = false
+    private var evPrimaryText: String? = null
+    private var evSecondaryText: String? = null
+    private var evCueStartMs = 0L
+
+    private fun emitEmbyViewCue(endMs: Long) {
+        val token = embyViewSourceToken ?: return
+        if (!evCapture || !Media3Bridge.isActive(this)) return
+        Media3Bridge.emitEvent(mapOf(
+            "event" to "embyViewSubtitleCue",
+            "evSourceToken" to token,
+            "primaryText" to evPrimaryText,
+            "secondaryText" to evSecondaryText,
+            "startMs" to evCueStartMs,
+            "endMs" to endMs.coerceAtLeast(evCueStartMs),
+        ))
+    }
+
+    private fun captureEmbyViewCue(group: CueGroup, secondary: Boolean) {
+        if (embyViewSourceToken == null) return
+        val text = group.cues.mapNotNull { it.text?.toString()?.trim()?.takeIf { value -> value.isNotEmpty() } }
+            .joinToString("\n").takeIf { it.isNotEmpty() }
+        if (text == if (secondary) evSecondaryText else evPrimaryText) return
+        val position = player.currentPosition
+        // Finish the previous observed interval before starting the next one.
+        if (evPrimaryText != null || evSecondaryText != null) emitEmbyViewCue(position)
+        if (secondary) evSecondaryText = text else evPrimaryText = text
+        evCueStartMs = position
+        emitEmbyViewCue(position)
+    }
+
+    private fun setEmbyViewLearningCapture(args: Map<*, *>?) {
+        if ((args?.get("evSourceToken") as? Number)?.toInt() != embyViewSourceToken ||
+            embyViewSourceToken == null) return
+        val wasCapturing = evCapture
+        evCapture = args?.get("enabled") == true
+        val hide = evCapture && args?.get("hideNative") == true
+        subtitleView.alpha = if (hide) 0f else 1f
+        secondarySubtitleView.alpha = if (hide) 0f else 1f
+        if (evCapture && !wasCapturing) emitEmbyViewCue(player.currentPosition)
+    }
+
+    private fun resetEmbyViewCapture() {
+        evCapture = false
+        evPrimaryText = null
+        evSecondaryText = null
+        subtitleView.alpha = 1f
+        secondarySubtitleView.alpha = 1f
+    }
+
+    // A declared URL must match by identity, never by an embedded ordinal.
+    // Pending selection is canceled on a new source or a newer revision.
+    private fun selectEmbyViewExternalSubtitle(args: Map<*, *>?, result: MethodChannel.Result) {
+        val token = (args?.get("evSourceToken") as? Number)?.toInt()
+        val revision = (args?.get("revision") as? Number)?.toInt() ?: -1
+        val url = args?.get("url")?.toString()
+        if (token == null || token != embyViewSourceToken || revision < evSubtitleRevision || url == null ||
+            externalSubtitleConfigurations.none { it.uri == parseUri(url) }) {
+            result.error("stale_subtitle_selection", "Subtitle not mounted for the active source", null)
+            return
+        }
+        evSubtitleRevision = revision
+        val deadline = SystemClock.elapsedRealtime() + 5000L
+        fun trySelection() {
+            if (isDisposed || !Media3Bridge.isActive(this) || token != embyViewSourceToken ||
+                revision != evSubtitleRevision) {
+                result.error("stale_subtitle_selection", "Subtitle selection superseded", null)
+            } else if (selectExternalSubtitleByUrl(url)) {
+                val codec = args?.get("codec")?.toString()
+                selectedSubtitleCodec = codec
+                selectedSubtitleIsExternal = true
+                selectedSubtitleIsBitmap = false
+                selectedExternalSubtitleUrl = url
+                subtitleTrackEnabled = true
+                secondarySubtitleOverlay.setPrimaryEnabled(true)
+                pendingSubtitleIndex = null
+                pendingExternalSubtitleUrl = null
+                rememberSourceArguments(
+                    "forceSubtitlesDisabledOnStart" to false,
+                    "primarySubtitleSelection" to mapOf(
+                        "index" to 0, "codec" to codec,
+                        "isExternalSubtitle" to true, "externalSubtitleUrl" to url,
+                    ),
+                )
+                applyTrackSelectorForCurrentSource()
+                refreshSubtitleRendererMode()
+                result.success(null)
+            } else if (SystemClock.elapsedRealtime() >= deadline) {
+                result.error("subtitle_selection_failed", "Subtitle track failed to load", null)
+            } else {
+                mainHandler.postDelayed({ trySelection() }, 50L)
+            }
+        }
+        trySelection()
+    }
+
+    private fun supersedeEmbyViewExternalSubtitle(args: Map<*, *>?) {
+        if (embyViewSourceToken == null ||
+            (args?.get("evSourceToken") as? Number)?.toInt() != embyViewSourceToken) return
+        evSubtitleRevision = maxOf(evSubtitleRevision, (args?.get("revision") as? Number)?.toInt() ?: -1)
+    }
+
+    private fun clearEmbyViewCue(primaryOnly: Boolean = false) {
+        if (embyViewSourceToken == null) return
+        evPrimaryText = null
+        if (!primaryOnly) evSecondaryText = null
+        evCueStartMs = player.currentPosition
+        emitEmbyViewCue(evCueStartMs)
+    }
+
     private fun clearSubtitleCues() {
+        clearEmbyViewCue()
         if (::secondarySubtitleOverlay.isInitialized) {
             secondarySubtitleOverlay.resetPrimaryCues(clearSecondary = true)
         } else {
@@ -1275,6 +1404,7 @@ class Media3VideoView(
 
     private val listener = object : Player.Listener {
         override fun onCues(cueGroup: CueGroup) {
+            captureEmbyViewCue(cueGroup, false)
             val format = collectTracks(C.TRACK_TYPE_TEXT).firstOrNull {
                 trackSelector.isPrimaryTrackSelected(it.group, it.trackIndex)
             }?.let { it.group.getFormat(it.trackIndex) }
@@ -1597,7 +1727,23 @@ class Media3VideoView(
         }
     }
 
+    private fun embyViewTokenOf(eventTime: AnalyticsListener.EventTime): Int? {
+        val timeline = eventTime.timeline
+        if (timeline.isEmpty || eventTime.windowIndex !in 0 until timeline.windowCount) return null
+        val mediaId = timeline.getWindow(eventTime.windowIndex, Timeline.Window()).mediaItem.mediaId
+        return mediaId.takeIf { it.startsWith("embyview:") }?.substringAfter(':')?.toIntOrNull()
+    }
+
     private val analyticsListener = object : AnalyticsListener {
+        override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
+            val token = embyViewTokenOf(eventTime) ?: return
+            if (token != embyViewSourceToken || !Media3Bridge.isActive(this@Media3VideoView)) return
+            Media3Bridge.emitEvent(mapOf(
+                "event" to "firstFrameRendered", "evSourceToken" to token,
+                "positionMs" to player.currentPosition,
+            ))
+        }
+
         override fun onVideoInputFormatChanged(
             eventTime: AnalyticsListener.EventTime,
             format: Format,
@@ -1767,6 +1913,7 @@ class Media3VideoView(
             Media3Bridge.emitEvent(
                 mapOf(
                     "event" to "audioTrackInitialized",
+                    "evSourceToken" to embyViewTokenOf(eventTime),
                     "encoding" to audioTrackConfig.encoding,
                     "encodingName" to encodingName(audioTrackConfig.encoding),
                     "passthrough" to !Util.isEncodingLinearPcm(audioTrackConfig.encoding),
@@ -1895,6 +2042,7 @@ class Media3VideoView(
 
     fun forceReleasePlayer() {
         if (isPlayerReleased) return
+        evAudioRoute?.end()
         cancelRateStartup()
         frameTiming.reset()
         startupCodecGate.block(frameTiming.generationToken)
@@ -2171,6 +2319,10 @@ class Media3VideoView(
         if (role != "main" || frameRate == null || !frameRate.isFinite() || frameRate <= 0f) return
         if (lastReportedPlaybackFrameRate?.let { kotlin.math.abs(it - frameRate) < 0.01f } == true) return
         lastReportedPlaybackFrameRate = frameRate
+        if (evFrameRateMode != null && !currentIsLive && !rateSession.startup.audioBlocked &&
+            latestDemuxCadence?.intervals?.let { it >= DisplayRateDecision.MIN_FULL_INTERVALS } != true) {
+            maybeApplyFrameRateSwitching(frameRate, rateChanged = true)
+        }
         Media3Bridge.emitEvent(
             mapOf(
                 "event" to "frameRateObservation",
@@ -2226,7 +2378,10 @@ class Media3VideoView(
                     } else if (!rateSession.startup.audioBlocked) {
                         val decided = rateSession.appliedRateChoice ?: return@post
                         val reading = DisplayRateDecision.choose(sourceRateInputs(report.cadence))
-                        considerRateCorrection(sourceToken, reading)
+                        if (evFrameRateMode != null && !currentIsLive && reading.source == RateSource.MEASURED &&
+                            reading.fps?.let { fps -> detectedFrameRate?.let { kotlin.math.abs(it - fps) > 0.02f } ?: true } == true) {
+                            maybeApplyFrameRateSwitching(reading.fps, rateChanged = true)
+                        } else considerRateCorrection(sourceToken, reading)
                         if (reading.source == RateSource.MEASURED && DisplayRateDecision.isRateChange(decided, reading)) {
                             Media3Bridge.emitEvent(
                                 mapOf(
@@ -2841,6 +2996,7 @@ class Media3VideoView(
             stereoDownmixRequested = ::effectiveStereoDownmix,
             onPassthroughRecoveryNeeded = ::recoverPassthroughSilence,
             iecOutputProvider = iecOutputProvider,
+            evAudioRoute = evAudioRoute,
             onPacedReleaseForAdapter = if (role == "main") {
                 {
                     val generation = frameTiming.generationToken
@@ -2914,6 +3070,7 @@ class Media3VideoView(
             val primary = primaryRenderers.createRenderers(handler, video, audio, text, metadata)
             val secondary = TextRenderer(object : TextOutput {
                 override fun onCues(cueGroup: CueGroup) {
+                    captureEmbyViewCue(cueGroup, true)
                     if (::secondarySubtitleOverlay.isInitialized) {
                         secondarySubtitleOverlay.updateCues(cueGroup.cues)
                     }
@@ -2933,6 +3090,7 @@ class Media3VideoView(
             .setPauseAtEndOfMediaItems(false)
             .build()
             .also {
+                evAudioRoute?.onPlayerCreated(it)
                 attachAssOverlay(assHandler, assDialogue)
                 associatedAssOverlay.set(requireNotNull(assOverlayView))
                 // init() sets up the handler's looper and registers it as a
@@ -3210,6 +3368,9 @@ class Media3VideoView(
                         else -> 0L
                     }
                     correctionProgress.reset()
+                    // A capture toggle can arrive before the asynchronous cue
+                    // discontinuity. Never replay the pre-seek text at the target.
+                    if (player.currentPosition != positionMs) clearEmbyViewCue()
                     player.seekTo(positionMs)
                     emitState()
                     result.success(null)
@@ -3285,6 +3446,17 @@ class Media3VideoView(
                     result.success(null)
                 }
 
+                "selectEmbyViewExternalSubtitle" -> {
+                    selectEmbyViewExternalSubtitle(call.arguments as? Map<*, *>, result)
+                }
+                "supersedeEmbyViewExternalSubtitle" -> {
+                    supersedeEmbyViewExternalSubtitle(call.arguments as? Map<*, *>)
+                    result.success(null)
+                }
+                "setEmbyViewLearningCapture" -> {
+                    setEmbyViewLearningCapture(call.arguments as? Map<*, *>)
+                    result.success(null)
+                }
                 "setSubtitleTrack" -> {
                     handleSetSubtitleTrack(call.arguments as? Map<*, *>)
                     result.success(null)
@@ -3353,6 +3525,18 @@ class Media3VideoView(
                     result.success(null)
                 }
 
+                "setEmbyViewFrameRateMode" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val mode = args?.get("mode") as? String
+                    if (embyViewSourceToken != null &&
+                        (args?.get("evSourceToken") as? Number)?.toInt() == embyViewSourceToken &&
+                        mode in listOf("off", "auto", "only24p")) {
+                        rememberSourceArguments("evFrameRateMode" to mode)
+                        updateFrameRatePreference()
+                    }
+                    result.success(null)
+                }
+
                 "disableTunnelingForSession" -> {
                     disableTunnelingForSession()
                     result.success(null)
@@ -3366,6 +3550,13 @@ class Media3VideoView(
                 "configureSubtitleStyle" -> {
                     configureSubtitleStyle(call.arguments as? Map<*, *>)
                     result.success(null)
+                }
+
+                "selectEmbyViewAudioOutput" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val route = evAudioRoute
+                    if (route == null) result.error("AUDIO_OUTPUT", "此播放器不支持切换音频设备", null)
+                    else route.select((args?.get("evSourceToken") as? Number)?.toInt(), args?.get("deviceId") as? String, player, result)
                 }
 
                 "getState" -> {
@@ -3425,6 +3616,9 @@ class Media3VideoView(
                         else -> 0L
                     }
                     correctionProgress.reset()
+                    // A capture toggle can arrive before the asynchronous cue
+                    // discontinuity. Never replay the pre-seek text at the target.
+                    if (player.currentPosition != positionMs) clearEmbyViewCue()
                     player.seekTo(positionMs)
                     emitState()
                 }
@@ -3559,6 +3753,14 @@ class Media3VideoView(
         trackSelector.setSecondaryTrack(null)
         secondarySubtitleDelayMs = clampManualDelayMs((args["secondarySubtitleDelayMs"] as? Number)?.toLong() ?: 0L)
         lastSourceArguments = args
+        evRateRevision++
+        evRatePendingSince = SystemClock.elapsedRealtime()
+        if (embyViewSourceToken != null && originalPreferredDisplayModeId == null) {
+            originalPreferredDisplayModeId = findHostActivity()?.window?.attributes?.preferredDisplayModeId
+        }
+        evAudioRoute?.begin(embyViewSourceToken, player)
+        evSubtitleRevision = 0
+        resetEmbyViewCapture()
         val url = args["url"]?.toString() ?: return
         cancelRateStartup()
         frameTiming.reset()
@@ -3724,7 +3926,13 @@ class Media3VideoView(
 
         resetTrackSelectionsForNewSource()
         externalSubtitleConfigurations.clear()
-        declaredSubtitlesFrom(args["externalSubtitles"]).forEach { appendExternalSubtitle(it) }
+        val additionalUrls = (args["externalSubtitles"] as? List<*>).orEmpty().mapNotNull {
+            val row = it as? Map<*, *> ?: return@mapNotNull null
+            if (row["evAdditional"] == true) row["url"]?.toString() else null
+        }.toSet()
+        declaredSubtitlesFrom(args["externalSubtitles"]).forEach {
+            appendExternalSubtitle(it, isDefault = it.url !in additionalUrls)
+        }
         selectSecondarySubtitle(mapOf(
             "url" to args["secondarySubtitleUrl"],
             "codec" to args["secondarySubtitleCodec"],
@@ -3814,6 +4022,7 @@ class Media3VideoView(
                 prepareCurrentSource(startPositionMs, playWhenReady = autoPlay)
             }
         }
+        if (detectedFrameRate == null) emitEmbyViewFrameRate()
         playerHasLoadedSource = true
         secondarySubtitleOverlay.configureAppearance(
             (args["secondarySubtitleFontSize"] as? Number)?.toFloat(),
@@ -3913,7 +4122,7 @@ class Media3VideoView(
         val normalizedFrameRate = DisplayModeChooser.normalizeFrameRate(rawFrameRate)
         detectedFrameRate = normalizedFrameRate
 
-        if (!isFrameRateSwitchingEnabled()) {
+        if (!isFrameRateSwitchingEnabled() || evFrameRateMode?.let { !DisplayModeChooser.allowsEmbyViewRate(it, normalizedFrameRate) } == true) {
             clearSurfaceFrameRateHint()
             restorePreferredDisplayMode()
             emitFrameRateState(
@@ -3928,7 +4137,7 @@ class Media3VideoView(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             return
         }
-        applySurfaceFrameRateHint(normalizedFrameRate)
+        if (evFrameRateMode == null) applySurfaceFrameRateHint(normalizedFrameRate)
 
         val activity = findHostActivity() ?: return
         val window = activity.window ?: return
@@ -3946,7 +4155,7 @@ class Media3VideoView(
             // No mode fits, so the viewer's own mode is the least wrong one. A
             // mode carried over from the last video goes back to it, and the
             // restore counts as a switch, so the start waits it out.
-            if (DisplayModeSwitchPolicy.restoreOnNoMatch(
+            if (evFrameRateMode != null || DisplayModeSwitchPolicy.restoreOnNoMatch(
                     holdingMode = activePreferredDisplayModeId != null,
                     heldForCurrentSource = displayModeChosenForCurrentSource,
                     rateChanged = rateChanged,
@@ -3966,6 +4175,7 @@ class Media3VideoView(
             )
             return
         }
+        if (evFrameRateMode != null) applySurfaceFrameRateHint(normalizedFrameRate)
         val preferredModeId = preferredMode.modeId
         val currentModeId = window.attributes.preferredDisplayModeId
         if (currentModeId == preferredModeId || activePreferredDisplayModeId == preferredModeId) {
@@ -3995,6 +4205,7 @@ class Media3VideoView(
             wasPlayingBeforeDisplayModeSwitch = player.playWhenReady
         }
 
+        evRatePendingSince = SystemClock.elapsedRealtime()
         val updatedLayoutParams = window.attributes
         updatedLayoutParams.preferredDisplayModeId = preferredModeId
         window.attributes = updatedLayoutParams
@@ -4037,7 +4248,11 @@ class Media3VideoView(
         // A canonical stop ends ownership of this source. Clear it before
         // touching the player because appPaused may already have released it,
         // and an immediately queued appResumed must not restore stale media.
+        val embyView = embyViewSourceToken != null
         lastSourceArguments = null
+        evRateRevision++
+        evAudioRoute?.end(player)
+        resetEmbyViewCapture()
         lastPlaybackPositionMs = 0L
         player.stop()
         player.clearMediaItems()
@@ -4047,7 +4262,10 @@ class Media3VideoView(
         // straight away keeps the mode.
         cancelHeldStart()
         mainHandler.removeCallbacks(deferredDisplayModeRestore)
-        mainHandler.postDelayed(deferredDisplayModeRestore, DISPLAY_MODE_RESTORE_GRACE_MS)
+        if (embyView) {
+            restorePreferredDisplayMode()
+            originalPreferredDisplayModeId = null
+        } else mainHandler.postDelayed(deferredDisplayModeRestore, DISPLAY_MODE_RESTORE_GRACE_MS)
         firstFrameCover.visibility = View.VISIBLE
         emitState()
     }
@@ -4169,7 +4387,11 @@ class Media3VideoView(
         Media3Bridge.emitEvent(
             mapOf(
                 "event" to "frameRate",
+                "evSourceToken" to embyViewSourceToken,
                 "detectedFrameRate" to detectedFrameRate.toDouble(),
+                "displayHz" to if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    videoView.display?.mode?.refreshRate?.toDouble()
+                } else null,
                 "appliedFrameRate" to appliedFrameRate?.toDouble(),
                 "appliedDisplayModeId" to appliedModeId,
                 "enabled" to enabled,
@@ -4179,6 +4401,44 @@ class Media3VideoView(
                 "supportedModes" to supportedModes,
             ),
         )
+        emitEmbyViewFrameRate()
+    }
+
+    // A preference request is not evidence of a physical refresh change.
+    private fun emitEmbyViewFrameRate() {
+        val mode = evFrameRateMode ?: return
+        val token = embyViewSourceToken ?: return
+        val display = findHostActivity()?.windowManager?.defaultDisplay
+        val fps = detectedFrameRate
+        val actual = display?.mode
+        val eligible = fps != null && DisplayModeChooser.allowsEmbyViewRate(mode, fps)
+        val target = activePreferredDisplayModeId
+        val pending = eligible && target != null && actual?.modeId != target
+        val state = when {
+            display == null -> "unsupported"
+            !eligible -> "idle"
+            target == null -> "unavailable"
+            !pending -> "matched"
+            SystemClock.elapsedRealtime() - evRatePendingSince < 4000 -> "switching"
+            else -> "unavailable"
+        }
+        Media3Bridge.emitEvent(mapOf(
+            "event" to "embyViewFrameRate", "evSourceToken" to token,
+            "evFrameRateMode" to mode, "evFrameRateState" to state,
+            "detectedFrameRate" to fps?.toDouble(), "displayHz" to actual?.refreshRate?.toDouble(),
+            "evFrameRateReason" to when {
+                mode == "off" -> "off"
+                fps == null -> "unknown source frame rate"
+                !eligible -> "not 24p"
+                target == null -> "no matching display mode"
+                state == "unavailable" -> "display did not apply requested mode"
+                else -> null
+            }
+        ))
+        val revision = ++evRateRevision
+        if (state == "switching") mainHandler.postDelayed({
+            if (!isDisposed && revision == evRateRevision && token == embyViewSourceToken) emitEmbyViewFrameRate()
+        }, 4000L)
     }
 
     private fun audioEffectContentType(): Int {
@@ -4375,55 +4635,60 @@ class Media3VideoView(
             ?.trim()
             ?.lowercase()
             ?.ifBlank { "disabled" }
-        if (nextFrameRateBehavior != null && frameRateSwitchingBehavior != nextFrameRateBehavior) {
-            frameRateSwitchingBehavior = nextFrameRateBehavior
-            val holdToReplace = rateSession.hold
-            val lastDetected = detectedFrameRate
-            if (isFrameRateSwitchingEnabled()) {
-                if (lastDetected != null) {
-                    maybeApplyFrameRateSwitching(lastDetected)
-                }
-            } else {
-                clearSurfaceFrameRateHint()
-                restorePreferredDisplayMode(preserveRateHold = holdToReplace != null)
-                if (rateSession.startup.awaitingEvidence) {
-                    completeRateStartup(frameTiming.generationToken, "switching disabled", forceSettle = true)
-                }
-                if (lastDetected != null) {
-                    emitFrameRateState(
-                        detectedFrameRate = lastDetected,
-                        appliedFrameRate = null,
-                        appliedModeId = null,
-                        enabled = false,
-                    )
-                }
+        if (nextFrameRateBehavior != null && moonfinFrameRateBehavior != nextFrameRateBehavior) {
+            moonfinFrameRateBehavior = nextFrameRateBehavior
+            if (evFrameRateMode == null) updateFrameRatePreference()
+        }
+    }
+
+    private fun updateFrameRatePreference() {
+        val holdToReplace = rateSession.hold
+        val lastDetected = detectedFrameRate ?: if (evFrameRateMode == null) null else lastReportedPlaybackFrameRate ?: sourceFrameRateHint
+        if (isFrameRateSwitchingEnabled()) {
+            if (lastDetected != null) {
+                maybeApplyFrameRateSwitching(lastDetected)
             }
-            // Replace a same-source hold with the callback that owns its phase.
-            if (holdToReplace != null) {
-                val sourceToken = frameTiming.generationToken
-                val completion = when {
-                    holdToReplace.kind == DisplayRateSession.HoldKind.CORRECTION -> ::finishRateCorrection
-                    holdToReplace.kind == DisplayRateSession.HoldKind.STARTUP &&
-                        rateSession.startup.phase == DisplayRateStartup.Phase.SETTLING -> {
-                        { releaseRateStartup(sourceToken) }
-                    }
-                    else -> holdToReplace.completion
-                }
-                holdStartForDisplayModeSwitch(
-                    sourceToken,
-                    holdToReplace.kind,
-                    if (holdToReplace.kind == DisplayRateSession.HoldKind.CORRECTION) 0L else startupVideoDelayMs,
-                    completion,
+        } else {
+            clearSurfaceFrameRateHint()
+            restorePreferredDisplayMode(preserveRateHold = holdToReplace != null)
+            if (rateSession.startup.awaitingEvidence) {
+                completeRateStartup(frameTiming.generationToken, "switching disabled", forceSettle = true)
+            }
+            if (lastDetected != null) {
+                emitFrameRateState(
+                    detectedFrameRate = lastDetected,
+                    appliedFrameRate = null,
+                    appliedModeId = null,
+                    enabled = false,
                 )
-            } else if (rateSession.startup.phase == DisplayRateStartup.Phase.SETTLING) {
-                val sourceToken = frameTiming.generationToken
-                holdStartForDisplayModeSwitch(
-                    sourceToken,
-                    DisplayRateSession.HoldKind.STARTUP,
-                    startupVideoDelayMs,
-                ) { releaseRateStartup(sourceToken) }
             }
         }
+        // Replace a same-source hold with the callback that owns its phase.
+        if (holdToReplace != null) {
+            val sourceToken = frameTiming.generationToken
+            val completion = when {
+                holdToReplace.kind == DisplayRateSession.HoldKind.CORRECTION -> ::finishRateCorrection
+                holdToReplace.kind == DisplayRateSession.HoldKind.STARTUP &&
+                    rateSession.startup.phase == DisplayRateStartup.Phase.SETTLING -> {
+                    { releaseRateStartup(sourceToken) }
+                }
+                else -> holdToReplace.completion
+            }
+            holdStartForDisplayModeSwitch(
+                sourceToken,
+                holdToReplace.kind,
+                if (holdToReplace.kind == DisplayRateSession.HoldKind.CORRECTION) 0L else startupVideoDelayMs,
+                completion,
+            )
+        } else if (rateSession.startup.phase == DisplayRateStartup.Phase.SETTLING) {
+            val sourceToken = frameTiming.generationToken
+            holdStartForDisplayModeSwitch(
+                sourceToken,
+                DisplayRateSession.HoldKind.STARTUP,
+                startupVideoDelayMs,
+            ) { releaseRateStartup(sourceToken) }
+        }
+        emitEmbyViewFrameRate()
     }
 
     private fun updateAudioDelay(arguments: Any?) {
@@ -4540,6 +4805,10 @@ class Media3VideoView(
         val url = args?.get("url")?.toString()?.takeIf { it.isNotBlank() }
         val codec = args?.get("codec")?.toString()
         val id = (args?.get("embeddedTrackId") as? Number)?.toInt()?.takeIf { it > 0 }
+        if (!sourceOpening && embyViewSourceToken != null && url != null &&
+            externalSubtitleConfigurations.none { it.uri == parseUri(url) }) {
+            throw IllegalStateException("Subtitle must be declared in a freshly resolved source")
+        }
         // Keep the current cue when the same track is selected again. The renderer may
         // not emit another cue for that selection.
         if (!sourceOpening && id == secondarySubtitleTrackId &&
@@ -5168,6 +5437,9 @@ class Media3VideoView(
         val subtitle = declaredSubtitleFrom(args) ?: return
         val uri = parseUri(subtitle.url)
         if (externalSubtitleConfigurations.any { it.uri == uri }) return
+        if (embyViewSourceToken != null) {
+            throw IllegalStateException("Subtitle must be declared in a freshly resolved source")
+        }
 
         appendExternalSubtitle(subtitle)
         applyTrackSelectorForCurrentSource()
@@ -5425,6 +5697,7 @@ class Media3VideoView(
             .setUri(parseUri(url))
             .setSubtitleConfigurations(externalSubtitleConfigurations.toList())
             .setMediaMetadata(buildNowPlayingMetadata())
+        embyViewSourceToken?.let { mediaItemBuilder.setMediaId("embyview:$it") }
         val inferredMimeType = inferStreamMimeType(url, currentContainer, currentMediaType)
         inferredMimeType?.let { mimeType ->
             mediaItemBuilder.setMimeType(mimeType)
@@ -5807,6 +6080,9 @@ class Media3VideoView(
      * drop it and let the next failure (if any) re-establish it.
      */
     private fun onAudioOutputDevicesChanged() {
+        if (!isDisposed && !isPlayerReleased && Media3Bridge.isActive(this)) {
+            evAudioRoute?.poll(player, ::encodingName)
+        }
         if (!deviceRequiresStereoDownmix && !stereoDownmixEnabled) {
             return
         }
@@ -6017,6 +6293,7 @@ class Media3VideoView(
         val modeId = currentDisplayModeId() ?: return
         val previous = observedDisplayModeId
         observedDisplayModeId = modeId
+        emitEmbyViewFrameRate()
         if (DisplayModeSwitchPolicy.observedModeChange(previous, modeId) &&
             DisplayModeSwitchPolicy.ownsObservedModeChange(
                 switchingEnabled = isFrameRateSwitchingEnabled(),
@@ -6539,7 +6816,10 @@ class Media3VideoView(
                 .clearOverridesOfType(trackType)
                 .addOverride(override)
                 .build()
-            if (primaryChanged) secondarySubtitleOverlay.resetPrimaryCues()
+            if (primaryChanged) {
+                clearEmbyViewCue(primaryOnly = true)
+                secondarySubtitleOverlay.resetPrimaryCues()
+            }
 
             emitTracksChanged()
             emitState()
@@ -6659,6 +6939,7 @@ class Media3VideoView(
         // Positional selection counts on the player seeing tracks in the same
         // order the server listed them, which an external that failed to match
         // by url has already disproved, so say which way the track was picked.
+        if (url != null && embyViewSourceToken != null) return false
         val how = if (url != null) "positionalAfterUrlMiss" else "positional"
         val selected = selectTrack(C.TRACK_TYPE_TEXT, oneBasedIndex)
         emitSubtitleSelection(oneBasedIndex, how, selected)
@@ -7041,6 +7322,10 @@ class Media3VideoView(
         // slot would overwrite the real player's state with its own.
         if (!Media3Bridge.isActive(this)) return
         Media3Bridge.emitEvent(stateMap() + ("event" to "state"))
+        evAudioRoute?.poll(player, ::encodingName)
+        if (evCapture && (evPrimaryText != null || evSecondaryText != null)) {
+            emitEmbyViewCue(player.currentPosition)
+        }
     }
 
     // Offline playback hands us bare filesystem paths. Media3 needs a scheme to

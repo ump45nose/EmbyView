@@ -4,7 +4,24 @@ import AetherEngine
 import FlutterMacOS
 import XCTest
 
-@testable import Moonfin
+@testable import EmbyView
+
+final class FrameRateModeSelectionTests: XCTestCase {
+    func testMatchesIntegerRateAndPreservesResolution() {
+        let modes = [
+            EmbyViewDisplayMode(id: 1, width: 3840, height: 2160, hz: 60),
+            EmbyViewDisplayMode(id: 2, width: 3840, height: 2160, hz: 48),
+            EmbyViewDisplayMode(id: 3, width: 1920, height: 1080, hz: 24),
+            EmbyViewDisplayMode(id: 4, width: 3840, height: 2160, hz: 47.952),
+        ]
+        XCTAssertEqual(EmbyViewDisplayMode.choose(modes, current: modes[0], fps: 24)?.id, 2)
+        XCTAssertEqual(EmbyViewDisplayMode.choose(modes, current: modes[0], fps: 23.976)?.id, 4)
+        XCTAssertNil(EmbyViewDisplayMode.choose([modes[0]], current: modes[0], fps: 24))
+        XCTAssertTrue(EmbyViewDisplayMode.eligible(mode: "only24p", fps: 23.976))
+        XCTAssertFalse(EmbyViewDisplayMode.eligible(mode: "only24p", fps: 25))
+        XCTAssertFalse(EmbyViewDisplayMode.eligible(mode: "off", fps: 24))
+    }
+}
 
 final class DirectSourceRequestLimitTests: XCTestCase {
     func testOnlyEmbyView115SourcesUseSerialReads() throws {

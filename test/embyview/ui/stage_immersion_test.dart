@@ -18,6 +18,8 @@ final Uint8List _kPngBytes = base64Decode(
 );
 
 class _FakeArtworkRef implements ArtworkRef {
+  @override
+  ImageProvider<Object> imageForWidth(int physicalWidth) => image;
   _FakeArtworkRef(this.id)
     : cacheKey = 'cache:$id',
       image = MemoryImage(_kPngBytes);

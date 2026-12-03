@@ -368,9 +368,14 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     // Null travels back to Dart as "ask again" rather than as "not a TV".
     private fun isTvDevice(): Boolean? = isTelevisionOrNull(this)
 
+    private var embyLearningSpeech: EmbyLearningSpeechChannel? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         engineHandedToActivity = flutterEngine
+        installEmbySmbChannel(flutterEngine)
+        embyLearningSpeech?.close()
+        embyLearningSpeech = EmbyLearningSpeechChannel(this, flutterEngine.dartExecutor.binaryMessenger)
 
         val bridge = LibretroBridge(
             flutterEngine,
@@ -1151,6 +1156,8 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     }
 
     override fun onDestroy() {
+        embyLearningSpeech?.close()
+        embyLearningSpeech = null
         discoveryMulticastLock?.let { if (it.isHeld) it.release() }
         val shouldTerminateProcess = isFinishing && !isChangingConfigurations
         // Process-wide InputManager registration: without this the listener

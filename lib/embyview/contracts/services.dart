@@ -1,9 +1,11 @@
 import 'accounts.dart';
+import 'idle.dart';
 import 'learning.dart';
 import 'media.dart';
 import 'playback.dart';
 import 'preferences.dart';
 import 'subtitles.dart';
+import 'voice.dart';
 
 /// A single account binding. Read a new value after accounts.changes emits.
 class EmbyViewServices {
@@ -16,6 +18,9 @@ class EmbyViewServices {
     this.immersion,
     this.subtitles,
     this.learning,
+    this.openPlayer,
+    this.voice,
+    this.idle,
   });
 
   final EmbyViewPreferences preferences;
@@ -30,6 +35,11 @@ class EmbyViewServices {
 
   /// Per-account foreign language learning & vocabulary service.
   final EmbyViewLearning? learning;
+  final EmbyViewPlayerOpener? openPlayer;
+  /// Device recognizer remains available while signed out.
+  final VoiceInput? voice;
+  /// Single account-scoped inactivity timer.
+  final IdleService? idle;
 
   bool get signedIn => sessionId != null && data != null;
 }

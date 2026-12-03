@@ -31,6 +31,7 @@ dependencies:
   dio: ^5.11.1
   background_downloader: ^9.6.0
   ffi: ^2.1.0
+  jni: 1.0.0
   web_socket_channel: ^3.0.3
   # Decodes imported .p12/.pfx client certificates
   pointycastle: ^4.0.0
@@ -39,6 +40,7 @@ dependencies:
   shared_preferences: ^2.5.5
   flutter_secure_storage: ^10.0.0
   path: ^1.9.1
+  unorm_dart: 0.3.2
   path_provider: ^2.1.5
   permission_handler: ^12.0.1
   drift: ^2.28.2
@@ -192,6 +194,7 @@ dependencies:
   pointer_interceptor: ^0.10.1+2
   flutter_markdown_plus: ^1.0.12
   markdown: ^7.3.1
+  pinyin: 3.3.0
 
 dev_dependencies:
   flutter_test:

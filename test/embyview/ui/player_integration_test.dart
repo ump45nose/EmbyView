@@ -23,6 +23,8 @@ final Uint8List _kPngBytes = base64Decode(
 );
 
 class _FakeArt implements ArtworkRef {
+  @override
+  ImageProvider<Object> imageForWidth(int physicalWidth) => image;
   _FakeArt(this.id) : cacheKey = 'p5_$id', image = MemoryImage(_kPngBytes);
   @override final String id, cacheKey;
   @override final ImageProvider<Object> image;
@@ -32,6 +34,15 @@ class _FakeArt implements ArtworkRef {
 }
 
 class _TestSession implements PlaybackSession {
+  @override
+  Future<void> skipIntro() async {}
+  @override
+  Future<void> toggleAudioOutput() async {}
+  @override
+  Future<void> selectAudioOutput(String deviceId) async {}
+  @override
+  Future<void> openAudioOutputSettings() async {}
+
   _TestSession(this._snapshot, {this.onThumbnail, this.onClose});
   final Future<void> Function()? onClose;
 
@@ -175,6 +186,9 @@ class _TestSubtitles implements EmbyViewSubtitles {
   @override Future<AiUsage> usage() async => const AiUsage(month: '2026-11');
   @override Stream<List<SeasonJob>> get jobs => const Stream.empty();
   @override Future<void> cancelJob(String jobId, {String? episodeId}) async {}
+  @override bool get supportsLocalAsr => true;
+  @override Future<MediaDirectoryVerification> verifyMediaDirectory(String itemId, {String? mediaSourceId}) async => const MediaDirectoryVerification();
+
 }
 
 class _StubPrefs implements EmbyViewPreferences {

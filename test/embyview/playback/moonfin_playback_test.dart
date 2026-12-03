@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
@@ -21,6 +22,7 @@ import 'package:moonfin/embyview/subtitles/ai/subtitle_ai.dart';
 import 'package:moonfin/embyview/subtitles/model/subtitle_document.dart';
 import 'package:moonfin/embyview/subtitles/sources/subtitle_sources.dart';
 import 'package:moonfin/embyview/subtitles/store/subtitle_store.dart';
+import 'package:moonfin/embyview/subtitles/store/local_media_directory.dart';
 import 'package:moonfin/embyview/subtitles/subtitle_panel.dart';
 
 class _Backend extends PlayerBackend implements AetherBackend {
@@ -28,6 +30,10 @@ class _Backend extends PlayerBackend implements AetherBackend {
   final urls = <String>[];
   final starts = <Duration>[];
   final seeks = <Duration>[];
+  final positions = StreamController<Duration>.broadcast();
+  bool emitPositions = false;
+  @override
+  Stream<Duration> get positionStream => positions.stream;
   final subtitlePicks = <(int, String?)>[];
   final secondaryPicks = <(int?, String?)>[];
   final secondaryOpenSelections = <Object?>[];
@@ -37,8 +43,16 @@ class _Backend extends PlayerBackend implements AetherBackend {
   }
 
   int? refusedExternal;
+  Completer<void>? reopenedExternalWait, releaseReopenedExternal;
   @override
-  Future<void> seekTo(Duration position) async { seeks.add(position); at = position; }
+  Future<void> waitForEmbeddedSubtitleCount(int count) async {
+    if (urls.length > 1 && releaseReopenedExternal != null) {
+      if (reopenedExternalWait?.isCompleted == false) reopenedExternalWait!.complete();
+      await releaseReopenedExternal!.future;
+    }
+  }
+  @override
+  Future<void> seekTo(Duration position) async { seeks.add(position); at = position; if (emitPositions) positions.add(position); }
   @override
   Future<void> addExternalSubtitle(String url, {String? title, String? language, String? codec}) async {
     if (refusedExternal != null && url.contains('/Subtitles/$refusedExternal/')) throw StateError('registration failed');
@@ -135,6 +149,7 @@ class _Backend extends PlayerBackend implements AetherBackend {
   @override
   void dispose() {
     errors.close();
+    positions.close();
   }
 }
 
@@ -144,6 +159,15 @@ class _Native extends Fake implements EmbyViewNativePlayback {
   final AetherBackend backend;
   final events = StreamController<NativePlaybackSnapshot>.broadcast();
   int generation = 0;
+  @override
+  NativePlaybackSnapshot get snapshot => NativePlaybackSnapshot(sourceGeneration: generation);
+  final outputSelections = <String>[];
+  int outputSettings = 0;
+  @override
+  Future<void> selectAudioOutput(String deviceId) async => outputSelections.add(deviceId);
+  @override
+  Future<void> openAudioOutputSettings() async { outputSettings++; }
+
   final animeOptions = <bool>[];
   final externalLoads = <(int, String, bool)>[];
   Completer<void>? selecting, selectGate;
@@ -166,22 +190,50 @@ class _Native extends Fake implements EmbyViewNativePlayback {
     if (select) {
       if (selecting?.isCompleted == false) selecting!.complete();
       await selectGate?.future;
-      if (url == failingSelectionUrl) throw ExternalSubtitleSelectionFailed();
+      if (url == failingSelectionUrl) throw NativeSubtitleSelectionFailed();
     }
   }
 
   @override
   Future<void> supersedeExternalSubtitleSelection() async {}
   @override
+  Widget videoSurface({Key? key, required VideoZoomMode zoomMode}) => AetherVideoView(
+    key: key, zoomMode: switch (zoomMode) {
+      VideoZoomMode.fit => 'fit', VideoZoomMode.fill => 'autoCrop', VideoZoomMode.stretch => 'stretch',
+    });
+  final mounted = <String>{};
+  bool mountSidecars = false;
+  @override
+  bool hasMountedSubtitle(String url) => !mountSidecars || mounted.contains(url);
+  @override
+  void stageAdditionalSubtitles(List<NativeSidecar> subtitles) => mounted.addAll(subtitles.map((s) => s.url));
+  @override
+  bool get fullscreenSupported => false;
+  @override
+  bool get fullscreen => false;
+  @override
+  Stream<bool> get fullscreenChanges => const Stream.empty();
+  @override
+  Stream<Map<String, dynamic>> get remoteCommands => const Stream.empty();
+  @override
+  Future<void> restoreDisplayMode() async { restores++; }
+  int restores = 0;
+  final frameRateRequests = <(FrameRateMode, double?)>[];
+  @override
+  Future<void> setFrameRateMode(FrameRateMode mode, {double? sourceFps}) async {
+    frameRateRequests.add((mode, sourceFps));
+  }
+  @override
   Stream<NativePlaybackSnapshot> get changes => events.stream;
   @override
   Stream<({int sourceGeneration, LiveNativeSubtitleCue? cue})> get subtitleCues =>
       const Stream.empty();
+  final learningCaptureRequests = <(int, bool, bool)>[];
   @override
   Future<void> setLearningSubtitleCapture({
     required bool enabled,
     required bool hideNative,
-  }) async {}
+  }) async { learningCaptureRequests.add((generation, enabled, hideNative)); }
   @override
   void configureNextSource({required int sourceGeneration, int? sessionCacheByteBudget, bool anime4k = false}) {
     generation = sourceGeneration;
@@ -201,6 +253,10 @@ class _Items extends Fake implements ItemsApi {
   Completer<Map<String, dynamic>>? gate;
   final metadata = <String, Map<String, dynamic>>{};
   List<Map<String, dynamic>> episodes = [];
+  final segments = <String, Future<List<Map<String, dynamic>>>>{};
+  @override
+  Future<List<Map<String, dynamic>>> getMediaSegments(String itemId) async =>
+      segments[itemId] ?? const [];
   @override
   Future<Map<String, dynamic>> getEpisodes(String seriesId, {String? seasonId, String? fields}) async =>
       {'Items': episodes};
@@ -394,6 +450,155 @@ class _OriginalResolver extends MediaStreamResolver {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('C1.25 session lifecycle hook runs synchronously before open and stream ends on close', () async {
+    final backend = _Backend();
+    final client = _Client();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend);
+    final opened = <PlaybackSession>[];
+    final adapter = MoonfinPlaybackAdapter(
+      manager: manager, client: client, native: native, audioInput: _Audio(),
+      onSessionOpened: opened.add,
+      redirectCache: PlaybackRedirectCache(request: (_, _) async =>
+          RedirectReply(302, Uri.parse('https://cdn.115.com/file'))),
+    );
+    addTearDown(() async {
+      await adapter.dispose();
+      await native.events.close();
+      manager.dispose();
+    });
+    final session = adapter.open(const PlayTarget(itemId: 'movie'));
+    expect(opened, [same(session)]);
+    expect(session.snapshot.phase, PlaybackPhase.preparing);
+    final done = session.changes.drain<void>();
+    await pumpEventQueue(times: 30);
+    await session.pause();
+    await session.close();
+    await done;
+  });
+  test('intro range is generation scoped and skip only seeks; frame preference follows the session', () async {
+    final backend = _Backend()..emitPositions = true;
+    final client = _Client();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend);
+    final changes = StreamController<LocalPreferences>.broadcast();
+    var prefs = const LocalPreferences(frameRateMode: FrameRateMode.only24p);
+    client.itemsApi.segments['movie'] = Future.value([
+      {'Type': 'Intro', 'StartTicks': 100000000, 'EndTicks': 300000000},
+      {'Type': 'Credits', 'StartTicks': 17000000000},
+    ]);
+    final adapter = MoonfinPlaybackAdapter(manager: manager, client: client, native: native, audioInput: _Audio(),
+      preferences: () => prefs, preferenceChanges: changes.stream,
+      redirectCache: PlaybackRedirectCache(request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.115.com/file'))));
+    addTearDown(() async { await adapter.dispose(); await native.events.close(); await changes.close(); manager.dispose(); });
+    final session = adapter.open(const PlayTarget(itemId: 'movie'));
+    await pumpEventQueue(times: 30);
+    final generation = session.snapshot.generation;
+    expect(session.snapshot.introRange?.start, const Duration(seconds: 10));
+    expect(session.snapshot.introRange?.end, const Duration(seconds: 30));
+    expect(session.snapshot.canSkipIntro, false);
+    await session.skipIntro();
+    expect(backend.seeks, isEmpty);
+    await session.seek(const Duration(seconds: 15));
+    await pumpEventQueue();
+    expect(session.snapshot.position, const Duration(seconds: 15));
+    expect(session.snapshot.canSkipIntro, true);
+    await session.skipIntro();
+    await pumpEventQueue();
+    expect(backend.seeks.last, const Duration(seconds: 30));
+    expect(session.snapshot.generation, generation);
+    expect(backend.urls, hasLength(1));
+    expect(session.snapshot.canSkipIntro, false);
+    expect(session.snapshot.creditsStart, const Duration(seconds: 1700));
+    expect(native.frameRateRequests.last.$1, FrameRateMode.only24p);
+    prefs = prefs.copyWith(frameRateMode: FrameRateMode.auto);
+    changes.add(prefs);
+    await pumpEventQueue();
+    expect(native.frameRateRequests.last.$1, FrameRateMode.auto);
+    final next = adapter.open(const PlayTarget(itemId: 'withoutIntro'));
+    await pumpEventQueue(times: 30);
+    expect(next.snapshot.introRange, isNull);
+    expect(native.restores, 1);
+  });
+
+  test('chapter fallback is validated for this source and stale segment responses cannot reach the next episode', () async {
+    final backend = _Backend(), client = _Client();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend);
+    final oldSegments = Completer<List<Map<String, dynamic>>>();
+    client.itemsApi.segments['old'] = oldSegments.future;
+    client.itemsApi.metadata['old'] = {'MediaSources': [{
+      'Id': 'source', 'Path': 'https://redirect.test/video',
+      'Chapters': [
+        {'MarkerType': 1, 'StartPositionTicks': 0},
+        {'MarkerType': 0, 'StartPositionTicks': 50000000},
+      ],
+    }]};
+    client.itemsApi.segments['new'] = Future.value([
+      {'Type': 'Intro', 'StartTicks': -1, 'EndTicks': 100000000},
+      {'Type': 'Intro', 'StartTicks': 100000000, 'EndTicks': 100000000},
+      {'Type': 'Intro', 'StartTicks': 100000000, 'EndTicks': 20000000000},
+    ]);
+    final adapter = MoonfinPlaybackAdapter(manager: manager, client: client, native: native, audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.115.com/file'))));
+    addTearDown(() async { await adapter.dispose(); await native.events.close(); manager.dispose(); });
+    final session = adapter.open(const PlayTarget(itemId: 'old', queueItemIds: ['old', 'new']));
+    await pumpEventQueue(times: 30);
+    expect(session.snapshot.introRange?.start, Duration.zero);
+    expect(session.snapshot.introRange?.end, const Duration(seconds: 5));
+    final generation = session.snapshot.generation;
+    await session.playNext();
+    await pumpEventQueue(times: 30);
+    expect(session.snapshot.target.itemId, 'new');
+    expect(session.snapshot.generation, isNot(generation));
+    expect(session.snapshot.introRange, isNull);
+    oldSegments.complete([{'Type': 'Intro', 'StartTicks': 100000000, 'EndTicks': 200000000}]);
+    await pumpEventQueue();
+    expect(session.snapshot.introRange, isNull);
+  });
+
+  test('toggle audio selects connected HDMI or most recent available Bluetooth without touching the media', () async {
+    final backend = _Backend(), client = _Client();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend);
+    final adapter = MoonfinPlaybackAdapter(manager: manager, client: client, native: native, audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.115.com/file'))));
+    addTearDown(() async { await adapter.dispose(); await native.events.close(); manager.dispose(); });
+    final session = adapter.open(const PlayTarget(itemId: 'movie'));
+    await pumpEventQueue(times: 30);
+    const hdmi = AudioOutputDevice(id: 'hdmi', name: 'HDMI', kind: AudioOutputKind.hdmi);
+    const speaker = AudioOutputDevice(id: 'speaker', name: 'Speaker', kind: AudioOutputKind.speaker);
+    const a = AudioOutputDevice(id: 'a', name: 'A', kind: AudioOutputKind.bluetooth);
+    const b = AudioOutputDevice(id: 'b', name: 'B', kind: AudioOutputKind.bluetooth);
+    Future<void> update(AudioOutputDevice current, List<AudioOutputDevice> devices, {String? last}) async {
+      native.events.add(NativePlaybackSnapshot(sourceGeneration: native.generation,
+        audioOutput: AudioOutputSnapshot(switchingSupported: true, current: current, devices: devices, lastBluetoothDeviceId: last)));
+      await pumpEventQueue();
+    }
+    await update(a, [a, hdmi]);
+    await session.toggleAudioOutput();
+    expect(native.outputSelections.last, 'hdmi');
+    await update(hdmi, [hdmi, b, a], last: 'b');
+    await session.toggleAudioOutput();
+    expect(native.outputSelections.last, 'b');
+    await update(speaker, [speaker, a, b], last: 'offline');
+    await session.toggleAudioOutput();
+    expect(native.outputSelections.last, 'a');
+    await update(hdmi, [hdmi, b, a]);
+    await session.toggleAudioOutput();
+    expect(native.outputSelections.last, 'b');
+    await update(hdmi, [hdmi]);
+    await session.toggleAudioOutput();
+    expect(native.outputSettings, 1);
+    await update(a, [a, speaker]);
+    await expectLater(session.toggleAudioOutput(), throwsA(isA<EmbyViewFailure>()));
+    expect(session.snapshot.audioOutput.current, a);
+    expect(session.snapshot.audioOutput.failure, isNotNull);
+    expect(native.outputSelections, ['hdmi', 'b', 'a', 'b']);
+    expect(backend.urls, hasLength(1));
+    expect(backend.seeks, isEmpty);
+  });
+
   test('secondary text subtitles overlay without reopening, dedupe and clear on off, AI and next episode', () async {
     final backend = _Backend(), client = _Client();
     final manager = PlaybackManager()
@@ -484,6 +689,99 @@ void main() {
     expect(backend.secondaryOpenSelections, [null, null]);
     await expectLater(session.selectSecondarySubtitle(english), throwsA(isA<EmbyViewFailure>()));
   });
+  test('direct-play embedded extraction URLs never select an unmounted sidecar', () async {
+    final backend = _Backend(), client = _Client();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend);
+    client.playbackApi.subtitles = [
+      for (final (index, language) in [(15, 'eng'), (16, 'jpn'), (28, 'rus')])
+        {'Type': 'Subtitle', 'Index': index, 'Language': language,
+         'Codec': index == 28 ? 'srt' : 'mov_text', 'IsExternal': index == 28,
+         'IsTextSubtitleStream': true, 'SupportsExternalStream': true,
+         'DeliveryMethod': 'External', 'DeliveryUrl': '/Videos/movie/source/Subtitles/$index/Stream.srt'},
+    ];
+    final adapter = MoonfinPlaybackAdapter(manager: manager, client: client, native: native, audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.115.com/file'))));
+    addTearDown(() async { await adapter.dispose(); await native.events.close(); manager.dispose(); });
+    final session = adapter.open(const PlayTarget(itemId: 'movie', preferredSubtitleStreamIndex: 15));
+    await pumpEventQueue(times: 30);
+    expect(manager.currentResolution?.playMethod, StreamPlayMethod.directPlay);
+    expect(manager.currentResolution?.externalSubtitles.map((s) => s.streamIndex), containsAll([15, 16, 28]));
+    expect(backend.subtitlePicks, contains((1, null)));
+    final gen = session.snapshot.generation;
+    await session.selectSubtitle('$gen:28');
+    expect(backend.subtitlePicks.last.$1, 3);
+    expect(backend.subtitlePicks.last.$2, contains('/Subtitles/28/'));
+    await session.selectSubtitle('$gen:16');
+    expect(backend.subtitlePicks.last, (2, null));
+    await session.selectSubtitle('$gen:15');
+    expect(backend.subtitlePicks.last, (1, null));
+    expect(session.snapshot.generation, gen);
+    expect(backend.urls, hasLength(1));
+  });
+
+  test('mounted local sidecar waits until delayed startup track-off commands finish', () async {
+    final backend = _Backend(), client = _Client();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend)..mountSidecars = true;
+    client.playbackApi.sourcePatch['DefaultAudioStreamIndex'] = 1;
+    client.playbackApi.subtitles = [
+      {'Type': 'Subtitle', 'Index': 28, 'Language': 'rus', 'Codec': 'srt',
+       'IsExternal': true, 'DeliveryMethod': 'External',
+       'DeliveryUrl': '/Videos/movie/source/Subtitles/28/Stream.srt'},
+    ];
+    final adapter = MoonfinPlaybackAdapter(manager: manager, client: client, native: native, audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.115.com/file'))));
+    addTearDown(() async { await adapter.dispose(); await native.events.close(); manager.dispose(); });
+    final session = adapter.open(const PlayTarget(itemId: 'movie', preferredSubtitleStreamIndex: 28));
+    await pumpEventQueue(times: 30);
+    final gen = session.snapshot.generation;
+    final input = session as PlaybackSubtitleInput;
+    final sidecar = await input.registerExternalSubtitle('file:///local-russian.srt', generation: gen, codec: 'srt');
+    backend.reopenedExternalWait = Completer();
+    backend.releaseReopenedExternal = Completer();
+    final change = session.selectSubtitle(sidecar);
+    await backend.reopenedExternalWait!.future;
+    await pumpEventQueue(times: 30);
+    expect(native.externalLoads.where((load) => load.$3), isEmpty);
+    backend.releaseReopenedExternal!.complete();
+    await change.timeout(const Duration(seconds: 5));
+    expect(native.externalLoads.where((load) => load.$3).single.$2, 'file:///local-russian.srt');
+    expect(session.snapshot.selectedSubtitleId, endsWith(':external0'));
+    expect(session.snapshot.generation, isNot(gen));
+  });
+
+  test('same-media sidecar reopen restores capture only on its first native frame', () async {
+    final backend = _Backend(), client = _Client();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend)..mountSidecars = true;
+    final adapter = MoonfinPlaybackAdapter(manager: manager, client: client, native: native, audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.115.com/file'))));
+    addTearDown(() async { await adapter.dispose(); await native.events.close(); manager.dispose(); });
+    final session = adapter.open(const PlayTarget(itemId: 'movie'));
+    await pumpEventQueue(times: 30);
+    final gen = session.snapshot.generation;
+    native.events.add(NativePlaybackSnapshot(sourceGeneration: gen, firstFrame: true));
+    await pumpEventQueue();
+    await session.setLearningCapture(enabled: true, hideNative: true);
+    expect(native.learningCaptureRequests, [(gen, true, true)]);
+    final input = session as PlaybackSubtitleInput;
+    final sidecar = await input.registerExternalSubtitle('file:///real.srt', generation: gen, codec: 'srt');
+    await session.selectSubtitle(sidecar);
+    final current = session.snapshot.generation;
+    expect(current, isNot(gen));
+    native.events.add(NativePlaybackSnapshot(sourceGeneration: gen, firstFrame: true));
+    await pumpEventQueue();
+    expect(native.learningCaptureRequests, [(gen, true, true)]);
+    native.events.add(NativePlaybackSnapshot(sourceGeneration: current, firstFrame: true));
+    await pumpEventQueue();
+    expect(native.learningCaptureRequests, [(gen, true, true), (current, true, true)]);
+    await session.setLearningCapture(enabled: false, hideNative: false);
+    native.events.add(NativePlaybackSnapshot(sourceGeneration: current, firstFrame: true));
+    await pumpEventQueue();
+    expect(native.learningCaptureRequests, [(gen, true, true), (current, true, true), (current, false, false)]);
+  });
+
   test('receipt failure restores the previous sidecar and ignores a retired request', () async {
     final backend = _Backend(), client = _Client();
     final manager = PlaybackManager()..setBackend(backend);
@@ -580,8 +878,8 @@ void main() {
       );
       var session = adapter.open(const PlayTarget(itemId: 'movie'));
       final store = SubtitleStore(
-        folderStatus: () async =>
-            MediaFolderStatus(state: MediaFolderState.authorized, localRoot: directory.path, writable: true),
+        mediaDirectory: () => LocalMediaDirectory.open(
+            MediaFolderStatus(state: MediaFolderState.authorized, localRoot: directory.path, writable: true)),
         localDirectory: () async => Directory('${directory.path}/cache'),
       );
       final sources = SubtitleSources(readSecret: (_) async => null);
@@ -753,8 +1051,8 @@ void main() {
       ],
     };
     final store = SubtitleStore(
-      folderStatus: () async =>
-          MediaFolderStatus(state: MediaFolderState.authorized, localRoot: directory.path, writable: true),
+      mediaDirectory: () => LocalMediaDirectory.open(
+          MediaFolderStatus(state: MediaFolderState.authorized, localRoot: directory.path, writable: true)),
       localDirectory: () async => Directory('${directory.path}/cache'),
     );
     final media = const SubtitleMedia(
@@ -886,6 +1184,92 @@ void main() {
     }
     expect(backend.subtitlePicks, contains((1, null)));
     expect(input.subtitleSource!.subtitleSwitchFrom, isNull);
+  });
+
+  test('declaring an additional secondary sidecar refreshes 115 and preserves paused playhead', () async {
+    final backend = _Backend();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend)..mountSidecars = true;
+    final client = _Client();
+    client.playbackApi.subtitles.add(
+      {'Type': 'Subtitle', 'Index': 2, 'Codec': 'subrip', 'Language': 'zh'},
+    );
+    int redirects = 0;
+    final adapter = MoonfinPlaybackAdapter(
+      manager: manager, client: client, native: native, audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(request: (_, _) async =>
+        RedirectReply(302, Uri.parse('https://cdn.115.com/source-${++redirects}'))),
+    );
+    addTearDown(() async {
+      await adapter.dispose();
+      await native.events.close();
+      manager.dispose();
+    });
+    final session = adapter.open(const PlayTarget(itemId: 'movie', startAt: Duration(minutes: 3)));
+    await pumpEventQueue(times: 30);
+    final generation = session.snapshot.generation;
+    final secondary = await (session as PlaybackSubtitleInput).registerExternalSubtitle(
+      'file:///secondary.srt', generation: generation, codec: 'srt');
+    await session.selectSubtitle(session.snapshot.subtitleTracks.first.id);
+    expect(backend.urls, hasLength(1));
+    await session.pause();
+    backend.at = const Duration(minutes: 4);
+    await session.selectSecondarySubtitle(secondary);
+    expect(backend.urls.map((url) => Uri.parse(url).path), ['/source-1', '/source-2']);
+    expect(backend.starts.last, const Duration(minutes: 4));
+    expect(backend.playing, isFalse);
+    expect(session.snapshot.generation, greaterThan(generation));
+    final selected = session.snapshot.secondarySubtitleId;
+    expect(selected, isNotNull);
+    await session.selectSecondarySubtitle(null);
+    await session.selectSecondarySubtitle(selected);
+    expect(backend.urls, hasLength(2));
+  });
+
+  test('a failed sidecar selection after reopening restores the previous subtitle in the new generation', () async {
+    final backend = _Backend();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend)..mountSidecars = true;
+    final client = _Client();
+    client.playbackApi.subtitles.add({
+      'Type': 'Subtitle', 'Index': 2, 'Codec': 'subrip', 'Title': '原轨',
+    });
+    int redirects = 0;
+    final adapter = MoonfinPlaybackAdapter(
+      manager: manager, client: client, native: native, audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(request: (_, _) async =>
+        RedirectReply(302, Uri.parse('https://cdn.115.com/source-${++redirects}'))),
+    );
+    addTearDown(() async {
+      await adapter.dispose();
+      await native.events.close();
+      manager.dispose();
+    });
+    final session = adapter.open(const PlayTarget(itemId: 'movie', startAt: Duration(minutes: 3)));
+    await pumpEventQueue(times: 30);
+    final generation = session.snapshot.generation;
+    final bad = await (session as PlaybackSubtitleInput).registerExternalSubtitle(
+      'file:///bad.srt', generation: generation, codec: 'srt');
+    await session.selectSubtitle(session.snapshot.subtitleTracks.first.id);
+    expect(session.snapshot.selectedSubtitleId, '$generation:2');
+    final picks = backend.subtitlePicks.length;
+    await session.pause();
+    backend.at = const Duration(minutes: 4);
+    native.failingSelectionUrl = 'file:///bad.srt';
+
+    await expectLater(session.selectSubtitle(bad), throwsA(isA<EmbyViewFailure>()
+        .having((failure) => failure.code, 'code', 'subtitleLoadFailed')
+        .having((failure) => failure.reason, 'message', '字幕加载失败，已切回 原轨')));
+    final newGeneration = session.snapshot.generation;
+    expect(newGeneration, greaterThan(generation));
+    expect(backend.urls.map((url) => Uri.parse(url).path), ['/source-1', '/source-2']);
+    expect(backend.starts.last, const Duration(minutes: 4));
+    expect(backend.at, const Duration(minutes: 4));
+    expect(backend.playing, isFalse);
+    expect(native.externalLoads.where((load) => load.$3), contains((newGeneration, 'file:///bad.srt', true)));
+    expect(backend.subtitlePicks.length, greaterThan(picks));
+    expect(session.snapshot.selectedSubtitleId, '$newGeneration:2');
+    expect(session.snapshot.subtitleSelectionNotice?.message, '字幕加载失败，已切回 原轨');
   });
 
   for (final track in ['subtitle', 'audio']) {

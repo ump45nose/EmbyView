@@ -74,6 +74,15 @@ android {
             manifestPlaceholders["appName"] =
                 if (testIdSuffix.isEmpty()) baseAppName else "$baseAppName Test"
         }
+        // EmbyView is a separate product, not a Moonfin test installation.
+        create("embyview") {
+            dimension = "device"
+            applicationId = "io.github.ump45nose.embyview"
+            versionCode = flutter.versionCode
+            versionName = flutter.versionName
+            ndk { abiFilters += abis }
+            manifestPlaceholders["appName"] = "EmbyView"
+        }
         create("mobile-beta") {
             dimension = "device"
             applicationId = "$baseAppId.beta"
@@ -143,6 +152,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     implementation("com.google.android.gms:play-services-cast-framework:22.3.1")
+    add("embyviewImplementation", "com.hierynomus:smbj:0.14.0")
     implementation("eu.simonbinder:sqlite3-native-library:3.52.0")
     implementation("androidx.tvprovider:tvprovider:1.1.0")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
@@ -158,4 +168,38 @@ tasks.register<Copy>("copyMobileDebugApkForFlutter") {
 
 tasks.matching { it.name == "assembleDebug" }.configureEach {
     finalizedBy("copyMobileDebugApkForFlutter")
+}
+
+// EmbyView does not have (or need) a Moonfin Firebase client. Keep the
+// Google Services task and configuration for both existing Moonfin flavors.
+tasks.matching {
+    it.name.startsWith("processEmbyview") && it.name.endsWith("GoogleServices")
+}.configureEach {
+    enabled = false
+}
+
+// Flutter's defaultConfig ABI filters are the union of all supported
+// platforms. Restrict extra native plugin libraries in the EmbyView APK to the
+// explicitly requested Flutter platforms, so every advertised ABI has a
+// corresponding libflutter.so.
+val flutterPlatformAbis = mapOf(
+    "android-arm" to "armeabi-v7a",
+    "android-arm64" to "arm64-v8a",
+    "android-x64" to "x86_64",
+)
+val requestedFlutterPlatforms = providers.gradleProperty("target-platform").orNull
+    ?.split(",") ?: flutterPlatformAbis.keys.toList()
+androidComponents {
+    onVariants(selector().withFlavor("device" to "embyview")) { variant ->
+        // A global pickFirst would otherwise take priority over the exclusion
+        // for libc++_shared.so and advertise an ABI without libflutter.so.
+        variant.packaging.jniLibs.pickFirsts.set(
+            flutterPlatformAbis.filterKeys { it in requestedFlutterPlatforms }
+                .values.map { abi -> "**/$abi/libc++_shared.so" }.toSet()
+        )
+        val excludedAbis = flutterPlatformAbis.filterKeys { it !in requestedFlutterPlatforms }.values + "x86"
+        excludedAbis.forEach { abi ->
+            variant.packaging.jniLibs.excludes.add("**/$abi/**")
+        }
+    }
 }

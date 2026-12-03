@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,8 @@ import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/contracts/subtitles.dart';
 import 'package:moonfin/embyview/subtitles/sources/subtitle_sources.dart';
+
+import 'archive_fixtures.dart';
 
 const query = SubtitleQuery(title: '芙莉莲', originalTitle: 'Frieren', season: 1, episode: 2, languages: ['zh-CN', 'ja']);
 final srt = latin1.encode('1\n00:00:00,010 --> 00:00:01,000\ncafé\n');
@@ -39,6 +42,38 @@ http.Response assrtResults(List<Object> subtitles) => json({
 });
 
 void main() {
+  for (final fixture in subtitleArchiveFixtures.entries) {
+    test('C1.20 ${fixture.key} downloads the matching member without transcoding', () async {
+      final sources = SubtitleSources(readSecret: (_) async => null, client: MockClient((request) async {
+        final uri = request.url;
+        if (uri.host != 'bbs.acgrip.com') return unavailable;
+        if (uri.path == '/search.php') return html('<a href="forum.php?mod=viewthread&amp;tid=7">芙莉莲</a>');
+        if (uri.queryParameters['mod'] == 'viewthread') return html('<a href="forum.php?mod=attachment&amp;aid=88">芙莉莲.${fixture.key}</a>');
+        return file(fixture.value);
+      }));
+      addTearDown(sources.close);
+      final scope = sources.openScope();
+      final results = await scope.search(query, enabledSources: {SubtitleSource.anime});
+      final group = results.singleWhere((g) => g.source == SubtitleSource.anime);
+      final candidate = group.candidates.singleWhere((c) => c.releaseGroup == 'ACG.RIP');
+      if (!Platform.isMacOS && !Platform.isAndroid) {
+        await expectLater(
+          scope.download(candidate),
+          throwsA(isA<EmbyViewFailure>().having(
+            (failure) => failure.reason,
+            'reason',
+            '此设备不支持该字幕压缩格式',
+          )),
+        );
+        return;
+      }
+      final download = await scope.download(candidate);
+      expect(download.bytes, srt);
+      expect(download.format, 'srt');
+      expect(download.language, 'zh-CN');
+    });
+  }
+
   test('ASSRT successful empty object is zero results, but malformed data remains an error', () async {
     Object response = <String, Object>{};
     int? status;

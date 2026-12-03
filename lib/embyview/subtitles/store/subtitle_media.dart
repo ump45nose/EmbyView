@@ -1,9 +1,10 @@
-import 'dart:io';
-
 import 'package:path/path.dart' as p;
 
 import '../../contracts/common.dart';
 import '../../contracts/preferences.dart';
+import '../../contracts/internal/media_directory.dart';
+import 'media_directory_paths.dart';
+import 'local_media_directory.dart';
 import '../../playback/playback_subtitle_input.dart';
 
 bool isEmbyPosixFilePath(String? path) =>
@@ -19,7 +20,10 @@ final class SubtitleMedia {
     this.duration,
   });
 
-  factory SubtitleMedia.fromPlayback(PlaybackSubtitleSource source, {Duration? duration}) => SubtitleMedia(
+  factory SubtitleMedia.fromPlayback(
+    PlaybackSubtitleSource source, {
+    Duration? duration,
+  }) => SubtitleMedia(
     itemId: source.target.itemId,
     mediaSourceId: source.mediaSourceId,
     itemFilePath: source.itemFilePath,
@@ -53,44 +57,61 @@ final class SubtitleMedia {
   }
 }
 
-typedef MappedSubtitleMedia = ({String directory, String baseName, String embyDirectory});
-
-Future<MappedSubtitleMedia> mapMedia(SubtitleMedia media, MediaFolderStatus status, {bool writing = false}) async {
-  final localRoot = status.localRoot;
-  if (status.state != MediaFolderState.authorized || localRoot == null) {
-    throw EmbyViewFailure(status.reason ?? '媒体目录尚未授权或挂载。', retryable: true, code: 'subtitle_folder_unavailable');
-  }
-  if (writing && status.writable == false) {
-    throw const EmbyViewFailure('已挂载的媒体目录当前不可写入。', retryable: true, code: 'subtitle_folder_read_only');
+MappedSubtitleMedia mediaMapping(SubtitleMedia media, MediaDirectory root) {
+  final status = root.status;
+  if (status.state != MediaFolderState.authorized) {
+    throw EmbyViewFailure(
+      status.reason ?? folderUnavailable.reason,
+      retryable: true,
+      code: folderUnavailable.code,
+    );
   }
   final filePath = media.embyFilePath;
   final embyRoot = p.posix.normalize(status.embyRoot);
   if (filePath == null ||
+      !embyRoot.startsWith('/') ||
       !filePath.startsWith('/') ||
       filePath.startsWith('//') ||
       filePath.contains('\\') ||
       filePath.contains('\u0000') ||
       p.posix.split(filePath).contains('..') ||
       !p.posix.isWithin(embyRoot, p.posix.normalize(filePath))) {
-    throw _outsideFolder;
+    throw pathOutsideRoot;
   }
   final relative = p.posix.relative(filePath, from: embyRoot);
-  final root = await Directory(localRoot).resolveSymbolicLinks();
-  final realFile = await File(p.joinAll([root, ...p.posix.split(relative)])).resolveSymbolicLinks();
-  if (!p.isWithin(root, realFile) || !await File(realFile).exists()) {
-    throw _outsideFolder;
-  }
+  checkedRelativeParts(relative);
+  final dirname = p.posix.dirname(relative);
+  final directory = dirname == '.' ? '' : dirname;
   return (
-    directory: p.dirname(realFile),
-    baseName: p.basenameWithoutExtension(realFile),
+    directory: directory,
+    baseName: p.posix.basenameWithoutExtension(relative),
     embyDirectory: p.posix.dirname(filePath),
+    mediaPath: relative,
   );
 }
 
-Future<void> verifyMappedDirectory(MappedSubtitleMedia media) async {
-  if (await Directory(media.directory).resolveSymbolicLinks() != media.directory) {
-    throw _outsideFolder;
+Future<MappedSubtitleMedia> mapMedia(
+  SubtitleMedia media,
+  MediaDirectory root, {
+  bool writing = false,
+}) async {
+  var mapped = mediaMapping(media, root);
+  if (writing &&
+      root.status.writable == false &&
+      root.status.kind == MediaFolderKind.local)
+    throw folderReadOnly;
+  if (root is LocalMediaDirectory) {
+    final realPath = await root.canonicalMediaPath(mapped.mediaPath);
+    final dirname = p.posix.dirname(realPath);
+    mapped = (
+      directory: dirname == '.' ? '' : dirname,
+      baseName: p.posix.basenameWithoutExtension(realPath),
+      embyDirectory: mapped.embyDirectory,
+      mediaPath: realPath,
+    );
   }
+  if (await root.type(mapped.mediaPath) != MediaEntryKind.file)
+    throw pathOutsideRoot;
+  await root.verifyDirectory(mapped.directory);
+  return mapped;
 }
-
-const _outsideFolder = EmbyViewFailure('该媒体源的文件路径不在已授权的媒体目录内。', code: 'subtitle_path_outside_root');

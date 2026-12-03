@@ -130,7 +130,7 @@ class _StartupScreenState extends State<StartupScreen>
       final activeServer = session.activeServerId == null
           ? null
           : serverRepo.getServer(session.activeServerId!);
-      if (PlatformDetection.isMacOS &&
+      if (isEmbyViewPlatform &&
           activeServer?.serverType == ServerType.emby) {
         await ensureMoonfinEmbyViewEntry();
         if (mounted) context.go(embyViewHomePath);
@@ -205,14 +205,14 @@ class _StartupScreenState extends State<StartupScreen>
       final activeServer = session.activeServerId == null
           ? null
           : serverRepo.getServer(session.activeServerId!);
-      if (PlatformDetection.isMacOS &&
+      if (isEmbyViewPlatform &&
           activeServer?.serverType == ServerType.emby) {
         final entry = await ensureMoonfinEmbyViewEntry();
         if (!mounted) return;
         final chooseUser =
             entry.services.preferences.current.chooseUserOnStartup;
         context.go(
-          resolveEmbyViewColdStartRoute(chooseUserOnStartup: chooseUser),
+          resolveEmbyViewColdStartRoute(chooseUserOnStartup: chooseUser && !isEmbyViewTv),
         );
       } else {
         context.go(Destinations.home);
@@ -222,7 +222,7 @@ class _StartupScreenState extends State<StartupScreen>
         final targetServer = targetServerId != null && targetServerId.isNotEmpty
             ? serverRepo.getServer(targetServerId)
             : null;
-        if (PlatformDetection.isMacOS) {
+        if (PlatformDetection.isMacOS || (isEmbyViewTv && embyViewTvRegistration.tvLogin != null)) {
           if (targetServer != null &&
               targetServer.serverType != ServerType.emby) {
             context.go('${Destinations.server}?serverId=$targetServerId');

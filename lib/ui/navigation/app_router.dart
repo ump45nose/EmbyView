@@ -229,6 +229,7 @@ final appRouter = GoRouter(
     // wizard in favor of its own first-run readiness card.
     if (!shouldSkipSetupWizardForEmbyView(
           isMacOS: PlatformDetection.isMacOS,
+          isEmbyTV: isEmbyViewTv,
           isEmby: isEmby,
         ) &&
         path != Destinations.setup &&
@@ -266,7 +267,7 @@ final appRouter = GoRouter(
       return Destinations.externalPlayer;
     }
 
-    final verifiedEmby = PlatformDetection.isMacOS &&
+    final verifiedEmby = isEmbyViewPlatform &&
         isEmby &&
         session.state == SessionState.ready && session.activeUserId != null;
     if (verifiedEmby &&
@@ -281,6 +282,7 @@ final appRouter = GoRouter(
     return embyViewRouteRedirect(
       path: path,
       isMacOS: PlatformDetection.isMacOS,
+      isEmbyTV: isEmbyViewTv,
       isEmby: isEmby,
       authenticated:
           session.state == SessionState.ready &&
@@ -289,7 +291,7 @@ final appRouter = GoRouter(
       legacyHome: Destinations.home,
       signedOut: Destinations.startup,
       setupPath: Destinations.setup,
-      homeRegistered: embyViewRegistration.stageThreeHome != null,
+      homeRegistered: isEmbyViewTv ? embyViewTvRegistration.tvHome != null : embyViewRegistration.stageThreeHome != null,
     );
   },
   routes: [
@@ -303,12 +305,26 @@ final appRouter = GoRouter(
     ),
     GoRoute(
       path: embyViewLoginPath,
+      redirect: (_, _) async {
+        if (!isEmbyViewPlatform ||
+            (isEmbyViewTv && embyViewTvRegistration.tvLogin == null)) {
+          return Destinations.serverSelect;
+        }
+        if (isEmbyViewTv) await ensureMoonfinEmbyViewEntry();
+        return null;
+      },
       builder: (context, state) {
         final stepName = state.uri.queryParameters['step'];
         final step = EvLoginStep.values
                 .where((v) => v.name == stepName)
                 .firstOrNull ??
             EvLoginStep.server;
+        final tvLogin = isEmbyViewTv ? embyViewTvRegistration.tvLogin : null;
+        final entry = installedEmbyViewEntry;
+        if (tvLogin != null && entry != null) {
+          return tvLogin(context, entry.services, initialStep: step,
+            serverId: state.uri.queryParameters['serverId']);
+        }
         return EmbyViewLoginHost(
           initialStep: step,
           initialServerId: state.uri.queryParameters['serverId'],
@@ -318,7 +334,7 @@ final appRouter = GoRouter(
     GoRoute(
       path: Destinations.serverSelect,
       redirect: (context, state) {
-        if (!PlatformDetection.isMacOS) return null;
+        if (!PlatformDetection.isMacOS && !(isEmbyViewTv && embyViewTvRegistration.tvLogin != null)) return null;
         final servers = GetIt.instance<ServerRepository>().servers;
         if (servers.every((s) => s.serverType == ServerType.emby)) {
           return embyViewLoginPath;
@@ -351,7 +367,7 @@ final appRouter = GoRouter(
     GoRoute(
       path: Destinations.server,
       redirect: (context, state) {
-        if (!PlatformDetection.isMacOS) return null;
+        if (!PlatformDetection.isMacOS && !(isEmbyViewTv && embyViewTvRegistration.tvLogin != null)) return null;
         final serverId = state.uri.queryParameters['serverId'];
         final server = serverId == null
             ? null
@@ -380,7 +396,7 @@ final appRouter = GoRouter(
         if (server?.serverType == ServerType.plex) {
           return Destinations.plexSignIn;
         }
-        if (PlatformDetection.isMacOS &&
+        if (isEmbyViewPlatform && (!isEmbyViewTv || embyViewTvRegistration.tvLogin != null) &&
             server?.serverType == ServerType.emby) {
           return embyViewLoginRoute(
             step: EvLoginStep.users,

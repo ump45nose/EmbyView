@@ -15,6 +15,8 @@ final Uint8List _kPngBytes = base64Decode(
 );
 
 class _FakeArt implements ArtworkRef {
+  @override
+  ImageProvider<Object> imageForWidth(int physicalWidth) => image;
   _FakeArt(this.id) : cacheKey = 'sheet_test_$id', image = MemoryImage(_kPngBytes);
   @override final String id, cacheKey;
   @override final ImageProvider<Object> image;
@@ -24,6 +26,15 @@ class _FakeArt implements ArtworkRef {
 }
 
 class _SheetTestSession implements PlaybackSession {
+  @override
+  Future<void> skipIntro() async {}
+  @override
+  Future<void> toggleAudioOutput() async {}
+  @override
+  Future<void> selectAudioOutput(String deviceId) async {}
+  @override
+  Future<void> openAudioOutputSettings() async {}
+
   _SheetTestSession(this._snapshot);
 
   PlaybackSnapshot _snapshot;

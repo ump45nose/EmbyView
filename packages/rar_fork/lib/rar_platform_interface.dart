@@ -64,6 +64,13 @@ abstract class RarPlatform extends PlatformInterface {
     throw UnimplementedError('extractRarFile() has not been implemented.');
   }
 
+  Future<bool> extractMember(
+          {required String archivePath,
+          required String member,
+          required String outputPath,
+          required int maxBytes}) =>
+      throw UnsupportedError('Selected member extraction is unavailable');
+
   /// List contents of a RAR file.
   ///
   /// [rarFilePath] - Path to the RAR file

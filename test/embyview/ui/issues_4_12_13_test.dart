@@ -22,6 +22,8 @@ final Uint8List _kPng = base64Decode(
 );
 
 class _Art implements ArtworkRef {
+  @override
+  ImageProvider<Object> imageForWidth(int physicalWidth) => image;
   _Art(this.id) : cacheKey = 'iss_$id', image = MemoryImage(_kPng);
   @override final String id;
   @override final String cacheKey;

@@ -25,6 +25,7 @@ abstract interface class ArtworkRef {
   String get id;
   String get cacheKey;
   ImageProvider<Object> get image;
+  ImageProvider<Object> imageForWidth(int physicalWidth);
   double? get aspectRatio;
   int? get width;
   int? get height;

@@ -17,7 +17,7 @@ concurrency:
 
 env:
   # checks.yml reads this exact line so both workflows use the same SDK.
-  FLUTTER_VERSION: '3.47.2'
+  FLUTTER_VERSION: '3.50.1'
 
 jobs:
   macos:

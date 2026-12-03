@@ -85,6 +85,8 @@ class Iec61937AudioOutputProvider(context: Context) : AudioOutputProvider {
         sessionIecDisabled = true
     }
 
+    internal fun invalidateRouteProbe() = prober.invalidate()
+
     override fun getFormatSupport(formatConfig: FormatConfig): FormatSupport {
         ensureRouteListener()
         val plan = planFor(formatConfig)

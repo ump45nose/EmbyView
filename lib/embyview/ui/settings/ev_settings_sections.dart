@@ -412,7 +412,7 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
           EvSettingsTextField(
             key: const Key('ev_addr_url_input'),
             controller: _urlCtrl,
-            placeholder: '服务器地址（如 https://nas.tail-example.ts.net 或 192.168.1.20:8096）',
+            placeholder: '服务器地址（如 https://nas.tail-example.ts.net 或 192.0.2.20:8096）',
             onSubmitted: (_) => unawaited(_saveAddressForm()),
           ),
           SizedBox(height: s.rem(0.5)),

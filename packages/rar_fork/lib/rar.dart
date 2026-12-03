@@ -105,6 +105,18 @@ class Rar {
     );
   }
 
+  /// Bounded single-member extraction. The output path is caller-owned.
+  static Future<bool> extractMember(
+          {required String archivePath,
+          required String member,
+          required String outputPath,
+          required int maxBytes}) =>
+      RarPlatform.instance.extractMember(
+          archivePath: archivePath,
+          member: member,
+          outputPath: outputPath,
+          maxBytes: maxBytes);
+
   /// List contents of a RAR file.
   ///
   /// [rarFilePath] - Path to the RAR file

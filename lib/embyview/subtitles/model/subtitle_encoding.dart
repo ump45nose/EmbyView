@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:jni/jni.dart' as java;
 
 ({String text, bool unchanged}) decodeSubtitle(Uint8List bytes, {String? encoding, String? language}) {
   final utf16Bom =
@@ -104,7 +105,61 @@ String? decodeWithIconv(Uint8List bytes, String sourceEncoding) {
   }
 }
 
+// Android's bionic iconv only knows Unicode/ASCII. Use the platform's full
+// Java CharsetDecoder synchronously so existing subtitle parse/retain calls
+// keep their original bytes and malformed-input rejection semantics.
+String _convertAndroid(Uint8List bytes, String name) {
+  try {
+    return using((arena) {
+      final charsetClass = java.JClass.forName('java/nio/charset/Charset')
+        ..releasedBy(arena);
+      final decoderClass = java.JClass.forName(
+        'java/nio/charset/CharsetDecoder',
+      )..releasedBy(arena);
+      final charsetName = java.ToJStringMethod(name).toJString()
+        ..releasedBy(arena);
+      final charset =
+          charsetClass
+              .staticMethodId(
+                'forName',
+                '(Ljava/lang/String;)Ljava/nio/charset/Charset;',
+              )
+              .call(charsetClass, java.JObject.type, [charsetName])
+            ..releasedBy(arena);
+      final decoder =
+          charsetClass
+              .instanceMethodId(
+                'newDecoder',
+                '()Ljava/nio/charset/CharsetDecoder;',
+              )
+              .call(charset, java.JObject.type, [])
+            ..releasedBy(arena);
+      // The decoder's default malformed/unmappable action is REPORT.
+      final input = java.JByteBuffer.fromList(bytes)..releasedBy(arena);
+      final output =
+          decoderClass
+              .instanceMethodId(
+                'decode',
+                '(Ljava/nio/ByteBuffer;)Ljava/nio/CharBuffer;',
+              )
+              .call(decoder, java.JObject.type, [input])
+            ..releasedBy(arena);
+      final text = output.toString();
+      if (text.contains('\u0000')) {
+        throw const FormatException('Invalid subtitle character encoding');
+      }
+      return text;
+    });
+  } catch (_) {
+    throw FormatException(
+      'Invalid or unsupported subtitle character encoding',
+      name,
+    );
+  }
+}
+
 String _convert(Uint8List bytes, String name) {
+  if (Platform.isAndroid) return _convertAndroid(bytes, name);
   final open = _iconv.lookupFunction<_Open, _Open>('iconv_open');
   final convert = _iconv.lookupFunction<_ConvertNative, _Convert>('iconv');
   final close = _iconv.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('iconv_close');

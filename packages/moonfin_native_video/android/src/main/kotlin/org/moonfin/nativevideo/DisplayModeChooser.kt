@@ -34,6 +34,12 @@ internal object DisplayModeChooser {
     private val STANDARD_RATES =
         floatArrayOf(23.976f, 24f, 25f, 29.97f, 30f, 50f, 59.94f, 60f)
 
+    fun allowsEmbyViewRate(mode: String, fps: Float): Boolean {
+        if (!fps.isFinite() || fps <= 0f) return false
+        val normalized = normalizeFrameRate(fps)
+        return mode == "auto" || (mode == "only24p" && (normalized == 24f || normalized == 23.976f))
+    }
+
     /** Snaps a rate a container states loosely onto the broadcast standard. */
     fun normalizeFrameRate(frameRate: Float): Float {
         var closest = frameRate

@@ -62,6 +62,10 @@ RAR_EXPORT int rar_extract(
     rar_error_callback error_cb
 );
 
+/** Read one regular member into a caller-owned file, never using member names as paths. */
+RAR_EXPORT int rar_extract_member(const char* rar_path, const char* member,
+                                  const char* output_path, int64_t max_bytes);
+
 /**
  * List all files in a RAR archive.
  *

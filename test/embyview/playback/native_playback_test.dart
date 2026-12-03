@@ -12,6 +12,53 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('Mac display status is a native observation scoped to the source and restored on close', () async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const control = MethodChannel('moonfin/ios_aether_control');
+    const events = MethodChannel('moonfin/ios_aether_events');
+    const display = MethodChannel('embyview/display_mode');
+    final requests = <MethodCall>[];
+    messenger.setMockMethodCallHandler(control, (_) async => null);
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(display, (call) async {
+      requests.add(call);
+      if (call.method == 'set') return {
+        'sourceGeneration': call.arguments['generation'], 'mode': call.arguments['mode'],
+        'state': 'unavailable', 'sourceFps': 23.976, 'displayHz': 120.0,
+        'reason': 'external display required',
+      };
+      return null;
+    });
+    SharedPreferences.setMockInitialValues({});
+    final store = PreferenceStore();
+    await store.init();
+    final prefs = UserPreferences(store);
+    final backend = AetherBackend(prefs);
+    final native = AetherNativePlayback(backend);
+    try {
+      native.configureNextSource(sourceGeneration: 19);
+      await native.setFrameRateMode(FrameRateMode.only24p, sourceFps: 23.976);
+      expect(native.snapshot.sourceGeneration, 19);
+      expect(native.snapshot.frameRate.mode, FrameRateMode.only24p);
+      expect(native.snapshot.frameRate.state, FrameRateState.unavailable);
+      expect(native.snapshot.frameRate.displayHz, 120);
+      expect(requests.first.arguments['mode'], 'only24p');
+      await native.setFrameRateMode(FrameRateMode.off);
+      final countAfterOff = requests.length;
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      expect(requests.length, countAfterOff);
+      await native.restoreDisplayMode();
+      expect(requests.last.method, 'restore');
+    } finally {
+      await native.dispose();
+      backend.dispose();
+      prefs.dispose();
+      messenger.setMockMethodCallHandler(control, null);
+      messenger.setMockMethodCallHandler(events, null);
+      messenger.setMockMethodCallHandler(display, null);
+    }
+  });
+
   test('native sidecar registration preserves pending embedded choice', () async {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     const control = MethodChannel('moonfin/ios_aether_control');
@@ -38,7 +85,7 @@ void main() {
     await store.init();
     final prefs = UserPreferences(store);
     final backend = AetherBackend(prefs);
-    final native = EmbyViewNativePlayback(backend);
+    final native = AetherNativePlayback(backend);
     try {
       await Future<void>.delayed(Duration.zero);
       await backend.setSubtitleTrack(2);

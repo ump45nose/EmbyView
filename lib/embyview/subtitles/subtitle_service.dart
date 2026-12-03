@@ -13,6 +13,11 @@ import '../../auth/repositories/server_repository.dart';
 import '../../auth/store/authentication_store.dart';
 import '../../util/server_url.dart';
 import '../data/diagnostics_exporter.dart';
+import '../contracts/internal/media_directory.dart';
+import 'store/media_directory_paths.dart';
+import 'store/local_media_directory.dart';
+import 'package:uuid/uuid.dart';
+import 'dart:typed_data';
 import '../embyview.dart';
 import '../playback/playback_subtitle_input.dart';
 import '../prefs/machine_preferences.dart';
@@ -20,18 +25,20 @@ import 'ai/subtitle_ai.dart';
 import 'emby_subtitle_library.dart';
 import 'jobs/subtitle_jobs.dart';
 import 'sources/subtitle_sources.dart';
-import 'store/subtitle_media.dart' show mapMedia;
+import 'store/subtitle_media.dart' show mapMedia, mediaMapping;
 import 'store/subtitle_selection_store.dart';
 import 'store/subtitle_store.dart';
 import 'subtitle_panel.dart';
 
 const _authorization = EmbyViewFailure('原 Emby 账户或媒体目录授权已变更。', retryable: true);
+const _asrUnavailable = EmbyViewFailure('当前设备不支持本机 AI 听写。', code: 'subtitle_asr_unavailable');
 const _expired = EmbyViewFailure('Emby 账户已变更。', retryable: true);
 
 /// Device-owned transport, budget and job queue. Each authenticated session
 /// gets a separate Emby client whose token cannot change under requests.
 class SubtitleRuntime {
-  SubtitleRuntime(this.preferences, this.accounts, this.servers, this.device, PlaybackManager playback) {
+  SubtitleRuntime(this.preferences, this.accounts, this.servers, this.device, PlaybackManager playback, {required this.mediaDirectory, this.supportsLocalAsr = true}) {
+    if (!supportsLocalAsr) { _playback = []; return; }
     void observe(bool _) {
       final state = playback.state;
       final active = state.isPlaying || state.isBuffering;
@@ -58,6 +65,8 @@ class SubtitleRuntime {
   }
 
   final MachinePreferences preferences;
+  final MediaDirectoryProvider mediaDirectory;
+  final bool supportsLocalAsr;
   final AuthenticationStore accounts;
   final ServerRepository servers;
   final DeviceInfo device;
@@ -65,19 +74,21 @@ class SubtitleRuntime {
     (root) => Directory(p.join(root.path, 'EmbyView', 'subtitles')),
   );
   late final sources = SubtitleSources(readSecret: preferences.readSecret);
-  late final _cache = local.then((root) => Directory(p.join(root.path, 'tracks')));
+  // The old tracks directory has no server or user identity.
+  Future<Directory> _cache(String profileScopeId) async => Directory(
+    p.join(
+      (await local).path,
+      'tracks_by_profile',
+      Uri.encodeComponent(profileScopeId),
+    ),
+  );
   late final List<StreamSubscription<bool>> _playback;
   bool _foregroundStrm = false;
 
   Future<SubtitleUsageLedger> _openLedger() async => SubtitleUsageLedger(
     localDirectory: await local,
-    sharedRoot: () async {
-      final folder = await preferences.mediaFolderStatus();
-      return folder.state == MediaFolderState.authorized && folder.localRoot != null
-          ? Directory(folder.localRoot!)
-          : null;
-    },
-    machineName: Platform.localHostname.replaceAll(RegExp(r'[^a-zA-Z0-9_.-]'), '_'),
+    mediaDirectory: mediaDirectory,
+    machineName: (Platform.isAndroid ? 'android-${device.id}' : Platform.localHostname).replaceAll(RegExp(r'[^a-zA-Z0-9_.-]'), '_'),
     budgetMicros: () => preferences.current.monthlyBudgetMicros,
     checkGeneration: processor.checkGeneration,
     translationMetered: () => isSubtitleTranslationMetered(preferences.current),
@@ -122,17 +133,17 @@ class SubtitleRuntime {
     try {
       final item = await library.item(request.episodeId, request.mediaSourceId);
       final media = SubtitleMedia.fromPlayback(item.source, duration: item.duration);
-      Future<(MediaFolderStatus, String)> authorization(String? expectedId) async {
+      Future<(MediaDirectory, String)> authorization(String? expectedId) async {
         currentUrl();
-        final folder = await preferences.mediaFolderStatus();
+        final folder = await mediaDirectory();
         final mapped = await mapMedia(media, folder);
         final identity = sha256
             .convert(
               utf8.encode(
                 jsonEncode([
                   account,
-                  folder.embyRoot,
-                  await Directory(folder.localRoot!).resolveSymbolicLinks(),
+                  folder.authorizationIdentity,
+                  media.mediaSourceId,
                   media.embyFilePath,
                   mapped.directory,
                   mapped.baseName,
@@ -140,14 +151,24 @@ class SubtitleRuntime {
               ),
             )
             .toString();
-        if (expectedId != null && identity != expectedId) throw _authorization;
+        if (expectedId != null && identity != expectedId) {
+          // Jobs persisted before the directory port used the existing Mac
+          // bookmark's real path. Do not invalidate them merely by upgrading.
+          final legacyRoot = folder is LocalMediaDirectory ? folder.legacyRoot : null;
+          final legacy = legacyRoot == null ? null : sha256.convert(utf8.encode(jsonEncode([
+            account, folder.status.embyRoot, legacyRoot, media.embyFilePath,
+            p.join(legacyRoot, mapped.directory), mapped.baseName,
+          ]))).toString();
+          if (legacy != expectedId) throw _authorization;
+          return (folder, expectedId);
+        }
         return (folder, identity);
       }
 
       final (_, identity) = await authorization(request.authorizationId);
       final store = SubtitleStore(
-        folderStatus: () async => (await authorization(identity)).$1,
-        localDirectory: () => _cache,
+        mediaDirectory: () async => (await authorization(identity)).$1,
+        localDirectory: () => _cache(account),
       );
       return SubtitleEpisodeContext(
         source: item.source,
@@ -235,8 +256,10 @@ class SubtitleRuntime {
   Future<void> close() async {
     await Future.wait(_playback.map((subscription) => subscription.cancel()));
     sources.close();
-    final jobs = await queue.then<SubtitleSeasonQueue?>((value) => value, onError: (Object _) => null);
-    await jobs?.close();
+    if (supportsLocalAsr) {
+      final jobs = await queue.then<SubtitleSeasonQueue?>((value) => value, onError: (Object _) => null);
+      await jobs?.close();
+    }
   }
 }
 
@@ -248,8 +271,13 @@ class AccountSubtitles implements EmbyViewSubtitles {
   final EmbySubtitleLibrary library;
   final SubtitleSelectionMemory? subtitleMemory;
   late final store = SubtitleStore(
-    folderStatus: runtime.preferences.mediaFolderStatus,
-    localDirectory: () => runtime._cache,
+    mediaDirectory: () async {
+      if (_closed.isCompleted) throw _expired;
+      final root = await runtime.mediaDirectory();
+      if (_closed.isCompleted) throw _expired;
+      return root;
+    },
+    localDirectory: () => runtime._cache(account),
     index: library,
   );
   final _closed = Completer<void>();
@@ -264,6 +292,25 @@ class AccountSubtitles implements EmbyViewSubtitles {
       ),
       _closed.future.then<T>((_) => throw _expired),
     ]);
+  }
+
+  @override bool get supportsLocalAsr => runtime.supportsLocalAsr;
+
+  @override
+  Future<MediaDirectoryVerification> verifyMediaDirectory(String itemId, {String? mediaSourceId}) async {
+    try {
+      return await _guard(() async {
+        final item = await library.item(itemId, mediaSourceId);
+        if (_closed.isCompleted) throw _expired;
+        if (mediaSourceId != null && item.source.mediaSourceId != mediaSourceId) {
+          throw const EmbyViewFailure('所选媒体版本已不存在，请重新选择。', code: 'subtitle_media_source_unavailable');
+        }
+        final media = SubtitleMedia.fromPlayback(item.source, duration: item.duration);
+        final root = await runtime.mediaDirectory();
+        if (_closed.isCompleted) throw _expired;
+        return verifyMappedMediaDirectory(media, root);
+      });
+    } on EmbyViewFailure catch (failure) { return MediaDirectoryVerification(failure: failure); }
   }
 
   @override
@@ -302,6 +349,7 @@ class AccountSubtitles implements EmbyViewSubtitles {
           processor: runtime.processor,
           preferences: () => runtime.preferences.current,
           subtitleMemory: subtitleMemory,
+          supportsLocalAsr: supportsLocalAsr,
           checkAi: () async {
             final (budget, reason) = await (await runtime.ledger).episodeBudget();
             if (budget != BudgetState.available) {
@@ -322,9 +370,13 @@ class AccountSubtitles implements EmbyViewSubtitles {
 
   @override
   Future<SeasonQuote> quoteSeason(String seriesId, String seasonId) =>
-      _guard(() async => (await runtime.queue).quoteSeason(await _season(seriesId, seasonId)));
+      _guard(() async {
+        if (!supportsLocalAsr) throw _asrUnavailable;
+        return (await runtime.queue).quoteSeason(await _season(seriesId, seasonId));
+      });
   @override
   Future<String> queueSeason(SeasonQuote quote) => _guard(() async {
+    if (!supportsLocalAsr) throw _asrUnavailable;
     final request = await _season(quote.seriesId, quote.seasonId);
     if (_closed.isCompleted) throw _expired;
     final jobId = await (await runtime.queue).queueSeason(request, quote);
@@ -362,11 +414,13 @@ class AccountSubtitles implements EmbyViewSubtitles {
   Future<AiUsage> usage() => _guard(() async => (await runtime.ledger).usage());
   @override
   Stream<List<SeasonJob>> get jobs async* {
+    if (!supportsLocalAsr) { yield const <SeasonJob>[]; return; }
     yield* (await runtime.queue).jobs;
   }
 
   @override
   Future<void> cancelJob(String jobId, {String? episodeId}) => _guard(() async {
+    if (!supportsLocalAsr) throw _asrUnavailable;
     await (await runtime.queue).cancelJob(jobId, episodeId: episodeId);
     EvDiagnosticsLog.instance.record(
       'subtitle',
@@ -379,6 +433,39 @@ class AccountSubtitles implements EmbyViewSubtitles {
     if (_closed.isCompleted) return;
     _closed.complete();
     library.close();
+    await runtime.preferences.invalidateMediaDirectory();
     await Future.wait(_panels.values.toList().map((panel) => panel.close()));
+  }
+}
+
+/// Tests the selected mapped media without starting playback or touching the
+/// media itself. Only a unique, app-owned sibling is ever written or removed.
+Future<MediaDirectoryVerification> verifyMappedMediaDirectory(SubtitleMedia media, MediaDirectory root) async {
+  String? directory;
+  var readable = false;
+  String? probe;
+  var created = false;
+  try {
+    directory = displayMediaDirectory(root, mediaMapping(media, root).directory);
+    final mapped = await mapMedia(media, root);
+    directory = displayMediaDirectory(root, mapped.directory);
+    await root.list(mapped.directory);
+    await root.read(mapped.mediaPath, maxBytes: 4096);
+    readable = true;
+    probe = p.posix.join(mapped.directory, '.embyview-verify-${const Uuid().v4()}.tmp');
+    final bytes = Uint8List.fromList([11, 21, 65, 91]);
+    await root.writeAtomic(probe, bytes);
+    created = true;
+    final actual = await root.read(probe);
+    if (actual.length != bytes.length || !actual.indexed.every((entry) => entry.$2 == bytes[entry.$1])) {
+      throw const EmbyViewFailure('测试文件读回内容不一致。', retryable: true);
+    }
+    await root.delete(probe);
+    created = false;
+    return MediaDirectoryVerification(mappedDirectory: directory, readable: true, writable: true);
+  } catch (error) {
+    if (created && probe != null) { try { await root.delete(probe); } catch (_) {} }
+    return MediaDirectoryVerification(mappedDirectory: directory, readable: readable,
+      failure: error is EmbyViewFailure ? error : const EmbyViewFailure('无法完成媒体目录读写验证，请检查目录权限。', retryable: true));
   }
 }

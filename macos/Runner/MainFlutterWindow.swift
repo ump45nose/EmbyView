@@ -195,6 +195,7 @@ class MainFlutterWindow: NSWindow {
   private var embyViewAudioChannel: EmbyViewAudioChannel?
   private var gameChannel: NativeGameChannel?
   private var aetherVideoChannel: AetherVideoChannel?
+  private var embyViewFrameRateController: EmbyViewFrameRateController?
   private var themeMusicChannel: AppleTvThemeMusicChannel?
   private var arcadeSoundChannel: AppleArcadeSoundChannel?
   private var previewChannel: AppleTvPreviewChannel?
@@ -450,6 +451,8 @@ class MainFlutterWindow: NSWindow {
     let messenger = flutterViewController.engine.binaryMessenger
     let aetherChannel = AetherVideoChannel(messenger: messenger)
     self.aetherVideoChannel = aetherChannel
+    self.embyViewFrameRateController = EmbyViewFrameRateController(window: self, messenger: messenger,
+      wrapperProvider: { [weak aetherChannel] in aetherChannel?.player })
     self.embyViewAudioChannel = EmbyViewAudioChannel(messenger: messenger,
       wrapperProvider: { [weak aetherChannel] in aetherChannel?.player ?? AetherPlayerWrapper() })
     EmbyViewAsrChannel.register(messenger: messenger)

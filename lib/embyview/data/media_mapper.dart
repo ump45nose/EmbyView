@@ -166,6 +166,17 @@ class MediaMapper {
     return const [];
   }
 
+  ImageProvider<Object> _sizedImage(
+    Uri uri,
+    int width, {
+    required String baseCacheKey,
+    ImageFetchPriority priority = ImageFetchPriority.normal,
+  }) => _cachedImage(
+    uri.replace(queryParameters: {...uri.queryParameters, 'maxWidth': '$width'}),
+    cacheKey: '$baseCacheKey|w$width',
+    priority: priority,
+  );
+
   ArtworkRef _backdropRef(
     BackdropCandidate candidate, {
     int maxWidth = stageBackdropMaxWidth,
@@ -173,11 +184,13 @@ class MediaMapper {
   }) {
     final currentServer = server;
     final uri = backdropUri(candidate, maxWidth: maxWidth);
-    final key = '$currentServer|$user|${candidate.itemId}|Backdrop|${candidate.index}|${candidate.tag}|w$maxWidth';
+    final baseKey = '$currentServer|$user|${candidate.itemId}|Backdrop|${candidate.index}|${candidate.tag}';
+    final key = '$baseKey|w$maxWidth';
     return AuthorizedArtworkRef(
       id: '${candidate.itemId}:Backdrop:${candidate.index}',
       cacheKey: key,
       image: _cachedImage(uri, cacheKey: key, priority: priority),
+      sizedImage: (width) => _sizedImage(uri, width, baseCacheKey: baseKey, priority: priority),
     );
   }
 
@@ -220,11 +233,13 @@ class MediaMapper {
                 'UserId': user,
               },
             );
-    final key = '$currentServer|$user|$id|$type|$index|$tag|w$width';
+    final baseKey = '$currentServer|$user|$id|$type|$index|$tag';
+    final key = '$baseKey|w$width';
     return AuthorizedArtworkRef(
       id: '$id:$type:$index',
       cacheKey: key,
       image: _cachedImage(uri, cacheKey: key, priority: priority),
+      sizedImage: (w) => _sizedImage(uri, w, baseCacheKey: baseKey, priority: priority),
       aspectRatio: type == 'Primary' ? (item['PrimaryImageAspectRatio'] as num?)?.toDouble() : null,
     );
   }
@@ -244,11 +259,13 @@ class MediaMapper {
             'UserId': user,
           },
         );
-    final key = '$currentServer|$user|$itemId|Chapter|$index|$tag|w$chapterMaxWidth';
+    final baseKey = '$currentServer|$user|$itemId|Chapter|$index|$tag';
+    final key = '$baseKey|w$chapterMaxWidth';
     return AuthorizedArtworkRef(
       id: '$itemId:Chapter:$index',
       cacheKey: key,
       image: _cachedImage(uri, cacheKey: key),
+      sizedImage: (width) => _sizedImage(uri, width, baseCacheKey: baseKey),
     );
   }
 

@@ -17,6 +17,7 @@ import 'package:moonfin/embyview/subtitles/audio/subtitle_audio.dart';
 import 'package:moonfin/embyview/subtitles/audio/subtitle_timing.dart';
 import 'package:moonfin/embyview/subtitles/jobs/subtitle_jobs.dart';
 import 'package:moonfin/embyview/subtitles/store/subtitle_store.dart';
+import 'package:moonfin/embyview/subtitles/store/local_media_directory.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -25,7 +26,10 @@ void main() {
   late int limit;
   SubtitleUsageLedger ledger([String machine = 'mac-pro']) => SubtitleUsageLedger(
     localDirectory: Directory('${scratch.path}/$machine'),
-    sharedRoot: () => mounted ? nas : null,
+    mediaDirectory: () async {
+      if (!mounted) throw const EmbyViewFailure('Unavailable');
+      return LocalMediaDirectory.open(MediaFolderStatus(state: MediaFolderState.authorized, localRoot: nas.path));
+    },
     machineName: machine,
     budgetMicros: () => limit,
     checkGeneration: () async {
@@ -121,7 +125,7 @@ void main() {
     final usage = ledger();
     final media = await File('${nas.path}/Episode.mkv').create();
     final store = SubtitleStore(
-      folderStatus: () async => MediaFolderStatus(state: MediaFolderState.authorized, localRoot: nas.path),
+      mediaDirectory: () => LocalMediaDirectory.open(MediaFolderStatus(state: MediaFolderState.authorized, localRoot: nas.path)),
       localDirectory: () async => scratch,
     );
     final context = SubtitleEpisodeContext(
@@ -254,7 +258,7 @@ void main() {
     var reopening = false;
     final attempts = <String>[];
     final store = SubtitleStore(
-      folderStatus: () async => throw StateError('resolver supplies availability'),
+      mediaDirectory: () async => throw StateError('resolver supplies availability'),
       localDirectory: () async => scratch,
     );
     Future<SubtitleSeasonQueue> open() => SubtitleSeasonQueue.open(
@@ -361,7 +365,7 @@ void main() {
           headers: const {},
           userAgent: 'test',
         ),
-        store: SubtitleStore(folderStatus: () async => throw UnimplementedError(), localDirectory: () async => scratch),
+        store: SubtitleStore(mediaDirectory: () async => throw UnimplementedError(), localDirectory: () async => scratch),
         duration: const Duration(minutes: 1),
         availability: const SubtitleAvailability(chinese: ChineseSubtitleState.canGenerate),
         authorizationId: 'root',
@@ -417,7 +421,7 @@ void main() {
         final usage = ledger();
         final mediaFile = await File('${nas.path}/Episode.mkv').create();
         final store = SubtitleStore(
-          folderStatus: () async => MediaFolderStatus(state: MediaFolderState.authorized, localRoot: nas.path),
+          mediaDirectory: () => LocalMediaDirectory.open(MediaFolderStatus(state: MediaFolderState.authorized, localRoot: nas.path)),
           localDirectory: () async => scratch,
         );
         const channel = MethodChannel('test/season-authorization');

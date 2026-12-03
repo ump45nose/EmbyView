@@ -12,6 +12,15 @@ import 'package:moonfin/embyview/ui/player/learning/ev_learning_controller.dart'
 import 'package:moonfin/embyview/ui/settings/ev_settings_sections.dart';
 
 class _FakePlaybackSession implements PlaybackSession {
+  @override
+  Future<void> skipIntro() async {}
+  @override
+  Future<void> toggleAudioOutput() async {}
+  @override
+  Future<void> selectAudioOutput(String deviceId) async {}
+  @override
+  Future<void> openAudioOutputSettings() async {}
+
   _FakePlaybackSession(this._snapshot);
 
   PlaybackSnapshot _snapshot;
@@ -217,6 +226,9 @@ class _FakeSubtitles implements EmbyViewSubtitles {
   Stream<List<SeasonJob>> get jobs => const Stream.empty();
   @override
   Future<void> cancelJob(String jobId, {String? episodeId}) async {}
+  @override bool get supportsLocalAsr => true;
+  @override Future<MediaDirectoryVerification> verifyMediaDirectory(String itemId, {String? mediaSourceId}) async => const MediaDirectoryVerification();
+
 }
 
 class _FakeLearning implements EmbyViewLearning {

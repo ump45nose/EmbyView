@@ -30,6 +30,8 @@ const _kDefaultZonePrefs = [
 ];
 
 class _FakeArt implements ArtworkRef {
+  @override
+  ImageProvider<Object> imageForWidth(int physicalWidth) => image;
   _FakeArt(this.id, {this.aspectRatio = 16 / 9, this.width = 1920, this.height = 1080})
     : cacheKey = 's4_$id',
       image = MemoryImage(_kPngBytes);
@@ -118,6 +120,9 @@ class _FakePrefs implements EmbyViewPreferences {
   @override Future<bool> authorizeMediaFolder({required String embyRoot}) async => false;
 
   Future<void> close() => _changes.close();
+  @override Future<MediaFolderStatus> configureSmbMediaFolder(SmbMediaFolderConfig config, {required String username, required String password}) async => current.mediaFolder;
+  @override Future<void> clearSmbMediaFolder() async {}
+
 }
 
 LocalPreferences _copyPrefs(LocalPreferences b, {List<ZonePreference>? zones}) => LocalPreferences(

@@ -48,6 +48,9 @@ class _FakePreferences implements EmbyViewPreferences {
   Future<void> setSecret(SecretKind kind, String? value) async {}
 
   Future<void> dispose() => _changes.close();
+  @override Future<MediaFolderStatus> configureSmbMediaFolder(SmbMediaFolderConfig config, {required String username, required String password}) async => current.mediaFolder;
+  @override Future<void> clearSmbMediaFolder() async {}
+
 }
 
 class _FakeAccounts implements EmbyViewAccounts {
@@ -106,6 +109,15 @@ class _FakeAccounts implements EmbyViewAccounts {
 }
 
 class _FakePlaybackSession implements PlaybackSession {
+  @override
+  Future<void> skipIntro() async {}
+  @override
+  Future<void> toggleAudioOutput() async {}
+  @override
+  Future<void> selectAudioOutput(String deviceId) async {}
+  @override
+  Future<void> openAudioOutputSettings() async {}
+
   _FakePlaybackSession(this._snapshot);
 
   PlaybackSnapshot _snapshot;
@@ -267,6 +279,9 @@ class _FakeSubtitles implements EmbyViewSubtitles {
   Stream<List<SeasonJob>> get jobs => const Stream.empty();
   @override
   Future<void> cancelJob(String jobId, {String? episodeId}) async {}
+  @override bool get supportsLocalAsr => true;
+  @override Future<MediaDirectoryVerification> verifyMediaDirectory(String itemId, {String? mediaSourceId}) async => const MediaDirectoryVerification();
+
 }
 
 Widget _app(Widget child) => WidgetsApp(

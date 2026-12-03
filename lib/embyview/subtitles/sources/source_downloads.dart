@@ -95,10 +95,10 @@ extension on SubtitleSearchScope {
       name = _archiveMember(query, members.keys);
       bytes = members[name]!.content;
     } else if (signature == '7z\xbc\xaf\x27\x1c' || signature == 'Rar!\x1a\x07') {
-      final listing = await _readArchive(bytes, ['-tf', '-']);
-      name = _archiveMember(query, utf8.decode(listing).split('\n'));
-      final literal = name.replaceAllMapped(RegExp(r'[\\*?\[]'), (match) => '\\${match[0]}');
-      bytes = await _readArchive(bytes, ['-xOf', '-', '--', literal]);
+      final rar = signature.startsWith('Rar!');
+      (name, bytes) = Platform.isAndroid
+          ? await _readAndroidArchive(bytes, query, rar: rar)
+          : await _readMacArchive(bytes, query, rar: rar);
     }
     final inferred = _sniffFormat(bytes);
     final header = response.headers['content-type']?.toLowerCase() ?? '';
@@ -131,25 +131,92 @@ String? _sniffFormat(Uint8List bytes) {
   return null;
 }
 
-// macOS libarchive can read RAR and 7z from stdin and emit a selected member
-// to stdout. No archive filenames are used as local filesystem paths.
-Future<Uint8List> _readArchive(Uint8List bytes, List<String> args) async {
+// macOS libarchive emits only the selected member to stdout. 7z requires a
+// seekable archive, so keep the input in a private temporary directory.
+Future<(String, Uint8List)> _readMacArchive(
+  Uint8List bytes,
+  SubtitleQuery query, {
+  required bool rar,
+}) async {
   if (!Platform.isMacOS) throw const EmbyViewFailure('此设备不支持该字幕压缩格式');
+  final temp = await Directory.systemTemp.createTemp('ev_subtitle_archive_');
+  try {
+    final input = await File(
+      path.join(temp.path, rar ? 'input.rar' : 'input.7z'),
+    ).writeAsBytes(bytes);
+    final listing = await _readMacTar(['-tf', input.path]);
+    final name = _archiveMember(query, utf8.decode(listing).split('\n'));
+    final literal = name.replaceAllMapped(
+      RegExp(r'[\\*?\[]'),
+      (match) => '\\${match[0]}',
+    );
+    return (name, await _readMacTar(['-xOf', input.path, '--', literal]));
+  } finally {
+    await temp.delete(recursive: true);
+  }
+}
+
+Future<Uint8List> _readMacTar(List<String> args) async {
   final process = await Process.start('/usr/bin/tar', args);
   try {
-    final drain = process.stderr.drain<void>();
-    final output = _collect(process.stdout, _fileLimit);
-    process.stdin.add(bytes);
-    final input = process.stdin.close();
-    final [_, _, data, status] = await Future.wait<Object?>([
-      input,
-      drain,
-      output,
+    final [_, data, status] = await Future.wait<Object?>([
+      process.stderr.drain<void>(),
+      _collect(process.stdout, _fileLimit),
       process.exitCode,
     ], eagerError: true).timeout(_requestTimeout);
     if (status != 0) throw const EmbyViewFailure('字幕压缩包无法打开');
     return data as Uint8List;
   } finally {
     process.kill();
+  }
+}
+
+// Only a selected, bounded member is read. Neither archive-supplied names nor
+// its directory tree are passed to the media-directory store as output paths.
+Future<(String, Uint8List)> _readAndroidArchive(
+  Uint8List bytes,
+  SubtitleQuery query, {
+  required bool rar,
+}) async {
+  final temp = await (await getTemporaryDirectory()).createTemp(
+    'ev_subtitle_archive_',
+  );
+  try {
+    final input = await File(
+      path.join(temp.path, rar ? 'input.rar' : 'input.7z'),
+    ).writeAsBytes(bytes);
+    late final List<String> names;
+    if (rar) {
+      final result = await Rar.listRarContents(rarFilePath: input.path);
+      if (result['success'] != true) throw const EmbyViewFailure('字幕压缩包无法打开');
+      names = (result['files'] as List).cast<String>();
+    } else {
+      names = await ArchiveExtract.list7zMembers(input.path, _fileLimit);
+    }
+    final name = _archiveMember(query, names);
+    late final Uint8List? content;
+    if (rar) {
+      final output = File(path.join(temp.path, 'selected'));
+      if (!await Rar.extractMember(
+        archivePath: input.path,
+        member: name,
+        outputPath: output.path,
+        maxBytes: _fileLimit,
+      )) {
+        throw const EmbyViewFailure('字幕压缩包无法打开');
+      }
+      content = await _collect(output.openRead(), _fileLimit);
+    } else {
+      content = await ArchiveExtract.read7zMember(input.path, name, _fileLimit);
+    }
+    if (content == null || content.isEmpty || content.length > _fileLimit)
+      throw const EmbyViewFailure('字幕压缩包无法打开');
+    return (name, content);
+  } on EmbyViewFailure {
+    rethrow;
+  } catch (_) {
+    throw const EmbyViewFailure('字幕压缩包无法打开');
+  } finally {
+    await temp.delete(recursive: true);
   }
 }

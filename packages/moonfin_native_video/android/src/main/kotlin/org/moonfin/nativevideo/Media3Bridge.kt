@@ -295,6 +295,35 @@ object Media3Bridge {
             return
         }
 
+        if (call.method == "openEmbyViewAudioOutputSettings") {
+            // Android TV's Settings often has no BLUETOOTH_SETTINGS handler,
+            // but exposes its accessory/pairing screen through CONNECT_INPUT.
+            val actions = listOf(
+                android.provider.Settings.ACTION_BLUETOOTH_SETTINGS,
+                "com.google.android.intent.action.CONNECT_INPUT",
+                "android.bluetooth.devicepicker.action.LAUNCH",
+            )
+            for (action in actions) {
+                try {
+                    appContext.startActivity(android.content.Intent(action)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    result.success(null)
+                    return
+                } catch (_: SecurityException) {
+                    if (android.os.Build.VERSION.SDK_INT >= 31 &&
+                        appContext.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) !=
+                        android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        result.error("AUDIO_OUTPUT_PERMISSION_REQUIRED", "打开系统蓝牙设置需要附近设备权限", null)
+                        return
+                    }
+                } catch (_: android.content.ActivityNotFoundException) {
+                    // Try the next system settings entry.
+                }
+            }
+            result.error("AUDIO_OUTPUT", "无法打开系统蓝牙设置", null)
+            return
+        }
+
         if (call.method == "setUiMetadata") {
             uiMetadata = normalizeUiMetadata(call.arguments as? Map<*, *>)
             activeView?.refreshNowPlayingMetadata()

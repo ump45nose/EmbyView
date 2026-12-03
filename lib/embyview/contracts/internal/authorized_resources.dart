@@ -8,6 +8,7 @@ final class AuthorizedArtworkRef implements ArtworkRef {
     required this.id,
     required this.cacheKey,
     required this.image,
+    this.sizedImage,
     this.aspectRatio,
     this.width,
     this.height,
@@ -19,6 +20,14 @@ final class AuthorizedArtworkRef implements ArtworkRef {
   final String cacheKey;
   @override
   final ImageProvider<Object> image;
+  final ImageProvider<Object> Function(int)? sizedImage;
+  @override
+  ImageProvider<Object> imageForWidth(int physicalWidth) {
+    if (physicalWidth <= 0)
+      throw ArgumentError.value(physicalWidth, 'physicalWidth');
+    return sizedImage?.call(physicalWidth) ?? image;
+  }
+
   @override
   final double? aspectRatio;
   @override

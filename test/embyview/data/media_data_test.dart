@@ -1,7 +1,6 @@
 // dart format width=120
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
@@ -10,7 +9,7 @@ import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/data/emby_media_data.dart';
 import 'package:moonfin/embyview/data/title_index.dart';
-import 'package:moonfin/embyview/data/media_mapper.dart' show embyAudioTechnicalLabel, embySubtitleQualifiers, records;
+import 'package:moonfin/embyview/data/media_mapper.dart' show MediaMapper, embyAudioTechnicalLabel, embySubtitleQualifiers, records;
 import 'package:server_core/server_core.dart';
 import 'package:server_emby/server_emby.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -215,10 +214,66 @@ void main() {
     expect(embyAudioTechnicalLabel(null), isNull);
   });
 
-  test('macOS system transliteration supplies the shared Chinese sort and initials', () {
-    final key = TitleKey('盗梦空间', MacPinyin.transliterate);
-    expect([key.sort, key.initials, key.letter], ['daomengkongjian', 'dmkj', 'D']);
-  }, skip: !Platform.isMacOS);
+  test('shared title rules group Chinese phrases, mixed titles, Latin and numbers', () {
+    final examples = {
+      '盗梦空间': ['daomengkongjian', 'dmkj', 'D'],
+      '重庆森林': ['chongqingsenlin', 'cqsl', 'C'],
+      '银行': ['yinhang', 'yh', 'Y'],
+      'Alpha Beta': ['alphabeta', 'ab', 'A'],
+      '123': ['123', '1', '#'],
+      'A计划': ['ajihua', 'ajh', 'A'],
+    };
+    for (final entry in examples.entries) {
+      final key = TitleKey(entry.key, SharedPinyin.transliterate);
+      expect([key.sort, key.initials, key.letter], entry.value);
+    }
+  });
+
+  test('C1.22 artwork width requests retain authorization and candidate identity', () {
+    final row = {'Id': 'media', 'ImageTags': {'Primary': 'p', 'Thumb': 't', 'Logo': 'l'}, 'BackdropImageTags': ['b']};
+    final mapper = MediaMapper(server: 'https://example.test', user: 'first', token: 'test');
+    final other = MediaMapper(server: 'https://example.test', user: 'other', token: 'test2');
+    final expectedDefaults = {
+      'Backdrop': '${MediaMapper.cardBackdropMaxWidth}',
+      'Primary': '${MediaMapper.primaryPosterMaxWidth}',
+      'Thumb': '${MediaMapper.thumbMaxWidth}',
+      'Logo': '${MediaMapper.logoMaxWidth}',
+    };
+    for (final type in ['Backdrop', 'Primary', 'Thumb', 'Logo']) {
+      final ref = mapper.image(row, type)!;
+      final normal = ref.image as CachedNetworkImageProvider;
+      final resized = ref.imageForWidth(3840) as CachedNetworkImageProvider;
+      final defaultUri = Uri.parse(normal.url);
+      final resizedUri = Uri.parse(resized.url);
+      expect(defaultUri.queryParameters['maxWidth'], expectedDefaults[type]);
+      expect(resizedUri.path, defaultUri.path);
+      expect(resizedUri.queryParameters, {...defaultUri.queryParameters, 'maxWidth': '3840'});
+      expect(resized.headers?['X-Emby-Token'], normal.headers?['X-Emby-Token']);
+      expect(ref.imageForWidth(960), isNot(resized));
+      expect(other.image(row, type)!.imageForWidth(3840), isNot(resized));
+      expect(() => ref.imageForWidth(0), throwsArgumentError);
+    }
+    final chapter = mapper.chapterImage('media', 1, 'tag')!;
+    expect(Uri.parse((chapter.image as CachedNetworkImageProvider).url).queryParameters['maxWidth'], '480');
+    expect(Uri.parse((chapter.imageForWidth(600) as CachedNetworkImageProvider).url).queryParameters['maxWidth'], '600');
+  });
+  test('old on-disk macOS title keys migrate to the shared mapping', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+    await f.data.search('dmkj');
+    final prefs = await SharedPreferences.getInstance();
+    final cacheKey = prefs.getKeys().singleWhere((key) => !key.endsWith('.terms'));
+    final saved = jsonDecode(prefs.getString(cacheKey)!) as Map;
+    saved.remove('titleMapping');
+    for (final row in saved['rows'] as List) {
+      if (row['raw']['Id'] == 'b') row['latin'] = 'obsolete';
+    }
+    await prefs.setString(cacheKey, jsonEncode(saved));
+    f.data.dispose();
+    final restored = EmbyMediaData(client: f.client);
+    addTearDown(restored.dispose);
+    expect((await restored.search('dmkj')).bestMatch?.id, 'b');
+  });
   test('title and random snapshots preserve page order; deletion and session changes revoke access', () async {
     final f = Fixture();
     addTearDown(f.dispose);
