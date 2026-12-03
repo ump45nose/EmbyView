@@ -73,6 +73,15 @@ class EmbyViewAudioRouteStateTest {
         assertTrue(evAllowsEncodedOutput(null, true))
     }
 
+    @Test fun stereoDownmixFollowsTheRequestedRouteBeforeTheOldTrackMoves() {
+        assertEquals("bluetooth", evAudioOutputKind("bluetooth", "hdmi", false))
+        assertEquals("hdmi", evAudioOutputKind("hdmi", "bluetooth", true))
+        assertEquals("speaker", evAudioOutputKind("speaker", "bluetooth", true))
+        assertEquals("bluetooth", evAudioOutputKind(null, null, true))
+        assertEquals("hdmi", evAudioOutputKind(null, "hdmi", false))
+        assertNull(evAudioOutputKind(null, null, false))
+    }
+
     @Test fun bluetoothWithoutStableAddressCanBeSelectedButNeverRemembered() {
         val state = EvAudioRouteState(listOf(a))
         val anonymous = EvAudioDevice("transient", "Headphones", "bluetooth", rememberable = false)

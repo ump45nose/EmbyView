@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_focus_style.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_hold_scroll.dart';
 
@@ -68,6 +71,9 @@ class EvTvNavController extends ChangeNotifier {
   int _nextId = 1;
   bool _disposed = false;
   final ValueNotifier<bool> _topBarHidden = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _returnArtworkDeferred = ValueNotifier<bool>(false);
+  Timer? _returnArtworkTimer;
+  ValueListenable<bool> get returnArtworkDeferred => _returnArtworkDeferred;
 
   List<EvTvRouteEntry> get stack => List<EvTvRouteEntry>.unmodifiable(_stack);
   EvTvRouteEntry get currentEntry => _stack.last;
@@ -123,6 +129,13 @@ class EvTvNavController extends ChangeNotifier {
 
   bool pop({bool toRoot = false}) {
     if (_disposed || _stack.length <= 1) return false;
+    // Restore focus and draw the already-resident page before starting a new
+    // image decode/upload. Consecutive Back presses extend the same gate.
+    _returnArtworkTimer?.cancel();
+    _returnArtworkDeferred.value = true;
+    _returnArtworkTimer = Timer(EvDurations.medium, () {
+      if (!_disposed) _returnArtworkDeferred.value = false;
+    });
     _topBarHidden.value = false;
     if (toRoot) { while (_stack.length > 1) { _stack.removeLast().dispose(); } }
     else { _stack.removeLast().dispose(); }
@@ -181,6 +194,8 @@ class EvTvNavController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _returnArtworkTimer?.cancel();
+    _returnArtworkDeferred.dispose();
     if (_modals.isNotEmpty) { _idle?.setBlocked(IdleBlock.modal, false); _modals.clear(); }
     for (final e in _stack) { e.dispose(); }
     _stack.clear();

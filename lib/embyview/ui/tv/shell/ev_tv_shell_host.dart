@@ -9,6 +9,7 @@ import 'package:moonfin/embyview/ui/tv/focus/ev_tv_focus_style.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_hold_scroll.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_keys.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_scale.dart';
+import 'package:moonfin/embyview/ui/tv/kit/ev_tv_artwork.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_shared.dart';
 import 'package:moonfin/embyview/ui/tv/shell/ev_tv_avatar_menu.dart';
 import 'package:moonfin/embyview/ui/tv/shell/ev_tv_nav.dart';
@@ -256,7 +257,10 @@ class EvTvShellHostState extends State<EvTvShellHost> {
         canPop: false, onPopInvokedWithResult: (didPop, _) { if (!didPop) handleBack(); },
         child: Listener(
           behavior: HitTestBehavior.translucent, onPointerDown: (_) => _saverActive ? _wakeSaver() : widget.services.idle?.activity(),
-          child: EvThemeScope(preferences: widget.services.preferences, clock: widget.themeClock, child: Builder(builder: _buildBody)),
+          child: EvTvReturnArtworkGate(
+            deferred: _nav.returnArtworkDeferred,
+            child: EvThemeScope(preferences: widget.services.preferences, clock: widget.themeClock, child: Builder(builder: _buildBody)),
+          ),
         ),
       ),
     ),

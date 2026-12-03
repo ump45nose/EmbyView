@@ -38,9 +38,11 @@ import 'playback/moonfin_playback.dart';
 import 'playback/native_playback.dart';
 import 'playback/media3_native_playback.dart';
 import 'playback/android_immersion.dart';
+import 'ui/tv/focus/ev_tv_hold_scroll.dart';
 import 'ui/tv/kit/ev_tv_shader_warmup.dart';
+import 'ui/tv/learning/learning.dart';
 import 'ui/tv/login/login.dart';
-import 'ui/tv/player/ev_tv_player_placeholder.dart';
+import 'ui/tv/player/player.dart';
 import 'ui/tv/shell/shell.dart';
 import 'prefs/account_idle.dart';
 import 'prefs/machine_preferences.dart';
@@ -155,8 +157,11 @@ final embyViewRegistration = _registerStageFive(
 );
 final embyViewTvRegistration = _registerTv(
   EmbyViewRegistration()
-    ..tvPlayer = ((context, session, {origin, art}) =>
-        EvTvPlayerPlaceholder(session: session))
+    ..tvPlayer = ((context, session, {origin, art}) => EvTvPlayerPage(
+      session: session,
+      services: EvTvScope.maybeOf(context)?.services ?? installedEmbyViewEntry?.services,
+      art: art,
+    ))
     ..stageTwoSubtitles = (services) => services.subtitles,
 );
 
@@ -228,7 +233,17 @@ class _EmbyViewTvAppHostState extends State<_EmbyViewTvAppHost> {
     );
   }
 
-  bool _handleTvBack() => _hostKey.currentState?.handleBack() ?? false;
+  bool _handleTvBack() {
+    final player = EvPlayer.activePlayerActions;
+    if (player != null) {
+      final backHandler = player.handleBack ?? player.closePlayer;
+      if (backHandler != null) {
+        backHandler();
+        return true;
+      }
+    }
+    return _hostKey.currentState?.handleBack() ?? false;
+  }
 
   @override
   void dispose() {
@@ -330,7 +345,19 @@ Widget _buildTvAppHost(
 );
 
 EmbyViewRegistration _registerTv(EmbyViewRegistration registration) {
+  evTvRegisterLearningSlots();
   registration.tvHome = (context, services) => _buildTvAppHost(context, services);
+  registration.tvLearning = (context, services) => EvThemeScope(
+    preferences: services.preferences,
+    child: EvTvVocabPage(
+      services: services,
+      onBack: () {
+        final nav = Navigator.maybeOf(context);
+        if (nav != null && nav.canPop()) { nav.pop(); return; }
+        GoRouter.maybeOf(context)?.go(embyViewHomePath);
+      },
+    ),
+  );
   registration.tvLogin = (context, services, {required initialStep, serverId}) =>
       EmbyViewTvLoginHost(
         services: services,
@@ -396,6 +423,19 @@ EmbyViewRegistration _registerTv(EmbyViewRegistration registration) {
     GoRoute(
       path: 'users',
       builder: (_, _) => tvHost(const EvTvUsersRoute()),
+    ),
+    GoRoute(
+      path: 'learning',
+      builder: (context, _) => ValueListenableBuilder<EmbyViewEntry?>(
+        valueListenable: _installedEntry,
+        builder: (ctx, entry, _) {
+          final services = entry?.services;
+          if (services == null || registration.tvLearning == null) {
+            return const SizedBox.shrink();
+          }
+          return registration.tvLearning!(ctx, services);
+        },
+      ),
     ),
   ]);
   return registration;
@@ -1864,9 +1904,38 @@ class EmbyViewEntry extends ChangeNotifier {
             openPlayer: registration.tvPlayer == null ? null :
                 (context, target, {origin, art}) async {
                   if (_closed || revision != _revision || !identical(_session, created)) return;
-                  await EvPlayer.open(context, target,
-                    origin: origin, art: art, playback: created.playback,
-                    builder: registration.tvPlayer);
+                  final tvScope = EvTvScope.maybeOf(context);
+                  final baseBuilder = registration.tvPlayer!;
+                  await EvPlayer.open(
+                    context,
+                    target,
+                    origin: origin,
+                    art: art,
+                    playback: created.playback,
+                    builder: (innerCtx, session, {origin, art}) {
+                      if (tvScope != null && EvTvScope.maybeOf(innerCtx) == null) {
+                        return EvTvHoldScrollScope(
+                          controller: tvScope.holdScroll,
+                          child: EvTvScope(
+                            services: tvScope.services,
+                            nav: tvScope.nav,
+                            holdScroll: tvScope.holdScroll,
+                            requestTopBarFocus: tvScope.requestTopBarFocus,
+                            reportActivity: tvScope.reportActivity,
+                            child: Builder(
+                              builder: (scopedCtx) => baseBuilder(
+                                scopedCtx,
+                                session,
+                                origin: origin,
+                                art: art,
+                              ),
+                            ),
+                          ),
+                        );
+                      }
+                      return baseBuilder(innerCtx, session, origin: origin, art: art);
+                    },
+                  );
                 },
           );
           EvDiagnosticsLog.instance.record(

@@ -10,7 +10,7 @@ class EvTvScale {
   static const double designWidth = 1920.0, designHeight = 1080.0;
   static const double safeHorizontalDu = 96.0, safeVerticalDu = 54.0;
   static const double minAuxFontDu = 19.0, minBodyFontDu = 22.0;
-  static const int defaultImageCacheEntries = 240, defaultImageCacheBytes = 96 * 1024 * 1024;
+  static const int defaultImageCacheEntries = 320, defaultImageCacheBytes = 128 * 1024 * 1024;
 
   factory EvTvScale.fromViewport(Size viewport, {double devicePixelRatio = 1.0}) => EvTvScale._(
     Size(viewport.width > 0 ? viewport.width : designWidth, viewport.height > 0 ? viewport.height : designHeight),
@@ -25,8 +25,8 @@ class EvTvScale {
   /// Caps Flutter's decoded image cache for 32-bit TV memory budgets.
   static void configureImageCache({int maxEntries = defaultImageCacheEntries, int maxBytes = defaultImageCacheBytes}) {
     final c = PaintingBinding.instance.imageCache;
-    if (c.maximumSize > maxEntries) c.maximumSize = maxEntries;
-    if (c.maximumSizeBytes > maxBytes) c.maximumSizeBytes = maxBytes;
+    c.maximumSize = maxEntries;
+    c.maximumSizeBytes = maxBytes;
   }
 
   final Size viewport;

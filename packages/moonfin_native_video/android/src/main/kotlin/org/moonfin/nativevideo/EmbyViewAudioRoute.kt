@@ -58,7 +58,7 @@ private fun describe(device: AudioDeviceInfo): EvAudioDevice? {
 }
 
 @UnstableApi
-internal class EmbyViewAudioRoute(context: Context) {
+internal class EmbyViewAudioRoute(context: Context, private val onRouteChanged: () -> Unit) {
     private val manager = context.getSystemService(AudioManager::class.java)
     private val storage = context.getSharedPreferences("embyview.audioOutput.v1", Context.MODE_PRIVATE)
     private val state = EvAudioRouteState(readHistory())
@@ -116,7 +116,7 @@ internal class EmbyViewAudioRoute(context: Context) {
                     .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
                     .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE).build())
                     ?.any { evAudioKind(it.type) == "bluetooth" } == true
-            }.getOrDefault(false) else false
+            }.getOrDefault(false) else runCatching { manager?.isBluetoothA2dpOn == true }.getOrDefault(false)
             setPreferred(device, player)
         }
     }
@@ -169,6 +169,7 @@ internal class EmbyViewAudioRoute(context: Context) {
     private fun setPreferred(device: AudioDeviceInfo?, player: ExoPlayer) {
         preferred = device
         if (Build.VERSION.SDK_INT < 23) return
+        onRouteChanged()
         player.setPreferredAudioDevice(device)
         // The preferred-device message and this invalidation are queued on the
         // same playback looper. Media3 re-queries AudioCapabilities on that
@@ -192,6 +193,7 @@ internal class EmbyViewAudioRoute(context: Context) {
         val bluetooth = routed?.let { evAudioKind(it.type) == "bluetooth" }
         if (bluetooth != null && bluetoothRoute != bluetooth) {
             bluetoothRoute = bluetooth
+            onRouteChanged()
             provider?.invalidate(player)
         }
         val outcome = state.observe(devices.keys.toList(), fact, SystemClock.elapsedRealtime())
@@ -235,9 +237,16 @@ internal class EmbyViewAudioRoute(context: Context) {
         if (wire != lastWire) { lastWire = wire; Media3Bridge.emitEvent(wire) }
     }
 
+    val outputKind: String?
+        get() = evAudioOutputKind(
+            preferred?.let { evAudioKind(it.type) },
+            opened.get()?.track?.let { runCatching { it.routedDevice }.getOrNull() }
+                ?.let { evAudioKind(it.type) },
+            bluetoothRoute,
+        )
+
     private fun preferredKind(config: AudioOutputProvider.FormatConfig): String? =
-        (preferred ?: config.preferredDevice)?.let { evAudioKind(it.type) }
-            ?: if (bluetoothRoute) "bluetooth" else null
+        config.preferredDevice?.let { evAudioKind(it.type) } ?: outputKind
 
     /** Media3's stock provider still probes actual route capabilities. The only
      * extra veto is encoded/offloaded audio on Bluetooth. */

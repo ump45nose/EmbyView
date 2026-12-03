@@ -52,6 +52,8 @@ import com.google.android.gms.common.images.WebImage
 import com.ryanheise.audioservice.AudioServiceActivity
 import com.ryanheise.audioservice.AudioServicePlugin
 import com.ryanheise.audioservice.AudioServiceState
+import io.flutter.embedding.android.RenderMode
+import io.flutter.embedding.android.TransparencyMode
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.plugin.common.EventChannel
@@ -61,6 +63,7 @@ import kotlin.concurrent.thread
 
 import android.hardware.input.InputManager
 import org.flame_engine.gamepads_android.GamepadsCompatibleActivity
+import org.moonfin.nativevideo.Media3TvSurfaceHost
 
 class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
 
@@ -313,6 +316,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         rememberLeanbackLaunch(this, intent)
         discardHeadlessEngine()
         super.onCreate(savedInstanceState)
+        tvSurfaceHost?.prepareBrowsing()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching { window.colorMode = ActivityInfo.COLOR_MODE_HDR }
         }
@@ -368,10 +372,34 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     // Null travels back to Dart as "ask again" rather than as "not a TV".
     private fun isTvDevice(): Boolean? = isTelevisionOrNull(this)
 
+    // Keep the GPU-backed Flutter surface. The TV host switches its format
+    // only while video is mounted. Phone layouts keep their original setup.
+    private val layeredTvPlayback by lazy {
+        packageName == "io.github.ump45nose.embyview" &&
+            isTelevision(this) && supportsTouchLayoutOrNull(this) != true
+    }
+    private var tvSurfaceHost: Media3TvSurfaceHost? = null
+    private var tvPlayerBackDownTime = -1L
+    private var tvPlayerBackUpTime = -1L
+
+    override fun getRenderMode(): RenderMode =
+        if (layeredTvPlayback) RenderMode.surface else super.getRenderMode()
+
+    override fun getTransparencyMode(): TransparencyMode = when {
+        // Before R, SurfaceView's z-order cannot be changed once attached.
+        layeredTvPlayback && Build.VERSION.SDK_INT < Build.VERSION_CODES.R -> TransparencyMode.transparent
+        layeredTvPlayback -> TransparencyMode.opaque
+        else -> super.getTransparencyMode()
+    }
+
     private var embyLearningSpeech: EmbyLearningSpeechChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        tvSurfaceHost?.close()
+        tvSurfaceHost = if (layeredTvPlayback) {
+            Media3TvSurfaceHost(this, flutterEngine.dartExecutor.binaryMessenger)
+        } else null
         engineHandedToActivity = flutterEngine
         installEmbySmbChannel(flutterEngine)
         embyLearningSpeech?.close()
@@ -947,6 +975,17 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     // Gamepad API -- goes through GameInputRouter, captured here at the top
     // of the dispatch chain before any view sees it.
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (layeredTvPlayback && event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+                event.downTime != tvPlayerBackDownTime) {
+                // Preserve the owning route across Flutter's redispatch of
+                // the same Android key and the route's asynchronous teardown.
+                tvPlayerBackDownTime = if (tvSurfaceHost?.isPlaybackMounted == true) event.downTime else -1L
+                tvPlayerBackUpTime = -1L
+            } else if (event.action == KeyEvent.ACTION_UP && event.downTime == tvPlayerBackDownTime) {
+                tvPlayerBackUpTime = event.eventTime
+            }
+        }
         val pad = nativePad
         if (pad != null && pad.active && pad.onKey(event)) return true
         if (gameInputRouter.onKeyEvent(event)) return true
@@ -967,6 +1006,20 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         // casts this Activity to GamepadsCompatibleActivity and calls it
         // unconditionally, so the interface member must remain implemented.
         return super.dispatchKeyEvent(ModifierScanCodePolicy.forFlutter(event))
+    }
+
+    @Deprecated("Legacy back callback is still used by Android TV remotes")
+    override fun onBackPressed() {
+        // Android 12 may deliver a system pop after the player's Flutter
+        // key-down already closed its route. Consume that physical key's
+        // duplicate callback, not the next independent Back press.
+        if (layeredTvPlayback && tvPlayerBackUpTime >= 0L &&
+            SystemClock.uptimeMillis() - tvPlayerBackUpTime in 0L..500L) {
+            tvPlayerBackDownTime = -1L
+            tvPlayerBackUpTime = -1L
+            return
+        }
+        super.onBackPressed()
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
@@ -1156,6 +1209,8 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     }
 
     override fun onDestroy() {
+        tvSurfaceHost?.close()
+        tvSurfaceHost = null
         embyLearningSpeech?.close()
         embyLearningSpeech = null
         discoveryMulticastLock?.let { if (it.isHeld) it.release() }

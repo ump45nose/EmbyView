@@ -58,6 +58,7 @@ class Media3PlayerBackend extends PlayerBackend
     _evAdditionalSubtitles = subtitles;
   }
   int? _nextEvGeneration, _evGeneration, _evSourceToken;
+  bool _evTunnelingEnabledByDefault = false;
   String _evFrameRateMode = 'off';
   Future<void> setEmbyViewFrameRateMode(String mode) async {
     _evFrameRateMode = mode;
@@ -68,8 +69,11 @@ class Media3PlayerBackend extends PlayerBackend
       });
     }
   }
-  void configureNextEmbyViewSource(int generation) {
+  void configureNextEmbyViewSource(int generation, {
+    bool tunnelingEnabledByDefault = false,
+  }) {
     _nextEvGeneration = generation;
+    _evTunnelingEnabledByDefault = tunnelingEnabledByDefault;
     _evFrameRateMode = 'off';
     _evGeneration = null;
     _evSourceToken = null;
@@ -654,6 +658,9 @@ class Media3PlayerBackend extends PlayerBackend
           'retried untunneled for this session',
           level: LogLevel.warning,
         );
+      case 'tunnelingRestoredOnAudioRouteChange':
+        _sessionTunnelingDisabled = false;
+        _diag('Media3: retrying tunneling on the new audio output');
       case 'stereoDownmixReset':
         _diag(
           'Media3: sticky stereo downmix cleared '
@@ -1434,9 +1441,11 @@ class Media3PlayerBackend extends PlayerBackend
       payload['preferredTextLanguage']?.toString() ??
           _prefs.get(UserPreferences.defaultSubtitleLanguage),
     );
-    final tunnelingDisabledByUser = _prefs.get(
-      UserPreferences.media3TunnelingDisabled,
-    );
+    final tunnelingDisabledByUser =
+        _evSourceToken != null && _evTunnelingEnabledByDefault &&
+            !_prefs.containsPreference(UserPreferences.media3TunnelingDisabled)
+        ? false
+        : _prefs.get(UserPreferences.media3TunnelingDisabled);
     _sessionTunnelingDisabled =
         _prefs.get(UserPreferences.tunnelingFallbackDisabled) ||
         tunnelingDisabledByUser;

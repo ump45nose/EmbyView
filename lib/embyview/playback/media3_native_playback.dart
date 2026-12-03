@@ -6,6 +6,7 @@ import 'package:moonfin_native_video/moonfin_native_video.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../playback/media3_player_backend.dart';
+import '../../util/platform_detection.dart';
 import '../contracts/playback.dart';
 import '../contracts/common.dart';
 import '../contracts/internal/playback_kernel.dart';
@@ -120,7 +121,10 @@ class Media3NativePlayback implements EmbyViewNativePlayback {
       sourceGeneration: sourceGeneration,
       frameRate: const FrameRateSnapshot(),
     );
-    backend.configureNextEmbyViewSource(sourceGeneration);
+    backend.configureNextEmbyViewSource(
+      sourceGeneration,
+      tunnelingEnabledByDefault: true,
+    );
   }
 
   @override
@@ -275,5 +279,7 @@ class _Media3SurfaceState extends State<_Media3Surface> {
 
   @override
   Widget build(BuildContext context) =>
-      Media3VideoView(role: 'main', onPlatformViewCreated: (_) => _zoom());
+      PlatformDetection.isAndroid && PlatformDetection.isTV && !PlatformDetection.canUsePhoneLayout
+          ? Media3TvVideoView(onAttached: _zoom)
+          : Media3VideoView(role: 'main', onPlatformViewCreated: (_) => _zoom());
 }

@@ -13,6 +13,51 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  for (final scenario in [
+    (name: 'Moonfin default', tv: false, stored: <String, Object>{}, disabled: true),
+    (name: 'TV default', tv: true, stored: <String, Object>{}, disabled: false),
+    (name: 'TV explicit opt out', tv: true, stored: <String, Object>{
+      'media3_tunneling_disabled': true,
+    }, disabled: true),
+    (name: 'TV failure fallback', tv: true, stored: <String, Object>{
+      'tunneling_fallback_disabled': true,
+    }, disabled: true),
+  ]) {
+    test('${scenario.name} preserves the stored preference and source boundary', () async {
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const control = MethodChannel('moonfin/media3_video_control');
+      const events = MethodChannel('moonfin/media3_video_events');
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(control, (call) async {
+        calls.add(call);
+        return null;
+      });
+      messenger.setMockMethodCallHandler(events, (_) async => null);
+      SharedPreferences.setMockInitialValues(scenario.stored);
+      final store = PreferenceStore();
+      await store.init();
+      final prefs = UserPreferences(store);
+      final backend = Media3PlayerBackend(prefs);
+      final native = Media3NativePlayback(backend);
+      addTearDown(() async {
+        await native.dispose();
+        backend.dispose();
+        prefs.dispose();
+        messenger.setMockMethodCallHandler(control, null);
+        messenger.setMockMethodCallHandler(events, null);
+      });
+      if (scenario.tv) native.configureNextSource(sourceGeneration: 1);
+      await backend.play({'url': 'file:///movie.mkv'});
+      expect(calls.lastWhere((c) => c.method == 'setDecoderPreferences')
+          .arguments['tunnelingDisabled'], scenario.disabled);
+      expect(prefs.containsPreference(UserPreferences.media3TunnelingDisabled),
+          scenario.stored.containsKey('media3_tunneling_disabled'));
+      // Returning to a legacy source restores its default without rewriting it.
+      await backend.play({'url': 'file:///moonfin.mkv'});
+      expect(calls.lastWhere((c) => c.method == 'setDecoderPreferences')
+          .arguments['tunnelingDisabled'], true);
+    });
+  }
   test('Media3 facts follow the source token and only real first frames; speed and sidecar registration preserve the source', () async {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -69,6 +114,8 @@ void main() {
       (url: 'file:///sub.srt', title: 'text', language: 'en', codec: 'srt'),
     ]);
     await backend.play({'url': 'file:///movie.mkv'});
+    expect(calls.lastWhere((c) => c.method == 'setDecoderPreferences')
+        .arguments['tunnelingDisabled'], false);
     final token = calls
         .lastWhere((c) => c.method == 'setSource')
         .arguments['evSourceToken'];

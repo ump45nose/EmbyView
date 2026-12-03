@@ -33,7 +33,7 @@ import 'package:moonfin/embyview/entry.dart';
 import 'package:moonfin/embyview/ui/login/ev_login_models.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 import 'package:moonfin/embyview/ui/wall/ev_wall_page.dart';
-import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_placeholder.dart';
+import 'package:moonfin/embyview/ui/tv/player/player.dart';
 import 'package:moonfin/embyview/ui/tv/shell/shell.dart';
 
 class _Accounts implements ev.EmbyViewAccounts {
@@ -262,6 +262,8 @@ class _TvSession extends Fake implements ev.PlaybackSession {
   @override
   ev.PlaybackSnapshot get snapshot => ev.PlaybackSnapshot(generation: 1, target: target, position: target.startAt!);
   @override
+  Stream<ev.PlaybackSnapshot> get changes => const Stream.empty();
+  @override
   Widget videoSurface({Key? key}) => const SizedBox(key: Key('tv_video_surface'));
   @override
   Future<void> close() async { ++closes; }
@@ -292,7 +294,11 @@ void main() {
     final playback = _TvPlayback();
     final registration = EmbyViewRegistration()
       ..tvHome = ((_, services) => EvTvAppHost(services: services))
-      ..tvPlayer = ((_, session, {origin, art}) => EvTvPlayerPlaceholder(session: session));
+      ..tvPlayer = ((ctx, session, {origin, art}) => EvTvPlayerPage(
+        session: session,
+        services: EvTvScope.maybeOf(ctx)?.services,
+        art: art,
+      ));
     final entry = (await tester.runAsync(() async {
       final value = EmbyViewEntry(
       preferences: _Preferences(), accounts: accounts,
@@ -315,7 +321,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(playback.opened, same(data.target));
     expect(find.byKey(const Key('tv_video_surface')), findsOneWidget);
-    await tester.tap(find.byTooltip('返回'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(playback.session!.closes, 1);
     expect(data.homeCalls, greaterThanOrEqualTo(1));

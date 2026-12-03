@@ -138,6 +138,32 @@ abstract final class EvTvShaderWarmup {
       canvas.drawImageRect(sample, src, const ui.Rect.fromLTWH(136, 156, 84, 44), ui.Paint()..filterQuality = ui.FilterQuality.medium);
       canvas.restore();
 
+      // Return to a retained wall/home: focused artwork is rasterized under
+      // a scaled rounded clip with a dark gradient and thin focused border.
+      canvas.save();
+      canvas.translate(8, 4);
+      canvas.scale(1.06, 1.06);
+      canvas.clipRRect(cardRect);
+      canvas.drawImageRect(sample, src, cardRect.outerRect, ui.Paint()..filterQuality = ui.FilterQuality.medium);
+      canvas.drawRRect(cardRect, ui.Paint()..shader = ui.Gradient.linear(
+        cardRect.outerRect.topLeft, cardRect.outerRect.bottomLeft,
+        const [ui.Color(0x00000000), ui.Color(0xA6000000)],
+      ));
+      canvas.drawRRect(cardRect, ui.Paint()..style = ui.PaintingStyle.stroke..strokeWidth = 2..color = const ui.Color(0xFFFFFFFF));
+      canvas.restore();
+
+      // Artwork arriving after a restored stage: clipped bilinear image
+      // crossfade composited with a source-in logo tint on the same layer.
+      canvas.save();
+      canvas.clipRRect(cardRect);
+      canvas.saveLayer(cardRect.outerRect, ui.Paint()..color = const ui.Color(0xCCFFFFFF));
+      canvas.drawImageRect(sample, src, cardRect.outerRect, ui.Paint()..filterQuality = ui.FilterQuality.medium);
+      canvas.drawImageRect(sample, src, const ui.Rect.fromLTWH(28, 132, 72, 25), ui.Paint()
+        ..filterQuality = ui.FilterQuality.medium
+        ..colorFilter = const ui.ColorFilter.mode(ui.Color(0x9E141413), ui.BlendMode.srcIn));
+      canvas.restore();
+      canvas.restore();
+
       // 8. Text / glyph shader (plain + shadowed).
       final pb = ui.ParagraphBuilder(ui.ParagraphStyle(fontSize: 18))
         ..pushStyle(ui.TextStyle(color: const ui.Color(0xFFFFFFFF), shadows: const [ui.Shadow(offset: ui.Offset(0, 2), blurRadius: 8, color: ui.Color(0x99000000))]))

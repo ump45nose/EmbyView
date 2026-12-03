@@ -593,6 +593,24 @@ class MediaMapper {
     return List.unmodifiable(out);
   }
 
+  String _episodeTitle(Json item, String title) {
+    final number = integer(item['IndexNumber']);
+    if (item['Type'] != 'Episode' || number == null) return title;
+    final normalized = title.trim().toLowerCase();
+    for (final path in [
+      item['Path'],
+      for (final source in (item['MediaSources'] as List? ?? const []))
+        if (source is Map) source['Path'],
+    ]) {
+      final file = _basename(path?.toString())?.toLowerCase();
+      if (file == null) continue;
+      final dot = file.lastIndexOf('.');
+      final stem = dot > 0 ? file.substring(0, dot) : file;
+      if (normalized == file || normalized == stem) return '第 $number 集';
+    }
+    return title;
+  }
+
   MediaCard card(Json item, {String? library, Json? parent, List<Json> collection = const []}) {
     final media = aggregate(item);
     final data = item['UserData'] as Map? ?? const {};
@@ -606,7 +624,7 @@ class MediaMapper {
       id: item['Id'].toString(),
       kind: kind,
       libraryId: library,
-      title: media.name,
+      title: _episodeTitle(item, media.name),
       year: media.productionYear,
       score: media.communityRating,
       genres: media.genres,

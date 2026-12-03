@@ -9,12 +9,12 @@ import 'package:moonfin/embyview/ui/tv/kit/ev_tv_scale.dart';
 /// without real-time `BackdropFilter` blur (uses calibrated gradient + specular top edge).
 class EvTvGlass extends StatelessWidget {
   const EvTvGlass({
-    super.key, required this.child, this.solid = false, this.dimmed = false, this.borderRadius,
+    super.key, required this.child, this.solid = false, this.opaqueSolid = false, this.dimmed = false, this.borderRadius,
     this.padding, this.color, this.borderColor, this.blurSigma, this.shadows,
   });
 
   final Widget child;
-  final bool solid;
+  final bool solid, opaqueSolid;
   final bool dimmed;
   final BorderRadius? borderRadius;
   final EdgeInsetsGeometry? padding;
@@ -40,7 +40,9 @@ class EvTvGlass extends StatelessWidget {
             colors: solid
                 ? (isPaper
                     ? const [Color(0xFFFCFBF8), Color(0xFFF6F4EC)]
-                    : const [Color.fromRGBO(32, 32, 39, 0.97), Color.fromRGBO(21, 21, 26, 0.97)])
+                    : opaqueSolid
+                        ? const [Color(0xFF202027), Color(0xFF15151A)]
+                        : const [Color.fromRGBO(32, 32, 39, 0.97), Color.fromRGBO(21, 21, 26, 0.97)])
                 : (isPaper
                     ? [
                         Color.fromRGBO(252, 251, 248, dimmed ? 0.66 : 0.90),
@@ -155,6 +157,11 @@ class EvTvKeyCap extends StatelessWidget {
   final String label;
   final Widget? child;
 
+  Widget _triangle(double angle, EvTvScale scale, Color fg, {Key? key, double sizeDu = 13}) {
+    final icon = EvIcon(EvIcons.play, size: scale.dp(sizeDu), color: fg);
+    return angle == 0 ? KeyedSubtree(key: key, child: icon) : Transform.rotate(key: key, angle: angle, child: icon);
+  }
+
   Widget? _resolveGlyph(EvTheme theme, EvTvScale scale) {
     if (child != null) return child;
     final fg = theme.ink2;
@@ -174,10 +181,48 @@ class EvTvKeyCap extends StatelessWidget {
         ],
       );
     }
-    if (label == '▶') {
-      return EvIcon(EvIcons.play, key: const Key('ev_tv_keycap_right_glyph'), size: scale.dp(14), color: fg);
-    }
-    return null;
+    return switch (label) {
+      '▶' => EvIcon(EvIcons.play, key: const Key('ev_tv_keycap_right_glyph'), size: scale.dp(14), color: fg),
+      '◀' => _triangle(math.pi, scale, fg, key: const Key('ev_tv_keycap_left_glyph'), sizeDu: 14),
+      '▲' => _triangle(-math.pi / 2, scale, fg, key: const Key('ev_tv_keycap_up_glyph'), sizeDu: 14),
+      '▼' => _triangle(math.pi / 2, scale, fg, key: const Key('ev_tv_keycap_down_glyph'), sizeDu: 14),
+      '◀ ▶' || '◀▶' => Row(
+        key: const Key('ev_tv_keycap_lr_glyph'),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          _triangle(math.pi, scale, fg),
+          SizedBox(width: scale.dp(6)),
+          _triangle(0, scale, fg),
+        ],
+      ),
+      '▲ ▼' || '▲▼' => Row(
+        key: const Key('ev_tv_keycap_ud_glyph'),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          _triangle(-math.pi / 2, scale, fg),
+          SizedBox(width: scale.dp(6)),
+          _triangle(math.pi / 2, scale, fg),
+        ],
+      ),
+      '▼ / 返回' => Row(
+        key: const Key('ev_tv_keycap_down_back_glyph'),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          _triangle(math.pi / 2, scale, fg),
+          SizedBox(width: scale.dp(5)),
+          Text(
+            '/ 返回',
+            maxLines: 1,
+            softWrap: false,
+            style: theme.bodyStyle(scale.auxFont(19), fontWeight: FontWeight.w700, color: fg, height: 1.0),
+          ),
+        ],
+      ),
+      _ => null,
+    };
   }
 
   @override

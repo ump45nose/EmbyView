@@ -93,3 +93,8 @@ internal class EvAudioRouteState(initialHistory: List<EvAudioDevice> = emptyList
 }
 
 internal fun evAllowsEncodedOutput(kind: String?, probed: Boolean) = kind != "bluetooth" && probed
+
+// A requested route wins while the previous AudioTrack is still draining.
+// The system route is needed before the first track opens (including API <33).
+internal fun evAudioOutputKind(preferred: String?, routed: String?, bluetoothActive: Boolean): String? =
+    preferred ?: routed ?: if (bluetoothActive) "bluetooth" else null

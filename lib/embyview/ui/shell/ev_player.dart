@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:moonfin/util/platform_detection.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
@@ -102,8 +103,11 @@ abstract final class EvPlayer {
           final active = session;
           final customBuilder = builder ?? pageBuilder;
           final isOriginalTarget = identical(openingTarget, target);
+          final layeredTv = PlatformDetection.isAndroid && PlatformDetection.isTV &&
+              !PlatformDetection.canUsePhoneLayout;
           final route = PageRouteBuilder<PlayTarget>(
-            opaque: true, barrierColor: const Color(0xFF000000),
+            opaque: true,
+            barrierColor: layeredTv ? const Color(0x00000000) : const Color(0xFF000000),
             transitionDuration: EvDurations.normal, reverseTransitionDuration: EvDurations.normal,
             pageBuilder: (ctx, _, _) {
               Widget buildPage(BuildContext innerCtx) =>

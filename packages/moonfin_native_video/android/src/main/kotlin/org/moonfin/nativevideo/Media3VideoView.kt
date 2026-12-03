@@ -957,7 +957,7 @@ class Media3VideoView(
         }
     private var evRateRevision = 0
     private var evRatePendingSince = 0L
-    private val evAudioRoute = if (role == "main") EmbyViewAudioRoute(context) else null
+    private val evAudioRoute = if (role == "main") EmbyViewAudioRoute(context, ::onEmbyViewAudioRouteChanged) else null
     private var passthroughMode = Media3Bridge.passthroughMode()
     private var passthroughCodecs = Media3Bridge.passthroughCodecs()
     private var passthroughOutput = Media3Bridge.passthroughOutput()
@@ -1129,6 +1129,7 @@ class Media3VideoView(
     // Whether the open AudioTrack carries a bitstream rather than decoded PCM.
     private var audioTrackIsPassthrough = false
     private var sessionTunnelingDisabled = Media3Bridge.sessionTunnelingDisabledEnabled()
+    private var requestedTunnelingDisabled = sessionTunnelingDisabled
     private var currentAudioIsBitstream = false
     // True while the active audio track is TrueHD/MLP, which must never run
     // tunneled (see applyTrackSelectorForCurrentSource). Seeded from the
@@ -4501,7 +4502,7 @@ class Media3VideoView(
             externalSubtitleConfigurations.isNotEmpty()
         val shouldEnableTunneling =
             !isAudioContent &&
-                !hasExternalSubtitle &&
+                (embyViewSourceToken != null || !hasExternalSubtitle) &&
                 !sessionTunnelingDisabled &&
                 // Tunneled TrueHD/MLP passthrough can be silent with no sink
                 // exception on some AVR chains. Tunneling is only a latency
@@ -4611,6 +4612,7 @@ class Media3VideoView(
         }
 
         val nextTunnelingDisabled = args["tunnelingDisabled"] as? Boolean
+        if (nextTunnelingDisabled != null) requestedTunnelingDisabled = nextTunnelingDisabled
         if (nextTunnelingDisabled != null && sessionTunnelingDisabled != nextTunnelingDisabled) {
             sessionTunnelingDisabled = nextTunnelingDisabled
             Media3Bridge.setSessionTunnelingDisabledEnabled(nextTunnelingDisabled)
@@ -6090,13 +6092,29 @@ class Media3VideoView(
         // user's downmix preference survives it.
         deviceRequiresStereoDownmix = false
         stereoDownmixRetryAttemptedForCurrentSource = false
-        applyStereoDownmix(downmixToStereoPreference)
+        applyStereoDownmix(effectiveStereoDownmix())
         Media3Bridge.emitEvent(
             mapOf(
                 "event" to "stereoDownmixReset",
                 "reason" to "audioRouteChanged",
             ),
         )
+    }
+
+    // Matrices and the selector change before the route provider queues its
+    // capability reselect. Keep the same source, position and pause intent.
+    private fun onEmbyViewAudioRouteChanged() {
+        if (embyViewSourceToken == null || isDisposed || isPlayerReleased) return
+        deviceRequiresStereoDownmix = false
+        stereoDownmixRetryAttemptedForCurrentSource = false
+        applyStereoDownmix(effectiveStereoDownmix())
+        if (tunnelingRetryAttemptedForCurrentSource && !requestedTunnelingDisabled) {
+            tunnelingRetryAttemptedForCurrentSource = false
+            sessionTunnelingDisabled = false
+            Media3Bridge.setSessionTunnelingDisabledEnabled(false)
+            Media3Bridge.emitEvent(mapOf("event" to "tunnelingRestoredOnAudioRouteChange"))
+        }
+        applyTrackSelectorForCurrentSource()
     }
 
     /**
@@ -6584,7 +6602,8 @@ class Media3VideoView(
 
     /** The user's downmix preference, or the state a failure proved necessary. */
     private fun effectiveStereoDownmix(): Boolean =
-        downmixToStereoPreference || deviceRequiresStereoDownmix
+        downmixToStereoPreference || deviceRequiresStereoDownmix ||
+            (embyViewSourceToken != null && evAudioRoute?.outputKind == "bluetooth")
 
     /**
      * Enable or disable the stereo downmix on [channelMixingProcessor].

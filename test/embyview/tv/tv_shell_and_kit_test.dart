@@ -351,6 +351,12 @@ void main() {
                   EvTvChip(key: Key('chip_dv'), label: '杜比视界', highlighted: true),
                   EvTvKeyCap(key: Key('cap_pp'), label: '▶❚❚'),
                   EvTvKeyCap(key: Key('cap_right'), label: '▶'),
+                  EvTvKeyCap(key: Key('cap_left'), label: '◀'),
+                  EvTvKeyCap(key: Key('cap_up'), label: '▲'),
+                  EvTvKeyCap(key: Key('cap_down'), label: '▼'),
+                  EvTvKeyCap(key: Key('cap_lr'), label: '◀ ▶'),
+                  EvTvKeyCap(key: Key('cap_ud'), label: '▲ ▼'),
+                  EvTvKeyCap(key: Key('cap_down_back'), label: '▼ / 返回'),
                   EvTvKeyCap(key: Key('cap_ok'), label: 'OK'),
                 ],
               ),
@@ -376,14 +382,28 @@ void main() {
     expect(chip51.top, closeTo(chip4k.top, 4.0));
     expect(chip4k.top, closeTo(chipDv.top, 4.0));
 
-    // EvTvKeyCap renders monochrome vector glyphs for ▶❚❚ and ▶ instead of Unicode emoji text.
+    // EvTvKeyCap renders monochrome vector glyphs for ▶❚❚, ▶, ◀, ▲, ▼, ◀ ▶, ▲ ▼, ▼ / 返回 instead of Unicode emoji text.
     expect(find.byKey(const Key('ev_tv_keycap_play_pause_glyph')), findsOneWidget);
     expect(find.byKey(const Key('ev_tv_keycap_right_glyph')), findsOneWidget);
+    expect(find.byKey(const Key('ev_tv_keycap_left_glyph')), findsOneWidget);
+    expect(find.byKey(const Key('ev_tv_keycap_up_glyph')), findsOneWidget);
+    expect(find.byKey(const Key('ev_tv_keycap_down_glyph')), findsOneWidget);
+    expect(find.byKey(const Key('ev_tv_keycap_lr_glyph')), findsOneWidget);
+    expect(find.byKey(const Key('ev_tv_keycap_ud_glyph')), findsOneWidget);
+    expect(find.byKey(const Key('ev_tv_keycap_down_back_glyph')), findsOneWidget);
     expect(find.text('▶❚❚'), findsNothing);
     expect(find.text('▶'), findsNothing);
+    expect(find.text('◀'), findsNothing);
+    expect(find.text('▲'), findsNothing);
+    expect(find.text('▼'), findsNothing);
+    expect(find.text('◀ ▶'), findsNothing);
+    expect(find.text('▲ ▼'), findsNothing);
+    expect(find.text('▼ / 返回'), findsNothing);
     expect(find.text('OK'), findsOneWidget);
     expect(tester.getRect(find.byKey(const Key('cap_pp'))).width, lessThan(120));
     expect(tester.getRect(find.byKey(const Key('cap_right'))).width, lessThan(80));
+    expect(tester.getRect(find.byKey(const Key('cap_lr'))).width, lessThan(100));
+    expect(tester.getRect(find.byKey(const Key('cap_ud'))).width, lessThan(100));
 
     // EvTvPersonCard circle uses opaque theme.cardBg so white ringShadows don't bleed through.
     final circleContainer = tester.widget<Container>(

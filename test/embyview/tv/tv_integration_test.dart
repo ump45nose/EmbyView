@@ -9,7 +9,7 @@ import 'package:moonfin/embyview/entry.dart';
 import 'package:moonfin/embyview/prefs/account_idle.dart';
 import 'package:moonfin/embyview/ui/shell/ev_player.dart';
 import 'package:moonfin/embyview/ui/tv/kit/tv_kit.dart';
-import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_placeholder.dart';
+import 'package:moonfin/embyview/ui/tv/player/player.dart';
 
 import 'tv_test_helpers.dart';
 
@@ -317,6 +317,9 @@ class _IntSession extends Fake implements PlaybackSession {
   );
 
   @override
+  Stream<PlaybackSnapshot> get changes => const Stream.empty();
+
+  @override
   Widget videoSurface({Key? key}) => const SizedBox(key: Key('tv_video_surface'));
 
   @override
@@ -487,6 +490,8 @@ void main() {
       await pumpShort(tester);
       expect(EvPlayer.isOpening, isTrue);
       expect(find.byKey(const Key('tv_video_surface')), findsOneWidget);
+      final playerEl = tester.element(find.byKey(const Key('ev_tv_player_page')));
+      expect(EvTvHoldScrollScope.maybeOf(playerEl, listen: false), isNotNull);
       expect(playbackMap['alice']!.opened?.itemId, 'resume_a');
       expect(playbackMap['alice']!.session!.closes, 0);
 
@@ -681,7 +686,7 @@ void main() {
         });
       });
 
-      // Smoke-test tvPlayer keeps Stage 1/2 EvTvPlayerPlaceholder.
+      // Smoke-test tvPlayer mounts the Stage 3 EvTvPlayerPage.
       final dummySession = _IntSession(const PlayTarget(itemId: 'm_a1'));
       await tester.pumpWidget(
         _widgetsApp(
@@ -691,7 +696,7 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.byType(EvTvPlayerPlaceholder), findsOneWidget);
+      expect(find.byType(EvTvPlayerPage), findsOneWidget);
 
       // Smoke-test tvLogin standalone without GetIt registrations.
       await tester.pumpWidget(

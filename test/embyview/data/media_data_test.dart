@@ -229,6 +229,22 @@ void main() {
     }
   });
 
+  test('W1.9 replaces an episode filename with its episode number, not a real title', () {
+    final mapper = MediaMapper(server: 'https://example.test', user: 'viewer', token: 'test');
+    final row = <String, dynamic>{
+      'Id': 'ep6', 'Type': 'Episode', 'IndexNumber': 6,
+      'Path': '/shows/Yellowstone.S01E06.2160p.mkv',
+      'Name': 'Yellowstone.S01E06.2160p',
+    };
+    expect(mapper.card(row).title, '第 6 集');
+    expect(mapper.card({...row, 'Name': 'Yellowstone.S01E06.2160p.mkv'}).title, '第 6 集');
+    expect(mapper.card({...row, 'Name': 'The Remembering'}).title, 'The Remembering');
+    expect(mapper.card({...row, 'Type': 'Movie'}).title, 'Yellowstone.S01E06.2160p');
+    expect(mapper.card({...row, 'Path': null, 'MediaSources': [
+      {'Path': r'D:\shows\Yellowstone.S01E06.2160p.mkv'},
+    ]}).title, '第 6 集');
+  });
+
   test('C1.22 artwork width requests retain authorization and candidate identity', () {
     final row = {'Id': 'media', 'ImageTags': {'Primary': 'p', 'Thumb': 't', 'Logo': 'l'}, 'BackdropImageTags': ['b']};
     final mapper = MediaMapper(server: 'https://example.test', user: 'first', token: 'test');

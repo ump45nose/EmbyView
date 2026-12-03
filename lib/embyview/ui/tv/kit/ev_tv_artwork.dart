@@ -22,6 +22,17 @@ class EvTvArtworkGate extends InheritedWidget {
   bool updateShouldNotify(EvTvArtworkGate oldWidget) => !identical(oldWidget.deferred, deferred);
 }
 
+/// Independent outer gate for route returns, including art which opts out of
+/// the local A–Z/fast-scroll gate (e.g. a detail or home stage backdrop).
+class EvTvReturnArtworkGate extends InheritedWidget {
+  const EvTvReturnArtworkGate({super.key, required this.deferred, required super.child});
+  final ValueListenable<bool> deferred;
+  static ValueListenable<bool>? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<EvTvReturnArtworkGate>()?.deferred;
+  @override
+  bool updateShouldNotify(EvTvReturnArtworkGate oldWidget) => !identical(oldWidget.deferred, deferred);
+}
+
 /// TV artwork loader requesting `ArtworkRef.imageForWidth(physW)` + `ResizeImage`,
 /// deferring new fetches while fast scrolling or gated, without `LayoutBuilder`,
 /// `ImageFiltered`, or steady-state `Opacity`.
@@ -66,6 +77,7 @@ class _EvTvArtworkState extends State<EvTvArtwork> {
   String? _loadedKey;
   ValueListenable<bool>? _fastListenable;
   ValueListenable<bool>? _gateListenable;
+  ValueListenable<bool>? _returnListenable;
   bool _deferred = false;
 
   static String _planKey(ArtworkPlan p) =>
@@ -77,7 +89,8 @@ class _EvTvArtworkState extends State<EvTvArtwork> {
   }
 
   bool get _isDeferredNow =>
-      widget.deferDuringFastScroll && ((_fastListenable?.value ?? false) || (_gateListenable?.value ?? false));
+      (_returnListenable?.value ?? false) ||
+      (widget.deferDuringFastScroll && ((_fastListenable?.value ?? false) || (_gateListenable?.value ?? false)));
 
   @override
   void didChangeDependencies() {
@@ -113,6 +126,12 @@ class _EvTvArtworkState extends State<EvTvArtwork> {
       _gateListenable = nextGate;
       _gateListenable?.addListener(_onDeferChanged);
     }
+    final nextReturn = EvTvReturnArtworkGate.maybeOf(context);
+    if (!identical(_returnListenable, nextReturn)) {
+      _returnListenable?.removeListener(_onDeferChanged);
+      _returnListenable = nextReturn;
+      _returnListenable?.addListener(_onDeferChanged);
+    }
     _deferred = _isDeferredNow;
   }
 
@@ -139,6 +158,7 @@ class _EvTvArtworkState extends State<EvTvArtwork> {
   void dispose() {
     _fastListenable?.removeListener(_onDeferChanged);
     _gateListenable?.removeListener(_onDeferChanged);
+    _returnListenable?.removeListener(_onDeferChanged);
     super.dispose();
   }
 

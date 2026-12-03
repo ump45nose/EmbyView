@@ -140,6 +140,7 @@ object Media3Bridge {
     }
 
     private fun attachViewNow(view: Media3VideoView) {
+        if (!view.isReattachable()) return
         val oldView = activeView
         // A source that already landed on the outgoing main view moves with
         // the slot. Flutter can mount the replacement after setSource was

@@ -18,7 +18,8 @@ import '../data/diagnostics_exporter.dart';
 import '../data/media_mapper.dart';
 import '../subtitles/store/subtitle_selection_store.dart';
 import '../contracts/internal/playback_kernel.dart';
-import 'native_playback.dart' show NativePlaybackAudioInput;
+import 'native_playback.dart' show AetherNativePlayback, NativePlaybackAudioInput;
+import 'media3_native_playback.dart';
 import 'playback_diagnostics.dart';
 import 'playback_subtitle_input.dart';
 import 'playback_thumbnails.dart';
@@ -735,7 +736,8 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
       state.positionStream.listen((_) => _emit()),
       state.durationStream.listen((_) => _emit()),
       state.bufferStream.listen((_) => _emit()),
-      _owner.native.backend.downloadSpeedStream.listen((_) => _emit()),
+      if (_owner.native case final AetherNativePlayback aether)
+        aether.backend.downloadSpeedStream.listen((_) => _emit()),
       state.playingStream.listen((_) => _emit()),
       state.bufferingStream.listen((_) => _emit()),
       _manager.volumeStream.listen((_) => _emit()),
@@ -1205,7 +1207,13 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
         (duration != null && duration > const Duration(seconds: 5)
             ? duration - const Duration(seconds: 5)
             : null);
-    if (!_creditsShown && !_creditsDismissed && _next != null && credits != null && position >= credits) {
+    if (_acceptNativeEvents &&
+        !_manager.bringupState.phase.isInProgress &&
+        !_creditsShown &&
+        !_creditsDismissed &&
+        _next != null &&
+        credits != null &&
+        position >= credits) {
       _creditsShown = true;
     }
     final phase = _failed
@@ -1232,8 +1240,8 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
       duration: duration,
       bufferedUntil: state.buffer,
       downloadSpeedBytesPerSec:
-          _acceptNativeEvents && !_failed && !_ended
-          ? _owner.native.backend.downloadSpeedBytesPerSec
+          _acceptNativeEvents && !_failed && !_ended && _owner.native is AetherNativePlayback
+          ? (_owner.native as AetherNativePlayback).backend.downloadSpeedBytesPerSec
           : null,
       mediaSourceId: _subtitleSource?.mediaSourceId,
       quality: _quality,
@@ -1846,6 +1854,9 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
     );
     final choice = ++_subtitleChoice;
     _subtitleSelectionNotice = null;
+    if (_owner.native is Media3NativePlayback && trackId != _snapshot.selectedSubtitleId) {
+      _liveNativeSubtitle = null;
+    }
     // Cancel a decode immediately, not when this choice reaches the serialized
     // track-operation queue. Its eventual reply belongs to the retired choice.
     unawaited(_owner.native.supersedeExternalSubtitleSelection().catchError((Object _) {}));

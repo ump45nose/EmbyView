@@ -64,6 +64,14 @@ class _FakeSession implements PlaybackSession {
   @override
   Future<void> setAnime4kComparison(double? split) async {}
   @override
+  Future<void> skipIntro() async {}
+  @override
+  Future<void> toggleAudioOutput() async {}
+  @override
+  Future<void> selectAudioOutput(String deviceId) async {}
+  @override
+  Future<void> openAudioOutputSettings() async {}
+  @override
   Future<void> setPictureInPicture(bool enabled) async {}
   @override
   Future<void> setFullscreen(bool enabled) async {}
