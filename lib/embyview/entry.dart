@@ -195,6 +195,17 @@ bool _poppingTvPlayer = false;
 void _closeTvActivePlayer(BuildContext context) {
   if (!EvPlayer.isOpening) return;
   unawaited(EvPlayer.closeActiveSession());
+  final closePlayer = EvPlayer.activePlayerActions?.closePlayer;
+  if (closePlayer != null) {
+    if (WidgetsBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (EvPlayer.isOpening) EvPlayer.activePlayerActions?.closePlayer?.call();
+      });
+    } else {
+      closePlayer();
+    }
+    return;
+  }
   final nav = context.mounted ? Navigator.maybeOf(context, rootNavigator: true) : null;
   void popRoute() {
     if (_poppingTvPlayer || !EvPlayer.isOpening || nav == null || !nav.mounted || !nav.canPop()) return;

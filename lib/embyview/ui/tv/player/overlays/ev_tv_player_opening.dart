@@ -36,6 +36,7 @@ class EvTvPlayerOpeningOverlay extends StatefulWidget {
 }
 
 class _EvTvPlayerOpeningOverlayState extends State<EvTvPlayerOpeningOverlay> {
+  final FocusScopeNode _actionsScope = FocusScopeNode(debugLabel: 'ev_tv_player_opening_scope');
   final FocusNode _retryFocus = FocusNode(debugLabel: 'ev_tv_player_opening_retry');
   final FocusNode _backFocus = FocusNode(debugLabel: 'ev_tv_player_opening_back');
   Timer? _timer;
@@ -46,7 +47,11 @@ class _EvTvPlayerOpeningOverlayState extends State<EvTvPlayerOpeningOverlay> {
   int get _totalSec => widget.retryCountdownSeconds > 0 ? widget.retryCountdownSeconds : 30;
 
   @override
-  void initState() { super.initState(); _syncFailure(); }
+  void initState() {
+    super.initState();
+    FocusManager.instance.addLateKeyEventHandler(_handleFallbackKey);
+    _syncFailure();
+  }
 
   @override
   void didUpdateWidget(EvTvPlayerOpeningOverlay old) {
@@ -66,9 +71,14 @@ class _EvTvPlayerOpeningOverlayState extends State<EvTvPlayerOpeningOverlay> {
     _timer?.cancel(); _timer = null; _remaining = _totalSec;
     if (!widget.visible || !_failed) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !widget.visible || !_failed) return;
-      if (widget.onRetry != null && evTvFocusUsable(_retryFocus)) { _retryFocus.requestFocus(); }
-      else if (widget.onBack != null && evTvFocusUsable(_backFocus)) { _backFocus.requestFocus(); }
+      scheduleMicrotask(() {
+        if (!mounted || !widget.visible || !_failed) return;
+        if (widget.onRetry != null && evTvFocusUsable(_retryFocus)) {
+          _retryFocus.requestFocus();
+        } else if (widget.onBack != null && evTvFocusUsable(_backFocus)) {
+          _backFocus.requestFocus();
+        }
+      });
     });
     if (_rateLimited && widget.autoTickRetry) {
       _timer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -77,6 +87,27 @@ class _EvTvPlayerOpeningOverlayState extends State<EvTvPlayerOpeningOverlay> {
         else { _timer?.cancel(); _timer = null; setState(() => _remaining = _totalSec); widget.onRetry?.call(); }
       });
     }
+  }
+
+  KeyEventResult _handleFallbackKey(KeyEvent event) {
+    if (!mounted || !widget.visible || !_failed || ModalRoute.of(context)?.isCurrent == false) {
+      return KeyEventResult.ignored;
+    }
+    if (_retryFocus.hasFocus || _backFocus.hasFocus) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final a = EvTvGamepadMapper.resolveEvent(event, allowRepeat: true);
+    if (a == EvTvAction.left || a == EvTvAction.right || a == EvTvAction.up || a == EvTvAction.down) {
+      widget.onActivity?.call();
+      if (widget.onRetry != null && evTvFocusUsable(_retryFocus)) {
+        _retryFocus.requestFocus();
+        return KeyEventResult.handled;
+      }
+      if (widget.onBack != null && evTvFocusUsable(_backFocus)) {
+        _backFocus.requestFocus();
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
   }
 
   KeyEventResult _handleKey(bool isRetry, FocusNode _, KeyEvent event) {
@@ -106,7 +137,14 @@ class _EvTvPlayerOpeningOverlayState extends State<EvTvPlayerOpeningOverlay> {
   }
 
   @override
-  void dispose() { _timer?.cancel(); _retryFocus.dispose(); _backFocus.dispose(); super.dispose(); }
+  void dispose() {
+    FocusManager.instance.removeLateKeyEventHandler(_handleFallbackKey);
+    _timer?.cancel();
+    _retryFocus.dispose();
+    _backFocus.dispose();
+    _actionsScope.dispose();
+    super.dispose();
+  }
 
   String? _codeLine() {
     final f = widget.snapshot.failure, attempt = math.max(1, widget.retryAttempt);
@@ -188,16 +226,20 @@ class _EvTvPlayerOpeningOverlayState extends State<EvTvPlayerOpeningOverlay> {
                       ],
                       if (widget.onRetry != null || widget.onBack != null) ...[
                         SizedBox(height: scale.dp(30)),
-                        Row(mainAxisSize: MainAxisSize.min, children: [
-                          if (widget.onRetry != null)
-                            EvTvButton.primary(key: const Key('ev_tv_player_opening_retry'), focusNode: _retryFocus, autofocus: widget.visible && _failed, icon: EvIcons.refresh, label: '立即重试',
-                              onActivity: widget.onActivity, onKeyEvent: (n, e) => _handleKey(true, n, e),
-                              onPressed: () { _timer?.cancel(); _timer = null; widget.onRetry?.call(); }),
-                          if (widget.onRetry != null && widget.onBack != null) SizedBox(width: scale.dp(18)),
-                          if (widget.onBack != null)
-                            EvTvButton.secondary(key: const Key('ev_tv_player_opening_back'), focusNode: _backFocus, autofocus: widget.visible && _failed && widget.onRetry == null, label: '返回详情',
-                              onActivity: widget.onActivity, onKeyEvent: (n, e) => _handleKey(false, n, e), onPressed: widget.onBack),
-                        ]),
+                        FocusScope(
+                          node: _actionsScope,
+                          autofocus: widget.visible && _failed,
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            if (widget.onRetry != null)
+                              EvTvButton.primary(key: const Key('ev_tv_player_opening_retry'), focusNode: _retryFocus, autofocus: widget.visible && _failed, icon: EvIcons.refresh, label: '立即重试',
+                                onActivity: widget.onActivity, onKeyEvent: (n, e) => _handleKey(true, n, e),
+                                onPressed: () { _timer?.cancel(); _timer = null; widget.onRetry?.call(); }),
+                            if (widget.onRetry != null && widget.onBack != null) SizedBox(width: scale.dp(18)),
+                            if (widget.onBack != null)
+                              EvTvButton.secondary(key: const Key('ev_tv_player_opening_back'), focusNode: _backFocus, autofocus: widget.visible && _failed && widget.onRetry == null, label: '返回详情',
+                                onActivity: widget.onActivity, onKeyEvent: (n, e) => _handleKey(false, n, e), onPressed: widget.onBack),
+                          ]),
+                        ),
                       ],
                     ]),
                   ),

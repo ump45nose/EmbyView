@@ -131,12 +131,19 @@ abstract final class EvTvQa {
   }) async {
     if (run.ended || !context.mounted) return;
     if (EvPlayer.isOpening) {
-      closeActivePlayer?.call();
+      final closePlayer = EvPlayer.activePlayerActions?.closePlayer;
+      if (closePlayer != null) {
+        unawaited(EvPlayer.closeActiveSession());
+        closePlayer();
+      } else {
+        closeActivePlayer?.call();
+      }
       await EvPlayer.closeActiveSession();
       final deadline = DateTime.now().add(const Duration(seconds: 2));
       while (EvPlayer.isOpening && DateTime.now().isBefore(deadline)) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
+      await WidgetsBinding.instance.endOfFrame;
       if (run.ended || !context.mounted) return;
     }
     final start = run.spec.start;

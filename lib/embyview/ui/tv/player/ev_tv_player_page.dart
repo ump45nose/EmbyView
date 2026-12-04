@@ -154,18 +154,16 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
     FocusManager.instance.addLateKeyEventHandler(_handleKeyEvent);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (!_ctrl.isOpeningOverlayActive && !_ctrl.isCreditsActive) {
-        if (_ctrl.surface.value.kind == EvTvSurfaceKind.scrub) {
-          _controlsKey.currentState?.focusScrubBar();
-          return;
-        }
-        if (_ctrl.controlsVisible.value) {
-          _controlsKey.currentState?.focusButton(_ctrl.lastControlButtonId);
-          return;
-        }
+      if (!mounted || _ctrl.isOpeningOverlayActive || _ctrl.isCreditsActive) return;
+      if (_ctrl.surface.value.kind == EvTvSurfaceKind.scrub) {
+        _controlsKey.currentState?.focusScrubBar();
+        return;
       }
-      if (evTvFocusUsable(_rootFocus)) {
+      if (_ctrl.controlsVisible.value) {
+        _controlsKey.currentState?.focusButton(_ctrl.lastControlButtonId);
+        return;
+      }
+      if (!_ctrl.introPromptActive && evTvFocusUsable(_rootFocus)) {
         _rootFocus.requestFocus();
       }
     });
@@ -176,12 +174,16 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
   void _onOpeningChanged() {
     if (!mounted) return;
     final visible = _ctrl.isOpeningOverlayActive;
-    if (_wasOpeningVisible && !visible && _ctrl.controlsVisible.value && !_ctrl.isCreditsActive) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_ctrl.isOpeningOverlayActive && _ctrl.controlsVisible.value && !_ctrl.isCreditsActive) {
-          _controlsKey.currentState?.focusButton(_ctrl.lastControlButtonId);
-        }
-      });
+    if (_wasOpeningVisible && !visible && !_ctrl.isCreditsActive) {
+      if (_ctrl.controlsVisible.value) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_ctrl.isOpeningOverlayActive && _ctrl.controlsVisible.value && !_ctrl.isCreditsActive) {
+            _controlsKey.currentState?.focusButton(_ctrl.lastControlButtonId);
+          }
+        });
+      } else if (!_ctrl.introPromptActive) {
+        _focusRoot();
+      }
     }
     _wasOpeningVisible = visible;
   }

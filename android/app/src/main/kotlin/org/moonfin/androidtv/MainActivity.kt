@@ -317,6 +317,14 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Before super.onCreate, which starts the engine and picks its renderer.
         rememberLeanbackLaunch(this, intent)
+        val qa = qaCaseFrom(intent)
+        if (qa != null) {
+            pendingQa = qa
+            intent?.apply {
+                action = Intent.ACTION_MAIN
+                data = null
+            }
+        }
         discardHeadlessEngine()
         super.onCreate(savedInstanceState)
         tvSurfaceHost?.prepareBrowsing()
@@ -333,15 +341,22 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
             }
         }
         deepLinkFrom(intent)?.let { pendingDeepLink = it }
-        qaCaseFrom(intent)?.let { pendingQa = it }
         gameInputManager?.registerInputDeviceListener(gameInputDeviceListener, null)
     }
 
     override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        deepLinkFrom(intent)?.let { watchNextChannel?.invokeMethod("onDeepLink", it) }
         val qa = qaCaseFrom(intent)
+        val forwardedIntent = if (qa != null) {
+            Intent(intent).apply {
+                action = Intent.ACTION_MAIN
+                data = null
+            }
+        } else {
+            intent
+        }
+        super.onNewIntent(forwardedIntent)
+        setIntent(forwardedIntent)
+        deepLinkFrom(forwardedIntent)?.let { watchNextChannel?.invokeMethod("onDeepLink", it) }
         if (qa != null) {
             tvQaChannel?.invokeMethod("onCase", qa) ?: run { pendingQa = qa }
         } else if (intent.action == Intent.ACTION_MAIN) {

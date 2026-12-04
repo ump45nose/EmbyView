@@ -694,5 +694,129 @@ void main() {
       expect(ctrl.isOpeningOverlayActive, isTrue);
       expect(find.byKey(const Key('ev_tv_player_subtitle_pos')), findsNothing);
     });
+
+    testWidgets('opening error card mounted directly in failed phase keeps primaryFocus and focus ring on retry, moves to back on ArrowRight, and recovers lost focus', (tester) async {
+      configureTvTestViewport(tester);
+      final session = FakeTvPlaybackSession(sampleTvEpisodeSnapshot(
+        phase: PlaybackPhase.failed,
+        failure: const EmbyViewFailure(
+          '115 限流',
+          code: 'rateLimited115',
+          httpStatus: 403,
+          sourceLabel: '115 网盘',
+          isRateLimited: true,
+        ),
+      ));
+      addTearDown(session.close);
+      var closeCalls = 0;
+
+      await tester.pumpWidget(wrapTvPlayerTest(
+        EvTvPlayerPage(
+          session: session,
+          initialControlsVisible: false,
+          retryCountdownSeconds: 30,
+          autoTickRetry: false,
+          onClose: () => closeCalls++,
+        ),
+      ));
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      final retryFinder = find.byKey(const Key('ev_tv_player_opening_retry'));
+      final backFinder = find.byKey(const Key('ev_tv_player_opening_back'));
+      BoxDecoration buttonDecoration(Finder f) {
+        final container = tester.widget<AnimatedContainer>(
+          find.descendant(of: f, matching: find.byType(AnimatedContainer)),
+        );
+        return container.decoration! as BoxDecoration;
+      }
+
+      // First-frame focus must land on retry with a visible focus ring (not stolen by _rootFocus).
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_player_opening_retry');
+      expect(buttonDecoration(retryFinder).boxShadow, isNotEmpty);
+      expect(buttonDecoration(backFinder).boxShadow, isNull);
+
+      // ArrowRight moves focus and focus ring to back button.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_player_opening_back');
+      expect(buttonDecoration(backFinder).boxShadow, isNotEmpty);
+      expect(buttonDecoration(retryFinder).boxShadow, isNull);
+
+      // If neither button holds focus while failed card is visible, directional key recovers focus to retry.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, isNot('ev_tv_player_opening_retry'));
+      expect(FocusManager.instance.primaryFocus?.debugLabel, isNot('ev_tv_player_opening_back'));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_player_opening_retry');
+      expect(buttonDecoration(retryFinder).boxShadow, isNotEmpty);
+
+      // ArrowRight + OK triggers onClose.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pump();
+      expect(closeCalls, 1);
+    });
+
+    testWidgets('long subtitle wraps cleanly and clears skip-intro pill without overlap while staying centered', (tester) async {
+      configureTvTestViewport(tester);
+      final subPanel = FakeTvSubtitlePanel(const SubtitleSnapshot(
+        generation: 1,
+        selectedTrackId: 'sub_zh',
+        cues: [
+          SubtitleCue(
+            id: 'c_intro_long',
+            start: Duration(seconds: 15),
+            end: Duration(seconds: 30),
+            text: 'If you ever tell anyone about what happened in that desert laboratory tonight, we are both completely finished.',
+          ),
+        ],
+      ));
+      final prefs = FakeTvPreferences(const LocalPreferences(theme: ThemeMode.cinema));
+      final accounts = FakeTvAccounts();
+      final session = FakeTvPlaybackSession(sampleTvEpisodeSnapshot(
+        position: const Duration(seconds: 20),
+        introRange: const TimeRange(start: Duration(seconds: 10), end: Duration(seconds: 95)),
+        subtitleOverlayId: 'ov_1',
+      ));
+      addTearDown(() async {
+        await session.close();
+        await subPanel.close();
+        await prefs.close();
+        await accounts.close();
+      });
+
+      await tester.pumpWidget(wrapTvPlayerTest(
+        EvTvPlayerPage(
+          session: session,
+          initialControlsVisible: false,
+          services: EmbyViewServices(preferences: prefs, accounts: accounts, subtitles: FakeTvSubtitles(subPanel)),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final skipFinder = find.byKey(const Key('ev_tv_player_skip_intro'));
+      final subFinder = find.byKey(const Key('ev_tv_player_subtitle_primary'));
+      expect(skipFinder, findsOneWidget);
+      expect(subFinder, findsOneWidget);
+
+      final skipRect = tester.getRect(skipFinder);
+      final subRect = tester.getRect(subFinder);
+      expect(subRect.right, lessThan(skipRect.left));
+      expect(tester.getCenter(subFinder).dx, closeTo(960, 4));
+      expect(subRect.height, greaterThan(80));
+
+      // Dismissing intro prompt restores default horizontal padding (48 du).
+      final ctrl = tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller;
+      ctrl.dismissIntroPrompt();
+      await tester.pumpAndSettle();
+      final posAfter = tester.widget<AnimatedPositioned>(find.byKey(const Key('ev_tv_player_subtitle_pos')));
+      expect(posAfter.left, closeTo(48, 1));
+      expect(posAfter.right, closeTo(48, 1));
+    });
   });
 }

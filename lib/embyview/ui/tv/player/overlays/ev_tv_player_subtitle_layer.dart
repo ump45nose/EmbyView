@@ -55,6 +55,7 @@ class _EvTvPlayerSubtitleLayerState extends State<EvTvPlayerSubtitleLayer> {
     c.snapshot.addListener(_onChanged);
     c.subtitleSnapshot.addListener(_onChanged);
     c.surface.addListener(_onChanged);
+    c.introPrompt.addListener(_onChanged);
     c.pauseCardVisible.addListener(_onChanged);
     c.openingState.addListener(_onChanged);
     c.scrubTarget.addListener(_onChanged);
@@ -71,6 +72,7 @@ class _EvTvPlayerSubtitleLayerState extends State<EvTvPlayerSubtitleLayer> {
     c.snapshot.removeListener(_onChanged);
     c.subtitleSnapshot.removeListener(_onChanged);
     c.surface.removeListener(_onChanged);
+    c.introPrompt.removeListener(_onChanged);
     c.pauseCardVisible.removeListener(_onChanged);
     c.openingState.removeListener(_onChanged);
     c.scrubTarget.removeListener(_onChanged);
@@ -165,6 +167,14 @@ class _EvTvPlayerSubtitleLayerState extends State<EvTvPlayerSubtitleLayer> {
         (surf.kind == EvTvSurfaceKind.topDrawer
             ? 740.0
             : (showControls ? 220.0 : 64.0));
+    final baseSafe = c.subtitleSafeInsetsDu.value;
+    final avoidSkipIntro = c.introPromptActive &&
+        (surf.isNone || surf.kind == EvTvSurfaceKind.bottomBar) &&
+        baseSafe.left == 0 &&
+        baseSafe.right == 0;
+    final safeInsetsDu = avoidSkipIntro
+        ? EdgeInsets.fromLTRB(380.0, baseSafe.top, 380.0, baseSafe.bottom)
+        : baseSafe;
     return (
       active: true,
       keyId: resolved.keyId,
@@ -172,7 +182,7 @@ class _EvTvPlayerSubtitleLayerState extends State<EvTvPlayerSubtitleLayer> {
       secondary: resolved.secondary,
       visible: visible,
       bottomDu: bottomDu,
-      safeInsetsDu: c.subtitleSafeInsetsDu.value,
+      safeInsetsDu: safeInsetsDu,
       fontScale: c.subtitleFontScale.value,
     );
   }

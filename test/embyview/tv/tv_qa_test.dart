@@ -443,6 +443,7 @@ void main() {
       final run2 = EvTvQa.startLaunch(const EvTvQaLaunch(caseId: 'p17-pause-cinema', itemId: 'ep_1', fake: true))!;
       unawaited(EvTvQa.dispatchRun(run: run2, context: hostCtx, nav: nav, services: services, closeActivePlayer: closePlayer));
       await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 1600));
       expect(find.byKey(const Key('ev_minimal_player_page')), findsNothing);
       expect(find.byKey(const Key('ev_tv_player_page')), findsOneWidget);
@@ -453,6 +454,7 @@ void main() {
       final run3 = EvTvQa.startLaunch(const EvTvQaLaunch(caseId: 'f-play', itemId: 'ep_1'))!;
       unawaited(EvTvQa.dispatchRun(run: run3, context: hostCtx, nav: nav, services: services, closeActivePlayer: closePlayer));
       await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
       expect(find.byKey(const Key('ev_minimal_player_page')), findsNothing);
       expect(find.byKey(const Key('ev_tv_player_page')), findsOneWidget);
       expect(tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller.surface.value,
