@@ -75,6 +75,14 @@ List<EvShortcutGroup> evBuildShortcutGroups([
       ],
     ),
     EvShortcutGroup(
+      title: '窗口',
+      items: [
+        entryFor(ShortcutAction.openSettings),
+        entryFor(ShortcutAction.toggleShortcuts, keysOverride: shortcutsSpec),
+        ...evFixedWindowShortcuts,
+      ],
+    ),
+    EvShortcutGroup(
       title: '播放',
       items: [
         entryFor(ShortcutAction.playPause),
@@ -84,11 +92,6 @@ List<EvShortcutGroup> evBuildShortcutGroups([
         entryFor(ShortcutAction.nextEpisode),
         entryFor(ShortcutAction.toggleSubtitleMenu),
         entryFor(ShortcutAction.toggleAudioMenu),
-        entryFor(ShortcutAction.speedDown),
-        entryFor(ShortcutAction.speedUp),
-        entryFor(ShortcutAction.speedReset),
-        entryFor(ShortcutAction.previousCue),
-        entryFor(ShortcutAction.nextCue),
         entryFor(ShortcutAction.volumeUp),
         entryFor(ShortcutAction.volumeDown),
         entryFor(ShortcutAction.toggleMute),
@@ -98,21 +101,23 @@ List<EvShortcutGroup> evBuildShortcutGroups([
       ],
     ),
     EvShortcutGroup(
-      title: '学习模式',
+      title: '倍速',
       items: [
-        entryFor(ShortcutAction.learningPeek),
-        entryFor(ShortcutAction.learningLoopCue),
-        entryFor(ShortcutAction.learningCycleMask),
-        entryFor(ShortcutAction.learningAutoPause),
-        entryFor(ShortcutAction.learningWordFocus),
+        entryFor(ShortcutAction.speedDown),
+        entryFor(ShortcutAction.speedUp),
+        entryFor(ShortcutAction.speedReset),
       ],
     ),
     EvShortcutGroup(
-      title: '窗口',
+      title: '学习模式',
       items: [
-        entryFor(ShortcutAction.openSettings),
-        entryFor(ShortcutAction.toggleShortcuts, keysOverride: shortcutsSpec),
-        ...evFixedWindowShortcuts,
+        entryFor(ShortcutAction.previousCue),
+        entryFor(ShortcutAction.nextCue),
+        entryFor(ShortcutAction.learningLoopCue),
+        entryFor(ShortcutAction.learningPeek),
+        entryFor(ShortcutAction.learningCycleMask),
+        entryFor(ShortcutAction.learningAutoPause),
+        entryFor(ShortcutAction.learningWordFocus),
       ],
     ),
   ];
@@ -134,13 +139,24 @@ const List<EvShortcutGroup> evShortcutGroups = [
     ],
   ),
   EvShortcutGroup(
+    title: '窗口',
+    items: [
+      EvShortcutEntry(keys: '⌘ ,', label: '设置'),
+      EvShortcutEntry(keys: '? 或 ⌘ /', label: '快捷键速查'),
+      EvShortcutEntry(keys: '⌘ M', label: '最小化'),
+      EvShortcutEntry(keys: '⌘ Q', label: '退出 EmbyView'),
+    ],
+  ),
+  EvShortcutGroup(
     title: '播放',
     items: [
       EvShortcutEntry(keys: '空格', label: '播放 / 暂停'),
       EvShortcutEntry(keys: '←', label: '后退 10 秒'),
       EvShortcutEntry(keys: '→', label: '前进 10 秒'),
-      EvShortcutEntry(keys: '[', label: '上一句'),
-      EvShortcutEntry(keys: ']', label: '下一句'),
+      EvShortcutEntry(keys: '⇧ N', label: '上一集'),
+      EvShortcutEntry(keys: 'N', label: '下一集'),
+      EvShortcutEntry(keys: 'C', label: '字幕'),
+      EvShortcutEntry(keys: 'V', label: '音轨'),
       EvShortcutEntry(keys: '↑', label: '调大音量'),
       EvShortcutEntry(keys: '↓', label: '调小音量'),
       EvShortcutEntry(keys: 'M', label: '静音'),
@@ -150,22 +166,23 @@ const List<EvShortcutGroup> evShortcutGroups = [
     ],
   ),
   EvShortcutGroup(
-    title: '学习模式',
+    title: '倍速',
     items: [
-      EvShortcutEntry(keys: 'P', label: '偷看字幕 / 切换仅外语'),
-      EvShortcutEntry(keys: 'R', label: '单句复读'),
-      EvShortcutEntry(keys: 'H', label: '切换字幕遮罩'),
-      EvShortcutEntry(keys: 'A', label: '句末自动暂停'),
-      EvShortcutEntry(keys: 'W', label: '键盘选词'),
+      EvShortcutEntry(keys: '-', label: '减慢倍速'),
+      EvShortcutEntry(keys: '=', label: '加快倍速'),
+      EvShortcutEntry(keys: '0', label: '恢复原速'),
     ],
   ),
   EvShortcutGroup(
-    title: '窗口',
+    title: '学习模式',
     items: [
-      EvShortcutEntry(keys: '⌘ ,', label: '设置'),
-      EvShortcutEntry(keys: '? 或 ⌘ /', label: '快捷键速查'),
-      EvShortcutEntry(keys: '⌘ M', label: '最小化'),
-      EvShortcutEntry(keys: '⌘ Q', label: '退出 EmbyView'),
+      EvShortcutEntry(keys: '[', label: '上一句'),
+      EvShortcutEntry(keys: ']', label: '下一句'),
+      EvShortcutEntry(keys: 'R', label: '单句复读'),
+      EvShortcutEntry(keys: 'P', label: '偷看字幕 / 切换仅外语'),
+      EvShortcutEntry(keys: 'H', label: '切换字幕遮罩'),
+      EvShortcutEntry(keys: 'A', label: '句末自动暂停'),
+      EvShortcutEntry(keys: 'W', label: '键盘选词'),
     ],
   ),
 ];
@@ -474,6 +491,38 @@ class _EvShortcutsOverlayState extends State<EvShortcutsOverlay>
     EvScale s,
     List<EvShortcutGroup> groups,
   ) {
+    if (groups.length == 5) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildGroupColumn(t, s, groups[0]),
+                SizedBox(height: s.rem(1.5)),
+                _buildGroupColumn(t, s, groups[1]),
+              ],
+            ),
+          ),
+          SizedBox(width: s.rem(2.5)),
+          Expanded(child: _buildGroupColumn(t, s, groups[2])),
+          SizedBox(width: s.rem(2.5)),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildGroupColumn(t, s, groups[3]),
+                SizedBox(height: s.rem(1.5)),
+                _buildGroupColumn(t, s, groups[4]),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
     if (groups.length == 4) {
       return Row(
         crossAxisAlignment: CrossAxisAlignment.start,

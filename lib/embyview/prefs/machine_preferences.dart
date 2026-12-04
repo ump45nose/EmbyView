@@ -448,6 +448,7 @@ class MachinePreferences implements EmbyViewPreferences {
       for (final entry in p.serverAddresses.entries)
         entry.key: entry.value.map(_serverAddressJson).toList(),
     },
+    'serverAliases': p.serverAliases,
     'backgroundVideo': p.backgroundVideo,
     'backgroundDelay': p.backgroundVideoDelay.inMilliseconds,
     'trailerDelay': p.detailTrailerDelay?.inSeconds,
@@ -502,6 +503,7 @@ class MachinePreferences implements EmbyViewPreferences {
           ? p['autoSwitchServerAddress'] as bool
           : d.autoSwitchServerAddress,
       serverAddresses: _decodeServerAddresses(p['serverAddresses']),
+      serverAliases: _decodeServerAliases(p['serverAliases']),
       backgroundVideo: p['backgroundVideo'] as bool,
       backgroundVideoDelay: Duration(
         milliseconds: (p['backgroundDelay'] as int).clamp(0, 60000),
@@ -658,6 +660,19 @@ class MachinePreferences implements EmbyViewPreferences {
       }
       if (parsed.isNotEmpty) {
         out[serverId] = List.unmodifiable(parsed);
+      }
+    }
+    return Map.unmodifiable(out);
+  }
+
+  Map<String, String> _decodeServerAliases(Object? raw) {
+    if (raw is! Map) return const {};
+    final out = <String, String>{};
+    for (final entry in raw.entries) {
+      final k = entry.key;
+      final v = entry.value;
+      if (k is String && k.trim().isNotEmpty && v is String && v.trim().isNotEmpty) {
+        out[k.trim()] = v.trim();
       }
     }
     return Map.unmodifiable(out);

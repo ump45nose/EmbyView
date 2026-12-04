@@ -117,7 +117,7 @@ HomeData _sampleHome() => HomeData(
 
 void main() {
   group('W4.2 Mac screensaver', () {
-    testWidgets('C4.3: idle shows backdrop carousel, clock, ClearLogo/title & resume caption across Cinema/Paper & sizes', (tester) async {
+    testWidgets('C4.3: idle shows backdrop carousel and ClearLogo/title only across Cinema/Paper & sizes', (tester) async {
       for (final (size, mode) in [
         (const Size(1440, 900), ThemeMode.cinema), (const Size(1440, 900), ThemeMode.paper),
         (const Size(2560, 1440), ThemeMode.cinema), (const Size(2560, 1440), ThemeMode.paper),
@@ -127,7 +127,7 @@ void main() {
 
         await tester.pumpWidget(MaterialApp(home: EvShell(
           services: env.services, configureWindow: false, enableStageMotion: false,
-          screensaverClock: () => DateTime(2026, 11, 29, 23, 41), screensaverCycleDuration: const Duration(seconds: 5),
+          screensaverCycleDuration: const Duration(seconds: 5),
           homeBuilder: (_) => const Center(child: Text('HOME')),
         )));
         await tester.pumpAndSettle();
@@ -136,15 +136,15 @@ void main() {
         await tester.pump(const Duration(minutes: 1, seconds: 1));
         await tester.pump(const Duration(milliseconds: 50));
         expect(find.byKey(const Key('ev_screensaver')), findsOneWidget);
-        expect(find.text('23:41'), findsOneWidget);
-        expect(find.text('11 月 29 日 周日'), findsOneWidget);
+        expect(find.byKey(const Key('ev_screensaver_clock')), findsNothing);
         expect(find.byKey(const Key('ev_screensaver_logo')), findsOneWidget);
-        expect(find.textContaining('第 1 季第 4 集 · 剩 22 分钟'), findsOneWidget);
+        expect(find.textContaining('第 1 季第 4 集'), findsNothing);
 
         await tester.pump(const Duration(seconds: 5));
         await tester.pump(const Duration(milliseconds: 200));
         expect(find.byKey(const Key('ev_screensaver_title')), findsOneWidget);
-        expect(find.text('沙丘2 · 2024'), findsOneWidget);
+        expect(find.text('沙丘2'), findsOneWidget);
+        expect(find.text('沙丘2 · 2024'), findsNothing);
         expect(tester.takeException(), isNull);
 
         await tester.pumpWidget(const SizedBox.shrink());
@@ -270,7 +270,7 @@ void main() {
       await envA.prefs.update(envA.prefs.current.copyWith(screensaverEnabled: true));
       await tester.pump(const Duration(minutes: 1, seconds: 1));
       await tester.pump(const Duration(milliseconds: 50));
-      expect(find.textContaining('幕府将军'), findsOneWidget);
+      expect(find.byKey(const ValueKey('ev_saver_slide_shogun_e4')), findsOneWidget);
 
       // Switch account -> clears old slides immediately and shows Account B film on next idle
       envA.accounts.emit(_signedIn('u2', 'Bob'));
@@ -281,7 +281,7 @@ void main() {
       await tester.pump(const Duration(minutes: 1, seconds: 1));
       await tester.pump(const Duration(milliseconds: 50));
       expect(find.text('星际穿越'), findsOneWidget);
-      expect(find.textContaining('幕府将军'), findsNothing);
+      expect(find.byKey(const ValueKey('ev_saver_slide_shogun_e4')), findsNothing);
 
       await tester.pumpWidget(const SizedBox.shrink());
     });

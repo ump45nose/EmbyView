@@ -1087,8 +1087,7 @@ void main() {
       expect(find.textContaining('3 次翻译未计费'), findsOneWidget);
       await tester.enterText(address, 'example.com');
       await tester.enterText(model, '');
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('ev_ai_translation_save')));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(find.text('请输入有效的翻译服务地址'), findsOneWidget);
       expect(find.text('请输入翻译模型名称'), findsOneWidget);
@@ -1096,7 +1095,7 @@ void main() {
 
       await tester.enterText(address, 'https://example.com/v1');
       await tester.enterText(model, 'custom-model');
-      await tester.tap(find.byKey(const Key('ev_ai_translation_save')));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(env.prefs.current.translationBaseUrl, 'https://example.com/v1');
       expect(env.prefs.current.translationModel, 'custom-model');
@@ -1233,7 +1232,7 @@ void main() {
       expect(statusText('已设置'), findsNothing);
 
       final writing = env.prefs.preferenceWrite = Completer<void>();
-      await tester.tap(key('ev_ai_translation_save'));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pump();
       await tester.tap(key('ev_settings_nav_keys'));
       await tester.pumpAndSettle();
@@ -1249,23 +1248,20 @@ void main() {
 
       final lateRead = env.prefs.nextSecretsRead = Completer<Set<SecretKind>>();
       await tester.enterText(address, defaultTranslationBaseUrl);
-      await tester.pump();
-      await tester.tap(key('ev_ai_translation_save'));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(statusText('检测中'), findsOneWidget);
       expect(tester.widget<EvButton>(edit).onPressed, isNull);
 
       await tester.enterText(address, 'https://example.org/v1');
-      await tester.pump();
-      await tester.tap(key('ev_ai_translation_save'));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(statusText('缺少'), findsOneWidget);
       lateRead.complete({SecretKind.openAi});
       await tester.pumpAndSettle();
       expect(statusText('缺少'), findsOneWidget);
       await tester.enterText(address, defaultTranslationBaseUrl);
-      await tester.pump();
-      await tester.tap(key('ev_ai_translation_save'));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(statusText('已设置'), findsOneWidget);
       expect(env.prefs.setSecretCalls, isEmpty);
@@ -1526,8 +1522,9 @@ void main() {
         matching: find.byType(EditableText),
       );
       await tester.enterText(modelEditable, 'gpt-4.1-mini');
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('ev_ai_translation_save')));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('ev_ai_translation_saved_flash')), findsOneWidget);
       await tester.pumpAndSettle();
 
       final toastFinder = find.byKey(const Key('ev_settings_toast'));

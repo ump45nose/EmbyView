@@ -240,9 +240,9 @@ class _EvButtonState extends State<EvButton> {
           Padding(padding: EdgeInsets.symmetric(horizontal: hPad), child: inner),
           if (widget.progress != null && isPrimary && !widget.round)
             Positioned(
-              left: scale.rem(1.375), right: scale.rem(1.375), bottom: scale.rem(0.4375), height: 2,
+              left: scale.rem(1.375), right: scale.rem(1.375), bottom: scale.rem(0.4375), height: 3,
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(1),
+                borderRadius: BorderRadius.circular(1.5),
                 child: ColoredBox(
                   color: theme.isPaper ? const Color.fromRGBO(255, 255, 255, 0.30) : fgColor.withValues(alpha: 0.18),
                   child: Align(

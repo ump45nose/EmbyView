@@ -125,25 +125,91 @@ class _EvDetailHeroState extends State<EvDetailHero> {
     widget.onPlay(target, d.card.art, box != null && box.hasSize ? (box.localToGlobal(Offset.zero) & box.size) : null);
   }
 
+  ArtworkPlan? _paperBackdropPlan() {
+    final art = widget.detail.card.art;
+    if (art.backdrops.isNotEmpty) {
+      final idx = widget.backdropIndex.clamp(0, art.backdrops.length - 1);
+      return ArtworkPlan(
+        layers: [ArtworkLayer(source: art.backdrops[idx], fit: ArtworkFit.cover)],
+        fallbackColor: art.stage.fallbackColor,
+      );
+    }
+    if (art.stage.layers.isNotEmpty) {
+      return ArtworkPlan(
+        layers: [for (final l in art.stage.layers) ArtworkLayer(source: l.source, fit: ArtworkFit.cover, blurred: l.blurred)],
+        fallbackColor: art.stage.fallbackColor,
+      );
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final outerTheme = EvTheme.of(context);
+    final isPaper = outerTheme.isPaper;
     final s = EvScale.of(context);
     final isSeries = widget.detail.card.kind == MediaKind.series;
     final stripReserve = isSeries ? s.rem(19.25) : s.rem(10.5);
     final heroH = math.max(s.rem(22.0), s.vh(100) - stripReserve);
     final compactH = s.size.height <= 860;
+    final paperPlan = isPaper ? _paperBackdropPlan() : null;
 
     return SizedBox(
       key: const Key('ev_detail_hero'),
       height: heroH,
       width: double.infinity,
       child: EvOnImage(
+        enabled: !isPaper,
         child: LayoutBuilder(builder: (ctx, c) {
           final t = EvTheme.of(ctx), maxW = c.maxWidth > 0 ? c.maxWidth : s.size.width;
           final infoW = math.min(math.min(s.rem(44), maxW * 0.50), math.max(0.0, maxW - s.gutter * 2));
           return Stack(
             fit: StackFit.expand,
             children: [
+              if (isPaper) ...[
+                Positioned.fill(child: ColoredBox(color: t.bg)),
+                if (paperPlan != null)
+                  Positioned(
+                    key: const Key('ev_detail_paper_artwork'),
+                    right: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: maxW * 0.66,
+                    child: IgnorePointer(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          EvArtwork(
+                            plan: paperPlan,
+                            overrideFit: BoxFit.cover,
+                            animateFade: false,
+                            showFallbackTitle: false,
+                          ),
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.centerLeft,
+                                end: Alignment.centerRight,
+                                stops: const [0.0, 0.38],
+                                colors: [t.bg, t.bg.withValues(alpha: 0.0)],
+                              ),
+                            ),
+                          ),
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.bottomCenter,
+                                end: Alignment.topCenter,
+                                stops: const [0.0, 0.26],
+                                colors: [t.bg, t.bg.withValues(alpha: 0.0)],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
               Positioned(
                 left: s.gutter,
                 top: s.rem(5.75),
@@ -162,7 +228,10 @@ class _EvDetailHeroState extends State<EvDetailHero> {
                 Positioned(
                   right: s.gutter,
                   bottom: s.rem(1.5),
-                  child: _buildBgCtl(t, s),
+                  child: EvOnImage(
+                    enabled: true,
+                    child: Builder(builder: (ctlCtx) => _buildBgCtl(EvTheme.of(ctlCtx), s)),
+                  ),
                 ),
             ],
           );

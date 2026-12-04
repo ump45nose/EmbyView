@@ -320,8 +320,8 @@ void main() {
     await settle();
 
     expect(find.byKey(const Key('ev_collection_page')), findsOneWidget);
-    expect(find.byKey(const Key('ev_collection_status_thumb')), findsOneWidget);
-    expect(find.descendant(of: find.byKey(const Key('ev_collection_status_thumb')), matching: find.byType(Image)), findsOneWidget);
+    expect(find.byKey(const Key('ev_collection_status_pill')), findsOneWidget);
+    expect(find.byKey(const Key('ev_collection_status_thumb')), findsNothing);
     expect(find.text('看过 1 / 3 部'), findsOneWidget);
     expect(find.text('接着看第 2 部'), findsOneWidget);
     expect(find.byKey(const Key('ev_collection_grid')), findsOneWidget);

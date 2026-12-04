@@ -176,6 +176,13 @@ class EvShellController extends ChangeNotifier {
 
   EvShellDestination get current => _stack.last;
   List<EvShellDestination> get stack => List<EvShellDestination>.unmodifiable(_stack);
+  String? get activeTabId {
+    for (var i = _stack.length - 1; i >= 0; i--) {
+      final id = _stack[i].activeTabId;
+      if (id != null) return id;
+    }
+    return null;
+  }
   bool get canPop => _stack.length > 1;
   List<ZoneTile> get zones => _hasVisibleLibraries ? _zones : const [];
   List<ZoneTile> get allZones => _zones;

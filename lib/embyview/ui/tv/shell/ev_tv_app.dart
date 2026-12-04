@@ -28,7 +28,6 @@ class EvTvAppHost extends StatefulWidget {
     this.navController,
     this.holdScrollController,
     this.themeClock = DateTime.now,
-    this.saverClock = DateTime.now,
     this.homeThemeDelay = const Duration(milliseconds: 1500),
     this.detailThemeDelay = const Duration(milliseconds: 1500),
     this.saverCycleDuration = EvDurations.heroCycle,
@@ -43,7 +42,6 @@ class EvTvAppHost extends StatefulWidget {
   final EvTvNavController? navController;
   final EvTvHoldScrollController? holdScrollController;
   final DateTime Function() themeClock;
-  final DateTime Function() saverClock;
   final Duration homeThemeDelay;
   final Duration detailThemeDelay;
   final Duration saverCycleDuration;
@@ -243,7 +241,6 @@ class EvTvAppHostState extends State<EvTvAppHost> {
           onWake: onWake,
           feed: _saverFeed,
           data: widget.services.data,
-          clock: widget.saverClock,
           cycleDuration: widget.saverCycleDuration,
         ),
         themeCapsule: _themeController.buildCapsule,

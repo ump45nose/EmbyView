@@ -471,7 +471,7 @@ void main() {
       services: services, navController: nav,
       slots: EvTvShellSlots(
         settings: (_, r) => EvTvSettingsPage(route: r),
-        screensaver: (_, onWake) => EvTvScreensaver(onWake: onWake, feed: feed, clock: () => DateTime(2026, 11, 29, 23, 41)),
+        screensaver: (_, onWake) => EvTvScreensaver(onWake: onWake, feed: feed),
       ),
     )));
     await tester.pumpAndSettle();
@@ -481,15 +481,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(prefs.current.screensaverDelay, const Duration(minutes: 1));
 
-    // Trigger idle -> screensaver overlays with clock, logo, and resume caption
+    // Trigger idle -> screensaver overlays with backdrop and logo only (no clock/caption)
     idle.triggerIdle();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byKey(const Key('ev_tv_screensaver')), findsOneWidget);
-    expect(find.text('23:41'), findsOneWidget);
-    expect(find.text('11 月 29 日 周日'), findsOneWidget);
+    expect(find.byKey(const Key('ev_tv_screensaver_clock')), findsNothing);
     expect(find.byKey(const Key('ev_tv_screensaver_logo')), findsOneWidget);
-    expect(find.textContaining('第 1 季第 4 集'), findsOneWidget);
+    expect(find.textContaining('第 1 季第 4 集'), findsNothing);
 
     // Any key wakes screensaver and returns to settings page
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -601,17 +600,17 @@ void main() {
       child: EvTvScreensaver(
         onWake: () {},
         feed: feed,
-        clock: () => DateTime(2026, 11, 29, 21, 15),
         cycleDuration: const Duration(seconds: 2),
       ),
     )));
     await tester.pump();
 
-    // Slide 1: backdrop + logo + caption live inside the same atomic slide subtree.
+    // Slide 1: backdrop + title/logo live inside the same atomic slide subtree.
     final slide1 = find.byKey(const ValueKey('ev_tv_saver_slide_m_1'));
     expect(slide1, findsOneWidget);
     expect(find.descendant(of: slide1, matching: find.byType(EvTvArtwork)), findsOneWidget);
-    expect(find.descendant(of: slide1, matching: find.text('鬼武者 · 2023')), findsOneWidget);
+    expect(find.descendant(of: slide1, matching: find.byKey(const ValueKey('ev_tv_saver_logo_m_1'))), findsOneWidget);
+    expect(find.text('鬼武者 · 2023'), findsNothing);
 
     // Advance past cycleDuration + crossfade (1100ms) -> Slide 2 replaces Slide 1 atomically.
     await tester.pump(const Duration(seconds: 2));
@@ -619,9 +618,9 @@ void main() {
     final slide2 = find.byKey(const ValueKey('ev_tv_saver_slide_m_2'));
     expect(slide2, findsOneWidget);
     expect(find.descendant(of: slide2, matching: find.byType(EvTvArtwork)), findsOneWidget);
-    expect(find.descendant(of: slide2, matching: find.text('拯救地球 · 2025')), findsOneWidget);
-    // Outgoing slide 1 keeps its own paired backdrop + caption during crossfade, then disappears once crossfade completes.
-    expect(find.descendant(of: slide1, matching: find.text('鬼武者 · 2023')), findsOneWidget);
+    expect(find.descendant(of: slide2, matching: find.byKey(const ValueKey('ev_tv_saver_logo_m_2'))), findsOneWidget);
+    // Outgoing slide 1 keeps its own paired backdrop + logo during crossfade, then disappears once crossfade completes.
+    expect(find.descendant(of: slide1, matching: find.byKey(const ValueKey('ev_tv_saver_logo_m_1'))), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 700));
     expect(find.byKey(const ValueKey('ev_tv_saver_slide_m_1')), findsNothing);
     expect(slide2, findsOneWidget);

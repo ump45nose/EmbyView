@@ -37,7 +37,7 @@ class EvNoticeState {
        triedAddressCount = 0,
        autoTick = false;
 
-  static const String defaultServerName = '家里的 Emby';
+  static const String defaultServerName = defaultFriendlyServerName;
   static const String defaultSwitchedMessage = '内网连不上，已换到 Tailscale 地址';
 
   factory EvNoticeState.fromConnectionEvent(ConnectionNoticeEvent event) {
@@ -80,10 +80,8 @@ class EvNoticeState {
   final bool autoTick;
   final Duration? autoDismissAfter;
 
-  String get displayServerName {
-    final trimmed = serverName?.trim() ?? '';
-    return trimmed.isNotEmpty ? trimmed : defaultServerName;
-  }
+  String get displayServerName =>
+      resolveServerDisplayName(reportedName: serverName);
 
   String get displaySwitchedMessage {
     final trimmed = message?.trim() ?? '';
@@ -337,16 +335,31 @@ class _EvNoticeCapsuleState extends State<EvNoticeCapsule>
               ),
             )
           else ...[
-            Text(
-              '连不上${notice.displayServerName}',
-              key: const Key('ev_notice_title'),
-              maxLines: 1,
-              softWrap: false,
-              style: t.bodyStyle(
-                s.font(0.9375),
-                fontWeight: FontWeight.w600,
-                color: t.ink,
-              ),
+            Builder(
+              builder: (titleCtx) {
+                final scope = EvScope.maybeOf(titleCtx);
+                final snap = scope?.services.accounts.snapshot;
+                final alias = scope?.services.preferences.current.serverAliasFor(
+                  serverId: snap?.current?.serverId ?? snap?.profiles.firstOrNull?.serverId,
+                  serverName: notice.serverName ?? snap?.serverName,
+                  serverAddress: snap?.activeAddress?.url ?? snap?.serverAddress,
+                );
+                final resolvedName = resolveServerDisplayName(
+                  alias: alias,
+                  reportedName: notice.serverName ?? snap?.serverName,
+                );
+                return Text(
+                  '连不上$resolvedName',
+                  key: const Key('ev_notice_title'),
+                  maxLines: 1,
+                  softWrap: false,
+                  style: t.bodyStyle(
+                    s.font(0.9375),
+                    fontWeight: FontWeight.w600,
+                    color: t.ink,
+                  ),
+                );
+              },
             ),
             SizedBox(width: s.rem(0.375)),
             Text(
