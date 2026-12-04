@@ -47,9 +47,8 @@ class EvLiveSubtitleLayer extends StatelessWidget {
       Shadow(blurRadius: scale.rem(0.5), color: const Color.fromRGBO(0, 0, 0, 0.9)),
       const Shadow(offset: Offset(0, 2), blurRadius: 2, color: Color.fromRGBO(0, 0, 0, 0.8)),
     ];
-    final style = (theme.isPaper
-            ? theme.serifStyle(scale.rem(2.0), fontWeight: FontWeight.w500, color: _kWhite, height: 1.35)
-            : theme.bodyStyle(scale.rem(2.0), fontWeight: FontWeight.w600, color: _kWhite, height: 1.35))
+    final style = theme
+        .bodyStyle(scale.rem(2.0), fontWeight: FontWeight.w600, color: _kWhite, height: 1.35)
         .copyWith(shadows: shadows);
 
     return AnimatedPositioned(

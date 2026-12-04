@@ -145,8 +145,8 @@ void main() {
       expect(find.text('已暂停'), findsOneWidget);
       expect(find.text('E09 · 决战前夜'), findsOneWidget);
       expect(find.textContaining('城墙上的火把'), findsOneWidget);
-      // Remaining = 14m45s -> ceil = 15 分钟; 21:05 + 14m45s = 21:19
-      expect(find.text('剩 15 分钟 · 21:19 结束'), findsOneWidget);
+      // Remaining & end time only shown on scrub bar, omitted from pause card.
+      expect(find.textContaining('结束'), findsNothing);
 
       // v2: tapping the pause card itself absorbs the tap and does not accidentally resume.
       await tester.tap(find.byKey(const Key('ev_player_pause_card')));
@@ -197,7 +197,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('星际穿越'), findsOneWidget);
-      expect(find.text('剩 100 分钟 · 9:45 结束'), findsOneWidget);
+      expect(find.textContaining('结束'), findsNothing);
 
       // Movie with logo via art override -> logo shown, duplicate movie title omitted
       await tester.pumpWidget(
@@ -683,12 +683,7 @@ void main() {
           final text = tester.widget<Text>(
             find.text('Anime4K 已开启 · 轻量档 · 1080p → 4K'),
           );
-          expect(
-            text.style?.color,
-            mode == ThemeMode.paper
-                ? const Color(0xFF141413)
-                : const Color(0xFFF5F5F7),
-          );
+          expect(text.style?.color, const Color(0xFFF5F5F7));
 
           // Hide toast -> opacity animates to 0
           await tester.pumpWidget(
@@ -850,7 +845,7 @@ void main() {
       expect(find.byKey(const Key('ev_stats_empty')), findsOneWidget);
     });
 
-    testWidgets('v2 paper theme renders pause card as #FAF9F5 card at bottom 17rem and stats popover as #FAF9F5 card', (tester) async {
+    testWidgets('pause card and stats popover stay cinema-styled even under paper theme', (tester) async {
       await tester.binding.setSurfaceSize(const Size(1440, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final scale = EvScale.fromSize(const Size(1440, 900));
@@ -873,22 +868,9 @@ void main() {
           matching: find.byType(Positioned),
         ).first,
       );
-      expect(pausePos.bottom, closeTo(scale.rem(17.0), 0.1));
+      expect(pausePos.bottom, closeTo(scale.rem(12.0), 0.1));
 
-      final pauseCardContainer = tester.widgetList<Container>(
-        find.descendant(
-          of: find.byKey(const Key('ev_player_pause_card')),
-          matching: find.byType(Container),
-        ),
-      ).firstWhere(
-        (c) => c.decoration is BoxDecoration && (c.decoration as BoxDecoration).color == const Color(0xFFFAF9F5),
-      );
-      final pauseDec = pauseCardContainer.decoration as BoxDecoration;
-      expect(pauseDec.border, Border.all(color: const Color(0xFFE8E6DC), width: 1));
-      expect(pauseDec.boxShadow, isNotEmpty);
-      expect(pauseDec.boxShadow!.first.blurRadius, greaterThan(0));
-
-      // Stats popover in paper theme uses #FAF9F5 card background and #E8E6DC border.
+      // Stats popover stays dark cinema glass even under paper theme.
       await tester.pumpWidget(
         _wrap(
           themeMode: ThemeMode.paper,
@@ -902,8 +884,8 @@ void main() {
       await tester.pumpAndSettle();
       final statsBox = tester.widget<Container>(find.byKey(const Key('ev_stats_popover')));
       final statsDec = statsBox.decoration as BoxDecoration;
-      expect(statsDec.color, const Color(0xFFFAF9F5));
-      expect(statsDec.border, Border.all(color: const Color(0xFFE8E6DC)));
+      expect(statsDec.color, const Color.fromRGBO(24, 24, 30, 0.84));
+      expect(statsDec.border, Border.all(color: const Color.fromRGBO(255, 255, 255, 0.10)));
     });
   });
 

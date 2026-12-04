@@ -16,16 +16,6 @@ const _kCinemaLine = Color.fromRGBO(245, 245, 247, 0.10);
 const _kCinemaFill = Color.fromRGBO(245, 245, 247, 0.07);
 const _kCinemaFill2 = Color.fromRGBO(245, 245, 247, 0.13);
 
-const _kPaperBox = Color(0xFFFAF9F5);
-const _kPaperInk = Color(0xFF141413);
-const _kPaperInk2 = Color(0xFF3D3D3A);
-const _kPaperInk3 = Color(0xFF66655F);
-const _kPaperLine = Color(0xFFE8E6DC);
-const _kPaperFill = Color.fromRGBO(20, 20, 19, 0.04);
-const _kPaperFill2 = Color(0xFFF0EEE6);
-const _kPaperAccent = Color(0xFFB5532F);
-const _kPaperBrand = Color(0xFFD97757);
-
 /// In-player centered floating person card opened from the bottom sheet's cast
 /// rail or director link. Playback is paused by the host player while visible
 /// and seamlessly resumed when closed.
@@ -147,16 +137,15 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
   Widget build(BuildContext context) {
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
-    final paper = t.isPaper;
 
-    final boxBg = paper ? _kPaperBox : _kCinemaBox;
-    final ink = paper ? _kPaperInk : _kCinemaInk;
-    final ink2 = paper ? _kPaperInk2 : _kCinemaInk2;
-    final ink3 = paper ? _kPaperInk3 : _kCinemaInk3;
-    final line = paper ? _kPaperLine : _kCinemaLine;
-    final fill = paper ? _kPaperFill : _kCinemaFill;
-    final fill2 = paper ? _kPaperFill2 : _kCinemaFill2;
-    final radius = BorderRadius.circular(s.rem(paper ? 0.875 : 1.25));
+    const boxBg = _kCinemaBox;
+    const ink = _kCinemaInk;
+    const ink2 = _kCinemaInk2;
+    const ink3 = _kCinemaInk3;
+    const line = _kCinemaLine;
+    const fill = _kCinemaFill;
+    const fill2 = _kCinemaFill2;
+    final radius = BorderRadius.circular(s.rem(1.25));
 
     final name = (_detail?.name.trim().isNotEmpty == true) ? _detail!.name.trim() : widget.credit.name;
     final initial = name.isNotEmpty ? name.substring(0, 1) : '?';
@@ -182,9 +171,7 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                   filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
                   child: EvModalScrim(
                     key: const Key('ev_person_overlay_scrim'),
-                    color: paper
-                        ? const Color.fromRGBO(20, 20, 19, 0.42)
-                        : const Color.fromRGBO(0, 0, 0, 0.56),
+                    color: const Color.fromRGBO(0, 0, 0, 0.56),
                     onDismiss: widget.onClose,
                   ),
                 ),
@@ -209,14 +196,14 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
             color: boxBg,
             borderRadius: radius,
             border: Border.all(
-              color: paper ? _kPaperLine : const Color.fromRGBO(255, 255, 255, 0.08),
+              color: const Color.fromRGBO(255, 255, 255, 0.08),
               width: 1,
             ),
             boxShadow: [
               BoxShadow(
                 offset: Offset(0, s.rem(1.25)),
                 blurRadius: s.rem(3.5),
-                color: Color.fromRGBO(0, 0, 0, paper ? 0.28 : 0.58),
+                color: const Color.fromRGBO(0, 0, 0, 0.58),
               ),
             ],
           ),
@@ -224,16 +211,15 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
             borderRadius: radius,
             child: Stack(
               children: [
-                if (!paper)
-                  const Positioned(
-                    left: 1,
-                    right: 1,
-                    top: 0,
-                    height: 1,
-                    child: IgnorePointer(
-                      child: ColoredBox(color: Color.fromRGBO(255, 255, 255, 0.16)),
-                    ),
+                const Positioned(
+                  left: 1,
+                  right: 1,
+                  top: 0,
+                  height: 1,
+                  child: IgnorePointer(
+                    child: ColoredBox(color: Color.fromRGBO(255, 255, 255, 0.16)),
                   ),
+                ),
                 SingleChildScrollView(
                   padding: EdgeInsets.all(s.rem(1.25)),
                   child: Column(
@@ -249,7 +235,7 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                             height: s.rem(8.0),
                             decoration: BoxDecoration(
                               color: fill2,
-                              borderRadius: BorderRadius.circular(s.rem(paper ? 0.5 : 0.75)),
+                              borderRadius: BorderRadius.circular(s.rem(0.75)),
                               border: Border.all(color: line),
                             ),
                             clipBehavior: Clip.antiAlias,
@@ -266,10 +252,10 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                                           setState(() => _portraitFailed = true);
                                         }
                                       });
-                                      return _monogram(t, s, paper, initial);
+                                      return _monogram(t, s, initial);
                                     },
                                   )
-                                : _monogram(t, s, paper, initial),
+                                : _monogram(t, s, initial),
                           ),
                           SizedBox(width: s.rem(1.0)),
                           Expanded(
@@ -413,7 +399,6 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                                     itemBuilder: (_, i) => _WorkMiniCard(
                                       key: Key('ev_person_overlay_work_${works[i].card.id}'),
                                       work: works[i],
-                                      paper: paper,
                                       fill: fill,
                                       fill2: fill2,
                                       ink: ink,
@@ -465,8 +450,8 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                                 padding: EdgeInsets.symmetric(horizontal: s.rem(0.875)),
                                 alignment: Alignment.center,
                                 decoration: BoxDecoration(
-                                  color: paper ? _kPaperAccent : _kCinemaInk,
-                                  borderRadius: BorderRadius.circular(paper ? s.rem(0.4375) : 999),
+                                  color: _kCinemaInk,
+                                  borderRadius: BorderRadius.circular(999),
                                   border: foc ? Border.all(color: t.focusColor, width: 1.5) : null,
                                 ),
                                 child: Text(
@@ -474,7 +459,7 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                                   style: t.bodyStyle(
                                     s.rem(0.78),
                                     fontWeight: FontWeight.w600,
-                                    color: paper ? const Color(0xFFFFFFFF) : const Color(0xFF0B0B0D),
+                                    color: const Color(0xFF0B0B0D),
                                   ),
                                 ),
                               ),
@@ -493,14 +478,12 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
     );
   }
 
-  Widget _monogram(EvTheme t, EvScale s, bool paper, String initial) => DecoratedBox(
-    decoration: BoxDecoration(
+  Widget _monogram(EvTheme t, EvScale s, String initial) => DecoratedBox(
+    decoration: const BoxDecoration(
       gradient: RadialGradient(
-        center: const Alignment(-0.7, 0.9),
+        center: Alignment(-0.7, 0.9),
         radius: 1.3,
-        colors: paper
-            ? const [Color.fromRGBO(217, 119, 87, 0.24), Color(0xFFEBE8DF)]
-            : const [Color.fromRGBO(160, 175, 210, 0.26), Color.fromRGBO(255, 255, 255, 0.06)],
+        colors: [Color.fromRGBO(160, 175, 210, 0.26), Color.fromRGBO(255, 255, 255, 0.06)],
       ),
     ),
     child: Center(
@@ -509,7 +492,7 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
         style: t.serifStyle(
           s.rem(2.25),
           fontWeight: FontWeight.w500,
-          color: paper ? _kPaperAccent : _kCinemaInk3,
+          color: _kCinemaInk3,
         ),
       ),
     ),
@@ -520,7 +503,6 @@ class _WorkMiniCard extends StatelessWidget {
   const _WorkMiniCard({
     super.key,
     required this.work,
-    required this.paper,
     required this.fill,
     required this.fill2,
     required this.ink,
@@ -529,7 +511,6 @@ class _WorkMiniCard extends StatelessWidget {
   });
 
   final PersonWork work;
-  final bool paper;
   final Color fill, fill2, ink, ink3;
   final VoidCallback? onTap;
 
@@ -554,10 +535,8 @@ class _WorkMiniCard extends StatelessWidget {
         padding: EdgeInsets.all(s.rem(0.375)),
         decoration: BoxDecoration(
           color: hov ? fill2 : fill,
-          borderRadius: BorderRadius.circular(s.rem(paper ? 0.4375 : 0.5625)),
-          border: foc
-              ? Border.all(color: t.focusColor, width: 1.5)
-              : (paper && hov ? Border.all(color: _kPaperBrand, width: 1) : null),
+          borderRadius: BorderRadius.circular(s.rem(0.5625)),
+          border: foc ? Border.all(color: t.focusColor, width: 1.5) : null,
         ),
         child: Row(
           children: [

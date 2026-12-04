@@ -16,6 +16,7 @@ import 'package:moonfin/embyview/ui/player/controls/ev_player_controls.dart';
 import 'package:moonfin/embyview/ui/player/ev_player_page.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_credits_overlay.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_player_toast.dart';
+import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 
 final Uint8List _kPngBytes = base64Decode(
@@ -649,11 +650,11 @@ void main() {
     final playerEl = tester.element(find.byType(EvPlayerPage));
     expect(EvTheme.of(playerEl).isPaper, isTrue);
 
-    // Verify v2 paper play button (#B5532F) in paper theme, and subtitle popover -> full subtitle panel.
+    // Verify player stays cinema-styled (#F5F5F7 play button) even when launched from paper theme.
     final playBox = tester.widget<AnimatedContainer>(
       find.descendant(of: find.byKey(const Key('ev_player_play_pause')), matching: find.byType(AnimatedContainer)),
     );
-    expect((playBox.decoration as BoxDecoration).color, const Color(0xFFB5532F));
+    expect((playBox.decoration as BoxDecoration).color, const Color(0xFFF5F5F7));
 
     await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
     await tester.pump();
@@ -1301,6 +1302,79 @@ void main() {
     await tester.pumpAndSettle();
     expect(session.dismissCreditsCalls, 1);
     expect(find.byKey(const Key('ev_player_skip_intro')), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('Artboard 10: learning mode keeps bottom bar stable, shows floating capsule above scrub bar, and auto-closes subtitle panel', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final session = _TestSession(
+      _initialSnap(audioLanguage: 'zh')._withPhase(PlaybackPhase.playing),
+    );
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(size: Size(1440, 900), devicePixelRatio: 1.0),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: EvThemeScope(
+            themeMode: ThemeMode.cinema,
+            child: EvPlayerPage(
+              session: session,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    // Record positions before enabling learning mode.
+    final playPosBefore = tester.getCenter(find.byKey(const Key('ev_player_play_pause')));
+    final subsPosBefore = tester.getCenter(find.byKey(const Key('ev_player_tab_subs')));
+    final learnPosBefore = tester.getCenter(find.byKey(const Key('ev_player_learning')));
+    expect(find.byKey(const Key('ev_player_learning_capsule')), findsNothing);
+
+    // Click graduation cap -> enables learning mode, shows floating capsule, bottom bar buttons stay put.
+    await tester.tap(find.byKey(const Key('ev_player_learning')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('ev_player_learning_capsule')), findsOneWidget);
+    expect(find.byKey(const Key('ev_learn_osd_autopause')), findsOneWidget);
+    expect(find.byKey(const Key('ev_learn_osd_mask')), findsOneWidget);
+    expect(find.byKey(const Key('ev_learn_osd_peek')), findsOneWidget);
+    expect(find.byKey(const Key('ev_learn_osd_vocab')), findsOneWidget);
+
+    final playPosAfter = tester.getCenter(find.byKey(const Key('ev_player_play_pause')));
+    final subsPosAfter = tester.getCenter(find.byKey(const Key('ev_player_tab_subs')));
+    final learnPosAfter = tester.getCenter(find.byKey(const Key('ev_player_learning')));
+    expect((playPosAfter.dx - playPosBefore.dx).abs(), lessThan(1.0));
+    expect((subsPosAfter.dx - subsPosBefore.dx).abs(), lessThan(1.0));
+    expect((learnPosAfter.dx - learnPosBefore.dx).abs(), lessThan(1.0));
+
+    // Clicking graduation cap again while enabled opens the learning menu popover.
+    await tester.tap(find.byKey(const Key('ev_player_learning')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_player_popover_learn')), findsOneWidget);
+
+    // Exit learning mode, open right subtitle side panel, then re-enable -> subtitle panel auto-closes.
+    await tester.tap(find.byKey(const Key('ev_pop_learn_exit')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_player_learning_capsule')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ev_pop_sub_style')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_panel_tab_subs')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('ev_player_learning')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_player_learning_capsule')), findsOneWidget);
+    // Panel auto-closed.
+    expect(tester.widget<EvPlayerPanel>(find.byType(EvPlayerPanel)).open, isFalse);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await session.close();
