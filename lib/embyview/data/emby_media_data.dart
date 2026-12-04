@@ -12,6 +12,7 @@ import '../../data/utils/bounded_concurrency.dart';
 
 import '../contracts/common.dart';
 import '../contracts/media.dart';
+import '../ui/icons/ev_icons.dart';
 import 'backdrop_text_selector.dart';
 import 'media_mapper.dart';
 import 'title_index.dart';
@@ -480,17 +481,38 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     _check();
     final views = await _views();
     _check();
-    return [
+    return _displayZoneIcons([
       for (var i = 0; i < views.length; i++)
         ZonePreference(
           id: views[i]['Id'].toString(),
           name: views[i]['Name'] as String? ?? '',
-          iconKey: _defaultZoneIconKey(views[i]),
+          iconKey: 'film',
           colorSlot: i % 6,
           rule: ZoneRule.library(views[i]['Id'].toString()),
           custom: false,
         ),
+    ], views);
+  }
+
+  List<ZonePreference> _displayZoneIcons(List<ZonePreference> preferences, List<Json> views) {
+    // Reserve explicit choices, even those appearing later in the zone order.
+    final used = {for (final p in preferences) if (p.iconKey.isNotEmpty && p.iconKey != 'film') p.iconKey};
+    return [
+      for (final p in preferences)
+        if (p.iconKey.isNotEmpty && p.iconKey != 'film') p else _inferredIcon(p, views, used),
     ];
+  }
+
+  ZonePreference _inferredIcon(ZonePreference p, List<Json> views, Set<String> used) {
+    final view = p.rule is LibraryZoneRule
+        ? views.where((v) => v['Id'].toString() == (p.rule as LibraryZoneRule).libraryId).firstOrNull
+        : null;
+    var icon = _defaultZoneIconKey(view ?? {'Name': p.name});
+    if (icon == 'film' || used.contains(icon)) {
+      icon = EvIcons.zoneIcons.where((i) => !used.contains(i.key)).firstOrNull?.key ?? icon;
+    }
+    used.add(icon);
+    return ZonePreference(id: p.id, name: p.name, iconKey: icon, colorSlot: p.colorSlot, rule: p.rule, custom: p.custom);
   }
 
   Future<List<ZonePreference>> _preferences() async {
@@ -500,11 +522,11 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     final configured = _zonePreferences();
     final preferences = configured.isEmpty
         ? await defaultZonePreferences()
-        : configured
+        : _displayZoneIcons(configured
               .where(
                 (p) => p.rule is! LibraryZoneRule || views.any((v) => v['Id'] == (p.rule as LibraryZoneRule).libraryId),
               )
-              .toList();
+              .toList(), views);
     final key = jsonEncode([
       for (final p in preferences) [p.id, p.name, p.iconKey, p.colorSlot, p.custom, _ruleKey(p.rule)],
     ]);
@@ -607,8 +629,8 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
         params['IsFavorite'] = true;
     }
     if (query.genreId != null) {
-      if (params['GenreIds'] != null && params['GenreIds'] != query.genreId) {
-        // GenreIds is OR on Emby; use one query per actual conjunction below.
+      if (params['GenreIds'] != null && !query.genreId!.split(',').every(params['GenreIds'].toString().split(',').contains)) {
+        // A filter may narrow a locked OR scope, but never widen it.
         throw const EmbyViewFailure('此分区只支持已选类型', code: 'unsupported_filter');
       }
       params['GenreIds'] = query.genreId;
@@ -681,7 +703,12 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     final prefs = await _storage;
     _check();
     final saved = prefs.getString(_cacheKey);
-    _recent.addAll(prefs.getStringList('$_cacheKey.terms') ?? []);
+    final savedTerms = prefs.getStringList('$_cacheKey.terms') ?? [];
+    _recent.addAll(savedTerms.where((term) => !term.contains("'")));
+    if (_recent.length != savedTerms.length) {
+      await prefs.setStringList('$_cacheKey.terms', _recent);
+      _check();
+    }
     if (saved == null) return;
     try {
       final envelope = jsonDecode(saved) as Map;
@@ -1094,6 +1121,34 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
         (v) async => FacetOption(value: v.$1, label: v.$2, count: await count(v.$1)),
       )).whereType<FacetOption<T>>().toList();
 
+  List<NamedRef> _genreRefs(dynamic value) {
+    final byName = <String, List<String>>{};
+    for (final ref in _mapper.namedRefs(value)) {
+      byName.putIfAbsent(normalizedGenreName(ref.name), () => []).add(ref.id);
+    }
+    return [
+      for (final entry in byName.entries) NamedRef(id: entry.value.join(','), name: entry.key),
+    ];
+  }
+
+  Future<List<FacetOption<String>>> _genreOptions(List<Json> genres, Future<int> Function(String) count) async {
+    final raw = await _options([
+      for (final g in genres) (g['Id'].toString(), normalizedGenreName(g['Name'] as String? ?? '')),
+    ], count);
+    final grouped = <String, List<FacetOption<String>>>{};
+    for (final option in raw) {
+      grouped.putIfAbsent(option.label, () => []).add(option);
+    }
+    return [
+      for (final entry in grouped.entries)
+        FacetOption(
+          value: entry.value.map((g) => g.value).toSet().join(','),
+          label: entry.key,
+          count: entry.value.fold<int>(0, (sum, g) => sum + (g.count ?? 0)),
+        ),
+    ]..sort((a, b) => b.count!.compareTo(a.count!));
+  }
+
   @override
   Future<WallFacets> wallFacets(WallQuery query) =>
       _cached(_facetCache, _queryKey(query, includeSort: false), () => _loadWallFacets(_facet(query, 'sort', null)));
@@ -1117,10 +1172,9 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
         ZoneWallScope() when rule is GenreZoneRule => rule.genreId,
         _ => null,
       };
-      return _options([
+      return _genreOptions([
         for (final g in genres)
-          if (lockedGenreId == null || g['Id']?.toString() == lockedGenreId)
-            (g['Id'].toString(), g['Name'] as String? ?? ''),
+          if (lockedGenreId == null || lockedGenreId.split(',').contains(g['Id']?.toString())) g,
       ], (value) => _queryCount(_facet(query, 'genre', value)));
     }
 
@@ -1144,7 +1198,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
         if (!_featureMatch(row, feature)) continue;
       }
       final year = integer(row['ProductionYear']);
-      if (year != null) yearCounts.update(year, (n) => n + 1, ifAbsent: () => 1);
+      if (year != null && year > 0) yearCounts.update(year, (n) => n + 1, ifAbsent: () => 1);
     }
     final years = yearCounts.keys.toList()..sort((a, b) => b.compareTo(a));
     return WallFacets(
@@ -1182,8 +1236,9 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
           'IncludeItemTypes': _types(libraries.firstWhere((v) => v['Id'] == id)),
         }),
       ),
+      // The zone editor retains raw rule IDs so previously saved selections remain valid.
       genres: await _options([
-        for (final g in genres) (g['Id'].toString(), g['Name'] as String? ?? ''),
+        for (final g in genres) (g['Id'].toString(), normalizedGenreName(g['Name'] as String? ?? '')),
       ], (id) => _count({'GenreIds': id, 'Recursive': true, 'IncludeItemTypes': 'Movie,Series,BoxSet'})),
       technologies: await _options(await _technologyOptions(base), (tech) {
         final params = <String, dynamic>{...base};
@@ -2028,7 +2083,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       card: card,
       tagline: (raw['Taglines'] as List?)?.whereType<String>().firstOrNull,
       studios: records(raw['Studios']).map((e) => e['Name'].toString()).toList(),
-      genreRefs: _mapper.namedRefs(raw['GenreItems']),
+      genreRefs: _genreRefs(raw['GenreItems']),
       studioRefs: _mapper.namedRefs(raw['Studios']),
       externalLinks: _mapper.externalLinks(raw['ExternalUrls']),
       streams: _mapper.streamDetails(streams),
@@ -2296,6 +2351,20 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   }
 
   @override
+  Future<void> recordSearchTerm(String text) async {
+    _check();
+    final term = text.trim();
+    if (term.isEmpty || term.contains("'")) return;
+    await _restoreIndex();
+    final prefs = await _storage;
+    _check();
+    _recent.remove(term);
+    _recent.insert(0, term);
+    if (_recent.length > 12) _recent.removeLast();
+    await prefs.setStringList('$_cacheKey.terms', _recent);
+  }
+
+  @override
   Future<SearchResults> search(String text, {String? zoneId, int offset = 0, int limit = 20}) async {
     _pageBounds(offset, limit);
     final term = text.trim();
@@ -2319,7 +2388,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
           ? 2
           : normalized.isNotEmpty && (e.title.initials.startsWith(normalized) || e.title.sort.contains(normalized))
           ? 3
-          : genres.any((g) => g.toLowerCase() == needle) || actors.any((a) => a.contains(needle))
+          : genres.any((g) => normalizedGenreName(g).toLowerCase() == normalizedGenreName(term).toLowerCase()) || actors.any((a) => a.contains(needle))
           ? 4
           : null;
       if (score != null) ranked.add((e, score));
@@ -2329,10 +2398,6 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       return rank != 0 ? rank : a.$1.title.sort.compareTo(b.$1.title.sort);
     });
     _check();
-    _recent.remove(term);
-    _recent.insert(0, term);
-    if (_recent.length > 12) _recent.removeLast();
-    await (await _storage).setStringList('$_cacheKey.terms', _recent);
     final best = ranked.firstOrNull?.$1;
     final page = ranked.skip(offset).take(limit).map((r) => r.$1).toList();
     final ids = {if (best != null) best.id, ...page.map((e) => e.id)}.toList();

@@ -170,6 +170,8 @@ class _RichTvData extends FakeTvData {
   final Future<List<PersonCredit>> Function(String itemId)? peopleHandler;
   final Page<ResumeCard>? resumePage;
   final List<String> searchedTerms = [];
+  final recordedTerms = <String>[];
+  @override Future<void> recordSearchTerm(String text) async => recordedTerms.add(text);
 
   @override
   Future<SearchLanding> searchLanding({String? zoneId}) async => const SearchLanding(recentTerms: ['幕府将军', '诺兰']);
@@ -254,6 +256,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(voice.startCalls, 1);
+    expect(data.recordedTerms, isEmpty);
 
     // Partial text renders gray (ink4) + waveform visible
     voice.emitPartial('黑暗骑', soundLevel: 0.8);
@@ -263,11 +266,13 @@ void main() {
     expect(partialRich.textSpan!.toPlainText(), '黑暗骑');
     final partialSpan = (partialRich.textSpan! as TextSpan).children!.first as TextSpan;
     expect(partialSpan.style!.color, EvTheme.cinema.ink4);
+    expect(data.recordedTerms, isEmpty);
 
     // Final text commits to ink color and searches movie + people
     voice.emitFinal('黑暗骑士');
     await tester.pumpAndSettle();
     expect(data.searchedTerms, contains('黑暗骑士'));
+    expect(data.recordedTerms, ['黑暗骑士']);
     final committedRich = tester.widget<Text>(find.byKey(const Key('ev_tv_voice_text')));
     final committedSpan = (committedRich.textSpan! as TextSpan).children!.first as TextSpan;
     expect(committedSpan.style!.color, EvTheme.cinema.ink);
@@ -281,6 +286,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(nav.current, isA<EvTvDetailRoute>());
     expect(find.text('DETAIL:22258'), findsOneWidget);
+    expect(data.recordedTerms, ['黑暗骑士', '黑暗骑士']);
 
     // Return to search and click actor -> EvTvPersonRoute
     nav.pop();
@@ -289,6 +295,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(nav.current, isA<EvTvPersonRoute>());
     expect(find.text('PERSON:30826:Christian Bale'), findsOneWidget);
+    expect(data.recordedTerms, ['黑暗骑士', '黑暗骑士', '黑暗骑士']);
 
     // Back to search, start voice via OK on field, leave page -> voice.cancel() called
     nav.pop();

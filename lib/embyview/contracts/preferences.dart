@@ -191,7 +191,7 @@ class LocalPreferences {
     this.hideUnwatchedOverview = true,
     this.preResolve115 = true,
     this.readAheadBytes = 256 * 1024 * 1024,
-    this.downloadSpeedDisplay = DownloadSpeedDisplayMode.always,
+    this.downloadSpeedDisplay = DownloadSpeedDisplayMode.bufferingOnly,
     this.autoPlayNext = true,
     this.frameRateMode = FrameRateMode.off,
     this.screensaverEnabled = true,

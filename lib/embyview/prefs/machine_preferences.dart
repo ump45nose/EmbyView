@@ -531,6 +531,7 @@ class MachinePreferences implements EmbyViewPreferences {
       hideUnwatchedOverview: p['hideOverview'] as bool,
       preResolve115: p['preResolve115'] as bool,
       readAheadBytes: (p['readAheadBytes'] as int).clamp(0, 1024 * 1024 * 1024),
+      // Missing/unknown values use the current default; stored modes are preserved.
       downloadSpeedDisplay: _enum(
         DownloadSpeedDisplayMode.values,
         p['downloadSpeedDisplay'],
