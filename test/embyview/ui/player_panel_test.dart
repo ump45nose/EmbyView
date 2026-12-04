@@ -1048,4 +1048,80 @@ void main() {
       }
     });
   });
+
+  group('Track disambiguation badges (Artboard 04)', () {
+    testWidgets('numbers duplicate subtitle & audio tracks sharing language/format/source and places extra descriptors after ordinal', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final subSnap = PlaybackSnapshot(
+        generation: 1,
+        target: const PlayTarget(itemId: 'm1'),
+        phase: PlaybackPhase.playing,
+        subtitleTracks: const [
+          PlaybackTrack(id: 'en1', name: 'English', language: 'en', format: 'mov_text', source: PlaybackTrackSource.embedded),
+          PlaybackTrack(id: 'en2', name: 'English', language: 'en', format: 'mov_text', source: PlaybackTrackSource.embedded),
+          PlaybackTrack(id: 'en3', name: 'English (SDH)', language: 'en', format: 'mov_text', source: PlaybackTrackSource.embedded, isForced: true),
+          PlaybackTrack(id: 'vi_vob', name: 'Vietnamese', language: 'vi', format: 'dvdsub', source: PlaybackTrackSource.embedded),
+          PlaybackTrack(id: 'vi1', name: 'Vietnamese', language: 'vi', format: 'mov_text', source: PlaybackTrackSource.embedded),
+          PlaybackTrack(id: 'vi2', name: 'Vietnamese', language: 'vi', format: 'mov_text', source: PlaybackTrackSource.embedded),
+          PlaybackTrack(id: 'ko1', name: 'Korean', language: 'ko', format: 'mov_text', source: PlaybackTrackSource.embedded),
+        ],
+        audioTracks: const [
+          PlaybackTrack(id: 'a1', name: 'English', language: 'en', format: 'AAC', layout: '5.1', source: PlaybackTrackSource.embedded),
+          PlaybackTrack(id: 'a2', name: 'English (Commentary)', language: 'en', format: 'AAC', layout: '2.0', source: PlaybackTrackSource.embedded),
+          PlaybackTrack(id: 'a3', name: '日语', language: 'ja', format: 'AAC', layout: '2.0', source: PlaybackTrackSource.embedded),
+        ],
+      );
+
+      // Subtitle tab: en1..en3 get 1/2/3, en3 shows SDH + 强制; vi_vob & ko1 get no ordinal; vi1..vi2 get 1/2.
+      await tester.pumpWidget(_wrap(
+        child: EvPlayerPanel(
+          open: true,
+          activeTab: 'subs',
+          snapshot: subSnap,
+          onSelectTab: (_) {},
+          onClose: () {},
+          onSelectSubtitle: (_) {},
+          onSelectAudio: (_) {},
+          onSeek: (_) {},
+          onToggleAnime4k: () {},
+          onStartCompare: () {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.descendant(of: find.byKey(const Key('ev_sub_track_en1')), matching: find.text('1')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('ev_sub_track_en2')), matching: find.text('2')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('ev_sub_track_en3')), matching: find.text('3')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('ev_sub_track_en3')), matching: find.text('SDH')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('ev_sub_track_en3')), matching: find.textContaining('强制')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('ev_sub_track_vi_vob')), matching: find.text('1')), findsNothing);
+      expect(find.descendant(of: find.byKey(const Key('ev_sub_track_vi1')), matching: find.text('1')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('ev_sub_track_vi2')), matching: find.text('2')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('ev_sub_track_ko1')), matching: find.text('1')), findsNothing);
+
+      // Audio tab: a1/a2 get 1/2 with Commentary after ordinal; a3 gets no ordinal.
+      await tester.pumpWidget(_wrap(
+        child: EvPlayerPanel(
+          open: true,
+          activeTab: 'audio',
+          snapshot: subSnap,
+          onSelectTab: (_) {},
+          onClose: () {},
+          onSelectSubtitle: (_) {},
+          onSelectAudio: (_) {},
+          onSeek: (_) {},
+          onToggleAnime4k: () {},
+          onStartCompare: () {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.descendant(of: find.byKey(const Key('ev_audio_track_a1')), matching: find.text('1')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('ev_audio_track_a2')), matching: find.text('2')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('ev_audio_track_a2')), matching: find.text('Commentary')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('ev_audio_track_a3')), matching: find.text('1')), findsNothing);
+    });
+  });
 }

@@ -10,8 +10,7 @@ import 'package:moonfin/embyview/ui/player/controls/ev_track_language.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
-const _kWhite = Color(0xFFFFFFFF), _kPaperInk = Color(0xFF141413);
-const _kTerracotta = Color(0xFFD97757), _kTerracottaDark = Color(0xFFB5532F), _kOlive = Color(0xFF5F7346);
+const _kWhite = Color(0xFFFFFFFF);
 const _kTabular = [FontFeature.tabularFigures()];
 
 /// Subtitle tab inside [EvPlayerPanel]: track list, AI subtitle card, quick
@@ -289,8 +288,8 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
     },
     child: Container(
       padding: EdgeInsets.symmetric(horizontal: s.rem(0.55), vertical: s.rem(0.2)),
-      decoration: BoxDecoration(color: pal.isPaper ? const Color.fromRGBO(181, 83, 47, 0.14) : const Color.fromRGBO(255, 110, 110, 0.2), borderRadius: BorderRadius.circular(999)),
-      child: Text('重试', style: t.bodyStyle(s.font(0.75), fontWeight: FontWeight.w600, color: pal.isPaper ? _kTerracottaDark : const Color(0xFFFF9B9B))),
+      decoration: BoxDecoration(color: const Color.fromRGBO(255, 110, 110, 0.2), borderRadius: BorderRadius.circular(999)),
+      child: Text('重试', style: t.bodyStyle(s.font(0.75), fontWeight: FontWeight.w600, color: const Color(0xFFFF9B9B))),
     ),
   );
 
@@ -302,34 +301,16 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
     bool isNas = false,
     bool selected = false,
   }) {
-    final (icon, color, accent, active) = isOff
-        ? (
-            EvIcons.ccOff,
-            pal.isPaper ? const Color(0xFFA3A29B) : const Color.fromRGBO(245, 245, 247, 0.36),
-            null,
-            false,
-          )
+    final (icon, color, active) = isOff
+        ? (EvIcons.ccOff, const Color.fromRGBO(245, 245, 247, 0.36), false)
         : isAi
-        ? (
-            EvIcons.aisub,
-            pal.isPaper ? _kPaperInk : const Color(0xFFC7B4FF),
-            pal.isPaper ? _kTerracotta : null,
-            true,
-          )
+        ? (EvIcons.aisub, const Color(0xFFC7B4FF), true)
         : isNas
-        ? (
-            EvIcons.folder,
-            pal.isPaper ? _kPaperInk : const Color(0xDB9FF0CC),
-            pal.isPaper ? const Color(0xFF8FA670) : null,
-            true,
-          )
+        ? (EvIcons.folder, const Color(0xDB9FF0CC), true)
         : (
             EvIcons.cc,
-            selected
-                ? pal.ink
-                : (pal.isPaper ? const Color(0xFF3D3D3A) : const Color.fromRGBO(245, 245, 247, 0.64)),
-            pal.isPaper ? _kTerracotta : null,
-            selected || pal.isPaper,
+            selected ? pal.ink : const Color.fromRGBO(245, 245, 247, 0.64),
+            selected,
           );
     return SizedBox(
       width: s.rem(1.625),
@@ -339,7 +320,6 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
           icon,
           size: s.rem(1.25),
           color: color,
-          accentColor: accent,
           active: active,
         ),
       ),
@@ -356,6 +336,46 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
         primary != null && widget.snapshot.subtitleOverlayId == null &&
         (primary.source != PlaybackTrackSource.ai || primary.format != null);
     final showRoles = canOverlay && widget.snapshot.subtitleTracks.any((track) => track.supportsSecondarySubtitle);
+
+    final allEntries = <(PlaybackTrack, SubtitleTrackState?)>[];
+    for (final track in widget.snapshot.subtitleTracks) {
+      seen.add(track.id);
+      allEntries.add((track, stateById[track.id]));
+    }
+    for (final st in widget.subtitleSnapshot?.tracks ?? const <SubtitleTrackState>[]) {
+      if (seen.contains(st.trackId)) continue;
+      final src = _trackSourceFromOrigin(st.origin);
+      final ai = st.origin == SubtitleOrigin.ai;
+      allEntries.add((
+        PlaybackTrack(id: st.trackId, name: ai ? '简体中文 · AI 生成' : '未标明语言', source: src, language: ai ? 'zh' : null),
+        st,
+      ));
+    }
+
+    bool isCustomNamed(PlaybackTrack track, SubtitleTrackState? st) {
+      final isAi = track.source == PlaybackTrackSource.ai || st?.origin == SubtitleOrigin.ai;
+      final isNas = !isAi &&
+          (track.source == PlaybackTrackSource.nas ||
+              track.source == PlaybackTrackSource.online ||
+              st?.origin == SubtitleOrigin.nas ||
+              st?.origin == SubtitleOrigin.online);
+      return isAi || isNas;
+    }
+
+    final displayInfos = evDisambiguateTracks(
+      [for (final (tr, _) in allEntries) tr],
+      baseTitleOf: (track) {
+        final st = stateById[track.id];
+        if (isCustomNamed(track, st)) return track.name;
+        return evTrackLanguage(track.language, track.name).title;
+      },
+      formatKeyOf: (track) {
+        final codec = normalizeSubtitleFormat(track.format ?? '');
+        return codec == 'sup' ? 'pgs' : codec;
+      },
+      skipExtra: (track) => isCustomNamed(track, stateById[track.id]),
+    );
+
     final rows = <Widget>[
       EvPanelTrackRow(
         key: const Key('ev_sub_track_off'),
@@ -366,15 +386,12 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
       ),
     ];
 
-    void addTrack(PlaybackTrack track, SubtitleTrackState? st) {
-      final id = track.id, src = track.source, name = track.name;
-      seen.add(id);
+    void addTrack(PlaybackTrack track, SubtitleTrackState? st, EvTrackDisplayInfo info) {
+      final id = track.id, src = track.source;
       final isAi = src == PlaybackTrackSource.ai || st?.origin == SubtitleOrigin.ai;
       final isNas = !isAi && (src == PlaybackTrackSource.nas || src == PlaybackTrackSource.online || st?.origin == SubtitleOrigin.nas || st?.origin == SubtitleOrigin.online);
-      final language = evTrackLanguage(track.language, name);
       final codec = normalizeSubtitleFormat(track.format ?? '');
       final format = codec == 'sup' ? 'PGS' : codec.toUpperCase();
-      final title = isAi || isNas ? name : language.title;
       final qualifiers = {if (track.isForced) '强制', ...track.qualifiers};
       final isSecondary = secondaryId == id;
       final selected = selectedId == id;
@@ -390,7 +407,14 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
       rows.add(EvPanelTrackRow(
         key: Key('ev_sub_track_$id'),
         selected: selected,
-        title: title,
+        title: info.semanticLabel,
+        titleWidget: EvTrackTitleRow(
+          title: info.baseTitle,
+          ordinal: info.ordinal,
+          extra: info.extra,
+          fontSize: s.font(1.0),
+          fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+        ),
         subtitleWidget: (format.isNotEmpty || metaText.isNotEmpty)
             ? (retry != null
                 ? Wrap(
@@ -442,12 +466,9 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
       ));
     }
 
-    for (final track in widget.snapshot.subtitleTracks) { addTrack(track, stateById[track.id]); }
-    for (final st in widget.subtitleSnapshot?.tracks ?? const <SubtitleTrackState>[]) {
-      if (seen.contains(st.trackId)) continue;
-      final src = _trackSourceFromOrigin(st.origin);
-      final ai = st.origin == SubtitleOrigin.ai;
-      addTrack(PlaybackTrack(id: st.trackId, name: ai ? '简体中文 · AI 生成' : '未标明语言', source: src, language: ai ? 'zh' : null), st);
+    for (var i = 0; i < allEntries.length; i++) {
+      final (track, st) = allEntries[i];
+      addTrack(track, st, displayInfos[i]);
     }
 
     return Container(padding: EdgeInsets.all(s.rem(0.25)), decoration: BoxDecoration(color: pal.cardBg, borderRadius: BorderRadius.circular(s.rem(1.0)), border: Border.all(color: pal.cardBorder)), child: Column(mainAxisSize: MainAxisSize.min, children: rows));
@@ -479,16 +500,16 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
 
     return AnimatedBuilder(
       animation: _borderCtrl,
-      builder: (_, child) => CustomPaint(painter: _ConicBorderPainter(angle: _aiAnimating ? _borderCtrl.value * 2 * math.pi : 0.0, radius: radius, isPaper: pal.isPaper), child: child),
+      builder: (_, child) => CustomPaint(painter: _ConicBorderPainter(angle: _aiAnimating ? _borderCtrl.value * 2 * math.pi : 0.0, radius: radius), child: child),
       child: Container(
         key: const Key('ev_ai_card'), padding: EdgeInsets.all(s.rem(1.125)),
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(radius), color: pal.isPaper ? _kWhite : null, gradient: pal.isPaper ? null : const LinearGradient(begin: Alignment(-0.8, -1.0), end: Alignment(0.8, 1.0), colors: [Color(0x29B28CFF), Color(0x0F6FB8FF)])),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(radius), gradient: const LinearGradient(begin: Alignment(-0.8, -1.0), end: Alignment(0.8, 1.0), colors: [Color(0x29B28CFF), Color(0x0F6FB8FF)])),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         Row(children: [
           Container(
             width: s.rem(2.625), height: s.rem(2.625), padding: EdgeInsets.all(s.rem(0.5)),
-            decoration: BoxDecoration(borderRadius: BorderRadius.circular(s.rem(0.75)), color: pal.isPaper ? _kTerracotta : null, gradient: pal.isPaper ? null : const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF9F7BFF), Color(0xFF5FB8FF)])),
-            child: EvIcon(EvIcons.aisub, size: s.rem(1.625), color: pal.isPaper ? _kPaperInk : _kWhite),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(s.rem(0.75)), gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF9F7BFF), Color(0xFF5FB8FF)])),
+            child: EvIcon(EvIcons.aisub, size: s.rem(1.625), color: _kWhite),
           ),
           SizedBox(width: s.rem(0.75)),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -499,16 +520,16 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
           SizedBox(width: s.rem(0.5)),
           Container(
             key: const Key('ev_ai_status_badge'), height: s.rem(1.625), padding: EdgeInsets.symmetric(horizontal: s.rem(0.625)),
-            decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), color: badgeOn ? (pal.isPaper ? const Color.fromRGBO(95, 115, 70, 0.16) : const Color.fromRGBO(95, 224, 192, 0.18)) : (pal.isPaper ? const Color(0xFFF0EEE6) : const Color.fromRGBO(255, 255, 255, 0.10))),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), color: badgeOn ? const Color.fromRGBO(95, 224, 192, 0.18) : const Color.fromRGBO(255, 255, 255, 0.10)),
             child: Row(mainAxisSize: MainAxisSize.min, spacing: s.rem(0.375), children: [
-              if (pulse) _buildPulseDot(s, pal),
-              Text(badge, style: t.bodyStyle(s.font(0.8125), fontWeight: FontWeight.w600, color: badgeOn ? (pal.isPaper ? _kOlive : const Color(0xFF8FF0D2)) : (pal.isPaper ? const Color(0xFF66655F) : const Color.fromRGBO(255, 255, 255, 0.78))).copyWith(fontFeatures: _kTabular)),
+              if (pulse) _buildPulseDot(s),
+              Text(badge, style: t.bodyStyle(s.font(0.8125), fontWeight: FontWeight.w600, color: badgeOn ? const Color(0xFF8FF0D2) : const Color.fromRGBO(255, 255, 255, 0.78)).copyWith(fontFeatures: _kTabular)),
             ]),
           ),
         ]),
         if (state == null || state == AiRunState.cancelled) ...[
           SizedBox(height: s.rem(0.75)),
-          Text('把${_sourceAudioLanguage()}对白听写成文字，再译成简体中文。约 40 秒后开始出字，之后一直领先播放进度。', style: t.bodyStyle(s.font(0.875), color: pal.isPaper ? pal.subInk : const Color.fromRGBO(255, 255, 255, 0.72), height: 1.55)),
+          Text('把${_sourceAudioLanguage()}对白听写成文字，再译成简体中文。约 40 秒后开始出字，之后一直领先播放进度。', style: t.bodyStyle(s.font(0.875), color: const Color.fromRGBO(255, 255, 255, 0.72), height: 1.55)),
           SizedBox(height: s.rem(1.0)),
           EvPanelButton(
             key: const Key('ev_ai_start'), primary: true, icon: EvIcons.aisub, label: '开始生成',
@@ -520,10 +541,10 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
         ] else if (state == AiRunState.preparing || state == AiRunState.generating || state == AiRunState.catchingUp) ...[
           SizedBox(height: s.rem(1.0)),
           SizedBox(height: s.rem(2.25), child: AnimatedBuilder(animation: _waveCtrl, builder: (_, _) => Row(crossAxisAlignment: CrossAxisAlignment.center, spacing: 3, children: [
-            for (var k = 0; k < 28; k++) Expanded(child: FractionallySizedBox(heightFactor: 0.2 + 0.8 * (0.5 + 0.5 * math.sin((_waveCtrl.value * 2 * math.pi) - k * 0.45)), child: DecoratedBox(decoration: BoxDecoration(borderRadius: BorderRadius.circular(2), color: pal.isPaper ? _kTerracotta : null, gradient: pal.isPaper ? null : const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFFB9A0FF), Color(0xFF6FB8FF)]))))),
+            for (var k = 0; k < 28; k++) Expanded(child: FractionallySizedBox(heightFactor: 0.2 + 0.8 * (0.5 + 0.5 * math.sin((_waveCtrl.value * 2 * math.pi) - k * 0.45)), child: DecoratedBox(decoration: BoxDecoration(borderRadius: BorderRadius.circular(2), gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFFB9A0FF), Color(0xFF6FB8FF)]))))),
           ]))),
           SizedBox(height: s.rem(1.0)),
-          _buildLane(s, pal, posF, laneSegments),
+          _buildLane(s, posF, laneSegments),
           SizedBox(height: s.rem(0.5)),
           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
             Text('播放到 ${evFormatPlayerTime(pos)}', style: t.bodyStyle(s.font(0.8125), color: pal.subInk).copyWith(fontFeatures: _kTabular)),
@@ -539,7 +560,7 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
           ),
         ] else if (state == AiRunState.failed) ...[
           SizedBox(height: s.rem(0.75)),
-          Text(ai?.failure?.reason.trim().isNotEmpty == true ? ai!.failure!.reason : 'AI 字幕生成失败，请稍后重试。', style: t.bodyStyle(s.font(0.875), color: pal.isPaper ? _kTerracottaDark : const Color(0xFFFFB4B4), height: 1.5)),
+          Text(ai?.failure?.reason.trim().isNotEmpty == true ? ai!.failure!.reason : 'AI 字幕生成失败，请稍后重试。', style: t.bodyStyle(s.font(0.875), color: const Color(0xFFFFB4B4), height: 1.5)),
           SizedBox(height: s.rem(0.875)),
           EvPanelButton(
             key: const Key('ev_ai_start'), primary: true, icon: EvIcons.aisub, label: '重新生成',
@@ -557,8 +578,8 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
     );
   }
 
-  Widget _buildPulseDot(EvScale s, EvPanelPalette pal) {
-    final base = pal.isPaper ? _kTerracotta : const Color(0xFFB28CFF);
+  Widget _buildPulseDot(EvScale s) {
+    const base = Color(0xFFB28CFF);
     final sz = s.rem(0.5);
     return AnimatedBuilder(
       animation: _pulseCtrl,
@@ -593,7 +614,7 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
     return endMs > startMs ? [(startMs / durMs, endMs / durMs)] : const [];
   }
 
-  Widget _buildLane(EvScale s, EvPanelPalette pal, double posF, List<(double, double)> segments) {
+  Widget _buildLane(EvScale s, double posF, List<(double, double)> segments) {
     final h = s.rem(0.375), dot = s.rem(0.75);
     return LayoutBuilder(builder: (_, c) {
       final w = c.maxWidth;
@@ -602,7 +623,7 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
         child: Stack(clipBehavior: Clip.none, alignment: Alignment.centerLeft, children: [
           Container(
             height: h, width: w,
-            decoration: BoxDecoration(color: pal.isPaper ? const Color(0xFFE8E6DC) : const Color.fromRGBO(255, 255, 255, 0.10), borderRadius: BorderRadius.circular(3)),
+            decoration: BoxDecoration(color: const Color.fromRGBO(255, 255, 255, 0.10), borderRadius: BorderRadius.circular(3)),
           ),
           for (final (segS, segE) in segments)
             if (w > 0 && segE > segS)
@@ -614,14 +635,13 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(3),
-                    color: pal.isPaper ? _kTerracotta : null,
-                    gradient: pal.isPaper ? null : const LinearGradient(colors: [Color(0xFF9F7BFF), Color(0xFF5FE0C0)]),
+                    gradient: const LinearGradient(colors: [Color(0xFF9F7BFF), Color(0xFF5FE0C0)]),
                   ),
                 ),
               ),
           Positioned(
             left: (w * posF - dot / 2).clamp(0.0, math.max(0.0, w - dot)),
-            child: Container(width: dot, height: dot, decoration: BoxDecoration(shape: BoxShape.circle, color: pal.isPaper ? _kPaperInk : _kWhite, border: Border.all(color: pal.isPaper ? _kWhite : const Color.fromRGBO(0, 0, 0, 0.35), width: 2))),
+            child: Container(width: dot, height: dot, decoration: BoxDecoration(shape: BoxShape.circle, color: _kWhite, border: Border.all(color: const Color.fromRGBO(0, 0, 0, 0.35), width: 2))),
           ),
         ]),
       );
@@ -644,7 +664,7 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
       ]),
       if (_quotingSeason) Padding(padding: EdgeInsets.only(top: s.rem(0.625)), child: Text('正在估算整季费用…', style: t.bodyStyle(s.font(0.8125), color: pal.subInk))),
       if (_seasonQuote != null) _buildSeasonQuoteBox(t, s, pal, _seasonQuote!),
-      if (_seasonError != null && _seasonQuote == null) Padding(padding: EdgeInsets.only(top: s.rem(0.5)), child: Text(_seasonError!, style: t.bodyStyle(s.font(0.8125), color: pal.isPaper ? _kTerracottaDark : const Color(0xFFFFB4B4)))),
+      if (_seasonError != null && _seasonQuote == null) Padding(padding: EdgeInsets.only(top: s.rem(0.5)), child: Text(_seasonError!, style: t.bodyStyle(s.font(0.8125), color: const Color(0xFFFFB4B4)))),
     ]);
   }
 
@@ -725,7 +745,7 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       Container(
         key: const Key('ev_sub_dialogue_list'), height: s.rem(19.0), padding: EdgeInsets.all(s.rem(0.375)),
-        decoration: BoxDecoration(color: pal.isPaper ? _kWhite : const Color.fromRGBO(255, 255, 255, 0.04), borderRadius: BorderRadius.circular(s.rem(1.0)), border: pal.isPaper ? Border.all(color: const Color(0xFFE8E6DC)) : null),
+        decoration: BoxDecoration(color: const Color.fromRGBO(255, 255, 255, 0.04), borderRadius: BorderRadius.circular(s.rem(1.0))),
         child: ShaderMask(
           blendMode: BlendMode.dstIn,
           shaderCallback: (bounds) => const LinearGradient(
@@ -740,8 +760,8 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
               itemBuilder: (_, i) {
                 final cue = window[i], isOn = i == localCur;
                 final line = cue.translation?.trim().isNotEmpty == true ? cue.translation!.trim() : cue.text.trim();
-                final tCol = isOn ? (pal.isPaper ? _kTerracottaDark : const Color.fromRGBO(255, 255, 255, 0.85)) : (pal.isPaper ? const Color(0xFF87867F) : const Color.fromRGBO(255, 255, 255, 0.4));
-                final xCol = isOn ? pal.ink : (pal.isPaper ? const Color(0xFF87867F) : const Color.fromRGBO(255, 255, 255, 0.55));
+                final tCol = isOn ? const Color.fromRGBO(255, 255, 255, 0.85) : const Color.fromRGBO(255, 255, 255, 0.4);
+                final xCol = isOn ? pal.ink : const Color.fromRGBO(255, 255, 255, 0.55);
                 return evPanelTap(
                   key: Key('ev_dlg_cue_${cue.id}'),
                   onTap: () { widget.onSeek(cue.start); widget.onToast?.call('跳到 ${evFormatPlayerTime(cue.start)} · $line', icon: EvIcons.back10); },
@@ -831,14 +851,14 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
           errorBuilder: (_, _, _) => EvIcon(
             src == SubtitleSource.openSubtitles ? EvIcons.globe : EvIcons.cc,
             size: size * 0.85,
-            color: inSelectedChip ? (pal.isPaper ? const Color(0xFFFAF9F5) : const Color(0xFF111111)) : pal.ink,
+            color: inSelectedChip ? const Color(0xFF111111) : pal.ink,
           ),
         ),
       );
     }
     final color = inSelectedChip
-        ? (pal.isPaper ? const Color(0xFFFAF9F5) : const Color(0xFF111111))
-        : (pal.isPaper ? _kPaperInk : const Color(0xFFFFADC4));
+        ? const Color(0xFF111111)
+        : const Color(0xFFFFADC4);
     return SizedBox(
       key: iconKey,
       width: size,
@@ -848,7 +868,6 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
           EvIcons.navAnime,
           size: size * 0.92,
           color: color,
-          accentColor: pal.isPaper ? _kTerracotta : null,
           active: true,
         ),
       ),
@@ -870,13 +889,13 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
       key: key, onTap: onTap,
       child: Container(
         height: s.rem(2.0), padding: EdgeInsets.symmetric(horizontal: s.rem(0.7)), alignment: Alignment.center,
-        decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), color: selected ? (pal.isPaper ? _kPaperInk : const Color(0xFFF5F5F7)) : (pal.isPaper ? const Color(0xFFF0EEE6) : const Color.fromRGBO(255, 255, 255, 0.08))),
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), color: selected ? const Color(0xFFF5F5F7) : const Color.fromRGBO(255, 255, 255, 0.08)),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           spacing: s.rem(0.32),
           children: [
             if (source != null) _buildSourceIcon(s, pal, source, size: s.rem(0.9375), inSelectedChip: selected),
-            Text(label, style: t.bodyStyle(s.font(0.8125), fontWeight: FontWeight.w600, color: selected ? (pal.isPaper ? const Color(0xFFFAF9F5) : const Color(0xFF111111)) : (pal.isPaper ? _kPaperInk : const Color.fromRGBO(255, 255, 255, 0.78)))),
+            Text(label, style: t.bodyStyle(s.font(0.8125), fontWeight: FontWeight.w600, color: selected ? const Color(0xFF111111) : const Color.fromRGBO(255, 255, 255, 0.78))),
           ],
         ),
       ),
@@ -893,9 +912,9 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
         clearable: true,
         height: s.rem(2.75),
         borderRadius: BorderRadius.circular(s.rem(0.875)),
-        backgroundColor: pal.isPaper ? const Color(0xFFF0EEE6) : const Color.fromRGBO(255, 255, 255, 0.08),
+        backgroundColor: const Color.fromRGBO(255, 255, 255, 0.08),
         borderColor: pal.cardBorder,
-        accentColor: pal.theme.focusColor,
+        accentColor: t.focusColor,
         textColor: pal.ink,
         placeholderColor: pal.subInk,
         iconColor: pal.subInk,
@@ -908,7 +927,7 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
         for (final src in SubtitleSource.values)
           chip(Key('ev_sub_src_${src.name}'), '${_srcName(src)} ${counts[src] ?? 0}', _sourceFilter == src, () => setState(() => _sourceFilter = _sourceFilter == src ? null : src), source: src),
       ]),
-      if (_searchError != null) Padding(padding: EdgeInsets.only(top: s.rem(0.5)), child: Text(_searchError!, style: t.bodyStyle(s.font(0.8125), color: pal.isPaper ? _kTerracottaDark : const Color(0xFFFFB4B4)))),
+      if (_searchError != null) Padding(padding: EdgeInsets.only(top: s.rem(0.5)), child: Text(_searchError!, style: t.bodyStyle(s.font(0.8125), color: const Color(0xFFFFB4B4)))),
       for (final e in failures.entries)
         if (_sourceFilter == null || _sourceFilter == e.key)
           Padding(padding: EdgeInsets.only(top: s.rem(0.375)), child: Text('${_srcName(e.key)}：${e.value}', style: t.bodyStyle(s.font(0.75), color: pal.subInk))),
@@ -986,8 +1005,8 @@ class _QuickActionTileState extends State<_QuickActionTile> {
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context), pal = widget.pal;
     final bg = _hov
-        ? (pal.isPaper ? const Color(0xFFE8E6DC) : const Color.fromRGBO(255, 255, 255, 0.11))
-        : (pal.isPaper ? const Color(0xFFF0EEE6) : const Color.fromRGBO(255, 255, 255, 0.06));
+        ? const Color.fromRGBO(255, 255, 255, 0.11)
+        : const Color.fromRGBO(255, 255, 255, 0.06);
     return Semantics(
       button: true, label: widget.title,
       child: MouseRegion(
@@ -1008,7 +1027,7 @@ class _QuickActionTileState extends State<_QuickActionTile> {
               padding: EdgeInsets.fromLTRB(s.rem(0.5), s.rem(0.875), s.rem(0.5), s.rem(0.75)),
               decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(s.rem(1.0))),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Container(width: s.rem(2.25), height: s.rem(2.25), padding: EdgeInsets.all(s.rem(0.4375)), decoration: BoxDecoration(color: pal.isPaper ? _kWhite : const Color.fromRGBO(255, 255, 255, 0.08), borderRadius: BorderRadius.circular(s.rem(0.75))), child: EvIcon(widget.icon, size: s.rem(1.375), color: pal.ink)),
+                Container(width: s.rem(2.25), height: s.rem(2.25), padding: EdgeInsets.all(s.rem(0.4375)), decoration: BoxDecoration(color: const Color.fromRGBO(255, 255, 255, 0.08), borderRadius: BorderRadius.circular(s.rem(0.75))), child: EvIcon(widget.icon, size: s.rem(1.375), color: pal.ink)),
                 SizedBox(height: s.rem(0.5)),
                 Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w600, color: pal.ink)),
                 SizedBox(height: s.rem(0.2)),
@@ -1046,14 +1065,14 @@ class _CandidateHitRowState extends State<_CandidateHitRow> {
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context), pal = widget.pal;
     final useBg = widget.isUsed
-        ? (pal.isPaper ? _kOlive : const Color(0xFF34C759))
+        ? const Color(0xFF34C759)
         : _useHov
-            ? (pal.isPaper ? _kPaperInk : const Color(0xFFF5F5F7))
-            : (pal.isPaper ? const Color(0xFFF0EEE6) : const Color.fromRGBO(255, 255, 255, 0.12));
+            ? const Color(0xFFF5F5F7)
+            : const Color.fromRGBO(255, 255, 255, 0.12);
     final useFg = widget.isUsed
-        ? (pal.isPaper ? _kWhite : const Color(0xFF06210F))
+        ? const Color(0xFF06210F)
         : _useHov
-            ? (pal.isPaper ? const Color(0xFFFAF9F5) : const Color(0xFF111111))
+            ? const Color(0xFF111111)
             : pal.ink;
 
     return MouseRegion(
@@ -1127,21 +1146,18 @@ class _CandidateHitRowState extends State<_CandidateHitRow> {
 }
 
 class _ConicBorderPainter extends CustomPainter {
-  const _ConicBorderPainter({required this.angle, required this.radius, required this.isPaper});
+  const _ConicBorderPainter({required this.angle, required this.radius});
   final double angle, radius;
-  final bool isPaper;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= 0 || size.height <= 0) return;
     final rect = Offset.zero & size;
     final rrect = RRect.fromRectAndRadius(rect.deflate(0.75), Radius.circular(math.max(0.0, radius - 0.75)));
-    final colors = isPaper
-        ? const [_kTerracotta, Color(0xFFE8E6DC), _kTerracotta, Color(0xFFE8E6DC), _kTerracotta]
-        : const [Color(0xBFB28CFF), Color(0x336FB8FF), Color(0x995FE0C0), Color(0xBFB28CFF)];
+    const colors = [Color(0xBFB28CFF), Color(0x336FB8FF), Color(0x995FE0C0), Color(0xBFB28CFF)];
     canvas.drawRRect(rrect, Paint()..style = PaintingStyle.stroke..strokeWidth = 1.5..shader = SweepGradient(colors: colors, transform: GradientRotation(angle)).createShader(rect));
   }
 
   @override
-  bool shouldRepaint(_ConicBorderPainter o) => o.angle != angle || o.radius != radius || o.isPaper != isPaper;
+  bool shouldRepaint(_ConicBorderPainter o) => o.angle != angle || o.radius != radius;
 }
