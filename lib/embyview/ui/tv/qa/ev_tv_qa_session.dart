@@ -9,7 +9,7 @@ import 'package:moonfin/embyview/ui/tv/qa/ev_tv_qa_models.dart';
 /// Wraps a real [PlaybackSession] for one `visualOnly` + `fake=1` QA run.
 class EvTvQaSession implements PlaybackSession, EvTvQaAware {
   EvTvQaSession({required this.real, required this.run})
-    : _initialGeneration = real.snapshot.generation,
+    : _lockedGeneration = real.snapshot.generation,
       _latestReal = real.snapshot {
     _qaFlags = ValueNotifier<EvTvPlayerQaFlags>(_computeFlags());
     _realSub = real.changes.listen(_onRealSnapshot);
@@ -25,7 +25,7 @@ class EvTvQaSession implements PlaybackSession, EvTvQaAware {
 
   final PlaybackSession real;
   final EvTvQaRun run;
-  final int _initialGeneration;
+  int _lockedGeneration;
 
   late PlaybackSnapshot _latestReal;
   late final ValueNotifier<EvTvPlayerQaFlags> _qaFlags;
@@ -54,21 +54,38 @@ class EvTvQaSession implements PlaybackSession, EvTvQaAware {
     }
   }
 
-  void _maybeRunBeforeFreeze(PlaybackSnapshot snap) {
+  void _maybeRunBeforeFreeze(PlaybackSnapshot snap, {bool defer = false}) {
     if (_beforeFreezeRan || !run.effectiveFake || run.spec.beforeFreeze == null) return;
     if (snap.phase == PlaybackPhase.playing) {
       _beforeFreezeRan = true;
-      unawaited(run.spec.beforeFreeze!(real));
+      final action = run.spec.beforeFreeze!;
+      if (defer) {
+        scheduleMicrotask(() {
+          if (!run.ended) unawaited(action(real));
+        });
+      } else {
+        unawaited(action(real));
+      }
     }
   }
 
   void _onRealSnapshot(PlaybackSnapshot next) {
     _latestReal = next;
-    if (!run.ended && next.generation != _initialGeneration) {
-      run.end(EvTvQaEndReason.generationChanged);
-      return;
+    if (!run.ended) {
+      final launchItemId = run.launch.itemId;
+      final itemChanged = launchItemId != null && launchItemId.isNotEmpty && next.target.itemId != launchItemId;
+      if (itemChanged) {
+        run.end(EvTvQaEndReason.generationChanged);
+        return;
+      }
+      if (_lockedGeneration == 0 && next.generation > 0) {
+        _lockedGeneration = next.generation;
+      } else if (next.generation != _lockedGeneration) {
+        run.end(EvTvQaEndReason.generationChanged);
+        return;
+      }
     }
-    _maybeRunBeforeFreeze(next);
+    _maybeRunBeforeFreeze(next, defer: true);
     _checkCreditsRequirement(next);
     if (!_changes.isClosed) _changes.add(_applyFreeze(next));
   }
@@ -80,11 +97,14 @@ class EvTvQaSession implements PlaybackSession, EvTvQaAware {
 
   PlaybackSnapshot _applyFreeze(PlaybackSnapshot b) {
     final f = run.effectiveFake ? run.spec.freeze : null;
-    if (f == null) return b;
-    final introRange = f.introRange ??
-        (f.freezeIntro ? (_cachedIntroRange ??= const TimeRange(start: Duration.zero, end: Duration(hours: 24))) : b.introRange);
+    final resolvedItem = b.item ?? (!run.ended ? run.prefetchedItem : null);
+    if (f == null && identical(resolvedItem, b.item)) return b;
+    final introRange = f == null
+        ? b.introRange
+        : (f.introRange ??
+            (f.freezeIntro ? (_cachedIntroRange ??= const TimeRange(start: Duration.zero, end: Duration(hours: 24))) : b.introRange));
     return PlaybackSnapshot(
-      generation: b.generation, target: b.target, item: b.item, phase: f.phase ?? b.phase,
+      generation: b.generation, target: b.target, item: resolvedItem, phase: f?.phase ?? b.phase,
       firstFrameLatency: b.firstFrameLatency, position: b.position, duration: b.duration,
       bufferedUntil: b.bufferedUntil, downloadSpeedBytesPerSec: b.downloadSpeedBytesPerSec,
       mediaSourceId: b.mediaSourceId, quality: b.quality, chapters: b.chapters,
@@ -95,11 +115,11 @@ class EvTvQaSession implements PlaybackSession, EvTvQaAware {
       volume: b.volume, muted: b.muted, playbackSpeed: b.playbackSpeed, zoomMode: b.zoomMode,
       stats: b.stats, nativeSubtitlesSuppressed: b.nativeSubtitlesSuppressed,
       previousEpisode: b.previousEpisode, nextEpisode: b.nextEpisode,
-      creditsPrompt: (f.creditsPrompt != null && b.nextEpisode != null) ? f.creditsPrompt! : b.creditsPrompt,
-      creditsStart: b.creditsStart, introRange: introRange, audioOutput: f.audioOutput ?? b.audioOutput,
+      creditsPrompt: (f?.creditsPrompt != null && b.nextEpisode != null) ? f!.creditsPrompt! : b.creditsPrompt,
+      creditsStart: b.creditsStart, introRange: introRange, audioOutput: f?.audioOutput ?? b.audioOutput,
       frameRate: b.frameRate, fullscreenSupported: b.fullscreenSupported, fullscreen: b.fullscreen,
       pictureInPictureSupported: b.pictureInPictureSupported, pictureInPicture: b.pictureInPicture,
-      anime4k: b.anime4k, failure: f.failure ?? b.failure,
+      anime4k: b.anime4k, failure: f?.failure ?? b.failure,
     );
   }
 

@@ -461,7 +461,169 @@ void main() {
       closePlayer();
       await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
     });
+
+    test('generation 0 -> 1 startup keeps QA run alive; subsequent generation 1 -> 2 or itemId change ends run', () async {
+      final run = EvTvQa.startLaunch(const EvTvQaLaunch(caseId: 'p21-credits-next', itemId: 'ep_1', fake: true))!;
+      final real = FakeTvPlaybackSession(PlaybackSnapshot(
+        generation: 0,
+        target: const PlayTarget(itemId: 'ep_1', seriesId: 's1', seasonId: 'sea_1', episodeNumber: 1),
+        phase: PlaybackPhase.preparing,
+      ));
+      final wrapped = EvTvQa.claimSession(real) as EvTvQaSession;
+      expect(run.ended, isFalse);
+
+      // Real MoonfinPlaybackSession async open transitions generation 0 -> 1 for the same itemId.
+      real.emit(_epSnap(itemId: 'ep_1', generation: 1, phase: PlaybackPhase.playing));
+      expect(run.ended, isFalse);
+      expect(wrapped.snapshot.creditsPrompt, CreditsPromptState.countingDown);
+      expect(wrapped.qaFlags.value.isFrozen(EvTvQaField.credits), isTrue);
+
+      // Subsequent episode switch (generation 1 -> 2) ends the run.
+      real.emit(_epSnap(itemId: 'ep_2', generation: 2, phase: PlaybackPhase.playing));
+      expect(run.ended, isTrue);
+      expect(run.endReason, EvTvQaEndReason.generationChanged);
+      expect(wrapped.qaFlags.value, EvTvPlayerQaFlags.none);
+    });
+
+    testWidgets('p17 pauseOnReady shows pause card & hints immediately without 1.5s wait; p22 shows error card immediately with prefetched title', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1920, 1080));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      // 1. p17-pause-cinema starting from generation 0 preparing -> generation 1 playing -> instant pause card + pinned hints.
+      final p17Run = EvTvQa.startLaunch(const EvTvQaLaunch(caseId: 'p17-pause-cinema', itemId: 'ep_1', theme: ThemeMode.cinema, fake: true))!;
+      final p17Real = FakeTvPlaybackSession(const PlaybackSnapshot(
+        generation: 0, target: PlayTarget(itemId: 'ep_1'), phase: PlaybackPhase.preparing,
+      ));
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: EvTvQaPlayerHost(key: const ValueKey('p17_gen0'), session: p17Real),
+      ));
+      await tester.pump();
+      expect(p17Run.ended, isFalse);
+
+      p17Real.emit(_epSnap(itemId: 'ep_1', generation: 1, phase: PlaybackPhase.playing));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(p17Run.ended, isFalse);
+      expect(p17Real.pauseCalls, 1);
+      expect(find.byKey(const Key('ev_tv_player_pause_card')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_pause_hints')), findsOneWidget);
+
+      // Pinned hints stay visible well past 3s.
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.byKey(const Key('ev_tv_pause_hints')), findsOneWidget);
+
+      // 2. p22-error-115 starting from generation 0 preparing with item == null -> immediate 115 error card using prefetchedItem title.
+      final p22Run = EvTvQa.startLaunch(const EvTvQaLaunch(caseId: 'p22-error-115', itemId: 'ep_1', fake: true))!;
+      p22Run.prefetchedItem = const MediaCard(id: 'ep_1', kind: MediaKind.episode, title: '预取剧集标题', seriesId: 's1');
+      final p22Real = FakeTvPlaybackSession(const PlaybackSnapshot(
+        generation: 0, target: PlayTarget(itemId: 'ep_1'), phase: PlaybackPhase.preparing,
+      ));
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: EvTvQaPlayerHost(key: const ValueKey('p22_gen0'), session: p22Real),
+      ));
+      await tester.pump();
+      expect(p22Run.ended, isFalse);
+      expect(find.byKey(const Key('ev_tv_player_error_card')), findsOneWidget);
+      expect(find.text('预取剧集标题'), findsOneWidget);
+      expect(find.text('115 暂时限制了播放'), findsOneWidget);
+
+      // When real session reaches playing on generation 1, run stays alive and pauses real playback in background.
+      p22Real.emit(_epSnap(itemId: 'ep_1', generation: 1, phase: PlaybackPhase.playing));
+      await tester.pump();
+      expect(p22Run.ended, isFalse);
+      expect(p22Real.pauseCalls, 1);
+      expect(find.byKey(const Key('ev_tv_player_error_card')), findsOneWidget);
+    });
+
+    testWidgets('dispatchRun prefetches detail metadata, forwards art, and pushes EvTvDetailRoute (online & offline)', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1920, 1080));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final realPrefs = FakeTvPreferences(const LocalPreferences(theme: ThemeMode.cinema));
+      final accounts = _MutableFakeAccounts(const AccountSnapshot(
+        phase: AccountPhase.signedIn, current: AccountProfile(id: 'u1', displayName: 'U1', serverId: 'srv_1'),
+        serverAddress: 'http://192.0.2.10:8096', sessionId: 'sess_1',
+      ));
+      final nav = EvTvNavController(initialRoute: const EvTvHomeRoute());
+      addTearDown(() async { nav.dispose(); await accounts.close(); await realPrefs.close(); });
+
+      late BuildContext hostCtx;
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: Navigator(
+          onGenerateRoute: (_) => PageRouteBuilder<void>(
+            pageBuilder: (ctx, _, _) { hostCtx = ctx; return const SizedBox.expand(key: Key('qa_dispatch_root')); },
+          ),
+        ),
+      ));
+      await tester.pump();
+
+      // 1. Online episode: fills seriesId / seasonId / episodeNumber / art and pushes EvTvDetailRoute(seriesId).
+      final artRef = SpyArtworkRef('ep_logo');
+      final openedTargets = <PlayTarget>[];
+      final openedArts = <CardArtwork?>[];
+      final onlineServices = EmbyViewServices(
+        preferences: realPrefs,
+        accounts: accounts,
+        sessionId: 'sess_1',
+        data: _FakeDetailData((id) async => MediaDetail(
+          card: MediaCard(
+            id: id, kind: MediaKind.episode, title: 'Ep 5',
+            seriesId: 'series_42', seasonId: 'season_1', episodeNumber: 5,
+            art: CardArtwork(logo: artRef),
+          ),
+        )),
+        openPlayer: (_, target, {origin, art}) async {
+          openedTargets.add(target);
+          openedArts.add(art);
+        },
+      );
+
+      final runOnline = EvTvQa.startLaunch(const EvTvQaLaunch(caseId: 'f-play', itemId: 'ep_5', startAt: Duration(seconds: 12)))!;
+      await EvTvQa.dispatchRun(run: runOnline, context: hostCtx, nav: nav, services: onlineServices);
+      expect(openedTargets, hasLength(1));
+      expect(openedTargets.single.itemId, 'ep_5');
+      expect(openedTargets.single.startAt, const Duration(seconds: 12));
+      expect(openedTargets.single.seriesId, 'series_42');
+      expect(openedTargets.single.seasonId, 'season_1');
+      expect(openedTargets.single.episodeNumber, 5);
+      expect(openedArts.single?.logo, same(artRef));
+      expect(nav.stack.map((e) => e.route.routeKey).toList(), [
+        const EvTvHomeRoute().routeKey,
+        const EvTvDetailRoute('series_42').routeKey,
+      ]);
+
+      // 2. Offline / throwing detail: falls back to EvTvDetailRoute(itemId) and still opens player.
+      final offlineServices = EmbyViewServices(
+        preferences: realPrefs,
+        accounts: accounts,
+        sessionId: 'sess_1',
+        data: _FakeDetailData((_) => Future<MediaDetail>.error(const EmbyViewFailure('offline'))),
+        openPlayer: (_, target, {origin, art}) async {
+          openedTargets.add(target);
+          openedArts.add(art);
+        },
+      );
+
+      final runOffline = EvTvQa.startLaunch(const EvTvQaLaunch(caseId: 'f-play', itemId: 'ep_offline'))!;
+      await EvTvQa.dispatchRun(run: runOffline, context: hostCtx, nav: nav, services: offlineServices);
+      expect(openedTargets, hasLength(2));
+      expect(openedTargets.last.itemId, 'ep_offline');
+      expect(openedTargets.last.seriesId, isNull);
+      expect(nav.stack.map((e) => e.route.routeKey).toList(), [
+        const EvTvHomeRoute().routeKey,
+        const EvTvDetailRoute('ep_offline').routeKey,
+      ]);
+    });
   });
+}
+
+class _FakeDetailData extends Fake implements EmbyViewData {
+  _FakeDetailData(this._detail);
+  final Future<MediaDetail> Function(String itemId) _detail;
+  @override Future<MediaDetail> detail(String itemId) => _detail(itemId);
 }
 
 class _FakePlayback implements EmbyViewPlayback {

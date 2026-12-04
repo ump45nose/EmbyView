@@ -633,5 +633,66 @@ void main() {
         await accounts.close();
       }
     });
+
+    testWidgets('subtitle layer hides when paused in none / pauseCardVisible and during opening overlay', (tester) async {
+      configureTvTestViewport(tester);
+      final subPanel = FakeTvSubtitlePanel(const SubtitleSnapshot(
+        generation: 1,
+        selectedTrackId: 'sub_zh',
+        cues: [
+          SubtitleCue(
+            id: 'c_pause',
+            start: Duration(minutes: 16),
+            end: Duration(minutes: 17),
+            text: '暂停时应隐藏的字幕',
+          ),
+        ],
+      ));
+      final prefs = FakeTvPreferences(const LocalPreferences(theme: ThemeMode.cinema));
+      final accounts = FakeTvAccounts();
+      final session = FakeTvPlaybackSession(sampleTvEpisodeSnapshot(subtitleOverlayId: 'ov_1'));
+      addTearDown(() async {
+        await session.close();
+        await subPanel.close();
+        await prefs.close();
+        await accounts.close();
+      });
+
+      await tester.pumpWidget(wrapTvPlayerTest(
+        EvTvPlayerPage(
+          session: session,
+          initialControlsVisible: false,
+          services: EmbyViewServices(preferences: prefs, accounts: accounts, subtitles: FakeTvSubtitles(subPanel)),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final ctrl = tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller;
+      expect(find.byKey(const Key('ev_tv_player_subtitle_primary')), findsOneWidget);
+
+      // Pause in clean none surface -> subtitle hides immediately (before pause card) and stays hidden when pause card appears.
+      session.emit(session.copySnapshot(phase: PlaybackPhase.paused));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.byKey(const Key('ev_tv_player_subtitle_primary')), findsNothing);
+
+      await tester.pump(const Duration(milliseconds: 1500));
+      expect(ctrl.pauseCardVisible.value, isTrue);
+      expect(find.byKey(const Key('ev_tv_player_subtitle_primary')), findsNothing);
+
+      // Resume -> subtitle reappears.
+      session.emit(session.copySnapshot(phase: PlaybackPhase.playing));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_tv_player_subtitle_primary')), findsOneWidget);
+
+      // Opening / failure overlay active -> subtitle unmounts.
+      session.emit(session.copySnapshot(
+        phase: PlaybackPhase.failed,
+        failure: const EmbyViewFailure('网络失败'),
+      ));
+      await tester.pumpAndSettle();
+      expect(ctrl.isOpeningOverlayActive, isTrue);
+      expect(find.byKey(const Key('ev_tv_player_subtitle_pos')), findsNothing);
+    });
   });
 }

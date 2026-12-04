@@ -125,6 +125,7 @@ class EvTvQaRun {
   bool _ended = false;
   EvTvQaEndReason? _endReason;
   bool _sessionClaimed = false;
+  MediaCard? prefetchedItem;
 
   bool get ended => _ended;
   EvTvQaEndReason? get endReason => _endReason;

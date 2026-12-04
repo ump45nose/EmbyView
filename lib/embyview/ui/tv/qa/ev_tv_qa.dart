@@ -142,18 +142,38 @@ abstract final class EvTvQa {
     final start = run.spec.start;
     final itemId = run.launch.itemId;
     if (start.isPlayback) {
-      nav.goHome();
-      if (start.kind == EvTvQaStartKind.playFromDetail && itemId != null && itemId.isNotEmpty) {
-        nav.push(EvTvDetailRoute(itemId));
+      MediaCard? detailCard;
+      if (itemId != null && itemId.isNotEmpty && services.data != null) {
+        try {
+          final detail = await services.data!.detail(itemId).timeout(const Duration(seconds: 2));
+          detailCard = detail.card;
+        } catch (_) {
+          // Offline / timeout (e.g. A6): continue without detail metadata so error card opens normally.
+        }
+        if (run.ended || !context.mounted) return;
       }
+      if (detailCard != null) {
+        run.prefetchedItem = detailCard;
+      }
+      nav.goHome();
       if (itemId != null && itemId.isNotEmpty) {
-        final target = PlayTarget(itemId: itemId, startAt: run.launch.startAt);
+        final seriesId = detailCard?.seriesId;
+        final detailRouteId = (seriesId != null && seriesId.isNotEmpty) ? seriesId : itemId;
+        nav.push(EvTvDetailRoute(detailRouteId));
+        final target = PlayTarget(
+          itemId: itemId,
+          startAt: run.launch.startAt,
+          seriesId: detailCard?.seriesId,
+          seasonId: detailCard?.seasonId,
+          episodeNumber: detailCard?.episodeNumber,
+        );
+        final art = detailCard?.art;
         final opener = services.openPlayer;
         if (opener != null) {
-          unawaited(opener(context, target));
+          unawaited(opener(context, target, art: art));
         } else if (services.playback != null) {
           unawaited(EvPlayer.open(
-            context, target, playback: services.playback,
+            context, target, art: art, playback: services.playback,
             builder: (ctx, session, {origin, art}) => EvTvQaPlayerHost(session: session, services: services, art: art),
           ));
         }
@@ -226,17 +246,28 @@ class _EvTvQaPlayerHostState extends State<EvTvQaPlayerHost> {
     if (ctrl == null) return;
     if (run.effectiveFake && run.spec.pauseOnReady && !_pauseApplied) {
       void tryPause() {
-        if (!mounted || _pauseApplied || run.ended) {
-          ctrl.snapshot.removeListener(tryPause);
+        if (!mounted || _pauseApplied || run.ended || ctrl.isDisposed) {
+          if (!ctrl.isDisposed) {
+            ctrl.snapshot.removeListener(tryPause);
+            ctrl.openingState.removeListener(tryPause);
+          }
           return;
         }
         if (ctrl.snapshot.value.phase == PlaybackPhase.playing && !ctrl.isOpeningOverlayActive) {
           ctrl.snapshot.removeListener(tryPause);
+          ctrl.openingState.removeListener(tryPause);
           _pauseApplied = true;
-          ctrl.handleOk();
+          scheduleMicrotask(() {
+            if (!mounted || run.ended || ctrl.isDisposed) return;
+            if (ctrl.snapshot.value.phase == PlaybackPhase.playing && !ctrl.isOpeningOverlayActive) {
+              if (ctrl.introPromptActive) ctrl.dismissIntroPrompt();
+              ctrl.handleOk();
+            }
+          });
         }
       }
       ctrl.snapshot.addListener(tryPause);
+      ctrl.openingState.addListener(tryPause);
       tryPause();
     }
     if (_surfaceApplied) return;
@@ -272,12 +303,17 @@ class _EvTvQaPlayerHostState extends State<EvTvQaPlayerHost> {
     final showControls = run != null &&
         !run.ended &&
         run.spec.surface == const EvTvPlayerSurface.bottomBar();
+    final instantPauseCard = run != null &&
+        !run.ended &&
+        run.effectiveFake &&
+        (run.effectivePinTransient || run.spec.pauseOnReady);
     return EvTvPlayerPage(
       key: _playerKey,
       session: _session,
       services: EvTvQa.servicesFor(rawServices),
       art: widget.art,
       initialControlsVisible: showControls,
+      pauseCardDelay: instantPauseCard ? Duration.zero : const Duration(milliseconds: 1500),
     );
   }
 }

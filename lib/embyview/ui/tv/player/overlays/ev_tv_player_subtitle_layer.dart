@@ -56,6 +56,7 @@ class _EvTvPlayerSubtitleLayerState extends State<EvTvPlayerSubtitleLayer> {
     c.subtitleSnapshot.addListener(_onChanged);
     c.surface.addListener(_onChanged);
     c.pauseCardVisible.addListener(_onChanged);
+    c.openingState.addListener(_onChanged);
     c.scrubTarget.addListener(_onChanged);
     c.learningMode.addListener(_onChanged);
     c.creditsState.addListener(_onChanged);
@@ -71,6 +72,7 @@ class _EvTvPlayerSubtitleLayerState extends State<EvTvPlayerSubtitleLayer> {
     c.subtitleSnapshot.removeListener(_onChanged);
     c.surface.removeListener(_onChanged);
     c.pauseCardVisible.removeListener(_onChanged);
+    c.openingState.removeListener(_onChanged);
     c.scrubTarget.removeListener(_onChanged);
     c.learningMode.removeListener(_onChanged);
     c.creditsState.removeListener(_onChanged);
@@ -147,14 +149,15 @@ class _EvTvPlayerSubtitleLayerState extends State<EvTvPlayerSubtitleLayer> {
 
   _TvSubViewState _compute() {
     final c = widget.controller;
-    if (c.learningMode.value || c.isCreditsActive) {
+    if (c.learningMode.value || c.isCreditsActive || c.isOpeningOverlayActive) {
       return (active: false, keyId: null, primary: null, secondary: null, visible: false, bottomDu: 64.0, safeInsetsDu: EdgeInsets.zero, fontScale: 1.0);
     }
     final snap = c.snapshot.value, sub = c.subtitleSnapshot.value;
     final resolved = _resolveTexts(snap, sub, c.effectiveSubtitlePosition);
     final hasText = resolved.primary != null && resolved.primary!.isNotEmpty;
     final surf = c.surface.value;
-    final visible = hasText && !c.pauseCardVisible.value && surf.kind != EvTvSurfaceKind.scrub && !c.hasActiveScrub;
+    final pausedClean = snap.phase == PlaybackPhase.paused && surf.kind == EvTvSurfaceKind.none;
+    final visible = hasText && !c.pauseCardVisible.value && !pausedClean && surf.kind != EvTvSurfaceKind.scrub && !c.hasActiveScrub;
     final showControls = surf.kind == EvTvSurfaceKind.scrub ||
         surf.kind == EvTvSurfaceKind.bottomBar ||
         surf.kind == EvTvSurfaceKind.bottomPopup;
