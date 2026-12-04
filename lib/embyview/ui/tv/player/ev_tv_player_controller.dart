@@ -268,7 +268,7 @@ class EvTvPlayerController {
   }
 
   static bool _isReady(PlaybackSnapshot s) =>
-      EvFirstFrameTracker.isVideoReady(s) || s.phase == PlaybackPhase.paused || s.phase == PlaybackPhase.ended;
+      EvFirstFrameTracker.isVideoReady(s) || s.phase == PlaybackPhase.ended;
 
   static EvTvCreditsState _creditsOf(PlaybackSnapshot s) => (
     active: s.creditsPrompt == CreditsPromptState.countingDown && s.nextEpisode != null,
@@ -277,8 +277,7 @@ class EvTvPlayerController {
 
   EvTvOpeningState _openingOf(PlaybackSnapshot s) => (
     visible: s.phase == PlaybackPhase.failed ||
-        (!_skipOpeningOverlay && !_hasFirstFrame &&
-            (s.phase == PlaybackPhase.preparing || s.phase == PlaybackPhase.opening || s.phase == PlaybackPhase.buffering)),
+        (!_skipOpeningOverlay && !_hasFirstFrame && s.phase != PlaybackPhase.ended),
     phase: s.phase, generation: s.generation,
     failureCode: s.failure?.code, failureReason: s.failure?.reason, itemId: s.item?.id ?? s.target.itemId,
   );
@@ -668,6 +667,7 @@ class EvTvPlayerController {
   }
 
   bool _canShowPauseCard(PlaybackSnapshot s) =>
+      _hasFirstFrame &&
       s.phase == PlaybackPhase.paused &&
       _surface.value.isNone &&
       !isOpeningOverlayActive &&

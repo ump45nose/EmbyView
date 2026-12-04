@@ -291,7 +291,12 @@ class EvTvPlayerOpeningOverlayState extends State<EvTvPlayerOpeningOverlay> {
                 ),
                 SizedBox(height: scale.dp(28)),
                 if (!_failed)
-                  Text(s.phase == PlaybackPhase.opening || s.phase == PlaybackPhase.buffering ? '正在加载影片…' : '正在准备播放…',
+                  Text(
+                    s.phase == PlaybackPhase.opening ||
+                            s.phase == PlaybackPhase.buffering ||
+                            s.phase == PlaybackPhase.paused
+                        ? '正在加载影片…'
+                        : '正在准备播放…',
                     key: const Key('ev_tv_player_opening_status'), textAlign: TextAlign.center,
                     style: theme.bodyStyle(scale.type.body, color: tokens.inkMuted))
                 else

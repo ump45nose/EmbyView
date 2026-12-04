@@ -122,6 +122,58 @@ void main() {
       await tester.pump();
       expect(closed, 1);
     });
+
+    testWidgets('pre-first-frame reconnect paused gap keeps opening overlay without pause card and focuses retry on failure', (tester) async {
+      configureTvTestViewport(tester);
+      final session = FakeTvPlaybackSession(sampleTvEpisodeSnapshot(phase: PlaybackPhase.preparing));
+      addTearDown(session.close);
+
+      await tester.pumpWidget(wrapTvPlayerTest(EvTvPlayerPage(
+        session: session,
+        initialControlsVisible: false,
+        skipOpeningOverlay: false,
+        pauseCardDelay: const Duration(milliseconds: 1500),
+      )));
+      await tester.pump();
+
+      expect(find.byKey(const Key('ev_tv_player_opening')), findsOneWidget);
+      expect(find.text('正在准备播放…'), findsOneWidget);
+
+      session.emit(session.copySnapshot(phase: PlaybackPhase.opening));
+      await tester.pump();
+      expect(find.byKey(const Key('ev_tv_player_opening')), findsOneWidget);
+      expect(find.text('正在加载影片…'), findsOneWidget);
+
+      session.emit(session.copySnapshot(phase: PlaybackPhase.buffering));
+      await tester.pump();
+      expect(find.byKey(const Key('ev_tv_player_opening')), findsOneWidget);
+      expect(find.text('正在加载影片…'), findsOneWidget);
+
+      // Reconnect gap before first frame renders: phase temporarily becomes paused with firstFrameLatency == null.
+      session.emit(session.copySnapshot(phase: PlaybackPhase.paused));
+      await tester.pump();
+      expect(session.snapshot.firstFrameLatency, isNull);
+      expect(find.byKey(const Key('ev_tv_player_opening')), findsOneWidget);
+      expect(find.text('正在加载影片…'), findsOneWidget);
+
+      // Even past pauseCardDelay, pause card must not appear while opening overlay remains active.
+      await tester.pump(const Duration(milliseconds: 1800));
+      await tester.pump();
+      expect(find.byKey(const Key('ev_tv_player_opening')), findsOneWidget);
+      expect(find.text('正在加载影片…'), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_player_pause_card')), findsNothing);
+
+      // Transition to failed switches to error card and focuses retry button.
+      session.emit(session.copySnapshot(
+        phase: PlaybackPhase.failed,
+        failure: const EmbyViewFailure('连接已断开', code: 'networkIo'),
+      ));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('ev_tv_player_error_card')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_player_pause_card')), findsNothing);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_player_opening_retry');
+    });
   });
 
   group('W1.6 Viewing hint layers (pause card & hints, read-only top bar, lock capsule, toast)', () {

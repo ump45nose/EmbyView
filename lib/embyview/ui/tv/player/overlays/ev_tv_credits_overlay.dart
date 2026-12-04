@@ -317,9 +317,10 @@ class _EvTvCreditsOverlayState extends State<EvTvCreditsOverlay> with TickerProv
             ),
           ),
           Positioned(
+            top: 0,
+            bottom: 0,
             right: scale.safeHorizontal,
-            bottom: scale.dp(96),
-            child: animatedPanel,
+            child: Center(child: animatedPanel),
           ),
         ],
       ),
