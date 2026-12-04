@@ -44,8 +44,8 @@ void main() {
       expect(find.text('已暂停'), findsOneWidget);
       expect(find.text('第 2 季第 5 集 · 破损'), findsOneWidget);
 
-      // Press media play/pause to resume -> pause card disappears (W1.5 switches this back to OK).
-      await tester.sendKeyEvent(LogicalKeyboardKey.mediaPlayPause);
+      // Press OK to resume -> pause card disappears.
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
       await tester.pumpAndSettle();
       expect(session.resumeCalls, 1);
       expect(find.byKey(const Key('ev_tv_player_pause_card')), findsNothing);

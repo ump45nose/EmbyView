@@ -75,7 +75,6 @@ void main() {
       await tester.pump(const Duration(milliseconds: 650));
 
       expect(find.byKey(const Key('ev_tv_credits_overlay')), findsOneWidget);
-      expect(find.byKey(const Key('ev_tv_credits_mini_badge')), findsOneWidget);
       expect(find.text('下一集'), findsOneWidget);
       expect(find.text('第 6 集 · 躲猫猫'), findsOneWidget);
       expect(find.text('立即播放'), findsOneWidget);
@@ -83,9 +82,10 @@ void main() {
       expect(find.byType(BackdropFilter), findsNothing);
       expect(find.byType(ImageFiltered), findsNothing);
 
-      // Video frame shrunk to bottom-left (< full width).
-      final videoBox = tester.getRect(find.byKey(const Key('ev_tv_credits_video_box')));
-      expect(videoBox.width, lessThan(900));
+      // Video stays fullscreen during credits (no mini-frame shrink).
+      final videoBox = tester.getRect(find.byKey(const Key('ev_tv_player_video_surface')));
+      expect(videoBox.width, closeTo(1920, 1));
+      expect(videoBox.height, closeTo(1080, 1));
 
       // Wait for 5s linear countdown to complete -> auto calls playNext(finishCurrent: true).
       await tester.pump(const Duration(seconds: 5));
@@ -114,7 +114,7 @@ void main() {
 
       expect(session.dismissCreditsCalls, 1);
       expect(find.byKey(const Key('ev_tv_credits_overlay')), findsNothing);
-      final videoBox = tester.getRect(find.byKey(const Key('ev_tv_credits_video_box')));
+      final videoBox = tester.getRect(find.byKey(const Key('ev_tv_player_video_surface')));
       expect(videoBox.width, closeTo(1920, 1));
     });
 

@@ -20,8 +20,10 @@ abstract final class EvTvGamepadMapper {
     LogicalKeyboardKey.find: EvTvAction.search, LogicalKeyboardKey.gameButtonSelect: EvTvAction.search,
     LogicalKeyboardKey.channelUp: EvTvAction.pagePrev, LogicalKeyboardKey.pageUp: EvTvAction.pagePrev,
     LogicalKeyboardKey.gameButtonLeft1: EvTvAction.pagePrev,
+    LogicalKeyboardKey.mediaRewind: EvTvAction.pagePrev,
     LogicalKeyboardKey.channelDown: EvTvAction.pageNext, LogicalKeyboardKey.pageDown: EvTvAction.pageNext,
     LogicalKeyboardKey.gameButtonRight1: EvTvAction.pageNext,
+    LogicalKeyboardKey.mediaFastForward: EvTvAction.pageNext,
   };
 
   static EvTvAction? resolve(LogicalKeyboardKey key, {bool isEditingText = false}) =>

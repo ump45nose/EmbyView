@@ -1,9 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
+import 'package:moonfin/embyview/ui/tv/focus/ev_tv_focus_style.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_keys.dart';
+import 'package:moonfin/embyview/ui/tv/kit/ev_tv_tokens.dart';
 import 'package:moonfin/embyview/ui/tv/player/player.dart';
 
 import 'tv_test_helpers.dart';
@@ -644,6 +648,405 @@ void main() {
       expect(qaCtrl.pauseCardVisible.value, isFalse);
       await tester.pump(const Duration(milliseconds: 150));
       expect(qaCtrl.pauseCardVisible.value, isTrue);
+    });
+  });
+
+  group('W1.5 — Page layer order, default slots, key dispatch, theme & QA gating', () {
+    setUp(() {
+      EvTvPlayerRegistry.resetForTest();
+    });
+
+    tearDown(() {
+      EvTvPlayerRegistry.resetForTest();
+    });
+
+    testWidgets('C1.5.1 & C1.5.5 fixed 16-layer stack order, fullscreen video Positioned.fill & source check', (tester) async {
+      configureTvTestViewport(tester);
+      final session = FakeTvPlaybackSession(sampleTvEpisodeSnapshot());
+      addTearDown(session.close);
+
+      await tester.pumpWidget(wrapTvPlayerTest(
+        EvTvPlayerPage(session: session, initialControlsVisible: false),
+      ));
+      await tester.pumpAndSettle();
+
+      final stack = tester.widget<Stack>(find.byKey(const Key('ev_tv_player_stack')));
+      expect(stack.children.length, 16);
+      expect(
+        stack.children.map((w) => w.key).toList(),
+        const <Key>[
+          Key('ev_tv_player_layer_video'),
+          Key('ev_tv_player_layer_scrim'),
+          Key('ev_tv_player_layer_pause'),
+          Key('ev_tv_player_layer_subtitle'),
+          Key('ev_tv_player_layer_bottom_bar'),
+          Key('ev_tv_player_layer_bottom_popup'),
+          Key('ev_tv_player_layer_top_drawer'),
+          Key('ev_tv_player_layer_right_panel'),
+          Key('ev_tv_player_layer_left_panel'),
+          Key('ev_tv_player_layer_modal'),
+          Key('ev_tv_player_layer_top_bar'),
+          Key('ev_tv_player_layer_lock_capsule'),
+          Key('ev_tv_player_layer_skip_intro'),
+          Key('ev_tv_player_layer_toast'),
+          Key('ev_tv_player_layer_credits'),
+          Key('ev_tv_player_layer_opening'),
+        ],
+      );
+
+      // C1.5.5: Video layer is directly Positioned.fill and source has no BackdropFilter/ClipRRect/Transform/EvTvCreditsVideoFrame.
+      final videoLayer = stack.children.first;
+      expect(videoLayer, isA<Positioned>());
+      final pos = videoLayer as Positioned;
+      expect(pos.left, 0);
+      expect(pos.right, 0);
+      expect(pos.top, 0);
+      expect(pos.bottom, 0);
+      expect(pos.child.key, const Key('ev_tv_player_video_surface'));
+
+      final pageSource = File('lib/embyview/ui/tv/player/ev_tv_player_page.dart').readAsStringSync();
+      expect(pageSource.contains('BackdropFilter'), isFalse);
+      expect(pageSource.contains('ClipRRect'), isFalse);
+      expect(pageSource.contains('Transform'), isFalse);
+      expect(pageSource.contains('EvTvCreditsVideoFrame'), isFalse);
+    });
+
+    testWidgets('C1.5.2 key dispatch table row-by-row for episode and movie', (tester) async {
+      configureTvTestViewport(tester);
+      final epSession = FakeTvPlaybackSession(sampleTvEpisodeSnapshot());
+      addTearDown(epSession.close);
+
+      await tester.pumpWidget(wrapTvPlayerTest(
+        EvTvPlayerPage(session: epSession, initialControlsVisible: false),
+      ));
+      await tester.pumpAndSettle();
+
+      final state = tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage));
+      final ctrl = state.controller;
+      expect(ctrl.surface.value, const EvTvPlayerSurface.none());
+
+      // Unregistered rightPanel/leftPanel: Right/Left do not change surface or seek.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(ctrl.surface.value, const EvTvPlayerSurface.none());
+      expect(epSession.seekBys, isEmpty);
+
+      // mediaRewind / mediaFastForward -> seekBy(∓10s) without waking bottom bar.
+      await tester.sendKeyEvent(LogicalKeyboardKey.mediaRewind);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.mediaFastForward);
+      await tester.pump();
+      expect(epSession.seekBys, [const Duration(seconds: -10), const Duration(seconds: 10)]);
+      expect(ctrl.surface.value, const EvTvPlayerSurface.none());
+
+      // OK in none -> handleOk (pause, surface stays none, pauseHintsNonce++).
+      final hintsBefore = ctrl.pauseHintsNonce.value;
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pump();
+      expect(epSession.pauseCalls, 1);
+      expect(ctrl.surface.value, const EvTvPlayerSurface.none());
+      expect(ctrl.pauseHintsNonce.value, hintsBefore + 1);
+
+      // OK again -> resume, surface stays none.
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pump();
+      expect(epSession.resumeCalls, 1);
+      expect(ctrl.surface.value, const EvTvPlayerSurface.none());
+
+      // Down in none -> scrub.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(ctrl.surface.value, const EvTvPlayerSurface.scrub());
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_player_scrub');
+
+      // Close scrub back to none (legacy Stage-1 scrub bar steps Back -> bottomBar -> none).
+      ctrl.close();
+      await tester.pumpAndSettle();
+      expect(ctrl.surface.value, const EvTvPlayerSurface.none());
+
+      // Up in none (episode) -> topDrawer(episodes); Menu key closes topDrawer.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      expect(ctrl.surface.value, const EvTvPlayerSurface.topDrawer(EvTvDrawerTab.episodes));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+      await tester.pumpAndSettle();
+      expect(ctrl.surface.value, const EvTvPlayerSurface.none());
+
+      // Register fake rightPanel -> Menu key in none opens rightPanel(play), Menu again closes it.
+      EvTvPlayerRegistry.register(
+        EvTvPlayerSlot.rightPanel,
+        (_, _, s) => s.kind == EvTvSurfaceKind.rightPanel
+            ? SizedBox(key: Key('fake_right_${s.rightTab?.name}'))
+            : const SizedBox.shrink(),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+      await tester.pumpAndSettle();
+      expect(ctrl.surface.value, const EvTvPlayerSurface.rightPanel(EvTvRightTab.play));
+      expect(find.byKey(const Key('fake_right_play')), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+      await tester.pumpAndSettle();
+      expect(ctrl.surface.value, const EvTvPlayerSurface.none());
+
+      // Movie: Up in none -> topDrawer(chapters).
+      final movieSession = FakeTvPlaybackSession(sampleTvEpisodeSnapshot(isMovie: true));
+      addTearDown(movieSession.close);
+      await tester.pumpWidget(wrapTvPlayerTest(
+        EvTvPlayerPage(key: const Key('movie_player'), session: movieSession, initialControlsVisible: false),
+      ));
+      await tester.pumpAndSettle();
+      final movieCtrl = tester.state<EvTvPlayerPageState>(find.byKey(const Key('movie_player'))).controller;
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      expect(movieCtrl.surface.value, const EvTvPlayerSurface.topDrawer(EvTvDrawerTab.chapters));
+    });
+
+    testWidgets('C1.5.3 zero persistent focusable buttons when playing in none surface', (tester) async {
+      configureTvTestViewport(tester);
+      final session = FakeTvPlaybackSession(sampleTvEpisodeSnapshot(phase: PlaybackPhase.playing));
+      addTearDown(session.close);
+
+      await tester.pumpWidget(wrapTvPlayerTest(
+        EvTvPlayerPage(session: session, initialControlsVisible: false),
+      ));
+      await tester.pumpAndSettle();
+
+      final ctrl = tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller;
+      expect(ctrl.surface.value, const EvTvPlayerSurface.none());
+      expect(ctrl.introPromptActive, isFalse);
+      expect(find.byType(EvTvFocusable), findsNothing);
+    });
+
+    testWidgets('C1.5.4 player follows FakeTvPreferences theme and defaults to Cinema without services', (tester) async {
+      configureTvTestViewport(tester);
+      final prefs = FakeTvPreferences(const LocalPreferences(theme: ThemeMode.cinema));
+      final accounts = FakeTvAccounts();
+      final services = EmbyViewServices(preferences: prefs, accounts: accounts);
+      final session = FakeTvPlaybackSession(sampleTvEpisodeSnapshot());
+      addTearDown(() async {
+        await session.close();
+        await prefs.close();
+        await accounts.close();
+      });
+
+      await tester.pumpWidget(wrapTvPlayerTest(
+        EvTvPlayerPage(session: session, services: services, initialControlsVisible: false),
+      ));
+      await tester.pumpAndSettle();
+
+      var ctx = tester.element(find.byKey(const Key('ev_tv_player_page')));
+      expect(EvTvTokens.of(ctx).isPaper, isFalse);
+
+      await prefs.update(const LocalPreferences(theme: ThemeMode.paper));
+      await tester.pumpAndSettle();
+      ctx = tester.element(find.byKey(const Key('ev_tv_player_page')));
+      expect(EvTvTokens.of(ctx).isPaper, isTrue);
+
+      // Without services -> Cinema fallback.
+      await tester.pumpWidget(wrapTvPlayerTest(
+        EvTvPlayerPage(key: const Key('no_services_player'), session: session, initialControlsVisible: false),
+      ));
+      await tester.pumpAndSettle();
+      ctx = tester.element(find.byKey(const Key('ev_tv_player_page')));
+      expect(EvTvTokens.of(ctx).isPaper, isFalse);
+    });
+
+    testWidgets('C1.5.6 registered fake rightPanel opens on Right and Back closes returning focus to root', (tester) async {
+      configureTvTestViewport(tester);
+      final session = FakeTvPlaybackSession(sampleTvEpisodeSnapshot());
+      addTearDown(session.close);
+
+      final panelFocus = FocusNode(debugLabel: 'fake_right_panel_focus');
+      addTearDown(panelFocus.dispose);
+      EvTvPlayerRegistry.register(
+        EvTvPlayerSlot.rightPanel,
+        (_, _, s) {
+          if (s.kind != EvTvSurfaceKind.rightPanel) return const SizedBox.shrink();
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (panelFocus.canRequestFocus && panelFocus.context?.mounted == true) {
+              panelFocus.requestFocus();
+            }
+          });
+          return Focus(
+            focusNode: panelFocus,
+            child: const SizedBox(key: Key('fake_right_panel'), width: 464, height: 1080),
+          );
+        },
+      );
+
+      await tester.pumpWidget(wrapTvPlayerTest(
+        EvTvPlayerPage(session: session, initialControlsVisible: false),
+      ));
+      await tester.pumpAndSettle();
+
+      final ctrl = tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller;
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_player_root');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(ctrl.surface.value, const EvTvPlayerSurface.rightPanel(EvTvRightTab.subs));
+      expect(find.byKey(const Key('fake_right_panel')), findsOneWidget);
+      expect(panelFocus.hasFocus, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(ctrl.surface.value, const EvTvPlayerSurface.none());
+      expect(find.byKey(const Key('fake_right_panel')), findsNothing);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_player_root');
+    });
+
+    testWidgets('C1.5.7 layer 2 bottom gradient only in scrub/bottomBar/bottomPopup and subtitles stay pure white in Paper', (tester) async {
+      configureTvTestViewport(tester);
+      final subPanel = FakeTvSubtitlePanel(const SubtitleSnapshot(
+        generation: 1,
+        selectedTrackId: 'sub_zh',
+        cues: [
+          SubtitleCue(
+            id: 'c1',
+            start: Duration(minutes: 16),
+            end: Duration(minutes: 17),
+            text: 'Pure white subtitle',
+          ),
+        ],
+      ));
+      final prefs = FakeTvPreferences(const LocalPreferences(theme: ThemeMode.paper));
+      final accounts = FakeTvAccounts();
+      final services = EmbyViewServices(
+        preferences: prefs,
+        accounts: accounts,
+        subtitles: FakeTvSubtitles(subPanel),
+      );
+      final session = FakeTvPlaybackSession(sampleTvEpisodeSnapshot(subtitleOverlayId: 'sub_zh'));
+      addTearDown(() async {
+        await session.close();
+        await subPanel.close();
+        await prefs.close();
+        await accounts.close();
+      });
+
+      EvTvPlayerRegistry.register(
+        EvTvPlayerSlot.rightPanel,
+        (_, _, s) => s.kind == EvTvSurfaceKind.rightPanel
+            ? const SizedBox(key: Key('fake_right_for_grad'))
+            : const SizedBox.shrink(),
+      );
+
+      await tester.pumpWidget(wrapTvPlayerTest(
+        EvTvPlayerPage(session: session, services: services, initialControlsVisible: false),
+      ));
+      await tester.pumpAndSettle();
+
+      final ctrl = tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller;
+
+      // Subtitles stay pure white even in Paper theme.
+      final subText = tester.widget<Text>(find.byKey(const Key('ev_tv_player_subtitle_primary')));
+      expect(subText.style?.color, const Color(0xFFFFFFFF));
+
+      // none -> no bottom gradient.
+      expect(find.byKey(const Key('ev_tv_player_bottom_gradient')), findsNothing);
+
+      // scrub -> bottom gradient visible.
+      ctrl.open(const EvTvPlayerSurface.scrub());
+      await tester.pump();
+      expect(find.byKey(const Key('ev_tv_player_bottom_gradient')), findsOneWidget);
+
+      // bottomBar -> bottom gradient visible.
+      ctrl.replaceTop(const EvTvPlayerSurface.bottomBar());
+      await tester.pump();
+      expect(find.byKey(const Key('ev_tv_player_bottom_gradient')), findsOneWidget);
+
+      // bottomPopup -> bottom gradient visible.
+      ctrl.open(const EvTvPlayerSurface.bottomPopup(EvTvBottomPopup.subs));
+      await tester.pump();
+      expect(find.byKey(const Key('ev_tv_player_bottom_gradient')), findsOneWidget);
+
+      // topDrawer -> no bottom gradient.
+      ctrl.close();
+      ctrl.open(const EvTvPlayerSurface.topDrawer(EvTvDrawerTab.episodes));
+      await tester.pump();
+      expect(find.byKey(const Key('ev_tv_player_bottom_gradient')), findsNothing);
+
+      // rightPanel -> no bottom gradient.
+      ctrl.close();
+      ctrl.open(const EvTvPlayerSurface.rightPanel(EvTvRightTab.subs));
+      await tester.pump();
+      expect(find.byKey(const Key('ev_tv_player_bottom_gradient')), findsNothing);
+
+      // locked -> no bottom gradient.
+      ctrl.open(const EvTvPlayerSurface.locked());
+      await tester.pump();
+      expect(find.byKey(const Key('ev_tv_player_bottom_gradient')), findsNothing);
+    });
+
+    testWidgets('C1.5.8 QA flags gate credits playNext and failure retryOpen countdowns', (tester) async {
+      configureTvTestViewport(tester);
+
+      // 1) Credits frozen -> playNext 0 times; unfreeze & re-enter credits -> playNext 1 time.
+      final creditsSession = FakeTvQaPlaybackSession(
+        sampleTvEpisodeSnapshot(creditsPrompt: CreditsPromptState.countingDown),
+        initialFlags: const EvTvPlayerQaFlags(frozen: {EvTvQaField.credits}),
+      );
+      addTearDown(creditsSession.close);
+
+      await tester.pumpWidget(wrapTvPlayerTest(
+        EvTvPlayerPage(
+          key: const Key('qa_credits_player'),
+          session: creditsSession,
+          creditsCountdownDuration: const Duration(seconds: 3),
+          autoTickCredits: true,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      expect(creditsSession.playNextCalls, 0);
+
+      // Unfreeze and re-enter credits -> countdown ticks and calls playNext once.
+      creditsSession.emit(creditsSession.copySnapshot(creditsPrompt: CreditsPromptState.hidden));
+      creditsSession.setQaFlags(EvTvPlayerQaFlags.none);
+      await tester.pumpAndSettle();
+      creditsSession.emit(creditsSession.copySnapshot(creditsPrompt: CreditsPromptState.countingDown));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump();
+      expect(creditsSession.playNextCalls, 1);
+
+      // 2) Failure frozen -> retryOpen 0 times; unfreeze -> countdown ticks and calls retryOpen once.
+      final failSession = FakeTvQaPlaybackSession(
+        sampleTvEpisodeSnapshot(
+          phase: PlaybackPhase.failed,
+          failure: const EmbyViewFailure(
+            '115 限流',
+            code: 'rateLimited115',
+            httpStatus: 403,
+            sourceLabel: '115 网盘',
+            isRateLimited: true,
+          ),
+        ),
+        initialFlags: const EvTvPlayerQaFlags(frozen: {EvTvQaField.failure}),
+      );
+      addTearDown(failSession.close);
+
+      await tester.pumpWidget(wrapTvPlayerTest(
+        EvTvPlayerPage(
+          key: const Key('qa_fail_player'),
+          session: failSession,
+          retryCountdownSeconds: 3,
+          autoTickRetry: true,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      expect(failSession.retryOpenCalls, 0);
+
+      // Unfreeze -> countdown runs and calls retryOpen once.
+      failSession.setQaFlags(EvTvPlayerQaFlags.none);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(failSession.retryOpenCalls, 1);
     });
   });
 }

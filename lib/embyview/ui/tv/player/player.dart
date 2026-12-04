@@ -17,6 +17,7 @@ export 'menus/ev_tv_player_menu_shell.dart';
 export 'menus/ev_tv_subtitle_subpages.dart';
 export 'menus/ev_tv_subtitles_menu.dart';
 export 'overlays/ev_tv_credits_overlay.dart';
+export 'overlays/ev_tv_lock_capsule.dart';
 export 'overlays/ev_tv_pause_overlay.dart';
 export 'overlays/ev_tv_player_feedback.dart';
 export 'overlays/ev_tv_player_opening.dart';

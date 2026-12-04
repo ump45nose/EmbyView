@@ -8,11 +8,15 @@ import 'package:moonfin/embyview/ui/shell/ev_player.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_focus_style.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_keys.dart';
+import 'package:moonfin/embyview/ui/tv/kit/ev_tv_scale.dart';
+import 'package:moonfin/embyview/ui/tv/kit/ev_tv_tokens.dart';
 import 'package:moonfin/embyview/ui/tv/player/controls/ev_tv_player_controls.dart';
+import 'package:moonfin/embyview/ui/tv/player/controls/ev_tv_player_top_bar.dart';
 import 'package:moonfin/embyview/ui/tv/player/drawer/ev_tv_player_drawer_shell.dart';
 import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_controller.dart';
 import 'package:moonfin/embyview/ui/tv/player/menus/ev_tv_player_menu_shell.dart';
 import 'package:moonfin/embyview/ui/tv/player/overlays/ev_tv_credits_overlay.dart';
+import 'package:moonfin/embyview/ui/tv/player/overlays/ev_tv_lock_capsule.dart';
 import 'package:moonfin/embyview/ui/tv/player/overlays/ev_tv_pause_overlay.dart';
 import 'package:moonfin/embyview/ui/tv/player/overlays/ev_tv_player_feedback.dart';
 import 'package:moonfin/embyview/ui/tv/player/overlays/ev_tv_player_opening.dart';
@@ -20,20 +24,33 @@ import 'package:moonfin/embyview/ui/tv/player/overlays/ev_tv_player_subtitle_lay
 import 'package:moonfin/embyview/ui/tv/player/overlays/ev_tv_skip_intro_overlay.dart';
 import 'package:moonfin/embyview/ui/tv/shell/ev_tv_nav.dart';
 
-/// Full-screen TV player host: forced [EvTheme.cinema], 1920x1080 [EvTvScale],
-/// TV render rules, and clean W3.2 / W3.3 extension slots.
+/// Full-screen TV player host with fixed 16-layer stack, slot registry,
+/// surface-based key dispatch, theme following, and QA countdown gating.
 class EvTvPlayerPage extends StatefulWidget {
   const EvTvPlayerPage({
-    super.key, required this.session, this.services, this.art, this.controller, this.nav,
-    this.menuBuilder, this.drawerBuilder, this.learningControlsBuilder,
-    this.learningSubtitleBuilder, this.learningOverlayBuilder, this.learningMenuContentBuilder,
-    this.initialControlsVisible = true, this.initialLearningMode = false,
+    super.key,
+    required this.session,
+    this.services,
+    this.art,
+    this.controller,
+    this.nav,
+    this.menuBuilder,
+    this.drawerBuilder,
+    this.learningControlsBuilder,
+    this.learningSubtitleBuilder,
+    this.learningOverlayBuilder,
+    this.learningMenuContentBuilder,
+    this.initialControlsVisible = true,
+    this.initialLearningMode = false,
     this.skipOpeningOverlay = false,
     this.controlsAutoHideDelay = const Duration(seconds: 5),
     this.pauseCardDelay = const Duration(milliseconds: 1500),
     this.creditsCountdownDuration = const Duration(seconds: 5),
-    this.autoTickCredits = true, this.autoTickRetry = true,
-    this.retryCountdownSeconds = 30, this.clock = DateTime.now, this.onClose,
+    this.autoTickCredits = true,
+    this.autoTickRetry = true,
+    this.retryCountdownSeconds = 30,
+    this.clock = DateTime.now,
+    this.onClose,
   });
 
   final PlaybackSession session;
@@ -87,14 +104,22 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
     _initialized = true;
     final resolvedServices = widget.services ?? EvTvScope.maybeOf(context)?.services;
     _ownsController = widget.controller == null;
-    _ctrl = widget.controller ?? EvTvPlayerController(
-      session: widget.session, services: resolvedServices,
-      controlsAutoHideDelay: widget.controlsAutoHideDelay, pauseCardDelay: widget.pauseCardDelay,
-      clock: widget.clock, initialControlsVisible: widget.initialControlsVisible,
-      initialLearningMode: widget.initialLearningMode, skipOpeningOverlay: widget.skipOpeningOverlay,
-    );
-    if (widget.controller != null && widget.skipOpeningOverlay) _ctrl.setSkipOpeningOverlay(true);
+    _ctrl = widget.controller ??
+        EvTvPlayerController(
+          session: widget.session,
+          services: resolvedServices,
+          controlsAutoHideDelay: widget.controlsAutoHideDelay,
+          pauseCardDelay: widget.pauseCardDelay,
+          clock: widget.clock,
+          initialControlsVisible: widget.initialControlsVisible,
+          initialLearningMode: widget.initialLearningMode,
+          skipOpeningOverlay: widget.skipOpeningOverlay,
+        );
+    if (widget.controller != null && widget.skipOpeningOverlay) {
+      _ctrl.setSkipOpeningOverlay(true);
+    }
     _ctrl.onRequestFocusRoot = _focusRoot;
+    _ctrl.onRequestDefaultFocus = _focusDefaultForSurface;
     _ctrl.onRequestClosePlayer = _exitPlayer;
     _ctrl.onReplaceTarget = _replaceTarget;
     _ctrl.nav = widget.nav ?? EvTvScope.maybeOf(context)?.nav;
@@ -105,23 +130,42 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
       togglePlayPause: () => unawaited(_ctrl.togglePlayPause()),
       seekBack10: () => unawaited(_ctrl.seekBy(const Duration(seconds: -10))),
       seekForward10: () => unawaited(_ctrl.seekBy(const Duration(seconds: 10))),
-      nextEpisode: () { if (_ctrl.snapshot.value.nextEpisode != null) unawaited(_ctrl.playNext(finishCurrent: true)); },
+      nextEpisode: () {
+        if (_ctrl.snapshot.value.nextEpisode != null) {
+          unawaited(_ctrl.playNext(finishCurrent: true));
+        }
+      },
       toggleSubtitlePanel: () => _ctrl.toggleMenu(EvTvPlayerMenuKind.subtitles),
       triggerAiSubtitle: () => _ctrl.openMenu(EvTvPlayerMenuKind.subtitles),
-      toggleAnime4k: () {}, toggleFullscreen: () {},
-      handleBack: () => handleBack(fromSystem: true), closePlayer: _exitPlayer, isFailed: () => _ctrl.isFailedPhase,
+      toggleAnime4k: () {},
+      toggleFullscreen: () {},
+      handleBack: () => handleBack(fromSystem: true),
+      closePlayer: _exitPlayer,
+      isFailed: () => _ctrl.isFailedPhase,
     );
     EvPlayer.registerActivePlayer(_menuDelegate);
     if (!EvMenuChannel.instance.hasHandler) {
-      _fallbackMenuToken = EvMenuChannel.instance.registerHandler((a, _) { if (a != EvMenuAction.back) return false; handleBack(fromSystem: true); return true; });
+      _fallbackMenuToken = EvMenuChannel.instance.registerHandler((a, _) {
+        if (a != EvMenuAction.back) return false;
+        handleBack(fromSystem: true);
+        return true;
+      });
     }
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
     FocusManager.instance.addLateKeyEventHandler(_handleKeyEvent);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (!_ctrl.isOpeningOverlayActive && !_ctrl.isCreditsActive && _ctrl.controlsVisible.value) {
-        _controlsKey.currentState?.focusButton(_ctrl.lastControlButtonId);
-      } else if (evTvFocusUsable(_rootFocus)) {
+      if (!_ctrl.isOpeningOverlayActive && !_ctrl.isCreditsActive) {
+        if (_ctrl.surface.value.kind == EvTvSurfaceKind.scrub) {
+          _controlsKey.currentState?.focusScrubBar();
+          return;
+        }
+        if (_ctrl.controlsVisible.value) {
+          _controlsKey.currentState?.focusButton(_ctrl.lastControlButtonId);
+          return;
+        }
+      }
+      if (evTvFocusUsable(_rootFocus)) {
         _rootFocus.requestFocus();
       }
     });
@@ -143,23 +187,49 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
   }
 
   void _focusRoot() => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (mounted && evTvFocusUsable(_rootFocus)) _rootFocus.requestFocus();
-  });
+        if (mounted && evTvFocusUsable(_rootFocus)) _rootFocus.requestFocus();
+      });
+
+  void _focusDefaultForSurface(EvTvPlayerSurface s) => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _ctrl.surface.value != s) return;
+        switch (s.kind) {
+          case EvTvSurfaceKind.none:
+            if (evTvFocusUsable(_rootFocus)) _rootFocus.requestFocus();
+          case EvTvSurfaceKind.scrub:
+            _controlsKey.currentState?.focusScrubBar();
+          case EvTvSurfaceKind.bottomBar:
+            _controlsKey.currentState?.focusButton(_ctrl.lastControlButtonId);
+          default:
+            break;
+        }
+      });
 
   void handleBack({bool fromSystem = false}) {
     if (!mounted || _exiting) return;
-    if (fromSystem && _lastBackKeyDownAt != null && DateTime.now().difference(_lastBackKeyDownAt!) < const Duration(milliseconds: 250)) {
+    if (fromSystem &&
+        _lastBackKeyDownAt != null &&
+        DateTime.now().difference(_lastBackKeyDownAt!) < const Duration(milliseconds: 250)) {
       return;
     }
-    if (EvPlayer.isClosingSession(widget.session) || _ctrl.isOpeningOverlayActive) { _exitPlayer(); return; }
-    if (_ctrl.handleBack()) return;
+    if (_ctrl.surface.value.isLocked) {
+      _ctrl.back();
+      return;
+    }
+    if (EvPlayer.isClosingSession(widget.session) || _ctrl.isOpeningOverlayActive) {
+      _exitPlayer();
+      return;
+    }
+    if (_ctrl.back()) return;
     _exitPlayer();
   }
 
   void _exitPlayer() {
     if (!mounted || _exiting) return;
     _exiting = true;
-    if (widget.onClose != null) { widget.onClose!(); return; }
+    if (widget.onClose != null) {
+      widget.onClose!();
+      return;
+    }
     final nav = Navigator.maybeOf(context);
     if (nav != null && nav.canPop()) nav.pop();
   }
@@ -176,127 +246,452 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
     _ctrl.reportActivity();
     final action = EvTvGamepadMapper.resolveEvent(event, isEditingText: editing, allowRepeat: true);
     if (action == null) return KeyEventResult.ignored;
-    if (action == EvTvAction.back && event is KeyDownEvent) { _lastHandledKey = event; _lastBackKeyDownAt = DateTime.now(); handleBack(); return KeyEventResult.handled; }
-    if (_ctrl.isOpeningOverlayActive || _ctrl.isCreditsActive) return KeyEventResult.ignored;
 
-    if (!_ctrl.controlsVisible.value) {
-      if (_ctrl.learningMode.value && _ctrl.learningKeyHook?.call(action, event) == true) {
-        _lastHandledKey = event; return KeyEventResult.handled;
+    // 1. Locked surface swallows all keys; two backs within 1.5s unlock.
+    if (_ctrl.surface.value.isLocked) {
+      _lastHandledKey = event;
+      if (action == EvTvAction.back && event is KeyDownEvent) {
+        _lastBackKeyDownAt = DateTime.now();
       }
-      if (_ctrl.learningModalActive.value) return KeyEventResult.ignored;
-      switch (action) {
-        case EvTvAction.left: _lastHandledKey = event; unawaited(_ctrl.seekBy(const Duration(seconds: -10))); return KeyEventResult.handled;
-        case EvTvAction.right: _lastHandledKey = event; unawaited(_ctrl.seekBy(const Duration(seconds: 10))); return KeyEventResult.handled;
-        case EvTvAction.playPause when event is KeyDownEvent:
-          _lastHandledKey = event; unawaited(_ctrl.togglePlayPause()); _ctrl.showControls(); return KeyEventResult.handled;
-        case EvTvAction.up || EvTvAction.down || EvTvAction.select || EvTvAction.menu when event is KeyDownEvent:
-          _lastHandledKey = event; _ctrl.showControls(); return KeyEventResult.handled;
-        default: return KeyEventResult.ignored;
-      }
+      _ctrl.handleLockedKey(action, event);
+      return KeyEventResult.handled;
     }
+
+    // Back key on any non-locked surface.
+    if (action == EvTvAction.back && event is KeyDownEvent) {
+      _lastHandledKey = event;
+      _lastBackKeyDownAt = DateTime.now();
+      handleBack();
+      return KeyEventResult.handled;
+    }
+
+    // 2. Opening / error card & 3. Credits card let focus tree handle navigation.
+    if (_ctrl.isOpeningOverlayActive || _ctrl.isCreditsActive) {
+      return KeyEventResult.ignored;
+    }
+
+    // Global media transport keys (non-locked, any surface).
     if (action == EvTvAction.playPause && event is KeyDownEvent) {
-      _lastHandledKey = event; unawaited(_ctrl.togglePlayPause()); return KeyEventResult.handled;
+      _lastHandledKey = event;
+      unawaited(_ctrl.togglePlayPause());
+      return KeyEventResult.handled;
     }
-    return KeyEventResult.ignored;
+    if (action == EvTvAction.pagePrev) {
+      _lastHandledKey = event;
+      unawaited(_ctrl.seekBy(const Duration(seconds: -10)));
+      return KeyEventResult.handled;
+    }
+    if (action == EvTvAction.pageNext) {
+      _lastHandledKey = event;
+      unawaited(_ctrl.seekBy(const Duration(seconds: 10)));
+      return KeyEventResult.handled;
+    }
+
+    // 4. Surface-based dispatch.
+    final surf = _ctrl.surface.value;
+    switch (surf.kind) {
+      case EvTvSurfaceKind.none:
+        if (_ctrl.learningMode.value && _ctrl.learningKeyHook?.call(action, event) == true) {
+          _lastHandledKey = event;
+          return KeyEventResult.handled;
+        }
+        if (_ctrl.learningModalActive.value) return KeyEventResult.ignored;
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        switch (action) {
+          case EvTvAction.select:
+            _lastHandledKey = event;
+            _ctrl.handleOk();
+            return KeyEventResult.handled;
+          case EvTvAction.down:
+            _lastHandledKey = event;
+            if (_ctrl.open(const EvTvPlayerSurface.scrub())) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && _ctrl.surface.value.kind == EvTvSurfaceKind.scrub) {
+                  _controlsKey.currentState?.focusScrubBar();
+                }
+              });
+            }
+            return KeyEventResult.handled;
+          case EvTvAction.up:
+            _lastHandledKey = event;
+            final tab = _ctrl.hasEpisodes ? EvTvDrawerTab.episodes : EvTvDrawerTab.chapters;
+            _ctrl.open(EvTvPlayerSurface.topDrawer(tab));
+            return KeyEventResult.handled;
+          case EvTvAction.right:
+            _lastHandledKey = event;
+            _ctrl.open(const EvTvPlayerSurface.rightPanel(EvTvRightTab.subs));
+            return KeyEventResult.handled;
+          case EvTvAction.left:
+            _lastHandledKey = event;
+            _ctrl.open(const EvTvPlayerSurface.leftPanel());
+            return KeyEventResult.handled;
+          case EvTvAction.menu:
+            _lastHandledKey = event;
+            _ctrl.open(const EvTvPlayerSurface.rightPanel(EvTvRightTab.play));
+            return KeyEventResult.handled;
+          default:
+            return KeyEventResult.ignored;
+        }
+
+      case EvTvSurfaceKind.topDrawer || EvTvSurfaceKind.rightPanel || EvTvSurfaceKind.leftPanel:
+        if (action == EvTvAction.menu && event is KeyDownEvent) {
+          _lastHandledKey = event;
+          _ctrl.close();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+
+      case EvTvSurfaceKind.scrub ||
+          EvTvSurfaceKind.bottomBar ||
+          EvTvSurfaceKind.bottomPopup ||
+          EvTvSurfaceKind.modal ||
+          EvTvSurfaceKind.locked:
+        return KeyEventResult.ignored;
+    }
   }
 
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     FocusManager.instance.removeLateKeyEventHandler(_handleKeyEvent);
-    if (_fallbackMenuToken != null) { EvMenuChannel.instance.unregisterHandler(_fallbackMenuToken!); _fallbackMenuToken = null; }
+    if (_fallbackMenuToken != null) {
+      EvMenuChannel.instance.unregisterHandler(_fallbackMenuToken!);
+      _fallbackMenuToken = null;
+    }
     if (_initialized) {
       EvPlayer.unregisterActivePlayer(_menuDelegate);
       if (!_ctrl.isDisposed) _ctrl.openingState.removeListener(_onOpeningChanged);
       if (_ctrl.onRequestFocusRoot == _focusRoot) _ctrl.onRequestFocusRoot = null;
+      if (_ctrl.onRequestDefaultFocus == _focusDefaultForSurface) _ctrl.onRequestDefaultFocus = null;
       if (_ctrl.onRequestClosePlayer == _exitPlayer) _ctrl.onRequestClosePlayer = null;
       if (_ctrl.onReplaceTarget == _replaceTarget) _ctrl.onReplaceTarget = null;
       if (_ownsController) _ctrl.dispose();
     }
-    _rootFocus.dispose(); _pageScope.dispose();
+    _rootFocus.dispose();
+    _pageScope.dispose();
     super.dispose();
+  }
+
+  Widget _buildSlotLayer(
+    Key layerKey,
+    EvTvPlayerSlot slot,
+    Widget Function(BuildContext ctx, EvTvPlayerSurface s) fallback,
+  ) {
+    return KeyedSubtree(
+      key: layerKey,
+      child: ValueListenableBuilder<EvTvPlayerSurface>(
+        valueListenable: _ctrl.surface,
+        builder: (ctx, surface, _) {
+          final custom = EvTvPlayerRegistry.builderFor(slot);
+          if (custom != null) return custom(ctx, _ctrl, surface);
+          return fallback(ctx, surface);
+        },
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final resolvedServices = widget.services ?? EvTvScope.maybeOf(context)?.services;
+    final prefs = resolvedServices?.preferences;
     final menuBuilder = widget.menuBuilder ??
         EvTvPlayerRegistry.menuBuilder ??
-        (c, ctrl, m) => evTvDefaultPlayerMenuBuilder(c, ctrl, m, learningMenuContentBuilder: widget.learningMenuContentBuilder);
+        (c, ctrl, m) => evTvDefaultPlayerMenuBuilder(
+              c,
+              ctrl,
+              m,
+              learningMenuContentBuilder: widget.learningMenuContentBuilder,
+            );
     final drawerBuilder = widget.drawerBuilder ?? EvTvPlayerRegistry.drawerBuilder ?? evTvDefaultPlayerDrawerBuilder;
     final learnSub = widget.learningSubtitleBuilder ?? EvTvPlayerRegistry.learningSubtitleBuilder;
     final learnOverlay = widget.learningOverlayBuilder ?? EvTvPlayerRegistry.learningOverlayBuilder;
 
     return EvThemeScope(
-      themeMode: ThemeMode.cinema, clock: widget.clock,
+      preferences: prefs,
+      themeMode: prefs == null ? ThemeMode.cinema : null,
+      clock: widget.clock,
       child: PopScope(
-        canPop: false, onPopInvokedWithResult: (didPop, _) { if (!didPop) handleBack(fromSystem: true); },
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) handleBack(fromSystem: true);
+        },
         child: Listener(
-          behavior: HitTestBehavior.translucent, onPointerDown: (_) => _ctrl.reportActivity(),
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (_) => _ctrl.reportActivity(),
           child: FocusScope(
-            node: _pageScope, autofocus: true,
+            node: _pageScope,
+            autofocus: true,
             child: Focus(
-              focusNode: _rootFocus, onKeyEvent: (_, e) => _handleKeyEvent(e),
+              focusNode: _rootFocus,
+              onKeyEvent: (_, e) => _handleKeyEvent(e),
               child: ColoredBox(
-                key: const Key('ev_tv_player_page'), color: const Color(0x00000000),
-                child: Stack(fit: StackFit.expand, children: [
-                    ValueListenableBuilder<EvTvCreditsState>(
-                      valueListenable: _ctrl.creditsState,
-                      builder: (_, cs, child) => EvTvCreditsVideoFrame(
-                        creditsActive: cs.active,
-                        nextEpisode: _ctrl.snapshot.value.nextEpisode,
-                        child: child!,
-                      ),
+                key: const Key('ev_tv_player_page'),
+                color: const Color(0x00000000),
+                child: Stack(
+                  key: const Key('ev_tv_player_stack'),
+                  fit: StackFit.expand,
+                  children: [
+                    // 1. Video (fullscreen, never clipped or scaled)
+                    Positioned.fill(
+                      key: const Key('ev_tv_player_layer_video'),
                       child: widget.session.videoSurface(key: const Key('ev_tv_player_video_surface')),
                     ),
-                    ValueListenableBuilder<EvTvCreditsState>(
-                      valueListenable: _ctrl.creditsState,
-                      builder: (_, cs, _) => EvTvCreditsOverlay(
-                        visible: cs.active, snapshot: _ctrl.snapshot.value,
-                        countdownDuration: widget.creditsCountdownDuration, autoTick: widget.autoTickCredits,
-                        onActivity: _ctrl.reportActivity,
-                        onPlayNext: () => unawaited(_ctrl.playNext(finishCurrent: true)),
-                        onStay: () => unawaited(_ctrl.dismissCreditsPrompt()),
+
+                    // 2. Scrim & bottom gradient shadow (below subtitle layer)
+                    Positioned.fill(
+                      key: const Key('ev_tv_player_layer_scrim'),
+                      child: ListenableBuilder(
+                        listenable: Listenable.merge([
+                          _ctrl.surface,
+                          _ctrl.pauseCardVisible,
+                          _ctrl.learningModalActive,
+                        ]),
+                        builder: (ctx, _) {
+                          final s = _ctrl.surface.value;
+                          final tokens = EvTvTokens.of(ctx);
+                          final showBottomGradient = s.kind == EvTvSurfaceKind.scrub ||
+                              s.kind == EvTvSurfaceKind.bottomBar ||
+                              s.kind == EvTvSurfaceKind.bottomPopup;
+                          final showScrim = _ctrl.pauseCardVisible.value ||
+                              _ctrl.learningModalActive.value ||
+                              s.kind == EvTvSurfaceKind.bottomPopup ||
+                              s.kind == EvTvSurfaceKind.topDrawer ||
+                              s.kind == EvTvSurfaceKind.rightPanel ||
+                              s.kind == EvTvSurfaceKind.leftPanel ||
+                              s.kind == EvTvSurfaceKind.modal;
+                          if (!showBottomGradient && !showScrim) {
+                            return const SizedBox.shrink();
+                          }
+                          final scale = EvTvScale.of(ctx);
+                          return IgnorePointer(
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                if (showScrim)
+                                  ColoredBox(
+                                    key: _ctrl.learningModalActive.value
+                                        ? const Key('ev_tv_learn_modal_scrim')
+                                        : const Key('ev_tv_player_scrim'),
+                                    color: tokens.scrim,
+                                  ),
+                                if (showBottomGradient)
+                                  Positioned(
+                                    key: const Key('ev_tv_player_bottom_gradient'),
+                                    left: 0,
+                                    right: 0,
+                                    bottom: 0,
+                                    height: scale.dp(360),
+                                    child: const DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.bottomCenter,
+                                          end: Alignment.topCenter,
+                                          stops: [0.0, 0.5, 1.0],
+                                          colors: [
+                                            Color.fromRGBO(0, 0, 0, 0.72),
+                                            Color.fromRGBO(0, 0, 0, 0.30),
+                                            Color(0x00000000),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
                     ),
-                    EvTvPauseOverlay(controller: _ctrl, art: widget.art),
-                    ValueListenableBuilder<bool>(
-                      valueListenable: _ctrl.learningModalActive,
-                      builder: (_, active, _) => active
-                          ? const Positioned.fill(
-                              key: Key('ev_tv_learn_modal_scrim'),
-                              child: IgnorePointer(child: ColoredBox(color: Color(0x80000000))),
-                            )
-                          : const SizedBox.shrink(),
+
+                    // 3. Pause card & four-edge hints
+                    _buildSlotLayer(
+                      const Key('ev_tv_player_layer_pause'),
+                      EvTvPlayerSlot.pauseLayer,
+                      (_, _) => EvTvPauseOverlay(controller: _ctrl, art: widget.art),
                     ),
-                    ValueListenableBuilder<bool>(
-                      valueListenable: _ctrl.learningMode,
-                      builder: (c, learning, _) => learning && learnSub != null ? learnSub(c, _ctrl) : EvTvPlayerSubtitleLayer(controller: _ctrl),
-                    ),
-                    ValueListenableBuilder<bool>(
-                      valueListenable: _ctrl.controlsVisible,
-                      builder: (_, _, _) => EvTvPlayerControls(
-                        key: _controlsKey, controller: _ctrl, art: widget.art, learningControlsBuilder: widget.learningControlsBuilder,
+
+                    // 4. Subtitles
+                    _buildSlotLayer(
+                      const Key('ev_tv_player_layer_subtitle'),
+                      EvTvPlayerSlot.subtitleLayer,
+                      (_, _) => ValueListenableBuilder<bool>(
+                        valueListenable: _ctrl.learningMode,
+                        builder: (c, learning, _) =>
+                            learning && learnSub != null ? learnSub(c, _ctrl) : EvTvPlayerSubtitleLayer(controller: _ctrl),
                       ),
                     ),
-                    EvTvPlayerDrawerHost(controller: _ctrl, builder: drawerBuilder),
-                    EvTvPlayerMenuHost(controller: _ctrl, builder: menuBuilder),
-                    EvTvSkipIntroOverlay(controller: _ctrl, onWakeControls: () => _ctrl.showControls()),
-                    ValueListenableBuilder<bool>(
-                      valueListenable: _ctrl.learningMode,
-                      builder: (c, learning, _) => (learning ? learnOverlay?.call(c, _ctrl) : null) ?? const SizedBox.shrink(),
-                    ),
-                    EvTvSeekFeedbackOverlay(controller: _ctrl),
-                    EvTvPlayerToast(controller: _ctrl),
-                    ListenableBuilder(
-                      listenable: Listenable.merge([_ctrl.openingState, _ctrl.retryAttempt, _ctrl.retryNonce]),
-                      builder: (_, _) => EvTvPlayerOpeningOverlay(
-                        snapshot: _ctrl.snapshot.value, art: widget.art, visible: _ctrl.openingState.value.visible,
-                        retryAttempt: _ctrl.retryAttempt.value, retryNonce: _ctrl.retryNonce.value,
-                        retryCountdownSeconds: widget.retryCountdownSeconds, autoTickRetry: widget.autoTickRetry,
-                        onActivity: _ctrl.reportActivity, onRetry: () => unawaited(_ctrl.retryOpen()), onBack: _exitPlayer,
+
+                    // 5. Bottom bar (with scrub bar)
+                    _buildSlotLayer(
+                      const Key('ev_tv_player_layer_bottom_bar'),
+                      EvTvPlayerSlot.bottomBar,
+                      (_, _) => ValueListenableBuilder<bool>(
+                        valueListenable: _ctrl.controlsVisible,
+                        builder: (_, _, _) => EvTvPlayerControls(
+                          key: _controlsKey,
+                          controller: _ctrl,
+                          art: widget.art,
+                          learningControlsBuilder: widget.learningControlsBuilder,
+                        ),
                       ),
                     ),
-                  ]),
+
+                    // 6. Bottom popup menu
+                    _buildSlotLayer(
+                      const Key('ev_tv_player_layer_bottom_popup'),
+                      EvTvPlayerSlot.bottomPopup,
+                      (_, _) => EvTvPlayerMenuHost(controller: _ctrl, builder: menuBuilder),
+                    ),
+
+                    // 7. Top drawer
+                    _buildSlotLayer(
+                      const Key('ev_tv_player_layer_top_drawer'),
+                      EvTvPlayerSlot.topDrawer,
+                      (_, _) => EvTvPlayerDrawerHost(controller: _ctrl, builder: drawerBuilder),
+                    ),
+
+                    // 8. Right panel (unregistered in Stage 1)
+                    _buildSlotLayer(
+                      const Key('ev_tv_player_layer_right_panel'),
+                      EvTvPlayerSlot.rightPanel,
+                      (_, _) => const SizedBox.shrink(),
+                    ),
+
+                    // 9. Left panel (unregistered in Stage 1)
+                    _buildSlotLayer(
+                      const Key('ev_tv_player_layer_left_panel'),
+                      EvTvPlayerSlot.leftPanel,
+                      (_, _) => const SizedBox.shrink(),
+                    ),
+
+                    // 10. Floating modal (person / dict; falls back to legacy learning overlay)
+                    _buildSlotLayer(
+                      const Key('ev_tv_player_layer_modal'),
+                      EvTvPlayerSlot.modal,
+                      (_, _) => ValueListenableBuilder<bool>(
+                        valueListenable: _ctrl.learningMode,
+                        builder: (c, learning, _) =>
+                            (learning ? learnOverlay?.call(c, _ctrl) : null) ?? const SizedBox.shrink(),
+                      ),
+                    ),
+
+                    // 11. Read-only top bar + speed / buffering capsules
+                    _buildSlotLayer(
+                      const Key('ev_tv_player_layer_top_bar'),
+                      EvTvPlayerSlot.topBar,
+                      (ctx, surface) => ValueListenableBuilder<PlaybackSnapshot>(
+                        valueListenable: _ctrl.snapshot,
+                        builder: (c, snap, _) {
+                          if (surface.isLocked) return const SizedBox.shrink();
+                          final showTopBar = _ctrl.controlsVisible.value ||
+                              snap.phase == PlaybackPhase.buffering ||
+                              (snap.downloadSpeedBytesPerSec != null && snap.downloadSpeedBytesPerSec! > 0);
+                          if (!showTopBar) return const SizedBox.shrink();
+                          final scale = EvTvScale.of(c);
+                          return Positioned(
+                            left: scale.safeHorizontal,
+                            right: scale.safeHorizontal,
+                            top: scale.safeVertical,
+                            child: EvTvPlayerTopBar(controller: _ctrl),
+                          );
+                        },
+                      ),
+                    ),
+
+                    // 12. Lock capsule
+                    _buildSlotLayer(
+                      const Key('ev_tv_player_layer_lock_capsule'),
+                      EvTvPlayerSlot.lockCapsule,
+                      (_, _) => EvTvLockCapsule(controller: _ctrl),
+                    ),
+
+                    // 13. Skip intro
+                    _buildSlotLayer(
+                      const Key('ev_tv_player_layer_skip_intro'),
+                      EvTvPlayerSlot.skipIntro,
+                      (_, _) => EvTvSkipIntroOverlay(
+                        controller: _ctrl,
+                        onWakeControls: () => _ctrl.showControls(),
+                      ),
+                    ),
+
+                    // 14. Toast & seek feedback
+                    Positioned.fill(
+                      key: const Key('ev_tv_player_layer_toast'),
+                      child: ValueListenableBuilder<EvTvPlayerSurface>(
+                        valueListenable: _ctrl.surface,
+                        builder: (ctx, surface, _) {
+                          final custom = EvTvPlayerRegistry.builderFor(EvTvPlayerSlot.toast);
+                          if (custom != null) return custom(ctx, _ctrl, surface);
+                          return Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              EvTvSeekFeedbackOverlay(controller: _ctrl),
+                              EvTvPlayerToast(controller: _ctrl),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
+
+                    // 15. Credits next-episode card (fullscreen video underneath)
+                    _buildSlotLayer(
+                      const Key('ev_tv_player_layer_credits'),
+                      EvTvPlayerSlot.credits,
+                      (_, _) => ListenableBuilder(
+                        listenable: Listenable.merge([_ctrl.creditsState, _ctrl.qaFlags]),
+                        builder: (_, _) {
+                          final cs = _ctrl.creditsState.value;
+                          final flags = _ctrl.qaFlags.value;
+                          final autoTick = widget.autoTickCredits &&
+                              !flags.pinTransient &&
+                              !flags.isFrozen(EvTvQaField.credits);
+                          return EvTvCreditsOverlay(
+                            visible: cs.active,
+                            snapshot: _ctrl.snapshot.value,
+                            countdownDuration: widget.creditsCountdownDuration,
+                            autoTick: autoTick,
+                            onActivity: _ctrl.reportActivity,
+                            onPlayNext: () => unawaited(_ctrl.playNext(finishCurrent: true)),
+                            onStay: () => unawaited(_ctrl.dismissCreditsPrompt()),
+                          );
+                        },
+                      ),
+                    ),
+
+                    // 16. Opening & error retry card
+                    _buildSlotLayer(
+                      const Key('ev_tv_player_layer_opening'),
+                      EvTvPlayerSlot.opening,
+                      (_, _) => ListenableBuilder(
+                        listenable: Listenable.merge([
+                          _ctrl.openingState,
+                          _ctrl.retryAttempt,
+                          _ctrl.retryNonce,
+                          _ctrl.qaFlags,
+                        ]),
+                        builder: (_, _) {
+                          final flags = _ctrl.qaFlags.value;
+                          final autoTickRetry = widget.autoTickRetry &&
+                              !flags.pinTransient &&
+                              !flags.isFrozen(EvTvQaField.failure);
+                          return EvTvPlayerOpeningOverlay(
+                            snapshot: _ctrl.snapshot.value,
+                            art: widget.art,
+                            visible: _ctrl.openingState.value.visible,
+                            retryAttempt: _ctrl.retryAttempt.value,
+                            retryNonce: _ctrl.retryNonce.value,
+                            retryCountdownSeconds: widget.retryCountdownSeconds,
+                            autoTickRetry: autoTickRetry,
+                            onActivity: _ctrl.reportActivity,
+                            onRetry: () => unawaited(_ctrl.retryOpen()),
+                            onBack: _exitPlayer,
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

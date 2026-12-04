@@ -13,7 +13,6 @@ import 'package:moonfin/embyview/ui/tv/focus/ev_tv_keys.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_glass.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_scale.dart';
 import 'package:moonfin/embyview/ui/tv/player/controls/ev_tv_player_scrub_bar.dart';
-import 'package:moonfin/embyview/ui/tv/player/controls/ev_tv_player_top_bar.dart';
 import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_controller.dart';
 import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_icons.dart';
 
@@ -270,7 +269,6 @@ class EvTvPlayerControlsState extends State<EvTvPlayerControls> with TickerProvi
         const IgnorePointer(child: DecoratedBox(
           decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color.fromRGBO(0, 0, 0, 0.60), Color(0x00000000)])),
         )),
-        Positioned(left: scale.safeHorizontal, right: scale.safeHorizontal, top: scale.safeVertical, child: EvTvPlayerTopBar(controller: c)),
       ]),
     );
 

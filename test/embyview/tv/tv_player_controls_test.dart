@@ -35,9 +35,9 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // Always forced to Cinema theme even when parent is Paper.
+      // Follows services.preferences theme (Paper when preferences is ThemeMode.paper).
       final playerCtx = tester.element(find.byKey(const Key('ev_tv_player_page')));
-      expect(EvTheme.of(playerCtx).isPaper, isFalse);
+      expect(EvTheme.of(playerCtx).isPaper, isTrue);
 
       // Zero BackdropFilter or ImageFiltered (TV render rules).
       expect(find.byType(BackdropFilter), findsNothing);
@@ -70,8 +70,8 @@ void main() {
       expect(find.byKey(const Key('ev_tv_player_controls_root')), findsNothing);
       expect(find.byKey(const Key('ev_tv_player_top_bar')), findsNothing);
 
-      // While controls are hidden, Left/Right directly seeks ±10s without waking full HUD.
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      // While controls are hidden, mediaFastForward directly seeks +10s without waking full HUD.
+      await tester.sendKeyEvent(LogicalKeyboardKey.mediaFastForward);
       await tester.pump(const Duration(milliseconds: 100));
       expect(session.seekBys, [const Duration(seconds: 10)]);
       expect(find.byKey(const Key('ev_tv_seek_fx_right')), findsOneWidget);
