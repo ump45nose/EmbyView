@@ -59,7 +59,7 @@ class _EvTvConnectionBannerState extends State<EvTvConnectionBanner> {
         Container(width: scale.dp(10), height: scale.dp(10), decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
         SizedBox(width: scale.dp(12)),
         Text(EvTvConnectionBanner.formatMessage(widget.event), maxLines: 1, overflow: TextOverflow.ellipsis,
-          style: theme.bodyStyle(scale.auxFont(20), fontWeight: FontWeight.w600, color: theme.ink)),
+          style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w600, color: theme.ink)),
       ]),
     )));
   }
@@ -71,10 +71,10 @@ Widget _centeredState(BuildContext context, {required Key key, required Widget i
     constraints: BoxConstraints(maxWidth: scale.dp(maxW)),
     child: Column(key: key, mainAxisSize: MainAxisSize.min, children: [
       icon, SizedBox(height: scale.dp(24)),
-      Text(title, textAlign: TextAlign.center, style: theme.displayStyle(scale.displayFont(titleDu), color: theme.ink)),
+      Text(title, textAlign: TextAlign.center, style: theme.displayStyle(scale.display(titleDu), color: theme.ink)),
       SizedBox(height: scale.dp(12)),
-      Text(description, textAlign: TextAlign.center, style: theme.bodyStyle(scale.bodyFont(23), color: descColor, height: 1.55)),
-      if (meta != null && meta.isNotEmpty) ...[SizedBox(height: scale.dp(12)), Text(meta, textAlign: TextAlign.center, style: theme.bodyStyle(scale.auxFont(19), color: theme.ink3))],
+      Text(description, textAlign: TextAlign.center, style: theme.bodyStyle(scale.type.body, color: descColor, height: 1.55)),
+      if (meta != null && meta.isNotEmpty) ...[SizedBox(height: scale.dp(12)), Text(meta, textAlign: TextAlign.center, style: theme.bodyStyle(scale.type.aux, color: theme.ink3))],
       if (actions.isNotEmpty) ...[SizedBox(height: scale.dp(32)), Wrap(alignment: WrapAlignment.center, spacing: scale.dp(18), runSpacing: scale.dp(14), children: actions)],
     ]),
   )));
@@ -110,7 +110,7 @@ class EvTvErrorCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvTvScale.of(context);
     final act = EvTvScope.maybeOf(context)?.reportActivity;
-    return _centeredState(context, key: const Key('ev_tv_error_card'), maxW: 920, titleDu: 40, descColor: theme.ink2, title: title, description: description, meta: meta,
+    return _centeredState(context, key: const Key('ev_tv_error_card'), maxW: 920, titleDu: 48, descColor: theme.ink2, title: title, description: description, meta: meta,
       icon: Container(width: scale.dp(108), height: scale.dp(108), alignment: Alignment.center,
         decoration: BoxDecoration(color: theme.fill, borderRadius: BorderRadius.circular(scale.dp(28)), border: Border.all(color: theme.line)),
         child: EvIcon(icon, size: scale.dp(52), color: theme.ink2)),
@@ -148,7 +148,7 @@ class EvTvEmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvTvScale.of(context);
     final act = EvTvScope.maybeOf(context)?.reportActivity;
-    return _centeredState(context, key: const Key('ev_tv_empty_state'), maxW: 860, titleDu: 36, descColor: theme.ink3, title: title, description: description,
+    return _centeredState(context, key: const Key('ev_tv_empty_state'), maxW: 860, titleDu: 48, descColor: theme.ink3, title: title, description: description,
       icon: EvIcon(icon, size: scale.dp(96), color: theme.ink2),
       actions: [if (actionLabel != null && onAction != null) EvTvButton.primary(
         key: const Key('ev_tv_empty_action_btn'), icon: actionIcon, label: actionLabel!,

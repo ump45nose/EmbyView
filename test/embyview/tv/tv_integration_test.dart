@@ -494,7 +494,7 @@ void main() {
 
       // User A's home is visible.
       expect(find.byKey(const Key('ev_tv_home_page')), findsOneWidget);
-      expect(find.text('电影甲'), findsOneWidget);
+      expect(find.text('电影甲'), findsAtLeastNWidgets(1));
       expect(find.text('续看甲片'), findsAtLeastNWidgets(1));
 
       // Start playback via Play key on focused resume card.
@@ -522,7 +522,7 @@ void main() {
 
       // Home refreshed with Bob's content, no Alice stale content.
       expect(find.byKey(const Key('ev_tv_home_page')), findsOneWidget);
-      expect(find.text('电影乙'), findsOneWidget);
+      expect(find.text('电影乙'), findsAtLeastNWidgets(1));
       expect(find.text('续看乙片'), findsAtLeastNWidgets(1));
       expect(find.text('电影甲'), findsNothing);
 
@@ -597,9 +597,11 @@ void main() {
       expect(find.byKey(const Key('ev_tv_home_page')), findsOneWidget);
       expect(nav.current, isA<EvTvHomeRoute>());
 
-      // Move down to Recent Movies row, then right to '银翼杀手 2049'.
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await pumpShort(tester);
+      // Move down from Hero -> Continue Watching -> Zones -> Recent Movies, then right to '银翼杀手 2049'.
+      for (var i = 0; i < 3; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await pumpShort(tester);
+      }
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await pumpShort(tester);
 
@@ -834,10 +836,12 @@ void main() {
       await tester.pumpWidget(_widgetsRouterApp(router));
       await pumpShort(tester);
 
-      // 1. Home -> Detail via remote keys.
+      // 1. Home -> Detail via remote keys (Hero -> Continue Watching -> Zones -> Recent Movies -> OK).
       expect(find.byKey(const Key('ev_tv_home_page')), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await pumpShort(tester);
+      for (var i = 0; i < 3; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await pumpShort(tester);
+      }
       await tester.sendKeyEvent(LogicalKeyboardKey.select);
       await pumpShort(tester);
       expect(find.byKey(const Key('ev_tv_detail_page')), findsOneWidget);

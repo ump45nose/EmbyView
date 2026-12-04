@@ -8,8 +8,11 @@ import 'package:moonfin/embyview/ui/tv/collection/collection.dart';
 import 'package:moonfin/embyview/ui/tv/detail/detail.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_hold_scroll.dart';
 import 'package:moonfin/embyview/ui/tv/home/home.dart';
+import 'package:moonfin/embyview/ui/tv/learning/learning.dart';
 import 'package:moonfin/embyview/ui/tv/login/login.dart';
 import 'package:moonfin/embyview/ui/tv/person/person.dart';
+import 'package:moonfin/embyview/ui/tv/qa/ev_tv_qa.dart';
+import 'package:moonfin/embyview/ui/tv/qa/ev_tv_qa_models.dart';
 import 'package:moonfin/embyview/ui/tv/saver/saver.dart';
 import 'package:moonfin/embyview/ui/tv/search/search.dart';
 import 'package:moonfin/embyview/ui/tv/settings/settings.dart';
@@ -36,6 +39,7 @@ class EvTvAppHost extends StatefulWidget {
     this.onLoginSignedIn,
     this.onColdStartUserSelected,
     this.onCloseActivePlayer,
+    this.zoneBuilder,
   });
 
   final EmbyViewServices services;
@@ -60,6 +64,9 @@ class EvTvAppHost extends StatefulWidget {
 
   /// Optional callback invoked when leaving a session to drain/close any active player.
   final VoidCallback? onCloseActivePlayer;
+
+  /// Optional builder for [EvTvZoneRoute] (falls back to shell empty state until wired).
+  final EvTvPageBuilder<EvTvZoneRoute>? zoneBuilder;
 
   @override
   State<EvTvAppHost> createState() => EvTvAppHostState();
@@ -98,6 +105,67 @@ class EvTvAppHostState extends State<EvTvAppHost> {
     super.initState();
     _boundSessionId = widget.services.sessionId;
     _attachAccounts(widget.services);
+    EvTvQa.registerPagePreset('b03-zone-anime', _applyZoneAnimePreset);
+    EvTvQa.registerPagePreset('b15-saver', _applySaverPreset);
+    EvTvQa.current.addListener(_onQaRunChanged);
+  }
+
+  void _applySaverPreset(EvTvQaRun run) {
+    if (!mounted || run.ended || !run.spec.visualOnly) return;
+    _shellKey.currentState?.setQaScreensaverActive(true);
+  }
+
+  void _onQaRunChanged() {
+    if (!mounted) return;
+    final run = EvTvQa.current.value;
+    final keepSaver =
+        run != null &&
+        !run.ended &&
+        run.spec.visualOnly &&
+        run.launch.caseId == 'b15-saver';
+    if (!keepSaver) {
+      _shellKey.currentState?.setQaScreensaverActive(false);
+    }
+  }
+
+  void _applyZoneAnimePreset(EvTvQaRun run) {
+    if (!mounted || run.ended) return;
+    final requestedId = run.launch.itemId?.trim();
+    if (requestedId != null && requestedId.isNotEmpty) {
+      final matched = _nav.zones.where((z) => z.id == requestedId).firstOrNull;
+      _nav.selectTopTab(EvTvZoneRoute(requestedId, title: matched?.name));
+      return;
+    }
+    final existing = _matchAnimeZone(_nav.zones);
+    if (existing != null) {
+      _nav.selectTopTab(EvTvZoneRoute(existing.id, title: existing.name));
+      return;
+    }
+    final data = widget.services.data;
+    if (data == null) return;
+    unawaited(
+      data.zones().then((zones) {
+        if (!mounted || run.ended) return;
+        if (zones.isNotEmpty) _nav.setZones(zones);
+        final target = _matchAnimeZone(zones);
+        if (target != null) {
+          _nav.selectTopTab(EvTvZoneRoute(target.id, title: target.name));
+        }
+      }).catchError((_) {}),
+    );
+  }
+
+  static ZoneTile? _matchAnimeZone(List<ZoneTile> zones) {
+    if (zones.isEmpty) return null;
+    for (final z in zones) {
+      if (z.id.toLowerCase() == 'anime' ||
+          z.name.contains('番剧') ||
+          z.name.contains('动漫') ||
+          z.name.contains('动画')) {
+        return z;
+      }
+    }
+    return zones.first;
   }
 
   @override
@@ -181,6 +249,7 @@ class EvTvAppHostState extends State<EvTvAppHost> {
 
   @override
   void dispose() {
+    EvTvQa.current.removeListener(_onQaRunChanged);
     unawaited(_accountsSub?.cancel());
     _themeController.dispose();
     _saverFeed.dispose();
@@ -208,6 +277,12 @@ class EvTvAppHostState extends State<EvTvAppHost> {
           saverFeed: _saverFeed,
           themeDelay: widget.homeThemeDelay,
         ),
+        zone: widget.zoneBuilder ??
+            (_, route) => EvTvZonePage(
+              route: route,
+              themeController: _themeController,
+              themeDelay: widget.homeThemeDelay,
+            ),
         wall: (_, route) => EvTvWallPage(route: route),
         detail: (_, route) => EvTvDetailPage(
           itemId: route.itemId,
@@ -238,6 +313,10 @@ class EvTvAppHostState extends State<EvTvAppHost> {
           services: widget.services,
           backend: _resolveLoginBackend(),
           onSignedIn: () => unawaited(_handleLoginSignedIn(ctx)),
+        ),
+        vocab: (_, _) => EvTvVocabPage(
+          services: widget.services,
+          onBack: () => _nav.pop(),
         ),
         screensaver: (_, onWake) => EvTvScreensaver(
           onWake: onWake,

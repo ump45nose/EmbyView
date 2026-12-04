@@ -315,7 +315,7 @@ void main() {
       home: EvTvAppHost(services: entry.services),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('From server'), findsOneWidget);
+    expect(find.text('From server'), findsAtLeastNWidgets(1));
     expect(find.text('Resume film'), findsAtLeastNWidgets(1));
     await tester.sendKeyEvent(LogicalKeyboardKey.mediaPlayPause);
     await tester.pumpAndSettle();

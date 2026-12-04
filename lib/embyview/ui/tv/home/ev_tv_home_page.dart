@@ -9,63 +9,79 @@ import 'package:moonfin/embyview/ui/tv/home/ev_tv_home_stage.dart';
 import 'package:moonfin/embyview/ui/tv/home/ev_tv_home_support.dart';
 import 'package:moonfin/embyview/ui/tv/kit/tv_kit.dart';
 
-enum _HomeRowStyle { continueWatching, poster, thumb }
+enum _HomeBandKind { continueWatching, zones, feature, posterShelf, collectionShelf, landscapeShelf }
 
-class _HomeRowData {
-  const _HomeRowData({required this.id, required this.title, required this.style, this.countLabel, this.resumeItems = const [], this.cards = const []});
+class _HomeBand {
+  const _HomeBand({
+    required this.id, required this.kind, required this.title,
+    this.subtitle, this.moreLabel, this.onMore,
+    this.resumeItems = const [], this.zones = const [], this.cards = const [], this.spread, this.featureAccent,
+  });
+
   final String id, title;
-  final _HomeRowStyle style;
-  final String? countLabel;
+  final _HomeBandKind kind;
+  final String? subtitle, moreLabel;
+  final VoidCallback? onMore;
   final List<ResumeCard> resumeItems;
+  final List<ZoneTile> zones;
   final List<MediaCard> cards;
-  int get length => style == _HomeRowStyle.continueWatching ? resumeItems.length : cards.length;
-  MediaCard cardAt(int index) => style == _HomeRowStyle.continueWatching ? resumeItems[index].card : cards[index];
-  bool get isPoster => style == _HomeRowStyle.poster;
+  final FeatureSpread? spread;
+  final Color? featureAccent;
 }
 
-/// TV Home page aligning with `.spec/mockups/tv.html` (`home`, `homeDown`, `homeNav`).
+/// TV Home page aligned with tv4 (`b01-home-cinema`, `b02-home-paper`).
 class EvTvHomePage extends StatefulWidget {
-  const EvTvHomePage({super.key, this.route = const EvTvHomeRoute(), this.themeController, this.saverFeed, this.themeDelay = const Duration(milliseconds: 1500)});
+  const EvTvHomePage({
+    super.key, this.route = const EvTvHomeRoute(), this.themeController,
+    this.saverFeed, this.themeDelay = const Duration(milliseconds: 1500), this.enableAutoRotate = true,
+  });
 
   final EvTvHomeRoute route;
   final EvTvHomeThemeController? themeController;
   final EvTvSaverFeed? saverFeed;
   final Duration themeDelay;
+  final bool enableAutoRotate;
 
   @override
   State<EvTvHomePage> createState() => _EvTvHomePageState();
 }
 
 class _EvTvHomePageState extends State<EvTvHomePage> {
-  final FocusNode _contentFocus = FocusNode(debugLabel: 'ev_tv_home_content');
+  final ScrollController _scroll = ScrollController();
+  final GlobalKey<EvTvHomeStageState> _heroKey = GlobalKey<EvTvHomeStageState>();
+  final ValueNotifier<bool> _pauseRotate = ValueNotifier<bool>(false);
   final Map<String, EvTvHorizontalRailController> _rails = {};
-  final Set<String> _loadedCardIds = {};
+  final Map<String, FocusNode> _bandNodes = {}, _moreNodes = {};
+  final Map<String, GlobalKey> _bandKeys = {};
 
+  EvTvHomeThemeController? _ownedThemeCtrl;
+  late final EvTvBrowseThemeDriver _themeDriver = EvTvBrowseThemeDriver(
+    controller: _themeCtrl, isActive: () => _isHomeActive, scopeProvider: () => _scope,
+  );
   EvTvScope? _scope;
   EvTvRouteEntry? _homeEntry;
   String? _boundSessionId;
   EmbyViewData? _boundData;
   ShelfSort? _lastSeriesSort;
+  String _lastZonesSig = '';
   StreamSubscription<LocalPreferences>? _prefSub;
   StreamSubscription<ImmersionSnapshot>? _immSub;
 
-  List<_HomeRowData> _rows = const [];
-  bool _loading = true, _contentFocused = true, _initialFocusPending = true, _wasHomeActive = true;
+  List<HomeRecommendation> _recommendations = const [];
+  List<_HomeBand> _bands = const [];
+  bool _loading = true, _wasHomeActive = true;
   Object? _error;
-  int _loadToken = 0, _activeRow = 0, _themeReqToken = 0;
-  final ValueNotifier<MediaCard?> _stageCardNotifier = ValueNotifier<MediaCard?>(null);
-  Timer? _themeTimer;
-  String? _playingThemeItemId;
+  int _loadToken = 0, _activeBand = 0;
 
-  MediaCard? get _stageCard => _stageCardNotifier.value;
-
+  EvTvHomeThemeController get _themeCtrl => widget.themeController ?? (_ownedThemeCtrl ??= EvTvHomeThemeController());
   bool get _isHomeActive => mounted && (_scope?.nav.current is EvTvHomeRoute);
-  bool get _isThemeEnabled {
-    final p = _scope?.services.preferences.current;
-    return p != null && p.themeMusic && p.browseBgmMode != BrowseBgmMode.off;
-  }
 
   EvTvHorizontalRailController _railFor(String id) => _rails.putIfAbsent(id, EvTvHorizontalRailController.new);
+  FocusNode _bandNode(String id) => _bandNodes.putIfAbsent(id, () => FocusNode(debugLabel: 'ev_tv_home_band_$id'));
+  FocusNode _moreNode(String id) => _moreNodes.putIfAbsent(id, () => FocusNode(debugLabel: 'ev_tv_home_more_$id'));
+  GlobalKey _bandKey(String id) => _bandKeys.putIfAbsent(id, () => GlobalKey(debugLabel: 'ev_tv_home_band_key_$id'));
+
+  static String _zonesSig(List<ZonePreference> zones) => [for (final z in zones) '${z.id}:${z.name}:${z.iconKey}:${z.colorSlot}'].join('|');
 
   @override
   void didChangeDependencies() {
@@ -73,20 +89,14 @@ class _EvTvHomePageState extends State<EvTvHomePage> {
     final scope = EvTvScope.of(context);
     final first = _scope == null;
     final changed = _boundSessionId != scope.services.sessionId || !identical(_boundData, scope.services.data);
-    if (!identical(_scope?.holdScroll, scope.holdScroll)) {
-      _scope?.holdScroll.removeListener(_onHoldScroll);
-      scope.holdScroll.addListener(_onHoldScroll);
-    }
-    if (!identical(_scope?.nav, scope.nav)) {
-      _scope?.nav.removeListener(_onNavChanged);
-      scope.nav.addListener(_onNavChanged);
-    }
+    if (!identical(_scope?.nav, scope.nav)) { _scope?.nav.removeListener(_onNavChanged); scope.nav.addListener(_onNavChanged); }
     _scope = scope;
     _bindHomeBack(scope.nav);
     if (first || changed) {
       _boundSessionId = scope.services.sessionId;
       _boundData = scope.services.data;
       _lastSeriesSort = scope.services.preferences.current.seriesSort;
+      _lastZonesSig = _zonesSig(scope.services.preferences.current.zones);
       _attachStreams(scope.services);
       unawaited(_load());
     }
@@ -104,16 +114,15 @@ class _EvTvHomePageState extends State<EvTvHomePage> {
   }
 
   bool _handleLocalBack() {
-    if (_activeRow <= 0) return false;
-    _moveRow(0);
+    if (_activeBand <= 0) return false;
+    _focusBand(0);
     return true;
   }
 
   void _syncTopBarHidden() {
     final nav = _scope?.nav;
     if (nav == null || !mounted || !_isHomeActive) return;
-    final shouldHide = !_loading && _error == null && _rows.isNotEmpty && _activeRow > 0 && _contentFocused;
-    nav.setTopBarHidden(shouldHide);
+    nav.setTopBarHidden(!_loading && _error == null && _recommendations.isNotEmpty && _activeBand > 0);
   }
 
   void _attachStreams(EmbyViewServices services) {
@@ -121,10 +130,19 @@ class _EvTvHomePageState extends State<EvTvHomePage> {
     unawaited(_immSub?.cancel());
     _prefSub = services.preferences.changes.listen((prefs) {
       if (!mounted) return;
-      if (!prefs.themeMusic || prefs.browseBgmMode == BrowseBgmMode.off) _stopTheme();
-      if (_lastSeriesSort != prefs.seriesSort) { _lastSeriesSort = prefs.seriesSort; unawaited(_load()); }
+      if (prefs.browseBgmMode == BrowseBgmMode.off || (prefs.browseBgmMode == BrowseBgmMode.movieTheme && !prefs.themeMusic)) {
+        _themeDriver.stop();
+      } else if (prefs.browseBgmMode == BrowseBgmMode.movieTheme && _themeDriver.activeCard != null && !_themeCtrl.hasTheme) {
+        _themeDriver.arm(_themeDriver.activeCard!, delay: widget.themeDelay);
+      }
+      final nextSig = _zonesSig(prefs.zones);
+      if (_lastSeriesSort != prefs.seriesSort || _lastZonesSig != nextSig) {
+        _lastSeriesSort = prefs.seriesSort; _lastZonesSig = nextSig; unawaited(_load());
+      } else {
+        setState(() {});
+      }
     });
-    _immSub = services.immersion?.changes.listen((snap) { if (mounted) widget.themeController?.syncImmersion(snap); });
+    _immSub = services.immersion?.changes.listen((snap) { if (mounted) _themeCtrl.syncImmersion(snap); });
   }
 
   void _onNavChanged() {
@@ -132,29 +150,20 @@ class _EvTvHomePageState extends State<EvTvHomePage> {
     final nav = _scope?.nav;
     if (nav != null) _bindHomeBack(nav);
     final homeNow = _isHomeActive;
-    if (_wasHomeActive && !homeNow) { _stopTheme(); }
+    if (_wasHomeActive && !homeNow) { _themeDriver.stop(); }
     else if (!_wasHomeActive && homeNow) {
-      if (_stageCard != null) _armThemeTimer(_stageCard!, delay: widget.themeDelay);
+      if (_themeDriver.activeCard != null) _themeDriver.arm(_themeDriver.activeCard!, delay: widget.themeDelay);
       WidgetsBinding.instance.addPostFrameCallback((_) => _syncTopBarHidden());
     }
     _wasHomeActive = homeNow;
   }
 
-  void _onHoldScroll() {
-    final hold = _scope?.holdScroll;
-    if (!mounted || hold == null) return;
-    if (hold.isFastScrolling) { _themeTimer?.cancel(); _themeTimer = null; return; }
-    final settled = hold.settledStageItem;
-    if (settled is MediaCard && _loadedCardIds.contains(settled.id) && _stageCard?.id != settled.id) {
-      _stageCardNotifier.value = settled;
-      final rem = widget.themeDelay - hold.stageSettleDelay;
-      _armThemeTimer(settled, delay: rem > Duration.zero ? rem : Duration.zero);
-    }
-  }
-
   Future<void> _load() async {
     final scope = _scope, data = scope?.services.data;
-    if (scope == null || data == null) { if (mounted) setState(() { _loading = false; _rows = const []; _error = null; }); return; }
+    if (scope == null || data == null) {
+      if (mounted) setState(() { _loading = false; _recommendations = const []; _bands = const []; _error = null; });
+      return;
+    }
     final token = ++_loadToken;
     setState(() { _loading = true; _error = null; });
     try {
@@ -162,164 +171,101 @@ class _EvTvHomePageState extends State<EvTvHomePage> {
       if (!mounted || token != _loadToken) return;
       if (home.zones.isNotEmpty && scope.nav.zones.isEmpty) scope.nav.setZones(home.zones);
       widget.saverFeed?.updateFromHome(home);
-      final rows = _buildRows(home);
-      _loadedCardIds..clear()..addAll(rows.expand((r) => [for (var i = 0; i < r.length; i++) r.cardAt(i).id]));
-      final initial = rows.isNotEmpty ? rows.first.cardAt(0) : (home.recommendations.isNotEmpty ? home.recommendations.first.card : null);
-      _stageCardNotifier.value = initial;
-      setState(() {
-        _rows = rows; _activeRow = 0;
-        _loading = false; _error = null; _initialFocusPending = rows.isNotEmpty;
-      });
+      final recs = evTvResolveHomeRecommendations(home), bands = _buildBands(home, scope);
+      setState(() { _recommendations = recs; _bands = bands; _activeBand = 0; _loading = false; _error = null; });
       _syncTopBarHidden();
-      if (initial != null) {
-        scope.holdScroll.reportStageCandidate(initial, immediate: true);
-        _armThemeTimer(initial, delay: widget.themeDelay);
-      }
-      if (rows.isNotEmpty) {
+      final initialCard = recs.firstOrNull?.card;
+      if (initialCard != null) _themeDriver.arm(initialCard, delay: widget.themeDelay);
+      if (recs.isNotEmpty) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || _rows.isEmpty) return;
-          if (_isHomeActive && !scope.nav.hasOpenModal) {
-            _initialFocusPending = false;
-            _railFor(_rows.first.id).focusRemembered();
-          } else {
-            setState(() {
-              _initialFocusPending = false;
-              _contentFocused = _contentFocus.hasFocus;
-            });
-            _syncTopBarHidden();
+          if (!mounted || _recommendations.isEmpty || !_isHomeActive || scope.nav.hasOpenModal) return;
+          final lbl = FocusManager.instance.primaryFocus?.debugLabel ?? '';
+          if (!lbl.startsWith('ev_tv_tab_') && !lbl.startsWith('ev_tv_topbar_') && lbl != 'ev_tv_shell_avatar') {
+            _heroKey.currentState?.focusPrimaryAction();
           }
         });
       }
     } catch (e) {
       if (!mounted || token != _loadToken) return;
-      setState(() { _loading = false; _error = e; _rows = const []; });
+      setState(() { _loading = false; _error = e; _recommendations = const []; _bands = const []; });
       _syncTopBarHidden();
     }
   }
 
-  List<_HomeRowData> _buildRows(HomeData home) {
-    final rows = <_HomeRowData>[];
+  List<_HomeBand> _buildBands(HomeData home, EvTvScope scope) {
+    final nav = scope.nav;
+    final sortLabel = switch (scope.services.preferences.current.seriesSort) {
+      ShelfSort.added => '最近添加', ShelfSort.score => '评分最高', ShelfSort.title => '按标题',
+    };
+    final bands = <_HomeBand>[];
     if (home.continueWatching.isNotEmpty) {
-      rows.add(_HomeRowData(
-        id: 'continue_watching', title: '继续观看', style: _HomeRowStyle.continueWatching,
-        countLabel: '${home.continueWatching.length} 部', resumeItems: home.continueWatching,
+      bands.add(_HomeBand(id: 'continue_watching', kind: _HomeBandKind.continueWatching, title: '继续观看', resumeItems: home.continueWatching));
+    }
+    if (home.zones.isNotEmpty) {
+      bands.add(_HomeBand(
+        id: 'zones', kind: _HomeBandKind.zones, title: '片库', moreLabel: '管理分区 ›',
+        onMore: () => nav.push(const EvTvSettingsRoute(initialSection: 'zones'), preferContentFocus: true), zones: home.zones,
       ));
     }
-    void addShelf(HomeShelf? s, String fallback, _HomeRowStyle style) {
+    if (home.shortHighRated != null && home.shortHighRated!.total > 0) {
+      bands.add(_HomeBand(id: 'feature_short', kind: _HomeBandKind.feature, title: '100 分钟以内的高分电影', spread: home.shortHighRated!, featureAccent: const Color(0xFFE8C27A)));
+    }
+    void addShelf(HomeShelf? s, String fallback, _HomeBandKind kind, {String? subtitle, String? fallbackZoneId}) {
       if (s == null || s.items.isEmpty) return;
-      rows.add(_HomeRowData(id: s.id, title: s.title.isNotEmpty ? s.title : fallback, style: style, countLabel: '${s.total ?? s.items.length} 部', cards: s.items));
+      final t = s.title.isNotEmpty ? s.title : fallback;
+      final onMore = s.more != null
+          ? () => nav.push(EvTvWallRoute(s.more!, zoneId: fallbackZoneId, title: t), preferContentFocus: true)
+          : (fallbackZoneId != null ? () => nav.push(EvTvZoneRoute(fallbackZoneId, title: t), preferContentFocus: true) : null);
+      bands.add(_HomeBand(id: s.id, kind: kind, title: t, subtitle: subtitle, moreLabel: onMore != null ? '查看全部 ›' : null, onMore: onMore, cards: s.items));
     }
-    addShelf(home.recentMovies, '最近添加 · 电影', _HomeRowStyle.poster);
-    addShelf(home.anime, '番剧', _HomeRowStyle.thumb);
-    addShelf(home.series, '剧集', _HomeRowStyle.thumb);
-    addShelf(home.documentaries, '纪录', _HomeRowStyle.thumb);
-    addShelf(home.collections, '合集', _HomeRowStyle.poster);
-    void addSpread(FeatureSpread? sp, String title) {
-      if (sp == null || sp.posters.isEmpty) return;
-      rows.add(_HomeRowData(id: 'feature_${sp.feature.name}', title: title, style: _HomeRowStyle.poster, countLabel: '${sp.total} 部', cards: sp.posters));
+    addShelf(home.recentMovies, '最近添加', _HomeBandKind.posterShelf, subtitle: '电影', fallbackZoneId: 'movie');
+    addShelf(home.anime, '番剧', _HomeBandKind.posterShelf, subtitle: sortLabel, fallbackZoneId: 'anime');
+    if (home.uhdDolbyVision != null && home.uhdDolbyVision!.total > 0) {
+      bands.add(_HomeBand(id: 'feature_dv', kind: _HomeBandKind.feature, title: '4K 杜比视界', spread: home.uhdDolbyVision!, featureAccent: const Color(0xFF7FA7FF)));
     }
-    addSpread(home.shortHighRated, '短小精悍 · 高分');
-    addSpread(home.uhdDolbyVision, '4K · 杜比视界');
-    return rows;
+    addShelf(home.series, '剧集', _HomeBandKind.posterShelf, subtitle: sortLabel, fallbackZoneId: 'tv');
+    addShelf(home.collections, '合集', _HomeBandKind.collectionShelf, fallbackZoneId: 'box');
+    addShelf(home.documentaries, '纪录片', _HomeBandKind.landscapeShelf, fallbackZoneId: 'doc');
+    return bands;
   }
 
-  void _onCardFocused(int rowIdx, int cardIdx) {
-    if (rowIdx < 0 || rowIdx >= _rows.length) return;
-    final row = _rows[rowIdx];
-    if (cardIdx < 0 || cardIdx >= row.length) return;
-    final card = row.cardAt(cardIdx);
-    if (_activeRow != rowIdx) { setState(() => _activeRow = rowIdx); _syncTopBarHidden(); }
-    if (_stageCard?.id != card.id) {
-      _themeTimer?.cancel(); _themeTimer = null;
-      _scope?.holdScroll.reportStageCandidate(card);
-    } else if (_playingThemeItemId != card.id && _themeTimer == null) {
-      _armThemeTimer(card, delay: widget.themeDelay);
-    }
-  }
-
-  void _moveRow(int nextRow) {
-    if (nextRow < 0) {
-      if (_contentFocused) {
-        setState(() => _contentFocused = false);
-        _syncTopBarHidden();
-      }
-      _scope?.requestTopBarFocus();
+  void _setActiveBand(int band) {
+    final next = band.clamp(0, _bands.length);
+    if (_activeBand != next) { setState(() => _activeBand = next); _pauseRotate.value = next > 0; _syncTopBarHidden(); }
+    if (!_scroll.hasClients) return;
+    if (next == 0) {
+      if (_scroll.offset > 0.5) unawaited(_scroll.animateTo(0.0, duration: EvDurations.medium, curve: EvCurves.out));
       return;
     }
-    if (nextRow >= _rows.length) return;
-    setState(() => _activeRow = nextRow);
-    _syncTopBarHidden();
-    final row = _rows[nextRow];
-    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _railFor(row.id).focusRemembered(); });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = mounted ? _bandKey(_bands[next - 1].id).currentContext : null;
+      if (ctx != null) unawaited(Scrollable.ensureVisible(ctx, alignment: 0.12, duration: EvDurations.medium, curve: EvCurves.out));
+    });
   }
 
-  void _openDetail(MediaCard card) {
-    _stopTheme();
-    final nav = _scope?.nav;
-    if (nav == null) return;
-    if (card.kind == MediaKind.episode && card.seriesId?.isNotEmpty == true) { nav.push(EvTvDetailRoute(card.seriesId!)); return; }
-    nav.openCard(card);
-  }
-
-  void _openPlayerForResume(ResumeCard resume) {
-    _stopTheme();
-    final opener = _scope?.services.openPlayer;
-    opener != null ? unawaited(opener(context, resume.target, art: resume.card.art)) : _openDetail(resume.card);
-  }
-
-  void _openPlayerForCard(MediaCard card) {
-    final opener = _scope?.services.openPlayer;
-    if (opener != null && (card.kind == MediaKind.movie || card.kind == MediaKind.episode)) {
-      _stopTheme(); unawaited(opener(context, PlayTarget(itemId: card.id), art: card.art)); return;
-    }
-    _openDetail(card);
-  }
-
-  bool get _isIdle => _scope?.services.idle?.snapshot.isIdle == true;
-
-  void _armThemeTimer(MediaCard card, {required Duration delay}) {
-    _themeTimer?.cancel(); _themeTimer = null;
-    if (!_isHomeActive || !_isThemeEnabled || _isIdle || _scope?.holdScroll.isFastScrolling == true) return;
-    _themeTimer = Timer(delay, () => unawaited(_fetchAndPlayTheme(card)));
-  }
-
-  Future<void> _fetchAndPlayTheme(MediaCard card) async {
-    final scope = _scope, data = scope?.services.data, imm = scope?.services.immersion;
-    if (!mounted || scope == null || data == null || imm == null) return;
-    if (!_isHomeActive || !_isThemeEnabled || _isIdle || scope.holdScroll.isFastScrolling || _stageCard?.id != card.id) return;
-    final token = ++_themeReqToken;
-    try {
-      final media = await data.themeMedia(card.id);
-      if (!mounted || token != _themeReqToken || !_isHomeActive || !_isThemeEnabled || _isIdle || scope.holdScroll.isFastScrolling) return;
-      if (media.songs.isEmpty) { _playingThemeItemId = null; widget.themeController?.clear(); await imm.stop(); return; }
-      _playingThemeItemId = card.id;
-      await imm.playTheme(media.songs.first);
-      if (mounted && token == _themeReqToken && _isHomeActive) {
-        widget.themeController?.setPlaying(itemId: card.id, title: card.title, muted: imm.snapshot.themeMuted);
-      }
-    } catch (_) {
-      if (mounted && token == _themeReqToken) { _playingThemeItemId = null; widget.themeController?.clear(); }
-    }
-  }
-
-  void _stopTheme() {
-    _themeTimer?.cancel(); _themeTimer = null; _themeReqToken++; _playingThemeItemId = null;
-    widget.themeController?.clear();
-    final imm = _scope?.services.immersion;
-    if (imm != null) unawaited(imm.stop());
+  void _focusBand(int band) {
+    if (band < 0) { _scope?.requestTopBarFocus(); return; }
+    if (band > _bands.length) return;
+    _setActiveBand(band);
+    if (band == 0) { _heroKey.currentState?.focusPrimaryAction(); return; }
+    final b = _bands[band - 1];
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (b.kind == _HomeBandKind.feature) { final n = _bandNode(b.id); if (evTvFocusUsable(n)) n.requestFocus(); }
+      else { _railFor(b.id).focusRemembered(); }
+    });
   }
 
   @override
   void dispose() {
-    _stopTheme();
+    _themeDriver.stop();
     if (_homeEntry?.onLocalBack == _handleLocalBack) _homeEntry!.onLocalBack = null;
-    _scope?.holdScroll.removeListener(_onHoldScroll);
     _scope?.nav.removeListener(_onNavChanged);
-    unawaited(_prefSub?.cancel());
-    unawaited(_immSub?.cancel());
+    unawaited(_prefSub?.cancel()); unawaited(_immSub?.cancel());
     for (final c in _rails.values) { c.dispose(); }
-    _stageCardNotifier.dispose();
-    _contentFocus.dispose();
+    for (final n in _bandNodes.values) { n.dispose(); }
+    for (final n in _moreNodes.values) { n.dispose(); }
+    _ownedThemeCtrl?.dispose(); _pauseRotate.dispose(); _scroll.dispose();
     super.dispose();
   }
 
@@ -335,128 +281,134 @@ class _EvTvHomePageState extends State<EvTvHomePage> {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvTvScale.of(context), scope = EvTvScope.of(context);
-    if (_loading) {
-      return ColoredBox(key: const Key('ev_tv_home_loading'), color: theme.bg,
-        child: Center(child: Text('正在载入片库…', style: theme.bodyStyle(scale.bodyFont(24), color: theme.ink3))));
-    }
+    if (_loading) return const EvTvBrowseSkeleton(key: Key('ev_tv_home_loading'), landscapeFirst: true);
     if (_error != null) {
       final msg = _error is EmbyViewFailure ? (_error! as EmbyViewFailure).reason : '无法连接媒体库，请稍后重试。';
       return ColoredBox(color: theme.bg, child: _upToTopBar(scope, EvTvErrorCard(title: '首页加载失败', description: msg, onPrimaryAction: () => unawaited(_load()))));
     }
-    if (_rows.isEmpty) {
+    if (_recommendations.isEmpty && _bands.isEmpty) {
       return ColoredBox(color: theme.bg, child: _upToTopBar(scope, EvTvEmptyState(
         title: '片库里还没有影片', description: '可以在 Emby 服务器添加媒体库，或从右上角头像切换账号。',
         actionLabel: '重新加载', actionIcon: EvIcons.refresh, onAction: () => unawaited(_load()),
       )));
     }
 
-    final compact = _activeRow > 0, dimmed = !_contentFocused && !_initialFocusPending, row = _rows[_activeRow];
-    final activeTopDu = compact ? 445.0 : (row.isPoster ? 545.0 : 645.0);
-    final nextTopDu = compact ? (row.isPoster ? 930.0 : 820.0) : (row.isPoster ? 1015.0 : 990.0);
-
-    return Focus(
-      focusNode: _contentFocus, skipTraversal: true, canRequestFocus: false,
-      onFocusChange: (f) {
-        if (_contentFocused != f && mounted) {
-          setState(() => _contentFocused = f);
-          _syncTopBarHidden();
-        }
-      },
-      child: ColoredBox(
-        key: const Key('ev_tv_home_page'), color: theme.bg,
-        child: Stack(fit: StackFit.expand, clipBehavior: Clip.hardEdge, children: [
-          ValueListenableBuilder<MediaCard?>(
-            valueListenable: _stageCardNotifier,
-            builder: (_, stageCard, _) => EvTvHomeStage(
-              card: stageCard, compact: compact, dimmed: dimmed, showResumeHint: row.style == _HomeRowStyle.continueWatching,
+    return ColoredBox(
+      key: const Key('ev_tv_home_page'), color: theme.bg,
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+        child: SingleChildScrollView(
+          key: const Key('ev_tv_home_scroller'), controller: _scroll, physics: const NeverScrollableScrollPhysics(),
+          padding: EdgeInsets.only(bottom: scale.dp(140)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            EvTvHomeStage(
+              key: _heroKey, recommendations: _recommendations, preferences: scope.services.preferences.current,
+              themeController: _themeCtrl, pauseAutoRotate: _pauseRotate, enableAutoRotate: widget.enableAutoRotate,
+              onActiveChanged: (rec) => _themeDriver.arm(rec.card, delay: widget.themeDelay),
+              onPlay: (rec) => evTvOpenBrowseRecPlay(context, _scope, rec, _themeDriver.stop),
+              onDetail: (c) => evTvOpenBrowseDetail(_scope, c, _themeDriver.stop),
+              onToggleFavorite: (card, next) async => await scope.services.data?.setFavorite(card.id, next),
+              onToggleMute: () => unawaited(_themeCtrl.toggleMute(scope.services)),
+              onExitUp: scope.requestTopBarFocus, onExitDown: _bands.isNotEmpty ? () => _focusBand(1) : null,
+              onHeroFocusChange: (f) { if (f) _setActiveBand(0); }, onActivity: scope.reportActivity,
             ),
-          ),
-          if (_activeRow > 0)
-            Positioned(
-              key: Key('ev_tv_home_prev_row_${_rows[_activeRow - 1].id}'), left: 0, right: 0, top: scale.dp(380),
-              child: IgnorePointer(child: _buildRowHeader(
-                theme, scale, _rows[_activeRow - 1], showCount: false,
-                titleColor: theme.ink.withValues(alpha: dimmed ? 0.25 : 0.45),
-              )),
-            ),
-          AnimatedPositioned(
-            key: const Key('ev_tv_home_active_row_pos'), duration: EvDurations.medium, curve: EvCurves.out,
-            left: 0, right: 0, top: scale.dp(activeTopDu),
-            child: _buildShelf(theme, scale, scope, _activeRow, isActive: true),
-          ),
-          if (_activeRow + 1 < _rows.length)
-            AnimatedPositioned(
-              key: Key('ev_tv_home_peek_row_${_rows[_activeRow + 1].id}'), duration: EvDurations.medium, curve: EvCurves.out,
-              left: 0, right: 0, top: scale.dp(nextTopDu),
-              child: IgnorePointer(child: ExcludeFocus(child: Stack(children: [
-                _buildShelf(theme, scale, scope, _activeRow + 1, isActive: false),
-                if (!dimmed)
-                  Positioned.fill(child: ColoredBox(color: theme.bg.withValues(alpha: 0.08))),
-              ]))),
-            ),
-          if (dimmed)
-            Positioned.fill(
-              key: const Key('ev_tv_home_dim_scrim'),
-              child: IgnorePointer(child: ColoredBox(color: theme.bg.withValues(alpha: 0.42))),
-            ),
-        ]),
+            for (var i = 0; i < _bands.length; i++)
+              Padding(key: _bandKey(_bands[i].id), padding: EdgeInsets.only(top: scale.dp(i == 0 ? 4 : 36)),
+                child: _buildBand(theme, scale, scope, i + 1, _bands[i])),
+          ]),
+        ),
       ),
     );
   }
 
-  Widget _buildRowHeader(EvTheme theme, EvTvScale scale, _HomeRowData row, {bool showCount = true, Color? titleColor}) => Padding(
-    padding: EdgeInsets.only(left: scale.safeHorizontal),
-    child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-      Text(row.title, style: theme.shelfStyle(scale.displayFont(26), color: titleColor ?? theme.ink)),
-      if (showCount && row.countLabel != null) ...[
-        SizedBox(width: scale.dp(14)),
-        Text(row.countLabel!, style: theme.bodyStyle(scale.auxFont(20), fontWeight: FontWeight.w500, color: theme.ink3)),
-      ],
-    ]),
-  );
-
-  Widget _buildShelf(EvTheme theme, EvTvScale scale, EvTvScope scope, int rowIndex, {required bool isActive}) {
-    final row = _rows[rowIndex], isPoster = row.isPoster, ctrl = _railFor(row.id);
-    return Column(
-      key: Key('ev_tv_home_row_${row.id}'), mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildRowHeader(theme, scale, row),
-        EvTvHorizontalRail(
-          key: ValueKey('ev_tv_home_rail_${row.id}'), controller: isActive ? ctrl : null, initialFocusedIndex: ctrl.focusedIndex,
-          itemCount: row.length, itemExtent: scale.dp(isPoster ? 200 : 320), itemSpacing: scale.dp(32),
-          height: scale.dp(isPoster ? 440 : 320),
-          padding: EdgeInsets.fromLTRB(scale.safeHorizontal, scale.dp(28), scale.safeHorizontal, scale.dp(24)),
-          onFocusedIndexChanged: isActive ? (i) => _onCardFocused(rowIndex, i) : null,
-          onExitUp: isActive ? () => _moveRow(rowIndex - 1) : null,
-          onExitDown: isActive ? () => _moveRow(rowIndex + 1) : null,
-          itemBuilder: (_, i, node, _) => _buildCard(row, i, node, scope),
-        ),
-      ],
-    );
+  Widget _buildBand(EvTheme theme, EvTvScale scale, EvTvScope scope, int bandIdx, _HomeBand band) {
+    if (band.kind == _HomeBandKind.feature && band.spread != null) {
+      final sp = band.spread!;
+      return EvTvFeatureSpreadCard(
+        key: Key('ev_tv_home_feature_${band.id}'), spread: sp, title: band.title, accent: band.featureAccent ?? theme.brand,
+        focusNode: _bandNode(band.id), onActivity: scope.reportActivity,
+        onFocusChange: (f) { if (f) _setActiveBand(bandIdx); },
+        onSelect: () => scope.nav.push(EvTvWallRoute(sp.query, title: band.title), preferContentFocus: true),
+        onKeyEvent: (_, e) {
+          final a = EvTvGamepadMapper.resolveEvent(e, allowRepeat: true);
+          if (a == EvTvAction.up) { _focusBand(bandIdx - 1); return KeyEventResult.handled; }
+          if (a == EvTvAction.down) { _focusBand(bandIdx + 1); return KeyEventResult.handled; }
+          return KeyEventResult.ignored;
+        },
+      );
+    }
+    final hasMore = band.moreLabel != null && band.onMore != null, moreNode = hasMore ? _moreNode(band.id) : null, ctrl = _railFor(band.id);
+    final (extentDu, heightDu, count) = switch (band.kind) {
+      _HomeBandKind.continueWatching => (320.0, 310.0, band.resumeItems.length),
+      _HomeBandKind.zones => (330.0, 236.0, band.zones.length),
+      _HomeBandKind.landscapeShelf => (320.0, 310.0, band.cards.length),
+      _HomeBandKind.posterShelf || _HomeBandKind.collectionShelf => (200.0, 432.0, band.cards.length),
+      _HomeBandKind.feature => (0.0, 0.0, 0),
+    };
+    return Column(key: Key('ev_tv_home_row_${band.id}'), mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      EvTvBrowseShelfHeader(
+        title: band.title, subtitle: band.subtitle, moreLabel: band.moreLabel,
+        moreKey: hasMore ? Key('ev_tv_home_more_${band.id}') : null, moreFocusNode: moreNode,
+        onMore: band.onMore, onActivity: scope.reportActivity,
+        onMoreKeyEvent: (_, e) {
+          final a = EvTvGamepadMapper.resolveEvent(e, allowRepeat: true);
+          if (a == EvTvAction.up) { _focusBand(bandIdx - 1); return KeyEventResult.handled; }
+          if (a == EvTvAction.down) { _focusBand(bandIdx + 1); return KeyEventResult.handled; }
+          if (a == EvTvAction.left) { ctrl.focusRemembered(); return KeyEventResult.handled; }
+          return KeyEventResult.ignored;
+        },
+      ),
+      EvTvHorizontalRail(
+        key: ValueKey('ev_tv_home_rail_${band.id}'), controller: ctrl, initialFocusedIndex: ctrl.focusedIndex,
+        itemCount: count, itemExtent: scale.dp(extentDu), itemSpacing: scale.dp(28), height: scale.dp(heightDu),
+        padding: EdgeInsets.fromLTRB(scale.safeHorizontal, scale.dp(26), scale.safeHorizontal, scale.dp(20)),
+        onFocusedIndexChanged: (_) => _setActiveBand(bandIdx),
+        onExitUp: () => _focusBand(bandIdx - 1), onExitDown: () => _focusBand(bandIdx + 1),
+        onExitRight: moreNode != null ? () { if (evTvFocusUsable(moreNode)) moreNode.requestFocus(); } : null,
+        itemBuilder: (_, i, node, _) => _buildItem(band, i, node, scope),
+      ),
+    ]);
   }
 
-  Widget _buildCard(_HomeRowData row, int index, FocusNode node, EvTvScope scope) {
-    if (row.style == _HomeRowStyle.continueWatching) {
-      final r = row.resumeItems[index];
-      final t = r.card.seriesName?.trim().isNotEmpty == true ? r.card.seriesName!.trim() : r.card.title;
+  Widget _buildItem(_HomeBand band, int index, FocusNode node, EvTvScope scope) {
+    if (band.kind == _HomeBandKind.continueWatching) {
+      final r = band.resumeItems[index], t = r.card.seriesName?.trim().isNotEmpty == true ? r.card.seriesName!.trim() : r.card.title;
       return EvTvCard.thumb(
-        key: Key('ev_tv_home_resume_${r.card.id}'), artwork: r.card.art.landscape, title: t,
-        subtitle: evTvFormatResumeSubtitle(r), progress: evTvResumeProgress(r), focusNode: node,
-        onActivity: scope.reportActivity, onSelect: () => _openDetail(r.card), onPlay: () => _openPlayerForResume(r),
+        key: Key('ev_tv_home_resume_${r.card.id}'), artwork: r.card.art.landscape, title: t, subtitle: evTvFormatResumeSubtitle(r),
+        progress: evTvResumeProgress(r), focusNode: node, onActivity: scope.reportActivity,
+        onSelect: () => evTvOpenBrowseDetail(_scope, r.card, _themeDriver.stop),
+        onPlay: () => evTvOpenBrowseResume(context, _scope, r, _themeDriver.stop),
       );
     }
-    final card = row.cards[index], sub = card.year != null ? '${card.year}' : null;
-    if (row.isPoster) {
-      return EvTvCard.poster(
-        key: Key('ev_tv_home_card_${row.id}_${card.id}'), artwork: card.art.poster, title: card.title, subtitle: sub,
-        watched: card.played == true, showLabelsOnlyWhenFocused: true, focusNode: node,
-        onActivity: scope.reportActivity, onSelect: () => _openDetail(card), onPlay: () => _openPlayerForCard(card),
+    if (band.kind == _HomeBandKind.zones) {
+      final z = band.zones[index];
+      return EvTvZoneTileCard(
+        key: Key('ev_tv_home_zone_${z.id}'), zone: z, focusNode: node, onActivity: scope.reportActivity,
+        onSelect: () => scope.nav.selectTopTab(EvTvZoneRoute(z.id, title: z.name)),
       );
     }
-    return EvTvCard.thumb(
-      key: Key('ev_tv_home_card_${row.id}_${card.id}'), artwork: card.art.landscape, title: card.title, subtitle: sub,
-      watched: card.played == true, showLabelsOnlyWhenFocused: true, focusNode: node,
-      onActivity: scope.reportActivity, onSelect: () => _openDetail(card), onPlay: () => _openPlayerForCard(card),
-    );
+    final card = band.cards[index];
+    final sub = [if (card.year != null) '${card.year}', if (card.genres.isNotEmpty) card.genres.first].join(' · ');
+    if (band.kind == _HomeBandKind.collectionShelf) {
+      return EvTvCollectionStackCard(
+        key: Key('ev_tv_home_card_${band.id}_${card.id}'), card: card, subtitle: card.childCount != null ? '${card.childCount} 部' : null,
+        focusNode: node, onActivity: scope.reportActivity,
+        onSelect: () => evTvOpenBrowseDetail(_scope, card, _themeDriver.stop),
+        onPlay: () => evTvOpenBrowseCardPlay(context, _scope, card, _themeDriver.stop),
+      );
+    }
+    return band.kind == _HomeBandKind.landscapeShelf
+        ? EvTvCard.thumb(
+            key: Key('ev_tv_home_card_${band.id}_${card.id}'), artwork: card.art.landscape, title: card.title, subtitle: sub.isNotEmpty ? sub : null,
+            watched: card.played == true, focusNode: node, onActivity: scope.reportActivity,
+            onSelect: () => evTvOpenBrowseDetail(_scope, card, _themeDriver.stop),
+            onPlay: () => evTvOpenBrowseCardPlay(context, _scope, card, _themeDriver.stop),
+          )
+        : EvTvCard.poster(
+            key: Key('ev_tv_home_card_${band.id}_${card.id}'), artwork: card.art.poster, title: card.title, subtitle: sub.isNotEmpty ? sub : null,
+            watched: card.played == true, focusNode: node, onActivity: scope.reportActivity,
+            onSelect: () => evTvOpenBrowseDetail(_scope, card, _themeDriver.stop),
+            onPlay: () => evTvOpenBrowseCardPlay(context, _scope, card, _themeDriver.stop),
+          );
   }
 }

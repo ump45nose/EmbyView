@@ -21,11 +21,12 @@ typedef EvTvPageBuilder<R extends EvTvRoute> = Widget Function(BuildContext cont
 /// Page & overlay builder slots for W2.2–W2.4 pages (pages read [EvTvScope.of]).
 class EvTvShellSlots {
   const EvTvShellSlots({
-    this.home, this.wall, this.detail, this.collection, this.person,
-    this.search, this.settings, this.users, this.login, this.screensaver, this.themeCapsule,
+    this.home, this.zone, this.wall, this.detail, this.collection, this.person,
+    this.search, this.settings, this.users, this.login, this.vocab, this.screensaver, this.themeCapsule,
   });
 
   final EvTvPageBuilder<EvTvHomeRoute>? home;
+  final EvTvPageBuilder<EvTvZoneRoute>? zone;
   final EvTvPageBuilder<EvTvWallRoute>? wall;
   final EvTvPageBuilder<EvTvDetailRoute>? detail;
   final EvTvPageBuilder<EvTvCollectionRoute>? collection;
@@ -34,6 +35,7 @@ class EvTvShellSlots {
   final EvTvPageBuilder<EvTvSettingsRoute>? settings;
   final EvTvPageBuilder<EvTvUsersRoute>? users;
   final EvTvPageBuilder<EvTvLoginRoute>? login;
+  final EvTvPageBuilder<EvTvVocabRoute>? vocab;
   final Widget Function(BuildContext context, VoidCallback onWake)? screensaver;
   final Widget Function(BuildContext context, FocusNode focusNode)? themeCapsule;
 }
@@ -122,7 +124,10 @@ class EvTvShellHostState extends State<EvTvShellHost> {
         if (s.isIdle && !_saverActive) { _preSaverFocus = FocusManager.instance.primaryFocus; unawaited(widget.services.immersion?.stop()); setState(() => _saverActive = true); }
         else if (!s.isIdle && _saverActive) { _wakeSaver(notifyIdle: false); }
       }),
-      svc.preferences.changes.listen((_) => unawaited(_loadZones(svc))),
+      svc.preferences.changes.listen((_) {
+        if (mounted) setState(() {});
+        unawaited(_loadZones(svc));
+      }),
     ]);
     unawaited(_loadZones(svc));
   }
@@ -147,6 +152,18 @@ class EvTvShellHostState extends State<EvTvShellHost> {
     if (!mounted || _saverActive || _avatarOpen) return;
     final p = FocusManager.instance.primaryFocus, entry = _nav.currentEntry;
     if (p != null && p != entry.scopeNode && entry.scopeNode.hasFocus) _nav.recordContentFocus(entry.id, p);
+  }
+
+  /// Activates or clears the screensaver overlay for visual-only QA presets (`b15-saver`).
+  void setQaScreensaverActive(bool active) {
+    if (!mounted || _saverActive == active) return;
+    if (active) {
+      _preSaverFocus = FocusManager.instance.primaryFocus;
+      unawaited(widget.services.immersion?.stop());
+      setState(() => _saverActive = true);
+    } else {
+      _wakeSaver(notifyIdle: false);
+    }
   }
 
   void _wakeSaver({bool notifyIdle = true}) {
@@ -207,18 +224,24 @@ class EvTvShellHostState extends State<EvTvShellHost> {
     if (id == 'home') { _nav.selectTopTab(const EvTvHomeRoute()); return; }
     if (id == 'search') { _nav.selectTopTab(const EvTvSearchRoute()); return; }
     final z = _nav.zones.where((z) => z.id == id).firstOrNull;
-    _nav.selectTopTab(EvTvWallRoute((scope: WallScope.zone(id), sort: WallSort.added, sortOrder: null, watched: WatchFilter.all, genreId: null, years: null, technology: null), zoneId: id, title: z?.name));
+    _nav.selectTopTab(EvTvZoneRoute(id, title: z?.name));
   }
 
   Widget _buildPage(BuildContext ctx, EvTvRoute r) {
     final s = widget.slots;
     Widget empty(String t, [String d = '']) => EvTvEmptyState(title: t, description: d);
     return switch (r) {
-      EvTvHomeRoute() => s.home?.call(ctx, r) ?? empty('首页'), EvTvWallRoute() => s.wall?.call(ctx, r) ?? empty(r.title ?? '分区'),
-      EvTvDetailRoute() => s.detail?.call(ctx, r) ?? empty('详情', r.itemId), EvTvCollectionRoute() => s.collection?.call(ctx, r) ?? empty('合集', r.collectionId),
-      EvTvPersonRoute() => s.person?.call(ctx, r) ?? empty(r.name ?? '人物', r.personId), EvTvSearchRoute() => s.search?.call(ctx, r) ?? empty('语音搜索'),
-      EvTvSettingsRoute() => s.settings?.call(ctx, r) ?? empty('设置'), EvTvUsersRoute() => s.users?.call(ctx, r) ?? empty('切换用户'),
+      EvTvHomeRoute() => s.home?.call(ctx, r) ?? empty('首页'),
+      EvTvZoneRoute() => s.zone?.call(ctx, r) ?? empty(r.title ?? r.zoneId),
+      EvTvWallRoute() => s.wall?.call(ctx, r) ?? empty(r.title ?? '分区'),
+      EvTvDetailRoute() => s.detail?.call(ctx, r) ?? empty('详情', r.itemId),
+      EvTvCollectionRoute() => s.collection?.call(ctx, r) ?? empty('合集', r.collectionId),
+      EvTvPersonRoute() => s.person?.call(ctx, r) ?? empty(r.name ?? '人物', r.personId),
+      EvTvSearchRoute() => s.search?.call(ctx, r) ?? empty('语音搜索'),
+      EvTvSettingsRoute() => s.settings?.call(ctx, r) ?? empty('设置'),
+      EvTvUsersRoute() => s.users?.call(ctx, r) ?? empty('切换用户'),
       EvTvLoginRoute() => s.login?.call(ctx, r) ?? empty('登录'),
+      EvTvVocabRoute() => s.vocab?.call(ctx, r) ?? empty('生词本'),
     };
   }
 
@@ -270,6 +293,10 @@ class EvTvShellHostState extends State<EvTvShellHost> {
     final theme = EvTheme.of(context), scale = EvTvScale.of(context), stack = _nav.stack, top = stack.last;
     final startIdx = stack.length > _maxKeptAliveLayers ? stack.length - _maxKeptAliveLayers : 0;
     final capsule = widget.slots.themeCapsule?.call(context, _capsuleNode);
+    final topBarActions = _nav.currentTopBarActions;
+    final showBackButton = _nav.canPop && top.route.showsTopBar && top.route is! EvTvHomeRoute;
+    final topBarOnImage = top.route is EvTvHomeRoute || top.route is EvTvZoneRoute;
+    final navStyle = widget.services.preferences.current.navigation;
     return ColoredBox(color: theme.bg, child: Stack(fit: StackFit.expand, children: [
       for (var i = startIdx; i < stack.length; i++) () {
         final isTop = i == stack.length - 1, active = isTop && !_avatarOpen && !_saverActive;
@@ -279,7 +306,7 @@ class EvTvShellHostState extends State<EvTvShellHost> {
           ))));
       }(),
       if (top.route.showsTopBar) Positioned(
-        left: scale.safeHorizontal, right: scale.safeHorizontal, top: scale.dp(48),
+        left: scale.safeHorizontal, right: scale.safeHorizontal, top: scale.dp(44),
         child: RepaintBoundary(
           child: ValueListenableBuilder<bool>(
             valueListenable: _nav.topBarHiddenListenable,
@@ -295,10 +322,31 @@ class EvTvShellHostState extends State<EvTvShellHost> {
                   canRequestFocus: false,
                   descendantsAreFocusable: !_avatarOpen && !_saverActive && !hidden,
                   child: EvTvTopBar(
-                    key: _topBarKey, zones: _nav.zones, activeTabId: top.route.topTabId, profile: _account.current, forceLit: _avatarOpen,
-                    themeCapsule: capsule, themeCapsuleFocusNode: capsule != null ? _capsuleNode : null, avatarFocusNode: _avatarNode,
-                    onTabSelected: _onTopTab, onExitBottom: _focusContent, onActivity: () => widget.services.idle?.activity(),
-                    onAvatarPressed: () { if (!_avatarOpen) setState(() => _avatarToken = _nav.openModal(openerFocus: _avatarNode, onClose: () { if (mounted && _avatarOpen) setState(() => _avatarToken = null); })); },
+                    key: _topBarKey,
+                    zones: _nav.zones,
+                    activeTabId: top.route.topTabId,
+                    profile: _account.current,
+                    forceLit: _avatarOpen,
+                    navigationStyle: navStyle,
+                    showBackButton: showBackButton,
+                    onBackPressed: handleBack,
+                    topBarActions: topBarActions.actions,
+                    topBarActionFocusNodes: topBarActions.focusNodes,
+                    onImage: topBarOnImage,
+                    themeCapsule: capsule,
+                    themeCapsuleFocusNode: capsule != null ? _capsuleNode : null,
+                    avatarFocusNode: _avatarNode,
+                    onTabSelected: _onTopTab,
+                    onExitBottom: _focusContent,
+                    onActivity: () => widget.services.idle?.activity(),
+                    onAvatarPressed: () {
+                      if (!_avatarOpen) {
+                        setState(() => _avatarToken = _nav.openModal(
+                          openerFocus: _avatarNode,
+                          onClose: () { if (mounted && _avatarOpen) setState(() => _avatarToken = null); },
+                        ));
+                      }
+                    },
                   ),
                 ),
               ),
@@ -313,9 +361,16 @@ class EvTvShellHostState extends State<EvTvShellHost> {
       if (_avatarOpen && !_saverActive) ...[
         Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _closeAvatar(restoreFocus: true), child: const ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.28)))),
         Positioned(right: scale.safeHorizontal, top: scale.dp(118), child: EvTvAvatarMenu(
-          accounts: widget.services.accounts, preferences: widget.services.preferences,
-          onActivity: () => widget.services.idle?.activity(), onDismiss: () => _closeAvatar(restoreFocus: true),
+          accounts: widget.services.accounts,
+          preferences: widget.services.preferences,
+          learning: widget.services.learning,
+          voice: widget.services.voice,
+          onActivity: () => widget.services.idle?.activity(),
+          onDismiss: () => _closeAvatar(restoreFocus: true),
+          onProfileSwitched: (_) => _closeAvatar(restoreFocus: false),
           onSwitchUser: () { _closeAvatar(restoreFocus: false); _nav.push(const EvTvUsersRoute(), preferContentFocus: true); },
+          onOpenVocab: () { _closeAvatar(restoreFocus: false); _nav.push(const EvTvVocabRoute(), preferContentFocus: true); },
+          onOpenZones: () { _closeAvatar(restoreFocus: false); _nav.push(const EvTvSettingsRoute(initialSection: 'zones'), preferContentFocus: true); },
           onOpenSettings: () { _closeAvatar(restoreFocus: false); _nav.push(const EvTvSettingsRoute(), preferContentFocus: true); },
           onSignOut: () { _closeAvatar(restoreFocus: false); widget.onSignOut != null ? widget.onSignOut!() : unawaited(widget.services.accounts.signOut()); },
         )),
@@ -323,7 +378,7 @@ class EvTvShellHostState extends State<EvTvShellHost> {
       if (_saverActive) Positioned.fill(
         key: const Key('ev_tv_screensaver_overlay'),
         child: widget.slots.screensaver?.call(context, _wakeSaver) ??
-            ColoredBox(color: const Color(0xFF000000), child: Center(child: Text('EmbyView', style: theme.displayStyle(scale.displayFont(64), color: const Color(0xFFFFFFFF))))),
+            ColoredBox(color: const Color(0xFF000000), child: Center(child: Text('EmbyView', style: theme.displayStyle(scale.display(64), color: const Color(0xFFFFFFFF))))),
       ),
     ]));
   }

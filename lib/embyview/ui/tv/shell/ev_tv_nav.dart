@@ -11,17 +11,26 @@ import 'package:moonfin/embyview/ui/tv/focus/ev_tv_hold_scroll.dart';
 sealed class EvTvRoute {
   const EvTvRoute();
 
-  bool get showsTopBar => this is EvTvHomeRoute || this is EvTvWallRoute || this is EvTvSearchRoute;
+  bool get showsTopBar =>
+      this is EvTvHomeRoute ||
+      this is EvTvZoneRoute ||
+      this is EvTvWallRoute ||
+      this is EvTvSearchRoute ||
+      this is EvTvSettingsRoute ||
+      this is EvTvVocabRoute;
 
   String? get topTabId => switch (this) {
     EvTvHomeRoute() => 'home',
+    EvTvZoneRoute(:final zoneId) => zoneId,
     EvTvSearchRoute() => 'search',
-    EvTvWallRoute(:final zoneId, :final query) => zoneId ?? switch (query.scope) { ZoneWallScope(:final zoneId) => zoneId, _ => null },
+    EvTvWallRoute(:final zoneId, :final query) =>
+        zoneId ?? switch (query.scope) { ZoneWallScope(:final zoneId) => zoneId, _ => null },
     _ => null,
   };
 
   String get routeKey => switch (this) {
     EvTvHomeRoute() => 'tv_home',
+    EvTvZoneRoute(:final zoneId) => 'tv_zone:$zoneId',
     EvTvWallRoute(:final title) => 'tv_wall:${topTabId ?? ''}:${title ?? ''}',
     EvTvDetailRoute(:final itemId) => 'tv_detail:$itemId',
     EvTvCollectionRoute(:final collectionId) => 'tv_collection:$collectionId',
@@ -30,10 +39,12 @@ sealed class EvTvRoute {
     EvTvSettingsRoute(:final initialSection) => 'tv_settings:${initialSection ?? ''}',
     EvTvUsersRoute() => 'tv_users',
     EvTvLoginRoute(:final initialStep) => 'tv_login:${initialStep ?? ''}',
+    EvTvVocabRoute() => 'tv_vocab',
   };
 }
 
 final class EvTvHomeRoute extends EvTvRoute { const EvTvHomeRoute(); }
+final class EvTvZoneRoute extends EvTvRoute { const EvTvZoneRoute(this.zoneId, {this.title}); final String zoneId; final String? title; }
 final class EvTvWallRoute extends EvTvRoute { const EvTvWallRoute(this.query, {this.zoneId, this.title}); final WallQuery query; final String? zoneId, title; }
 final class EvTvDetailRoute extends EvTvRoute { const EvTvDetailRoute(this.itemId); final String itemId; }
 final class EvTvCollectionRoute extends EvTvRoute { const EvTvCollectionRoute(this.collectionId); final String collectionId; }
@@ -42,6 +53,24 @@ final class EvTvSearchRoute extends EvTvRoute { const EvTvSearchRoute({this.zone
 final class EvTvSettingsRoute extends EvTvRoute { const EvTvSettingsRoute({this.initialSection}); final String? initialSection; }
 final class EvTvUsersRoute extends EvTvRoute { const EvTvUsersRoute(); }
 final class EvTvLoginRoute extends EvTvRoute { const EvTvLoginRoute({this.initialStep, this.serverId}); final String? initialStep, serverId; }
+final class EvTvVocabRoute extends EvTvRoute { const EvTvVocabRoute(); }
+
+/// Page-scoped action widgets and focus nodes rendered on the right of [EvTvTopBar].
+@immutable
+class EvTvTopBarActions {
+  const EvTvTopBarActions({
+    this.actions = const [],
+    this.focusNodes = const [],
+  });
+
+  static const EvTvTopBarActions empty = EvTvTopBarActions();
+
+  final List<Widget> actions;
+  final List<FocusNode> focusNodes;
+
+  bool get isEmpty => actions.isEmpty;
+  bool get isNotEmpty => actions.isNotEmpty;
+}
 
 /// Live entry on [EvTvNavController]'s page stack with per-route focus memory.
 class EvTvRouteEntry {
@@ -53,6 +82,7 @@ class EvTvRouteEntry {
   final FocusScopeNode scopeNode;
   FocusNode? savedFocus, lastContentFocus;
   bool Function()? onLocalBack;
+  EvTvTopBarActions topBarActions = EvTvTopBarActions.empty;
   void dispose() => scopeNode.dispose();
 }
 
@@ -83,10 +113,41 @@ class EvTvNavController extends ChangeNotifier {
   bool get topBarHidden => _topBarHidden.value;
   ValueListenable<bool> get topBarHiddenListenable => _topBarHidden;
   List<ZoneTile> get zones => _zones;
+  EvTvTopBarActions get currentTopBarActions => _stack.last.topBarActions;
 
   void setTopBarHidden(bool hidden) {
     if (_disposed || _topBarHidden.value == hidden) return;
     _topBarHidden.value = hidden;
+  }
+
+  void setTopBarActions(
+    int layerId,
+    List<Widget> actions, {
+    List<FocusNode> focusNodes = const [],
+  }) {
+    if (_disposed) return;
+    for (final e in _stack) {
+      if (e.id == layerId) {
+        e.topBarActions = EvTvTopBarActions(
+          actions: List<Widget>.unmodifiable(actions),
+          focusNodes: List<FocusNode>.unmodifiable(focusNodes),
+        );
+        if (e.id == _stack.last.id) notifyListeners();
+        break;
+      }
+    }
+  }
+
+  void clearTopBarActions(int layerId) {
+    if (_disposed) return;
+    for (final e in _stack) {
+      if (e.id == layerId) {
+        if (e.topBarActions.isEmpty) return;
+        e.topBarActions = EvTvTopBarActions.empty;
+        if (e.id == _stack.last.id) notifyListeners();
+        break;
+      }
+    }
   }
 
   void attachIdle(IdleService? idle) {
