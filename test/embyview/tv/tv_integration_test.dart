@@ -329,13 +329,25 @@ class _IntSession extends Fake implements PlaybackSession {
 }
 
 class _IntPlayback extends Fake implements EmbyViewPlayback {
+  _IntPlayback({this.sessionFactory});
+
+  final PlaybackSession Function(PlayTarget target)? sessionFactory;
   PlayTarget? opened;
   _IntSession? session;
+  PlaybackSession? lastSession;
 
   @override
   PlaybackSession open(PlayTarget target) {
     opened = target;
-    return session = _IntSession(target);
+    final custom = sessionFactory?.call(target);
+    if (custom != null) {
+      lastSession = custom;
+      return custom;
+    }
+    final created = _IntSession(target);
+    session = created;
+    lastSession = created;
+    return created;
   }
 }
 
@@ -742,6 +754,190 @@ void main() {
       await tester.tap(find.byKey(const Key('ev_tv_users_add_or_switch_btn')));
       await pumpShort(tester);
       expect(find.byKey(const Key('ev_tv_login_page')), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    },
+  );
+
+  testWidgets(
+    'C1.9.1 main playback flow: Home -> Detail -> opening -> first frame none (zero buttons) -> OK pause (card + hints) -> OK resume -> Down scrub -> Back none -> Back to Detail play button',
+    (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final prefs = _IntPreferences();
+      final accounts = _IntAccounts(_signedInSnap(userA, profiles));
+      final data = makeData('alice');
+      final immersion = _IntImmersion();
+      final idle = _IntIdle();
+      FakeTvPlaybackSession? fakeSession;
+      final playback = _IntPlayback(
+        sessionFactory: (target) {
+          final card = data.movies.firstWhere(
+            (m) => m.id == target.itemId,
+            orElse: () => data.movies.first,
+          );
+          return fakeSession = FakeTvPlaybackSession(
+            PlaybackSnapshot(
+              generation: 1,
+              target: target,
+              item: card,
+              phase: PlaybackPhase.opening,
+              position: target.startAt ?? Duration.zero,
+              duration: card.duration ?? const Duration(minutes: 120),
+            ),
+          );
+        },
+      );
+
+      final entry = (await tester.runAsync(() async {
+        final e = EmbyViewEntry(
+          preferences: prefs,
+          accounts: accounts,
+          registration: embyViewTvRegistration,
+          createSession: (_) => EmbyViewSessionServices(
+            data: data,
+            playback: playback,
+            immersion: immersion,
+            idle: idle,
+            dispose: () async {},
+          ),
+        );
+        await e.ready;
+        return e;
+      }))!;
+
+      installEmbyViewEntry(entry);
+      final router = GoRouter(
+        initialLocation: embyViewHomePath,
+        routes: buildEmbyViewRoutes(
+          registration: embyViewTvRegistration,
+          legacyHome: (_) => const Text('legacy'),
+        ),
+      );
+      addTearDown(() async {
+        installEmbyViewEntry(null);
+        router.dispose();
+        await tester.runAsync(() async {
+          await fakeSession?.close();
+          await entry.close();
+          entry.dispose();
+          await prefs.close();
+          await accounts.close();
+          await immersion.close();
+          await idle.close();
+        });
+      });
+
+      await tester.pumpWidget(_widgetsRouterApp(router));
+      await pumpShort(tester);
+
+      // 1. Home -> Detail via remote keys.
+      expect(find.byKey(const Key('ev_tv_home_page')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await pumpShort(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await pumpShort(tester);
+      expect(find.byKey(const Key('ev_tv_detail_page')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_detail_play_btn')), findsOneWidget);
+
+      // 2. Detail -> start playback (opening phase).
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await pumpShort(tester);
+      expect(find.byKey(const Key('ev_tv_player_page')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_player_opening')), findsOneWidget);
+      expect(fakeSession, isNotNull);
+
+      // 3. First frame arrives -> surface is none with zero focusable buttons.
+      final cur = fakeSession!.snapshot;
+      fakeSession!.emit(
+        PlaybackSnapshot(
+          generation: cur.generation,
+          target: cur.target,
+          item: cur.item,
+          phase: PlaybackPhase.playing,
+          position: const Duration(minutes: 10),
+          duration: cur.duration,
+        ),
+      );
+      await pumpShort(tester);
+      expect(find.byKey(const Key('ev_tv_player_opening')), findsNothing);
+      final playerState = tester.state<EvTvPlayerPageState>(
+        find.byType(EvTvPlayerPage),
+      );
+      expect(
+        playerState.controller.surface.value,
+        const EvTvPlayerSurface.none(),
+      );
+      expect(
+        find.descendant(
+          of: find.byType(EvTvPlayerPage),
+          matching: find.byType(EvTvFocusable),
+        ),
+        findsNothing,
+      );
+
+      // 4. OK -> pause: four-edge hints appear immediately, pause card after 1.5s.
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(fakeSession!.pauseCalls, 1);
+      expect(fakeSession!.snapshot.phase, PlaybackPhase.paused);
+      expect(
+        playerState.controller.surface.value,
+        const EvTvPlayerSurface.none(),
+      );
+      expect(find.byKey(const Key('ev_tv_pause_hints')), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 1600));
+      expect(playerState.controller.pauseCardVisible.value, isTrue);
+      expect(find.byKey(const Key('ev_tv_player_pause_card')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_pause_hints')), findsOneWidget);
+
+      // 5. OK -> resume: pause card disappears, surface stays none.
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await pumpShort(tester);
+      expect(fakeSession!.resumeCalls, 1);
+      expect(fakeSession!.snapshot.phase, PlaybackPhase.playing);
+      expect(playerState.controller.pauseCardVisible.value, isFalse);
+      expect(
+        playerState.controller.surface.value,
+        const EvTvPlayerSurface.none(),
+      );
+
+      // 6. Down -> opens scrub bar.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await pumpShort(tester);
+      expect(
+        playerState.controller.surface.value,
+        const EvTvPlayerSurface.scrub(),
+      );
+      expect(find.byKey(const Key('ev_tv_player_scrub_bar')), findsOneWidget);
+
+      // 7. Back -> returns to none (player stays open).
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await pumpShort(tester);
+      expect(
+        playerState.controller.surface.value,
+        const EvTvPlayerSurface.none(),
+      );
+      expect(find.byKey(const Key('ev_tv_player_controls_root')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_player_page')), findsOneWidget);
+
+      // 8. Back -> exits player to Detail; focus returns to Detail play button.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await pumpShort(tester);
+      expect(find.byKey(const Key('ev_tv_player_page')), findsNothing);
+      expect(fakeSession!.closeCalls, 1);
+      expect(find.byKey(const Key('ev_tv_detail_page')), findsOneWidget);
+
+      final playBtnFocus = tester
+          .widget<EvTvButton>(find.byKey(const Key('ev_tv_detail_play_btn')))
+          .focusNode;
+      expect(playBtnFocus, isNotNull);
+      expect(playBtnFocus!.hasFocus, isTrue);
 
       await tester.pumpWidget(const SizedBox());
       await tester.pump();

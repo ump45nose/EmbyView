@@ -235,7 +235,8 @@ class _EvTvQaPlayerHostState extends State<EvTvQaPlayerHost> {
   Widget build(BuildContext context) {
     final rawServices = widget.services ?? EvTvScope.maybeOf(context)?.services;
     final run = _boundRun;
-    final showControls = run == null || run.ended || run.spec.surface == null ||
+    final showControls = run != null &&
+        !run.ended &&
         run.spec.surface == const EvTvPlayerSurface.bottomBar();
     return EvTvPlayerPage(
       key: _playerKey,

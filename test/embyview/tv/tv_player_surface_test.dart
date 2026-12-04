@@ -292,6 +292,28 @@ void main() {
       expect(ctrl.surface.value, const EvTvPlayerSurface.none());
       expect(rootNode.hasFocus, isTrue);
 
+      // 6b) cancelScrub() mirrors D3: with preview stays in scrub without seeking; without preview returns to none;
+      // cancelScrub(restoreControlFocus: false) (Down from scrub bar) moves to bottomBar.
+      expect(ctrl.open(const EvTvPlayerSurface.scrub()), isTrue);
+      ctrl.stepScrub(1);
+      expect(ctrl.scrubTarget.value, isNotNull);
+      ctrl.cancelScrub();
+      expect(ctrl.surface.value, const EvTvPlayerSurface.scrub());
+      expect(ctrl.scrubTarget.value, isNull);
+      expect(session.seeks, isEmpty);
+      ctrl.cancelScrub();
+      await tester.pump();
+      expect(ctrl.surface.value, const EvTvPlayerSurface.none());
+      expect(rootNode.hasFocus, isTrue);
+
+      expect(ctrl.open(const EvTvPlayerSurface.scrub()), isTrue);
+      ctrl.cancelScrub(restoreControlFocus: false);
+      expect(ctrl.surface.value, const EvTvPlayerSurface.bottomBar());
+      expect(ctrl.back(), isTrue);
+      await tester.pump();
+      expect(ctrl.surface.value, const EvTvPlayerSurface.none());
+      expect(rootNode.hasFocus, isTrue);
+
       // 7) leftPanel -> none
       expect(ctrl.open(const EvTvPlayerSurface.leftPanel()), isTrue);
       expect(ctrl.back(), isTrue);

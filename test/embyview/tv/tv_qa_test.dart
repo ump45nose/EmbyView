@@ -334,4 +334,40 @@ void main() {
       expect(EvTvQa.current.value, isNull);
     });
   });
+
+  group('EvTvQaPlayerHost initialControlsVisible regression (G3)', () {
+    testWidgets('normal playback and f-play start at none; p01-osd-bottom starts at bottomBar', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1920, 1080));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      // Normal playback (run == null) -> surface == none
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: EvTvQaPlayerHost(key: const ValueKey('normal'), session: FakeTvPlaybackSession(_epSnap())),
+      ));
+      await tester.pump();
+      expect(tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller.surface.value,
+          const EvTvPlayerSurface.none());
+
+      // Functional case f-play -> surface == none
+      EvTvQa.startLaunch(const EvTvQaLaunch(caseId: 'f-play', itemId: 'ep_1'));
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: EvTvQaPlayerHost(key: const ValueKey('f-play'), session: FakeTvPlaybackSession(_epSnap())),
+      ));
+      await tester.pump();
+      expect(tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller.surface.value,
+          const EvTvPlayerSurface.none());
+
+      // Visual preset p01-osd-bottom -> surface == bottomBar
+      EvTvQa.startLaunch(const EvTvQaLaunch(caseId: 'p01-osd-bottom', itemId: 'ep_1', fake: true));
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: EvTvQaPlayerHost(key: const ValueKey('p01'), session: FakeTvPlaybackSession(_epSnap())),
+      ));
+      await tester.pump();
+      expect(tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller.surface.value,
+          const EvTvPlayerSurface.bottomBar());
+    });
+  });
 }

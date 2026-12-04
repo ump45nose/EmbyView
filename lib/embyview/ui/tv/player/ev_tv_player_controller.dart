@@ -852,12 +852,22 @@ class EvTvPlayerController {
     if (_disposed) return;
     final hadPreview = hasActiveScrub;
     _clearScrubState();
-    if (!hadPreview && _surface.value.kind == EvTvSurfaceKind.scrub) {
-      replaceTop(const EvTvPlayerSurface.bottomBar());
-      if (restoreControlFocus) onRequestFocusButton?.call(lastControlButtonId);
-    } else {
+    if (_surface.value.kind != EvTvSurfaceKind.scrub) {
       _syncTimers(snapshot.value);
+      return;
     }
+    if (!restoreControlFocus) {
+      // Exiting scrub bar downward into bottom bar buttons.
+      replaceTop(const EvTvPlayerSurface.bottomBar());
+      return;
+    }
+    if (hadPreview) {
+      // D3: scrub with preview -> cancel preview, stay on scrub bar without seeking.
+      _syncTimers(snapshot.value);
+      return;
+    }
+    // D3: scrub without preview -> Back returns to none and focuses root.
+    back();
   }
 
   void _clearScrubState() {
