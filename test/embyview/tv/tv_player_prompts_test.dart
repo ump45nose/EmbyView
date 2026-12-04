@@ -42,6 +42,7 @@ void main() {
       await tester.pumpWidget(wrapTvPlayerTest(
         EvTvPlayerPage(
           session: session,
+          initialControlsVisible: false,
           creditsCountdownDuration: const Duration(seconds: 5),
           autoTickCredits: true,
         ),
@@ -75,8 +76,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 650));
 
       expect(find.byKey(const Key('ev_tv_credits_overlay')), findsOneWidget);
-      expect(find.text('下一集'), findsOneWidget);
-      expect(find.text('第 6 集 · 躲猫猫'), findsOneWidget);
+      expect(find.text('下一集 · 第 6 集'), findsOneWidget);
+      expect(find.text('躲猫猫'), findsOneWidget);
       expect(find.text('立即播放'), findsOneWidget);
       expect(find.text('看完片尾'), findsOneWidget);
       expect(find.byType(BackdropFilter), findsNothing);
@@ -300,6 +301,337 @@ void main() {
       ctrl.scrubTarget.value = const Duration(seconds: 30);
       await tester.pumpAndSettle();
       expect(landThumb.requestedWidths, isNotEmpty);
+    });
+
+    testWidgets('C1.7.1: error card first-frame focus, edge-stop left/right, and OK actions', (tester) async {
+      configureTvTestViewport(tester);
+      final session = FakeTvPlaybackSession(sampleTvEpisodeSnapshot(
+        phase: PlaybackPhase.failed,
+        failure: const EmbyViewFailure(
+          '115 限流',
+          code: 'rateLimited115',
+          httpStatus: 403,
+          sourceLabel: '115 网盘',
+          isRateLimited: true,
+        ),
+      ));
+      addTearDown(session.close);
+      var closeCalls = 0;
+
+      await tester.pumpWidget(wrapTvPlayerTest(
+        EvTvPlayerPage(
+          session: session,
+          retryCountdownSeconds: 30,
+          autoTickRetry: false,
+          onClose: () => closeCalls++,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('HTTP 403 · 115 网盘 · 第 1 次自动重试'), findsOneWidget);
+      expect(find.text('30'), findsOneWidget);
+
+      // First-frame primaryFocus is ev_tv_player_opening_retry.
+      final retryFinder = find.byKey(const Key('ev_tv_player_opening_retry'));
+      final backFinder = find.byKey(const Key('ev_tv_player_opening_back'));
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_player_opening_retry');
+      expect(
+        find.descendant(
+          of: retryFinder,
+          matching: find.byWidgetPredicate((w) => w is Focus && identical(w.focusNode, FocusManager.instance.primaryFocus)),
+        ),
+        findsOneWidget,
+      );
+
+      // Left on retry stops at edge.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_player_opening_retry');
+
+      // OK on retry calls retryOpen once.
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pump();
+      expect(session.retryOpenCalls, 1);
+
+      // Right moves to back; another Right stops at edge.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_player_opening_back');
+      expect(
+        find.descendant(
+          of: backFinder,
+          matching: find.byWidgetPredicate((w) => w is Focus && identical(w.focusNode, FocusManager.instance.primaryFocus)),
+        ),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_player_opening_back');
+
+      // OK on back calls onClose (onBack) once.
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pump();
+      expect(closeCalls, 1);
+    });
+
+    testWidgets('C1.7.2: skip intro hides [OK] on bottomBar and dismisses on Back so OK pauses', (tester) async {
+      configureTvTestViewport(tester);
+      final session = FakeTvPlaybackSession(sampleTvEpisodeSnapshot(
+        position: const Duration(seconds: 20),
+        introRange: const TimeRange(start: Duration(seconds: 10), end: Duration(seconds: 95)),
+      ));
+      addTearDown(session.close);
+
+      await tester.pumpWidget(wrapTvPlayerTest(
+        EvTvPlayerPage(session: session, initialControlsVisible: false),
+      ));
+      await tester.pumpAndSettle();
+
+      // In none: auto-focused and [OK] badge visible.
+      expect(find.byKey(const Key('ev_tv_player_skip_intro')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_player_skip_intro_ok')), findsOneWidget);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_skip_intro_btn');
+
+      // Open bottomBar: [OK] disappears and focus leaves skip intro.
+      final ctrl = tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller;
+      expect(ctrl.open(const EvTvPlayerSurface.bottomBar()), isTrue);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_tv_player_skip_intro_ok')), findsNothing);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, isNot('ev_tv_skip_intro_btn'));
+
+      // Return to none: skip intro regains focus and [OK] reappears.
+      ctrl.close();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_tv_player_skip_intro_ok')), findsOneWidget);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_skip_intro_btn');
+
+      // Back dismisses intro prompt; pill disappears; next OK pauses instead of skipping intro.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_tv_player_skip_intro')), findsNothing);
+      expect(ctrl.introPromptActive, isFalse);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+      expect(session.pauseCalls, 1);
+      expect(session.skipIntroCalls, 0);
+    });
+
+    testWidgets('C1.7.3: credits keeps video fullscreen with no clip/transform ancestors and buttons reachable', (tester) async {
+      configureTvTestViewport(tester);
+      final session = FakeTvPlaybackSession(sampleTvEpisodeSnapshot(
+        creditsPrompt: CreditsPromptState.countingDown,
+      ));
+      addTearDown(session.close);
+
+      await tester.pumpWidget(wrapTvPlayerTest(
+        EvTvPlayerPage(
+          session: session,
+          initialControlsVisible: false,
+          creditsCountdownDuration: const Duration(seconds: 5),
+          autoTickCredits: true,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      final videoFinder = find.byKey(const Key('ev_tv_player_video_surface'));
+      final videoBox = tester.renderObject<RenderBox>(videoFinder);
+      expect(videoBox.size.width, closeTo(1920, 1));
+      expect(videoBox.size.height, closeTo(1080, 1));
+
+      // Verify zero ClipRRect / ClipPath / Transform / FractionallySizedBox ancestors above video surface.
+      final videoElement = tester.element(videoFinder);
+      final forbidden = <String>[];
+      videoElement.visitAncestorElements((ancestor) {
+        final w = ancestor.widget;
+        if (w is ClipRRect || w is ClipPath || w is Transform || w is FractionallySizedBox) {
+          forbidden.add(w.runtimeType.toString());
+        }
+        return true;
+      });
+      expect(forbidden, isEmpty);
+
+      // Both buttons are reachable via remote left/right with edge stop.
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_credits_play_next');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_credits_stay');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_credits_stay');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_credits_play_next');
+
+      // Countdown reaching 0 triggers playNext(finishCurrent: true).
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      expect(session.playNextCalls, 1);
+      expect(session.lastFinishCurrent, isTrue);
+    });
+
+    testWidgets('C1.7.4: subtitle safe insets center in remaining space for none, rightPanel, leftPanel, and bottomPopup', (tester) async {
+      configureTvTestViewport(tester);
+      addTearDown(EvTvPlayerRegistry.resetForTest);
+      EvTvPlayerRegistry.register(
+        EvTvPlayerSlot.rightPanel,
+        (_, _, surface) => surface.kind == EvTvSurfaceKind.rightPanel
+            ? const Positioned(
+                key: Key('fake_right_panel'),
+                right: 0,
+                top: 0,
+                bottom: 0,
+                width: EvTvPlayerController.kRightPanelWidthDu,
+                child: SizedBox.expand(),
+              )
+            : const SizedBox.shrink(),
+      );
+      EvTvPlayerRegistry.register(
+        EvTvPlayerSlot.leftPanel,
+        (_, _, surface) => surface.kind == EvTvSurfaceKind.leftPanel
+            ? const Positioned(
+                key: Key('fake_left_panel'),
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: EvTvPlayerController.kLeftPanelWidthDu,
+                child: SizedBox.expand(),
+              )
+            : const SizedBox.shrink(),
+      );
+
+      final subPanel = FakeTvSubtitlePanel(const SubtitleSnapshot(
+        generation: 1,
+        selectedTrackId: 'sub_zh',
+        cues: [
+          SubtitleCue(
+            id: 'c1',
+            start: Duration(minutes: 16),
+            end: Duration(minutes: 17),
+            text: '对面的旗子换了颜色',
+          ),
+        ],
+      ));
+      final prefs = FakeTvPreferences(const LocalPreferences(theme: ThemeMode.cinema));
+      final accounts = FakeTvAccounts();
+      final session = FakeTvPlaybackSession(sampleTvEpisodeSnapshot(subtitleOverlayId: 'ov_1'));
+      addTearDown(() async {
+        await session.close();
+        await subPanel.close();
+        await prefs.close();
+        await accounts.close();
+      });
+
+      await tester.pumpWidget(wrapTvPlayerTest(
+        EvTvPlayerPage(
+          session: session,
+          initialControlsVisible: false,
+          services: EmbyViewServices(preferences: prefs, accounts: accounts, subtitles: FakeTvSubtitles(subPanel)),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final ctrl = tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller;
+      final subFinder = find.byKey(const Key('ev_tv_player_subtitle_primary'));
+
+      // 1. none -> centered horizontally at 1920 / 2 = 960.
+      expect(tester.getCenter(subFinder).dx, closeTo(960, 4));
+
+      // 2. rightPanel -> centered at (1920 - kRightPanelWidthDu) / 2.
+      expect(ctrl.open(const EvTvPlayerSurface.rightPanel(EvTvRightTab.subs)), isTrue);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getCenter(subFinder).dx,
+        closeTo((1920 - EvTvPlayerController.kRightPanelWidthDu) / 2, 4),
+      );
+
+      // 3. leftPanel -> centered at kLeftPanelWidthDu + (1920 - kLeftPanelWidthDu) / 2.
+      ctrl.close();
+      expect(ctrl.open(const EvTvPlayerSurface.leftPanel()), isTrue);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getCenter(subFinder).dx,
+        closeTo(EvTvPlayerController.kLeftPanelWidthDu + (1920 - EvTvPlayerController.kLeftPanelWidthDu) / 2, 4),
+      );
+
+      // 4. bottomPopup(subs) -> subtitle stays entirely left of popup (right <= 1920 - 686).
+      ctrl.close();
+      expect(ctrl.open(const EvTvPlayerSurface.bottomPopup(EvTvBottomPopup.subs)), isTrue);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(subFinder).right, lessThanOrEqualTo(1920 - 686));
+    });
+
+    testWidgets('C1.7.5: error, credits, and skip-intro cards pass expectTvMinFont in both Cinema and Paper themes', (tester) async {
+      configureTvTestViewport(tester);
+
+      for (final mode in [ThemeMode.cinema, ThemeMode.paper]) {
+        final prefs = FakeTvPreferences(LocalPreferences(theme: mode));
+        final accounts = FakeTvAccounts();
+        final services = EmbyViewServices(preferences: prefs, accounts: accounts);
+
+        // 1. Error card (115 rate limit).
+        final errSession = FakeTvPlaybackSession(sampleTvEpisodeSnapshot(
+          phase: PlaybackPhase.failed,
+          failure: const EmbyViewFailure(
+            '115 限流',
+            code: 'rateLimited115',
+            httpStatus: 403,
+            sourceLabel: '115 网盘',
+            isRateLimited: true,
+          ),
+        ));
+        await tester.pumpWidget(wrapTvPlayerTest(
+          EvTvPlayerPage(
+            session: errSession,
+            services: services,
+            initialControlsVisible: false,
+            autoTickRetry: false,
+          ),
+          themeMode: mode,
+        ));
+        await tester.pumpAndSettle();
+        expectTvMinFont(tester);
+        await errSession.close();
+
+        // 2. Credits card.
+        final credSession = FakeTvPlaybackSession(sampleTvEpisodeSnapshot(
+          creditsPrompt: CreditsPromptState.countingDown,
+        ));
+        await tester.pumpWidget(wrapTvPlayerTest(
+          EvTvPlayerPage(
+            session: credSession,
+            services: services,
+            initialControlsVisible: false,
+            autoTickCredits: false,
+          ),
+          themeMode: mode,
+        ));
+        await tester.pumpAndSettle();
+        expectTvMinFont(tester);
+        await credSession.close();
+
+        // 3. Skip intro card.
+        final introSession = FakeTvPlaybackSession(sampleTvEpisodeSnapshot(
+          position: const Duration(seconds: 20),
+          introRange: const TimeRange(start: Duration(seconds: 10), end: Duration(seconds: 95)),
+        ));
+        await tester.pumpWidget(wrapTvPlayerTest(
+          EvTvPlayerPage(
+            session: introSession,
+            services: services,
+            initialControlsVisible: false,
+          ),
+          themeMode: mode,
+        ));
+        await tester.pumpAndSettle();
+        expectTvMinFont(tester);
+        await introSession.close();
+
+        await prefs.close();
+        await accounts.close();
+      }
     });
   });
 }

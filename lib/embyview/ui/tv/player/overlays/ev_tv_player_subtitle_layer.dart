@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_live_subtitle_layer.dart';
@@ -14,7 +16,7 @@ typedef _TvSubViewState = ({
   String? secondary,
   bool visible,
   double bottomDu,
-  double rightOffsetDu,
+  EdgeInsets safeInsetsDu,
   double fontScale,
 });
 
@@ -52,14 +54,12 @@ class _EvTvPlayerSubtitleLayerState extends State<EvTvPlayerSubtitleLayer> {
   void _attach(EvTvPlayerController c) {
     c.snapshot.addListener(_onChanged);
     c.subtitleSnapshot.addListener(_onChanged);
-    c.controlsVisible.addListener(_onChanged);
+    c.surface.addListener(_onChanged);
     c.pauseCardVisible.addListener(_onChanged);
-    c.scrubFocused.addListener(_onChanged);
     c.scrubTarget.addListener(_onChanged);
-    c.activeDrawer.addListener(_onChanged);
     c.learningMode.addListener(_onChanged);
     c.creditsState.addListener(_onChanged);
-    c.subtitleRightOffsetDu.addListener(_onChanged);
+    c.subtitleSafeInsetsDu.addListener(_onChanged);
     c.subtitleBottomOverrideDu.addListener(_onChanged);
     c.subtitleFontScale.addListener(_onChanged);
     c.subtitleTimeOffset.addListener(_onChanged);
@@ -69,14 +69,12 @@ class _EvTvPlayerSubtitleLayerState extends State<EvTvPlayerSubtitleLayer> {
     if (c.isDisposed) return;
     c.snapshot.removeListener(_onChanged);
     c.subtitleSnapshot.removeListener(_onChanged);
-    c.controlsVisible.removeListener(_onChanged);
+    c.surface.removeListener(_onChanged);
     c.pauseCardVisible.removeListener(_onChanged);
-    c.scrubFocused.removeListener(_onChanged);
     c.scrubTarget.removeListener(_onChanged);
-    c.activeDrawer.removeListener(_onChanged);
     c.learningMode.removeListener(_onChanged);
     c.creditsState.removeListener(_onChanged);
-    c.subtitleRightOffsetDu.removeListener(_onChanged);
+    c.subtitleSafeInsetsDu.removeListener(_onChanged);
     c.subtitleBottomOverrideDu.removeListener(_onChanged);
     c.subtitleFontScale.removeListener(_onChanged);
     c.subtitleTimeOffset.removeListener(_onChanged);
@@ -150,13 +148,20 @@ class _EvTvPlayerSubtitleLayerState extends State<EvTvPlayerSubtitleLayer> {
   _TvSubViewState _compute() {
     final c = widget.controller;
     if (c.learningMode.value || c.isCreditsActive) {
-      return (active: false, keyId: null, primary: null, secondary: null, visible: false, bottomDu: 64.0, rightOffsetDu: 0.0, fontScale: 1.0);
+      return (active: false, keyId: null, primary: null, secondary: null, visible: false, bottomDu: 64.0, safeInsetsDu: EdgeInsets.zero, fontScale: 1.0);
     }
     final snap = c.snapshot.value, sub = c.subtitleSnapshot.value;
     final resolved = _resolveTexts(snap, sub, c.effectiveSubtitlePosition);
     final hasText = resolved.primary != null && resolved.primary!.isNotEmpty;
-    final visible = hasText && !c.pauseCardVisible.value && !c.scrubFocused.value && !c.hasActiveScrub;
-    final bottomDu = c.subtitleBottomOverrideDu.value ?? (c.hasOpenDrawer ? 740.0 : (c.controlsVisible.value ? 220.0 : 64.0));
+    final surf = c.surface.value;
+    final visible = hasText && !c.pauseCardVisible.value && surf.kind != EvTvSurfaceKind.scrub && !c.hasActiveScrub;
+    final showControls = surf.kind == EvTvSurfaceKind.scrub ||
+        surf.kind == EvTvSurfaceKind.bottomBar ||
+        surf.kind == EvTvSurfaceKind.bottomPopup;
+    final bottomDu = c.subtitleBottomOverrideDu.value ??
+        (surf.kind == EvTvSurfaceKind.topDrawer
+            ? 740.0
+            : (showControls ? 220.0 : 64.0));
     return (
       active: true,
       keyId: resolved.keyId,
@@ -164,7 +169,7 @@ class _EvTvPlayerSubtitleLayerState extends State<EvTvPlayerSubtitleLayer> {
       secondary: resolved.secondary,
       visible: visible,
       bottomDu: bottomDu,
-      rightOffsetDu: c.subtitleRightOffsetDu.value,
+      safeInsetsDu: c.subtitleSafeInsetsDu.value,
       fontScale: c.subtitleFontScale.value,
     );
   }
@@ -184,10 +189,11 @@ class _EvTvPlayerSubtitleLayerState extends State<EvTvPlayerSubtitleLayer> {
       Shadow(offset: Offset(edge, edge), blurRadius: scale.dp(2), color: const Color.fromRGBO(0, 0, 0, 0.88)),
       Shadow(offset: Offset(0, scale.dp(2.5)), blurRadius: scale.dp(8), color: const Color.fromRGBO(0, 0, 0, 0.85)),
     ];
+    final safe = st.safeInsetsDu;
 
     return AnimatedPositioned(
       key: const Key('ev_tv_player_subtitle_pos'), duration: EvDurations.normal, curve: EvCurves.out,
-      left: scale.dp(48), right: scale.dp(48 + st.rightOffsetDu), bottom: scale.dp(st.bottomDu),
+      left: scale.dp(48 + safe.left), right: scale.dp(48 + safe.right), bottom: scale.dp(st.bottomDu + safe.bottom),
       child: IgnorePointer(
         child: RepaintBoundary(
           child: EvTvVisibilityFade(
@@ -195,11 +201,11 @@ class _EvTvPlayerSubtitleLayerState extends State<EvTvPlayerSubtitleLayer> {
             child: hasText
                 ? Column(key: ValueKey('ev_tv_sub_${st.keyId}_$priText'), mainAxisSize: MainAxisSize.min, children: [
                     Text(priText, key: const Key('ev_tv_player_subtitle_primary'), textAlign: TextAlign.center, maxLines: 3, overflow: TextOverflow.ellipsis,
-                      style: theme.bodyStyle(scale.displayFont(50 * fScale), fontWeight: FontWeight.w600, color: const Color(0xFFFFFFFF), height: 1.35).copyWith(shadows: shadows)),
+                      style: theme.bodyStyle(scale.display(50 * fScale), fontWeight: FontWeight.w600, color: const Color(0xFFFFFFFF), height: 1.35).copyWith(shadows: shadows)),
                     if (secText != null && secText.isNotEmpty) ...[
                       SizedBox(height: scale.dp(4)),
                       Text(secText, key: const Key('ev_tv_player_subtitle_secondary'), textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis,
-                        style: theme.bodyStyle(scale.bodyFont(33 * fScale), fontWeight: FontWeight.w500, color: const Color.fromRGBO(255, 255, 255, 0.88), height: 1.35).copyWith(shadows: shadows)),
+                        style: theme.bodyStyle(math.max(scale.type.aux, scale.dp(33 * fScale)), fontWeight: FontWeight.w500, color: const Color.fromRGBO(255, 255, 255, 0.88), height: 1.35).copyWith(shadows: shadows)),
                     ],
                   ])
                 : const SizedBox.shrink(),

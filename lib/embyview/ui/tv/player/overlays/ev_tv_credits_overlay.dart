@@ -4,14 +4,15 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
-import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
+import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_focus_style.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_keys.dart';
-import 'package:moonfin/embyview/ui/tv/kit/ev_tv_artwork.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_scale.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_shared.dart';
+import 'package:moonfin/embyview/ui/tv/kit/ev_tv_solid_panel.dart';
+import 'package:moonfin/embyview/ui/tv/kit/ev_tv_tokens.dart';
 
 /// Shared circular countdown ring painter used by credits & 115 retry overlays.
 class EvTvCountdownRingPainter extends CustomPainter {
@@ -34,122 +35,8 @@ class EvTvCountdownRingPainter extends CustomPainter {
       o.progress != progress || o.trackColor != trackColor || o.arcColor != arcColor || o.strokeWidth != strokeWidth;
 }
 
-/// Shrinks `session.videoSurface()` in-place to the bottom-left mini frame during credits.
-class EvTvCreditsVideoFrame extends StatelessWidget {
-  const EvTvCreditsVideoFrame({super.key, required this.creditsActive, this.nextEpisode, required this.child});
-  final bool creditsActive;
-  final MediaCard? nextEpisode;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = EvTheme.of(context), scale = EvTvScale.of(context);
-    final miniW = scale.dp(691), miniH = miniW * 9 / 16;
-    final left = creditsActive ? scale.safeHorizontal : 0.0, bottom = creditsActive ? scale.dp(96) : 0.0;
-    final dur = creditsActive ? EvDurations.slow : EvDurations.medium;
-    return LayoutBuilder(builder: (context, constraints) {
-      final full = Offset.zero & constraints.biggest;
-      final target = creditsActive
-          ? Rect.fromLTWH(left, math.max(0.0, full.height - bottom - miniH), miniW, miniH)
-          : full;
-      return TweenAnimationBuilder<Rect?>(
-        tween: RectTween(end: target),
-        duration: dur,
-        curve: EvCurves.out,
-        child: child,
-        builder: (_, rect, video) {
-          final frame = rect!;
-          final radius = scale.dp(28) * ((full.width - frame.width) / math.max(1.0, full.width - miniW)).clamp(0.0, 1.0);
-          final rounded = RRect.fromRectAndRadius(frame, Radius.circular(radius));
-          return Stack(fit: StackFit.expand, children: [
-            // The native video surface occupies this exact rectangle. Never
-            // paint the Flutter backdrop into it, including during animation.
-            if (frame != full) ClipPath(
-              clipper: _OutsideVideoFrame(rounded),
-              child: Stack(fit: StackFit.expand, children: [
-                EvTvCreditsBackdrop(visible: creditsActive, nextEpisode: nextEpisode),
-                if (radius > 0)
-                  Positioned.fromRect(rect: frame, child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(radius),
-                      boxShadow: [BoxShadow(color: const Color.fromRGBO(0, 0, 0, 0.60), offset: Offset(0, scale.dp(8)), blurRadius: scale.dp(12))],
-                    ),
-                  )),
-              ]),
-            ),
-            Positioned.fromRect(
-              key: const Key('ev_tv_credits_video_pos'),
-              rect: frame,
-              child: ClipRRect(
-                key: const Key('ev_tv_credits_video_box'),
-                borderRadius: BorderRadius.circular(radius),
-                clipBehavior: radius > 0 ? Clip.antiAlias : Clip.none,
-                child: Stack(fit: StackFit.expand, children: [
-                  video!,
-                  if (creditsActive)
-                    Positioned(left: scale.dp(18), bottom: scale.dp(15), child: IgnorePointer(child: Container(
-                      key: const Key('ev_tv_credits_mini_badge'),
-                      padding: EdgeInsets.symmetric(horizontal: scale.dp(13), vertical: scale.dp(5)),
-                      decoration: BoxDecoration(color: const Color.fromRGBO(0, 0, 0, 0.65), borderRadius: BorderRadius.circular(999)),
-                      child: Text('片尾继续播放中', style: theme.bodyStyle(scale.auxFont(19), color: const Color(0xFFFFFFFF), height: 1.0)),
-                    ))),
-                ]),
-              ),
-            ),
-          ]);
-        },
-      );
-    });
-  }
-}
-
-class _OutsideVideoFrame extends CustomClipper<Path> {
-  const _OutsideVideoFrame(this.frame);
-  final RRect frame;
-
-  @override
-  Path getClip(Size size) => Path()
-    ..fillType = PathFillType.evenOdd
-    ..addRect(Offset.zero & size)
-    ..addRRect(frame);
-
-  @override
-  bool shouldReclip(_OutsideVideoFrame oldClipper) => oldClipper.frame != frame;
-}
-
-/// Soft upscaled 64px backdrop behind the shrunken credits video (zero real-time blur).
-class EvTvCreditsBackdrop extends StatelessWidget {
-  const EvTvCreditsBackdrop({super.key, required this.visible, required this.nextEpisode});
-  final bool visible;
-  final MediaCard? nextEpisode;
-
-  @override
-  Widget build(BuildContext context) {
-    final ep = nextEpisode;
-    final bg = ep == null ? null : (ep.art.landscape.layers.firstOrNull?.source ?? ep.art.stage.layers.firstOrNull?.source ?? ep.art.backdrops.firstOrNull ?? ep.art.poster.layers.firstOrNull?.source);
-    return IgnorePointer(
-      child: EvTvVisibilityFade(
-        visible: visible && ep != null, duration: EvDurations.slow, curve: EvCurves.soft,
-        child: RepaintBoundary(
-          child: Stack(key: const Key('ev_tv_credits_backdrop'), fit: StackFit.expand, children: [
-            const ColoredBox(color: Color(0xFF09090B)),
-            if (bg != null) ClipRect(child: Transform.scale(scale: 1.15, child: Image(
-              key: ValueKey('ev_tv_credits_bg_${bg.cacheKey}'),
-              image: ResizeImage.resizeIfNeeded(64, null, bg.imageForWidth(64)),
-              fit: BoxFit.cover, filterQuality: FilterQuality.low, errorBuilder: (_, _, _) => const SizedBox.shrink(),
-            ))),
-            const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
-              begin: Alignment.centerLeft, end: Alignment.centerRight, stops: [0, 0.55, 1],
-              colors: [Color.fromRGBO(0, 0, 0, 0.58), Color.fromRGBO(0, 0, 0, 0.80), Color.fromRGBO(0, 0, 0, 0.88)],
-            ))),
-          ]),
-        ),
-      ),
-    );
-  }
-}
-
-/// Right-side next-episode panel with linear 5s countdown ring, 「立即播放」 & 「看完片尾」.
+/// Full-screen credits next-episode overlay: video remains full-screen underneath
+/// (zero shrink/clip/blur) with a solid scrim veil and right-side next-episode card.
 class EvTvCreditsOverlay extends StatefulWidget {
   const EvTvCreditsOverlay({
     super.key, required this.visible, required this.snapshot, required this.onPlayNext, required this.onStay,
@@ -210,12 +97,24 @@ class _EvTvCreditsOverlayState extends State<EvTvCreditsOverlay> with TickerProv
   void _dismissStay() { _ring.stop(); widget.onStay(); }
 
   KeyEventResult _handleKey(bool primary, FocusNode _, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
     widget.onActivity?.call();
-    final a = EvTvGamepadMapper.resolveEvent(event);
-    if (a == EvTvAction.right && primary && evTvFocusUsable(_stayFocus)) { _stayFocus.requestFocus(); return KeyEventResult.handled; }
-    if (a == EvTvAction.left && !primary && evTvFocusUsable(_playFocus)) { _playFocus.requestFocus(); return KeyEventResult.handled; }
-    if (a == EvTvAction.back) { _dismissStay(); return KeyEventResult.handled; }
+    final a = EvTvGamepadMapper.resolveEvent(event, allowRepeat: true);
+    if (a == EvTvAction.right) {
+      if (primary && evTvFocusUsable(_stayFocus)) _stayFocus.requestFocus();
+      return KeyEventResult.handled;
+    }
+    if (a == EvTvAction.left) {
+      if (!primary && evTvFocusUsable(_playFocus)) _playFocus.requestFocus();
+      return KeyEventResult.handled;
+    }
+    if (a == EvTvAction.up || a == EvTvAction.down) {
+      return KeyEventResult.handled;
+    }
+    if (a == EvTvAction.back && event is KeyDownEvent) {
+      _dismissStay();
+      return KeyEventResult.handled;
+    }
     return KeyEventResult.ignored;
   }
 
@@ -226,89 +125,204 @@ class _EvTvCreditsOverlayState extends State<EvTvCreditsOverlay> with TickerProv
   Widget build(BuildContext context) {
     final next = widget.snapshot.nextEpisode;
     if ((!_active && !_animating) || next == null) return const SizedBox.shrink();
-    final theme = EvTheme.of(context), scale = EvTvScale.of(context);
+    final theme = EvTheme.of(context), tokens = EvTvTokens.of(context), scale = EvTvScale.of(context);
     final epNum = next.episodeNumber, rawTitle = next.title.trim();
-    final heading = (epNum != null && epNum > 0)
-        ? (rawTitle.isNotEmpty && !evIsGenericEpisodeTitle(rawTitle, episodeNumber: epNum) ? '第 $epNum 集 · $rawTitle' : '第 $epNum 集')
-        : rawTitle;
-    final still = next.art.landscape.layers.isNotEmpty ? next.art.landscape
-        : next.art.stage.layers.isNotEmpty ? next.art.stage
-        : next.art.backdrops.isNotEmpty ? ArtworkPlan(layers: [ArtworkLayer(source: next.art.backdrops.first, fit: ArtworkFit.cover)], fallbackTitle: next.title)
-        : next.art.poster;
+    final kicker = (epNum != null && epNum > 0) ? '下一集 · 第 $epNum 集' : '下一集';
+    final heading = rawTitle.isNotEmpty
+        ? rawTitle
+        : ((epNum != null && epNum > 0) ? '第 $epNum 集' : '下一集');
     final overview = next.overview?.trim() ?? '';
     final durText = next.duration != null && next.duration! > Duration.zero ? evTvFormatDuration(next.duration!) : '';
-    final ringSz = scale.dp(39), totalSec = math.max(1, (widget.countdownDuration.inMilliseconds / 1000).ceil());
-
-    List<BoxShadow> ringShadows() => [
-      BoxShadow(color: const Color.fromRGBO(255, 255, 255, 0.30), spreadRadius: scale.dp(5)),
-      BoxShadow(color: const Color.fromRGBO(0, 0, 0, 0.45), offset: Offset(0, scale.dp(6)), blurRadius: scale.dp(12)),
-    ];
+    final ringSz = scale.dp(72), totalSec = math.max(1, (widget.countdownDuration.inMilliseconds / 1000).ceil());
+    final ringTrack = tokens.isPaper ? tokens.ink.withValues(alpha: 0.16) : const Color.fromRGBO(255, 255, 255, 0.22);
+    final ringArc = tokens.ink;
+    final unfocusedBg = theme.fill2;
+    final unfocusedBorder = tokens.isPaper ? theme.line : const Color.fromRGBO(255, 255, 255, 0.12);
 
     final panel = RepaintBoundary(
-      child: Column(key: const Key('ev_tv_credits_overlay'), mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('下一集', key: const Key('ev_tv_credits_kicker'),
-          style: theme.bodyStyle(scale.auxFont(20), fontWeight: FontWeight.w700, color: const Color(0xFFF3B48F)).copyWith(letterSpacing: scale.dp(2.4))),
-        SizedBox(height: scale.dp(16)),
-        EvTvArtwork(plan: still, designWidth: 540, width: scale.dp(540), height: scale.dp(540) * 9 / 16,
-          borderRadius: BorderRadius.circular(scale.dp(20)), overrideFit: BoxFit.cover, deferDuringFastScroll: false, fadeIn: false, showFallbackTitle: false),
-        SizedBox(height: scale.dp(22)),
-        Text(heading, key: const Key('ev_tv_credits_title'), maxLines: 2, overflow: TextOverflow.ellipsis,
-          style: theme.displayStyle(scale.displayFont(38), color: const Color(0xFFFFFFFF), height: 1.15)),
-        if (overview.isNotEmpty) ...[
-          SizedBox(height: scale.dp(12)),
-          Text(overview, key: const Key('ev_tv_credits_overview'), maxLines: 2, overflow: TextOverflow.ellipsis,
-            style: theme.bodyStyle(scale.bodyFont(23), color: const Color.fromRGBO(255, 255, 255, 0.78), height: 1.55)),
-        ],
-        if (durText.isNotEmpty) ...[
-          SizedBox(height: scale.dp(8)),
-          Text(durText, style: theme.bodyStyle(scale.auxFont(20), color: const Color.fromRGBO(255, 255, 255, 0.60))),
-        ],
-        SizedBox(height: scale.dp(24)),
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          EvTvFocusable(
-            key: const Key('ev_tv_credits_play_next'), kind: EvTvFocusKind.button, focusNode: _playFocus,
-            semanticLabel: '立即播放下一集', onActivity: widget.onActivity, onKeyEvent: (n, e) => _handleKey(true, n, e),
-            onSelect: () => _trigger(widget.onPlayNext),
-            builder: (_, focused) => AnimatedContainer(
-              duration: EvDurations.fast, curve: EvCurves.out, height: scale.dp(60), padding: EdgeInsets.only(left: scale.dp(13), right: scale.dp(24)),
-              decoration: BoxDecoration(color: const Color(0xFFFFFFFF), borderRadius: BorderRadius.circular(999), boxShadow: focused ? ringShadows() : null),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                SizedBox(key: const Key('ev_tv_credits_countdown_ring'), width: ringSz, height: ringSz, child: AnimatedBuilder(
+      child: EvTvSolidPanel(
+        side: EvTvPanelSide.center,
+        width: scale.dp(820),
+        padding: EdgeInsets.all(scale.dp(40)),
+        child: Column(
+          key: const Key('ev_tv_credits_overlay'),
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              kicker,
+              key: const Key('ev_tv_credits_kicker'),
+              style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w600, color: tokens.accent),
+            ),
+            SizedBox(height: scale.dp(14)),
+            Text(
+              heading,
+              key: const Key('ev_tv_credits_title'),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: tokens.isPaper
+                  ? theme.serifStyle(scale.type.title, fontWeight: FontWeight.w500, color: tokens.ink, height: 1.15)
+                  : theme.displayStyle(scale.type.title, color: tokens.ink, height: 1.15),
+            ),
+            if (overview.isNotEmpty) ...[
+              SizedBox(height: scale.dp(16)),
+              Text(
+                overview,
+                key: const Key('ev_tv_credits_overview'),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: theme.bodyStyle(scale.type.body, color: tokens.inkMuted, height: 1.5),
+              ),
+            ],
+            if (durText.isNotEmpty) ...[
+              SizedBox(height: scale.dp(10)),
+              Text(
+                durText,
+                style: theme.bodyStyle(scale.type.aux, color: tokens.inkMuted),
+              ),
+            ],
+            SizedBox(height: scale.dp(32)),
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              SizedBox(
+                key: const Key('ev_tv_credits_countdown_ring'),
+                width: ringSz,
+                height: ringSz,
+                child: AnimatedBuilder(
                   animation: _ring,
                   builder: (_, _) {
                     final p = (1.0 - _ring.value).clamp(0.0, 1.0), secs = (p * totalSec).ceil().clamp(0, totalSec);
                     return Stack(alignment: Alignment.center, children: [
-                      CustomPaint(size: Size.square(ringSz), painter: EvTvCountdownRingPainter(progress: p, trackColor: const Color.fromRGBO(11, 11, 13, 0.20), arcColor: const Color(0xFF0B0B0D), strokeWidth: math.max(2.0, scale.dp(3.4)))),
-                      Text('$secs', key: const Key('ev_tv_credits_countdown_value'), style: theme.bodyStyle(scale.auxFont(19), fontWeight: FontWeight.w700, color: const Color(0xFF0B0B0D), height: 1.0).copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+                      CustomPaint(
+                        size: Size.square(ringSz),
+                        painter: EvTvCountdownRingPainter(
+                          progress: p,
+                          trackColor: ringTrack,
+                          arcColor: ringArc,
+                          strokeWidth: math.max(2.5, scale.dp(4)),
+                        ),
+                      ),
+                      Text(
+                        '$secs',
+                        key: const Key('ev_tv_credits_countdown_value'),
+                        style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w700, color: tokens.ink, height: 1.0)
+                            .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                      ),
                     ]);
                   },
-                )),
-                SizedBox(width: scale.dp(10)),
-                Text('立即播放', style: theme.bodyStyle(scale.bodyFont(23), fontWeight: FontWeight.w700, color: const Color(0xFF0B0B0D), height: 1.0)),
-              ]),
-            ),
-          ),
-          SizedBox(width: scale.dp(14)),
-          EvTvFocusable(
-            key: const Key('ev_tv_credits_stay'), kind: EvTvFocusKind.button, focusNode: _stayFocus,
-            semanticLabel: '看完片尾', onActivity: widget.onActivity, onKeyEvent: (n, e) => _handleKey(false, n, e),
-            onSelect: _dismissStay,
-            builder: (_, focused) => AnimatedContainer(
-              duration: EvDurations.fast, curve: EvCurves.out, height: scale.dp(60), padding: EdgeInsets.symmetric(horizontal: scale.dp(24)),
-              decoration: BoxDecoration(color: focused ? const Color(0xFFFFFFFF) : const Color.fromRGBO(255, 255, 255, 0.16), borderRadius: BorderRadius.circular(999), boxShadow: focused ? ringShadows() : null),
-              child: Center(child: Text('看完片尾', style: theme.bodyStyle(scale.bodyFont(23), fontWeight: FontWeight.w600, color: focused ? const Color(0xFF0B0B0D) : const Color(0xFFFFFFFF), height: 1.0))),
-            ),
-          ),
-        ]),
-      ]),
+                ),
+              ),
+              SizedBox(width: scale.dp(20)),
+              EvTvFocusable(
+                key: const Key('ev_tv_credits_play_next'),
+                kind: EvTvFocusKind.button,
+                focusNode: _playFocus,
+                autofocus: _active,
+                semanticLabel: '立即播放下一集',
+                onActivity: widget.onActivity,
+                onKeyEvent: (n, e) => _handleKey(true, n, e),
+                onSelect: () => _trigger(widget.onPlayNext),
+                builder: (_, focused) => AnimatedContainer(
+                  duration: EvDurations.fast,
+                  curve: EvCurves.out,
+                  height: scale.dp(72),
+                  padding: EdgeInsets.symmetric(horizontal: scale.dp(28)),
+                  decoration: BoxDecoration(
+                    color: focused ? tokens.focusBg : unfocusedBg,
+                    borderRadius: BorderRadius.circular(999),
+                    border: focused ? null : Border.all(color: unfocusedBorder, width: math.max(1.0, scale.dp(1.5))),
+                    boxShadow: focused ? tokens.focusRing(scale) : null,
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    EvIcon(EvIcons.play, size: scale.dp(26), color: focused ? tokens.focusFg : tokens.ink, forcePaper: tokens.isPaper),
+                    SizedBox(width: scale.dp(10)),
+                    Text(
+                      '立即播放',
+                      style: theme.bodyStyle(
+                        scale.type.label,
+                        fontWeight: FontWeight.w700,
+                        color: focused ? tokens.focusFg : tokens.ink,
+                        height: 1.0,
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
+              SizedBox(width: scale.dp(18)),
+              EvTvFocusable(
+                key: const Key('ev_tv_credits_stay'),
+                kind: EvTvFocusKind.button,
+                focusNode: _stayFocus,
+                semanticLabel: '看完片尾',
+                onActivity: widget.onActivity,
+                onKeyEvent: (n, e) => _handleKey(false, n, e),
+                onSelect: _dismissStay,
+                builder: (_, focused) => AnimatedContainer(
+                  duration: EvDurations.fast,
+                  curve: EvCurves.out,
+                  height: scale.dp(72),
+                  padding: EdgeInsets.symmetric(horizontal: scale.dp(28)),
+                  decoration: BoxDecoration(
+                    color: focused ? tokens.focusBg : unfocusedBg,
+                    borderRadius: BorderRadius.circular(999),
+                    border: focused ? null : Border.all(color: unfocusedBorder, width: math.max(1.0, scale.dp(1.5))),
+                    boxShadow: focused ? tokens.focusRing(scale) : null,
+                  ),
+                  child: Center(
+                    child: Text(
+                      '看完片尾',
+                      style: theme.bodyStyle(
+                        scale.type.label,
+                        fontWeight: FontWeight.w600,
+                        color: focused ? tokens.focusFg : tokens.ink,
+                        height: 1.0,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ]),
+          ],
+        ),
+      ),
     );
 
-    final content = !_animating ? panel : IgnorePointer(
-      ignoring: !_active,
-      child: AnimatedBuilder(animation: _enter, builder: (_, c) => FadeTransition(
-        opacity: _fade, child: Transform.translate(offset: Offset(scale.dp(32) * (1 - _slide.value), scale.dp(18) * (1 - _slide.value)), child: c),
-      ), child: panel),
+    final animatedPanel = !_animating
+        ? panel
+        : IgnorePointer(
+            ignoring: !_active,
+            child: AnimatedBuilder(
+              animation: _enter,
+              builder: (_, c) => FadeTransition(
+                opacity: _fade,
+                child: Transform.translate(
+                  offset: Offset(scale.dp(32) * (1 - _slide.value), scale.dp(18) * (1 - _slide.value)),
+                  child: c,
+                ),
+              ),
+              child: panel,
+            ),
+          );
+
+    return Positioned.fill(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          IgnorePointer(
+            child: FadeTransition(
+              opacity: _fade,
+              child: ColoredBox(
+                key: const Key('ev_tv_credits_scrim'),
+                color: tokens.scrim,
+              ),
+            ),
+          ),
+          Positioned(
+            right: scale.safeHorizontal,
+            bottom: scale.dp(96),
+            child: animatedPanel,
+          ),
+        ],
+      ),
     );
-    return Positioned(left: scale.dp(915), right: scale.safeHorizontal, bottom: scale.dp(96), child: content);
   }
 }
