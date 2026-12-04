@@ -11,7 +11,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('EvTvPlayerPage — C3.1 controls, scrub, audio output & render rules', () {
-    testWidgets('forces Cinema theme, renders top capsule & islands, auto-hides & unmounts after 5s, wakes to remembered button', (tester) async {
+    testWidgets('forces Cinema theme, renders read-only top bar & islands, auto-hides & unmounts after 5s, wakes to remembered button', (tester) async {
       configureTvTestViewport(tester);
       final idle = FakeTvIdle();
       final prefs = FakeTvPreferences(const LocalPreferences(theme: ThemeMode.paper));
@@ -43,9 +43,16 @@ void main() {
       expect(find.byType(BackdropFilter), findsNothing);
       expect(find.byType(ImageFiltered), findsNothing);
 
-      // Top title & technical capsule.
+      // Read-only top bar: title + episode meta, no legacy tech capsule, no focusable nodes.
       expect(find.text('绝命毒师'), findsOneWidget);
-      expect(find.text('115 直连 · 1080p · TrueHD 5.1 → 功放直通'), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_player_tech_capsule')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_player_tech_capsule_text')), findsNothing);
+      final metaText = tester.widget<Text>(find.byKey(const Key('ev_tv_player_subtitle_meta'))).textSpan!.toPlainText();
+      expect(metaText, contains('第 2 季 · 第 5 集'));
+      expect(metaText, contains('破损'));
+      final titleBlock = find.byKey(const Key('ev_tv_player_top_title_block'));
+      expect(titleBlock, findsOneWidget);
+      expect(find.descendant(of: titleBlock, matching: find.byType(Focus)), findsNothing);
 
       // Control islands present; Anime4K/PiP absent.
       expect(find.byKey(const Key('ev_tv_player_island_transport')), findsOneWidget);
@@ -153,7 +160,7 @@ void main() {
       expect(session.seeks, [const Duration(minutes: 16, seconds: 30)]);
     });
 
-    testWidgets('audio output one-click toggle updates tech capsule, button label, and shows toast', (tester) async {
+    testWidgets('audio output one-click toggle updates button label, and shows toast', (tester) async {
       configureTvTestViewport(tester);
       const hdmi = AudioOutputDevice(id: 'hdmi_1', name: '功放', kind: AudioOutputKind.hdmi);
       const bt = AudioOutputDevice(id: 'bt_xm5', name: 'Sony WH-1000XM5', kind: AudioOutputKind.bluetooth);
@@ -193,7 +200,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(session.toggleAudioOutputCalls, 1);
-      expect(find.text('115 直连 · 1080p · TrueHD 5.1 → 本机解码 · 蓝牙耳机'), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_player_tech_capsule')), findsNothing);
       expect(find.text('WH-1000XM5'), findsOneWidget);
       expect(find.text('已切到 Sony WH-1000XM5'), findsOneWidget);
       expect(find.text('本机解码为立体声 · 再按一下切回功放'), findsOneWidget);
@@ -202,7 +209,7 @@ void main() {
       await tester.tap(find.byKey(const Key('ev_tv_player_btn_audio_output')));
       await tester.pumpAndSettle();
       expect(session.toggleAudioOutputCalls, 2);
-      expect(find.text('115 直连 · 1080p · TrueHD 5.1 → 功放直通'), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_player_tech_capsule')), findsNothing);
       expect(find.text('功放'), findsOneWidget);
     });
   });

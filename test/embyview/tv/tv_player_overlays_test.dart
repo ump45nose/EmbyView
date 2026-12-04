@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
+import 'package:moonfin/embyview/ui/tv/focus/ev_tv_focus_style.dart';
 import 'package:moonfin/embyview/ui/tv/player/player.dart';
 
 import 'tv_test_helpers.dart';
@@ -119,6 +121,196 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
       expect(closed, 1);
+    });
+  });
+
+  group('W1.6 Viewing hint layers (pause card & hints, read-only top bar, lock capsule, toast)', () {
+    PlaybackSnapshot snapWith({PlaybackPhase phase = PlaybackPhase.playing, int? speed, ArtworkRef? logo}) {
+      final b = sampleTvEpisodeSnapshot(phase: phase);
+      return PlaybackSnapshot(
+        generation: b.generation, target: b.target, phase: phase, position: b.position, duration: b.duration,
+        bufferedUntil: b.bufferedUntil, downloadSpeedBytesPerSec: speed, quality: b.quality, chapters: b.chapters,
+        audioTracks: b.audioTracks, subtitleTracks: b.subtitleTracks, selectedAudioId: b.selectedAudioId,
+        selectedSubtitleId: b.selectedSubtitleId, previousEpisode: b.previousEpisode, nextEpisode: b.nextEpisode, audioOutput: b.audioOutput,
+        item: MediaCard(
+          id: b.item!.id, kind: b.item!.kind, title: b.item!.title, seriesId: b.item!.seriesId, seriesName: b.item!.seriesName,
+          seasonNumber: b.item!.seasonNumber, episodeNumber: b.item!.episodeNumber, year: 2008, score: 8.9, rating: 'TV-MA',
+          overview: b.item!.overview, duration: b.item!.duration, quality: b.quality, art: CardArtwork(logo: logo),
+        ),
+      );
+    }
+
+    testWidgets('C1.6.1 pause card & 4 edge hints are disjoint at 1.5-3s, hints fade at 3s, pinTransient holds at 10s', (tester) async {
+      configureTvTestViewport(tester);
+      final session = FakeTvQaPlaybackSession(snapWith());
+      final prefs = FakeTvPreferences(const LocalPreferences(theme: ThemeMode.cinema)), accounts = FakeTvAccounts();
+      addTearDown(() async { await session.close(); await prefs.close(); await accounts.close(); });
+
+      await tester.pumpWidget(wrapTvPlayerTest(EvTvPlayerPage(
+        session: session, services: EmbyViewServices(preferences: prefs, accounts: accounts),
+        initialControlsVisible: false, skipOpeningOverlay: true, pauseCardDelay: const Duration(milliseconds: 1500),
+        clock: () => DateTime(2026, 12, 4, 15, 19),
+      )));
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pump();
+      expect(session.pauseCalls, 1);
+
+      await tester.pump(const Duration(milliseconds: 1850));
+      final keys = ['ev_tv_player_pause_card', 'ev_tv_pause_hint_up', 'ev_tv_pause_hint_left', 'ev_tv_pause_hint_right', 'ev_tv_pause_hint_down'];
+      final rects = [for (final k in keys) tester.getRect(find.byKey(Key(k)))];
+      expect(tester.widget<FadeTransition>(find.byKey(const Key('ev_tv_pause_hints_fade'))).opacity.value, closeTo(1.0, 0.01));
+      for (var i = 0; i < rects.length; i++) {
+        for (var j = i + 1; j < rects.length; j++) {
+          expect(rects[i].overlaps(rects[j]), isFalse, reason: '${keys[i]} overlaps ${keys[j]}');
+        }
+      }
+
+      await tester.pump(const Duration(milliseconds: 1400));
+      await tester.pump();
+      expect(find.byKey(const Key('ev_tv_pause_hints')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_player_pause_card')), findsOneWidget);
+
+      session.setQaFlags(const EvTvPlayerQaFlags(pinTransient: true));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 10));
+      expect(find.byKey(const Key('ev_tv_pause_hints')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_player_pause_card')), findsOneWidget);
+    });
+
+    testWidgets('C1.6.2 & C1.6.3 paper pause card uses serif #141413 without logo; cinema shows logo; zero focusables', (tester) async {
+      configureTvTestViewport(tester);
+      final session = FakeTvPlaybackSession(snapWith(phase: PlaybackPhase.paused, logo: SpyArtworkRef('bb_logo')));
+      final prefs = FakeTvPreferences(const LocalPreferences(theme: ThemeMode.paper)), accounts = FakeTvAccounts();
+      addTearDown(() async { await session.close(); await prefs.close(); await accounts.close(); });
+
+      await tester.pumpWidget(wrapTvPlayerTest(EvTvPlayerPage(
+        session: session, services: EmbyViewServices(preferences: prefs, accounts: accounts),
+        initialControlsVisible: false, skipOpeningOverlay: true, pauseCardDelay: const Duration(milliseconds: 100),
+      )));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+
+      final titleText = tester.widget<Text>(find.byKey(const Key('ev_tv_player_pause_title')));
+      expect(titleText.style?.fontFamily, EvTheme.paper.serifFamily);
+      expect(titleText.style?.color, const Color(0xFF141413));
+      expect(find.byType(Image), findsNothing);
+      expect(find.byKey(const Key('ev_tv_player_pause_paper_surface')), findsOneWidget);
+
+      final overlay = find.byKey(const Key('ev_tv_player_pause_overlay'));
+      expect(find.descendant(of: overlay, matching: find.byType(Focus)), findsNothing);
+      expect(find.descendant(of: overlay, matching: find.byType(EvTvFocusable)), findsNothing);
+
+      await prefs.update(const LocalPreferences(theme: ThemeMode.cinema));
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_player_pause_paper_surface')), findsNothing);
+    });
+
+    testWidgets('C1.6.4 buffering + always shows speed once; bufferingOnly hides speed when playing', (tester) async {
+      configureTvTestViewport(tester);
+      final speed = (18.4 * 1024 * 1024).round();
+      final session = FakeTvQaPlaybackSession(snapWith(phase: PlaybackPhase.buffering, speed: speed), initialFlags: const EvTvPlayerQaFlags(pinTransient: true));
+      final prefs = FakeTvPreferences(const LocalPreferences(downloadSpeedDisplay: DownloadSpeedDisplayMode.always)), accounts = FakeTvAccounts();
+      addTearDown(() async { await session.close(); await prefs.close(); await accounts.close(); });
+
+      await tester.pumpWidget(wrapTvPlayerTest(EvTvPlayerPage(
+        session: session, services: EmbyViewServices(preferences: prefs, accounts: accounts),
+        initialControlsVisible: false, skipOpeningOverlay: true,
+      )));
+      await tester.pump();
+      expect(find.text('18.4 MB/s'), findsOneWidget);
+      expect(find.text('正在缓冲…'), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_player_tech_capsule')), findsNothing);
+
+      await prefs.update(const LocalPreferences(downloadSpeedDisplay: DownloadSpeedDisplayMode.bufferingOnly));
+      session.emit(snapWith(phase: PlaybackPhase.playing, speed: speed));
+      await tester.pump();
+      expect(find.text('18.4 MB/s'), findsNothing);
+      expect(find.byKey(const Key('ev_tv_player_buffering_capsule')), findsNothing);
+    });
+
+    testWidgets('C1.6.5 locked hides speed, shows single lock capsule, pokes reset timer, unlock toast at 88du', (tester) async {
+      configureTvTestViewport(tester);
+      var now = DateTime(2026, 12, 4, 16, 0, 0);
+      final session = FakeTvPlaybackSession(snapWith(speed: (18.4 * 1024 * 1024).round()));
+      final prefs = FakeTvPreferences(const LocalPreferences(downloadSpeedDisplay: DownloadSpeedDisplayMode.always)), accounts = FakeTvAccounts();
+      addTearDown(() async { await session.close(); await prefs.close(); await accounts.close(); });
+
+      await tester.pumpWidget(wrapTvPlayerTest(EvTvPlayerPage(
+        session: session, services: EmbyViewServices(preferences: prefs, accounts: accounts),
+        initialControlsVisible: false, skipOpeningOverlay: true, clock: () => now,
+      )));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_tv_player_speed_capsule')), findsOneWidget);
+
+      final ctrl = tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller;
+      expect(ctrl.open(const EvTvPlayerSurface.locked()), isTrue);
+      await tester.pump();
+      expect(find.byKey(const Key('ev_tv_player_speed_capsule')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_lock_capsule')), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 2000));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(find.byKey(const Key('ev_tv_lock_capsule')), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 1500));
+      expect(find.byKey(const Key('ev_tv_lock_capsule')), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 1000));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_tv_lock_capsule')), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      now = now.add(const Duration(milliseconds: 400));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(ctrl.surface.value.isNone, isTrue);
+      expect(find.text('已解除锁定'), findsOneWidget);
+      expect(tester.getRect(find.byKey(const Key('ev_tv_player_toast'))).top, closeTo(88.0, 1.0));
+    });
+
+    testWidgets('C1.6.6 dual-theme min font check (>= 28du) for pause card, top bar, lock capsule & toast', (tester) async {
+      configureTvTestViewport(tester);
+      final speed = (18.4 * 1024 * 1024).round();
+      for (final mode in [ThemeMode.cinema, ThemeMode.paper]) {
+        final session = FakeTvQaPlaybackSession(snapWith(phase: PlaybackPhase.paused, speed: speed), initialFlags: const EvTvPlayerQaFlags(pinTransient: true));
+        final prefs = FakeTvPreferences(LocalPreferences(theme: mode, downloadSpeedDisplay: DownloadSpeedDisplayMode.always)), accounts = FakeTvAccounts();
+        final ctrl = EvTvPlayerController(
+          session: session, services: EmbyViewServices(preferences: prefs, accounts: accounts),
+          initialControlsVisible: false, skipOpeningOverlay: true, pauseCardDelay: const Duration(milliseconds: 100),
+        );
+        await tester.pumpWidget(wrapTvPlayerTest(Stack(key: ValueKey('min_font_${mode.name}'), fit: StackFit.expand, children: [
+          EvTvPauseOverlay(controller: ctrl),
+          Positioned(left: 96, right: 96, top: 54, child: EvTvPlayerTopBar(controller: ctrl)),
+          EvTvLockCapsule(controller: ctrl),
+          EvTvPlayerToast(controller: ctrl),
+          EvTvSeekFeedbackOverlay(controller: ctrl),
+        ]), themeMode: mode));
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pump();
+        expect(find.byKey(const Key('ev_tv_player_pause_card')), findsOneWidget);
+        expectTvMinFont(tester);
+
+        session.emit(snapWith(phase: PlaybackPhase.buffering, speed: speed));
+        ctrl.open(const EvTvPlayerSurface.bottomBar());
+        ctrl.showToast('测试提示', subtitle: '副标题');
+        await tester.pump();
+        expect(find.byKey(const Key('ev_tv_player_top_bar')), findsOneWidget);
+        expectTvMinFont(tester);
+
+        ctrl.close();
+        ctrl.open(const EvTvPlayerSurface.locked());
+        await tester.pump();
+        expect(find.byKey(const Key('ev_tv_lock_capsule')), findsOneWidget);
+        expectTvMinFont(tester);
+
+        ctrl.dispose();
+        await session.close();
+        await prefs.close();
+        await accounts.close();
+      }
     });
   });
 }

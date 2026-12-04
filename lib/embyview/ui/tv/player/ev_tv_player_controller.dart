@@ -1024,41 +1024,6 @@ class EvTvPlayerController {
   }
 }
 
-/// Formats top-right technical capsule (`115 直连 · 1080p · TrueHD 5.1 → 功放直通`).
-String evTvPlayerTechCapsuleText(PlaybackSnapshot snap) {
-  final origin = snap.stats?.origin ?? snap.quality?.origin, rawRes = snap.quality?.resolution?.trim();
-  final h = snap.stats?.videoHeight ?? 0, w = snap.stats?.videoWidth ?? 0;
-  final res = (rawRes != null && rawRes.isNotEmpty) ? rawRes : (h >= 2000 || w >= 3800 ? '4K' : h >= 1000 || w >= 1900 ? '1080p' : h >= 680 || w >= 1200 ? '720p' : null);
-  final vr = evNormalizeVideoRange(snap.quality?.videoRange ?? snap.stats?.videoRange);
-  final audio = _audioSpec(snap), dest = _audioDest(snap.audioOutput);
-  final audioLine = audio != null && dest != null ? '$audio → $dest' : (audio ?? dest);
-  return [
-    if (origin == MediaOrigin.direct115) '115 直连' else if (origin == MediaOrigin.nasLocal) '本地',
-    ?res, ?vr, ?audioLine,
-  ].join(' · ');
-}
-
-String? _audioSpec(PlaybackSnapshot snap) {
-  final q = snap.quality?.audioLabel?.trim();
-  if (q != null && q.isNotEmpty) return q;
-  final tr = (snap.selectedAudioId != null ? snap.audioTracks.where((t) => t.id == snap.selectedAudioId).firstOrNull : null) ?? snap.audioTracks.firstOrNull;
-  final c = (snap.stats?.audioCodec ?? tr?.format)?.trim() ?? '', l = (snap.stats?.audioChannelLayout ?? tr?.layout)?.trim() ?? '';
-  final s = [if (c.isNotEmpty) c, if (l.isNotEmpty) l].join(' ').trim();
-  return s.isNotEmpty ? s : (tr != null && tr.name.trim().isNotEmpty ? tr.name.trim() : null);
-}
-
-String? _audioDest(AudioOutputSnapshot out) {
-  final dev = out.current;
-  if (dev == null) return null;
-  return switch (dev.kind) {
-    AudioOutputKind.hdmi => out.delivery == AudioDelivery.decoded ? '本机解码 · 功放' : '功放直通',
-    AudioOutputKind.bluetooth => out.delivery == AudioDelivery.passthrough ? '蓝牙直通' : '本机解码 · 蓝牙耳机',
-    AudioOutputKind.speaker => '本机解码 · 扬声器',
-    AudioOutputKind.other || AudioOutputKind.unknown =>
-      out.delivery == AudioDelivery.passthrough ? '${dev.name.isNotEmpty ? dev.name : '外接输出'}直通' : '本机解码 · ${dev.name.isNotEmpty ? dev.name : '默认输出'}',
-  };
-}
-
 final RegExp _kBtBrandPrefix = RegExp(
   r'^(?:Sony|Apple|Bose|Samsung|JBL|Sennheiser|Xiaomi|Huawei|Edifier|Anker|Marshall|Beats)\s+',
   caseSensitive: false,
