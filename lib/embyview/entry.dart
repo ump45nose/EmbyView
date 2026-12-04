@@ -42,6 +42,7 @@ import 'ui/tv/focus/ev_tv_hold_scroll.dart';
 import 'ui/tv/kit/ev_tv_shader_warmup.dart';
 import 'ui/tv/learning/learning.dart';
 import 'ui/tv/login/login.dart';
+import 'ui/tv/player/drawer/ev_tv_player_drawer_shell.dart';
 import 'ui/tv/qa/qa.dart';
 import 'ui/tv/shell/shell.dart';
 import 'prefs/account_idle.dart';
@@ -158,13 +159,50 @@ final embyViewRegistration = _registerStageFive(
 );
 final embyViewTvRegistration = _registerTv(
   EmbyViewRegistration()
-    ..tvPlayer = ((context, session, {origin, art}) => EvTvQaPlayerHost(
-      session: session,
-      services: EvTvScope.maybeOf(context)?.services ?? installedEmbyViewEntry?.services,
-      art: art,
-    ))
+    ..tvPlayer = ((context, session, {origin, art}) {
+      final base = EvTvScope.maybeOf(context)?.services ?? installedEmbyViewEntry?.services;
+      final qa = base == null ? null : (EvTvQa.servicesFor(base) ?? base);
+      final subs = qa?.subtitles;
+      final wrapped = qa == null || subs == null
+          ? qa
+          : EmbyViewServices(
+              preferences: qa.preferences,
+              accounts: qa.accounts,
+              sessionId: qa.sessionId,
+              data: qa.data,
+              playback: qa.playback,
+              immersion: qa.immersion,
+              subtitles: _TvQaUnwrapSubtitles(subs),
+              learning: qa.learning,
+              openPlayer: qa.openPlayer,
+              voice: qa.voice,
+              idle: qa.idle,
+            );
+      return EvTvQaPlayerHost(
+        session: session,
+        services: wrapped,
+        art: art,
+      );
+    })
     ..stageTwoSubtitles = (services) => services.subtitles,
 );
+
+class _TvQaUnwrapSubtitles implements EmbyViewSubtitles {
+  const _TvQaUnwrapSubtitles(this._inner);
+  final EmbyViewSubtitles _inner;
+
+  @override bool get supportsLocalAsr => _inner.supportsLocalAsr;
+  @override Future<MediaDirectoryVerification> verifyMediaDirectory(String itemId, {String? mediaSourceId}) =>
+      _inner.verifyMediaDirectory(itemId, mediaSourceId: mediaSourceId);
+  @override Future<SubtitleAvailability> availability(String itemId) => _inner.availability(itemId);
+  @override SubtitlePanel bind(PlaybackSession session) =>
+      _inner.bind(session is EvTvQaSession ? session.real : session);
+  @override Future<SeasonQuote> quoteSeason(String seriesId, String seasonId) => _inner.quoteSeason(seriesId, seasonId);
+  @override Future<String> queueSeason(SeasonQuote quote) => _inner.queueSeason(quote);
+  @override Future<AiUsage> usage() => _inner.usage();
+  @override Stream<List<SeasonJob>> get jobs => _inner.jobs;
+  @override Future<void> cancelJob(String jobId, {String? episodeId}) => _inner.cancelJob(jobId, episodeId: episodeId);
+}
 
 EvLoginBackend? _createTvLoginBackend() {
   final di = GetIt.instance;
@@ -434,6 +472,7 @@ Widget _buildTvAppHost(
 
 EmbyViewRegistration _registerTv(EmbyViewRegistration registration) {
   evTvRegisterLearningSlots();
+  evTvRegisterPlayerDrawerSlots();
   if (isEmbyViewTv) {
     unawaited(EvTvQa.attach());
   }

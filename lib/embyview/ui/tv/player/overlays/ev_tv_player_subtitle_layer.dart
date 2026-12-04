@@ -163,10 +163,7 @@ class _EvTvPlayerSubtitleLayerState extends State<EvTvPlayerSubtitleLayer> {
     final showControls = surf.kind == EvTvSurfaceKind.scrub ||
         surf.kind == EvTvSurfaceKind.bottomBar ||
         surf.kind == EvTvSurfaceKind.bottomPopup;
-    final bottomDu = c.subtitleBottomOverrideDu.value ??
-        (surf.kind == EvTvSurfaceKind.topDrawer
-            ? 740.0
-            : (showControls ? 220.0 : 64.0));
+    final bottomDu = c.subtitleBottomOverrideDu.value ?? (showControls ? 220.0 : 64.0);
     final baseSafe = c.subtitleSafeInsetsDu.value;
     final avoidSkipIntro = c.introPromptActive &&
         (surf.isNone || surf.kind == EvTvSurfaceKind.bottomBar) &&

@@ -33,7 +33,7 @@ class EvTvPlayerTopBar extends StatelessWidget {
           listenable: Listenable.merge([controller.surface, controller.snapshot, controller.qaFlags]),
           builder: (_, _) {
             final surface = controller.surface.value;
-            if (surface.isLocked) return const SizedBox.shrink();
+            if (surface.isLocked || surface.kind == EvTvSurfaceKind.topDrawer) return const SizedBox.shrink();
             final snap = controller.snapshot.value;
             final showTitle = surface.kind == EvTvSurfaceKind.scrub || surface.kind == EvTvSurfaceKind.bottomBar || surface.kind == EvTvSurfaceKind.bottomPopup;
             final isBuffering = snap.phase == PlaybackPhase.buffering;

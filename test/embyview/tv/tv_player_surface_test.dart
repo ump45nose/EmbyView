@@ -123,20 +123,20 @@ void main() {
       final posMenu = tester.widget<AnimatedPositioned>(find.byKey(const Key('ev_tv_player_subtitle_pos')));
       expect(posMenu.right, closeTo(48 + 686, 1));
 
-      // Opening episodes drawer moves subtitle above drawer (bottom = 740).
+      // Opening episodes top drawer keeps subtitle at bottom (bottom = 64).
       state.controller.openDrawer(EvTvPlayerDrawerKind.episodes);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('slot_drawer_episodes')), findsOneWidget);
       final posDrawer = tester.widget<AnimatedPositioned>(find.byKey(const Key('ev_tv_player_subtitle_pos')));
-      expect(posDrawer.bottom, closeTo(740, 1));
+      expect(posDrawer.bottom, closeTo(64, 1));
 
-      // Entering learning mode activates learning slots, hides Speed, simplifies Episodes/Chapters to icons.
+      // Entering learning mode activates learning slots and keeps Speed visible.
       state.controller.setLearningMode(true);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('slot_learn_ctrls')), findsOneWidget);
       expect(find.byKey(const Key('slot_learn_sub')), findsOneWidget);
       expect(find.byKey(const Key('slot_learn_overlay')), findsOneWidget);
-      expect(find.byKey(const Key('ev_tv_player_btn_speed')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_player_btn_speed')), findsOneWidget);
       expect(find.text('S02E05'), findsNothing);
       expect(find.text('CH03'), findsNothing);
     });

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -6,7 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/player/player.dart';
-import 'package:moonfin/embyview/ui/tv/shell/ev_tv_nav.dart';
+
+import 'tv_test_helpers.dart';
 
 final Uint8List _kPng1x1 = Uint8List.fromList(const [
   0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
@@ -19,669 +21,1186 @@ final Uint8List _kPng1x1 = Uint8List.fromList(const [
 
 class _FakeArt implements ArtworkRef {
   _FakeArt(this.id);
-  @override final String id;
-  @override String get cacheKey => 'fake_$id';
-  @override ImageProvider<Object> get image => MemoryImage(_kPng1x1);
-  @override ImageProvider<Object> imageForWidth(int physicalWidth) { requestedWidths.add(physicalWidth); return MemoryImage(_kPng1x1); }
-  final List<int> requestedWidths = [];
-  @override double? get aspectRatio => 16 / 9;
-  @override int? get width => 1920;
-  @override int? get height => 1080;
+  @override
+  final String id;
+  @override
+  String get cacheKey => 'fake_$id';
+  @override
+  ImageProvider<Object> get image => MemoryImage(_kPng1x1);
+  @override
+  ImageProvider<Object> imageForWidth(int physicalWidth) => MemoryImage(_kPng1x1);
+  @override
+  double? get aspectRatio => 16 / 9;
+  @override
+  int? get width => 1920;
+  @override
+  int? get height => 1080;
 }
 
 class _FakePrefs extends Fake implements EmbyViewPreferences {
-  _FakePrefs([this._current = const LocalPreferences()]);
+  _FakePrefs({ThemeMode themeMode = ThemeMode.cinema})
+    : _current = LocalPreferences(theme: themeMode);
   LocalPreferences _current;
   final _ctrl = StreamController<LocalPreferences>.broadcast(sync: true);
-  final List<LocalPreferences> updated = [];
-  @override LocalPreferences get current => _current;
-  @override Stream<LocalPreferences> get changes => _ctrl.stream;
-  @override Future<void> update(LocalPreferences value) async { _current = value; updated.add(value); _ctrl.add(value); }
+  @override
+  LocalPreferences get current => _current;
+  @override
+  Stream<LocalPreferences> get changes => _ctrl.stream;
+  @override
+  Future<void> update(LocalPreferences value) async {
+    _current = value;
+    _ctrl.add(value);
+  }
   Future<void> close() => _ctrl.close();
 }
 
 class _FakeAccounts extends Fake implements EmbyViewAccounts {
   final _ctrl = StreamController<AccountSnapshot>.broadcast(sync: true);
-  @override AccountSnapshot get snapshot => const AccountSnapshot(phase: AccountPhase.signedIn);
-  @override Stream<AccountSnapshot> get changes => _ctrl.stream;
-  @override Stream<ConnectionNoticeEvent> get connectionNotices => const Stream.empty();
+  @override
+  AccountSnapshot get snapshot => const AccountSnapshot(phase: AccountPhase.signedIn);
+  @override
+  Stream<AccountSnapshot> get changes => _ctrl.stream;
+  @override
+  Stream<ConnectionNoticeEvent> get connectionNotices => const Stream.empty();
   Future<void> close() => _ctrl.close();
-}
-
-class _FakeVoice implements VoiceInput {
-  _FakeVoice({this.failStart = false});
-  final bool failStart;
-  VoiceSnapshot _snap = const VoiceSnapshot();
-  final _ctrl = StreamController<VoiceSnapshot>.broadcast(sync: true);
-  int startCalls = 0, cancelCalls = 0;
-
-  void emit(VoiceSnapshot s) { _snap = s; _ctrl.add(s); }
-  @override VoiceSnapshot get snapshot => _snap;
-  @override Stream<VoiceSnapshot> get changes => _ctrl.stream;
-  @override Future<List<VoiceLocale>> locales() async => const [VoiceLocale(id: 'zh-CN', label: '中文')];
-  @override Future<void> start({String? localeId}) async {
-    startCalls++;
-    if (failStart) {
-      emit(const VoiceSnapshot(phase: VoicePhase.failed, revision: 1, failureKind: VoiceFailureKind.unavailable));
-      return;
-    }
-    emit(const VoiceSnapshot(phase: VoicePhase.listening, revision: 1));
-  }
-  @override Future<void> stop() async {}
-  @override Future<void> cancel() async { cancelCalls++; }
-  Future<void> close() => _ctrl.close();
-}
-
-class _FakeSubtitlePanel implements SubtitlePanel {
-  _FakeSubtitlePanel(this._snap, {this.searchGroups = const []});
-  SubtitleSnapshot _snap;
-  List<SubtitleSearchGroup> searchGroups;
-  final _ctrl = StreamController<SubtitleSnapshot>.broadcast(sync: true);
-  final List<String?> searchQueries = [];
-  final List<SubtitleCandidate> usedCandidates = [];
-  final List<String> translatedIds = [], alignedIds = [], retriedIds = [];
-  int startAiCalls = 0, cancelAiCalls = 0;
-
-  void emit(SubtitleSnapshot next) { _snap = next; _ctrl.add(next); }
-  @override SubtitleSnapshot get snapshot => _snap;
-  @override Stream<SubtitleSnapshot> get changes => _ctrl.stream;
-  @override Future<List<SubtitleSearchGroup>> search(String? text) async { searchQueries.add(text); return searchGroups; }
-  @override Future<void> useCandidate(SubtitleCandidate candidate) async { usedCandidates.add(candidate); }
-  @override Future<void> startAi() async { startAiCalls++; }
-  @override Future<void> cancelAi() async { cancelAiCalls++; }
-  @override Future<void> translate(String trackId) async { translatedIds.add(trackId); }
-  @override Future<void> align(String trackId) async { alignedIds.add(trackId); }
-  @override Future<void> retrySave(String trackId) async { retriedIds.add(trackId); }
-  @override Future<void> close() async { if (!_ctrl.isClosed) await _ctrl.close(); }
-}
-
-class _FakeSubtitles implements EmbyViewSubtitles {
-  _FakeSubtitles(this.panel, {this.supportsLocalAsr = false});
-  final _FakeSubtitlePanel panel;
-  @override final bool supportsLocalAsr;
-  @override Future<MediaDirectoryVerification> verifyMediaDirectory(String itemId, {String? mediaSourceId}) async => const MediaDirectoryVerification();
-  @override Future<SubtitleAvailability> availability(String itemId) async => const SubtitleAvailability();
-  @override SubtitlePanel bind(PlaybackSession session) => panel;
-  @override Future<SeasonQuote> quoteSeason(String seriesId, String seasonId) => throw UnimplementedError();
-  @override Future<String> queueSeason(SeasonQuote quote) => throw UnimplementedError();
-  @override Future<AiUsage> usage() async => const AiUsage(month: '2026-12');
-  @override Stream<List<SeasonJob>> get jobs => const Stream.empty();
-  @override Future<void> cancelJob(String jobId, {String? episodeId}) async {}
 }
 
 class _FakeData extends Fake implements EmbyViewData {
-  _FakeData({this.seasonList = const [], this.episodesBySeason = const {}, this.personList = const []});
+  _FakeData({
+    this.seasonList = const [],
+    this.episodesBySeason = const {},
+    this.personList = const [],
+    this.personDetails = const {},
+    this.detailById = const {},
+    this.failPersonOnce = false,
+    this.peopleCompleter,
+  });
+
   final List<SeasonSummary> seasonList;
   final Map<String, List<EpisodeCard>> episodesBySeason;
   final List<PersonCredit> personList;
+  final Map<String, PersonDetail> personDetails;
+  final Map<String, MediaDetail> detailById;
+  bool failPersonOnce;
+  final Completer<List<PersonCredit>>? peopleCompleter;
+  int personCalls = 0;
+  final List<String> detailCalls = [];
 
-  @override Future<MediaDetail> detail(String itemId) async => MediaDetail(card: MediaCard(id: itemId, title: '绝命毒师', kind: MediaKind.episode, seriesId: 's_bb', seasonId: 'sea_2'));
-  @override Future<List<SeasonSummary>> seasons(String seriesId) async => seasonList;
-  @override Future<SeasonEpisodes> episodes(String seriesId, String seasonId) async {
-    final s = seasonList.firstWhere((e) => e.id == seasonId, orElse: () => SeasonSummary(id: seasonId, name: '第 1 季', total: 0));
-    return SeasonEpisodes(season: s, episodes: episodesBySeason[seasonId] ?? const [], playedCount: 0);
+  @override
+  Future<MediaDetail> detail(String itemId) async {
+    detailCalls.add(itemId);
+    final custom = detailById[itemId];
+    if (custom != null) return custom;
+    return MediaDetail(
+      card: MediaCard(
+        id: itemId,
+        title: '绝命毒师',
+        kind: MediaKind.episode,
+        seriesId: 's_bb',
+        seasonId: 'sea_2',
+      ),
+    );
   }
-  @override Future<List<PersonCredit>> people(String itemId) async => personList;
+
+  @override
+  Future<List<SeasonSummary>> seasons(String seriesId) async => seasonList;
+
+  @override
+  Future<SeasonEpisodes> episodes(String seriesId, String seasonId) async {
+    final s = seasonList.firstWhere(
+      (e) => e.id == seasonId,
+      orElse: () => SeasonSummary(id: seasonId, name: '第 1 季', total: 0),
+    );
+    return SeasonEpisodes(
+      season: s,
+      episodes: episodesBySeason[seasonId] ?? const [],
+      playedCount: 0,
+    );
+  }
+
+  @override
+  Future<List<PersonCredit>> people(String itemId) async {
+    if (peopleCompleter != null) return peopleCompleter!.future;
+    return personList;
+  }
+
+  @override
+  Future<PersonDetail> person(
+    String personId, {
+    String? name,
+    String? roleHint,
+    MediaCard? sourceItem,
+  }) async {
+    personCalls++;
+    if (failPersonOnce) {
+      failPersonOnce = false;
+      throw const EmbyViewFailure('连接超时');
+    }
+    return personDetails[personId] ??
+        PersonDetail(id: personId, name: name ?? '演职员 $personId');
+  }
 }
 
 class _FakeSession implements PlaybackSession, PlaybackQueueControl {
   _FakeSession(this._snap);
   PlaybackSnapshot _snap;
   final _ctrl = StreamController<PlaybackSnapshot>.broadcast(sync: true);
-  final List<String?> selectedSubs = [];
-  final List<String> selectedAudios = [], selectedOutputs = [], playedEpisodes = [];
-  final List<double> setSpeeds = [];
+  final List<String> playedEpisodes = [];
   final List<Duration> seeks = [];
-  int openBtSettingsCalls = 0;
+  int pauseCalls = 0;
+  int resumeCalls = 0;
 
-  void emit(PlaybackSnapshot next) { _snap = next; _ctrl.add(next); }
-  @override PlaybackSnapshot get snapshot => _snap;
-  @override Stream<PlaybackSnapshot> get changes => _ctrl.stream;
-  @override Widget videoSurface({Key? key}) => ColoredBox(key: key, color: const Color(0xFF101014));
-  @override Future<void> resume() async {}
-  @override Future<void> pause() async {}
-  @override Future<void> seek(Duration position) async { seeks.add(position); }
-  @override Future<void> seekBy(Duration delta) async {}
-  @override Future<void> setVolume(double fraction) async {}
-  @override Future<void> setMuted(bool muted) async {}
-  @override Future<void> setPlaybackSpeed(double speed) async { setSpeeds.add(speed); }
-  @override Future<void> setZoomMode(VideoZoomMode mode) async {}
-  @override Future<void> setNativeSubtitlesSuppressed(bool suppressed) async {}
-  @override Future<void> setLearningCapture({required bool enabled, required bool hideNative}) async {}
-  @override Future<void> selectAudio(String trackId) async { selectedAudios.add(trackId); }
-  @override Future<void> selectSubtitle(String? trackId) async {
-    selectedSubs.add(trackId);
-    emit(PlaybackSnapshot(
-      generation: _snap.generation, target: _snap.target, item: _snap.item, phase: _snap.phase,
-      position: _snap.position, duration: _snap.duration, chapters: _snap.chapters,
-      audioTracks: _snap.audioTracks, subtitleTracks: _snap.subtitleTracks,
-      selectedAudioId: _snap.selectedAudioId, selectedSubtitleId: trackId,
-      secondarySubtitleId: _snap.secondarySubtitleId, subtitleOverlayId: trackId,
-      playbackSpeed: _snap.playbackSpeed, audioOutput: _snap.audioOutput,
-      previousEpisode: _snap.previousEpisode, nextEpisode: _snap.nextEpisode,
-    ));
+  void emit(PlaybackSnapshot next) {
+    _snap = next;
+    _ctrl.add(next);
   }
-  @override Future<void> selectSecondarySubtitle(String? trackId) async {}
-  @override Future<void> setAnime4k(bool enabled) async {}
-  @override Future<void> setAnime4kComparison(double? split) async {}
-  @override Future<void> setPictureInPicture(bool enabled) async {}
-  @override Future<void> setFullscreen(bool enabled) async {}
-  @override Future<void> skipIntro() async {}
-  @override Future<void> toggleAudioOutput() async {}
-  @override Future<void> selectAudioOutput(String deviceId) async { selectedOutputs.add(deviceId); }
-  @override Future<void> openAudioOutputSettings() async { openBtSettingsCalls++; }
-  @override Future<void> playNext({bool finishCurrent = false}) async {}
-  @override Future<void> playPrevious() async {}
-  @override Future<bool> playEpisode(String itemId) async { playedEpisodes.add(itemId); return true; }
-  @override Future<void> dismissCreditsPrompt() async {}
-  @override Future<ThumbnailFrame?> thumbnailAt(Duration position) async => null;
-  @override Future<void> retryOpen() async {}
-  @override Future<void> close() async { if (!_ctrl.isClosed) await _ctrl.close(); }
+
+  PlaybackSnapshot _copyPhase(PlaybackPhase phase) => PlaybackSnapshot(
+    generation: _snap.generation,
+    target: _snap.target,
+    item: _snap.item,
+    phase: phase,
+    position: _snap.position,
+    duration: _snap.duration,
+    chapters: _snap.chapters,
+    audioTracks: _snap.audioTracks,
+    subtitleTracks: _snap.subtitleTracks,
+    selectedAudioId: _snap.selectedAudioId,
+    selectedSubtitleId: _snap.selectedSubtitleId,
+    secondarySubtitleId: _snap.secondarySubtitleId,
+    subtitleOverlayId: _snap.subtitleOverlayId,
+    playbackSpeed: _snap.playbackSpeed,
+    audioOutput: _snap.audioOutput,
+    previousEpisode: _snap.previousEpisode,
+    nextEpisode: _snap.nextEpisode,
+  );
+
+  @override
+  PlaybackSnapshot get snapshot => _snap;
+  @override
+  Stream<PlaybackSnapshot> get changes => _ctrl.stream;
+  @override
+  Widget videoSurface({Key? key}) => ColoredBox(key: key, color: const Color(0xFF101014));
+  @override
+  Future<void> resume() async {
+    resumeCalls++;
+    emit(_copyPhase(PlaybackPhase.playing));
+  }
+  @override
+  Future<void> pause() async {
+    pauseCalls++;
+    emit(_copyPhase(PlaybackPhase.paused));
+  }
+  @override
+  Future<void> seek(Duration position) async => seeks.add(position);
+  @override
+  Future<void> seekBy(Duration delta) async {}
+  @override
+  Future<void> setVolume(double fraction) async {}
+  @override
+  Future<void> setMuted(bool muted) async {}
+  @override
+  Future<void> setPlaybackSpeed(double speed) async {}
+  @override
+  Future<void> setZoomMode(VideoZoomMode mode) async {}
+  @override
+  Future<void> setNativeSubtitlesSuppressed(bool suppressed) async {}
+  @override
+  Future<void> setLearningCapture({required bool enabled, required bool hideNative}) async {}
+  @override
+  Future<void> selectAudio(String trackId) async {}
+  @override
+  Future<void> selectSubtitle(String? trackId) async {}
+  @override
+  Future<void> selectSecondarySubtitle(String? trackId) async {}
+  @override
+  Future<void> setAnime4k(bool enabled) async {}
+  @override
+  Future<void> setAnime4kComparison(double? split) async {}
+  @override
+  Future<void> setPictureInPicture(bool enabled) async {}
+  @override
+  Future<void> setFullscreen(bool enabled) async {}
+  @override
+  Future<void> skipIntro() async {}
+  @override
+  Future<void> toggleAudioOutput() async {}
+  @override
+  Future<void> selectAudioOutput(String deviceId) async {}
+  @override
+  Future<void> openAudioOutputSettings() async {}
+  @override
+  Future<void> playNext({bool finishCurrent = false}) async {}
+  @override
+  Future<void> playPrevious() async {}
+  @override
+  Future<bool> playEpisode(String itemId) async {
+    playedEpisodes.add(itemId);
+    return true;
+  }
+  @override
+  Future<void> dismissCreditsPrompt() async {}
+  @override
+  Future<ThumbnailFrame?> thumbnailAt(Duration position) async => null;
+  @override
+  Future<void> retryOpen() async {}
+  @override
+  Future<void> close() async {
+    if (!_ctrl.isClosed) await _ctrl.close();
+  }
 }
 
 void _configureTv(WidgetTester tester) {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(1920, 1080);
-  addTearDown(() { tester.view.resetPhysicalSize(); tester.view.resetDevicePixelRatio(); });
+  addTearDown(() {
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
+  });
 }
 
-Widget _wrap(Widget child) => Directionality(
+Widget _wrap(Widget child, {ThemeMode mode = ThemeMode.cinema}) => Directionality(
   textDirection: TextDirection.ltr,
-  child: EvThemeScope(themeMode: ThemeMode.cinema, child: child),
+  child: EvThemeScope(themeMode: mode, child: child),
 );
 
-PlaybackSnapshot _sampleSnap({
-  String? selectedSub = 'sub_zh',
-  String? selectedAudio = 'aud_en',
-  double speed = 1.0,
-  AudioOutputSnapshot? audioOutput,
-}) {
+PlaybackSnapshot _seriesSnap({bool withChapters = true}) {
   final art = _FakeArt('ep5');
   return PlaybackSnapshot(
     generation: 1,
     target: const PlayTarget(itemId: 'ep5', seriesId: 's_bb', seasonId: 'sea_2', episodeNumber: 5),
     item: MediaCard(
-      id: 'ep5', title: '破损', kind: MediaKind.episode, seriesId: 's_bb', seriesName: '绝命毒师',
-      seasonId: 'sea_2', seasonNumber: 2, episodeNumber: 5, duration: const Duration(minutes: 47),
+      id: 'ep5',
+      title: '重操旧业',
+      kind: MediaKind.episode,
+      seriesId: 's_bb',
+      seriesName: '绝命毒师',
+      seasonId: 'sea_2',
+      seasonNumber: 2,
+      episodeNumber: 5,
+      duration: const Duration(minutes: 48),
       art: CardArtwork(landscape: ArtworkPlan(layers: [ArtworkLayer(source: art)])),
     ),
     phase: PlaybackPhase.playing,
-    position: const Duration(minutes: 16, seconds: 20),
-    duration: const Duration(minutes: 47),
-    chapters: [
-      ChapterMark(start: Duration.zero, name: 'Intro', thumbnail: _FakeArt('ch0')),
-      ChapterMark(start: const Duration(minutes: 12), name: '谈判', thumbnail: _FakeArt('ch1')),
-      ChapterMark(start: const Duration(minutes: 30), name: '尾声', thumbnail: _FakeArt('ch2')),
-    ],
-    audioTracks: const [
-      PlaybackTrack(id: 'aud_en', name: 'English', language: 'en', source: PlaybackTrackSource.embedded, format: 'truehd', layout: '5.1'),
-      PlaybackTrack(id: 'aud_cm', name: 'English Commentary', language: 'en', source: PlaybackTrackSource.embedded, format: 'ac3', layout: '2.0'),
-    ],
-    subtitleTracks: const [
-      PlaybackTrack(id: 'sub_zh', name: '简体中文', language: 'zh-hans', source: PlaybackTrackSource.embedded, format: 'ass'),
-      PlaybackTrack(id: 'sub_bi', name: '中英双语', language: 'zh', source: PlaybackTrackSource.nas, format: 'srt'),
-      PlaybackTrack(id: 'sub_en', name: 'English', language: 'en', source: PlaybackTrackSource.embedded, format: 'srt', supportsSecondarySubtitle: true),
-    ],
-    selectedAudioId: selectedAudio,
-    selectedSubtitleId: selectedSub,
-    subtitleOverlayId: selectedSub,
-    playbackSpeed: speed,
-    audioOutput: audioOutput ?? const AudioOutputSnapshot(
-      switchingSupported: true,
-      current: AudioOutputDevice(id: 'hdmi_1', name: '功放', kind: AudioOutputKind.hdmi),
-      delivery: AudioDelivery.passthrough,
-      devices: [
-        AudioOutputDevice(id: 'hdmi_1', name: '功放', kind: AudioOutputKind.hdmi),
-        AudioOutputDevice(id: 'bt_1', name: 'Sony WH-1000XM5', kind: AudioOutputKind.bluetooth),
-      ],
-    ),
+    position: const Duration(minutes: 16),
+    duration: const Duration(minutes: 48),
+    chapters: withChapters
+        ? [
+            ChapterMark(start: Duration.zero, name: '序幕', thumbnail: _FakeArt('ch0')),
+            ChapterMark(start: const Duration(minutes: 12), name: '谈判', thumbnail: _FakeArt('ch1')),
+            ChapterMark(start: const Duration(minutes: 30), name: '尾声', thumbnail: _FakeArt('ch2')),
+          ]
+        : const [],
   );
 }
 
+PlaybackSnapshot _movieSnap({bool withChapters = true}) {
+  final art = _FakeArt('mv1');
+  return PlaybackSnapshot(
+    generation: 1,
+    target: const PlayTarget(itemId: 'mv_inception'),
+    item: MediaCard(
+      id: 'mv_inception',
+      title: '盗梦空间',
+      kind: MediaKind.movie,
+      duration: const Duration(minutes: 148),
+      art: CardArtwork(landscape: ArtworkPlan(layers: [ArtworkLayer(source: art)])),
+    ),
+    phase: PlaybackPhase.playing,
+    position: const Duration(hours: 1, minutes: 45, seconds: 5),
+    duration: const Duration(minutes: 148),
+    chapters: withChapters
+        ? [
+            ChapterMark(start: Duration.zero, name: '梦境一层', thumbnail: _FakeArt('mch0')),
+            ChapterMark(start: const Duration(minutes: 45), name: '旋转走廊', thumbnail: _FakeArt('mch1')),
+          ]
+        : const [],
+  );
+}
+
+List<EpisodeCard> _manyEpisodes() => [
+  for (var i = 1; i <= 10; i++)
+    EpisodeCard(
+      card: MediaCard(
+        id: 'ep$i',
+        title: i == 5 ? '重操旧业' : '第$i集标题',
+        kind: MediaKind.episode,
+        seriesId: 's_bb',
+        seasonId: 'sea_2',
+        episodeNumber: i,
+        duration: const Duration(minutes: 48),
+        art: CardArtwork(landscape: ArtworkPlan(layers: [ArtworkLayer(source: _FakeArt('ep$i'))])),
+      ),
+      episodeNumber: i,
+      played: i < 5,
+    ),
+];
+
+List<PersonCredit> _manyPeople() => [
+  for (var i = 0; i < 12; i++)
+    PersonCredit(
+      id: 'p_$i',
+      name: i == 0
+          ? 'Bryan Cranston'
+          : i == 3
+              ? 'Dean Norris'
+              : 'Actor Name $i',
+      role: 'Actor',
+      character: i == 0
+          ? 'Walter White'
+          : i == 3
+              ? 'Hank Schrader'
+              : 'Character $i',
+      avatar: i.isEven ? _FakeArt('av_$i') : null,
+    ),
+];
+
 void main() {
-  group('C3.4 — Subtitles live preview, Audio & Output, Speed, Learning slot & Render rules', () {
-    testWidgets('subtitle focus live-previews (debounced), Back restores original, OK commits, Left/Right switches to Audio', (tester) async {
+  setUp(() {
+    EvTvPlayerRegistry.resetForTest();
+    evTvRegisterPlayerDrawerSlots();
+  });
+
+  group('C5.3.1 — Top slide-down unified drawer shell, tabs, seasons & edge clamp', () {
+    testWidgets('series shows 选集|章节|人物 + seasons from top, no × close, edges clamp without closing', (tester) async {
       _configureTv(tester);
-      final panel = _FakeSubtitlePanel(const SubtitleSnapshot(generation: 1, selectedTrackId: 'sub_zh'));
-      final prefs = _FakePrefs(), accounts = _FakeAccounts();
-      final services = EmbyViewServices(preferences: prefs, accounts: accounts, subtitles: _FakeSubtitles(panel));
-      final session = _FakeSession(_sampleSnap(selectedSub: 'sub_zh'));
-      addTearDown(() async { await session.close(); await panel.close(); await prefs.close(); await accounts.close(); });
-
-      await tester.pumpWidget(_wrap(EvTvPlayerPage(session: session, services: services, skipOpeningOverlay: true)));
-      await tester.pumpAndSettle();
-
-      // Open subtitles menu.
-      await tester.tap(find.byKey(const Key('ev_tv_player_btn_subs')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ev_tv_menu_subtitles')), findsOneWidget);
-
-      // TV rendering rules: zero BackdropFilter, zero ImageFiltered, zero steady-state Opacity/FadeTransition inside menu.
-      final menuScope = find.byKey(const Key('ev_tv_player_menu_slot_subtitles'));
-      expect(find.descendant(of: menuScope, matching: find.byType(BackdropFilter)), findsNothing);
-      expect(find.descendant(of: menuScope, matching: find.byType(ImageFiltered)), findsNothing);
-      expect(find.descendant(of: menuScope, matching: find.byType(Opacity)), findsNothing);
-      expect(find.descendant(of: menuScope, matching: find.byType(FadeTransition)), findsNothing);
-
-      // Subtitle shifts left while menu is open.
-      final pos = tester.widget<AnimatedPositioned>(find.byKey(const Key('ev_tv_player_subtitle_pos')));
-      expect(pos.right, closeTo(48 + 686, 1));
-
-      // Move focus down onto '中英双语' (sub_bi) -> debounced preview fires selectSubtitle('sub_bi').
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(session.selectedSubs, isEmpty); // still debouncing
-      await tester.pump(const Duration(milliseconds: 150));
-      expect(session.selectedSubs, ['sub_bi']);
-
-      // Press Back -> restores original subtitle ('sub_zh') and unmounts menu completely.
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ev_tv_menu_subtitles')), findsNothing);
-      expect(find.byKey(const Key('ev_tv_player_controls_root')), findsOneWidget);
-      expect(session.selectedSubs.last, 'sub_zh');
-
-      // Reopen subtitles menu -> move to sub_bi -> press OK -> commits sub_bi & closes.
-      session.selectedSubs.clear();
-      await tester.tap(find.byKey(const Key('ev_tv_player_btn_subs')));
-      await tester.pumpAndSettle();
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await tester.pump(const Duration(milliseconds: 200));
-      await tester.sendKeyEvent(LogicalKeyboardKey.select);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ev_tv_menu_subtitles')), findsNothing);
-      expect(session.snapshot.selectedSubtitleId, 'sub_bi');
-
-      // Reopen subtitles menu -> press Right -> switches to Audio menu; press Left -> back to Subtitles.
-      await tester.tap(find.byKey(const Key('ev_tv_player_btn_subs')));
-      await tester.pumpAndSettle();
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ev_tv_menu_audio')), findsOneWidget);
-      expect(find.byKey(const Key('ev_tv_menu_subtitles')), findsNothing);
-
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ev_tv_menu_subtitles')), findsOneWidget);
-
-      // Secondary subtitle toggle is D-pad focusable via Up from top item and toggled via OK.
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp); // sub_bi -> sub_zh
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp); // sub_zh -> off
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp); // off -> secondary toggle
-      await tester.pump();
-      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_sub_secondary_toggle');
-      await tester.sendKeyEvent(LogicalKeyboardKey.select);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ev_tv_sub_sec_off')), findsOneWidget);
-    });
-
-    testWidgets('audio menu selects track, audio output device, shows failure & opens Bluetooth settings', (tester) async {
-      _configureTv(tester);
-      final session = _FakeSession(_sampleSnap(
-        audioOutput: const AudioOutputSnapshot(
-          switchingSupported: true,
-          current: AudioOutputDevice(id: 'hdmi_1', name: '功放', kind: AudioOutputKind.hdmi),
-          delivery: AudioDelivery.passthrough,
-          pendingDeviceId: 'bt_1',
-          failure: EmbyViewFailure('蓝牙连接超时'),
-          devices: [
-            AudioOutputDevice(id: 'hdmi_1', name: '功放', kind: AudioOutputKind.hdmi),
-            AudioOutputDevice(id: 'bt_1', name: 'Sony WH-1000XM5', kind: AudioOutputKind.bluetooth),
-            AudioOutputDevice(id: 'spk_1', name: 'sdk_google_atv64_amati_arm64', kind: AudioOutputKind.speaker),
-          ],
+      final s1Ep1 = EpisodeCard(
+        card: MediaCard(
+          id: 's1e1',
+          title: '试播集',
+          kind: MediaKind.episode,
+          seriesId: 's_bb',
+          seasonId: 'sea_1',
+          episodeNumber: 1,
+          duration: const Duration(minutes: 58),
         ),
-      ));
-      addTearDown(session.close);
-
-      await tester.pumpWidget(_wrap(EvTvPlayerPage(session: session, skipOpeningOverlay: true)));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const Key('ev_tv_player_btn_audio')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ev_tv_menu_audio')), findsOneWidget);
-      expect(find.byKey(const Key('ev_tv_audio_output_error')), findsOneWidget);
-      expect(find.text('切换中'), findsOneWidget);
-      expect(find.text('本机扬声器'), findsOneWidget);
-      expect(find.text('sdk_google_atv64_amati_arm64'), findsNothing);
-
-      // Select Bluetooth output device.
-      await tester.tap(find.byKey(const Key('ev_tv_audio_output_bt_1')));
-      await tester.pump();
-      expect(session.selectedOutputs, ['bt_1']);
-
-      // Select commentary audio track.
-      await tester.tap(find.byKey(const Key('ev_tv_audio_track_aud_cm')));
-      await tester.pumpAndSettle();
-      expect(session.selectedAudios, ['aud_cm']);
-      expect(find.byKey(const Key('ev_tv_menu_audio')), findsNothing);
-
-      // Reopen & tap Bluetooth settings.
-      await tester.tap(find.byKey(const Key('ev_tv_player_btn_audio')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('ev_tv_audio_bt_settings')));
-      await tester.pumpAndSettle();
-      expect(session.openBtSettingsCalls, 1);
-    });
-
-    testWidgets('speed menu selects speed and learning menu shell hosts W3.3 slot builder', (tester) async {
-      _configureTv(tester);
-      final session = _FakeSession(_sampleSnap(speed: 1.0));
-      addTearDown(session.close);
-      var dismissedBySlot = false;
+        episodeNumber: 1,
+      );
+      final data = _FakeData(
+        seasonList: const [
+          SeasonSummary(id: 'sea_1', name: '第 1 季', number: 1, total: 7),
+          SeasonSummary(id: 'sea_2', name: '第 2 季', number: 2, total: 13),
+        ],
+        episodesBySeason: {'sea_1': [s1Ep1], 'sea_2': _manyEpisodes()},
+        personList: _manyPeople(),
+      );
+      final prefs = _FakePrefs();
+      final accounts = _FakeAccounts();
+      final services = EmbyViewServices(preferences: prefs, accounts: accounts, data: data);
+      final session = _FakeSession(_seriesSnap());
+      addTearDown(() async {
+        await session.close();
+        await prefs.close();
+        await accounts.close();
+      });
 
       await tester.pumpWidget(_wrap(EvTvPlayerPage(
-        session: session, skipOpeningOverlay: true,
-        learningMenuContentBuilder: (_, _, onDismiss) => GestureDetector(
-          key: const Key('w33_learning_slot_item'),
-          onTap: () { dismissedBySlot = true; onDismiss(); },
-          child: const Text('生词本（W3.3 插槽）'),
-        ),
+        session: session,
+        services: services,
+        skipOpeningOverlay: true,
+        initialControlsVisible: false,
       )));
       await tester.pumpAndSettle();
 
-      // Open Speed menu & pick 1.5x.
-      await tester.tap(find.byKey(const Key('ev_tv_player_btn_speed')));
+      // Press Up in none -> opens topDrawer(episodes) positioned at top.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ev_tv_menu_speed')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('ev_tv_speed_opt_1.5')));
-      await tester.pumpAndSettle();
-      expect(session.setSpeeds, [1.5]);
-      expect(find.byKey(const Key('ev_tv_menu_speed')), findsNothing);
 
-      // Open Learning menu -> renders W3.3 slot content & dismisses cleanly.
-      await tester.tap(find.byKey(const Key('ev_tv_player_btn_learning')));
+      final slotFinder = find.byKey(const Key('ev_tv_player_drawer_slot_episodes'));
+      expect(slotFinder, findsOneWidget);
+      final slotPositioned = tester.widget<Positioned>(slotFinder);
+      expect(slotPositioned.top, isNotNull);
+      expect(slotPositioned.bottom, isNull);
+
+      // Zero BackdropFilter, zero ImageFiltered, zero steady-state Opacity / FadeTransition.
+      expect(find.descendant(of: slotFinder, matching: find.byType(BackdropFilter)), findsNothing);
+      expect(find.descendant(of: slotFinder, matching: find.byType(ImageFiltered)), findsNothing);
+      expect(find.descendant(of: slotFinder, matching: find.byType(Opacity)), findsNothing);
+      expect(find.descendant(of: slotFinder, matching: find.byType(FadeTransition)), findsNothing);
+
+      // No mouse × close button, no legacy hint text, no legacy overview footer.
+      expect(find.text('×'), findsNothing);
+      expect(find.textContaining('回到底栏'), findsNothing);
+      expect(find.byKey(const Key('ev_tv_drawer_ep_overview')), findsNothing);
+
+      // 3 segment tabs + multi-season pills.
+      expect(find.byKey(const Key('ev_tv_drawer_tab_episodes')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_drawer_tab_chapters')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_drawer_tab_cast')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_drawer_season_sea_1')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_drawer_season_sea_2')), findsOneWidget);
+
+      // Up from episode rail moves to active season pill (sea_2); Right clamps at edge without closing.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_ep_season_1');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(find.byKey(const Key('ev_tv_drawer_episodes')), findsOneWidget);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_ep_season_1');
+
+      // Left to sea_1 -> OK switches season and loads s1e1.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_ep_season_0');
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ev_tv_menu_learning')), findsOneWidget);
-      expect(find.byKey(const Key('w33_learning_slot_item')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('w33_learning_slot_item')));
+      expect(find.byKey(const Key('ev_tv_drawer_ep_s1e1')), findsOneWidget);
+
+      // Left from leftmost season pill moves into rightmost segment tab without closing.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_drawer_tab_cast');
+
+      // Right from rightmost segment tab goes back to season pill.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_ep_season_0');
+
+      // Left back into tabs -> Left switches to chapters keeping focus on chapters tab.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await tester.pumpAndSettle();
-      expect(dismissedBySlot, isTrue);
-      expect(find.byKey(const Key('ev_tv_menu_learning')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_drawer_chapters')), findsOneWidget);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_drawer_tab_chapters');
+
+      // Left to episodes -> another Left clamps at leftmost edge without closing.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_tv_drawer_episodes')), findsOneWidget);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_drawer_tab_episodes');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_tv_drawer_episodes')), findsOneWidget);
+
+      // Press Back closes drawer cleanly.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_tv_drawer_episodes')), findsNothing);
+    });
+
+    testWidgets('movie shows only 章节|人物 tabs and clamps left/right edges', (tester) async {
+      _configureTv(tester);
+      final prefs = _FakePrefs();
+      final accounts = _FakeAccounts();
+      final data = _FakeData(personList: _manyPeople());
+      final services = EmbyViewServices(preferences: prefs, accounts: accounts, data: data);
+      final session = _FakeSession(_movieSnap());
+      addTearDown(() async {
+        await session.close();
+        await prefs.close();
+        await accounts.close();
+      });
+
+      await tester.pumpWidget(_wrap(EvTvPlayerPage(
+        session: session,
+        services: services,
+        skipOpeningOverlay: true,
+        initialControlsVisible: false,
+      )));
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_tv_drawer_chapters')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_drawer_tab_episodes')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_drawer_tab_chapters')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_drawer_tab_cast')), findsOneWidget);
+
+      // Move up to chapters tab, press Left -> clamped (does not close).
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_tv_drawer_chapters')), findsOneWidget);
+
+      // Press Right -> switches to cast; press Right again -> clamped (does not close).
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_tv_drawer_cast')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_tv_drawer_cast')), findsOneWidget);
     });
   });
 
-  group('C3.4 — Episodes, Chapters & Cast drawers', () {
-    testWidgets('episodes drawer shows seasons, updates focused overview locally, plays episode & closes on Down', (tester) async {
+  group('C5.3.2 — Episodes, Chapters & Cast rails, fade edges, loading & empty states', () {
+    testWidgets('episodes rail shows playing badge/progress, watched check, fade mask & switches episode', (tester) async {
       _configureTv(tester);
-      final ep4 = EpisodeCard(card: MediaCard(id: 'ep4', title: '跌落', kind: MediaKind.episode, episodeNumber: 4, overview: '第四集简介内容', duration: const Duration(minutes: 45)), episodeNumber: 4, played: true);
-      final ep5 = EpisodeCard(card: MediaCard(id: 'ep5', title: '破损', kind: MediaKind.episode, episodeNumber: 5, overview: '第五集正在播放的简介', duration: const Duration(minutes: 47)), episodeNumber: 5);
-      final ep6 = EpisodeCard(card: MediaCard(id: 'ep6', title: '躲猫猫', kind: MediaKind.episode, episodeNumber: 6, overview: '第六集焦点联动简介', duration: const Duration(minutes: 48)), episodeNumber: 6);
-      final s1Ep1 = EpisodeCard(card: MediaCard(id: 's1e1', title: '试播集', kind: MediaKind.episode, episodeNumber: 1, overview: '第一季首集'), episodeNumber: 1);
-
       final data = _FakeData(
-        seasonList: const [SeasonSummary(id: 'sea_1', name: '第 1 季', number: 1, total: 7), SeasonSummary(id: 'sea_2', name: '第 2 季', number: 2, total: 13)],
-        episodesBySeason: {'sea_1': [s1Ep1], 'sea_2': [ep4, ep5, ep6]},
+        seasonList: const [SeasonSummary(id: 'sea_2', name: '第 2 季', number: 2, total: 10)],
+        episodesBySeason: {'sea_2': _manyEpisodes()},
       );
-      final prefs = _FakePrefs(), accounts = _FakeAccounts();
+      final prefs = _FakePrefs();
+      final accounts = _FakeAccounts();
       final services = EmbyViewServices(preferences: prefs, accounts: accounts, data: data);
-      final session = _FakeSession(_sampleSnap());
-      addTearDown(() async { await session.close(); await prefs.close(); await accounts.close(); });
+      final session = _FakeSession(_seriesSnap());
+      addTearDown(() async {
+        await session.close();
+        await prefs.close();
+        await accounts.close();
+      });
 
-      await tester.pumpWidget(_wrap(EvTvPlayerPage(session: session, services: services, skipOpeningOverlay: true)));
+      await tester.pumpWidget(_wrap(EvTvPlayerPage(
+        session: session,
+        services: services,
+        skipOpeningOverlay: true,
+        initialControlsVisible: false,
+      )));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('ev_tv_player_btn_episodes')));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await tester.pumpAndSettle();
 
-      // Drawer open, bottom controls hidden, zero BackdropFilter / ImageFiltered / steady-state Opacity.
-      final drawerSlot = find.byKey(const Key('ev_tv_player_drawer_slot_episodes'));
-      expect(drawerSlot, findsOneWidget);
-      expect(find.byKey(const Key('ev_tv_player_controls_root')), findsNothing);
-      expect(find.descendant(of: drawerSlot, matching: find.byType(BackdropFilter)), findsNothing);
-      expect(find.descendant(of: drawerSlot, matching: find.byType(ImageFiltered)), findsNothing);
-      expect(find.descendant(of: drawerSlot, matching: find.byType(Opacity)), findsNothing);
-      expect(find.descendant(of: drawerSlot, matching: find.byType(FadeTransition)), findsNothing);
+      // Current episode (ep5) has playing badge, progress bar, remaining minutes; ep4 has watched checkmark.
+      expect(find.byKey(const Key('ev_tv_drawer_ep_playing_badge')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_drawer_ep_progress')), findsOneWidget);
+      expect(find.text('5 · 重操旧业'), findsOneWidget);
+      expect(find.text('剩 32 分钟'), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_drawer_ep_watched_ep4')), findsOneWidget);
+      expect(find.text('已看'), findsWidgets);
+      expect(find.text('48 分钟'), findsWidgets);
 
-      // Initially focused on current episode (ep5) -> shows ep5 overview.
-      expect(find.text('第五集正在播放的简介'), findsOneWidget);
+      // Scrolled to middle (ep5): both left and right fade mask active.
+      final fadeState = tester.state<EvTvDrawerFadeRailState>(find.byType(EvTvDrawerFadeRail));
+      expect(fadeState.fadeLeft, isTrue);
+      expect(fadeState.fadeRight, isTrue);
+      expect(find.byType(ShaderMask), findsOneWidget);
 
-      // Move right to ep6 -> overview updates locally to ep6.
+      // Move right to ep6 and select -> plays ep6 and closes drawer.
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pumpAndSettle();
-      expect(find.text('第六集焦点联动简介'), findsOneWidget);
-
-      // Press OK -> plays ep6 and closes drawer.
       await tester.sendKeyEvent(LogicalKeyboardKey.select);
       await tester.pumpAndSettle();
       expect(session.playedEpisodes, ['ep6']);
       expect(find.byKey(const Key('ev_tv_drawer_episodes')), findsNothing);
-
-      // Reopen drawer -> switch season to 第 1 季 -> shows s1e1 -> Down closes drawer.
-      await tester.tap(find.byKey(const Key('ev_tv_player_btn_episodes')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('ev_tv_drawer_season_sea_1')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ev_tv_drawer_ep_s1e1')), findsOneWidget);
-
-      // Down from season pill moves focus into episode rail; second Down closes drawer.
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ev_tv_drawer_episodes')), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ev_tv_drawer_episodes')), findsNothing);
     });
 
-    testWidgets('chapters drawer seeks on OK and cast drawer exits player & pushes EvTvPersonRoute', (tester) async {
+    testWidgets('chapters drawer seeks on OK and shows empty state when no chapters', (tester) async {
       _configureTv(tester);
-      final data = _FakeData(personList: [
-        PersonCredit(id: 'p_cranston', name: 'Bryan Cranston', role: 'Actor', character: 'Walter White', avatar: _FakeArt('p1')),
-        const PersonCredit(id: 'p_paul', name: 'Aaron Paul', role: 'Actor', character: 'Jesse Pinkman'),
-      ]);
-      final prefs = _FakePrefs(), accounts = _FakeAccounts(), nav = EvTvNavController();
-      final services = EmbyViewServices(preferences: prefs, accounts: accounts, data: data);
-      final session = _FakeSession(_sampleSnap());
-      var closed = 0;
-      addTearDown(() async { nav.dispose(); await session.close(); await prefs.close(); await accounts.close(); });
+      final session = _FakeSession(_movieSnap(withChapters: true));
+      addTearDown(session.close);
 
       await tester.pumpWidget(_wrap(EvTvPlayerPage(
-        session: session, services: services, nav: nav, skipOpeningOverlay: true, onClose: () => closed++,
+        session: session,
+        skipOpeningOverlay: true,
+        initialControlsVisible: false,
       )));
       await tester.pumpAndSettle();
 
-      // Open Chapters drawer & tap chapter 2 (30:00).
-      await tester.tap(find.byKey(const Key('ev_tv_player_btn_chapters')));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ev_tv_drawer_chapters')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('ev_tv_drawer_chapter_2')));
+      expect(find.text('1 · 梦境一层'), findsOneWidget);
+      expect(find.text('2 · 旋转走廊'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('ev_tv_drawer_chapter_1')));
       await tester.pumpAndSettle();
-      expect(session.seeks, [const Duration(minutes: 30)]);
+      expect(session.seeks, [const Duration(minutes: 45)]);
       expect(find.byKey(const Key('ev_tv_drawer_chapters')), findsNothing);
 
-      // Open Cast drawer & tap Bryan Cranston -> closes player & pushes EvTvPersonRoute.
-      await tester.tap(find.byKey(const Key('ev_tv_player_btn_cast')));
+      // Empty chapters state.
+      final emptySession = _FakeSession(_movieSnap(withChapters: false));
+      addTearDown(emptySession.close);
+      await tester.pumpWidget(_wrap(EvTvPlayerPage(
+        key: const ValueKey('empty_chapters'),
+        session: emptySession,
+        skipOpeningOverlay: true,
+        initialControlsVisible: false,
+      )));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ev_tv_drawer_cast')), findsOneWidget);
-      expect(find.text('Bryan Cranston'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('ev_tv_drawer_person_p_cranston')));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await tester.pumpAndSettle();
-      expect(closed, 1);
-      expect(nav.current, isA<EvTvPersonRoute>());
-      expect((nav.current as EvTvPersonRoute).personId, 'p_cranston');
-    });
-  });
-
-  group('C3.5 & C3.6 — Online search, Style/Offset & AI translation subpages', () {
-    testWidgets('C3.5 online search supports voice input, keyboard fallback, candidate activation & save state', (tester) async {
-      _configureTv(tester);
-      const cand = SubtitleCandidate(id: 'cand_1', source: SubtitleSource.assrt, name: 'Breaking.Bad.S02E05.中英.ass', language: '简体中文', format: 'ass');
-      final panel = _FakeSubtitlePanel(
-        const SubtitleSnapshot(generation: 1, selectedTrackId: 'sub_zh'),
-        searchGroups: const [
-          SubtitleSearchGroup(source: SubtitleSource.assrt, candidates: [cand]),
-          SubtitleSearchGroup(source: SubtitleSource.openSubtitles, failure: EmbyViewFailure('未配置 API Key')),
-        ],
-      );
-      final voice = _FakeVoice();
-      final prefs = _FakePrefs(), accounts = _FakeAccounts();
-      final services = EmbyViewServices(preferences: prefs, accounts: accounts, subtitles: _FakeSubtitles(panel), voice: voice);
-      final session = _FakeSession(_sampleSnap());
-      addTearDown(() async { await voice.close(); await session.close(); await panel.close(); await prefs.close(); await accounts.close(); });
-
-      await tester.pumpWidget(_wrap(EvTvPlayerPage(session: session, services: services, skipOpeningOverlay: true)));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const Key('ev_tv_player_btn_subs')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('ev_tv_sub_entry_search')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      expect(find.byKey(const Key('ev_tv_menu_sub_search')), findsOneWidget);
-      expect(voice.startCalls, 1);
-      expect(find.byKey(const Key('ev_tv_sub_src_err_openSubtitles')), findsOneWidget);
-
-      // Voice recognizes text -> calls panel.search('绝命毒师').
-      voice.emit(const VoiceSnapshot(phase: VoicePhase.completed, revision: 2, finalText: '绝命毒师'));
-      await tester.pumpAndSettle();
-      expect(panel.searchQueries, contains('绝命毒师'));
-
-      // Source filter pills are D-pad focusable: Down from voice field -> Right -> OK filters candidates.
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await tester.pump();
-      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_sub_src_0');
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight); // 迅雷 (0)
-      await tester.pump();
-      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_sub_src_1');
-      await tester.sendKeyEvent(LogicalKeyboardKey.select);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ev_tv_sub_cand_cand_1')), findsNothing);
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft); // 全部
-      await tester.sendKeyEvent(LogicalKeyboardKey.select);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ev_tv_sub_cand_cand_1')), findsOneWidget);
-
-      // Select candidate -> calls useCandidate & displays live NAS save status.
-      await tester.tap(find.byKey(const Key('ev_tv_sub_cand_cand_1')));
-      await tester.pumpAndSettle();
-      expect(panel.usedCandidates.map((c) => c.id), ['cand_1']);
-
-      panel.emit(const SubtitleSnapshot(
-        generation: 1, selectedTrackId: 'sub_dl_1',
-        tracks: [SubtitleTrackState(trackId: 'sub_dl_1', origin: SubtitleOrigin.online, active: true, save: SubtitleSaveState.saved, candidateId: 'cand_1')],
-      ));
-      await tester.pumpAndSettle();
-      expect(find.text('已存 NAS'), findsOneWidget);
-
-      // Back returns to subtitle main list (does NOT close menu).
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ev_tv_menu_subtitles')), findsOneWidget);
+      expect(find.text('当前影片没有章节信息'), findsOneWidget);
     });
 
-    testWidgets('C3.5 online search falls back to screen keyboard cleanly when voice fails or is absent', (tester) async {
+    testWidgets('cast drawer covers loading and empty states', (tester) async {
       _configureTv(tester);
-      final panel = _FakeSubtitlePanel(const SubtitleSnapshot(generation: 1));
-      final voice = _FakeVoice(failStart: true);
-      final prefs = _FakePrefs(), accounts = _FakeAccounts();
-      final services = EmbyViewServices(preferences: prefs, accounts: accounts, subtitles: _FakeSubtitles(panel), voice: voice);
-      final session = _FakeSession(_sampleSnap());
-      addTearDown(() async { await voice.close(); await session.close(); await panel.close(); await prefs.close(); await accounts.close(); });
-
-      await tester.pumpWidget(_wrap(EvTvPlayerPage(session: session, services: services, skipOpeningOverlay: true)));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const Key('ev_tv_player_btn_subs')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('ev_tv_sub_entry_search')));
-      await tester.pumpAndSettle();
-
-      // Voice failed -> keyboard input is mounted and failure notice shown, never stuck.
-      expect(find.byKey(const Key('ev_tv_voice_keyboard_input')), findsOneWidget);
-      expect(find.byKey(const Key('ev_tv_voice_failure')), findsOneWidget);
-    });
-
-    testWidgets('style & offset subpage adjusts live position/size/offset and persists subtitleAutoMode in LocalPreferences', (tester) async {
-      _configureTv(tester);
-      final panel = _FakeSubtitlePanel(const SubtitleSnapshot(generation: 1));
-      final prefs = _FakePrefs(const LocalPreferences(subtitleAutoMode: SubtitleAutoMode.always));
+      final completer = Completer<List<PersonCredit>>();
+      final data = _FakeData(peopleCompleter: completer);
+      final prefs = _FakePrefs();
       final accounts = _FakeAccounts();
-      final services = EmbyViewServices(preferences: prefs, accounts: accounts, subtitles: _FakeSubtitles(panel));
-      final session = _FakeSession(_sampleSnap());
-      addTearDown(() async { await session.close(); await panel.close(); await prefs.close(); await accounts.close(); });
+      final services = EmbyViewServices(preferences: prefs, accounts: accounts, data: data);
+      final session = _FakeSession(_movieSnap());
+      addTearDown(() async {
+        await session.close();
+        await prefs.close();
+        await accounts.close();
+      });
 
-      await tester.pumpWidget(_wrap(EvTvPlayerPage(session: session, services: services, skipOpeningOverlay: true)));
+      await tester.pumpWidget(_wrap(EvTvPlayerPage(
+        session: session,
+        services: services,
+        skipOpeningOverlay: true,
+        initialControlsVisible: false,
+      )));
       await tester.pumpAndSettle();
 
       final ctrl = tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller;
-      await tester.tap(find.byKey(const Key('ev_tv_player_btn_subs')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('ev_tv_sub_entry_style')));
-      await tester.pumpAndSettle();
+      ctrl.open(const EvTvPlayerSurface.topDrawer(EvTvDrawerTab.cast));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('正在加载演职人员…'), findsOneWidget);
 
-      expect(find.byKey(const Key('ev_tv_menu_sub_style')), findsOneWidget);
-      // Step font size right -> 115%.
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      completer.complete(const []);
       await tester.pumpAndSettle();
-      expect(ctrl.subtitleFontScale.value, closeTo(1.15, 0.01));
-
-      // Move down to position & step right -> updates live subtitleBottomOverrideDu to 110.
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-      await tester.pumpAndSettle();
-      expect(ctrl.subtitleBottomOverrideDu.value, 110.0);
-
-      // Tap auto-subtitle preference -> updates LocalPreferences.subtitleAutoMode.
-      await tester.tap(find.byKey(const Key('ev_tv_sub_pref_auto')));
-      await tester.pumpAndSettle();
-      expect(prefs.current.subtitleAutoMode, SubtitleAutoMode.foreignOnly);
-      expect(prefs.updated.length, 1);
+      expect(find.text('暂无演职人员信息'), findsOneWidget);
     });
+  });
 
-    testWidgets('C3.6 AI subpage hides local ASR when supportsLocalAsr == false, translates EN track, shows progress, cancel & retrySave', (tester) async {
+  group('C5.3.3 — Person modal pause/resume, non-first actor focus/scroll restore & work switch', () {
+    testWidgets('3rd+ actor opens modal, pauses, unmounts drawer, returns via button & Back restoring exact focus & scroll', (tester) async {
       _configureTv(tester);
-      final panel = _FakeSubtitlePanel(const SubtitleSnapshot(generation: 1, selectedTrackId: 'sub_en'));
-      final prefs = _FakePrefs(), accounts = _FakeAccounts();
-      final services = EmbyViewServices(preferences: prefs, accounts: accounts, subtitles: _FakeSubtitles(panel, supportsLocalAsr: false));
-      final session = _FakeSession(_sampleSnap(selectedSub: 'sub_en'));
-      addTearDown(() async { await session.close(); await panel.close(); await prefs.close(); await accounts.close(); });
+      final people = _manyPeople();
+      final targetActor = people[4]; // 5th actor (index 4, >= 3rd)
+      final otherMovie = MediaCard(
+        id: 'mv_dark_knight',
+        title: '蝙蝠侠：黑暗骑士',
+        kind: MediaKind.movie,
+        art: CardArtwork(landscape: ArtworkPlan(layers: [ArtworkLayer(source: _FakeArt('dk'))])),
+      );
+      final data = _FakeData(
+        personList: people,
+        personDetails: {
+          targetActor.id: PersonDetail(
+            id: targetActor.id,
+            name: targetActor.name,
+            birthDateUtc: DateTime.utc(1976, 5, 25),
+            birthPlace: '爱尔兰',
+            overview: '知名演员简介。',
+            works: [
+              PersonWork(card: otherMovie, role: PersonWorkRole.actor),
+            ],
+          ),
+        },
+      );
+      final prefs = _FakePrefs();
+      final accounts = _FakeAccounts();
+      final services = EmbyViewServices(preferences: prefs, accounts: accounts, data: data);
+      final session = _FakeSession(_movieSnap());
+      addTearDown(() async {
+        await session.close();
+        await prefs.close();
+        await accounts.close();
+      });
 
-      await tester.pumpWidget(_wrap(EvTvPlayerPage(session: session, services: services, skipOpeningOverlay: true)));
+      await tester.pumpWidget(_wrap(EvTvPlayerPage(
+        session: session,
+        services: services,
+        skipOpeningOverlay: true,
+        initialControlsVisible: false,
+      )));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('ev_tv_player_btn_subs')));
+      final ctrl = tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller;
+      ctrl.open(const EvTvPlayerSurface.topDrawer(EvTvDrawerTab.cast));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('ev_tv_sub_entry_ai')));
+
+      // Move right 4 times to reach index 4 (5th actor) so the horizontal rail scrolls.
+      for (var i = 0; i < 4; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+      }
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_cast_card_4');
+      final railBefore = tester.widget<ListView>(find.byKey(const Key('ev_tv_drawer_cast_rail')));
+      final offsetBefore = railBefore.controller!.offset;
+      expect(offsetBefore, greaterThan(0));
+
+      // Press OK -> opens modal(person), pauses playback, unmounts cast drawer completely.
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
       await tester.pumpAndSettle();
+      expect(session.pauseCalls, 1);
+      expect(find.byKey(const Key('ev_tv_drawer_cast')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_person_modal')), findsOneWidget);
+      expect(find.text(targetActor.name), findsOneWidget);
+      expect(find.text('蝙蝠侠：黑暗骑士'), findsOneWidget);
+      expect(find.textContaining('播放已自动暂停在 1:45:05'), findsOneWidget);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_person_modal_resume');
 
-      expect(find.byKey(const Key('ev_tv_menu_sub_ai')), findsOneWidget);
-      // Local ASR entry must NOT appear when supportsLocalAsr == false.
-      expect(find.byKey(const Key('ev_tv_sub_ai_start_asr')), findsNothing);
-
-      // Translate English track.
-      await tester.tap(find.byKey(const Key('ev_tv_sub_ai_translate_sub_en')));
+      // 1) Click primary '返回继续播放' button -> resumes playback & restores exact focus + scroll offset on actor index 4.
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
       await tester.pumpAndSettle();
-      expect(panel.translatedIds, ['sub_en']);
-      expect(panel.startAiCalls, 0);
+      expect(session.resumeCalls, 1);
+      expect(find.byKey(const Key('ev_tv_person_modal')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_drawer_cast')), findsOneWidget);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_cast_card_4');
+      final railAfterBtn = tester.widget<ListView>(find.byKey(const Key('ev_tv_drawer_cast_rail')));
+      expect(railAfterBtn.controller!.offset, closeTo(offsetBefore, 2.0));
 
-      // Emit generating progress -> displays badge & cancel button.
-      panel.emit(const SubtitleSnapshot(
-        generation: 1, selectedTrackId: 'sub_ai',
-        ai: AiRun(generation: 1, state: AiRunState.generating, startedAt: Duration.zero, coverageStart: Duration.zero, coverageEnd: Duration(minutes: 20)),
-        tracks: [SubtitleTrackState(trackId: 'sub_ai', origin: SubtitleOrigin.ai, active: true, save: SubtitleSaveState.saving)],
-      ));
+      // 2) Reopen actor index 4 -> press Remote Back -> resumes playback & restores exact focus + scroll offset again.
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
       await tester.pumpAndSettle();
-      expect(find.text('翻译中'), findsOneWidget);
-      expect(find.text('保存中…'), findsOneWidget);
-      expect(find.byKey(const Key('ev_tv_sub_ai_cancel')), findsOneWidget);
+      expect(session.pauseCalls, 2);
+      expect(find.byKey(const Key('ev_tv_drawer_cast')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_person_modal')), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('ev_tv_sub_ai_cancel')));
-      await tester.pump();
-      expect(panel.cancelAiCalls, 1);
-
-      // Emit failed NAS save -> shows retry action & calls panel.retrySave('sub_ai').
-      panel.emit(const SubtitleSnapshot(
-        generation: 1, selectedTrackId: 'sub_ai',
-        ai: AiRun(generation: 1, state: AiRunState.completed, startedAt: Duration.zero, coverageStart: Duration.zero, coverageEnd: Duration(minutes: 47)),
-        tracks: [SubtitleTrackState(trackId: 'sub_ai', origin: SubtitleOrigin.ai, active: true, save: SubtitleSaveState.failed, failure: EmbyViewFailure('SMB 写入超时'))],
-      ));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
-      expect(find.text('已完成'), findsOneWidget);
-      expect(find.byKey(const Key('ev_tv_sub_save_retry_sub_ai')), findsOneWidget);
-
-      await tester.tap(find.byKey(const Key('ev_tv_sub_save_retry_sub_ai')));
-      await tester.pump();
-      expect(panel.retriedIds, ['sub_ai']);
+      expect(session.resumeCalls, 2);
+      expect(find.byKey(const Key('ev_tv_drawer_cast')), findsOneWidget);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_cast_card_4');
+      final railAfterBack = tester.widget<ListView>(find.byKey(const Key('ev_tv_drawer_cast_rail')));
+      expect(railAfterBack.controller!.offset, closeTo(offsetBefore, 2.0));
     });
+
+    testWidgets('selecting another work replaces target without calling session.resume()', (tester) async {
+      _configureTv(tester);
+      final people = _manyPeople();
+      final otherMovie = MediaCard(
+        id: 'mv_dark_knight',
+        title: '蝙蝠侠：黑暗骑士',
+        kind: MediaKind.movie,
+        art: CardArtwork(landscape: ArtworkPlan(layers: [ArtworkLayer(source: _FakeArt('dk'))])),
+      );
+      final data = _FakeData(
+        personList: people,
+        personDetails: {
+          people.first.id: PersonDetail(
+            id: people.first.id,
+            name: people.first.name,
+            works: [
+              // Current playing item should be filtered out.
+              PersonWork(
+                card: const MediaCard(id: 'mv_inception', title: '盗梦空间', kind: MediaKind.movie),
+                role: PersonWorkRole.actor,
+              ),
+              PersonWork(card: otherMovie, role: PersonWorkRole.actor),
+            ],
+          ),
+        },
+      );
+      final openedTargets = <PlayTarget>[];
+      final prefs = _FakePrefs();
+      final accounts = _FakeAccounts();
+      final services = EmbyViewServices(
+        preferences: prefs,
+        accounts: accounts,
+        data: data,
+        openPlayer: (_, target, {origin, art}) async {
+          openedTargets.add(target);
+        },
+      );
+      final session = _FakeSession(_movieSnap());
+      addTearDown(() async {
+        await session.close();
+        await prefs.close();
+        await accounts.close();
+      });
+
+      await tester.pumpWidget(_wrap(EvTvPlayerPage(
+        session: session,
+        services: services,
+        skipOpeningOverlay: true,
+        initialControlsVisible: false,
+      )));
+      await tester.pumpAndSettle();
+
+      final ctrl = tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller;
+      final replacedTargets = <PlayTarget>[];
+      ctrl.onReplaceTarget = (t) {
+        replacedTargets.add(t);
+        return true;
+      };
+
+      ctrl.open(const EvTvPlayerSurface.topDrawer(EvTvDrawerTab.cast));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+
+      // Current movie filtered out, other movie shown.
+      expect(find.byKey(const Key('ev_tv_person_work_mv_inception')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_person_work_mv_dark_knight')), findsOneWidget);
+
+      // Move Up from resume button to work card -> OK switches target without resuming old session.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+
+      expect(replacedTargets.map((t) => t.itemId), ['mv_dark_knight']);
+      expect(openedTargets, isEmpty);
+      expect(session.resumeCalls, 0);
+      expect(ctrl.surface.value.isNone, isTrue);
+    });
+
+    testWidgets('selecting a series work resolves detail().playTarget before switching', (tester) async {
+      _configureTv(tester);
+      final people = _manyPeople();
+      final seriesCard = MediaCard(
+        id: 'series_bcs',
+        title: '风骚律师',
+        kind: MediaKind.series,
+        art: CardArtwork(landscape: ArtworkPlan(layers: [ArtworkLayer(source: _FakeArt('bcs'))])),
+      );
+      const resolvedTarget = PlayTarget(
+        itemId: 'bcs_s1e1',
+        seriesId: 'series_bcs',
+        seasonId: 'bcs_s1',
+        episodeNumber: 1,
+      );
+      final data = _FakeData(
+        personList: people,
+        personDetails: {
+          people.first.id: PersonDetail(
+            id: people.first.id,
+            name: people.first.name,
+            works: [
+              PersonWork(card: seriesCard, role: PersonWorkRole.actor),
+            ],
+          ),
+        },
+        detailById: {
+          'series_bcs': MediaDetail(
+            card: seriesCard,
+            playTarget: resolvedTarget,
+          ),
+        },
+      );
+      final prefs = _FakePrefs();
+      final accounts = _FakeAccounts();
+      final services = EmbyViewServices(preferences: prefs, accounts: accounts, data: data);
+      final session = _FakeSession(_movieSnap());
+      addTearDown(() async {
+        await session.close();
+        await prefs.close();
+        await accounts.close();
+      });
+
+      await tester.pumpWidget(_wrap(EvTvPlayerPage(
+        session: session,
+        services: services,
+        skipOpeningOverlay: true,
+        initialControlsVisible: false,
+      )));
+      await tester.pumpAndSettle();
+
+      final ctrl = tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller;
+      final replacedTargets = <PlayTarget>[];
+      ctrl.onReplaceTarget = (t) {
+        replacedTargets.add(t);
+        return true;
+      };
+
+      ctrl.open(const EvTvPlayerSurface.topDrawer(EvTvDrawerTab.cast));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('ev_tv_person_work_series_bcs')), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+
+      expect(data.detailCalls, ['series_bcs']);
+      expect(replacedTargets, hasLength(1));
+      expect(replacedTargets.single.itemId, 'bcs_s1e1');
+      expect(replacedTargets.single.seriesId, 'series_bcs');
+      expect(replacedTargets.single.seasonId, 'bcs_s1');
+      expect(replacedTargets.single.episodeNumber, 1);
+      expect(session.resumeCalls, 0);
+      expect(ctrl.surface.value.isNone, isTrue);
+    });
+
+    testWidgets('person modal handles QA payload==null, empty works, and error retry', (tester) async {
+      _configureTv(tester);
+      final people = _manyPeople();
+      final data = _FakeData(
+        personList: people,
+        failPersonOnce: true,
+        personDetails: {
+          people.first.id: PersonDetail(
+            id: people.first.id,
+            name: people.first.name,
+            works: const [],
+          ),
+        },
+      );
+      final prefs = _FakePrefs();
+      final accounts = _FakeAccounts();
+      final services = EmbyViewServices(preferences: prefs, accounts: accounts, data: data);
+      final session = _FakeSession(_movieSnap());
+      addTearDown(() async {
+        await session.close();
+        await prefs.close();
+        await accounts.close();
+      });
+
+      await tester.pumpWidget(_wrap(EvTvPlayerPage(
+        session: session,
+        services: services,
+        skipOpeningOverlay: true,
+        initialControlsVisible: false,
+      )));
+      await tester.pumpAndSettle();
+
+      final ctrl = tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller;
+      // QA deep link opens modal(person) with payload == null.
+      ctrl.open(const EvTvPlayerSurface.modal(EvTvModalKind.person));
+      await tester.pumpAndSettle();
+
+      expect(session.pauseCalls, 1);
+      expect(find.text('Bryan Cranston'), findsOneWidget);
+      expect(find.text('Emby 暂无这位演职员的简介。'), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_person_modal_error')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_person_modal_retry_btn')), findsOneWidget);
+
+      // Up from resume button focuses retry button -> OK retries and transitions to empty state.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_person_modal_retry');
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+
+      expect(data.personCalls, 2);
+      expect(find.byKey(const Key('ev_tv_person_modal_empty')), findsOneWidget);
+      expect(find.text('片库中暂无其他参演作品'), findsOneWidget);
+    });
+  });
+
+  group('C5.3.4 — Typography gate & Dual-theme Paper deep-ink focus', () {
+    test('drawer/** contains zero legacy font method calls', () {
+      final dir = Directory('lib/embyview/ui/tv/player/drawer');
+      expect(dir.existsSync(), isTrue);
+      final legacy = RegExp(r'\.(?:auxFont|bodyFont|displayFont)\(');
+      final offenders = <String>[];
+      for (final f in dir.listSync(recursive: true).whereType<File>()) {
+        if (!f.path.endsWith('.dart')) continue;
+        final src = f.readAsStringSync();
+        if (legacy.hasMatch(src)) offenders.add(f.path);
+      }
+      expect(offenders, isEmpty, reason: 'Legacy font methods found in: $offenders');
+    });
+
+    for (final mode in [ThemeMode.cinema, ThemeMode.paper]) {
+      testWidgets('${mode.name} theme passes expectTvMinFont across all drawer tabs & person modal + Paper deep-ink focus', (tester) async {
+        _configureTv(tester);
+        final people = _manyPeople();
+        final otherMovie = MediaCard(
+          id: 'mv_dark_knight',
+          title: '蝙蝠侠：黑暗骑士',
+          kind: MediaKind.movie,
+          art: CardArtwork(landscape: ArtworkPlan(layers: [ArtworkLayer(source: _FakeArt('dk'))])),
+        );
+        final data = _FakeData(
+          seasonList: const [
+            SeasonSummary(id: 'sea_1', name: '第 1 季', number: 1, total: 7),
+            SeasonSummary(id: 'sea_2', name: '第 2 季', number: 2, total: 10),
+          ],
+          episodesBySeason: {'sea_2': _manyEpisodes()},
+          personList: people,
+          personDetails: {
+            people.first.id: PersonDetail(
+              id: people.first.id,
+              name: people.first.name,
+              birthDateUtc: DateTime.utc(1956, 3, 7),
+              birthPlace: '美国洛杉矶',
+              overview: '代表作包括《绝命毒师》。',
+              works: [PersonWork(card: otherMovie, role: PersonWorkRole.actor)],
+            ),
+          },
+        );
+        final prefs = _FakePrefs(themeMode: mode);
+        final accounts = _FakeAccounts();
+        final services = EmbyViewServices(preferences: prefs, accounts: accounts, data: data);
+        final session = _FakeSession(_seriesSnap());
+        addTearDown(() async {
+          await session.close();
+          await prefs.close();
+          await accounts.close();
+        });
+
+        await tester.pumpWidget(_wrap(
+          EvTvPlayerPage(
+            session: session,
+            services: services,
+            skipOpeningOverlay: true,
+            initialControlsVisible: false,
+          ),
+          mode: mode,
+        ));
+        await tester.pumpAndSettle();
+
+        final ctrl = tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller;
+
+        // 1. Episodes drawer
+        ctrl.open(const EvTvPlayerSurface.topDrawer(EvTvDrawerTab.episodes));
+        await tester.pumpAndSettle();
+        expectTvMinFont(tester);
+
+        // 2. Chapters drawer
+        ctrl.replaceTop(const EvTvPlayerSurface.topDrawer(EvTvDrawerTab.chapters));
+        await tester.pumpAndSettle();
+        expectTvMinFont(tester);
+
+        // 3. Cast drawer
+        ctrl.replaceTop(const EvTvPlayerSurface.topDrawer(EvTvDrawerTab.cast));
+        await tester.pumpAndSettle();
+        expectTvMinFont(tester);
+
+        // 4. Person modal
+        await tester.sendKeyEvent(LogicalKeyboardKey.select);
+        await tester.pumpAndSettle();
+        expectTvMinFont(tester);
+
+        if (mode == ThemeMode.paper) {
+          final resumeBtn = find.byKey(const Key('ev_tv_person_modal_resume_btn'));
+          final container = tester.widget<AnimatedContainer>(
+            find.descendant(of: resumeBtn, matching: find.byType(AnimatedContainer)),
+          );
+          final dec = container.decoration! as BoxDecoration;
+          expect(dec.color, const Color(0xFF141413));
+          final text = tester.widget<Text>(
+            find.descendant(of: resumeBtn, matching: find.text('返回继续播放')),
+          );
+          expect(text.style?.color, const Color(0xFFFAF9F5));
+        }
+      });
+    }
+
+    for (final viewport in const [Size(1920, 1080), Size(960, 540)]) {
+      testWidgets(
+        'drawers & person modal have zero RenderFlex overflow at ${viewport.width.toInt()}x${viewport.height.toInt()} with 1.12x textScaler',
+        (tester) async {
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = viewport;
+          addTearDown(() {
+            tester.view.resetPhysicalSize();
+            tester.view.resetDevicePixelRatio();
+          });
+
+          final overflowErrors = <FlutterErrorDetails>[];
+          final prevOnError = FlutterError.onError;
+          FlutterError.onError = (details) {
+            if (details.exceptionAsString().contains('RenderFlex overflowed')) {
+              overflowErrors.add(details);
+            }
+            prevOnError?.call(details);
+          };
+          addTearDown(() => FlutterError.onError = prevOnError);
+
+          final cnPeople = [
+            PersonCredit(
+              id: 'p_cn_0',
+              name: '布莱恩·克兰斯顿',
+              role: 'Actor',
+              character: '沃尔特·怀特',
+              avatar: _FakeArt('cn_av_0'),
+            ),
+            PersonCredit(
+              id: 'p_cn_1',
+              name: '亚伦·保尔',
+              role: 'Actor',
+              character: '杰西·平克曼',
+              avatar: _FakeArt('cn_av_1'),
+            ),
+          ];
+          final works = [
+            PersonWork(
+              card: MediaCard(
+                id: 'mv_cn_1',
+                title: '风骚律师：终极审判',
+                kind: MediaKind.movie,
+                art: CardArtwork(
+                  landscape: ArtworkPlan(layers: [ArtworkLayer(source: _FakeArt('w1'))]),
+                ),
+              ),
+              role: PersonWorkRole.actor,
+            ),
+            PersonWork(
+              card: MediaCard(
+                id: 'mv_cn_2',
+                title: '哥斯拉：怪兽之王',
+                kind: MediaKind.movie,
+                art: CardArtwork(
+                  landscape: ArtworkPlan(layers: [ArtworkLayer(source: _FakeArt('w2'))]),
+                ),
+              ),
+              role: PersonWorkRole.actor,
+            ),
+          ];
+          final data = _FakeData(
+            seasonList: const [
+              SeasonSummary(id: 'sea_1', name: '第 1 季', number: 1, total: 7),
+              SeasonSummary(id: 'sea_2', name: '第 2 季', number: 2, total: 10),
+            ],
+            episodesBySeason: {'sea_2': _manyEpisodes()},
+            personList: cnPeople,
+            personDetails: {
+              'p_cn_0': PersonDetail(
+                id: 'p_cn_0',
+                name: '布莱恩·克兰斯顿',
+                birthDateUtc: DateTime.utc(1956, 3, 7),
+                birthPlace: '美国加利福尼亚州洛杉矶',
+                overview: '美国知名男演员、编剧、导演与制片人，因主演经典剧集《绝命毒师》广受赞誉。',
+                works: works,
+              ),
+            },
+          );
+          final prefs = _FakePrefs();
+          final accounts = _FakeAccounts();
+          final services = EmbyViewServices(preferences: prefs, accounts: accounts, data: data);
+          final session = _FakeSession(_seriesSnap(withChapters: true));
+          addTearDown(() async {
+            await session.close();
+            await prefs.close();
+            await accounts.close();
+          });
+
+          await tester.pumpWidget(
+            MediaQuery(
+              data: MediaQueryData(
+                size: viewport,
+                textScaler: const TextScaler.linear(1.12),
+              ),
+              child: _wrap(
+                EvTvPlayerPage(
+                  session: session,
+                  services: services,
+                  skipOpeningOverlay: true,
+                  initialControlsVisible: false,
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final ctrl = tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller;
+
+          // 1. EvTvEpisodesDrawer (episode title + remaining time two-line Chinese)
+          ctrl.open(const EvTvPlayerSurface.topDrawer(EvTvDrawerTab.episodes));
+          await tester.pumpAndSettle();
+          expect(find.text('5 · 重操旧业'), findsOneWidget);
+          expect(find.text('剩 32 分钟'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+
+          // 2. EvTvChaptersDrawer
+          ctrl.replaceTop(const EvTvPlayerSurface.topDrawer(EvTvDrawerTab.chapters));
+          await tester.pumpAndSettle();
+          expect(find.text('1 · 序幕'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+
+          // 3. EvTvCastDrawer (name + character two-line Chinese)
+          ctrl.replaceTop(const EvTvPlayerSurface.topDrawer(EvTvDrawerTab.cast));
+          await tester.pumpAndSettle();
+          expect(find.text('布莱恩·克兰斯顿'), findsOneWidget);
+          expect(find.text('饰 沃尔特·怀特'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+
+          // 4. EvTvPersonModal (with works rail) & check safe-area fit
+          await tester.sendKeyEvent(LogicalKeyboardKey.select);
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('ev_tv_person_modal_works_rail')), findsOneWidget);
+          expect(find.text('风骚律师：终极审判'), findsOneWidget);
+          final modalRect = tester.getRect(find.byKey(const Key('ev_tv_person_modal')));
+          final safeV = 54.0 * (viewport.width / 1920.0);
+          expect(modalRect.top, greaterThanOrEqualTo(safeV));
+          expect(modalRect.bottom, lessThanOrEqualTo(viewport.height - safeV));
+          expect(tester.takeException(), isNull);
+
+          expect(overflowErrors, isEmpty);
+        },
+      );
+    }
   });
 }

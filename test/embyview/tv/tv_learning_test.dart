@@ -306,7 +306,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Open learning menu from normal mode -> click "进入外语学习".
-      await tester.tap(find.byKey(const Key('ev_tv_player_btn_learning')));
+      ctrl.openMenu(EvTvPlayerMenuKind.learning);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('ev_tv_learn_menu_enter')), findsOneWidget);
       await tester.tap(find.byKey(const Key('ev_tv_learn_menu_enter')));
@@ -322,7 +322,7 @@ void main() {
       expect(find.byKey(const Key('ev_tv_learn_btn_autopause')), findsOneWidget);
       expect(find.byKey(const Key('ev_tv_learn_btn_mask')), findsOneWidget);
       expect(find.byKey(const Key('ev_tv_learn_btn_peek')), findsOneWidget);
-      expect(find.byKey(const Key('ev_tv_player_btn_speed')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_player_btn_speed')), findsOneWidget);
 
       // Fixed subtitle box with saved word underlined in terracotta #D97757 & Chinese masked without blur.
       final subPosVisible = tester.getRect(find.byKey(const Key('ev_tv_learn_subtitle_box')));
@@ -790,7 +790,7 @@ void main() {
       expect(openedTargets.map((t) => t.itemId), ['ep5']);
 
       // Open vocab from learning menu while in normal mode (parent app is Paper theme).
-      await tester.tap(find.byKey(const Key('ev_tv_player_btn_learning')));
+      tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller.openMenu(EvTvPlayerMenuKind.learning);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('ev_tv_learn_menu_vocab')));
       await tester.pumpAndSettle();
