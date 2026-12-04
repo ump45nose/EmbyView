@@ -6,6 +6,7 @@ import 'package:moonfin/embyview/ui/tv/focus/ev_tv_focus_style.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_artwork.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_scale.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_shared.dart';
+import 'package:moonfin/embyview/ui/tv/kit/ev_tv_tokens.dart';
 
 /// Unified rectangular TV media card: Thumb (`320x180`), Poster (`200x300`), Episode (`320x180`).
 class EvTvCard extends StatelessWidget {
@@ -48,11 +49,11 @@ class EvTvCard extends StatelessWidget {
     if (!hasTag && !watched && progress == null) return null;
     return Stack(fit: StackFit.expand, children: [
       if (hasTag) Positioned(left: scale.dp(12), top: scale.dp(12), child: Container(
-        height: scale.dp(32), padding: EdgeInsets.symmetric(horizontal: scale.dp(12)),
+        height: scale.dp(36), padding: EdgeInsets.symmetric(horizontal: scale.dp(12)),
         decoration: BoxDecoration(color: const Color(0xFFF5F5F7), borderRadius: BorderRadius.circular(999)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           EvIcon(EvIcons.play, size: scale.dp(17), color: const Color(0xFF0B0B0D)), SizedBox(width: scale.dp(5)),
-          Text(tag!, maxLines: 1, softWrap: false, style: theme.bodyStyle(scale.auxFont(19), fontWeight: FontWeight.w700, color: const Color(0xFF0B0B0D), height: 1.0)),
+          Text(tag!, maxLines: 1, softWrap: false, style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w700, color: const Color(0xFF0B0B0D), height: 1.0)),
         ]),
       )),
       if (watched) Positioned(right: scale.dp(11), top: scale.dp(11), child: Container(
@@ -70,7 +71,7 @@ class EvTvCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = EvTheme.of(context), scale = EvTvScale.of(context);
+    final theme = EvTheme.of(context), tokens = EvTvTokens.of(context), scale = EvTvScale.of(context);
     final w = scale.dp(designWidth), h = scale.dp(designHeight), radius = BorderRadius.circular(scale.dp(14));
     final hasTitle = title != null && title!.isNotEmpty, hasEp = episodeNumberLabel != null && episodeNumberLabel!.isNotEmpty;
     final hasSub = subtitle != null && subtitle!.isNotEmpty;
@@ -81,22 +82,22 @@ class EvTvCard extends StatelessWidget {
       semanticLabel: hasEp && hasTitle ? '$episodeNumberLabel $title' : title,
       builder: (_, focused) {
         final showText = !showLabelsOnlyWhenFocused || focused;
-        final titleStyle = theme.bodyStyle(scale.bodyFont(22), fontWeight: focused ? FontWeight.w600 : FontWeight.w500, color: focused ? theme.ink : theme.ink2);
+        final titleStyle = theme.bodyStyle(scale.type.body, fontWeight: focused ? FontWeight.w600 : FontWeight.w500, color: focused ? theme.ink : theme.ink2, height: 1.15);
         Widget? labels;
         if (hasTitle || hasSub) {
           final col = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (hasTitle) ...[
-              SizedBox(height: scale.dp(14)),
+              SizedBox(height: scale.dp(8)),
               hasEp
                   ? Text.rich(TextSpan(children: [
-                      TextSpan(text: '$episodeNumberLabel  ', style: theme.bodyStyle(scale.bodyFont(22), fontWeight: FontWeight.w500, color: theme.ink3)),
+                      TextSpan(text: '$episodeNumberLabel  ', style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w500, color: theme.ink3, height: 1.15)),
                       TextSpan(text: title, style: titleStyle),
                     ]), maxLines: 1, overflow: TextOverflow.ellipsis)
                   : Text(title!, maxLines: 1, overflow: TextOverflow.ellipsis, style: titleStyle),
             ],
             if (hasSub) ...[
-              SizedBox(height: scale.dp(5)),
-              Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.bodyStyle(scale.auxFont(19), color: theme.ink3)),
+              SizedBox(height: scale.dp(2)),
+              Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.bodyStyle(scale.type.aux, color: theme.ink3, height: 1.15)),
             ],
           ]);
           labels = showLabelsOnlyWhenFocused ? EvTvVisibilityFade(visible: showText, child: col) : col;
@@ -106,7 +107,7 @@ class EvTvCard extends StatelessWidget {
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Container(
               width: w, height: h,
-              decoration: BoxDecoration(color: theme.cardBg, borderRadius: radius, boxShadow: focused ? EvTvFocusStyle.ringShadows(theme, scale) : null),
+              decoration: BoxDecoration(color: theme.cardBg, borderRadius: radius, boxShadow: focused ? tokens.focusRing(scale) : null),
               child: EvTvArtwork(
                 plan: artwork, width: w, height: h, designWidth: designWidth, aspectRatio: _aspectRatio,
                 borderRadius: radius, overrideFit: _overrideFit, showFallbackTitle: showLabelsOnlyWhenFocused || !hasTitle,
@@ -140,7 +141,7 @@ class EvTvPersonCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = EvTheme.of(context), scale = EvTvScale.of(context), d = scale.dp(designDiameter);
+    final theme = EvTheme.of(context), tokens = EvTvTokens.of(context), scale = EvTvScale.of(context), d = scale.dp(designDiameter);
     final initial = name.trim().isNotEmpty ? name.trim().characters.first.toUpperCase() : '?';
     return EvTvFocusable(
       kind: EvTvFocusKind.card, focusNode: focusNode, autofocus: autofocus,
@@ -150,17 +151,17 @@ class EvTvPersonCard extends StatelessWidget {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Container(
             width: d, height: d,
-            decoration: BoxDecoration(color: theme.cardBg, shape: BoxShape.circle, boxShadow: focused ? EvTvFocusStyle.ringShadows(theme, scale) : null),
+            decoration: BoxDecoration(color: theme.cardBg, shape: BoxShape.circle, boxShadow: focused ? tokens.focusRing(scale) : null),
             child: ClipOval(child: avatar != null
                 ? EvTvArtwork.ref(source: avatar, width: d, height: d, designWidth: designDiameter)
-                : Center(child: Text(initial, style: theme.displayStyle(scale.displayFont(48), color: theme.ink3)))),
+                : Center(child: Text(initial, style: theme.displayStyle(scale.display(48), color: theme.ink3)))),
           ),
-          SizedBox(height: scale.dp(14)),
+          SizedBox(height: scale.dp(8)),
           Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
-            style: theme.bodyStyle(scale.auxFont(20), fontWeight: focused ? FontWeight.w600 : FontWeight.w500, color: focused ? theme.ink : theme.ink2)),
+            style: theme.bodyStyle(scale.type.aux, fontWeight: focused ? FontWeight.w600 : FontWeight.w500, color: focused ? theme.ink : theme.ink2, height: 1.1)),
           if (role != null && role!.isNotEmpty) ...[
-            SizedBox(height: scale.dp(4)),
-            Text(role!, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: theme.bodyStyle(scale.auxFont(19), color: theme.ink3)),
+            SizedBox(height: scale.dp(2)),
+            Text(role!, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: theme.bodyStyle(scale.type.aux, color: theme.ink3, height: 1.1)),
           ],
         ]),
       ),

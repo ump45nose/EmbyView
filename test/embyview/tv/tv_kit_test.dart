@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/kit/tv_kit.dart';
 
@@ -306,6 +307,89 @@ void main() {
     // In-flight image (frame == null) shows the exact same title placeholder while loading.
     expect(find.descendant(of: find.byKey(const Key('loading_art_card')), matching: find.byKey(const ValueKey('ev_tv_artwork_loading'))), findsOneWidget);
     expect(find.descendant(of: find.byKey(const Key('loading_art_card')), matching: find.text('加载中电影')), findsOneWidget);
+  });
+
+  testWidgets('C1.2.4 every kit widget passes expectTvMinFont in both Cinema and Paper themes', (tester) async {
+    configureTvTestViewport(tester);
+
+    for (final mode in [ThemeMode.cinema, ThemeMode.paper]) {
+      final menuNode = FocusNode(debugLabel: 'kit_menu_row');
+      final iconNode = FocusNode(debugLabel: 'kit_icon_btn');
+      addTearDown(() {
+        menuNode.dispose();
+        iconNode.dispose();
+      });
+
+      await tester.pumpWidget(_tvApp(EvThemeScope(
+        themeMode: mode,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const EvTvCard.thumb(
+                artwork: ArtworkPlan(fallbackTitle: '横版卡片'),
+                title: '横版标题',
+                subtitle: '2026 · 1080p',
+                tag: '继续',
+              ),
+              const EvTvCard.poster(
+                artwork: ArtworkPlan(fallbackTitle: '海报兜底'),
+                title: '奥德赛',
+                subtitle: '2026',
+              ),
+              const EvTvCard.episode(
+                still: ArtworkPlan(fallbackTitle: '剧集剧照'),
+                episodeNumberLabel: '5',
+                title: '破损',
+                subtitle: '剩 31 分钟',
+                tag: '下一集',
+                watched: true,
+                progress: 0.35,
+              ),
+              const EvTvPersonCard(name: 'Christian Bale', role: '布鲁斯·韦恩'),
+              EvTvButton.primary(label: '继续播放', secondaryLabel: '剩 31 分钟', progress: 0.4, onPressed: () {}),
+              EvTvButton.secondary(label: '更多剧集', onPressed: () {}),
+              EvTvButton.icon(icon: EvIcons.more, focusCaption: '更多', focusNode: iconNode, autofocus: true, onPressed: () {}),
+              const EvTvVoiceTextField(voice: null, label: '搜索片名', hintText: '按 OK 语音输入'),
+              const Wrap(spacing: 12, children: [
+                EvTvChip(label: '4K', highlighted: true),
+                EvTvChip(label: '杜比视界'),
+                EvTvKeyCap(label: 'OK'),
+                EvTvKeyCap(label: '▼ / 返回'),
+              ]),
+              EvTvGlass(
+                child: Builder(
+                  builder: (ctx) => Text('玻璃面板', style: EvTheme.of(ctx).bodyStyle(EvTvScale.of(ctx).type.body)),
+                ),
+              ),
+              EvTvLogoOrTitle(
+                logo: null,
+                title: '片名兜底',
+                maxWidthDu: 400,
+                maxHeightDu: 80,
+                titleStyle: EvTvTokens.cinema.pauseTitle(EvTvScale.fromViewport(const Size(1920, 1080))),
+              ),
+              EvTvPopupMenu(
+                title: '排序方式',
+                itemCount: 1,
+                onDismiss: () {},
+                itemBuilder: (ctx, _, node, onKey) => EvTvMenuRow(
+                  focusNode: node,
+                  onSelect: () {},
+                  onKeyEvent: onKey,
+                  semanticLabel: '按年份',
+                  builder: (_, _, fg) => Text('按年份', style: EvTheme.of(ctx).bodyStyle(EvTvScale.of(ctx).type.label, color: fg)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      )));
+      await tester.pumpAndSettle();
+
+      expectTvMinFont(tester);
+    }
   });
 }
 

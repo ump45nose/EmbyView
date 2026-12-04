@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
+import 'package:moonfin/embyview/ui/theme/ev_primitives.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/kit/tv_kit.dart';
 
@@ -227,5 +228,144 @@ void main() {
     expect(find.byType(LayoutBuilder), findsNothing);
     // Blurred artwork uses tiny physical width (<= 64) instead of ImageFiltered.
     expect(spy.requestedWidths, everyElement(lessThanOrEqualTo(64)));
+  });
+
+  test('C1.2.1 EvTvScale.type and display(du) match 1920 and 3840 viewports', () {
+    final hd = EvTvScale.fromViewport(const Size(1920, 1080));
+    expect(EvTvScale.minFontDu, 28.0);
+    expect(hd.type.aux, closeTo(28.0, 1e-6));
+    expect(hd.type.body, closeTo(32.0, 1e-6));
+    expect(hd.type.label, closeTo(36.0, 1e-6));
+    expect(hd.type.title, closeTo(48.0, 1e-6));
+    expect(hd.display(30), closeTo(48.0, 1e-6));
+    expect(hd.display(64), closeTo(64.0, 1e-6));
+
+    final uhd = EvTvScale.fromViewport(const Size(3840, 2160));
+    expect(uhd.type.aux, closeTo(56.0, 1e-6));
+    expect(uhd.type.body, closeTo(64.0, 1e-6));
+    expect(uhd.type.label, closeTo(72.0, 1e-6));
+    expect(uhd.type.title, closeTo(96.0, 1e-6));
+    expect(uhd.display(30), closeTo(96.0, 1e-6));
+  });
+
+  testWidgets('C1.2.2 EvTvTokens & focus stay dark ink in Paper onImage and light in Cinema onImage', (tester) async {
+    configureTvTestViewport(tester);
+
+    for (final isPaper in [true, false]) {
+      final mode = isPaper ? ThemeMode.paper : ThemeMode.cinema;
+      final onImageTheme = (isPaper ? EvTheme.paper : EvTheme.cinema).toOnImage();
+      final expectedBg = isPaper ? const Color(0xFF141413) : const Color(0xFFF5F5F7);
+      final expectedFg = isPaper ? const Color(0xFFFAF9F5) : const Color(0xFF0B0B0D);
+      final expectedRing = isPaper ? const Color(0xFF141413) : const Color(0xFFFFFFFF);
+
+      await tester.pumpWidget(_wrapTv(
+        EvOnImage(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              EvTvButton.secondary(
+                key: const Key('on_image_btn'),
+                label: '播放',
+                autofocus: true,
+                onPressed: () {},
+              ),
+              const EvTvCard.thumb(
+                key: Key('on_image_card'),
+                artwork: ArtworkPlan(fallbackTitle: '测试片'),
+                title: '测试片',
+              ),
+            ],
+          ),
+        ),
+        themeMode: mode,
+      ));
+      await tester.pumpAndSettle();
+
+      final btnContainer = tester.widget<AnimatedContainer>(
+        find.descendant(of: find.byKey(const Key('on_image_btn')), matching: find.byType(AnimatedContainer)),
+      );
+      final btnDec = btnContainer.decoration! as BoxDecoration;
+      expect(btnDec.color, expectedBg);
+      final btnText = tester.widget<Text>(
+        find.descendant(of: find.byKey(const Key('on_image_btn')), matching: find.text('播放')),
+      );
+      expect(btnText.style?.color, expectedFg);
+
+      // Focus the card and verify its focus ring stays dark ink on Paper onImage.
+      await tester.pumpWidget(_wrapTv(
+        const EvOnImage(
+          child: EvTvCard.thumb(
+            key: Key('on_image_card'),
+            artwork: ArtworkPlan(fallbackTitle: '测试片'),
+            title: '测试片',
+            autofocus: true,
+          ),
+        ),
+        themeMode: mode,
+      ));
+      await tester.pumpAndSettle();
+
+      final cardContainer = tester.widget<Container>(
+        find.descendant(of: find.byKey(const Key('on_image_card')), matching: find.byType(Container)).first,
+      );
+      final cardDec = cardContainer.decoration! as BoxDecoration;
+      expect(cardDec.boxShadow, isNotNull);
+      expect(cardDec.boxShadow!.last.color, expectedRing);
+
+      // Pause title tokens
+      final scale = EvTvScale.fromViewport(const Size(1920, 1080));
+      final tokens = EvTvTokens.fromTheme(onImageTheme);
+      expect(tokens.useLogoOnPauseCard, !isPaper);
+      final pt = tokens.pauseTitle(scale);
+      expect(pt.color, isPaper ? const Color(0xFF141413) : const Color(0xFFFFFFFF));
+      if (isPaper) {
+        expect(pt.fontFamily, EvTheme.paper.serifFamily);
+        expect(pt.fontWeight, FontWeight.w500);
+      } else {
+        expect(pt.fontFamily, EvTheme.cinema.displayFamily);
+      }
+    }
+  });
+
+  testWidgets('C1.2.3 expectTvMinFont fails on 27du text and passes when all visible text >= 28du', (tester) async {
+    configureTvTestViewport(tester);
+
+    // 1. Contains 27du text -> fails and names the offending text.
+    await tester.pumpWidget(_wrapTv(
+      const Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('正常大字', key: Key('ok_text'), style: TextStyle(fontSize: 28)),
+          Text('过小文字', key: Key('small_text'), style: TextStyle(fontSize: 27)),
+        ],
+      ),
+    ));
+    await tester.pump();
+    expect(
+      () => expectTvMinFont(tester),
+      throwsA(
+        isA<TestFailure>()
+            .having((e) => e.message, 'message', allOf(contains('过小文字'), contains('27.0du'), contains('small_text'))),
+      ),
+    );
+
+    // 2. All visible text >= 28du (while Offstage, opacity 0, and warmup subtree with small text are skipped) -> passes.
+    await tester.pumpWidget(_wrapTv(
+      const Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('最小辅助字', style: TextStyle(fontSize: 28)),
+          Text.rich(TextSpan(style: TextStyle(fontSize: 32), children: [
+            TextSpan(text: '正文'),
+            TextSpan(text: '标签', style: TextStyle(fontSize: 36)),
+          ])),
+          Offstage(offstage: true, child: Text('离屏小字', style: TextStyle(fontSize: 12))),
+          Opacity(opacity: 0.0, child: Text('透明小字', style: TextStyle(fontSize: 12))),
+          KeyedSubtree(key: Key('ev_tv_shader_warmup'), child: Text('预热小字', style: TextStyle(fontSize: 18))),
+        ],
+      ),
+    ));
+    await tester.pump();
+    expectTvMinFont(tester);
   });
 }

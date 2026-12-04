@@ -7,6 +7,7 @@ import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_focus_style.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_scale.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_shared.dart';
+import 'package:moonfin/embyview/ui/tv/kit/ev_tv_tokens.dart';
 
 enum EvTvButtonVariant { primary, secondary, icon }
 
@@ -39,7 +40,7 @@ class EvTvButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = EvTheme.of(context), scale = EvTvScale.of(context), enabled = onPressed != null;
+    final theme = EvTheme.of(context), tokens = EvTvTokens.of(context), scale = EvTvScale.of(context), enabled = onPressed != null;
     final isPrimary = variant == EvTvButtonVariant.primary, isIcon = variant == EvTvButtonVariant.icon;
     final h = scale.dp(60);
 
@@ -49,31 +50,33 @@ class EvTvButton extends StatelessWidget {
       builder: (_, focused) {
         final inverted = isPrimary || focused;
         final alpha = enabled ? 1.0 : 0.45;
-        final rawBg = inverted ? EvTvFocusStyle.invertedBg(theme) : theme.fill2;
-        final rawFg = inverted ? EvTvFocusStyle.invertedFg(theme) : theme.ink;
+        final rawBg = inverted ? tokens.focusBg : theme.fill2;
+        final rawFg = inverted ? tokens.focusFg : theme.ink;
         final bg = alpha < 1.0 ? rawBg.withValues(alpha: rawBg.a * alpha) : rawBg;
         final fg = alpha < 1.0 ? rawFg.withValues(alpha: rawFg.a * alpha) : rawFg;
         final rawBorder = inverted ? null : (theme.isPaper ? const Color(0xFFE2DFD3) : const Color.fromRGBO(255, 255, 255, 0.08));
         final border = rawBorder != null && alpha < 1.0 ? rawBorder.withValues(alpha: rawBorder.a * alpha) : rawBorder;
         final pill = AnimatedContainer(
           duration: EvDurations.fast, curve: EvCurves.out, height: h, width: isIcon ? h : null,
-          padding: isIcon ? EdgeInsets.zero : EdgeInsets.symmetric(horizontal: scale.dp(26)),
+          padding: isIcon ? EdgeInsets.zero : EdgeInsets.symmetric(horizontal: scale.dp(18)),
           decoration: BoxDecoration(
             color: bg, borderRadius: BorderRadius.circular(999),
             border: border != null ? Border.all(color: border, width: math.max(1.0, scale.dp(1))) : null,
-            boxShadow: focused ? EvTvFocusStyle.ringShadows(theme, scale) : null,
+            boxShadow: focused ? tokens.focusRing(scale) : null,
           ),
           child: Stack(alignment: Alignment.center, children: [
             Row(mainAxisSize: MainAxisSize.min, children: [
               if (icon != null) EvIcon(icon!, size: scale.dp(26), color: fg),
-              if (icon != null && label != null) SizedBox(width: scale.dp(11)),
+              if (icon != null && label != null) SizedBox(width: scale.dp(9)),
               if (label != null)
-                Text(label!, maxLines: 1, softWrap: false,
-                  style: theme.bodyStyle(scale.bodyFont(23), fontWeight: FontWeight.w600, color: fg, height: 1.0)),
+                Flexible(
+                  child: Text(label!, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
+                    style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w600, color: fg, height: 1.0)),
+                ),
               if (secondaryLabel != null && secondaryLabel!.isNotEmpty) ...[
-                SizedBox(width: scale.dp(10)),
+                SizedBox(width: scale.dp(8)),
                 Text(secondaryLabel!, maxLines: 1, softWrap: false,
-                  style: theme.bodyStyle(scale.auxFont(21), fontWeight: FontWeight.w500, color: fg.withValues(alpha: fg.a * 0.66), height: 1.0)),
+                  style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w500, color: fg.withValues(alpha: fg.a * 0.66), height: 1.0)),
               ],
             ]),
             if (isPrimary && progress != null && !isIcon)
@@ -92,7 +95,7 @@ class EvTvButton extends StatelessWidget {
           ]),
         );
         if (!isIcon || focusCaption == null || focusCaption!.isEmpty) return pill;
-        final capHeight = scale.auxFont(19) * 1.3;
+        final capHeight = scale.type.aux * 1.3;
         return Column(mainAxisSize: MainAxisSize.min, children: [
           pill, SizedBox(height: scale.dp(8)),
           SizedBox(
@@ -100,7 +103,7 @@ class EvTvButton extends StatelessWidget {
             child: EvTvVisibilityFade(
               visible: focused,
               child: Text(focusCaption!, maxLines: 1, softWrap: false,
-                style: theme.bodyStyle(scale.auxFont(19), fontWeight: FontWeight.w500, color: theme.ink2)),
+                style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w500, color: theme.ink2)),
             ),
           ),
         ]);

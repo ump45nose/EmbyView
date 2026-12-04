@@ -11,6 +11,7 @@ import 'package:moonfin/embyview/ui/tv/focus/ev_tv_focus_style.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_keys.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_glass.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_scale.dart';
+import 'package:moonfin/embyview/ui/tv/kit/ev_tv_tokens.dart';
 
 enum EvTvVoiceFieldMode { voiceReady, listening, keyboard }
 
@@ -149,9 +150,9 @@ class _EvTvVoiceTextFieldState extends State<EvTvVoiceTextField> with SingleTick
 
   @override
   Widget build(BuildContext context) {
-    final theme = EvTheme.of(context), scale = EvTvScale.of(context);
+    final theme = EvTheme.of(context), tokens = EvTvTokens.of(context), scale = EvTvScale.of(context);
     final listening = _mode == EvTvVoiceFieldMode.listening, kbMode = _mode == EvTvVoiceFieldMode.keyboard;
-    final hintStyle = theme.bodyStyle(scale.auxFont(19), color: theme.ink3);
+    final hintStyle = theme.bodyStyle(scale.type.aux, color: theme.ink3);
     final raw = _ctrl.text, committed = widget.obscureText && raw.isNotEmpty ? '•' * raw.length : raw, hasPartial = listening && _partial.isNotEmpty;
 
     return Focus(
@@ -159,11 +160,14 @@ class _EvTvVoiceTextFieldState extends State<EvTvVoiceTextField> with SingleTick
       onFocusChange: (f) { if (!f && _mode != EvTvVoiceFieldMode.voiceReady) _exitMode(cancelVoice: listening); if (_focused != f && mounted) setState(() => _focused = f); },
       child: AnimatedScale(
         scale: _focused ? EvTvFocusStyle.scaleFor(EvTvFocusKind.field) : 1.0, duration: EvDurations.fast, curve: EvCurves.out,
-        child: AnimatedContainer(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: kbMode ? null : () { widget.onActivity?.call(); if (_fieldNode.canRequestFocus) _fieldNode.requestFocus(); listening ? unawaited(widget.voice?.stop()) : unawaited(_startVoice()); },
+          child: AnimatedContainer(
           duration: EvDurations.fast, curve: EvCurves.out, padding: EdgeInsets.fromLTRB(scale.dp(22), scale.dp(14), scale.dp(22), scale.dp(16)),
           decoration: BoxDecoration(
             color: _focused ? (theme.isPaper ? const Color(0xFFFAF9F5) : const Color(0xFF1A1A1F)) : theme.fill,
-            borderRadius: BorderRadius.circular(scale.dp(16)), boxShadow: _focused ? EvTvFocusStyle.ringShadows(theme, scale) : null,
+            borderRadius: BorderRadius.circular(scale.dp(16)), boxShadow: _focused ? tokens.focusRing(scale) : null,
           ),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
@@ -192,40 +196,37 @@ class _EvTvVoiceTextFieldState extends State<EvTvVoiceTextField> with SingleTick
                 SizedBox(width: scale.dp(14)),
                 Expanded(child: kbMode
                     ? Stack(alignment: Alignment.centerLeft, children: [
-                        if (_ctrl.text.isEmpty) IgnorePointer(child: Text(widget.hintText ?? '输入内容', maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.bodyStyle(scale.bodyFont(24), color: theme.ink4))),
+                        if (_ctrl.text.isEmpty) IgnorePointer(child: Text(widget.hintText ?? '输入内容', maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.bodyStyle(scale.type.body, color: theme.ink4))),
                         EditableText(key: const Key('ev_tv_voice_keyboard_input'), controller: _ctrl, focusNode: _kbNode, obscureText: widget.obscureText,
-                          style: theme.displayStyle(scale.displayFont(28), color: theme.ink, height: 1.2), cursorColor: theme.brand, backgroundCursorColor: theme.fill2,
+                          style: theme.displayStyle(scale.type.body, color: theme.ink, height: 1.2), cursorColor: theme.brand, backgroundCursorColor: theme.fill2,
                           selectionColor: theme.brand.withValues(alpha: 0.28), onChanged: (v) { setState(() {}); widget.onChanged?.call(v); },
                           onSubmitted: (v) { widget.onSubmitted?.call(v); _exitMode(refocus: true); }),
                       ])
-                    : GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () { widget.onActivity?.call(); if (_fieldNode.canRequestFocus) _fieldNode.requestFocus(); listening ? unawaited(widget.voice?.stop()) : unawaited(_startVoice()); },
-                        child: Row(children: [
-                          Expanded(child: committed.isEmpty && !hasPartial
-                              ? Text(listening ? '请说话…' : (widget.hintText ?? '按 OK 语音输入'), maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.bodyStyle(scale.bodyFont(26), color: theme.ink4, fontWeight: FontWeight.w500))
-                              : Text.rich(TextSpan(children: [
-                                  if (committed.isNotEmpty) TextSpan(text: committed, style: theme.displayStyle(scale.displayFont(28), color: theme.ink, height: 1.2)),
-                                  if (hasPartial) TextSpan(text: committed.isNotEmpty ? ' $_partial' : _partial, style: theme.displayStyle(scale.displayFont(28), color: theme.ink4, height: 1.2)),
-                                ]), key: const Key('ev_tv_voice_text'), maxLines: 1, overflow: TextOverflow.ellipsis)),
-                          if (listening) Container(key: const Key('ev_tv_voice_caret'), width: scale.dp(3), height: scale.dp(30), margin: EdgeInsets.only(left: scale.dp(4)), color: theme.brand),
-                        ]),
-                      )),
+                    : Row(children: [
+                        Expanded(child: committed.isEmpty && !hasPartial
+                            ? Text(listening ? '请说话…' : (widget.hintText ?? '按 OK 语音输入'), maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.bodyStyle(scale.type.body, color: theme.ink4, fontWeight: FontWeight.w500))
+                            : Text.rich(TextSpan(children: [
+                                if (committed.isNotEmpty) TextSpan(text: committed, style: theme.displayStyle(scale.type.body, color: theme.ink, height: 1.2)),
+                                if (hasPartial) TextSpan(text: committed.isNotEmpty ? ' $_partial' : _partial, style: theme.displayStyle(scale.type.body, color: theme.ink4, height: 1.2)),
+                              ]), key: const Key('ev_tv_voice_text'), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        if (listening) Container(key: const Key('ev_tv_voice_caret'), width: scale.dp(3), height: scale.dp(30), margin: EdgeInsets.only(left: scale.dp(4)), color: theme.brand),
+                      ])),
                 if (_focused || kbMode) ...[
                   SizedBox(width: scale.dp(10)),
                   GestureDetector(key: const Key('ev_tv_voice_keyboard_btn'), behavior: HitTestBehavior.opaque,
                     onTap: () { widget.onActivity?.call(); kbMode ? _exitMode(refocus: true) : _enterKeyboard(clearFailure: true); },
                     child: Container(width: scale.dp(40), height: scale.dp(40), alignment: Alignment.center,
-                      decoration: BoxDecoration(color: kbMode ? theme.indBg : theme.fill2, borderRadius: BorderRadius.circular(scale.dp(10))),
-                      child: EvIcon(EvIcons.keyboard, size: scale.dp(22), color: kbMode ? theme.indFg : theme.ink2))),
+                      decoration: BoxDecoration(color: kbMode ? tokens.focusBg : theme.fill2, borderRadius: BorderRadius.circular(scale.dp(10))),
+                      child: EvIcon(EvIcons.keyboard, size: scale.dp(22), color: kbMode ? tokens.focusFg : theme.ink2))),
                 ],
               ]),
             ),
             if (_failure != null && _failure!.isNotEmpty) ...[
               SizedBox(height: scale.dp(8)),
-              Text(_failure!, key: const Key('ev_tv_voice_failure'), maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.bodyStyle(scale.auxFont(19), color: theme.brand, fontWeight: FontWeight.w500)),
+              Text(_failure!, key: const Key('ev_tv_voice_failure'), maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.bodyStyle(scale.type.aux, color: theme.brand, fontWeight: FontWeight.w500)),
             ],
           ]),
+        ),
         ),
       ),
     );

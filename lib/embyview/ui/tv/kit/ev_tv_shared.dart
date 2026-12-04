@@ -7,6 +7,7 @@ import 'package:moonfin/embyview/ui/tv/focus/ev_tv_focus_style.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_keys.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_glass.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_scale.dart';
+import 'package:moonfin/embyview/ui/tv/kit/ev_tv_tokens.dart';
 
 /// Binary 0 <-> 1 visibility fade that only wraps its child in a `FadeTransition`
 /// during the transition itself. In steady state it returns [child] directly
@@ -283,7 +284,7 @@ class _EvTvUserAvatarState extends State<EvTvUserAvatar> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = EvTheme.of(context), scale = EvTvScale.of(context), d = scale.dp(widget.designDiameter);
+    final theme = EvTheme.of(context), tokens = EvTvTokens.of(context), scale = EvTvScale.of(context), d = scale.dp(widget.designDiameter);
     final avatar = widget.avatar;
     final fallback = DecoratedBox(
       decoration: BoxDecoration(color: widget.backgroundColor),
@@ -315,7 +316,7 @@ class _EvTvUserAvatarState extends State<EvTvUserAvatar> {
       duration: EvDurations.fast, curve: EvCurves.out, width: d, height: d,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        boxShadow: widget.focused ? EvTvFocusStyle.ringShadows(theme, scale) : null,
+        boxShadow: widget.focused ? tokens.focusRing(scale) : null,
       ),
       foregroundDecoration: widget.border != null
           ? BoxDecoration(shape: BoxShape.circle, border: widget.border)
@@ -343,18 +344,18 @@ class EvTvMenuRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = EvTheme.of(context), scale = EvTvScale.of(context);
+    final theme = EvTheme.of(context), tokens = EvTvTokens.of(context), scale = EvTvScale.of(context);
     return EvTvFocusable(
       kind: EvTvFocusKind.button, enableScale: false, focusNode: focusNode,
       onSelect: onSelect, onKeyEvent: onKeyEvent, onActivity: onActivity, semanticLabel: semanticLabel,
       builder: (ctx, focused) {
-        final fg = focused ? EvTvFocusStyle.invertedFg(theme) : theme.ink;
+        final fg = focused ? tokens.focusFg : theme.ink;
         return AnimatedContainer(
           duration: EvDurations.fast, curve: EvCurves.out,
           constraints: BoxConstraints(minHeight: scale.dp(minHeightDu)),
           padding: EdgeInsets.symmetric(horizontal: scale.dp(16), vertical: scale.dp(verticalPadDu)),
           decoration: BoxDecoration(
-            color: focused ? EvTvFocusStyle.invertedBg(theme) : const Color(0x00000000),
+            color: focused ? tokens.focusBg : const Color(0x00000000),
             borderRadius: BorderRadius.circular(scale.dp(14)),
           ),
           child: builder(ctx, focused, fg),
@@ -432,7 +433,7 @@ class _EvTvPopupMenuState extends State<EvTvPopupMenu> {
       if (widget.header != null) widget.header!,
       if (widget.title != null)
         Padding(padding: EdgeInsets.fromLTRB(scale.dp(16), scale.dp(8), scale.dp(16), scale.dp(10)),
-          child: Text(widget.title!, style: theme.bodyStyle(scale.auxFont(20), fontWeight: FontWeight.w600, color: theme.ink3))),
+          child: Text(widget.title!, style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w600, color: theme.ink3))),
       for (var i = 0; i < widget.itemCount; i++) widget.itemBuilder(context, i, _nodes[i], (_, e) => _handleKey(i, e)),
     ]);
     return FocusScope(

@@ -237,7 +237,7 @@ class _EvTvArtworkState extends State<EvTvArtwork> {
       if (text != null && text.isNotEmpty) Positioned(
         left: w * 0.06, right: w * 0.06, bottom: h * 0.11,
         child: IgnorePointer(child: Text(text, maxLines: 2, overflow: TextOverflow.ellipsis,
-          style: theme.displayStyle(scale.bodyFont(24), color: const Color(0xFFFFFFFF), height: 1.15)
+          style: theme.displayStyle(scale.type.body, color: const Color(0xFFFFFFFF), height: 1.15)
               .copyWith(shadows: const [Shadow(offset: Offset(0, 2), blurRadius: 12, color: Color.fromRGBO(0, 0, 0, 0.6))]))),
       ),
     ]);
@@ -259,7 +259,7 @@ class _EvTvArtworkState extends State<EvTvArtwork> {
         child: widget.showFallbackTitle && widget.plan.fallbackTitle.isNotEmpty
             ? Align(alignment: Alignment.bottomLeft, child: Padding(padding: EdgeInsets.all(scale.dp(16)),
                 child: Text(widget.plan.fallbackTitle, maxLines: 3, overflow: TextOverflow.ellipsis,
-                  style: theme.displayStyle(scale.bodyFont(22), color: isPaper ? const Color(0xFF141413) : const Color(0xFFFFFFFF), height: 1.2))))
+                  style: theme.displayStyle(scale.type.body, color: isPaper ? const Color(0xFF141413) : const Color(0xFFFFFFFF), height: 1.2))))
             : const SizedBox.shrink(),
       ),
     );

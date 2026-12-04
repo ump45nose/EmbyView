@@ -4,6 +4,7 @@ import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_keys.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_scale.dart';
+import 'package:moonfin/embyview/ui/tv/kit/ev_tv_tokens.dart';
 
 enum EvTvFocusKind { card, button, tab, field }
 
@@ -20,20 +21,13 @@ abstract final class EvTvFocusStyle {
   static Curve curveFor(EvTvFocusKind kind) =>
       kind == EvTvFocusKind.button || kind == EvTvFocusKind.tab ? EvCurves.spring : EvCurves.out;
 
-  static Color invertedBg(EvTheme theme) => theme.indBg;
-  static Color invertedFg(EvTheme theme) => theme.indFg;
+  static Color invertedBg(EvTheme theme) => EvTvTokens.fromTheme(theme).focusBg;
+  static Color invertedFg(EvTheme theme) => EvTvTokens.fromTheme(theme).focusFg;
 
   /// Back-to-front focus ring shadows (Cinema: 4 du white + compact <=12 du shadow;
   /// Paper: 3 du ink + (8, 8) du terracotta `#D97757` offset block).
-  static List<BoxShadow> ringShadows(EvTheme theme, EvTvScale scale) => theme.isPaper
-      ? [
-          BoxShadow(color: theme.brand, offset: Offset(scale.dp(8), scale.dp(8)), spreadRadius: scale.dp(3)),
-          BoxShadow(color: theme.indBg, spreadRadius: scale.dp(3)),
-        ]
-      : [
-          BoxShadow(color: const Color.fromRGBO(0, 0, 0, 0.55), offset: Offset(0, scale.dp(8)), blurRadius: scale.dp(12), spreadRadius: scale.dp(2)),
-          BoxShadow(color: const Color(0xFFFFFFFF), spreadRadius: scale.dp(4)),
-        ];
+  static List<BoxShadow> ringShadows(EvTheme theme, EvTvScale scale) =>
+      EvTvTokens.fromTheme(theme).focusRing(scale);
 }
 
 /// Focus wrapper with unified remote/gamepad actions and focus scale animation.

@@ -9,6 +9,7 @@ class EvTvScale {
 
   static const double designWidth = 1920.0, designHeight = 1080.0;
   static const double safeHorizontalDu = 96.0, safeVerticalDu = 54.0;
+  static const double minFontDu = 28.0;
   static const double minAuxFontDu = 19.0, minBodyFontDu = 22.0;
   static const int defaultImageCacheEntries = 320, defaultImageCacheBytes = 128 * 1024 * 1024;
 
@@ -38,6 +39,8 @@ class EvTvScale {
   double get safeHorizontal => dp(safeHorizontalDu);
   double get safeVertical => dp(safeVerticalDu);
   EdgeInsets get safePadding => EdgeInsets.symmetric(horizontal: safeHorizontal, vertical: safeVertical);
+  EvTvType get type => EvTvType(aux: dp(28.0), body: dp(32.0), label: dp(36.0), title: dp(48.0));
+  double display(double du) => dp(math.max(48.0, du));
   double auxFont([double du = minAuxFontDu]) => dp(math.max(minAuxFontDu, du));
   double bodyFont([double du = minBodyFontDu]) => dp(math.max(minBodyFontDu, du));
   double displayFont(double du) => dp(math.max(minBodyFontDu, du));
@@ -50,4 +53,32 @@ class EvTvScale {
   bool operator ==(Object other) => identical(this, other) || (other is EvTvScale && other.viewport == viewport && other.devicePixelRatio == devicePixelRatio);
   @override
   int get hashCode => Object.hash(viewport, devicePixelRatio);
+}
+
+/// Four-tier TV typography scale in scaled logical pixels (28 / 32 / 36 / 48 du).
+@immutable
+class EvTvType {
+  const EvTvType({
+    required this.aux,
+    required this.body,
+    required this.label,
+    required this.title,
+  });
+
+  final double aux;
+  final double body;
+  final double label;
+  final double title;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is EvTvType &&
+          other.aux == aux &&
+          other.body == body &&
+          other.label == label &&
+          other.title == title);
+
+  @override
+  int get hashCode => Object.hash(aux, body, label, title);
 }

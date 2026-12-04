@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
+import 'package:moonfin/embyview/ui/tv/kit/ev_tv_scale.dart';
 
 final Uint8List kTvTestPng = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
@@ -463,3 +465,83 @@ Widget wrapTvPlayerTest(Widget child, {ThemeMode themeMode = ThemeMode.paper}) =
       ),
   home: EvThemeScope(themeMode: themeMode, child: child),
 );
+
+/// 遍历当前树里所有 RenderParagraph（含 TextSpan 子 span、TextScaler），
+/// 换算成 1920 设计单位后断言 >= minDu；失败时列出前 10 条「文字 · 字号 · 所在 Key」。
+/// 跳过 Offstage、opacity == 0、以及 Key('ev_tv_shader_warmup') 子树。
+void expectTvMinFont(WidgetTester tester, {double minDu = EvTvScale.minFontDu}) {
+  final root = tester.binding.rootElement;
+  if (root == null) return;
+
+  final violations = <({String text, double du, String key})>[];
+
+  bool shouldSkip(Widget w) {
+    if (w.key == const Key('ev_tv_shader_warmup')) return true;
+    if (w is Offstage && w.offstage) return true;
+    if (w is Opacity && w.opacity == 0.0) return true;
+    if (w is AnimatedOpacity && w.opacity == 0.0) return true;
+    if (w is FadeTransition && w.opacity.value == 0.0) return true;
+    if (w is SliverOpacity && w.opacity == 0.0) return true;
+    if (w is SliverFadeTransition && w.opacity.value == 0.0) return true;
+    return false;
+  }
+
+  void walkSpan(
+    InlineSpan span,
+    double? inheritedFontSize,
+    TextScaler scaler,
+    double factor,
+    Key? nearestKey,
+  ) {
+    if (span is TextSpan) {
+      final effectiveSize = span.style?.fontSize ?? inheritedFontSize;
+      final text = span.text;
+      if (text != null && text.trim().isNotEmpty) {
+        final rawSize = effectiveSize ?? 14.0;
+        final du = scaler.scale(rawSize) / factor;
+        if (du + 1e-6 < minDu) {
+          violations.add((
+            text: text.trim().replaceAll(RegExp(r'\s+'), ' '),
+            du: du,
+            key: nearestKey?.toString() ?? '<no key>',
+          ));
+        }
+      }
+      final children = span.children;
+      if (children != null) {
+        for (final child in children) {
+          walkSpan(child, effectiveSize, scaler, factor, nearestKey);
+        }
+      }
+    }
+  }
+
+  void visit(Element element, Key? nearestKey) {
+    final w = element.widget;
+    if (shouldSkip(w)) return;
+    final currentKey = w.key ?? nearestKey;
+    if (element is RenderObjectElement && element.renderObject is RenderParagraph) {
+      final ro = element.renderObject as RenderParagraph;
+      final mqSize = MediaQuery.maybeSizeOf(element);
+      final viewportWidth = (mqSize != null && mqSize.width > 0)
+          ? mqSize.width
+          : (tester.view.physicalSize.width / tester.view.devicePixelRatio);
+      final factor = viewportWidth > 0 ? viewportWidth / EvTvScale.designWidth : 1.0;
+      walkSpan(ro.text, null, ro.textScaler, factor, currentKey);
+    }
+    element.visitChildren((child) => visit(child, currentKey));
+  }
+
+  visit(root, null);
+
+  if (violations.isNotEmpty) {
+    final preview = violations
+        .take(10)
+        .map((v) => '  - ${v.text} · ${v.du.toStringAsFixed(1)}du · ${v.key}')
+        .join('\n');
+    fail(
+      'Found ${violations.length} text span(s) smaller than ${minDu.toStringAsFixed(1)}du '
+      '(showing first ${violations.length < 10 ? violations.length : 10}):\n$preview',
+    );
+  }
+}

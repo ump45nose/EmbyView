@@ -122,7 +122,7 @@ Widget _tvPill(
         label,
         maxLines: 1,
         softWrap: false,
-        style: theme.bodyStyle(scale.auxFont(19), fontWeight: FontWeight.w700, color: fg, height: 1.0),
+        style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w700, color: fg, height: 1.0),
       );
   return Container(
     constraints: minWidthDu != null ? BoxConstraints(minWidth: scale.dp(minWidthDu)) : null,
@@ -148,7 +148,7 @@ class EvTvChip extends StatelessWidget {
   final String label;
   final bool highlighted;
   @override
-  Widget build(BuildContext context) => _tvPill(context, label: label, heightDu: 30, padDu: 10, radiusDu: 6, filled: highlighted);
+  Widget build(BuildContext context) => _tvPill(context, label: label, heightDu: 38, padDu: 10, radiusDu: 6, filled: highlighted);
 }
 
 /// Remote key hint pill mirroring `.key` in `tv.html`.
@@ -217,7 +217,7 @@ class EvTvKeyCap extends StatelessWidget {
             '/ 返回',
             maxLines: 1,
             softWrap: false,
-            style: theme.bodyStyle(scale.auxFont(19), fontWeight: FontWeight.w700, color: fg, height: 1.0),
+            style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w700, color: fg, height: 1.0),
           ),
         ],
       ),
@@ -232,10 +232,10 @@ class EvTvKeyCap extends StatelessWidget {
       context,
       label: label,
       child: _resolveGlyph(theme, scale),
-      heightDu: 32,
+      heightDu: 38,
       padDu: 8,
-      radiusDu: 16,
-      minWidthDu: 32,
+      radiusDu: 19,
+      minWidthDu: 38,
       secondary: true,
     );
   }
