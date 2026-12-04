@@ -39,6 +39,10 @@
 -keep class org.sqlite.** { *; }
 -dontwarn org.sqlite.**
 
+# --- smbj / mbassy optional desktop EL & Kerberos JGSS classes ---------------
+-dontwarn javax.el.**
+-dontwarn org.ietf.jgss.**
+
 # --- General safety: keep native methods and annotated members ---------------
 -keepclasseswithmembernames class * {
     native <methods>;
