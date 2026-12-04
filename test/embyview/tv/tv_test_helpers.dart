@@ -2,9 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:flutter/painting.dart';
+import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 
 final Uint8List kTvTestPng = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
@@ -152,3 +153,313 @@ class FakeTvImmersion extends Fake implements ImmersionPlayback {
   int stopCalls = 0;
   @override Future<void> stop() async { stopCalls++; }
 }
+
+class FakeTvSubtitlePanel implements SubtitlePanel {
+  FakeTvSubtitlePanel(this._snapshot);
+  SubtitleSnapshot _snapshot;
+  final _ctrl = StreamController<SubtitleSnapshot>.broadcast(sync: true);
+  void emit(SubtitleSnapshot next) {
+    _snapshot = next;
+    _ctrl.add(next);
+  }
+
+  @override SubtitleSnapshot get snapshot => _snapshot;
+  @override Stream<SubtitleSnapshot> get changes => _ctrl.stream;
+  @override Future<List<SubtitleSearchGroup>> search(String? text) async => const [];
+  @override Future<void> useCandidate(SubtitleCandidate candidate) async {}
+  @override Future<void> startAi() async {}
+  @override Future<void> cancelAi() async {}
+  @override Future<void> translate(String trackId) async {}
+  @override Future<void> align(String trackId) async {}
+  @override Future<void> retrySave(String trackId) async {}
+  @override Future<void> close() async {
+    if (!_ctrl.isClosed) unawaited(_ctrl.close());
+  }
+}
+
+class FakeTvSubtitles implements EmbyViewSubtitles {
+  FakeTvSubtitles(this.panel);
+  final FakeTvSubtitlePanel panel;
+  @override bool get supportsLocalAsr => false;
+  @override Future<MediaDirectoryVerification> verifyMediaDirectory(String itemId, {String? mediaSourceId}) async =>
+      const MediaDirectoryVerification();
+  @override Future<SubtitleAvailability> availability(String itemId) async => const SubtitleAvailability();
+  @override SubtitlePanel bind(PlaybackSession session) => panel;
+  @override Future<SeasonQuote> quoteSeason(String seriesId, String seasonId) => throw UnimplementedError();
+  @override Future<String> queueSeason(SeasonQuote quote) => throw UnimplementedError();
+  @override Future<AiUsage> usage() async => const AiUsage(month: '2026-12');
+  @override Stream<List<SeasonJob>> get jobs => const Stream.empty();
+  @override Future<void> cancelJob(String jobId, {String? episodeId}) async {}
+}
+
+class FakeTvPlaybackSession implements PlaybackSession, PlaybackQueueControl {
+  FakeTvPlaybackSession(this._snapshot, {this.syncPositionOnSeek = true});
+  PlaybackSnapshot _snapshot;
+  final bool syncPositionOnSeek;
+  final _ctrl = StreamController<PlaybackSnapshot>.broadcast(sync: true);
+
+  int resumeCalls = 0;
+  int pauseCalls = 0;
+  int skipIntroCalls = 0;
+  int toggleAudioOutputCalls = 0;
+  int openBtSettingsCalls = 0;
+  int playNextCalls = 0;
+  bool? lastFinishCurrent;
+  int playPreviousCalls = 0;
+  int dismissCreditsCalls = 0;
+  int retryOpenCalls = 0;
+  int closeCalls = 0;
+  final List<Duration> seeks = [];
+  final List<Duration> seekBys = [];
+  final List<Duration> thumbnailRequests = [];
+  final List<({bool enabled, bool hideNative})> captureCalls = [];
+  final List<String> selectedAudios = [];
+  final List<String?> selectedSubs = [];
+  final List<String?> selectedSecondarySubs = [];
+  final List<String> selectedOutputs = [];
+  final List<double> setSpeeds = [];
+  final List<VideoZoomMode> zoomModes = [];
+  final List<String> playedEpisodes = [];
+  bool returnNullThumbnail = false;
+  Future<void> Function()? onToggleAudioOutput;
+  final _thumbArt = SpyArtworkRef('thumb');
+
+  void emit(PlaybackSnapshot next) {
+    _snapshot = next;
+    if (!_ctrl.isClosed) _ctrl.add(next);
+  }
+
+  @override PlaybackSnapshot get snapshot => _snapshot;
+  @override Stream<PlaybackSnapshot> get changes => _ctrl.stream;
+  @override Widget videoSurface({Key? key}) => ColoredBox(
+    key: key ?? const Key('fake_video_surface'),
+    color: const Color(0xFF101820),
+  );
+  @override Future<void> resume() async {
+    resumeCalls++;
+    emit(copySnapshot(phase: PlaybackPhase.playing));
+  }
+  @override Future<void> pause() async {
+    pauseCalls++;
+    emit(copySnapshot(phase: PlaybackPhase.paused));
+  }
+  @override Future<void> seek(Duration position) async {
+    seeks.add(position);
+    if (syncPositionOnSeek) emit(copySnapshot(position: position));
+  }
+  @override Future<void> seekBy(Duration delta) async {
+    seekBys.add(delta);
+    final next = _snapshot.position + delta;
+    emit(copySnapshot(position: next.isNegative ? Duration.zero : next));
+  }
+  @override Future<void> setVolume(double fraction) async {}
+  @override Future<void> setMuted(bool muted) async {}
+  @override Future<void> setPlaybackSpeed(double speed) async { setSpeeds.add(speed); }
+  @override Future<void> setZoomMode(VideoZoomMode mode) async { zoomModes.add(mode); }
+  @override Future<void> setNativeSubtitlesSuppressed(bool suppressed) async {}
+  @override Future<void> setLearningCapture({required bool enabled, required bool hideNative}) async {
+    captureCalls.add((enabled: enabled, hideNative: hideNative));
+  }
+  @override Future<void> selectAudio(String trackId) async { selectedAudios.add(trackId); }
+  @override Future<void> selectSubtitle(String? trackId) async { selectedSubs.add(trackId); }
+  @override Future<void> selectSecondarySubtitle(String? trackId) async { selectedSecondarySubs.add(trackId); }
+  @override Future<void> setAnime4k(bool enabled) async {}
+  @override Future<void> setAnime4kComparison(double? split) async {}
+  @override Future<void> setPictureInPicture(bool enabled) async {}
+  @override Future<void> setFullscreen(bool enabled) async {}
+  @override Future<void> skipIntro() async {
+    skipIntroCalls++;
+    if (_snapshot.introRange != null) emit(copySnapshot(position: _snapshot.introRange!.end));
+  }
+  @override Future<void> toggleAudioOutput() async {
+    toggleAudioOutputCalls++;
+    if (onToggleAudioOutput != null) await onToggleAudioOutput!();
+  }
+  @override Future<void> selectAudioOutput(String deviceId) async { selectedOutputs.add(deviceId); }
+  @override Future<void> openAudioOutputSettings() async { openBtSettingsCalls++; }
+  @override Future<void> playNext({bool finishCurrent = false}) async {
+    playNextCalls++;
+    lastFinishCurrent = finishCurrent;
+  }
+  @override Future<void> playPrevious() async { playPreviousCalls++; }
+  @override Future<bool> playEpisode(String itemId) async { playedEpisodes.add(itemId); return true; }
+  @override Future<void> dismissCreditsPrompt() async {
+    dismissCreditsCalls++;
+    emit(copySnapshot(creditsPrompt: CreditsPromptState.dismissed));
+  }
+  @override Future<ThumbnailFrame?> thumbnailAt(Duration position) async {
+    thumbnailRequests.add(position);
+    if (returnNullThumbnail) return null;
+    return ThumbnailFrame(image: _thumbArt, position: position);
+  }
+  @override Future<void> retryOpen() async { retryOpenCalls++; }
+  @override Future<void> close() async {
+    closeCalls++;
+    if (!_ctrl.isClosed) await _ctrl.close();
+  }
+
+  PlaybackSnapshot copySnapshot({
+    int? generation,
+    PlaybackPhase? phase,
+    Duration? position,
+    CreditsPromptState? creditsPrompt,
+    TimeRange? introRange,
+    AudioOutputSnapshot? audioOutput,
+    EmbyViewFailure? failure,
+    String? subtitleOverlayId,
+    String? selectedSubtitleId,
+    bool clearSelectedSubtitle = false,
+    List<PlaybackTrack>? subtitleTracks,
+    LiveNativeSubtitleCue? liveNativeSubtitle,
+    List<ChapterMark>? chapters,
+  }) => PlaybackSnapshot(
+    generation: generation ?? _snapshot.generation,
+    target: _snapshot.target,
+    item: _snapshot.item,
+    phase: phase ?? _snapshot.phase,
+    firstFrameLatency: _snapshot.firstFrameLatency,
+    position: position ?? _snapshot.position,
+    duration: _snapshot.duration,
+    bufferedUntil: _snapshot.bufferedUntil,
+    mediaSourceId: _snapshot.mediaSourceId,
+    quality: _snapshot.quality,
+    chapters: chapters ?? _snapshot.chapters,
+    audioTracks: _snapshot.audioTracks,
+    subtitleTracks: subtitleTracks ?? _snapshot.subtitleTracks,
+    selectedAudioId: _snapshot.selectedAudioId,
+    selectedSubtitleId: clearSelectedSubtitle ? null : (selectedSubtitleId ?? _snapshot.selectedSubtitleId),
+    secondarySubtitleId: _snapshot.secondarySubtitleId,
+    subtitleOverlayId: subtitleOverlayId ?? _snapshot.subtitleOverlayId,
+    liveNativeSubtitle: liveNativeSubtitle ?? _snapshot.liveNativeSubtitle,
+    playbackSpeed: _snapshot.playbackSpeed,
+    stats: _snapshot.stats,
+    previousEpisode: _snapshot.previousEpisode,
+    nextEpisode: _snapshot.nextEpisode,
+    creditsPrompt: creditsPrompt ?? _snapshot.creditsPrompt,
+    creditsStart: _snapshot.creditsStart,
+    introRange: introRange ?? _snapshot.introRange,
+    audioOutput: audioOutput ?? _snapshot.audioOutput,
+    failure: failure ?? _snapshot.failure,
+  );
+}
+
+PlaybackSnapshot sampleTvEpisodeSnapshot({
+  PlaybackPhase phase = PlaybackPhase.playing,
+  Duration position = const Duration(minutes: 16, seconds: 20),
+  Duration duration = const Duration(minutes: 47, seconds: 12),
+  TimeRange? introRange,
+  CreditsPromptState creditsPrompt = CreditsPromptState.hidden,
+  AudioOutputSnapshot? audioOutput,
+  EmbyViewFailure? failure,
+  String? subtitleOverlayId,
+  bool withNext = true,
+  bool withPrev = true,
+  bool withChapters = true,
+  bool isMovie = false,
+}) {
+  const hdmi = AudioOutputDevice(id: 'hdmi_1', name: '功放', kind: AudioOutputKind.hdmi);
+  const bt = AudioOutputDevice(id: 'bt_xm5', name: 'Sony WH-1000XM5', kind: AudioOutputKind.bluetooth);
+  return PlaybackSnapshot(
+    generation: 1,
+    target: PlayTarget(
+      itemId: isMovie ? 'm_1' : 'ep_5',
+      seriesId: isMovie ? null : 's_bb',
+      seasonId: isMovie ? null : 'sea_2',
+      episodeNumber: isMovie ? null : 5,
+    ),
+    item: MediaCard(
+      id: isMovie ? 'm_1' : 'ep_5',
+      kind: isMovie ? MediaKind.movie : MediaKind.episode,
+      title: isMovie ? '沙丘' : '破损',
+      seriesId: isMovie ? null : 's_bb',
+      seriesName: isMovie ? null : '绝命毒师',
+      seasonNumber: isMovie ? null : 2,
+      episodeNumber: isMovie ? null : 5,
+      year: isMovie ? 2021 : null,
+      overview: '汉克在升职后受到恐慌发作困扰，沃尔特试图挽回局面。',
+      duration: duration,
+    ),
+    phase: phase,
+    position: position,
+    duration: duration,
+    bufferedUntil: const Duration(minutes: 25),
+    quality: const MediaQuality(
+      resolution: '1080p',
+      audioLabel: 'TrueHD 5.1',
+      origin: MediaOrigin.direct115,
+    ),
+    chapters: withChapters
+        ? const [
+            ChapterMark(start: Duration.zero, name: '冷开场'),
+            ChapterMark(start: Duration(minutes: 3), name: '片头'),
+            ChapterMark(start: Duration(minutes: 15), name: '升职宴'),
+            ChapterMark(start: Duration(minutes: 22), name: '诊所'),
+          ]
+        : const [],
+    audioTracks: const [
+      PlaybackTrack(
+        id: 'a_en',
+        name: '英语 TrueHD 5.1',
+        language: 'eng',
+        source: PlaybackTrackSource.embedded,
+        format: 'TrueHD',
+        layout: '5.1',
+      ),
+    ],
+    subtitleTracks: const [
+      PlaybackTrack(
+        id: 'sub_zh',
+        name: '中文（简体）',
+        language: 'chi',
+        source: PlaybackTrackSource.embedded,
+      ),
+    ],
+    selectedAudioId: 'a_en',
+    selectedSubtitleId: 'sub_zh',
+    subtitleOverlayId: subtitleOverlayId,
+    previousEpisode: withPrev && !isMovie
+        ? const MediaCard(id: 'ep_4', kind: MediaKind.episode, title: '低谷', episodeNumber: 4)
+        : null,
+    nextEpisode: withNext && !isMovie
+        ? MediaCard(
+            id: 'ep_6',
+            kind: MediaKind.episode,
+            title: '躲猫猫',
+            episodeNumber: 6,
+            overview: '杰西追踪偷走货物的毒瘾夫妇，却发现了意想不到的处境。',
+            duration: const Duration(minutes: 47),
+            art: CardArtwork(
+              landscape: ArtworkPlan(layers: [ArtworkLayer(source: SpyArtworkRef('next_still'))]),
+            ),
+          )
+        : null,
+    creditsPrompt: creditsPrompt,
+    introRange: introRange,
+    audioOutput: audioOutput ??
+        const AudioOutputSnapshot(
+          switchingSupported: true,
+          current: hdmi,
+          devices: [hdmi, bt],
+          delivery: AudioDelivery.passthrough,
+          lastBluetoothDeviceId: 'bt_xm5',
+          lastBluetoothDeviceName: 'Sony WH-1000XM5',
+        ),
+    failure: failure,
+  );
+}
+
+void configureTvTestViewport(WidgetTester tester) {
+  tester.view.physicalSize = const Size(1920, 1080);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+}
+
+Widget wrapTvPlayerTest(Widget child, {ThemeMode themeMode = ThemeMode.paper}) => WidgetsApp(
+  color: const Color(0xFF000000),
+  pageRouteBuilder: <T>(RouteSettings settings, WidgetBuilder builder) =>
+      PageRouteBuilder<T>(
+        settings: settings,
+        pageBuilder: (ctx, _, _) => builder(ctx),
+      ),
+  home: EvThemeScope(themeMode: themeMode, child: child),
+);

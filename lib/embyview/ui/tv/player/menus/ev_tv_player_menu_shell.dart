@@ -7,7 +7,9 @@ import 'package:moonfin/embyview/ui/tv/focus/ev_tv_keys.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_glass.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_scale.dart';
 import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_controller.dart';
-import 'package:moonfin/embyview/ui/tv/player/menus/ev_tv_audio_speed_learning_menus.dart';
+import 'package:moonfin/embyview/ui/tv/player/menus/ev_tv_audio_menu.dart';
+import 'package:moonfin/embyview/ui/tv/player/menus/ev_tv_learning_popup.dart';
+import 'package:moonfin/embyview/ui/tv/player/menus/ev_tv_speed_menu.dart';
 import 'package:moonfin/embyview/ui/tv/player/menus/ev_tv_subtitles_menu.dart';
 
 const kEvTvPlayerMenuAccent = Color(0xFFF3B48F);
