@@ -50,8 +50,12 @@ class EvTvButton extends StatelessWidget {
       builder: (_, focused) {
         final inverted = isPrimary || focused;
         final alpha = enabled ? 1.0 : 0.45;
-        final rawBg = inverted ? tokens.focusBg : theme.fill2;
-        final rawFg = inverted ? tokens.focusFg : theme.ink;
+        final rawBg = focused
+            ? tokens.focusBg
+            : (isPrimary ? (theme.isPaper ? tokens.accent : tokens.focusBg) : theme.fill2);
+        final rawFg = focused
+            ? tokens.focusFg
+            : (isPrimary ? (theme.isPaper ? const Color(0xFFFAF9F5) : tokens.focusFg) : theme.ink);
         final bg = alpha < 1.0 ? rawBg.withValues(alpha: rawBg.a * alpha) : rawBg;
         final fg = alpha < 1.0 ? rawFg.withValues(alpha: rawFg.a * alpha) : rawFg;
         final rawBorder = inverted ? null : (theme.isPaper ? const Color(0xFFE2DFD3) : const Color.fromRGBO(255, 255, 255, 0.08));
