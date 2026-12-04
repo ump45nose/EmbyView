@@ -265,16 +265,19 @@ class _EmbyViewTvAppHostState extends State<_EmbyViewTvAppHost> {
   void _scheduleQaRunIfNeeded() {
     final run = EvTvQa.current.value;
     if (run == null || run.ended || run.runId == _lastQaRunId) return;
+    if (run.spec.start.isPlayback && widget.services.openPlayer == null && widget.services.playback == null) {
+      return;
+    }
     _lastQaRunId = run.runId;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || run.ended) return;
-      EvTvQa.dispatchRun(
+      unawaited(EvTvQa.dispatchRun(
         run: run,
         context: context,
         nav: _nav,
         services: widget.services,
         closeActivePlayer: () => _closeTvActivePlayer(context),
-      );
+      ));
     });
   }
 
@@ -291,6 +294,7 @@ class _EmbyViewTvAppHostState extends State<_EmbyViewTvAppHost> {
         _lastAccount = next;
       }
       _attachAccounts(widget.services);
+      _scheduleQaRunIfNeeded();
     }
   }
 

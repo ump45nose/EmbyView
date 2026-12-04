@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/data/services/deep_link_service.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/ui/shell/ev_player.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/player/player.dart';
 import 'package:moonfin/embyview/ui/tv/qa/qa.dart';
@@ -370,4 +371,102 @@ void main() {
           const EvTvPlayerSurface.bottomBar());
     });
   });
+
+  group('EvTvQa.dispatchRun playback host & lifecycle regression', () {
+    testWidgets('direct playback cases mount EvTvPlayerPage (never minimal fallback) and switch cleanly', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1920, 1080));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final prevPageBuilder = EvPlayer.pageBuilder;
+      EvPlayer.pageBuilder = null;
+      addTearDown(() => EvPlayer.pageBuilder = prevPageBuilder);
+
+      final realPrefs = FakeTvPreferences(const LocalPreferences(theme: ThemeMode.cinema));
+      final accounts = _MutableFakeAccounts(const AccountSnapshot(
+        phase: AccountPhase.signedIn, current: AccountProfile(id: 'u1', displayName: 'U1', serverId: 'srv_1'),
+        serverAddress: 'http://192.0.2.10:8096', sessionId: 'sess_1',
+      ));
+      final nav = EvTvNavController(initialRoute: const EvTvHomeRoute());
+      final openedSessions = <FakeTvPlaybackSession>[];
+      late EmbyViewServices services;
+      services = EmbyViewServices(
+        preferences: realPrefs,
+        accounts: accounts,
+        sessionId: 'sess_1',
+        openPlayer: (ctx, target, {origin, art}) async {
+          await EvPlayer.open(
+            ctx, target,
+            playback: _FakePlayback((t) {
+              final s = FakeTvPlaybackSession(_epSnap(itemId: t.itemId));
+              openedSessions.add(s);
+              return s;
+            }),
+            builder: (innerCtx, session, {origin, art}) => EvTvQaPlayerHost(session: session, services: services, art: art),
+          );
+        },
+      );
+      addTearDown(() async { nav.dispose(); await accounts.close(); await realPrefs.close(); });
+
+      late BuildContext hostCtx;
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: Navigator(
+          onGenerateRoute: (_) => PageRouteBuilder<void>(
+            pageBuilder: (ctx, _, _) { hostCtx = ctx; return const SizedBox.expand(key: Key('qa_host_root')); },
+          ),
+        ),
+      ));
+      await tester.pump();
+
+      void closePlayer() {
+        if (!EvPlayer.isOpening) return;
+        unawaited(EvPlayer.closeActiveSession());
+        final n = Navigator.maybeOf(hostCtx, rootNavigator: true);
+        if (n != null && n.canPop()) unawaited(n.maybePop());
+      }
+
+      // 1. p21-credits-next + fake -> EvTvPlayerPage with credits overlay (never ev_minimal_player_page)
+      final run1 = EvTvQa.startLaunch(const EvTvQaLaunch(caseId: 'p21-credits-next', itemId: 'ep_1', fake: true))!;
+      unawaited(EvTvQa.dispatchRun(run: run1, context: hostCtx, nav: nav, services: services, closeActivePlayer: closePlayer));
+      await tester.pump(); await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('ev_minimal_player_page')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_player_page')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_credits_overlay')), findsOneWidget);
+
+      // 2. onNormalLaunch -> credits overlay gone, player still open on real playback
+      EvTvQa.handleNormalLaunch();
+      await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const Key('ev_tv_credits_overlay')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_player_page')), findsOneWidget);
+
+      // 3. Switch directly to p17-pause-cinema while player is open -> closes old, opens new, pauses with hints + card
+      final run2 = EvTvQa.startLaunch(const EvTvQaLaunch(caseId: 'p17-pause-cinema', itemId: 'ep_1', fake: true))!;
+      unawaited(EvTvQa.dispatchRun(run: run2, context: hostCtx, nav: nav, services: services, closeActivePlayer: closePlayer));
+      await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 1600));
+      expect(find.byKey(const Key('ev_minimal_player_page')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_player_page')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_pause_hints')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_player_pause_card')), findsOneWidget);
+
+      // 4. Switch directly to f-play -> EvTvPlayerPage at surface none
+      final run3 = EvTvQa.startLaunch(const EvTvQaLaunch(caseId: 'f-play', itemId: 'ep_1'))!;
+      unawaited(EvTvQa.dispatchRun(run: run3, context: hostCtx, nav: nav, services: services, closeActivePlayer: closePlayer));
+      await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const Key('ev_minimal_player_page')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_player_page')), findsOneWidget);
+      expect(tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller.surface.value,
+          const EvTvPlayerSurface.none());
+
+      closePlayer();
+      await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    });
+  });
+}
+
+class _FakePlayback implements EmbyViewPlayback {
+  _FakePlayback(this._opener);
+  final PlaybackSession Function(PlayTarget target) _opener;
+  @override Future<void> prepare(String itemId, {String? mediaSourceId}) async {}
+  @override PlaybackSession open(PlayTarget target) => _opener(target);
 }

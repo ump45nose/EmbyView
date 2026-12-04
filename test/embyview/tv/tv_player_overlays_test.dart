@@ -312,5 +312,61 @@ void main() {
         await accounts.close();
       }
     });
+
+    testWidgets('real-path regression: async Media3-style pause with in-flight playing ticks & mediaPlayPause keep four-edge hints visible', (tester) async {
+      configureTvTestViewport(tester);
+      final session = _AsyncPauseSession(snapWith(phase: PlaybackPhase.playing));
+      final prefs = FakeTvPreferences(const LocalPreferences(theme: ThemeMode.cinema)), accounts = FakeTvAccounts();
+      addTearDown(() async { await session.close(); await prefs.close(); await accounts.close(); });
+
+      await tester.pumpWidget(wrapTvPlayerTest(EvTvPlayerPage(
+        session: session, services: EmbyViewServices(preferences: prefs, accounts: accounts),
+        initialControlsVisible: false, skipOpeningOverlay: true, pauseCardDelay: const Duration(milliseconds: 1500),
+      )));
+      await tester.pumpAndSettle();
+
+      // 1. OK triggers async pause; in-flight playing ticks arrive before paused snapshot.
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pump();
+      expect(session.pauseCalls, 1);
+      session.emit(session.copySnapshot(phase: PlaybackPhase.playing, position: const Duration(minutes: 16, seconds: 21)));
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(find.byKey(const Key('ev_tv_pause_hints')), findsOneWidget);
+
+      // Media3 finishes pause and emits paused -> hints survive and stay visible with pause card.
+      session.completePendingPause();
+      await tester.pump(const Duration(milliseconds: 1800));
+      expect(find.byKey(const Key('ev_tv_player_pause_card')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_pause_hints')), findsOneWidget);
+
+      // Resume cancels hints & pause card cleanly.
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pump();
+      expect(find.byKey(const Key('ev_tv_pause_hints')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_player_pause_card')), findsNothing);
+
+      // 2. MediaPlayPause (without pauseHintsNonce) shows hints when pause card floats in.
+      await tester.sendKeyEvent(LogicalKeyboardKey.mediaPlayPause);
+      await tester.pump();
+      session.completePendingPause();
+      await tester.pump(const Duration(milliseconds: 1600));
+      expect(find.byKey(const Key('ev_tv_player_pause_card')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_pause_hints')), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 3100));
+      expect(find.byKey(const Key('ev_tv_pause_hints')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_player_pause_card')), findsOneWidget);
+    });
   });
+}
+
+class _AsyncPauseSession extends FakeTvPlaybackSession {
+  _AsyncPauseSession(super.snapshot);
+  bool _pausePending = false;
+  @override
+  Future<void> pause() async { pauseCalls++; _pausePending = true; }
+  void completePendingPause() {
+    if (!_pausePending) return;
+    _pausePending = false;
+    emit(copySnapshot(phase: PlaybackPhase.paused));
+  }
 }

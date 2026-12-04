@@ -100,7 +100,7 @@ typedef EvTvQaPagePreset = void Function(EvTvQaRun run);
 class EvTvQaCase {
   const EvTvQaCase({
     required this.id, required this.visualOnly, required this.start,
-    this.surface, this.freeze, this.pinTransient = false, this.beforeFreeze,
+    this.surface, this.freeze, this.pinTransient = false, this.pauseOnReady = false, this.beforeFreeze,
   });
 
   final String id;
@@ -109,6 +109,7 @@ class EvTvQaCase {
   final EvTvPlayerSurface? surface;
   final EvTvQaFreeze? freeze;
   final bool pinTransient;
+  final bool pauseOnReady;
   final Future<void> Function(PlaybackSession real)? beforeFreeze;
 }
 

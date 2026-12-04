@@ -22,10 +22,11 @@ EvTvQaCase _p(
   EvTvPlayerSurface? surface,
   EvTvQaFreeze? freeze,
   bool pinTransient = false,
+  bool pauseOnReady = false,
   Future<void> Function(PlaybackSession real)? beforeFreeze,
 }) => EvTvQaCase(
   id: id, visualOnly: visualOnly, start: const EvTvQaStart.play(),
-  surface: surface, freeze: freeze, pinTransient: pinTransient, beforeFreeze: beforeFreeze,
+  surface: surface, freeze: freeze, pinTransient: pinTransient, pauseOnReady: pauseOnReady, beforeFreeze: beforeFreeze,
 );
 
 /// Built-in QA case table covering all 39 `index.json` IDs plus functional entry cases.
@@ -74,8 +75,8 @@ final Map<String, EvTvQaCase> evTvQaCases = Map<String, EvTvQaCase>.unmodifiable
     _p('p14-left-learn-paper', surface: const EvTvPlayerSurface.leftPanel()),
     _p('p15-learn-menu-pop', surface: const EvTvPlayerSurface.bottomPopup(EvTvBottomPopup.learn)),
     _p('p16-learn-dict-card', surface: const EvTvPlayerSurface.modal(EvTvModalKind.dict)),
-    _p('p17-pause-cinema', surface: const EvTvPlayerSurface.none(), pinTransient: true, beforeFreeze: _pauseReal),
-    _p('p18-pause-paper', surface: const EvTvPlayerSurface.none(), pinTransient: true, beforeFreeze: _pauseReal),
+    _p('p17-pause-cinema', surface: const EvTvPlayerSurface.none(), pinTransient: true, pauseOnReady: true),
+    _p('p18-pause-paper', surface: const EvTvPlayerSurface.none(), pinTransient: true, pauseOnReady: true),
     _p('p19-lock-capsule', surface: const EvTvPlayerSurface.locked(), pinTransient: true),
     _p('p20-skip-intro', surface: const EvTvPlayerSurface.none(), freeze: const EvTvQaFreeze(freezeIntro: true)),
     _p('p21-credits-next', surface: const EvTvPlayerSurface.none(), freeze: const EvTvQaFreeze(creditsPrompt: CreditsPromptState.countingDown), pinTransient: true),

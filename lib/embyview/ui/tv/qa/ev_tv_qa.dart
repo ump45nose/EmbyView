@@ -125,12 +125,20 @@ abstract final class EvTvQa {
     );
   }
 
-  static void dispatchRun({
+  static Future<void> dispatchRun({
     required EvTvQaRun run, required BuildContext context, required EvTvNavController nav,
     required EmbyViewServices services, VoidCallback? closeActivePlayer,
-  }) {
+  }) async {
     if (run.ended || !context.mounted) return;
-    closeActivePlayer?.call();
+    if (EvPlayer.isOpening) {
+      closeActivePlayer?.call();
+      await EvPlayer.closeActiveSession();
+      final deadline = DateTime.now().add(const Duration(seconds: 2));
+      while (EvPlayer.isOpening && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      if (run.ended || !context.mounted) return;
+    }
     final start = run.spec.start;
     final itemId = run.launch.itemId;
     if (start.isPlayback) {
@@ -138,8 +146,17 @@ abstract final class EvTvQa {
       if (start.kind == EvTvQaStartKind.playFromDetail && itemId != null && itemId.isNotEmpty) {
         nav.push(EvTvDetailRoute(itemId));
       }
-      if (itemId != null && itemId.isNotEmpty && services.playback != null) {
-        unawaited(EvPlayer.open(context, PlayTarget(itemId: itemId, startAt: run.launch.startAt), playback: services.playback));
+      if (itemId != null && itemId.isNotEmpty) {
+        final target = PlayTarget(itemId: itemId, startAt: run.launch.startAt);
+        final opener = services.openPlayer;
+        if (opener != null) {
+          unawaited(opener(context, target));
+        } else if (services.playback != null) {
+          unawaited(EvPlayer.open(
+            context, target, playback: services.playback,
+            builder: (ctx, session, {origin, art}) => EvTvQaPlayerHost(session: session, services: services, art: art),
+          ));
+        }
       }
     } else if (start.routeSpec == 'vocab') {
       nav.goHome();
@@ -180,6 +197,7 @@ class _EvTvQaPlayerHostState extends State<EvTvQaPlayerHost> {
   late final PlaybackSession _session;
   EvTvQaRun? _boundRun;
   bool _surfaceApplied = false;
+  bool _pauseApplied = false;
 
   @override
   void initState() {
@@ -201,13 +219,29 @@ class _EvTvQaPlayerHostState extends State<EvTvQaPlayerHost> {
   void _onQaChanged() { if (mounted) setState(() {}); }
 
   void _applyPendingSurface() {
-    if (!mounted || _surfaceApplied) return;
+    if (!mounted) return;
     final run = _boundRun;
     if (run == null || run.ended) return;
-    final target = run.spec.surface;
-    if (target == null || target.isNone) { _surfaceApplied = true; return; }
     final ctrl = _playerKey.currentState?.controller;
     if (ctrl == null) return;
+    if (run.effectiveFake && run.spec.pauseOnReady && !_pauseApplied) {
+      void tryPause() {
+        if (!mounted || _pauseApplied || run.ended) {
+          ctrl.snapshot.removeListener(tryPause);
+          return;
+        }
+        if (ctrl.snapshot.value.phase == PlaybackPhase.playing && !ctrl.isOpeningOverlayActive) {
+          ctrl.snapshot.removeListener(tryPause);
+          _pauseApplied = true;
+          ctrl.handleOk();
+        }
+      }
+      ctrl.snapshot.addListener(tryPause);
+      tryPause();
+    }
+    if (_surfaceApplied) return;
+    final target = run.spec.surface;
+    if (target == null || target.isNone) { _surfaceApplied = true; return; }
     if (ctrl.isOpeningOverlayActive) {
       void listener() {
         if (!mounted || _surfaceApplied || run.ended) { ctrl.openingState.removeListener(listener); return; }

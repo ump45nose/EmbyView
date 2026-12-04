@@ -31,12 +31,13 @@ class _EvTvPauseOverlayState extends State<EvTvPauseOverlay> with SingleTickerPr
   late final _hintsCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 3000));
   late final _hintsOpacity = _hintsOpacityTween.animate(_hintsCtrl);
   int _lastHintsNonce = 0;
-  bool _hintsActive = false;
+  bool _hintsActive = false, _sawPausedSinceTrigger = false, _hintsShownForPause = false, _wasPauseCardVisible = false;
 
   @override
   void initState() {
     super.initState();
     _lastHintsNonce = widget.controller.pauseHintsNonce.value;
+    _wasPauseCardVisible = widget.controller.pauseCardVisible.value;
     _hintsCtrl.addStatusListener(_onHintsStatus);
     _attach(widget.controller);
   }
@@ -47,7 +48,8 @@ class _EvTvPauseOverlayState extends State<EvTvPauseOverlay> with SingleTickerPr
     if (!identical(old.controller, widget.controller)) {
       _detach(old.controller);
       _lastHintsNonce = widget.controller.pauseHintsNonce.value;
-      _hintsActive = false;
+      _wasPauseCardVisible = widget.controller.pauseCardVisible.value;
+      _hintsActive = _sawPausedSinceTrigger = _hintsShownForPause = false;
       _hintsCtrl.reset();
       _attach(widget.controller);
     }
@@ -69,11 +71,9 @@ class _EvTvPauseOverlayState extends State<EvTvPauseOverlay> with SingleTickerPr
     }
   }
 
-  void _onHintsNonce() {
-    final next = widget.controller.pauseHintsNonce.value;
-    if (next == _lastHintsNonce || !mounted) return;
-    _lastHintsNonce = next;
-    if (!widget.controller.surface.value.isNone || widget.controller.learningModalActive.value) return;
+  void _startHints({required bool sawPaused}) {
+    _sawPausedSinceTrigger = sawPaused;
+    _hintsShownForPause = true;
     setState(() => _hintsActive = true);
     if (widget.controller.qaFlags.value.pinTransient) {
       _hintsCtrl..stop()..value = 0.5;
@@ -82,15 +82,46 @@ class _EvTvPauseOverlayState extends State<EvTvPauseOverlay> with SingleTickerPr
     }
   }
 
+  void _cancelHints({required bool resetPause}) {
+    if (resetPause) _hintsShownForPause = false;
+    _sawPausedSinceTrigger = false;
+    if (_hintsActive || _hintsCtrl.isAnimating) {
+      _hintsCtrl..stop()..value = 0.0;
+      setState(() => _hintsActive = false);
+    }
+  }
+
+  void _onHintsNonce() {
+    final next = widget.controller.pauseHintsNonce.value;
+    if (next == _lastHintsNonce || !mounted) return;
+    _lastHintsNonce = next;
+    if (!widget.controller.surface.value.isNone || widget.controller.learningModalActive.value) return;
+    _startHints(sawPaused: widget.controller.snapshot.value.phase == PlaybackPhase.paused);
+  }
+
   void _onStateChanged() {
     if (!mounted) return;
     final c = widget.controller;
-    final cleanPause = c.snapshot.value.phase == PlaybackPhase.paused && c.surface.value.isNone && !c.learningModalActive.value;
-    if (!cleanPause) {
-      if (_hintsActive || _hintsCtrl.isAnimating) { _hintsCtrl..stop()..value = 0.0; setState(() => _hintsActive = false); }
+    final phase = c.snapshot.value.phase;
+    final cardVisible = c.pauseCardVisible.value;
+    final cardJustAppeared = cardVisible && !_wasPauseCardVisible;
+    _wasPauseCardVisible = cardVisible;
+
+    if (!c.surface.value.isNone || c.learningModalActive.value || phase == PlaybackPhase.ended || phase == PlaybackPhase.failed) {
+      _cancelHints(resetPause: true);
       return;
     }
-    if (c.qaFlags.value.pinTransient && (_hintsActive || c.pauseCardVisible.value)) {
+    if (phase == PlaybackPhase.paused) {
+      _sawPausedSinceTrigger = true;
+      if (cardJustAppeared && !_hintsShownForPause) {
+        _startHints(sawPaused: true);
+        return;
+      }
+    } else if (_sawPausedSinceTrigger) {
+      _cancelHints(resetPause: true);
+      return;
+    }
+    if (c.qaFlags.value.pinTransient && (_hintsActive || cardVisible)) {
       _hintsCtrl..stop()..value = 0.5;
       if (!_hintsActive) setState(() => _hintsActive = true);
     } else if (!c.qaFlags.value.pinTransient && _hintsActive && !_hintsCtrl.isAnimating) {
