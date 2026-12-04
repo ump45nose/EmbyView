@@ -2309,7 +2309,7 @@ void main() {
     expect(bottomHiddenControls, greaterThan(bottomWithControls + 40.0));
   });
 
-  testWidgets('removing a word from vocab immediately clears its saved underline and terracotta highlight', (tester) async {
+  testWidgets('removing a word from vocab immediately clears its saved underline and highlight', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -2352,13 +2352,13 @@ void main() {
     // Initially not saved in current film -> no saved underline.
     expect(wordDecoration().border, isNull);
 
-    // Tap "Fear" -> auto-saved to current film -> shows terracotta underline & tint.
+    // Tap "Fear" -> auto-saved to current film -> shows saved underline & tint.
     await tester.tap(find.byKey(const Key('ev_learning_word_c1_0')));
     await tester.pumpAndSettle();
     expect(wordDecoration().border, isNotNull);
-    expect(wordDecoration().color, const Color.fromRGBO(217, 119, 87, 0.28));
+    expect(wordDecoration().color, const Color(0x38F3B48F)); // player is always cinema
 
-    // Click 「移出生词本」 -> terracotta underline & tint vanish immediately even while lookup card stays open.
+    // Click 「移出生词本」 -> saved underline & tint vanish immediately even while lookup card stays open.
     await tester.tap(find.byKey(const Key('ev_floating_save_btn')));
     await tester.pumpAndSettle();
     expect(wordDecoration().border, isNull);
