@@ -42,7 +42,7 @@ import 'ui/tv/focus/ev_tv_hold_scroll.dart';
 import 'ui/tv/kit/ev_tv_shader_warmup.dart';
 import 'ui/tv/learning/learning.dart';
 import 'ui/tv/login/login.dart';
-import 'ui/tv/player/player.dart';
+import 'ui/tv/qa/qa.dart';
 import 'ui/tv/shell/shell.dart';
 import 'prefs/account_idle.dart';
 import 'prefs/machine_preferences.dart';
@@ -158,7 +158,7 @@ final embyViewRegistration = _registerStageFive(
 );
 final embyViewTvRegistration = _registerTv(
   EmbyViewRegistration()
-    ..tvPlayer = ((context, session, {origin, art}) => EvTvPlayerPage(
+    ..tvPlayer = ((context, session, {origin, art}) => EvTvQaPlayerHost(
       session: session,
       services: EvTvScope.maybeOf(context)?.services ?? installedEmbyViewEntry?.services,
       art: art,
@@ -223,7 +223,14 @@ class _EmbyViewTvAppHost extends StatefulWidget {
 
 class _EmbyViewTvAppHostState extends State<_EmbyViewTvAppHost> {
   final _hostKey = GlobalKey<EvTvAppHostState>();
+  late final EvTvNavController _nav = EvTvNavController(
+    initialRoute: widget.initialRoute,
+    idle: widget.services.idle,
+  );
+  late AccountSnapshot _lastAccount = widget.services.accounts.snapshot;
+  StreamSubscription<AccountSnapshot>? _accountsSub;
   Object? _menuToken;
+  int? _lastQaRunId;
 
   @override
   void initState() {
@@ -232,6 +239,59 @@ class _EmbyViewTvAppHostState extends State<_EmbyViewTvAppHost> {
     _menuToken = EvMenuChannel.instance.registerHandler(
       (action, _) => action == EvMenuAction.back ? _handleTvBack() : false,
     );
+    _attachAccounts(widget.services);
+    EvTvQa.current.addListener(_onQaChanged);
+    _scheduleQaRunIfNeeded();
+  }
+
+  void _attachAccounts(EmbyViewServices services) {
+    unawaited(_accountsSub?.cancel());
+    _accountsSub = services.accounts.changes.listen((next) {
+      if (EvTvQa.accountIdentityChanged(_lastAccount, next)) {
+        _lastAccount = next;
+        EvTvQa.handleAccountChanged();
+      } else {
+        _lastAccount = next;
+      }
+    });
+  }
+
+  void _onQaChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _scheduleQaRunIfNeeded();
+  }
+
+  void _scheduleQaRunIfNeeded() {
+    final run = EvTvQa.current.value;
+    if (run == null || run.ended || run.runId == _lastQaRunId) return;
+    _lastQaRunId = run.runId;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || run.ended) return;
+      EvTvQa.dispatchRun(
+        run: run,
+        context: context,
+        nav: _nav,
+        services: widget.services,
+        closeActivePlayer: () => _closeTvActivePlayer(context),
+      );
+    });
+  }
+
+  @override
+  void didUpdateWidget(_EmbyViewTvAppHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.services, widget.services)) {
+      _nav.attachIdle(widget.services.idle);
+      final next = widget.services.accounts.snapshot;
+      if (EvTvQa.accountIdentityChanged(_lastAccount, next)) {
+        _lastAccount = next;
+        EvTvQa.handleAccountChanged();
+      } else {
+        _lastAccount = next;
+      }
+      _attachAccounts(widget.services);
+    }
   }
 
   bool _handleTvBack() {
@@ -248,6 +308,9 @@ class _EmbyViewTvAppHostState extends State<_EmbyViewTvAppHost> {
 
   @override
   void dispose() {
+    EvTvQa.current.removeListener(_onQaChanged);
+    unawaited(_accountsSub?.cancel());
+    _nav.dispose();
     if (_menuToken != null) {
       EvMenuChannel.instance.unregisterHandler(_menuToken!);
       _menuToken = null;
@@ -258,8 +321,9 @@ class _EmbyViewTvAppHostState extends State<_EmbyViewTvAppHost> {
   @override
   Widget build(BuildContext context) => EvTvAppHost(
     key: _hostKey,
-    services: widget.services,
+    services: EvTvQa.servicesFor(widget.services) ?? widget.services,
     initialRoute: widget.initialRoute,
+    navController: _nav,
     loginBackendBuilder: _createTvLoginBackend,
     onLoginSignedIn: _handleTvLoginSignedIn,
     onCloseActivePlayer: () => _closeTvActivePlayer(context),
@@ -347,9 +411,12 @@ Widget _buildTvAppHost(
 
 EmbyViewRegistration _registerTv(EmbyViewRegistration registration) {
   evTvRegisterLearningSlots();
+  if (isEmbyViewTv) {
+    unawaited(EvTvQa.attach());
+  }
   registration.tvHome = (context, services) => _buildTvAppHost(context, services);
   registration.tvLearning = (context, services) => EvThemeScope(
-    preferences: services.preferences,
+    preferences: EvTvQa.preferencesFor(services.preferences),
     child: EvTvVocabPage(
       services: services,
       onBack: () {

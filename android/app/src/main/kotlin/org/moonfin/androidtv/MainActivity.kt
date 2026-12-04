@@ -155,6 +155,8 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     private var watchNextPublisher: WatchNextPublisher? = null
     private var previewChannelPublisher: PreviewChannelPublisher? = null
     private var pendingDeepLink: String? = null
+    private var tvQaChannel: MethodChannel? = null
+    private var pendingQa: Map<String, String>? = null
     private var pipEnabled = false
     private val handler = Handler(Looper.getMainLooper())
     private var dismissRunnable: Runnable? = null
@@ -227,6 +229,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         private const val PLATFORM_CHANNEL = "org.moonfin.androidtv/platform"
         private const val GAMEPAD_CHANNEL = "org.moonfin.androidtv/gamepad"
         private const val WATCH_NEXT_CHANNEL = WatchNextWorker.CHANNEL
+        private const val TV_QA_CHANNEL = "embyview/tv_qa"
         private const val AUDIO_CAPS_EVENTS_CHANNEL =
             "org.moonfin.androidtv/audioCapabilitiesEvents"
         private const val DISPLAY_CAPS_EVENTS_CHANNEL =
@@ -330,6 +333,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
             }
         }
         deepLinkFrom(intent)?.let { pendingDeepLink = it }
+        qaCaseFrom(intent)?.let { pendingQa = it }
         gameInputManager?.registerInputDeviceListener(gameInputDeviceListener, null)
     }
 
@@ -337,6 +341,25 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         super.onNewIntent(intent)
         setIntent(intent)
         deepLinkFrom(intent)?.let { watchNextChannel?.invokeMethod("onDeepLink", it) }
+        val qa = qaCaseFrom(intent)
+        if (qa != null) {
+            tvQaChannel?.invokeMethod("onCase", qa) ?: run { pendingQa = qa }
+        } else if (intent.action == Intent.ACTION_MAIN) {
+            tvQaChannel?.invokeMethod("onNormalLaunch", null)
+        }
+    }
+
+    private fun qaCaseFrom(intent: Intent?): Map<String, String>? {
+        if (intent?.action != Intent.ACTION_VIEW) return null
+        val uri = intent.data ?: return null
+        if ((uri.scheme != "moonfin" && uri.scheme != "embyview") || uri.host != "tv-qa") return null
+        val caseId = uri.getQueryParameter("case")?.takeIf { it.isNotEmpty() } ?: return null
+        return buildMap {
+            put("case", caseId)
+            for (key in listOf("item", "theme", "fake", "start")) {
+                uri.getQueryParameter(key)?.takeIf { it.isNotEmpty() }?.let { put(key, it) }
+            }
+        }
     }
 
     private fun deepLinkFrom(intent: Intent?): String? {
@@ -922,6 +945,16 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
             }
         }
 
+        tvQaChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TV_QA_CHANNEL)
+        tvQaChannel?.setMethodCallHandler { call, result ->
+            if (call.method == "takeLaunchCase") {
+                result.success(pendingQa)
+                pendingQa = null
+            } else {
+                result.notImplemented()
+            }
+        }
+
         // Shared with iOS: Dart drives the periodic auto-download check
         // through this channel; the worker answers on the same one.
         MethodChannel(
@@ -1258,6 +1291,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         externalPlayerChannel?.setMethodCallHandler(null)
         gamepadChannel?.setMethodCallHandler(null)
         watchNextChannel?.setMethodCallHandler(null)
+        tvQaChannel?.setMethodCallHandler(null)
         externalPlayerPendingResult?.error(
             "ACTIVITY_DESTROYED",
             "Main activity was destroyed before external playback returned.",
