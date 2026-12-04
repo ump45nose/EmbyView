@@ -139,7 +139,19 @@ class _EvTvAccountSettingsPaneState extends State<EvTvAccountSettingsPane> {
         decoration: BoxDecoration(color: theme.fill, borderRadius: BorderRadius.circular(scale.dp(18))),
         child: Row(children: [
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(snap.serverName?.isNotEmpty == true ? snap.serverName! : '未连接服务器', style: theme.bodyStyle(scale.bodyFont(26), fontWeight: FontWeight.w700, color: theme.ink)),
+            Text(
+              snap.connection == ConnectionState.unknown && (snap.serverName?.trim().isEmpty ?? true)
+                  ? '未连接服务器'
+                  : resolveServerDisplayName(
+                      alias: EvTvScope.maybeOf(context)?.services.preferences.current.serverAliasFor(
+                        serverId: snap.current?.serverId ?? snap.profiles.firstOrNull?.serverId,
+                        serverName: snap.serverName,
+                        serverAddress: snap.activeAddress?.url ?? snap.serverAddress,
+                      ),
+                      reportedName: snap.serverName,
+                    ),
+              style: theme.bodyStyle(scale.bodyFont(26), fontWeight: FontWeight.w700, color: theme.ink),
+            ),
             SizedBox(height: scale.dp(6)),
             Text('当前用户：${snap.current?.displayName ?? '未登录'}  ·  $connLabel${snap.serverVersion != null ? '  ·  Emby ${snap.serverVersion}' : ''}', style: theme.bodyStyle(scale.auxFont(20), color: theme.ink3)),
           ])),
@@ -498,7 +510,7 @@ class EvTvAppearanceSettingsPane extends StatelessWidget {
       _choiceGroup<ThemeMode>(context, title: '主题模式', subtitle: '自动模式将在 07:00–19:00 使用纸面主题，其余时间使用影院主题。', current: prefs.theme,
         options: const [(ThemeMode.cinema, '影院', 'ev_tv_theme_cinema'), (ThemeMode.paper, '纸面', 'ev_tv_theme_paper'), (ThemeMode.automatic, '自动', 'ev_tv_theme_auto')],
         onSelected: (m) => _update(prefs.copyWith(theme: m))),
-      _toggleRow(context, key: const Key('ev_tv_saver_enabled_toggle'), title: '启用片库屏保', subtitle: '无操作一段时间后轮播片库剧照与时钟；播放中与语音输入中不进入。',
+      _toggleRow(context, key: const Key('ev_tv_saver_enabled_toggle'), title: '启用片库屏保', subtitle: '无操作一段时间后轮播片库剧照',
         value: prefs.screensaverEnabled, onToggle: () => _update(prefs.copyWith(screensaverEnabled: !prefs.screensaverEnabled))),
       _choiceGroup<Duration>(context, title: '屏保等待时间', subtitle: '修改后立即生效。', current: prefs.screensaverDelay,
         options: const [

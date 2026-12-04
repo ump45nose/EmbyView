@@ -178,6 +178,7 @@ class LocalPreferences {
     this.onboardingDismissed = false,
     this.autoSwitchServerAddress = true,
     this.serverAddresses = const {},
+    this.serverAliases = const {},
     this.backgroundVideo = true,
     this.backgroundVideoDelay = const Duration(milliseconds: 1700),
     this.detailTrailerDelay = const Duration(seconds: 12),
@@ -228,6 +229,7 @@ class LocalPreferences {
   final bool onboardingDismissed;
   final bool autoSwitchServerAddress;
   final Map<String, List<ServerAddressEntry>> serverAddresses;
+  final Map<String, String> serverAliases;
   final bool backgroundVideo;
   final Duration backgroundVideoDelay;
 
@@ -269,6 +271,22 @@ class LocalPreferences {
   final MediaFolderStatus mediaFolder;
   final List<ZonePreference> zones;
 
+  /// Looks up a local user-assigned server alias by serverId, address, or reported name.
+  String? serverAliasFor({String? serverId, String? serverName, String? serverAddress}) {
+    if (serverAliases.isEmpty) return null;
+    for (final candidate in [serverId, serverAddress, serverName]) {
+      final k = candidate?.trim() ?? '';
+      if (k.isNotEmpty) {
+        final found = serverAliases[k]?.trim();
+        if (found != null && found.isNotEmpty) return found;
+      }
+    }
+    if ((serverId?.trim().isEmpty ?? true) && serverAliases['default']?.trim().isNotEmpty == true) {
+      return serverAliases['default']!.trim();
+    }
+    return null;
+  }
+
   LocalPreferences copyWith({
     ThemeMode? theme,
     NavigationStyle? navigation,
@@ -277,6 +295,7 @@ class LocalPreferences {
     bool? onboardingDismissed,
     bool? autoSwitchServerAddress,
     Map<String, List<ServerAddressEntry>>? serverAddresses,
+    Map<String, String>? serverAliases,
     bool? backgroundVideo,
     Duration? backgroundVideoDelay,
     Object? detailTrailerDelay = _keepPreferenceField,
@@ -320,6 +339,7 @@ class LocalPreferences {
     autoSwitchServerAddress:
         autoSwitchServerAddress ?? this.autoSwitchServerAddress,
     serverAddresses: serverAddresses ?? this.serverAddresses,
+    serverAliases: serverAliases ?? this.serverAliases,
     backgroundVideo: backgroundVideo ?? this.backgroundVideo,
     backgroundVideoDelay: backgroundVideoDelay ?? this.backgroundVideoDelay,
     detailTrailerDelay: identical(detailTrailerDelay, _keepPreferenceField)

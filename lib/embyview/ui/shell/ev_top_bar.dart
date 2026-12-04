@@ -212,6 +212,7 @@ class _EvTopBarState extends State<EvTopBar> with SingleTickerProviderStateMixin
     final barOpacity = widget.topFade > 0.005 ? widget.topFade.clamp(0.0, 1.0) : (widget.scrolled ? 1.0 : 0.0);
     final hasBackdrop = widget.onImageBackdrop ?? (EvScope.maybeOf(context)?.stage.mode != EvStageMode.ambient);
     final onImage = hasBackdrop && widget.topFade < 0.75;
+    final onImageChrome = onImage && !theme.isPaper;
 
     return SizedBox(
       height: scale.rem(4.75),
@@ -252,7 +253,7 @@ class _EvTopBarState extends State<EvTopBar> with SingleTickerProviderStateMixin
             Positioned(
               left: scale.rem(5.75),
               top: scale.rem(0.875),
-              child: EvOnImage(enabled: onImage, child: _EvBackButton(onTap: widget.onBack)),
+              child: EvOnImage(enabled: onImageChrome, child: _EvBackButton(onTap: widget.onBack)),
             )
           else if (widget.titlePlate != null)
             Positioned(left: scale.rem(5.75), top: scale.rem(0.875),
@@ -267,7 +268,7 @@ class _EvTopBarState extends State<EvTopBar> with SingleTickerProviderStateMixin
                   child: AnimatedOpacity(
                     opacity: widget.hideTabs ? 0.0 : 1.0, duration: const Duration(milliseconds: 400), curve: EvCurves.soft,
                     child: EvOnImage(
-                      enabled: onImage,
+                      enabled: onImageChrome,
                       child: Builder(
                         builder: (pillCtx) => _buildTabsPill(EvTheme.of(pillCtx), scale),
                       ),
@@ -285,7 +286,7 @@ class _EvTopBarState extends State<EvTopBar> with SingleTickerProviderStateMixin
                 children: [
                   if (widget.rightActions.isNotEmpty)
                     EvOnImage(
-                      enabled: onImage,
+                      enabled: onImageChrome,
                       child: Row(mainAxisSize: MainAxisSize.min, children: [
                         for (var i = 0; i < widget.rightActions.length; i++) ...[
                           if (i > 0) SizedBox(width: scale.rem(0.5)),

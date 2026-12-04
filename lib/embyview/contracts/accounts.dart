@@ -76,6 +76,39 @@ Uri? parseEmbyServerAddress(String raw) {
   }
 }
 
+/// Default human-friendly fallback name when a server reports an empty or container-ID name.
+const String defaultFriendlyServerName = '家里的 Emby';
+
+/// Returns true when [raw] looks like an auto-generated container ID (>= 12 hex chars).
+bool isContainerIdServerName(String raw) {
+  final trimmed = raw.trim();
+  return trimmed.length >= 12 && RegExp(r'^[0-9a-fA-F]+$').hasMatch(trimmed);
+}
+
+/// Resolves the display name for an Emby server:
+/// uses [alias] if non-empty, else [defaultFriendlyServerName] when [reportedName]
+/// is empty or looks like a container ID, otherwise [reportedName].
+String resolveServerDisplayName({String? alias, String? reportedName}) {
+  final cleanAlias = alias?.trim() ?? '';
+  if (cleanAlias.isNotEmpty) return cleanAlias;
+  final cleanReported = reportedName?.trim() ?? '';
+  if (cleanReported.isEmpty || isContainerIdServerName(cleanReported)) {
+    return defaultFriendlyServerName;
+  }
+  return cleanReported;
+}
+
+/// Stable local storage key for a server's user-defined alias.
+String serverAliasKey({String? serverId, String? serverName, String? serverAddress}) {
+  final id = serverId?.trim() ?? '';
+  if (id.isNotEmpty) return id;
+  final addr = serverAddress?.trim() ?? '';
+  if (addr.isNotEmpty) return addr;
+  final name = serverName?.trim() ?? '';
+  if (name.isNotEmpty) return name;
+  return 'default';
+}
+
 /// Formats an Emby address for compact UI display (drops `http://`, keeps `https://`).
 String formatServerAddressForDisplay(String raw) {
   final trimmed = raw.trim().replaceFirst(RegExp(r'/+$'), '');

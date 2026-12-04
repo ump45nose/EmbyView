@@ -878,9 +878,9 @@ void main() {
         expect(h.immersionPlayback.playThemeCalls.length, 1);
         expect(h.immersionPlayback.playThemeCalls.first?.id, 'song_m1');
 
-        // 2. Shell chrome updated for detail page (center tabs remain visible, theme capsule in topbar rightActions).
+        // 2. Shell chrome updated for detail page (unified top bar: back + tabs + avatar).
         expect(h.shell.hideTabs, isFalse);
-        expect(h.shell.hideAvatar, isTrue);
+        expect(h.shell.hideAvatar, isFalse);
         expect(h.shell.showBack, isTrue);
         expect(find.byKey(const Key('ev_detail_status_pill')), findsNothing);
 

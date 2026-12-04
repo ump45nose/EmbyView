@@ -155,22 +155,61 @@ class _EvCollectionStripCard extends StatelessWidget {
   }
 }
 
-/// Horizontal cast & crew carousel reusing [EvShelf] layout & scrollbar (`.person`).
+/// Returns true when [person] is an on-screen cast member (actor / guest star).
+bool evIsCastCredit(PersonCredit person) {
+  final role = person.role.trim().toLowerCase();
+  return role.isEmpty ||
+      role == 'actor' ||
+      role == 'gueststar' ||
+      role == 'guest star' ||
+      role == '演员' ||
+      role == '主演' ||
+      role == '客串';
+}
+
+/// Normalizes a non-cast crew role into a concise Chinese label for the facts section.
+String evCrewRoleLabel(String rawRole) {
+  final trimmed = rawRole.trim();
+  return switch (trimmed.toLowerCase()) {
+    'director' || '导演' => '导演',
+    'writer' || '编剧' => '编剧',
+    'producer' || '制片' || '制片人' => '制片',
+    'composer' || '配乐' => '配乐',
+    'creator' || '主创' => '主创',
+    _ => trimmed.isEmpty ? '主创' : trimmed,
+  };
+}
+
+/// Horizontal cast carousel reusing [EvShelf] layout & scrollbar (`.person`).
+/// Displays actors only, ordered with portraits first (stable) and placeholder silhouettes after.
 class EvDetailPeopleShelf extends StatelessWidget {
   const EvDetailPeopleShelf({super.key, required this.people, this.onOpenPerson});
   final List<PersonCredit> people;
   final ValueChanged<PersonCredit>? onOpenPerson;
 
   @override
-  Widget build(BuildContext context) => people.isEmpty
-      ? const SizedBox.shrink()
-      : EvShelf(key: const Key('ev_detail_people_shelf'), title: '演职员', badge: '${people.length} 位',
-          itemCount: people.length, cardBaseRem: EvShelfLayout.personBaseRem,
-          itemBuilder: (_, i) => _EvPersonTile(
-            key: Key('ev_detail_person_${people[i].id}'),
-            person: people[i],
-            onTap: onOpenPerson != null ? () => onOpenPerson!(people[i]) : null,
-          ));
+  Widget build(BuildContext context) {
+    final cast = people.where(evIsCastCredit).toList();
+    if (cast.isEmpty) return const SizedBox.shrink();
+    final ordered = <PersonCredit>[
+      for (final p in cast)
+        if (p.avatar != null) p,
+      for (final p in cast)
+        if (p.avatar == null) p,
+    ];
+    return EvShelf(
+      key: const Key('ev_detail_people_shelf'),
+      title: '演职员',
+      badge: '${ordered.length} 位',
+      itemCount: ordered.length,
+      cardBaseRem: EvShelfLayout.personBaseRem,
+      itemBuilder: (_, i) => _EvPersonTile(
+        key: Key('ev_detail_person_${ordered[i].id}'),
+        person: ordered[i],
+        onTap: onOpenPerson != null ? () => onOpenPerson!(ordered[i]) : null,
+      ),
+    );
+  }
 }
 
 class _EvPersonTile extends StatefulWidget {
@@ -191,9 +230,12 @@ class _EvPersonTileState extends State<_EvPersonTile> {
     final sub = (p.character?.trim().isNotEmpty ?? false)
         ? p.character!.trim()
         : (const {'director': '导演', 'writer': '编剧', 'producer': '制片', 'actor': '演员', 'composer': '配乐'}[p.role.trim().toLowerCase()] ?? p.role.trim());
-    Widget init() => Text(
-      p.name.trim().isNotEmpty ? p.name.trim()[0] : '?',
-      style: t.displayStyle(s.font(1.6), color: t.ink3).copyWith(fontWeight: FontWeight.w600),
+    final hasAvatar = p.avatar != null && !_failed;
+    Widget placeholder() => EvIcon(
+      EvIcons.person,
+      key: Key('ev_detail_person_placeholder_${p.id}'),
+      size: s.rem(2.5),
+      color: t.ink4,
     );
     final clickable = widget.onTap != null;
 
@@ -215,31 +257,55 @@ class _EvPersonTileState extends State<_EvPersonTile> {
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              AnimatedScale(scale: _hi ? 1.06 : 1, duration: EvDurations.normal, curve: EvCurves.spring, child: AspectRatio(
-                aspectRatio: 1,
-                child: Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: t.isPaper ? const Color(0xFFF0EEE6) : t.fill2,
-                  ),
-                  foregroundDecoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: _focused ? t.indBg : (t.isPaper ? const Color(0xFFE8E6DC) : t.line),
-                      width: _focused ? 2.0 : 1.0,
+              AnimatedScale(
+                scale: _hi ? 1.06 : 1,
+                duration: EvDurations.normal,
+                curve: EvCurves.spring,
+                child: AspectRatio(
+                  aspectRatio: 1,
+                  child: FractionallySizedBox(
+                    widthFactor: hasAvatar ? 1.0 : 0.82,
+                    heightFactor: hasAvatar ? 1.0 : 0.82,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: hasAvatar
+                            ? (t.isPaper ? const Color(0xFFF0EEE6) : t.fill2)
+                            : (t.isPaper ? const Color(0xFFF0EEE6) : t.fill),
+                      ),
+                      foregroundDecoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: _focused ? t.indBg : (t.isPaper ? const Color(0xFFE8E6DC) : t.line),
+                          width: _focused ? 2.0 : 1.0,
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      alignment: Alignment.center,
+                      child: hasAvatar
+                          ? Image(
+                              image: p.avatar!.image,
+                              fit: BoxFit.cover,
+                              width: double.infinity,
+                              height: double.infinity,
+                              gaplessPlayback: true,
+                              filterQuality: FilterQuality.medium,
+                              errorBuilder: (_, _, _) {
+                                WidgetsBinding.instance.addPostFrameCallback((_) {
+                                  if (mounted && !_failed) setState(() => _failed = true);
+                                });
+                                return placeholder();
+                              },
+                            )
+                          : placeholder(),
                     ),
                   ),
-                  clipBehavior: Clip.antiAlias, alignment: Alignment.center,
-                  child: p.avatar != null && !_failed
-                      ? Image(image: p.avatar!.image, fit: BoxFit.cover, width: double.infinity, height: double.infinity, gaplessPlayback: true, filterQuality: FilterQuality.medium,
-                          errorBuilder: (_, _, _) { WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && !_failed) setState(() => _failed = true); }); return init(); })
-                      : init(),
                 ),
-              )),
+              ),
               SizedBox(height: s.rem(0.75)),
               Text(
                 p.name, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
-                style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w500, color: t.ink).copyWith(
+                style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w500, color: hasAvatar ? t.ink : t.ink2).copyWith(
                   decoration: _hi && clickable ? TextDecoration.underline : TextDecoration.none,
                   decorationColor: t.ink4,
                 ),
@@ -260,6 +326,7 @@ class EvDetailFactsSection extends StatefulWidget {
   const EvDetailFactsSection({
     super.key,
     required this.detail,
+    this.people = const [],
     this.seasons = const [],
     this.quality,
     this.subtitlesEnabled = false,
@@ -269,11 +336,13 @@ class EvDetailFactsSection extends StatefulWidget {
     this.sampleEpisodeCode,
     this.onOpenGenre,
     this.onOpenStudio,
+    this.onOpenPerson,
     this.onOpenExternalUrl,
     this.enableAnimations = true,
   });
 
   final MediaDetail detail;
+  final List<PersonCredit> people;
   final List<SeasonSummary> seasons;
   final MediaQuality? quality;
   final bool subtitlesEnabled;
@@ -283,6 +352,7 @@ class EvDetailFactsSection extends StatefulWidget {
   final String? sampleEpisodeCode;
   final ValueChanged<NamedRef>? onOpenGenre;
   final ValueChanged<NamedRef>? onOpenStudio;
+  final ValueChanged<PersonCredit>? onOpenPerson;
   final FutureOr<void> Function(Uri url)? onOpenExternalUrl;
   final bool enableAnimations;
 
@@ -459,7 +529,26 @@ class _EvDetailFactsSectionState extends State<EvDetailFactsSection> {
     final base = t.bodyStyle(s.rem(0.9375), color: t.ink, height: 1.5);
     final streams = _resolvedStreams();
 
-    // Column 1: 信息 (类型、出品)
+    // Group non-cast crew by duty label for the 信息 column.
+    final crewByDuty = <String, List<PersonCredit>>{};
+    final crewSeenByDuty = <String, Set<String>>{};
+    for (final p in widget.people) {
+      if (evIsCastCredit(p) || p.name.trim().isEmpty) continue;
+      final duty = evCrewRoleLabel(p.role);
+      final seen = crewSeenByDuty.putIfAbsent(duty, () => <String>{});
+      if (seen.add(p.id)) {
+        crewByDuty.putIfAbsent(duty, () => <PersonCredit>[]).add(p);
+      }
+    }
+    const standardDuties = ['导演', '编剧', '制片', '配乐', '主创'];
+    final orderedDuties = <String>[
+      for (final d in standardDuties)
+        if (crewByDuty.containsKey(d)) d,
+      for (final d in crewByDuty.keys)
+        if (!standardDuties.contains(d)) d,
+    ];
+
+    // Column 1: 信息 (类型、出品、幕后职务)
     final infoRows = <(String, Widget)>[
       if (detail.genreRefs.isNotEmpty)
         (
@@ -489,6 +578,29 @@ class _EvDetailFactsSectionState extends State<EvDetailFactsSection> {
         )
       else if (detail.studios.isNotEmpty)
         ('出品', Text(detail.studios.join(' · '), style: base)),
+      for (final duty in orderedDuties)
+        (
+          duty,
+          Wrap(
+            key: Key('ev_detail_facts_crew_$duty'),
+            crossAxisAlignment: WrapCrossAlignment.center,
+            runSpacing: s.rem(0.25),
+            children: [
+              for (var i = 0; i < crewByDuty[duty]!.length; i++) ...[
+                if (i > 0)
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: s.rem(0.45)),
+                    child: Text('·', style: t.bodyStyle(s.rem(0.9375), color: t.ink3, height: 1.5)),
+                  ),
+                _EvFactsTextLink(
+                  key: Key('ev_detail_crew_${duty}_${crewByDuty[duty]![i].id}'),
+                  label: crewByDuty[duty]![i].name,
+                  onTap: widget.onOpenPerson != null ? () => widget.onOpenPerson!(crewByDuty[duty]![i]) : null,
+                ),
+              ],
+            ],
+          ),
+        ),
     ];
 
     final videoStreams = streams.where((x) => x.type == MediaStreamType.video).toList();
