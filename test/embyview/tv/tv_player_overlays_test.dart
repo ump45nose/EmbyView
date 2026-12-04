@@ -30,15 +30,22 @@ void main() {
       expect(session.pauseCalls, 1);
       expect(find.byKey(const Key('ev_tv_player_pause_card')), findsNothing);
 
-      // After 1.5s inactivity -> pause card appears.
+      // While bottom bar is open, pause card stays hidden even after 1.6s.
+      await tester.pump(const Duration(milliseconds: 1600));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_tv_player_pause_card')), findsNothing);
+
+      // Press Back to return to none -> after 1.6s inactivity pause card appears.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 1600));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('ev_tv_player_pause_card')), findsOneWidget);
       expect(find.text('已暂停'), findsOneWidget);
       expect(find.text('第 2 季第 5 集 · 破损'), findsOneWidget);
 
-      // Press OK to resume -> pause card disappears.
-      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      // Press media play/pause to resume -> pause card disappears (W1.5 switches this back to OK).
+      await tester.sendKeyEvent(LogicalKeyboardKey.mediaPlayPause);
       await tester.pumpAndSettle();
       expect(session.resumeCalls, 1);
       expect(find.byKey(const Key('ev_tv_player_pause_card')), findsNothing);

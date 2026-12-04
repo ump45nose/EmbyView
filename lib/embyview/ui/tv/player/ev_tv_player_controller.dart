@@ -1,14 +1,24 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/player/open/ev_player_opening.dart';
+import 'package:moonfin/embyview/ui/tv/focus/ev_tv_focus_style.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_keys.dart';
 import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_icons.dart';
+import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_qa_flags.dart';
+import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_slots.dart';
+import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_surface.dart';
 import 'package:moonfin/embyview/ui/tv/shell/ev_tv_nav.dart';
+
+export 'ev_tv_player_qa_flags.dart';
+export 'ev_tv_player_slots.dart';
+export 'ev_tv_player_surface.dart';
 
 enum EvTvPlayerMenuKind { none, subtitles, audio, speed, learning }
 enum EvTvPlayerDrawerKind { none, episodes, chapters, cast }
@@ -28,27 +38,6 @@ class EvTvPlayerToastData {
 }
 
 typedef EvTvPlayerKeyHook = bool Function(EvTvAction action, KeyEvent event);
-typedef EvTvPlayerMenuBuilder = Widget? Function(BuildContext context, EvTvPlayerController controller, EvTvPlayerMenuKind menu);
-typedef EvTvPlayerDrawerBuilder = Widget? Function(BuildContext context, EvTvPlayerController controller, EvTvPlayerDrawerKind drawer);
-typedef EvTvPlayerLearningControlsBuilder = Widget Function(
-  BuildContext context, EvTvPlayerController controller, FocusNode playFocusNode, VoidCallback onExitUp, VoidCallback onExitRight,
-);
-typedef EvTvPlayerLearningSubtitleBuilder = Widget Function(BuildContext context, EvTvPlayerController controller);
-typedef EvTvPlayerLearningOverlayBuilder = Widget? Function(BuildContext context, EvTvPlayerController controller);
-typedef EvTvPlayerLearningMenuContentBuilder = Widget Function(
-  BuildContext context, EvTvPlayerController controller, VoidCallback onDismiss,
-);
-
-/// Global slot registry so W3.2 / W3.3 bind default menus, drawers & learning views cleanly.
-abstract final class EvTvPlayerRegistry {
-  static EvTvPlayerMenuBuilder? menuBuilder;
-  static EvTvPlayerDrawerBuilder? drawerBuilder;
-  static EvTvPlayerLearningControlsBuilder? learningControlsBuilder;
-  static EvTvPlayerLearningSubtitleBuilder? learningSubtitleBuilder;
-  static EvTvPlayerLearningOverlayBuilder? learningOverlayBuilder;
-  static EvTvPlayerLearningMenuContentBuilder? learningMenuContentBuilder;
-}
-
 typedef EvTvCreditsState = ({bool active, String? nextEpisodeId, int generation});
 typedef EvTvOpeningState = ({bool visible, PlaybackPhase phase, int generation, String? failureCode, String? failureReason, String? itemId});
 
@@ -64,10 +53,23 @@ class EvTvPlayerController {
        snapshot = ValueNotifier<PlaybackSnapshot>(session.snapshot),
        metaSnapshot = ValueNotifier<PlaybackSnapshot>(session.snapshot),
        creditsState = ValueNotifier<EvTvCreditsState>(_creditsOf(session.snapshot)),
-       controlsVisible = ValueNotifier<bool>(initialControlsVisible),
-       learningMode = ValueNotifier<bool>(initialLearningMode) {
+       learningMode = ValueNotifier<bool>(initialLearningMode),
+       _surface = ValueNotifier<EvTvPlayerSurface>(
+         initialControlsVisible ? const EvTvPlayerSurface.bottomBar() : const EvTvPlayerSurface.none(),
+       ),
+       _controlsVisible = ValueNotifier<bool>(initialControlsVisible) {
     _hasFirstFrame = skipOpeningOverlay || _isReady(session.snapshot);
     openingState = ValueNotifier<EvTvOpeningState>(_openingOf(session.snapshot));
+    _introPrompt = ValueNotifier<bool>(_computeIntroPrompt(session.snapshot));
+    _subtitleSafeInsetsDu = ValueNotifier<EdgeInsets>(_computeSubtitleSafeInsets(_surface.value));
+    _subtitleRightOffsetDu = ValueNotifier<double>(_subtitleSafeInsetsDu.value.right);
+    if (session is EvTvQaAware) {
+      _qaAware = session as EvTvQaAware;
+      _qaFlags = ValueNotifier<EvTvPlayerQaFlags>(_qaAware!.qaFlags.value);
+      _qaAware!.qaFlags.addListener(_onQaFlagsChanged);
+    } else {
+      _qaFlags = ValueNotifier<EvTvPlayerQaFlags>(EvTvPlayerQaFlags.none);
+    }
     _lastAudioOutputId = session.snapshot.audioOutput.current?.id;
     _lastAudioFailureReason = session.snapshot.audioOutput.failure?.reason;
     learningMode.addListener(_syncSubtitleCapture);
@@ -90,6 +92,10 @@ class EvTvPlayerController {
     _syncTimers(session.snapshot);
   }
 
+  static const double kRightPanelWidthDu = 464.0;
+  static const double kLeftPanelWidthDu = 464.0;
+  static const Duration kLockedDoubleBackWindow = Duration(milliseconds: 1500);
+
   final PlaybackSession session;
   final EmbyViewServices? services;
   final Duration controlsAutoHideDelay, pauseCardDelay;
@@ -99,26 +105,60 @@ class EvTvPlayerController {
   final ValueNotifier<EvTvCreditsState> creditsState;
   late final ValueNotifier<EvTvOpeningState> openingState;
   final ValueNotifier<SubtitleSnapshot?> subtitleSnapshot = ValueNotifier(null);
-  final ValueNotifier<bool> controlsVisible, learningMode;
+  final ValueNotifier<bool> learningMode;
   final ValueNotifier<bool> learningModalActive = ValueNotifier(false);
-  final ValueNotifier<bool> scrubFocused = ValueNotifier(false), scrubFast = ValueNotifier(false), pauseCardVisible = ValueNotifier(false);
+  final ValueNotifier<bool> scrubFast = ValueNotifier(false);
   final ValueNotifier<Duration?> scrubTarget = ValueNotifier(null), scrubOrigin = ValueNotifier(null);
-  final ValueNotifier<EvTvPlayerMenuKind> activeMenu = ValueNotifier(EvTvPlayerMenuKind.none);
-  final ValueNotifier<EvTvPlayerDrawerKind> activeDrawer = ValueNotifier(EvTvPlayerDrawerKind.none);
   final ValueNotifier<EvTvPlayerToastData?> toast = ValueNotifier(null);
   final ValueNotifier<int> seekLeftNonce = ValueNotifier(0), seekRightNonce = ValueNotifier(0), retryAttempt = ValueNotifier(1), retryNonce = ValueNotifier(0);
-  final ValueNotifier<double> subtitleRightOffsetDu = ValueNotifier(0.0), subtitleFontScale = ValueNotifier(1.0);
+  final ValueNotifier<double> subtitleFontScale = ValueNotifier(1.0);
   final ValueNotifier<double?> subtitleBottomOverrideDu = ValueNotifier(null);
   final ValueNotifier<Duration> subtitleTimeOffset = ValueNotifier(Duration.zero);
+
+  final ValueNotifier<EvTvPlayerSurface> _surface;
+  final ValueNotifier<bool> _controlsVisible;
+  final ValueNotifier<bool> _scrubFocused = ValueNotifier(false);
+  final ValueNotifier<bool> _pauseCardVisible = ValueNotifier(false);
+  final ValueNotifier<EvTvPlayerMenuKind> _activeMenu = ValueNotifier(EvTvPlayerMenuKind.none);
+  final ValueNotifier<EvTvPlayerDrawerKind> _activeDrawer = ValueNotifier(EvTvPlayerDrawerKind.none);
+  final ValueNotifier<int> _pauseHintsNonce = ValueNotifier(0);
+  final ValueNotifier<int> _lockPokeNonce = ValueNotifier(0);
+  late final ValueNotifier<bool> _introPrompt;
+  late final ValueNotifier<EdgeInsets> _subtitleSafeInsetsDu;
+  late final ValueNotifier<double> _subtitleRightOffsetDu;
+  late final ValueNotifier<EvTvPlayerQaFlags> _qaFlags;
+  EvTvQaAware? _qaAware;
+
+  final List<({EvTvPlayerSurface surface, FocusNode? focus})> _stack = [];
+  DateTime? _lastLockedBackAt;
+  Duration? _dismissedIntroStart;
+
+  ValueListenable<EvTvPlayerSurface> get surface => _surface;
+  ValueListenable<EvTvPlayerQaFlags> get qaFlags => _qaFlags;
+  ValueListenable<bool> get pauseCardVisible => _pauseCardVisible;
+  ValueListenable<int> get pauseHintsNonce => _pauseHintsNonce;
+  ValueListenable<int> get lockPokeNonce => _lockPokeNonce;
+  ValueListenable<bool> get introPrompt => _introPrompt;
+  bool get introPromptActive => _introPrompt.value;
+  ValueListenable<EdgeInsets> get subtitleSafeInsetsDu => _subtitleSafeInsetsDu;
+
+  // Compat layer: derived from [surface]
+  ValueListenable<bool> get controlsVisible => _controlsVisible;
+  ValueNotifier<EvTvPlayerMenuKind> get activeMenu => _activeMenu;
+  ValueNotifier<EvTvPlayerDrawerKind> get activeDrawer => _activeDrawer;
+  ValueListenable<bool> get scrubFocused => _scrubFocused;
+  ValueListenable<double> get subtitleRightOffsetDu => _subtitleRightOffsetDu;
 
   EvTvPlayerButtonId lastControlButtonId = EvTvPlayerButtonId.playPause;
   EvTvPlayerButtonId? _menuOpener, _drawerOpener;
   void Function(EvTvPlayerButtonId id)? onRequestFocusButton;
+  void Function(EvTvPlayerSurface s)? onRequestDefaultFocus;
   VoidCallback? onRequestFocusScrub, onRequestFocusRoot, onRequestClosePlayer, onRequestFocusLearningTail;
   bool Function(PlayTarget target)? onReplaceTarget;
   EvTvNavController? nav;
   EvTvPlayerKeyHook? learningKeyHook;
   bool Function()? learningBackHook, menuBackHook;
+  FocusNode? skipIntroFocusNode;
 
   SubtitlePanel? _subtitlePanel;
   StreamSubscription<PlaybackSnapshot>? _sessionSub;
@@ -139,15 +179,22 @@ class EvTvPlayerController {
   bool get isFailedPhase => snapshot.value.phase == PlaybackPhase.failed;
   bool get isCreditsActive => creditsState.value.active;
   Duration get effectiveSubtitlePosition => snapshot.value.position - subtitleTimeOffset.value;
-  bool get hasOpenMenu => activeMenu.value != EvTvPlayerMenuKind.none;
-  bool get hasOpenDrawer => activeDrawer.value != EvTvPlayerDrawerKind.none;
+  bool get hasOpenMenu => _activeMenu.value != EvTvPlayerMenuKind.none;
+  bool get hasOpenDrawer => _activeDrawer.value != EvTvPlayerDrawerKind.none;
   bool get hasActiveScrub => scrubTarget.value != null;
   bool get hasChapters => metaSnapshot.value.chapters.isNotEmpty;
   bool get hasEpisodes => (metaSnapshot.value.item?.seriesId ?? metaSnapshot.value.target.seriesId)?.isNotEmpty == true ||
       metaSnapshot.value.item?.kind == MediaKind.episode || metaSnapshot.value.nextEpisode != null || metaSnapshot.value.previousEpisode != null;
   bool get showAudioOutputButton =>
       metaSnapshot.value.audioOutput.switchingSupported || metaSnapshot.value.audioOutput.current != null || metaSnapshot.value.audioOutput.devices.isNotEmpty;
-  bool get _timersBlocked => hasOpenMenu || hasOpenDrawer || scrubFocused.value || hasActiveScrub || isCreditsActive || learningModalActive.value;
+
+  bool get _isSkipIntroFocused {
+    if (!introPromptActive) return false;
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null) return false;
+    if (skipIntroFocusNode != null && identical(primary, skipIntroFocusNode)) return true;
+    return primary.debugLabel == 'ev_tv_skip_intro_btn';
+  }
 
   static const Set<String> _kTextSubtitleFormats = {
     'srt', 'subrip', 'ass', 'ssa', 'vtt', 'webvtt', 'mov_text', 'tx3g', 'ttml', 'smi', 'sami',
@@ -183,15 +230,29 @@ class EvTvPlayerController {
     unawaited(session.setLearningCapture(enabled: wantCapture, hideNative: wantCapture).catchError((_) {}));
   }
 
+  void _onQaFlagsChanged() {
+    if (_disposed) return;
+    final next = _qaAware?.qaFlags.value ?? EvTvPlayerQaFlags.none;
+    if (_qaFlags.value == next) return;
+    _qaFlags.value = next;
+    if (next == EvTvPlayerQaFlags.none) {
+      _syncTimers(snapshot.value);
+    } else if (next.pinTransient) {
+      _autoHideTimer?.cancel();
+      _autoHideTimer = null;
+    }
+  }
+
   void _onLearningModalChanged() {
     if (_disposed) return;
     if (learningModalActive.value) {
+      _stack.clear();
       _cancelTimers();
       _clearScrubState();
-      if (hasOpenMenu) _setMenu(EvTvPlayerMenuKind.none);
-      if (hasOpenDrawer) activeDrawer.value = EvTvPlayerDrawerKind.none;
-      if (pauseCardVisible.value) pauseCardVisible.value = false;
-      if (controlsVisible.value) controlsVisible.value = false;
+      if (_pauseCardVisible.value) _pauseCardVisible.value = false;
+      if (!_surface.value.isNone) _setSurface(const EvTvPlayerSurface.none());
+    } else {
+      _syncTimers(snapshot.value);
     }
   }
 
@@ -203,6 +264,7 @@ class EvTvPlayerController {
     _skipOpeningOverlay = skip;
     if (skip) _hasFirstFrame = true;
     openingState.value = _openingOf(snapshot.value);
+    _syncTimers(snapshot.value);
   }
 
   static bool _isReady(PlaybackSnapshot s) =>
@@ -221,9 +283,35 @@ class EvTvPlayerController {
     failureCode: s.failure?.code, failureReason: s.failure?.reason, itemId: s.item?.id ?? s.target.itemId,
   );
 
-  static Object _metaKey(PlaybackSnapshot s) => (
+  bool _computeIntroPrompt(PlaybackSnapshot s) {
+    if (!s.canSkipIntro) return false;
+    final start = s.introRange?.start;
+    if (_dismissedIntroStart != null && start == _dismissedIntroStart) return false;
+    return true;
+  }
+
+  static EdgeInsets _computeSubtitleSafeInsets(EvTvPlayerSurface s) => switch (s.kind) {
+    EvTvSurfaceKind.none ||
+    EvTvSurfaceKind.scrub ||
+    EvTvSurfaceKind.bottomBar ||
+    EvTvSurfaceKind.topDrawer ||
+    EvTvSurfaceKind.modal ||
+    EvTvSurfaceKind.locked =>
+      EdgeInsets.zero,
+    EvTvSurfaceKind.bottomPopup => EdgeInsets.only(
+      right: switch (s.bottomPopup) {
+        EvTvBottomPopup.subs || EvTvBottomPopup.audio => 686.0,
+        EvTvBottomPopup.speed || EvTvBottomPopup.learn => 480.0,
+        null => 0.0,
+      },
+    ),
+    EvTvSurfaceKind.rightPanel => const EdgeInsets.only(right: kRightPanelWidthDu),
+    EvTvSurfaceKind.leftPanel => const EdgeInsets.only(left: kLeftPanelWidthDu),
+  };
+
+  Object _metaKey(PlaybackSnapshot s) => (
     s.generation, s.phase, s.duration, s.playbackSpeed, s.selectedAudioId, s.selectedSubtitleId,
-    s.secondarySubtitleId, s.subtitleOverlayId, s.canSkipIntro, s.previousEpisode?.id, s.nextEpisode?.id,
+    s.secondarySubtitleId, s.subtitleOverlayId, _computeIntroPrompt(s), s.previousEpisode?.id, s.nextEpisode?.id,
     s.target.itemId, s.target.seriesId, s.target.seasonId, s.target.episodeNumber,
     s.item?.id, s.item?.title, s.item?.seriesName, s.item?.seasonNumber, s.item?.episodeNumber,
     evActiveChapterInfo(s.chapters, s.position)?.index, s.chapters.length,
@@ -240,14 +328,299 @@ class EvTvPlayerController {
   void rememberFocus(EvTvPlayerButtonId id) => lastControlButtonId = id;
   void _cancelTimers() { _autoHideTimer?.cancel(); _autoHideTimer = null; _pauseCardTimer?.cancel(); _pauseCardTimer = null; }
 
+  void _setSurface(EvTvPlayerSurface next) {
+    _surface.value = next;
+    _controlsVisible.value =
+        next.kind == EvTvSurfaceKind.scrub ||
+        next.kind == EvTvSurfaceKind.bottomBar ||
+        next.kind == EvTvSurfaceKind.bottomPopup;
+    _activeMenu.value = next.kind == EvTvSurfaceKind.bottomPopup
+        ? _menuKindFromPopup(next.bottomPopup!)
+        : EvTvPlayerMenuKind.none;
+    _activeDrawer.value = next.kind == EvTvSurfaceKind.topDrawer
+        ? _drawerKindFromTab(next.drawerTab!)
+        : EvTvPlayerDrawerKind.none;
+    _scrubFocused.value = next.kind == EvTvSurfaceKind.scrub;
+    final insets = _computeSubtitleSafeInsets(next);
+    _subtitleSafeInsetsDu.value = insets;
+    _subtitleRightOffsetDu.value = insets.right;
+  }
+
+  static bool _isFocusNodeMounted(FocusNode? node) =>
+      evTvFocusUsable(node) && node!.context!.mounted && node.parent != null;
+
+  void _restoreFocus(FocusNode? saved, EvTvPlayerSurface target) {
+    if (_disposed) return;
+    if (_isFocusNodeMounted(saved)) {
+      saved!.requestFocus();
+      return;
+    }
+    if (onRequestDefaultFocus != null) {
+      onRequestDefaultFocus!(target);
+    }
+    if (target.isNone) {
+      onRequestFocusRoot?.call();
+    }
+  }
+
+  /// Opens [next] on top of the current surface, recording the current surface and primary focus.
+  bool open(EvTvPlayerSurface next) {
+    if (_disposed || next.isNone) return false;
+    if (_surface.value.isLocked) return false;
+    if (isOpeningOverlayActive || isCreditsActive) return false;
+    if (learningModalActive.value && next.kind != EvTvSurfaceKind.modal) return false;
+    if (!EvTvPlayerRegistry.hasSurfaceSlot(next.kind)) return false;
+
+    reportActivity();
+    if (next.isLocked) {
+      _stack.clear();
+      _lastLockedBackAt = null;
+      _cancelTimers();
+      _clearScrubState();
+      if (_pauseCardVisible.value) _pauseCardVisible.value = false;
+      _setSurface(next);
+      _lockPokeNonce.value++;
+      return true;
+    }
+
+    if (_surface.value == next) {
+      _setSurface(next);
+      _syncTimers(snapshot.value);
+      return true;
+    }
+
+    _stack.add((surface: _surface.value, focus: FocusManager.instance.primaryFocus));
+    if (_surface.value.kind == EvTvSurfaceKind.scrub && next.kind != EvTvSurfaceKind.scrub) {
+      _clearScrubState();
+    }
+    if (next.kind == EvTvSurfaceKind.scrub) {
+      scrubOrigin.value ??= snapshot.value.position;
+    }
+    _pauseCardTimer?.cancel();
+    _pauseCardTimer = null;
+    if (_pauseCardVisible.value) _pauseCardVisible.value = false;
+    _setSurface(next);
+    _syncTimers(snapshot.value);
+    return true;
+  }
+
+  /// Replaces the top surface in place without pushing onto the return stack.
+  void replaceTop(EvTvPlayerSurface next) {
+    if (_disposed || _surface.value.isLocked || next.isLocked) return;
+    if (next.isNone) {
+      close();
+      return;
+    }
+    if (!EvTvPlayerRegistry.hasSurfaceSlot(next.kind)) return;
+    reportActivity();
+    if (_surface.value.kind == EvTvSurfaceKind.scrub && next.kind != EvTvSurfaceKind.scrub) {
+      _clearScrubState();
+    }
+    if (next.kind == EvTvSurfaceKind.scrub) {
+      scrubOrigin.value ??= snapshot.value.position;
+    }
+    _pauseCardTimer?.cancel();
+    _pauseCardTimer = null;
+    if (_pauseCardVisible.value) _pauseCardVisible.value = false;
+    _setSurface(next);
+    _syncTimers(snapshot.value);
+  }
+
+  /// Clears the return stack, returns to [EvTvPlayerSurface.none], and focuses the root node.
+  void close() {
+    if (_disposed) return;
+    _stack.clear();
+    _lastLockedBackAt = null;
+    _cancelTimers();
+    _clearScrubState();
+    _menuOpener = null;
+    _drawerOpener = null;
+    if (!_surface.value.isNone) {
+      _setSurface(const EvTvPlayerSurface.none());
+    }
+    _syncTimers(snapshot.value);
+    _restoreFocus(null, const EvTvPlayerSurface.none());
+  }
+
+  bool _handleLockedBack() {
+    final now = clock();
+    _lockPokeNonce.value++;
+    if (_lastLockedBackAt != null && now.difference(_lastLockedBackAt!) <= kLockedDoubleBackWindow) {
+      _lastLockedBackAt = null;
+      close();
+      return true;
+    }
+    _lastLockedBackAt = now;
+    return true;
+  }
+
+  /// Handles keys while locked: swallows all keys; two backs within 1.5s unlock to [EvTvPlayerSurface.none].
+  bool handleLockedKey(EvTvAction a, KeyEvent e) {
+    if (_disposed || !_surface.value.isLocked) return false;
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return true;
+    reportActivity();
+    if (a == EvTvAction.back && e is KeyDownEvent) {
+      return _handleLockedBack();
+    }
+    if (e is KeyDownEvent) {
+      _lockPokeNonce.value++;
+    }
+    return true;
+  }
+
+  /// Handles OK key in [EvTvPlayerSurface.none]: skips intro if [introPromptActive], else toggles play/pause.
+  bool handleOk() {
+    if (_disposed || !_surface.value.isNone || isOpeningOverlayActive || isCreditsActive || learningModalActive.value) {
+      return false;
+    }
+    if (introPromptActive) {
+      unawaited(skipIntro());
+      return true;
+    }
+    final willPause = snapshot.value.phase != PlaybackPhase.paused;
+    unawaited(togglePlayPause());
+    if (willPause) {
+      _pauseHintsNonce.value++;
+    }
+    return true;
+  }
+
+  void dismissIntroPrompt() {
+    if (_disposed) return;
+    final start = snapshot.value.introRange?.start;
+    if (start != null) _dismissedIntroStart = start;
+    _introPrompt.value = false;
+  }
+
+  /// Pops one layer according to the D3 back table; returns false when already at [none] and should exit player.
+  bool back() {
+    if (_disposed) return false;
+    reportActivity();
+    if (_surface.value.isLocked) return _handleLockedBack();
+    if (isOpeningOverlayActive) return false;
+    if (learningBackHook?.call() == true) return true;
+
+    final cur = _surface.value;
+    switch (cur.kind) {
+      case EvTvSurfaceKind.modal:
+        final entry = _stack.isNotEmpty ? _stack.removeLast() : null;
+        if (cur.modalKind == EvTvModalKind.person) {
+          const target = EvTvPlayerSurface.topDrawer(EvTvDrawerTab.cast);
+          _setSurface(target);
+          if (cur.pausedByOpen) unawaited(session.resume());
+          _syncTimers(snapshot.value);
+          _restoreFocus(entry?.focus, target);
+          return true;
+        }
+        final target = entry?.surface ?? const EvTvPlayerSurface.none();
+        _setSurface(target);
+        _syncTimers(snapshot.value);
+        _restoreFocus(entry?.focus, target);
+        return true;
+
+      case EvTvSurfaceKind.bottomPopup:
+        if (menuBackHook?.call() == true) return true;
+        final entry = _stack.isNotEmpty ? _stack.removeLast() : null;
+        const target = EvTvPlayerSurface.bottomBar();
+        final opener = _menuOpener;
+        _menuOpener = null;
+        _setSurface(target);
+        _syncTimers(snapshot.value);
+        if (_isFocusNodeMounted(entry?.focus)) {
+          entry!.focus!.requestFocus();
+        } else {
+          onRequestDefaultFocus?.call(target);
+          if (opener != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!_disposed && _surface.value.kind == EvTvSurfaceKind.bottomBar) {
+                onRequestFocusButton?.call(opener);
+              }
+            });
+          }
+        }
+        return true;
+
+      case EvTvSurfaceKind.scrub:
+        if (hasActiveScrub) {
+          _clearScrubState();
+          _syncTimers(snapshot.value);
+          return true;
+        }
+        final savedFocus = _stack.isNotEmpty ? _stack.first.focus : null;
+        _stack.clear();
+        _setSurface(const EvTvPlayerSurface.none());
+        _syncTimers(snapshot.value);
+        _restoreFocus(savedFocus, const EvTvPlayerSurface.none());
+        return true;
+
+      case EvTvSurfaceKind.bottomBar:
+        final savedFocus = _stack.isNotEmpty ? _stack.first.focus : null;
+        _stack.clear();
+        _setSurface(const EvTvPlayerSurface.none());
+        _syncTimers(snapshot.value);
+        _restoreFocus(savedFocus, const EvTvPlayerSurface.none());
+        return true;
+
+      case EvTvSurfaceKind.topDrawer || EvTvSurfaceKind.rightPanel || EvTvSurfaceKind.leftPanel:
+        final entry = _stack.isNotEmpty ? _stack.removeLast() : null;
+        final target = entry?.surface ?? const EvTvPlayerSurface.none();
+        final opener = _drawerOpener;
+        _drawerOpener = null;
+        _setSurface(target);
+        _syncTimers(snapshot.value);
+        if (_isFocusNodeMounted(entry?.focus)) {
+          entry!.focus!.requestFocus();
+        } else {
+          onRequestDefaultFocus?.call(target);
+          if (target.isNone) {
+            onRequestFocusRoot?.call();
+          } else if (target.kind == EvTvSurfaceKind.bottomBar && opener != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!_disposed && _surface.value.kind == EvTvSurfaceKind.bottomBar) {
+                onRequestFocusButton?.call(opener);
+              }
+            });
+          }
+        }
+        return true;
+
+      case EvTvSurfaceKind.none:
+        if (isCreditsActive) {
+          unawaited(dismissCreditsPrompt());
+          _restoreFocus(null, const EvTvPlayerSurface.none());
+          return true;
+        }
+        if (_isSkipIntroFocused) {
+          dismissIntroPrompt();
+          _restoreFocus(null, const EvTvPlayerSurface.none());
+          return true;
+        }
+        return false;
+
+      case EvTvSurfaceKind.locked:
+        return _handleLockedBack();
+    }
+  }
+
   void _onSnapshot(PlaybackSnapshot next) {
     if (_disposed) return;
     final prev = snapshot.value;
-    if (prev.generation != next.generation) {
+    final wasOpening = isOpeningOverlayActive;
+    final wasCredits = isCreditsActive;
+    final genChanged = prev.generation != next.generation;
+    if (genChanged) {
       _hasFirstFrame = _skipOpeningOverlay || _isReady(next);
       _captureActive = false;
-      _clearScrubState(); pauseCardVisible.value = false; activeMenu.value = EvTvPlayerMenuKind.none;
-      activeDrawer.value = EvTvPlayerDrawerKind.none; subtitleRightOffsetDu.value = 0.0; retryAttempt.value = 1;
+      _dismissedIntroStart = null;
+      _stack.clear();
+      _lastLockedBackAt = null;
+      _cancelTimers();
+      _clearScrubState();
+      _pauseCardVisible.value = false;
+      _menuOpener = null;
+      _drawerOpener = null;
+      if (!_surface.value.isNone) _setSurface(const EvTvPlayerSurface.none());
+      retryAttempt.value = 1;
     } else if (!_hasFirstFrame && _isReady(next)) {
       _hasFirstFrame = true;
     }
@@ -255,6 +628,7 @@ class EvTvPlayerController {
     snapshot.value = next;
     creditsState.value = _creditsOf(next);
     openingState.value = _openingOf(next);
+    _introPrompt.value = _computeIntroPrompt(next);
     if (_metaKey(metaSnapshot.value) != _metaKey(next)) metaSnapshot.value = next;
     final dev = next.audioOutput.current, devId = dev?.id;
     if (devId != _lastAudioOutputId) {
@@ -268,14 +642,16 @@ class EvTvPlayerController {
     final subNotice = next.subtitleSelectionNotice;
     if (subNotice != null && subNotice.revision != _lastSubNoticeRev) { _lastSubNoticeRev = subNotice.revision; showToast(subNotice.message, icon: EvIcons.warn); }
     if (isCreditsActive) {
-      _cancelTimers(); pauseCardVisible.value = false;
-      if (hasOpenMenu) _setMenu(EvTvPlayerMenuKind.none);
-      if (hasOpenDrawer) activeDrawer.value = EvTvPlayerDrawerKind.none;
-      if (hasActiveScrub) _clearScrubState();
-      if (controlsVisible.value) controlsVisible.value = false;
+      _cancelTimers();
+      _pauseCardVisible.value = false;
+      _stack.clear();
+      _clearScrubState();
+      if (!_surface.value.isNone) _setSurface(const EvTvPlayerSurface.none());
       return;
     }
-    if (prev.phase != next.phase) _syncTimers(next);
+    if (genChanged || prev.phase != next.phase || wasOpening != isOpeningOverlayActive || wasCredits != isCreditsActive) {
+      _syncTimers(next);
+    }
   }
 
   void _showAudioToast(AudioOutputDevice dev, AudioDelivery delivery) {
@@ -291,72 +667,114 @@ class EvTvPlayerController {
     }
   }
 
+  bool _canShowPauseCard(PlaybackSnapshot s) =>
+      s.phase == PlaybackPhase.paused &&
+      _surface.value.isNone &&
+      !isOpeningOverlayActive &&
+      !isCreditsActive &&
+      !learningModalActive.value;
+
+  bool _canAutoHide(PlaybackSnapshot s) =>
+      s.phase == PlaybackPhase.playing &&
+      (_surface.value.kind == EvTvSurfaceKind.bottomBar ||
+          _surface.value.kind == EvTvSurfaceKind.scrub) &&
+      !hasActiveScrub &&
+      !isOpeningOverlayActive &&
+      !isCreditsActive &&
+      !learningModalActive.value &&
+      !_qaFlags.value.pinTransient;
+
   void _syncTimers(PlaybackSnapshot s) {
-    if (learningModalActive.value) {
+    if (_disposed) return;
+    if (learningModalActive.value || isCreditsActive || isOpeningOverlayActive) {
       _cancelTimers();
-      if (pauseCardVisible.value) pauseCardVisible.value = false;
-      if (controlsVisible.value) controlsVisible.value = false;
+      if (_pauseCardVisible.value) _pauseCardVisible.value = false;
       return;
     }
-    if (s.phase == PlaybackPhase.paused) {
-      _autoHideTimer?.cancel(); _autoHideTimer = null;
-      if (!isCreditsActive) { controlsVisible.value = true; _schedulePauseCard(); }
+    if (_canShowPauseCard(s)) {
+      _autoHideTimer?.cancel();
+      _autoHideTimer = null;
+      if (!_pauseCardVisible.value) {
+        _schedulePauseCard();
+      }
     } else {
-      _pauseCardTimer?.cancel(); _pauseCardTimer = null;
-      if (pauseCardVisible.value) pauseCardVisible.value = false;
-      if (s.phase == PlaybackPhase.playing && controlsVisible.value) { _scheduleAutoHide(); }
-      else { _autoHideTimer?.cancel(); _autoHideTimer = null; }
+      _pauseCardTimer?.cancel();
+      _pauseCardTimer = null;
+      if (_pauseCardVisible.value) _pauseCardVisible.value = false;
+      if (_canAutoHide(s)) {
+        _scheduleAutoHide();
+      } else {
+        _autoHideTimer?.cancel();
+        _autoHideTimer = null;
+      }
     }
   }
 
   void _scheduleAutoHide() {
-    _autoHideTimer?.cancel(); _autoHideTimer = null;
-    if (_disposed || !controlsVisible.value || snapshot.value.phase != PlaybackPhase.playing || _timersBlocked) return;
+    _autoHideTimer?.cancel();
+    _autoHideTimer = null;
+    if (_disposed || !_canAutoHide(snapshot.value)) return;
     _autoHideTimer = Timer(controlsAutoHideDelay, () {
-      if (!_disposed && snapshot.value.phase == PlaybackPhase.playing && !_timersBlocked) hideControls();
+      if (!_disposed && _canAutoHide(snapshot.value)) {
+        back();
+      }
     });
   }
 
   void _schedulePauseCard() {
-    _pauseCardTimer?.cancel(); _pauseCardTimer = null;
-    if (_disposed || snapshot.value.phase != PlaybackPhase.paused || _timersBlocked) return;
+    _pauseCardTimer?.cancel();
+    _pauseCardTimer = null;
+    if (_disposed || !_canShowPauseCard(snapshot.value)) return;
     _pauseCardTimer = Timer(pauseCardDelay, () {
-      if (!_disposed && snapshot.value.phase == PlaybackPhase.paused && !_timersBlocked) pauseCardVisible.value = true;
+      if (!_disposed && _canShowPauseCard(snapshot.value)) {
+        _pauseCardVisible.value = true;
+      }
     });
   }
 
   void pokeInteraction({bool suppressPauseCard = false}) {
     if (_disposed || learningModalActive.value) return;
     reportActivity();
-    if (suppressPauseCard && pauseCardVisible.value) pauseCardVisible.value = false;
-    snapshot.value.phase == PlaybackPhase.paused ? _schedulePauseCard() : (controlsVisible.value ? _scheduleAutoHide() : null);
+    if (suppressPauseCard && _pauseCardVisible.value) _pauseCardVisible.value = false;
+    if (_canShowPauseCard(snapshot.value)) {
+      _schedulePauseCard();
+    } else if (_canAutoHide(snapshot.value)) {
+      _scheduleAutoHide();
+    }
   }
 
   void showControls({bool restoreFocus = true, EvTvPlayerButtonId? focusButton}) {
-    if (_disposed || isCreditsActive || isOpeningOverlayActive || learningModalActive.value) return;
+    if (_disposed || isCreditsActive || isOpeningOverlayActive || learningModalActive.value || _surface.value.isLocked) {
+      return;
+    }
     reportActivity();
     final target = focusButton ?? lastControlButtonId;
     if (focusButton != null) lastControlButtonId = focusButton;
     final wasHidden = !controlsVisible.value;
-    controlsVisible.value = true; _scheduleAutoHide();
+    if (_surface.value.kind == EvTvSurfaceKind.bottomBar) {
+      _syncTimers(snapshot.value);
+    } else if (_surface.value.kind == EvTvSurfaceKind.scrub) {
+      replaceTop(const EvTvPlayerSurface.bottomBar());
+    } else {
+      if (!open(const EvTvPlayerSurface.bottomBar())) return;
+    }
     if (restoreFocus || wasHidden) {
-      WidgetsBinding.instance.addPostFrameCallback((_) { if (!_disposed && controlsVisible.value && !hasOpenMenu && !hasOpenDrawer) onRequestFocusButton?.call(target); });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_disposed && _surface.value.kind == EvTvSurfaceKind.bottomBar) {
+          onRequestFocusButton?.call(target);
+        }
+      });
     }
   }
 
-  void hideControls() {
-    if (_disposed) return;
-    _autoHideTimer?.cancel(); _autoHideTimer = null; _clearScrubState();
-    if (hasOpenMenu) _setMenu(EvTvPlayerMenuKind.none);
-    if (hasOpenDrawer) activeDrawer.value = EvTvPlayerDrawerKind.none;
-    if (pauseCardVisible.value) pauseCardVisible.value = false;
-    if (controlsVisible.value) { controlsVisible.value = false; onRequestFocusRoot?.call(); }
-  }
+  void hideControls() => close();
 
   Future<void> togglePlayPause() async {
     reportActivity();
     if (snapshot.value.phase == PlaybackPhase.paused) {
-      pauseCardVisible.value = false; _pauseCardTimer?.cancel(); _pauseCardTimer = null;
+      _pauseCardVisible.value = false;
+      _pauseCardTimer?.cancel();
+      _pauseCardTimer = null;
       await session.resume();
     } else {
       await session.pause();
@@ -393,15 +811,23 @@ class EvTvPlayerController {
   }
 
   void setScrubFocused(bool focused) {
-    if (_disposed || scrubFocused.value == focused) return;
-    scrubFocused.value = focused;
-    if (focused) { _cancelTimers(); pauseCardVisible.value = false; scrubOrigin.value ??= snapshot.value.position; }
-    else { _clearScrubState(); _syncTimers(snapshot.value); }
+    if (_disposed || _scrubFocused.value == focused) return;
+    if (focused) {
+      if (_surface.value.kind == EvTvSurfaceKind.bottomBar) {
+        replaceTop(const EvTvPlayerSurface.scrub());
+      } else if (_surface.value.isNone) {
+        open(const EvTvPlayerSurface.scrub());
+      }
+    } else {
+      if (_surface.value.kind == EvTvSurfaceKind.scrub) {
+        replaceTop(const EvTvPlayerSurface.bottomBar());
+      }
+    }
   }
 
   void stepScrub(int direction, {bool isRepeat = false}) {
     if (_disposed || direction == 0) return;
-    reportActivity(); _cancelTimers(); pauseCardVisible.value = false;
+    reportActivity(); _cancelTimers(); _pauseCardVisible.value = false;
     final now = clock();
     final rapid = isRepeat || (_lastScrubDir == direction && _lastScrubStepAt != null && now.difference(_lastScrubStepAt!) <= const Duration(milliseconds: 320));
     _scrubStepStreak = rapid ? _scrubStepStreak + 1 : 1;
@@ -417,15 +843,21 @@ class EvTvPlayerController {
   Future<void> commitScrub() async {
     if (_disposed) return;
     final target = scrubTarget.value;
-    _clearScrubState(); scrubFocused.value = false;
+    _clearScrubState();
     if (target != null) await session.seek(target);
-    showControls(restoreFocus: true);
+    _syncTimers(snapshot.value);
   }
 
   void cancelScrub({bool restoreControlFocus = true}) {
     if (_disposed) return;
-    _clearScrubState(); scrubFocused.value = false; _syncTimers(snapshot.value);
-    if (restoreControlFocus) onRequestFocusButton?.call(lastControlButtonId);
+    final hadPreview = hasActiveScrub;
+    _clearScrubState();
+    if (!hadPreview && _surface.value.kind == EvTvSurfaceKind.scrub) {
+      replaceTop(const EvTvPlayerSurface.bottomBar());
+      if (restoreControlFocus) onRequestFocusButton?.call(lastControlButtonId);
+    } else {
+      _syncTimers(snapshot.value);
+    }
   }
 
   void _clearScrubState() {
@@ -435,50 +867,78 @@ class EvTvPlayerController {
   }
 
   void openMenu(EvTvPlayerMenuKind kind, {EvTvPlayerButtonId? opener}) {
-    if (_disposed || kind == EvTvPlayerMenuKind.none || isCreditsActive || learningModalActive.value) return;
-    reportActivity(); _cancelTimers(); pauseCardVisible.value = false;
-    if (hasOpenDrawer) activeDrawer.value = EvTvPlayerDrawerKind.none;
-    if (!controlsVisible.value) controlsVisible.value = true;
-    _menuOpener = opener ?? _btnForMenu(kind); _setMenu(kind);
+    if (_disposed || kind == EvTvPlayerMenuKind.none) return;
+    final popup = _popupFromMenuKind(kind);
+    if (popup == null) return;
+    final nextOpener = opener ?? _btnForMenu(kind);
+    if (_surface.value.kind == EvTvSurfaceKind.bottomPopup || _surface.value.kind == EvTvSurfaceKind.topDrawer) {
+      _menuOpener = nextOpener;
+      replaceTop(EvTvPlayerSurface.bottomPopup(popup));
+    } else if (open(EvTvPlayerSurface.bottomPopup(popup))) {
+      _menuOpener = nextOpener;
+    }
   }
 
-  void toggleMenu(EvTvPlayerMenuKind k, {EvTvPlayerButtonId? opener}) => activeMenu.value == k ? closeMenu() : openMenu(k, opener: opener);
-  void switchMenu(EvTvPlayerMenuKind k) { if (!_disposed && k != EvTvPlayerMenuKind.none) { _menuOpener = _btnForMenu(k); _setMenu(k); } }
+  void toggleMenu(EvTvPlayerMenuKind k, {EvTvPlayerButtonId? opener}) =>
+      activeMenu.value == k ? closeMenu() : openMenu(k, opener: opener);
+
+  void switchMenu(EvTvPlayerMenuKind k) {
+    if (_disposed || k == EvTvPlayerMenuKind.none) return;
+    final popup = _popupFromMenuKind(k);
+    if (popup == null) return;
+    _menuOpener = _btnForMenu(k);
+    replaceTop(EvTvPlayerSurface.bottomPopup(popup));
+  }
 
   void closeMenu({bool restoreFocus = true}) {
     if (_disposed || !hasOpenMenu) return;
     final opener = _menuOpener ?? lastControlButtonId;
-    _menuOpener = null; _setMenu(EvTvPlayerMenuKind.none); _syncTimers(snapshot.value);
-    if (restoreFocus && controlsVisible.value) {
-      WidgetsBinding.instance.addPostFrameCallback((_) { if (!_disposed && controlsVisible.value && !hasOpenMenu) onRequestFocusButton?.call(opener); });
+    _menuOpener = null;
+    final entry = _stack.isNotEmpty ? _stack.removeLast() : null;
+    const target = EvTvPlayerSurface.bottomBar();
+    _setSurface(target);
+    _syncTimers(snapshot.value);
+    if (restoreFocus && _surface.value.kind == EvTvSurfaceKind.bottomBar) {
+      if (_isFocusNodeMounted(entry?.focus)) {
+        entry!.focus!.requestFocus();
+      } else {
+        onRequestDefaultFocus?.call(target);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!_disposed && _surface.value.kind == EvTvSurfaceKind.bottomBar) {
+            onRequestFocusButton?.call(opener);
+          }
+        });
+      }
     }
   }
 
-  void _setMenu(EvTvPlayerMenuKind k) {
-    activeMenu.value = k;
-    subtitleRightOffsetDu.value = switch (k) {
-      EvTvPlayerMenuKind.subtitles || EvTvPlayerMenuKind.audio => 686.0,
-      EvTvPlayerMenuKind.speed || EvTvPlayerMenuKind.learning => 480.0,
-      EvTvPlayerMenuKind.none => 0.0,
-    };
-  }
-
   void openDrawer(EvTvPlayerDrawerKind kind, {EvTvPlayerButtonId? opener}) {
-    if (_disposed || kind == EvTvPlayerDrawerKind.none || isCreditsActive || learningModalActive.value) return;
-    reportActivity(); _cancelTimers(); pauseCardVisible.value = false;
-    if (hasOpenMenu) _setMenu(EvTvPlayerMenuKind.none);
-    if (!controlsVisible.value) controlsVisible.value = true;
-    _drawerOpener = opener ?? _btnForDrawer(kind); activeDrawer.value = kind;
+    if (_disposed || kind == EvTvPlayerDrawerKind.none) return;
+    final tab = _drawerTabFromKind(kind);
+    if (tab == null) return;
+    final nextOpener = opener ?? _btnForDrawer(kind);
+    if (_surface.value.kind == EvTvSurfaceKind.topDrawer || _surface.value.kind == EvTvSurfaceKind.bottomPopup) {
+      _drawerOpener = nextOpener;
+      replaceTop(EvTvPlayerSurface.topDrawer(tab));
+    } else if (open(EvTvPlayerSurface.topDrawer(tab))) {
+      _drawerOpener = nextOpener;
+    }
   }
 
-  void toggleDrawer(EvTvPlayerDrawerKind k, {EvTvPlayerButtonId? opener}) => activeDrawer.value == k ? closeDrawer() : openDrawer(k, opener: opener);
+  void toggleDrawer(EvTvPlayerDrawerKind k, {EvTvPlayerButtonId? opener}) =>
+      activeDrawer.value == k ? closeDrawer() : openDrawer(k, opener: opener);
 
   void closeDrawer({bool restoreFocus = true}) {
     if (_disposed || !hasOpenDrawer) return;
     final opener = _drawerOpener ?? lastControlButtonId;
-    _drawerOpener = null; activeDrawer.value = EvTvPlayerDrawerKind.none; _syncTimers(snapshot.value);
-    if (restoreFocus && controlsVisible.value) {
-      WidgetsBinding.instance.addPostFrameCallback((_) { if (!_disposed && controlsVisible.value && !hasOpenDrawer) onRequestFocusButton?.call(opener); });
+    _drawerOpener = null;
+    back();
+    if (restoreFocus && _surface.value.kind == EvTvSurfaceKind.bottomBar) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_disposed && _surface.value.kind == EvTvSurfaceKind.bottomBar) {
+          onRequestFocusButton?.call(opener);
+        }
+      });
     }
   }
 
@@ -486,7 +946,7 @@ class EvTvPlayerController {
     if (_disposed || learningMode.value == enabled) return;
     learningMode.value = enabled;
     if (enabled) {
-      if (activeMenu.value == EvTvPlayerMenuKind.speed) _setMenu(EvTvPlayerMenuKind.none);
+      if (_activeMenu.value == EvTvPlayerMenuKind.speed) back();
       showControls(restoreFocus: true, focusButton: EvTvPlayerButtonId.playPause);
     }
   }
@@ -500,18 +960,35 @@ class EvTvPlayerController {
 
   void clearToast() { _toastTimer?.cancel(); _toastTimer = null; if (!_disposed && toast.value != null) toast.value = null; }
 
-  bool handleBack() {
-    if (_disposed) return false;
-    reportActivity();
-    if (isOpeningOverlayActive) return false;
-    if (learningBackHook?.call() == true) return true;
-    if (scrubFocused.value || hasActiveScrub) { cancelScrub(); return true; }
-    if (hasOpenMenu) { if (menuBackHook?.call() == true) return true; closeMenu(); return true; }
-    if (hasOpenDrawer) { closeDrawer(); return true; }
-    if (isCreditsActive) { unawaited(dismissCreditsPrompt()); return true; }
-    if (controlsVisible.value) { hideControls(); return true; }
-    return false;
-  }
+  bool handleBack() => back();
+
+  static EvTvBottomPopup? _popupFromMenuKind(EvTvPlayerMenuKind k) => switch (k) {
+    EvTvPlayerMenuKind.subtitles => EvTvBottomPopup.subs,
+    EvTvPlayerMenuKind.audio => EvTvBottomPopup.audio,
+    EvTvPlayerMenuKind.speed => EvTvBottomPopup.speed,
+    EvTvPlayerMenuKind.learning => EvTvBottomPopup.learn,
+    EvTvPlayerMenuKind.none => null,
+  };
+
+  static EvTvPlayerMenuKind _menuKindFromPopup(EvTvBottomPopup p) => switch (p) {
+    EvTvBottomPopup.subs => EvTvPlayerMenuKind.subtitles,
+    EvTvBottomPopup.audio => EvTvPlayerMenuKind.audio,
+    EvTvBottomPopup.speed => EvTvPlayerMenuKind.speed,
+    EvTvBottomPopup.learn => EvTvPlayerMenuKind.learning,
+  };
+
+  static EvTvDrawerTab? _drawerTabFromKind(EvTvPlayerDrawerKind k) => switch (k) {
+    EvTvPlayerDrawerKind.episodes => EvTvDrawerTab.episodes,
+    EvTvPlayerDrawerKind.chapters => EvTvDrawerTab.chapters,
+    EvTvPlayerDrawerKind.cast => EvTvDrawerTab.cast,
+    EvTvPlayerDrawerKind.none => null,
+  };
+
+  static EvTvPlayerDrawerKind _drawerKindFromTab(EvTvDrawerTab t) => switch (t) {
+    EvTvDrawerTab.episodes => EvTvPlayerDrawerKind.episodes,
+    EvTvDrawerTab.chapters => EvTvPlayerDrawerKind.chapters,
+    EvTvDrawerTab.cast => EvTvPlayerDrawerKind.cast,
+  };
 
   static EvTvPlayerButtonId _btnForMenu(EvTvPlayerMenuKind k) => switch (k) {
     EvTvPlayerMenuKind.subtitles => EvTvPlayerButtonId.subtitles, EvTvPlayerMenuKind.audio => EvTvPlayerButtonId.audio,
@@ -530,15 +1007,18 @@ class EvTvPlayerController {
     final hooks = List<VoidCallback>.of(_disposeHooks);
     _disposeHooks.clear();
     for (final hook in hooks) { hook(); }
+    _qaAware?.qaFlags.removeListener(_onQaFlagsChanged);
     learningMode.removeListener(_syncSubtitleCapture);
     learningModalActive.removeListener(_onLearningModalChanged);
     _cancelTimers(); _toastTimer?.cancel(); _scrubSettleTimer?.cancel();
     unawaited(_sessionSub?.cancel()); unawaited(_subSub?.cancel());
     if (_subtitlePanel != null) { unawaited(_subtitlePanel!.close().catchError((_) {})); _subtitlePanel = null; }
     for (final n in <ChangeNotifier>[
-      snapshot, metaSnapshot, creditsState, openingState, subtitleSnapshot, controlsVisible, scrubFocused,
-      scrubTarget, scrubOrigin, scrubFast, pauseCardVisible, activeMenu, activeDrawer, learningMode, learningModalActive, toast,
-      seekLeftNonce, seekRightNonce, retryAttempt, retryNonce, subtitleRightOffsetDu, subtitleBottomOverrideDu,
+      snapshot, metaSnapshot, creditsState, openingState, subtitleSnapshot,
+      _surface, _controlsVisible, _scrubFocused, _pauseCardVisible, _activeMenu, _activeDrawer,
+      _pauseHintsNonce, _lockPokeNonce, _introPrompt, _subtitleSafeInsetsDu, _subtitleRightOffsetDu, _qaFlags,
+      scrubTarget, scrubOrigin, scrubFast, learningMode, learningModalActive, toast,
+      seekLeftNonce, seekRightNonce, retryAttempt, retryNonce, subtitleBottomOverrideDu,
       subtitleFontScale, subtitleTimeOffset,
     ]) { n.dispose(); }
   }

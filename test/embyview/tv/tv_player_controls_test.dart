@@ -136,16 +136,15 @@ void main() {
       // Throttled: strictly fewer thumbnail requests than rapid steps.
       expect(session.thumbnailRequests.length - initialThumbCount, lessThan(5));
 
-      // Press Back: cancels scrub, restores origin time, does NOT call session.seek.
+      // Press Back: cancels preview, stays focused on scrub bar, does NOT call session.seek.
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
+      expect(state.controller.surface.value, const EvTvPlayerSurface.scrub());
       expect(session.seeks, isEmpty);
       expect(state.controller.scrubTarget.value, isNull);
       expect(find.byKey(const Key('ev_tv_player_controls_root')), findsOneWidget);
 
-      // Focus scrub bar again, step +10s, press OK -> commits session.seek!
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-      await tester.pump();
+      // Still on scrub bar: step +10s, press OK -> commits session.seek!
       now = now.add(const Duration(seconds: 2));
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();

@@ -423,10 +423,10 @@ void main() {
       await tester.tap(find.byKey(const Key('ev_tv_player_btn_episodes')));
       await tester.pumpAndSettle();
 
-      // Drawer open, controls still visible, zero BackdropFilter / ImageFiltered / steady-state Opacity.
+      // Drawer open, bottom controls hidden, zero BackdropFilter / ImageFiltered / steady-state Opacity.
       final drawerSlot = find.byKey(const Key('ev_tv_player_drawer_slot_episodes'));
       expect(drawerSlot, findsOneWidget);
-      expect(find.byKey(const Key('ev_tv_player_controls_root')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_player_controls_root')), findsNothing);
       expect(find.descendant(of: drawerSlot, matching: find.byType(BackdropFilter)), findsNothing);
       expect(find.descendant(of: drawerSlot, matching: find.byType(ImageFiltered)), findsNothing);
       expect(find.descendant(of: drawerSlot, matching: find.byType(Opacity)), findsNothing);

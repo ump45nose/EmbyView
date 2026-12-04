@@ -1,13 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_scale.dart';
+import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_qa_flags.dart';
 
 final Uint8List kTvTestPng = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
@@ -306,6 +307,7 @@ class FakeTvPlaybackSession implements PlaybackSession, PlaybackQueueControl {
     Duration? position,
     CreditsPromptState? creditsPrompt,
     TimeRange? introRange,
+    bool clearIntroRange = false,
     AudioOutputSnapshot? audioOutput,
     EmbyViewFailure? failure,
     String? subtitleOverlayId,
@@ -339,10 +341,33 @@ class FakeTvPlaybackSession implements PlaybackSession, PlaybackQueueControl {
     nextEpisode: _snapshot.nextEpisode,
     creditsPrompt: creditsPrompt ?? _snapshot.creditsPrompt,
     creditsStart: _snapshot.creditsStart,
-    introRange: introRange ?? _snapshot.introRange,
+    introRange: clearIntroRange ? null : (introRange ?? _snapshot.introRange),
     audioOutput: audioOutput ?? _snapshot.audioOutput,
     failure: failure ?? _snapshot.failure,
   );
+}
+
+class FakeTvQaPlaybackSession extends FakeTvPlaybackSession implements EvTvQaAware {
+  FakeTvQaPlaybackSession(
+    super.snapshot, {
+    super.syncPositionOnSeek,
+    EvTvPlayerQaFlags initialFlags = EvTvPlayerQaFlags.none,
+  }) : _qaFlags = ValueNotifier<EvTvPlayerQaFlags>(initialFlags);
+
+  final ValueNotifier<EvTvPlayerQaFlags> _qaFlags;
+
+  @override
+  ValueListenable<EvTvPlayerQaFlags> get qaFlags => _qaFlags;
+
+  void setQaFlags(EvTvPlayerQaFlags flags) {
+    _qaFlags.value = flags;
+  }
+
+  @override
+  Future<void> close() async {
+    _qaFlags.dispose();
+    await super.close();
+  }
 }
 
 PlaybackSnapshot sampleTvEpisodeSnapshot({
