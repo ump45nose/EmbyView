@@ -709,7 +709,7 @@ class _EvZonePageState extends State<EvZonePage> {
             genreCounts: data.genreCounts,
             collage: data.collage,
             onGenreTap: (o) => _scope?.shell.openWall(
-              (scope: data.all.scope, sort: data.all.sort, watched: data.all.watched, genreId: o.value, years: data.all.years, technology: data.all.technology),
+              (scope: data.all.scope, sort: data.all.sort, sortOrder: data.all.sortOrder, watched: data.all.watched, genreId: o.value, years: data.all.years, technology: data.all.technology),
               title: '${data.zone.name} · ${o.label}',
             ),
             onBrowseAll: () => _openAll(data),

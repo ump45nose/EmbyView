@@ -54,9 +54,19 @@ class _EvAvatarButtonState extends State<EvAvatarButton> {
     final name = widget.profile?.displayName.trim() ?? '';
     final init = name.isEmpty ? 'U' : name.characters.first.toUpperCase();
 
-    Widget fallback() => isPaper
-        ? EvIcon(EvIcons.faceFor(widget.profile?.id ?? 'sfw'), size: d * 0.92, color: const Color(0xFF141413), forcePaper: true)
-        : Text(init, style: theme.bodyStyle(d * 0.42, fontWeight: FontWeight.w600, color: const Color(0xFFFFFFFF)));
+    Widget fallback() => DecoratedBox(
+      decoration: BoxDecoration(
+        color: isPaper ? _kPaperFills[slot] : null,
+        gradient: isPaper
+            ? null
+            : LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: _kCinemaGradients[slot]),
+      ),
+      child: Center(
+        child: isPaper
+            ? EvIcon(EvIcons.faceFor(widget.profile?.id ?? 'sfw'), size: d * 0.92, color: const Color(0xFF141413), forcePaper: true)
+            : Text(init, style: theme.bodyStyle(d * 0.42, fontWeight: FontWeight.w600, color: const Color(0xFFFFFFFF))),
+      ),
+    );
     final avatar = widget.profile?.avatar;
     final Widget content = avatar != null
         ? Image(
@@ -65,20 +75,27 @@ class _EvAvatarButtonState extends State<EvAvatarButton> {
             width: d,
             height: d,
             gaplessPlayback: true,
+            filterQuality: FilterQuality.medium,
+            frameBuilder: (_, child, frame, wasSync) => (wasSync || frame != null) ? child : fallback(),
             errorBuilder: (_, _, _) => fallback(),
           )
         : fallback();
 
     final circle = Container(
-      width: d, height: d, clipBehavior: Clip.antiAlias, alignment: Alignment.center,
+      width: d,
+      height: d,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: isPaper ? _kPaperFills[slot] : null,
-        gradient: isPaper ? null : LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: _kCinemaGradients[slot]),
-        border: Border.all(color: isPaper ? const Color(0xFF141413) : const Color.fromRGBO(255, 255, 255, 0.25), width: isPaper ? 1.5 : 1.0),
         boxShadow: isPaper ? null : const [BoxShadow(offset: Offset(0, 4), blurRadius: 16, color: Color.fromRGBO(0, 0, 0, 0.25))],
       ),
-      child: content,
+      foregroundDecoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: isPaper ? const Color(0xFF141413) : const Color.fromRGBO(255, 255, 255, 0.25),
+          width: isPaper ? 1.5 : 1.0,
+        ),
+      ),
+      child: ClipOval(child: SizedBox.expand(child: content)),
     );
 
     if (widget.onTap == null) return circle;

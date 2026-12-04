@@ -118,6 +118,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       StudioWallScope(:final studioId) => ('studio', studioId),
     },
     includeSort ? q.sort : null,
+    includeSort && q.sort.supportsOrder ? q.effectiveSortOrder : null,
     q.watched,
     q.genreId,
     q.years?.from,
@@ -426,9 +427,31 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
 
   String? _homeCategory(Json view) {
     final name = (view['Name'] as String? ?? '').toLowerCase();
-    if (name.contains('纪录') || name.contains('document')) return 'documentaries';
-    if (name.contains('番') || name.contains('动画') || name.contains('动漫') || name.contains('anime')) return 'anime';
+    if (name.contains('纪录') || name.contains('紀錄') || name.contains('document')) return 'documentaries';
+    if (name.contains('番') ||
+        name.contains('动画') ||
+        name.contains('動畫') ||
+        name.contains('动漫') ||
+        name.contains('動漫') ||
+        name.contains('anime')) {
+      return 'anime';
+    }
     return const {'tvshows': 'series', 'boxsets': 'collections', 'movies': 'recentMovies'}[view['CollectionType']];
+  }
+
+  String _defaultZoneIconKey(Json view) {
+    final name = (view['Name'] as String? ?? '').toLowerCase();
+    return switch (_homeCategory(view)) {
+      'anime' => 'nav_anime',
+      'documentaries' => 'nav_doc',
+      'series' => 'nav_tv',
+      'collections' => 'nav_box',
+      'recentMovies' => 'nav_movie',
+      _ when name.contains('合集') || name.contains('系列') || name.contains('collection') => 'nav_box',
+      _ when name.contains('电影') || name.contains('電影') || name.contains('movie') || name.contains('film') => 'nav_movie',
+      _ when name.contains('剧') || name.contains('劇') || name.contains('series') || name.contains('tv') => 'nav_tv',
+      _ => 'film',
+    };
   }
 
   /// Playback uses only a visible library identity already known to browsing.
@@ -462,7 +485,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
         ZonePreference(
           id: views[i]['Id'].toString(),
           name: views[i]['Name'] as String? ?? '',
-          iconKey: views[i]['CollectionType'] == 'tvshows' ? 'series' : 'film',
+          iconKey: _defaultZoneIconKey(views[i]),
           colorSlot: i % 6,
           rule: ZoneRule.library(views[i]['Id'].toString()),
           custom: false,
@@ -504,8 +527,15 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     return matches.first;
   }
 
-  WallQuery _query(WallScope scope, {WallSort sort = WallSort.title, String? genre}) =>
-      (scope: scope, sort: sort, watched: WatchFilter.all, genreId: genre, years: null, technology: null);
+  WallQuery _query(WallScope scope, {WallSort sort = WallSort.title, WallSortOrder? sortOrder, String? genre}) => (
+    scope: scope,
+    sort: sort,
+    sortOrder: sortOrder,
+    watched: WatchFilter.all,
+    genreId: genre,
+    years: null,
+    technology: null,
+  );
 
   void _tech(Json params, TechFilter technology) {
     switch (technology) {
@@ -604,11 +634,12 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       // Empty Years is ignored by Emby. An impossible year is an empty set.
       params['Years'] = years.isEmpty ? '0' : years.join(',');
     }
+    final primaryOrder = query.effectiveSortOrder == WallSortOrder.ascending ? 'Ascending' : 'Descending';
     final sort = switch (query.sort) {
-      WallSort.title => ('SortName', 'Ascending'),
-      WallSort.added => ('DateCreated,SortName', 'Descending,Ascending'),
-      WallSort.year => ('ProductionYear,SortName', 'Descending,Ascending'),
-      WallSort.score => ('CommunityRating,SortName', 'Descending,Ascending'),
+      WallSort.title => ('SortName', primaryOrder),
+      WallSort.added => ('DateCreated,SortName', '$primaryOrder,Ascending'),
+      WallSort.year => ('ProductionYear,SortName', '$primaryOrder,Ascending'),
+      WallSort.score => ('CommunityRating,SortName', '$primaryOrder,Ascending'),
       WallSort.random => ('Random', 'Ascending'),
     };
     params['SortBy'] = sort.$1;
@@ -945,11 +976,12 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
           });
         }
 
+        final dir = query.effectiveSortOrder == WallSortOrder.ascending ? 1 : -1;
         rows.sort((a, b) {
           final ak = key(a), bk = key(b);
           final group = (ak.letter == '#' ? 1 : 0).compareTo(bk.letter == '#' ? 1 : 0);
-          final order = group != 0 ? group : ak.sort.compareTo(bk.sort);
-          return order != 0 ? order : a['Id'].toString().compareTo(b['Id'].toString());
+          final order = group != 0 ? group : ak.sort.compareTo(bk.sort) * dir;
+          return order != 0 ? order : a['Id'].toString().compareTo(b['Id'].toString()) * dir;
         });
         for (var i = 0; i < rows.length; i++) {
           letters.putIfAbsent(key(rows[i]).letter, () => i);
@@ -1048,6 +1080,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   WallQuery _facet(WallQuery q, String group, Object? value) => (
     scope: q.scope,
     sort: group == 'sort' ? WallSort.score : q.sort,
+    sortOrder: group == 'sort' ? null : q.sortOrder,
     watched: group == 'watched' ? value as WatchFilter : q.watched,
     genreId: group == 'genre' ? value as String? : q.genreId,
     years: group == 'year' ? value as YearRange? : q.years,

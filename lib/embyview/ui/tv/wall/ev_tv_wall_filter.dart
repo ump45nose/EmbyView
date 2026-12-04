@@ -18,7 +18,7 @@ bool evTvSameWallScope(WallScope a, WallScope b) => switch ((a, b)) {
 bool evTvSameYearRange(YearRange? a, YearRange? b) => a?.from == b?.from && a?.to == b?.to;
 
 bool evTvSameWallQuery(WallQuery a, WallQuery b) =>
-    evTvSameWallScope(a.scope, b.scope) && a.sort == b.sort && a.watched == b.watched &&
+    evTvSameWallScope(a.scope, b.scope) && a.sort == b.sort && a.effectiveSortOrder == b.effectiveSortOrder && a.watched == b.watched &&
     a.genreId == b.genreId && evTvSameYearRange(a.years, b.years) && a.technology == b.technology;
 
 bool evTvHasActiveWallFilters(WallQuery q) =>

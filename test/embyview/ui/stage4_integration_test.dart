@@ -278,7 +278,7 @@ class _FakeData implements EmbyViewData {
     final items = isCustom ? [dvCard] : [movieCard, similarCard];
     return ZoneData(
       zone: tile,
-      all: (scope: WallScope.zone(tile.id), sort: WallSort.title, watched: WatchFilter.all, genreId: null, years: null, technology: null),
+      all: (scope: WallScope.zone(tile.id), sort: WallSort.title, sortOrder: null, watched: WatchFilter.all, genreId: null, years: null, technology: null),
       recommendations: [HomeRecommendation(card: items.first, reason: RecommendationReason.daily)],
       latest: HomeShelf(id: 'z_${tile.id}_s', title: '${tile.name}内容', items: items),
     );
@@ -653,7 +653,7 @@ void main() {
       await _pumpFrames(tester, 200);
       expect(find.byType(EvZonePage), findsOneWidget);
       scope.shell.openWall((
-        scope: const WallScope.zone('movie'), sort: WallSort.title, watched: WatchFilter.all,
+        scope: const WallScope.zone('movie'), sort: WallSort.title, sortOrder: null, watched: WatchFilter.all,
         genreId: null, years: null, technology: null,
       ), title: '全部电影');
       await _pumpFrames(tester, 650);

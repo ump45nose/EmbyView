@@ -298,7 +298,7 @@ void main() {
 
       // 4. Partition Wall state
       nav.selectTopTab(const EvTvWallRoute(
-        (scope: WallScope.zone('movie'), sort: WallSort.added, watched: WatchFilter.all, genreId: null, years: null, technology: null),
+        (scope: WallScope.zone('movie'), sort: WallSort.added, sortOrder: null, watched: WatchFilter.all, genreId: null, years: null, technology: null),
         zoneId: 'movie', title: '电影',
       ));
       await tester.pumpAndSettle();
@@ -335,7 +335,7 @@ void main() {
     final idle = FakeTvIdle();
     final nav = EvTvNavController(
       initialRoute: const EvTvWallRoute(
-        (scope: WallScope.zone('movie'), sort: WallSort.title, watched: WatchFilter.all, genreId: null, years: null, technology: null),
+        (scope: WallScope.zone('movie'), sort: WallSort.title, sortOrder: null, watched: WatchFilter.all, genreId: null, years: null, technology: null),
         zoneId: 'movie', title: '电影',
       ),
       idle: idle,
@@ -406,7 +406,7 @@ void main() {
     final idle = FakeTvIdle();
     final nav = EvTvNavController(
       initialRoute: const EvTvWallRoute(
-        (scope: WallScope.zone('movie'), sort: WallSort.added, watched: WatchFilter.all, genreId: null, years: null, technology: null),
+        (scope: WallScope.zone('movie'), sort: WallSort.added, sortOrder: null, watched: WatchFilter.all, genreId: null, years: null, technology: null),
         zoneId: 'movie', title: '电影',
       ),
       idle: idle,
@@ -645,7 +645,7 @@ void main() {
     final voice = FakeTvVoice();
     final nav = EvTvNavController(
       initialRoute: const EvTvWallRoute(
-        (scope: WallScope.zone('movie'), sort: WallSort.added, watched: WatchFilter.all, genreId: null, years: null, technology: null),
+        (scope: WallScope.zone('movie'), sort: WallSort.added, sortOrder: null, watched: WatchFilter.all, genreId: null, years: null, technology: null),
         zoneId: 'movie', title: '电影',
       ),
       idle: idle,
@@ -779,7 +779,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(nav.topBarHidden, isTrue);
     nav.selectTopTab(const EvTvWallRoute(
-      (scope: WallScope.zone('movie'), sort: WallSort.added, watched: WatchFilter.all, genreId: null, years: null, technology: null),
+      (scope: WallScope.zone('movie'), sort: WallSort.added, sortOrder: null, watched: WatchFilter.all, genreId: null, years: null, technology: null),
       zoneId: 'movie',
       title: '电影',
     ));

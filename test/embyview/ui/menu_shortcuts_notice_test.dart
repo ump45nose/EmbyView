@@ -128,6 +128,7 @@ class _FakeData implements EmbyViewData {
       all: (
         scope: WallScope.zone(tile.id),
         sort: WallSort.title,
+        sortOrder: null,
         watched: WatchFilter.all,
         genreId: null,
         years: null,

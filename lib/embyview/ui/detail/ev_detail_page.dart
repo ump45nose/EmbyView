@@ -1157,6 +1157,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
     (
       scope: WallScope.genre(ref.id, name: ref.name),
       sort: WallSort.title,
+      sortOrder: null,
       watched: WatchFilter.all,
       genreId: null,
       years: null,
@@ -1169,6 +1170,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
     (
       scope: WallScope.studio(ref.id, name: ref.name),
       sort: WallSort.title,
+      sortOrder: null,
       watched: WatchFilter.all,
       genreId: null,
       years: null,

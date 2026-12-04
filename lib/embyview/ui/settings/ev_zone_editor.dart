@@ -32,7 +32,7 @@ class EvZoneEditorOverlay extends StatefulWidget {
 class _EvZoneEditorOverlayState extends State<EvZoneEditorOverlay> {
   late final _nameController = TextEditingController(text: widget.initialZone?.name ?? '');
   final _scopeNode = FocusScopeNode(debugLabel: 'ev_zone_editor_scope');
-  late String _iconKey = widget.initialZone?.iconKey ?? EvIcons.star.key;
+  late String _iconKey = EvIcons.byKey(widget.initialZone?.iconKey ?? EvIcons.star.key).key;
   late int _colorSlot = (widget.initialZone?.colorSlot ?? 4) % 7;
   late ZoneRule? _rule = widget.initialZone?.rule;
   late _ZoneRuleKind _ruleKind = switch (widget.initialZone?.rule) {

@@ -14,6 +14,7 @@ class EvAlphaIndexBar extends StatefulWidget {
     required this.activeLetter,
     required this.scrolling,
     required this.onSelectLetter,
+    this.reversed = false,
   });
 
   /// Canonical index keys in display order (`#`, then `A`..`Z`).
@@ -22,10 +23,17 @@ class EvAlphaIndexBar extends StatefulWidget {
     'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
   ];
 
+  /// Reversed display order for descending title sort (`Z`..`A`, then `#`).
+  static const List<String> reversedLetters = [
+    'Z', 'Y', 'X', 'W', 'V', 'U', 'T', 'S', 'R', 'Q', 'P', 'O', 'N',
+    'M', 'L', 'K', 'J', 'I', 'H', 'G', 'F', 'E', 'D', 'C', 'B', 'A', '#',
+  ];
+
   final Map<String, int> letterOffsets;
   final String activeLetter;
   final bool scrolling;
   final ValueChanged<String> onSelectLetter;
+  final bool reversed;
 
   /// Distance-attenuated opacity matching `proto.js`: `max(0.26, 1 - |i - c| * 0.15)`.
   static double letterOpacity({
@@ -52,11 +60,14 @@ class _EvAlphaIndexBarState extends State<EvAlphaIndexBar> {
   int _hoverIndex = -1, _lastActiveIndex = -1, _flipDirection = 0;
   String? _lastDragSelected;
 
+  List<String> get _letters => widget.reversed ? EvAlphaIndexBar.reversedLetters : EvAlphaIndexBar.letters;
+
   int get _activeIndex {
-    final direct = EvAlphaIndexBar.letters.indexOf(widget.activeLetter.toUpperCase());
-    if (direct >= 0 && widget.letterOffsets.containsKey(EvAlphaIndexBar.letters[direct])) return direct;
-    for (var i = 0; i < EvAlphaIndexBar.letters.length; i++) {
-      if (widget.letterOffsets.containsKey(EvAlphaIndexBar.letters[i])) return i;
+    final ls = _letters;
+    final direct = ls.indexOf(widget.activeLetter.toUpperCase());
+    if (direct >= 0 && widget.letterOffsets.containsKey(ls[direct])) return direct;
+    for (var i = 0; i < ls.length; i++) {
+      if (widget.letterOffsets.containsKey(ls[i])) return i;
     }
     return -1;
   }
@@ -78,11 +89,12 @@ class _EvAlphaIndexBarState extends State<EvAlphaIndexBar> {
   }
 
   int _indexForDy(double dy, double itemHeight) =>
-      itemHeight <= 0 ? 0 : (dy / itemHeight).floor().clamp(0, EvAlphaIndexBar.letters.length - 1);
+      itemHeight <= 0 ? 0 : (dy / itemHeight).floor().clamp(0, _letters.length - 1);
 
   void _selectIndexIfEnabled(int index) {
-    if (index < 0 || index >= EvAlphaIndexBar.letters.length) return;
-    final letter = EvAlphaIndexBar.letters[index];
+    final ls = _letters;
+    if (index < 0 || index >= ls.length) return;
+    final letter = ls[index];
     if (!widget.letterOffsets.containsKey(letter)) return;
     if (_dragging && _lastDragSelected == letter) return;
     _lastDragSelected = letter;
@@ -130,7 +142,7 @@ class _EvAlphaIndexBarState extends State<EvAlphaIndexBar> {
           onVerticalDragEnd: (_) => _endDrag(),
           onVerticalDragCancel: _endDrag,
           child: SizedBox(
-            width: itemW, height: itemH * EvAlphaIndexBar.letters.length,
+            width: itemW, height: itemH * _letters.length,
             child: AnimatedOpacity(
               opacity: (_hovered || _dragging || widget.scrolling) ? 1.0 : 0.55,
               duration: const Duration(milliseconds: 400), curve: EvCurves.soft,
@@ -174,7 +186,7 @@ class _EvAlphaIndexBarState extends State<EvAlphaIndexBar> {
                                         duration: const Duration(milliseconds: 400),
                                         switchInCurve: EvCurves.out, switchOutCurve: EvCurves.soft,
                                         transitionBuilder: (child, anim) {
-                                          final incoming = child.key == ValueKey<String>(EvAlphaIndexBar.letters[activeIdx]);
+                                          final incoming = child.key == ValueKey<String>(_letters[activeIdx]);
                                           final dir = _flipDirection.toDouble();
                                           return FadeTransition(
                                             opacity: anim,
@@ -188,8 +200,8 @@ class _EvAlphaIndexBarState extends State<EvAlphaIndexBar> {
                                           );
                                         },
                                         child: Text(
-                                          EvAlphaIndexBar.letters[activeIdx],
-                                          key: ValueKey<String>(EvAlphaIndexBar.letters[activeIdx]),
+                                          _letters[activeIdx],
+                                          key: ValueKey<String>(_letters[activeIdx]),
                                           style: theme.displayStyle(scale.font(1.625), color: theme.ink, height: 1.0),
                                         ),
                                       ),
@@ -205,19 +217,19 @@ class _EvAlphaIndexBarState extends State<EvAlphaIndexBar> {
                   Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      for (var i = 0; i < EvAlphaIndexBar.letters.length; i++)
+                      for (var i = 0; i < _letters.length; i++)
                         _AlphaLetterCell(
-                          letter: EvAlphaIndexBar.letters[i], width: itemW, height: itemH,
-                          enabled: widget.letterOffsets.containsKey(EvAlphaIndexBar.letters[i]),
+                          letter: _letters[i], width: itemW, height: itemH,
+                          enabled: widget.letterOffsets.containsKey(_letters[i]),
                           isCurrent: i == activeIdx,
                           opacity: EvAlphaIndexBar.letterOpacity(
                             index: i, focusIndex: focusIdx,
-                            enabled: widget.letterOffsets.containsKey(EvAlphaIndexBar.letters[i]),
+                            enabled: widget.letterOffsets.containsKey(_letters[i]),
                             isCurrent: i == activeIdx,
                           ),
                           textColor: i == activeIdx ? currentFg : theme.ink,
                           fontSize: scale.font(0.8125),
-                          onTap: () => widget.onSelectLetter(EvAlphaIndexBar.letters[i]),
+                          onTap: () => widget.onSelectLetter(_letters[i]),
                         ),
                     ],
                   ),

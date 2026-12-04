@@ -285,11 +285,14 @@ class _EvTvUserAvatarState extends State<EvTvUserAvatar> {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvTvScale.of(context), d = scale.dp(widget.designDiameter);
     final avatar = widget.avatar;
-    final fallback = Center(
-      key: const Key('ev_tv_avatar_fallback_icon'),
-      child: EvIcon(
-        EvIcons.faceFor(widget.profileId ?? 'sfw'), size: d * widget.faceScale,
-        color: theme.isPaper ? const Color(0xFF141413) : const Color(0xFF1B1B1F), forcePaper: true,
+    final fallback = DecoratedBox(
+      decoration: BoxDecoration(color: widget.backgroundColor),
+      child: Center(
+        key: const Key('ev_tv_avatar_fallback_icon'),
+        child: EvIcon(
+          EvIcons.faceFor(widget.profileId ?? 'sfw'), size: d * widget.faceScale,
+          color: theme.isPaper ? const Color(0xFF141413) : const Color(0xFF1B1B1F), forcePaper: true,
+        ),
       ),
     );
     Widget inner = fallback;
@@ -311,10 +314,13 @@ class _EvTvUserAvatarState extends State<EvTvUserAvatar> {
     return AnimatedContainer(
       duration: EvDurations.fast, curve: EvCurves.out, width: d, height: d,
       decoration: BoxDecoration(
-        color: widget.backgroundColor, shape: BoxShape.circle, border: widget.border,
+        shape: BoxShape.circle,
         boxShadow: widget.focused ? EvTvFocusStyle.ringShadows(theme, scale) : null,
       ),
-      child: ClipOval(child: inner),
+      foregroundDecoration: widget.border != null
+          ? BoxDecoration(shape: BoxShape.circle, border: widget.border)
+          : null,
+      child: ClipOval(child: SizedBox.expand(child: inner)),
     );
   }
 }

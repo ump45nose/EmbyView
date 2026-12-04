@@ -17,6 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 typedef Json = Map<String, dynamic>;
 WallQuery query({
   WallSort sort = WallSort.title,
+  WallSortOrder? sortOrder,
   String zone = 'movies',
   TechFilter? tech,
   WatchFilter watched = WatchFilter.all,
@@ -25,6 +26,7 @@ WallQuery query({
 }) => (
   scope: feature == null ? WallScope.zone(zone) : WallScope.feature(feature),
   sort: sort,
+  sortOrder: sortOrder,
   watched: watched,
   genreId: null,
   years: years,
@@ -747,6 +749,66 @@ void main() {
     expect(f.requests.where((r) => r.path.endsWith('/Views')).length, 1);
   });
 
+  test('defaultZonePreferences infers anime, documentary, movie, series and boxset icons', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+    f.hook = (o) async {
+      if (o.path.endsWith('/Views')) {
+        return {
+          'Items': [
+            {'Id': 'v_movie', 'Name': '电影', 'CollectionType': 'movies'},
+            {'Id': 'v_tv', 'Name': '剧集', 'CollectionType': 'tvshows'},
+            {'Id': 'v_anime', 'Name': '番剧', 'CollectionType': 'tvshows'},
+            {'Id': 'v_doc', 'Name': '纪录片', 'CollectionType': 'tvshows'},
+            {'Id': 'v_doc_trad', 'Name': '紀錄片', 'CollectionType': 'movies'},
+            {'Id': 'v_box', 'Name': '合集', 'CollectionType': 'boxsets'},
+            {'Id': 'v_other', 'Name': '收藏夹', 'CollectionType': 'mixed'},
+          ],
+        };
+      }
+      return null;
+    };
+
+    final defaults = await f.data.defaultZonePreferences();
+    expect(
+      {for (final z in defaults) z.id: z.iconKey},
+      {
+        'v_movie': 'nav_movie',
+        'v_tv': 'nav_tv',
+        'v_anime': 'nav_anime',
+        'v_doc': 'nav_doc',
+        'v_doc_trad': 'nav_doc',
+        'v_box': 'nav_box',
+        'v_other': 'film',
+      },
+    );
+  });
+
+  test('openWall honors ascending and descending sortOrder for title and Emby-sorted modes', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+
+    final titleAsc = await f.data.openWall(query(sort: WallSort.title, sortOrder: WallSortOrder.ascending));
+    final ascIds = (await titleAsc.page(offset: 0, limit: 10)).items.map((c) => c.id).toList();
+    expect(ascIds, ['a', 'b', 'z', 'n']);
+    expect(titleAsc.info.letterOffsets.keys.toList(), ['A', 'D', 'Z', '#']);
+
+    final titleDesc = await f.data.openWall(query(sort: WallSort.title, sortOrder: WallSortOrder.descending));
+    final descIds = (await titleDesc.page(offset: 0, limit: 10)).items.map((c) => c.id).toList();
+    expect(descIds, ['z', 'b', 'a', 'n']);
+    expect(titleDesc.info.letterOffsets.keys.toList(), ['Z', 'D', 'A', '#']);
+
+    final scoreAsc = await f.data.openWall(query(sort: WallSort.score, sortOrder: WallSortOrder.ascending));
+    await scoreAsc.page(offset: 0, limit: 10);
+    final ascReq = f.requests.lastWhere((r) => r.queryParameters['SortBy'] == 'CommunityRating,SortName');
+    expect(ascReq.queryParameters['SortOrder'], 'Ascending,Ascending');
+
+    final scoreDesc = await f.data.openWall(query(sort: WallSort.score, sortOrder: WallSortOrder.descending));
+    await scoreDesc.page(offset: 0, limit: 10);
+    final descReq = f.requests.lastWhere((r) => r.queryParameters['SortBy'] == 'CommunityRating,SortName');
+    expect(descReq.queryParameters['SortOrder'], 'Descending,Ascending');
+  });
+
   test('setFavorite and setPlayed send standard Emby POST/DELETE routes and invalidate/sync cache', () async {
     final f = Fixture();
     addTearDown(f.dispose);
@@ -1269,6 +1331,7 @@ void main() {
     final genreQuery = (
       scope: const WallScope.genre('g1', name: '科幻'),
       sort: WallSort.added,
+      sortOrder: null,
       watched: WatchFilter.all,
       genreId: null,
       years: null,
@@ -1283,6 +1346,7 @@ void main() {
     final studioQuery = (
       scope: const WallScope.studio('st1', name: 'A24'),
       sort: WallSort.added,
+      sortOrder: null,
       watched: WatchFilter.all,
       genreId: null,
       years: null,

@@ -361,7 +361,7 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
       }
     } else if (offsets.isEmpty && _query.sort != WallSort.title) {
       _pendingAlphaJump = letter;
-      _query = (scope: _query.scope, sort: WallSort.title, watched: _query.watched, genreId: _query.genreId, years: _query.years, technology: _query.technology);
+      _query = (scope: _query.scope, sort: WallSort.title, sortOrder: null, watched: _query.watched, genreId: _query.genreId, years: _query.years, technology: _query.technology);
       unawaited(_reloadAll(refreshFacets: false, focusGridAfter: false));
     }
   }
@@ -390,7 +390,7 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
     final parsed = parseVoiceWallFilter(text, _facets);
     if (parsed.hasStructuredFilter) {
       _applyQuery((
-        scope: _query.scope, sort: parsed.sort ?? _query.sort, watched: parsed.watched ?? _query.watched,
+        scope: _query.scope, sort: parsed.sort ?? _query.sort, sortOrder: parsed.sort != null ? null : _query.sortOrder, watched: parsed.watched ?? _query.watched,
         genreId: parsed.genreId ?? _query.genreId, years: parsed.years ?? _query.years, technology: parsed.technology ?? _query.technology,
       ), banner: parsed.matchedLabels.join(' · '));
     } else if (parsed.fallbackKeyword != null) {
@@ -400,7 +400,7 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
 
   List<EvTvWallFilterOption> _optionsFor(EvTvWallFilterKind kind) {
     WallQuery withQ({WallSort? sort, WatchFilter? watched, Object? genreId = _keep, Object? years = _keep, Object? tech = _keep}) => (
-      scope: _query.scope, sort: sort ?? _query.sort, watched: watched ?? _query.watched,
+      scope: _query.scope, sort: sort ?? _query.sort, sortOrder: sort != null ? null : _query.sortOrder, watched: watched ?? _query.watched,
       genreId: identical(genreId, _keep) ? _query.genreId : genreId as String?,
       years: identical(years, _keep) ? _query.years : years as YearRange?,
       technology: identical(tech, _keep) ? _query.technology : tech as TechFilter?,
@@ -624,7 +624,7 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
           description: filtered ? '试试放宽筛选条件，或清除当前筛选查看全部分区影片。' : '去 Emby 服务器扫描媒体库后再回来看看。',
           actionLabel: filtered ? '清除筛选' : '重新加载', actionIcon: filtered ? EvIcons.x : EvIcons.refresh,
           onAction: filtered
-              ? () => _applyQuery((scope: _query.scope, sort: _query.sort, watched: WatchFilter.all, genreId: null, years: null, technology: null))
+              ? () => _applyQuery((scope: _query.scope, sort: _query.sort, sortOrder: _query.sortOrder, watched: WatchFilter.all, genreId: null, years: null, technology: null))
               : () => unawaited(_reloadAll(refreshFacets: true)),
         )),
       );

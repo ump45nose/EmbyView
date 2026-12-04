@@ -6,6 +6,18 @@ enum ShelfSort { added, score, title }
 
 enum WallSort { title, added, year, score, random }
 
+enum WallSortOrder { ascending, descending }
+
+extension WallSortDefaults on WallSort {
+  WallSortOrder get defaultOrder => switch (this) {
+    WallSort.title => WallSortOrder.ascending,
+    WallSort.added || WallSort.year || WallSort.score => WallSortOrder.descending,
+    WallSort.random => WallSortOrder.ascending,
+  };
+
+  bool get supportsOrder => this != WallSort.random;
+}
+
 enum WatchFilter { all, unplayed, played, favorite }
 
 enum TechFilter { uhd4k, dolbyVision, hdr, surround51 }
@@ -843,11 +855,16 @@ class YearRange {
 typedef WallQuery = ({
   WallScope scope,
   WallSort sort,
+  WallSortOrder? sortOrder,
   WatchFilter watched,
   String? genreId,
   YearRange? years,
   TechFilter? technology,
 });
+
+extension WallQueryOrder on WallQuery {
+  WallSortOrder get effectiveSortOrder => sortOrder ?? sort.defaultOrder;
+}
 
 class WallInfo {
   const WallInfo({required this.total, this.letterOffsets = const {}});

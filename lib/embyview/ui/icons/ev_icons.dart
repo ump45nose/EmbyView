@@ -54,7 +54,14 @@ abstract final class EvIcons {
   static const x = EvIconData('x', 'p 6,6 18,18 | p 18,6 6,18', cinemaStrokeWidth: 2.3);
   static const search = EvIconData('search', 'O 9.6,9.6,2.6 | c 10.5,10.5,6.6 | p 15.4,15.4 20.6,20.6', cinemaSpec: 'O 10.5,10.5,6.6 | c 10.5,10.5,6.6 | p 15.4,15.4 20.6,20.6');
   static const sort = EvIconData('sort', 'p 4,7 20,7 | p 7,12 17,12 | p 10,17 14,17');
-  static const filter = EvIconData('filter', 'p 4,6.5 20,6.5 | p 7.5,12 16.5,12 | p 10.5,17.5 13.5,17.5');
+  static const filter = EvIconData('filter', 'B 3.5,5.5 20.5,5.5 14,12.8 14,19 10,17 10,12.8');
+  static const sortTitle = EvIconData('sort_title', 'p 3.6,18 7.5,6 11.4,18 | p 5,14.4 10,14.4 | p 14.4,7.5 20.4,7.5 | p 14.4,12 20.4,12 | p 14.4,16.5 18.6,16.5');
+  static const calendar = EvIconData('calendar', 'R 3.8,5.8,16.4,14.4 | p 3.8,10.6 20.2,10.6 | p 8.2,3.4 8.2,7.2 | p 15.8,3.4 15.8,7.2 | d 8.4,14.6 | d 12,14.6 | d 15.6,14.6');
+  static const ratingStar = EvIconData('rating_star', 'B 12,3.2 14.7,8.7 20.8,9.6 16.4,13.9 17.4,20 12,17.1 6.6,20 7.6,13.9 3.2,9.6 9.3,8.7');
+  static const arrowUp = EvIconData('arrow_up', 'p 12,19 12,5 | p 6.6,10.4 12,5 17.4,10.4', cinemaStrokeWidth: 2.1);
+  static const arrowDown = EvIconData('arrow_down', 'p 12,5 12,19 | p 6.6,13.6 12,19 17.4,13.6', cinemaStrokeWidth: 2.1);
+  static const tag = EvIconData('tag', 'B 4.2,4.2 11.4,4.2 20.2,13 13,20.2 4.2,11.4 | d 8.6,8.6');
+  static const sun = EvIconData('sun', 'C 12,12,4.2 | p 12,3 12,5.4 | p 12,18.6 12,21 | p 3,12 5.4,12 | p 18.6,12 21,12 | p 5.6,5.6 7.3,7.3 | p 16.7,16.7 18.4,18.4 | p 18.4,5.6 16.7,7.3 | p 7.3,16.7 5.6,18.4');
   static const spark = EvIconData('spark', 'B 12,3 13.9,10.1 21,12 13.9,13.9 12,21 10.1,13.9 3,12 10.1,10.1');
   static const aisub = EvIconData(
     'aisub',
@@ -172,7 +179,7 @@ abstract final class EvIcons {
   static const List<EvIconData> all = [
     navHome, navAnime, navMovie, navTv, navDoc, navBox, navSearch,
     play, pause, prev, next, more, star, plus, check, left, right, down, x,
-    search, sort, filter, spark, aisub, cc, audio, image, chapters, vol, mute,
+    search, sort, filter, sortTitle, calendar, ratingStar, arrowUp, arrowDown, tag, sun, spark, aisub, cc, audio, image, chapters, vol, mute,
     back10, fwd10, pip, full, gear, users, film, wave, key, info,
     shuffle, grid, eps, ok, a4k, learn, repeat, endpause, mask, warn, retry, list,
     cmp, palette, lang, stack, edit, zones,

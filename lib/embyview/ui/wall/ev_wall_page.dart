@@ -266,7 +266,7 @@ class _EvWallPageState extends State<EvWallPage> {
   void _applyQuery(WallQuery next) {
     if (evSameWallQuery(_query, next)) return;
     final reuseFacets = !_facetsFailed && evSameWallQuery(_query, (
-      scope: next.scope, sort: _query.sort, watched: next.watched,
+      scope: next.scope, sort: _query.sort, sortOrder: _query.sortOrder, watched: next.watched,
       genreId: next.genreId, years: next.years, technology: next.technology,
     ));
     setState(() { _query = next; _measuredHeaderHeight = null; });
@@ -280,7 +280,7 @@ class _EvWallPageState extends State<EvWallPage> {
   }
 
   void _resetFilters() => _applyQuery((
-    scope: _query.scope, sort: _query.sort, watched: WatchFilter.all,
+    scope: _query.scope, sort: _query.sort, sortOrder: _query.sortOrder, watched: WatchFilter.all,
     genreId: null, years: null, technology: null,
   ));
 
@@ -632,10 +632,19 @@ class _EvWallPageState extends State<EvWallPage> {
   }
 
   void _selectSort(WallSort sort) {
-    _closePopover();
+    final WallSortOrder? nextOrder;
+    if (sort == _query.sort) {
+      if (!sort.supportsOrder) return;
+      nextOrder = _query.effectiveSortOrder == WallSortOrder.ascending
+          ? WallSortOrder.descending
+          : WallSortOrder.ascending;
+    } else {
+      nextOrder = sort.defaultOrder;
+    }
     _applyQuery((
       scope: _query.scope,
       sort: sort,
+      sortOrder: nextOrder,
       watched: _query.watched,
       genreId: _query.genreId,
       years: _query.years,
@@ -705,9 +714,9 @@ class _EvWallPageState extends State<EvWallPage> {
       _facets.sorts.where((o) => o.value == _query.sort).firstOrNull?.label ??
       const ['标题', '最近添加', '年份', '评分', '随机'][_query.sort.index];
 
-  List<({String key, String label, VoidCallback remove})> _appliedChips() {
+  List<({String key, String label, EvIconData icon, VoidCallback remove})> _appliedChips() {
     WallQuery without({bool watched = false, bool genre = false, bool years = false, bool tech = false}) => (
-      scope: _query.scope, sort: _query.sort,
+      scope: _query.scope, sort: _query.sort, sortOrder: _query.sortOrder,
       watched: watched ? WatchFilter.all : _query.watched,
       genreId: genre ? null : _query.genreId,
       years: years ? null : _query.years,
@@ -718,23 +727,30 @@ class _EvWallPageState extends State<EvWallPage> {
         key: 'watched',
         label: _facets.watched.where((o) => o.value == _query.watched).firstOrNull?.label ??
             const ['全部', '未看', '已看', '收藏'][_query.watched.index],
+        icon: evWallWatchFilterIcon(_query.watched),
         remove: () => _applyQuery(without(watched: true)),
       ),
-      if (_query.genreId != null) (
-        key: 'genre',
-        label: _facets.genres.where((o) => o.value == _query.genreId).firstOrNull?.label ?? _query.genreId!,
-        remove: () => _applyQuery(without(genre: true)),
-      ),
+      if (_query.genreId != null) () {
+        final label = _facets.genres.where((o) => o.value == _query.genreId).firstOrNull?.label ?? _query.genreId!;
+        return (
+          key: 'genre',
+          label: label,
+          icon: evWallGenreIcon(label),
+          remove: () => _applyQuery(without(genre: true)),
+        );
+      }(),
       if (_query.years != null) (
         key: 'years',
         label: _facets.years.where((o) => evSameYearRange(o.value, _query.years)).firstOrNull?.label ??
             (_query.years!.from == _query.years!.to ? '${_query.years!.from}' : '${_query.years!.from ?? ''}–${_query.years!.to ?? ''}'),
+        icon: EvIcons.calendar,
         remove: () => _applyQuery(without(years: true)),
       ),
       if (_query.technology != null) (
         key: 'technology',
         label: _facets.technologies.where((o) => o.value == _query.technology).firstOrNull?.label ??
             const ['4K', '杜比视界', 'HDR', '5.1'][_query.technology!.index],
+        icon: evWallTechFilterIcon(_query.technology!),
         remove: () => _applyQuery(without(tech: true)),
       ),
     ];
@@ -810,20 +826,32 @@ class _EvWallPageState extends State<EvWallPage> {
                           mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             _buildHeaderRow(theme, scale, filterCount),
-                            if (applied.isNotEmpty)
-                              Padding(
-                                padding: EdgeInsets.only(top: scale.rem(0.75), bottom: scale.rem(0.5)),
-                                child: Wrap(
-                                  key: const Key('ev_wall_applied_filters'),
-                                  spacing: scale.rem(0.5), runSpacing: scale.rem(0.5),
-                                  children: [
-                                    for (final c in applied)
-                                      EvWallChip(key: Key('ev_wall_applied_${c.key}'), label: c.label, selected: true, removable: true, onTap: c.remove),
-                                  ],
-                                ),
-                              )
-                            else
-                              SizedBox(height: scale.rem(0.75)),
+                            AnimatedSize(
+                              duration: EvDurations.fast,
+                              curve: EvCurves.out,
+                              alignment: Alignment.topLeft,
+                              child: applied.isNotEmpty
+                                  ? Padding(
+                                      padding: EdgeInsets.only(top: scale.rem(0.75), bottom: scale.rem(0.5)),
+                                      child: Wrap(
+                                        key: const Key('ev_wall_applied_filters'),
+                                        spacing: scale.rem(0.5),
+                                        runSpacing: scale.rem(0.5),
+                                        children: [
+                                          for (final c in applied)
+                                            EvWallChip(
+                                              key: Key('ev_wall_applied_${c.key}'),
+                                              icon: c.icon,
+                                              label: c.label,
+                                              selected: true,
+                                              removable: true,
+                                              onTap: c.remove,
+                                            ),
+                                        ],
+                                      ),
+                                    )
+                                  : SizedBox(height: scale.rem(0.75)),
+                            ),
                           ],
                         ),
                       ),
@@ -844,7 +872,9 @@ class _EvWallPageState extends State<EvWallPage> {
                       listenable: Listenable.merge([_activeLetter, _scrolling]),
                       builder: (_, _) => EvAlphaIndexBar(
                         letterOffsets: _letterOffsets, activeLetter: _activeLetter.value,
-                        scrolling: _scrolling.value, onSelectLetter: _jumpToLetter,
+                        scrolling: _scrolling.value,
+                        reversed: _query.effectiveSortOrder == WallSortOrder.descending,
+                        onSelectLetter: _jumpToLetter,
                       ),
                     ),
                   ),
@@ -861,41 +891,31 @@ class _EvWallPageState extends State<EvWallPage> {
                   );
                 },
               ),
-              if (_openPopover != _WallPopover.none) ...[
-                Positioned.fill(
-                  child: EvModalScrim(
-                    key: const Key('ev_wall_popover_scrim'),
-                    onDismiss: _closePopover,
+              _EvWallPopoverOverlay(
+                openPopover: _openPopover,
+                anchor: _openPopover == _WallPopover.sort ? sortAnchor : filterAnchor,
+                onDismiss: _closePopover,
+                popoverBuilder: (popover) => switch (popover) {
+                  _WallPopover.sort => EvWallSortMenu(
+                    current: _query.sort,
+                    sortOrder: _query.effectiveSortOrder,
+                    options: _facets.sorts,
+                    loading: _loadingFacets,
+                    onSelected: _selectSort,
                   ),
-                ),
-                if (_openPopover == _WallPopover.sort && sortAnchor != null)
-                  Positioned(
-                    right: sortAnchor.right,
-                    top: sortAnchor.top,
-                    child: FocusScope(
-                      autofocus: true,
-                      child: EvWallSortMenu(
-                        current: _query.sort,
-                        options: _facets.sorts,
-                        loading: _loadingFacets,
-                        onSelected: _selectSort,
-                      ),
-                    ),
+                  _WallPopover.filter => EvWallFilterPopover(
+                    current: _query,
+                    facets: _facets,
+                    totalCount: _listing?.info.total,
+                    unit: _resolvedUnit,
+                    loading: _loadingFacets,
+                    onChanged: _applyQuery,
+                    onReset: _resetFilters,
+                    onClose: _closePopover,
                   ),
-                if (_openPopover == _WallPopover.filter && filterAnchor != null)
-                  Positioned(
-                    right: filterAnchor.right,
-                    top: filterAnchor.top,
-                    child: FocusScope(
-                      autofocus: true,
-                      child: EvWallFilterPopover(
-                        current: _query, facets: _facets, totalCount: _listing?.info.total,
-                        unit: _resolvedUnit, loading: _loadingFacets,
-                        onChanged: _applyQuery, onReset: _resetFilters, onClose: _closePopover,
-                      ),
-                    ),
-                  ),
-              ],
+                  _WallPopover.none => const SizedBox.shrink(),
+                },
+              ),
             ],
           );
         },
@@ -929,8 +949,36 @@ class _EvWallPageState extends State<EvWallPage> {
             KeyedSubtree(
               key: _sortButtonKey,
               child: _EvWallToolButton(
-                key: const Key('ev_wall_sort_button'), icon: EvIcons.sort, label: _sortLabel(),
-                trailing: EvIcon(EvIcons.down, size: scale.rem(0.75), color: theme.ink.withValues(alpha: 0.6)),
+                key: const Key('ev_wall_sort_button'),
+                icon: evWallSortIcon(_query.sort),
+                label: _sortLabel(),
+                active: _openPopover == _WallPopover.sort,
+                animateContent: true,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_query.sort.supportsOrder) ...[
+                      AnimatedRotation(
+                        key: const Key('ev_wall_sort_direction_icon'),
+                        turns: _query.effectiveSortOrder == WallSortOrder.ascending ? 0.5 : 0.0,
+                        duration: const Duration(milliseconds: 240),
+                        curve: EvCurves.spring,
+                        child: EvIcon(
+                          EvIcons.arrowDown,
+                          size: scale.rem(0.875),
+                          color: theme.ink.withValues(alpha: 0.78),
+                        ),
+                      ),
+                      SizedBox(width: scale.rem(0.25)),
+                    ],
+                    AnimatedRotation(
+                      turns: _openPopover == _WallPopover.sort ? 0.5 : 0.0,
+                      duration: EvDurations.fast,
+                      curve: EvCurves.out,
+                      child: EvIcon(EvIcons.down, size: scale.rem(0.75), color: theme.ink.withValues(alpha: 0.6)),
+                    ),
+                  ],
+                ),
                 onTap: _toggleSortMenu,
               ),
             ),
@@ -938,8 +986,12 @@ class _EvWallPageState extends State<EvWallPage> {
             KeyedSubtree(
               key: _filterButtonKey,
               child: _EvWallToolButton(
-                key: const Key('ev_wall_filter_button'), icon: EvIcons.filter, label: '筛选',
-                badgeCount: filterCount, onTap: () => _toggleFilterPopover(fromChrome: false),
+                key: const Key('ev_wall_filter_button'),
+                icon: EvIcons.filter,
+                label: '筛选',
+                active: _openPopover == _WallPopover.filter && !_filterAnchoredToChrome,
+                badgeCount: filterCount,
+                onTap: () => _toggleFilterPopover(fromChrome: false),
               ),
             ),
           ],
@@ -1106,15 +1158,157 @@ class _WallCardPlaceholder extends StatelessWidget {
   }
 }
 
+/// Animated presence wrapper for wall sort & filter popovers (pop-in & smooth dismiss).
+class _EvWallPopoverOverlay extends StatefulWidget {
+  const _EvWallPopoverOverlay({
+    required this.openPopover,
+    required this.anchor,
+    required this.onDismiss,
+    required this.popoverBuilder,
+  });
+
+  final _WallPopover openPopover;
+  final ({double right, double top})? anchor;
+  final VoidCallback onDismiss;
+  final Widget Function(_WallPopover popover) popoverBuilder;
+
+  @override
+  State<_EvWallPopoverOverlay> createState() => _EvWallPopoverOverlayState();
+}
+
+class _EvWallPopoverOverlayState extends State<_EvWallPopoverOverlay> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+    reverseDuration: const Duration(milliseconds: 150),
+  );
+  _WallPopover _visiblePopover = _WallPopover.none;
+  ({double right, double top})? _lastAnchor;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl.addStatusListener(_handleStatus);
+    if (widget.openPopover != _WallPopover.none && widget.anchor != null) {
+      _visiblePopover = widget.openPopover;
+      _lastAnchor = widget.anchor;
+      _ctrl.forward(from: 0.0);
+    }
+  }
+
+  void _handleStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && widget.openPopover == _WallPopover.none && mounted) {
+      setState(() {
+        _visiblePopover = _WallPopover.none;
+        _lastAnchor = null;
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(_EvWallPopoverOverlay old) {
+    super.didUpdateWidget(old);
+    final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (widget.openPopover != _WallPopover.none) {
+      final switched = _visiblePopover != widget.openPopover;
+      _visiblePopover = widget.openPopover;
+      if (widget.anchor != null) _lastAnchor = widget.anchor;
+      if (disableAnim) {
+        _ctrl.value = 1.0;
+      } else if (switched || _ctrl.status == AnimationStatus.dismissed || _ctrl.status == AnimationStatus.reverse) {
+        _ctrl.forward(from: switched ? 0.0 : _ctrl.value);
+      }
+    } else if (old.openPopover != _WallPopover.none) {
+      if (disableAnim) {
+        _ctrl.value = 0.0;
+        _visiblePopover = _WallPopover.none;
+        _lastAnchor = null;
+      } else {
+        _ctrl.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.removeStatusListener(_handleStatus);
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activeAnchor = widget.openPopover != _WallPopover.none ? (widget.anchor ?? _lastAnchor) : _lastAnchor;
+    if (_visiblePopover == _WallPopover.none || activeAnchor == null) {
+      return const SizedBox.shrink();
+    }
+    final isOpen = widget.openPopover != _WallPopover.none;
+    final scale = EvScale.of(context);
+    return Positioned.fill(
+      child: Stack(
+        children: [
+          if (isOpen)
+            Positioned.fill(
+              child: EvModalScrim(
+                key: const Key('ev_wall_popover_scrim'),
+                onDismiss: widget.onDismiss,
+              ),
+            ),
+          Positioned(
+            right: activeAnchor.right,
+            top: activeAnchor.top,
+            child: IgnorePointer(
+              ignoring: !isOpen,
+              child: AnimatedBuilder(
+                animation: _ctrl,
+                builder: (_, child) {
+                  final raw = _ctrl.value;
+                  final t = _ctrl.status == AnimationStatus.reverse
+                      ? EvCurves.soft.transform(raw)
+                      : EvCurves.out.transform(raw);
+                  return Opacity(
+                    opacity: t.clamp(0.0, 1.0),
+                    child: Transform.translate(
+                      offset: Offset(0, -(1.0 - t) * scale.rem(0.55)),
+                      child: Transform.scale(
+                        scale: 0.94 + 0.06 * t,
+                        alignment: Alignment.topRight,
+                        child: child,
+                      ),
+                    ),
+                  );
+                },
+                child: FocusScope(
+                  autofocus: isOpen,
+                  child: widget.popoverBuilder(_visiblePopover),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Pill tool button mirroring `.tool.glass` in `.spec/mockups/proto.css`.
 class _EvWallToolButton extends StatefulWidget {
   const _EvWallToolButton({
-    super.key, required this.icon, required this.label, this.trailing, this.badgeCount = 0, required this.onTap,
+    super.key,
+    required this.icon,
+    required this.label,
+    this.trailing,
+    this.badgeCount = 0,
+    this.active = false,
+    this.animateContent = false,
+    required this.onTap,
   });
   final EvIconData icon;
   final String label;
   final Widget? trailing;
   final int badgeCount;
+  final bool active;
+  final bool animateContent;
   final VoidCallback onTap;
 
   @override
@@ -1123,15 +1317,28 @@ class _EvWallToolButton extends StatefulWidget {
 
 class _EvWallToolButtonState extends State<_EvWallToolButton> {
   bool _hovered = false, _focused = false, _pressed = false;
-  bool get _hi => _hovered || _focused;
+  bool get _hi => _hovered || _focused || widget.active;
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvScale.of(context);
+    final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final badgeBg = theme.isPaper ? theme.priBg : theme.accent;
     final badgeFg = theme.isPaper ? const Color(0xFFFFFFFF) : theme.bg;
+    final iconWidget = EvIcon(
+      widget.icon,
+      key: ValueKey('ev_wall_tool_icon_${widget.icon.key}'),
+      size: scale.rem(1.0625),
+      color: theme.ink.withValues(alpha: _hi ? 1.0 : 0.9),
+      active: _hi,
+    );
+    final labelWidget = Text(
+      widget.label,
+      key: ValueKey('ev_wall_tool_label_${widget.label}'),
+      style: theme.bodyStyle(scale.font(0.9375), fontWeight: FontWeight.w500, color: theme.ink),
+    );
     return Semantics(
-      button: true, focused: _focused, label: widget.label,
+      button: true, focused: _focused, selected: widget.active, label: widget.label,
       child: Focus(
         onFocusChange: (v) => setState(() => _focused = v),
         onKeyEvent: (_, e) {
@@ -1150,35 +1357,77 @@ class _EvWallToolButtonState extends State<_EvWallToolButton> {
             onTapCancel: () => setState(() => _pressed = false),
             onTap: widget.onTap,
             child: AnimatedScale(
-              scale: _pressed ? 0.95 : 1.0, duration: const Duration(milliseconds: 300), curve: EvCurves.spring,
+              scale: _pressed ? 0.95 : (_hovered || _focused ? 1.03 : 1.0),
+              duration: disableAnim ? Duration.zero : (_pressed ? const Duration(milliseconds: 90) : const Duration(milliseconds: 240)),
+              curve: _pressed ? EvCurves.soft : EvCurves.spring,
               child: EvGlass(
                 borderRadius: BorderRadius.circular(999),
-                color: _hi ? theme.fill3 : null,
-                borderColor: _focused ? theme.focusColor : null,
-                child: SizedBox(
+                borderColor: _focused ? theme.focusColor : (widget.active ? theme.fill3 : null),
+                child: AnimatedContainer(
+                  duration: disableAnim ? Duration.zero : EvDurations.fast,
+                  curve: EvCurves.soft,
                   height: scale.rem(2.375),
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: scale.rem(0.9375)),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        EvIcon(widget.icon, size: scale.rem(1.0625), color: theme.ink.withValues(alpha: 0.9)),
-                        SizedBox(width: scale.rem(0.5)),
-                        Text(widget.label, style: theme.bodyStyle(scale.font(0.9375), fontWeight: FontWeight.w500, color: theme.ink)),
-                        if (widget.badgeCount > 0) ...[
-                          SizedBox(width: scale.rem(0.5)),
-                          Container(
-                            key: const Key('ev_wall_filter_badge'),
-                            constraints: BoxConstraints(minWidth: scale.rem(1.25)), height: scale.rem(1.25),
-                            padding: EdgeInsets.symmetric(horizontal: scale.rem(0.3)),
-                            decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(999)),
-                            alignment: Alignment.center,
-                            child: Text('${widget.badgeCount}', style: theme.bodyStyle(scale.rem(0.75), fontWeight: FontWeight.w700, color: badgeFg, height: 1.0)),
-                          ),
-                        ],
-                        if (widget.trailing != null) ...[SizedBox(width: scale.rem(0.375)), widget.trailing!],
-                      ],
-                    ),
+                  padding: EdgeInsets.symmetric(horizontal: scale.rem(0.9375)),
+                  decoration: BoxDecoration(
+                    color: _hi ? theme.fill3.withValues(alpha: theme.isPaper ? 0.65 : 0.55) : const Color(0x00000000),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AnimatedScale(
+                        scale: _hovered ? 1.08 : 1.0,
+                        duration: disableAnim ? Duration.zero : EvDurations.fast,
+                        curve: EvCurves.spring,
+                        child: widget.animateContent
+                            ? AnimatedSwitcher(
+                                duration: disableAnim ? Duration.zero : EvDurations.fast,
+                                switchInCurve: EvCurves.out,
+                                switchOutCurve: EvCurves.soft,
+                                transitionBuilder: (child, anim) => FadeTransition(
+                                  opacity: anim,
+                                  child: ScaleTransition(scale: Tween<double>(begin: 0.82, end: 1.0).animate(anim), child: child),
+                                ),
+                                child: iconWidget,
+                              )
+                            : iconWidget,
+                      ),
+                      SizedBox(width: scale.rem(0.5)),
+                      if (widget.animateContent)
+                        AnimatedSwitcher(
+                          duration: disableAnim ? Duration.zero : EvDurations.fast,
+                          switchInCurve: EvCurves.out,
+                          switchOutCurve: EvCurves.soft,
+                          child: labelWidget,
+                        )
+                      else
+                        labelWidget,
+                      AnimatedSwitcher(
+                        duration: disableAnim ? Duration.zero : EvDurations.fast,
+                        switchInCurve: EvCurves.spring,
+                        switchOutCurve: EvCurves.soft,
+                        transitionBuilder: (child, anim) => FadeTransition(
+                          opacity: anim,
+                          child: ScaleTransition(scale: Tween<double>(begin: 0.6, end: 1.0).animate(anim), child: child),
+                        ),
+                        child: widget.badgeCount > 0
+                            ? Padding(
+                                key: ValueKey('ev_wall_badge_${widget.badgeCount}'),
+                                padding: EdgeInsets.only(left: scale.rem(0.5)),
+                                child: Container(
+                                  key: const Key('ev_wall_filter_badge'),
+                                  constraints: BoxConstraints(minWidth: scale.rem(1.25)),
+                                  height: scale.rem(1.25),
+                                  padding: EdgeInsets.symmetric(horizontal: scale.rem(0.3)),
+                                  decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(999)),
+                                  alignment: Alignment.center,
+                                  child: Text('${widget.badgeCount}', style: theme.bodyStyle(scale.rem(0.75), fontWeight: FontWeight.w700, color: badgeFg, height: 1.0)),
+                                ),
+                              )
+                            : const SizedBox.shrink(key: ValueKey('ev_wall_badge_none')),
+                      ),
+                      if (widget.trailing != null) ...[SizedBox(width: scale.rem(0.4)), widget.trailing!],
+                    ],
                   ),
                 ),
               ),

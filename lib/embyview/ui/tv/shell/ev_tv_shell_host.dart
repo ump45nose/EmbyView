@@ -207,7 +207,7 @@ class EvTvShellHostState extends State<EvTvShellHost> {
     if (id == 'home') { _nav.selectTopTab(const EvTvHomeRoute()); return; }
     if (id == 'search') { _nav.selectTopTab(const EvTvSearchRoute()); return; }
     final z = _nav.zones.where((z) => z.id == id).firstOrNull;
-    _nav.selectTopTab(EvTvWallRoute((scope: WallScope.zone(id), sort: WallSort.added, watched: WatchFilter.all, genreId: null, years: null, technology: null), zoneId: id, title: z?.name));
+    _nav.selectTopTab(EvTvWallRoute((scope: WallScope.zone(id), sort: WallSort.added, sortOrder: null, watched: WatchFilter.all, genreId: null, years: null, technology: null), zoneId: id, title: z?.name));
   }
 
   Widget _buildPage(BuildContext ctx, EvTvRoute r) {

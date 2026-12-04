@@ -227,6 +227,7 @@ MediaCard _makeCard({
 WallQuery _zoneQuery(String zoneId) => (
   scope: WallScope.zone(zoneId),
   sort: WallSort.title,
+  sortOrder: null,
   watched: WatchFilter.all,
   genreId: null,
   years: null,

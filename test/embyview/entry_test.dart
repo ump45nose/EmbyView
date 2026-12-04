@@ -720,6 +720,7 @@ void main() {
     const genreQuery = (
       scope: ev.WallScope.genre('g-scifi', name: '科幻'),
       sort: ev.WallSort.score,
+      sortOrder: ev.WallSortOrder.ascending,
       watched: ev.WatchFilter.unplayed,
       genreId: null,
       years: ev.YearRange(from: 2010, to: 2024),
@@ -731,6 +732,7 @@ void main() {
     expect((parsedGenre.query.scope as ev.GenreWallScope).genreId, 'g-scifi');
     expect((parsedGenre.query.scope as ev.GenreWallScope).name, '科幻');
     expect(parsedGenre.query.sort, ev.WallSort.score);
+    expect(parsedGenre.query.effectiveSortOrder, ev.WallSortOrder.ascending);
     expect(parsedGenre.query.watched, ev.WatchFilter.unplayed);
     expect(parsedGenre.query.years?.from, 2010);
     expect(parsedGenre.query.years?.to, 2024);
@@ -740,6 +742,7 @@ void main() {
     const studioQuery = (
       scope: ev.WallScope.studio('s-wb', name: 'Warner Bros.'),
       sort: ev.WallSort.title,
+      sortOrder: null,
       watched: ev.WatchFilter.all,
       genreId: null,
       years: null,

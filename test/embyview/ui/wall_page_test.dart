@@ -251,7 +251,7 @@ MediaCard _movieCard({
 );
 
 WallQuery _defaultQuery([String zoneId = 'movie']) => (
-  scope: WallScope.zone(zoneId), sort: WallSort.title,
+  scope: WallScope.zone(zoneId), sort: WallSort.title, sortOrder: null,
   watched: WatchFilter.all, genreId: null, years: null, technology: null,
 );
 
@@ -404,41 +404,60 @@ void main() {
         expect(find.byKey(const Key('ev_wall_sort_menu')), findsOneWidget);
         expect(find.byKey(const Key('ev_wall_filter_popover')), findsNothing);
 
-        // Sort menu strictly matches WallFacets.sorts and marks current selection with check icon.
+        // Sort menu strictly matches WallFacets.sorts, renders per-sort icons, and marks current selection.
         expect(find.byKey(const Key('ev_wall_sort_option_title')), findsOneWidget);
         expect(find.byKey(const Key('ev_wall_sort_option_added')), findsOneWidget);
         expect(find.byKey(const Key('ev_wall_sort_option_score')), findsOneWidget);
         expect(find.byKey(const Key('ev_wall_sort_option_year')), findsNothing);
         expect(find.byKey(const Key('ev_wall_sort_option_random')), findsNothing);
+        expect(find.byKey(const Key('ev_wall_sort_icon_title')), findsOneWidget);
+        expect(find.byKey(const Key('ev_wall_sort_icon_added')), findsOneWidget);
+        expect(find.byKey(const Key('ev_wall_sort_icon_score')), findsOneWidget);
         expect(find.byKey(const Key('ev_wall_sort_check_title')), findsOneWidget);
         expect(find.byKey(const Key('ev_wall_sort_check_score')), findsNothing);
+        expect(find.byKey(const Key('ev_wall_sort_direction_icon')), findsOneWidget);
 
-        // Opening filter popover while sort menu is open closes sort menu (mutually exclusive).
+        // Clicking active title sort toggles direction in place (asc -> desc) while keeping menu open.
+        final beforeFlip = data.openWallCalls.length;
+        await tester.tap(find.byKey(const Key('ev_wall_sort_option_title')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_wall_sort_menu')), findsOneWidget);
+        expect(data.openWallCalls.length, beforeFlip + 1);
+        expect(data.openWallCalls.last.sort, WallSort.title);
+        expect(data.openWallCalls.last.effectiveSortOrder, WallSortOrder.descending);
+
+        // Closing via scrim and reopening keeps descending order highlighted.
         await tester.tap(find.byKey(const Key('ev_wall_popover_scrim')));
         await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_wall_sort_menu')), findsNothing);
         await tester.tap(find.byKey(const Key('ev_wall_sort_button')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('ev_wall_sort_menu')), findsOneWidget);
 
-        // Select WallSort.score -> immediately updates sort, closes menu, hides alpha bar, resets scroll.
+        // Select WallSort.score -> immediately updates sort (default descending), keeps menu open for in-place direction toggle, hides alpha bar, resets scroll.
         final beforeScore = data.openWallCalls.length;
         final facetsBeforeSort = data.facetsCalls.length;
         await tester.tap(find.byKey(const Key('ev_wall_sort_option_score')));
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('ev_wall_sort_menu')), findsNothing);
+        expect(find.byKey(const Key('ev_wall_sort_menu')), findsOneWidget);
         expect(data.openWallCalls.length, beforeScore + 1);
         expect(data.openWallCalls.last.sort, WallSort.score);
+        expect(data.openWallCalls.last.effectiveSortOrder, WallSortOrder.descending);
         expect(data.facetsCalls.length, facetsBeforeSort);
         expect(find.byKey(const Key('ev_alpha_bar')), findsNothing);
         expect(scrollController.offset, 0.0);
 
-        // Re-opening sort menu shows check icon on WallSort.score.
-        await tester.tap(find.byKey(const Key('ev_wall_sort_button')));
+        // Clicking WallSort.score again in place flips to ascending.
+        await tester.tap(find.byKey(const Key('ev_wall_sort_option_score')));
         await tester.pumpAndSettle();
+        expect(data.openWallCalls.length, beforeScore + 2);
+        expect(data.openWallCalls.last.sort, WallSort.score);
+        expect(data.openWallCalls.last.effectiveSortOrder, WallSortOrder.ascending);
         expect(find.byKey(const Key('ev_wall_sort_check_score')), findsOneWidget);
         expect(find.byKey(const Key('ev_wall_sort_check_title')), findsNothing);
         await tester.tap(find.byKey(const Key('ev_wall_popover_scrim')));
         await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_wall_sort_menu')), findsNothing);
 
         // Open filter popover and filter 4K (TechFilter.uhd4k) -> displays 9 filtered items + badge.
         await tester.tap(find.byKey(const Key('ev_wall_filter_button')));
@@ -682,7 +701,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('ev_wall_sort_menu')), findsOneWidget);
 
-        // ArrowDown moves focus from 'title' to 'score', Space selects it and closes the menu.
+        // ArrowDown moves focus from 'title' to 'score', Space selects it in place, Escape closes the menu.
         await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
         await tester.pump();
@@ -690,6 +709,10 @@ void main() {
         await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
         await tester.pumpAndSettle();
         expect(flakyData.lastQuery?.sort, WallSort.score);
+        expect(find.byKey(const Key('ev_wall_sort_menu')), findsOneWidget);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
         expect(find.byKey(const Key('ev_wall_sort_menu')), findsNothing);
 
         // Keyboard activation on filter button opens filter popover, Escape closes it.
@@ -764,6 +787,7 @@ void main() {
         const filteredQuery = (
           scope: WallScope.zone('movie'),
           sort: WallSort.title,
+          sortOrder: null,
           watched: WatchFilter.played,
           genreId: '恐怖',
           years: YearRange(from: 1990, to: 1999),
@@ -840,22 +864,22 @@ void main() {
 
         final genreA = EvWallDestination((
           scope: const WallScope.genre('g-scifi', name: '科幻'),
-          sort: WallSort.title, watched: WatchFilter.all,
+          sort: WallSort.title, sortOrder: null, watched: WatchFilter.all,
           genreId: null, years: null, technology: null,
         ));
         final genreASame = EvWallDestination((
           scope: WallScope.genre('g-scifi', name: '科幻'),
-          sort: WallSort.title, watched: WatchFilter.all,
+          sort: WallSort.title, sortOrder: null, watched: WatchFilter.all,
           genreId: null, years: null, technology: null,
         ));
         final genreB = EvWallDestination((
           scope: const WallScope.genre('g-action', name: '动作'),
-          sort: WallSort.title, watched: WatchFilter.all,
+          sort: WallSort.title, sortOrder: null, watched: WatchFilter.all,
           genreId: null, years: null, technology: null,
         ));
         final studioA = EvWallDestination((
           scope: const WallScope.studio('s-a24', name: 'A24'),
-          sort: WallSort.title, watched: WatchFilter.all,
+          sort: WallSort.title, sortOrder: null, watched: WatchFilter.all,
           genreId: null, years: null, technology: null,
         ));
 

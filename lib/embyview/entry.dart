@@ -1407,6 +1407,9 @@ String embyViewWallRoute(WallQuery query, {String? title}) {
       if (name != null && name.trim().isNotEmpty) params['scopeName'] = name.trim();
   }
   if (query.sort != WallSort.title) params['sort'] = query.sort.name;
+  if (query.sort.supportsOrder && query.effectiveSortOrder != query.sort.defaultOrder) {
+    params['order'] = query.effectiveSortOrder == WallSortOrder.ascending ? 'asc' : 'desc';
+  }
   if (query.watched != WatchFilter.all) params['watched'] = query.watched.name;
   if (query.genreId != null && query.genreId!.isNotEmpty) params['genre'] = query.genreId!;
   if (query.years?.from != null) params['from'] = '${query.years!.from}';
@@ -1458,6 +1461,11 @@ EvWallDestination evWallDestinationFromUri(Uri uri, {Object? extra}) {
   final sort =
       WallSort.values.where((s) => s.name == qp['sort']).firstOrNull ??
       WallSort.title;
+  final sortOrder = switch (qp['order']) {
+    'asc' || 'ascending' => WallSortOrder.ascending,
+    'desc' || 'descending' => WallSortOrder.descending,
+    _ => null,
+  };
   final watched =
       WatchFilter.values.where((w) => w.name == qp['watched']).firstOrNull ??
       WatchFilter.all;
@@ -1481,6 +1489,7 @@ EvWallDestination evWallDestinationFromUri(Uri uri, {Object? extra}) {
     (
       scope: scope,
       sort: sort,
+      sortOrder: sortOrder,
       watched: watched,
       genreId: qp['genre'],
       years: years,

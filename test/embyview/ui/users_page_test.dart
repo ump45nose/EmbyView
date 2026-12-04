@@ -617,6 +617,7 @@ void main() {
     const wallQuery = (
       scope: ZoneWallScope('movie'),
       sort: WallSort.title,
+      sortOrder: null,
       watched: WatchFilter.all,
       genreId: null,
       years: null,
@@ -714,9 +715,25 @@ void main() {
 
       await _pumpUsersPage(tester, accounts: accounts, prefs: prefs);
 
-      // Valid avatar renders Image in both paper and cinema themes.
+      // Valid avatar renders Image in both paper and cinema themes filling the full ClipOval
+      // without border-padding inset or background gradient bleed.
       final sfwCard = find.byKey(const Key('ev_users_profile_sfw'));
-      expect(find.descendant(of: sfwCard, matching: find.byType(Image)), findsOneWidget);
+      final sfwAvatar = find.descendant(of: sfwCard, matching: find.byType(EvAvatarButton));
+      final sfwImage = find.descendant(of: sfwAvatar, matching: find.byType(Image));
+      expect(sfwImage, findsOneWidget);
+      final sfwClip = find.descendant(of: sfwAvatar, matching: find.byType(ClipOval));
+      expect(sfwClip, findsOneWidget);
+      expect(tester.getSize(sfwImage), tester.getSize(sfwAvatar));
+      expect(tester.getSize(sfwClip), tester.getSize(sfwAvatar));
+      final avatarContainer = tester.widget<Container>(
+        find.descendant(of: sfwAvatar, matching: find.byType(Container)).first,
+      );
+      final bgDec = avatarContainer.decoration as BoxDecoration?;
+      final fgDec = avatarContainer.foregroundDecoration as BoxDecoration?;
+      expect(bgDec?.border, isNull);
+      expect(bgDec?.color, isNull);
+      expect(bgDec?.gradient, isNull);
+      expect(fgDec?.border, isNotNull);
 
       // Broken avatar falls back to paper face icon or cinema initial.
       final familyCard = find.byKey(const Key('ev_users_profile_family'));

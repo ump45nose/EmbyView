@@ -47,11 +47,12 @@ final class EvWallDestination extends EvShellDestination {
     StudioWallScope(:final studioId) => 'studio:$studioId',
   };
   @override String get viewKey =>
-      'wall:${_scopeKey(query.scope)}:${query.sort.name}:${query.watched.name}:${query.genreId ?? ''}:${query.years?.from ?? ''}-${query.years?.to ?? ''}:${query.technology?.name ?? ''}:${title ?? ''}';
+      'wall:${_scopeKey(query.scope)}:${query.sort.name}:${query.effectiveSortOrder.name}:${query.watched.name}:${query.genreId ?? ''}:${query.years?.from ?? ''}-${query.years?.to ?? ''}:${query.technology?.name ?? ''}:${title ?? ''}';
   @override bool operator ==(Object other) =>
       other is EvWallDestination &&
       _scopeKey(other.query.scope) == _scopeKey(query.scope) &&
       other.query.sort == query.sort &&
+      other.query.effectiveSortOrder == query.effectiveSortOrder &&
       other.query.watched == query.watched &&
       other.query.genreId == query.genreId &&
       other.query.years?.from == query.years?.from &&
@@ -59,7 +60,7 @@ final class EvWallDestination extends EvShellDestination {
       other.query.technology == query.technology &&
       other.title == title;
   @override int get hashCode => Object.hash(
-    'wall', _scopeKey(query.scope), query.sort, query.watched,
+    'wall', _scopeKey(query.scope), query.sort, query.effectiveSortOrder, query.watched,
     query.genreId, query.years?.from, query.years?.to, query.technology, title,
   );
 }
