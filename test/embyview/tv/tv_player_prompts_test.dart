@@ -1,8 +1,12 @@
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' show MaterialApp;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/tv/player/player.dart';
+import 'package:moonfin/ui/navigation/focus_route_observer.dart';
+import 'package:moonfin/util/platform_detection.dart';
 
 import 'tv_test_helpers.dart';
 
@@ -743,20 +747,25 @@ void main() {
       expect(buttonDecoration(backFinder).boxShadow, isNotEmpty);
       expect(buttonDecoration(retryFinder).boxShadow, isNull);
 
-      // If neither button holds focus while failed card is visible, directional key recovers focus to retry.
+      // If neither button holds focus while failed card is visible, Left recovers retry and Right recovers back.
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pump();
       expect(FocusManager.instance.primaryFocus?.debugLabel, isNot('ev_tv_player_opening_retry'));
       expect(FocusManager.instance.primaryFocus?.debugLabel, isNot('ev_tv_player_opening_back'));
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await tester.pumpAndSettle();
       expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_player_opening_retry');
       expect(buttonDecoration(retryFinder).boxShadow, isNotEmpty);
 
-      // ArrowRight + OK triggers onClose.
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      FocusManager.instance.primaryFocus?.unfocus();
       await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_player_opening_back');
+      expect(buttonDecoration(backFinder).boxShadow, isNotEmpty);
+
+      // OK on back triggers onClose.
       await tester.sendKeyEvent(LogicalKeyboardKey.select);
       await tester.pump();
       expect(closeCalls, 1);
@@ -817,6 +826,106 @@ void main() {
       final posAfter = tester.widget<AnimatedPositioned>(find.byKey(const Key('ev_tv_player_subtitle_pos')));
       expect(posAfter.left, closeTo(48, 1));
       expect(posAfter.right, closeTo(48, 1));
+    });
+
+    testWidgets('pushed PageRouteBuilder with FocusRouteObserver transitioning preparing -> failed keeps focus ring on retry and handles remote arrows + OK', (tester) async {
+      configureTvTestViewport(tester);
+      final prevIsTv = PlatformDetection.isTV;
+      PlatformDetection.setTvMode(true);
+      addTearDown(() => PlatformDetection.setTvMode(prevIsTv));
+
+      final session = FakeTvPlaybackSession(sampleTvEpisodeSnapshot(phase: PlaybackPhase.preparing));
+      addTearDown(session.close);
+
+      final navKey = GlobalKey<NavigatorState>();
+      final observer = FocusRouteObserver();
+      final bgDetailFocus = FocusNode(debugLabel: 'ev_tv_detail_hero_btn_0');
+      addTearDown(bgDetailFocus.dispose);
+
+      await tester.pumpWidget(MaterialApp(
+        navigatorKey: navKey,
+        navigatorObservers: [observer],
+        home: Focus(
+          focusNode: bgDetailFocus,
+          child: const SizedBox.expand(key: Key('detail_home_under_player')),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      var routePopped = false;
+      final pushFuture = navKey.currentState!.push<void>(PageRouteBuilder<void>(
+        transitionDuration: const Duration(milliseconds: 220),
+        reverseTransitionDuration: const Duration(milliseconds: 220),
+        pageBuilder: (_, _, _) => EvTvPlayerPage(
+          session: session,
+          initialControlsVisible: false,
+          retryCountdownSeconds: 30,
+          autoTickRetry: false,
+        ),
+        transitionsBuilder: (_, anim, _, child) => FadeTransition(opacity: anim, child: child),
+      ));
+      pushFuture.whenComplete(() => routePopped = true);
+
+      // Pump 80ms into the 220ms route transition while still preparing, then fail asynchronously.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(find.byKey(const Key('ev_tv_player_opening_status')), findsOneWidget);
+
+      session.emit(session.copySnapshot(
+        phase: PlaybackPhase.failed,
+        failure: const EmbyViewFailure('连接服务器失败', code: 'networkError'),
+      ));
+
+      // Let the 220ms route transition and FocusRouteObserver's 50ms retries complete.
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      final retryFinder = find.byKey(const Key('ev_tv_player_opening_retry'));
+      final backFinder = find.byKey(const Key('ev_tv_player_opening_back'));
+      BoxDecoration buttonDecoration(Finder f) {
+        final container = tester.widget<AnimatedContainer>(
+          find.descendant(of: f, matching: find.byType(AnimatedContainer)),
+        );
+        return container.decoration! as BoxDecoration;
+      }
+
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_player_opening_retry');
+      expect(buttonDecoration(retryFinder).boxShadow, isNotEmpty);
+      expect(buttonDecoration(backFinder).boxShadow, isNull);
+
+      // Simulate underlying Detail page finishing async load and attempting to steal focus.
+      bgDetailFocus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_player_opening_retry');
+      expect(buttonDecoration(retryFinder).boxShadow, isNotEmpty);
+
+      // Right -> back button.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_player_opening_back');
+      expect(buttonDecoration(backFinder).boxShadow, isNotEmpty);
+      expect(buttonDecoration(retryFinder).boxShadow, isNull);
+
+      // Left -> retry button.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_player_opening_retry');
+      expect(buttonDecoration(retryFinder).boxShadow, isNotEmpty);
+
+      // OK on retry -> triggers retryOpen.
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pump();
+      expect(session.retryOpenCalls, 1);
+
+      // Right -> back button, OK -> pops route back to detail_home_under_player.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_player_opening_back');
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+      expect(routePopped, isTrue);
+      expect(find.byKey(const Key('ev_tv_player_page')), findsNothing);
+      expect(find.byKey(const Key('detail_home_under_player')), findsOneWidget);
     });
   });
 }

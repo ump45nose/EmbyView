@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
@@ -243,7 +244,16 @@ class _EvTvQaPlayerHostState extends State<EvTvQaPlayerHost> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _applyPendingSurface());
   }
 
-  void _onQaChanged() { if (mounted) setState(() {}); }
+  void _onQaChanged() {
+    if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+      return;
+    }
+    setState(() {});
+  }
 
   void _applyPendingSurface() {
     if (!mounted) return;

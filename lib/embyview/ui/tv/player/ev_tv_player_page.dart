@@ -76,6 +76,7 @@ class EvTvPlayerPage extends StatefulWidget {
 
 class EvTvPlayerPageState extends State<EvTvPlayerPage> {
   final GlobalKey<EvTvPlayerControlsState> _controlsKey = GlobalKey();
+  final GlobalKey<EvTvPlayerOpeningOverlayState> _openingKey = GlobalKey();
   final FocusScopeNode _pageScope = FocusScopeNode(debugLabel: 'ev_tv_player_scope');
   final FocusNode _rootFocus = FocusNode(debugLabel: 'ev_tv_player_root');
 
@@ -267,8 +268,17 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
       return KeyEventResult.handled;
     }
 
-    // 2. Opening / error card & 3. Credits card let focus tree handle navigation.
-    if (_ctrl.isOpeningOverlayActive || _ctrl.isCreditsActive) {
+    // 2. Opening / error card: let opening overlay recover lost focus first.
+    if (_ctrl.isOpeningOverlayActive) {
+      if (_openingKey.currentState?.handlePageKeyEvent(action, event) == KeyEventResult.handled) {
+        _lastHandledKey = event;
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    // 3. Credits card lets focus tree handle navigation.
+    if (_ctrl.isCreditsActive) {
       return KeyEventResult.ignored;
     }
 
@@ -423,8 +433,10 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
           child: FocusScope(
             node: _pageScope,
             autofocus: true,
+            onKeyEvent: (_, e) => _handleKeyEvent(e),
             child: Focus(
               focusNode: _rootFocus,
+              skipTraversal: true,
               onKeyEvent: (_, e) => _handleKeyEvent(e),
               child: ColoredBox(
                 key: const Key('ev_tv_player_page'),
@@ -678,6 +690,7 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
                               !flags.pinTransient &&
                               !flags.isFrozen(EvTvQaField.failure);
                           return EvTvPlayerOpeningOverlay(
+                            key: _openingKey,
                             snapshot: _ctrl.snapshot.value,
                             art: widget.art,
                             visible: _ctrl.openingState.value.visible,

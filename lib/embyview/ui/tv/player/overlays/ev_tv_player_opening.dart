@@ -32,13 +32,14 @@ class EvTvPlayerOpeningOverlay extends StatefulWidget {
   static bool isRateLimitedFailure(EmbyViewFailure? f) => f != null && (f.isRateLimited || f.code == 'rateLimited115');
 
   @override
-  State<EvTvPlayerOpeningOverlay> createState() => _EvTvPlayerOpeningOverlayState();
+  State<EvTvPlayerOpeningOverlay> createState() => EvTvPlayerOpeningOverlayState();
 }
 
-class _EvTvPlayerOpeningOverlayState extends State<EvTvPlayerOpeningOverlay> {
-  final FocusScopeNode _actionsScope = FocusScopeNode(debugLabel: 'ev_tv_player_opening_scope');
+class EvTvPlayerOpeningOverlayState extends State<EvTvPlayerOpeningOverlay> {
   final FocusNode _retryFocus = FocusNode(debugLabel: 'ev_tv_player_opening_retry');
   final FocusNode _backFocus = FocusNode(debugLabel: 'ev_tv_player_opening_back');
+  Animation<double>? _routeAnimation;
+  bool _reclaimingFocus = false;
   Timer? _timer;
   late int _remaining = _totalSec;
 
@@ -49,20 +50,77 @@ class _EvTvPlayerOpeningOverlayState extends State<EvTvPlayerOpeningOverlay> {
   @override
   void initState() {
     super.initState();
+    FocusManager.instance.addListener(_onGlobalFocusChanged);
     FocusManager.instance.addLateKeyEventHandler(_handleFallbackKey);
     _syncFailure();
   }
 
+  void _onGlobalFocusChanged() {
+    if (!mounted || !widget.visible || !_failed || _reclaimingFocus) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    if (_retryFocus.hasFocus || _backFocus.hasFocus) return;
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null) return;
+    // Reclaim focus if a background route (e.g. async-loaded Detail page under the player)
+    // stole primaryFocus while this failure overlay is on the current route.
+    final routeScope = FocusScope.of(context);
+    var insideRoute = identical(primary, routeScope);
+    if (!insideRoute) {
+      for (final ancestor in primary.ancestors) {
+        if (identical(ancestor, routeScope)) {
+          insideRoute = true;
+          break;
+        }
+      }
+    }
+    if (insideRoute) return;
+    _reclaimingFocus = true;
+    scheduleMicrotask(() {
+      _reclaimingFocus = false;
+      if (!mounted || !widget.visible || !_failed) return;
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      if (_retryFocus.hasFocus || _backFocus.hasFocus) return;
+      _requestPrimaryActionFocus();
+    });
+  }
+
   @override
-  void didUpdateWidget(EvTvPlayerOpeningOverlay old) {
-    super.didUpdateWidget(old);
-    if (old.visible != widget.visible ||
-        old.snapshot.phase != widget.snapshot.phase ||
-        old.retryNonce != widget.retryNonce ||
-        old.retryAttempt != widget.retryAttempt ||
-        old.retryCountdownSeconds != widget.retryCountdownSeconds ||
-        old.autoTickRetry != widget.autoTickRetry ||
-        old.snapshot.failure?.code != widget.snapshot.failure?.code) {
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final anim = ModalRoute.of(context)?.animation;
+    if (!identical(anim, _routeAnimation)) {
+      _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
+      _routeAnimation = anim;
+      _routeAnimation?.addStatusListener(_onRouteAnimationStatus);
+    }
+  }
+
+  void _onRouteAnimationStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed) return;
+    if (!mounted || !widget.visible || !_failed) return;
+    if (_retryFocus.hasFocus || _backFocus.hasFocus) return;
+    _requestPrimaryActionFocus();
+  }
+
+  void _requestPrimaryActionFocus() {
+    if (!mounted || !widget.visible || !_failed) return;
+    if (widget.onRetry != null && evTvFocusUsable(_retryFocus)) {
+      _retryFocus.requestFocus();
+    } else if (widget.onBack != null && evTvFocusUsable(_backFocus)) {
+      _backFocus.requestFocus();
+    }
+  }
+
+  @override
+  void didUpdateWidget(EvTvPlayerOpeningOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.visible != widget.visible ||
+        oldWidget.snapshot.phase != widget.snapshot.phase ||
+        oldWidget.retryNonce != widget.retryNonce ||
+        oldWidget.retryAttempt != widget.retryAttempt ||
+        oldWidget.retryCountdownSeconds != widget.retryCountdownSeconds ||
+        oldWidget.autoTickRetry != widget.autoTickRetry ||
+        oldWidget.snapshot.failure?.code != widget.snapshot.failure?.code) {
       _syncFailure();
     }
   }
@@ -71,14 +129,7 @@ class _EvTvPlayerOpeningOverlayState extends State<EvTvPlayerOpeningOverlay> {
     _timer?.cancel(); _timer = null; _remaining = _totalSec;
     if (!widget.visible || !_failed) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      scheduleMicrotask(() {
-        if (!mounted || !widget.visible || !_failed) return;
-        if (widget.onRetry != null && evTvFocusUsable(_retryFocus)) {
-          _retryFocus.requestFocus();
-        } else if (widget.onBack != null && evTvFocusUsable(_backFocus)) {
-          _backFocus.requestFocus();
-        }
-      });
+      scheduleMicrotask(_requestPrimaryActionFocus);
     });
     if (_rateLimited && widget.autoTickRetry) {
       _timer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -89,6 +140,56 @@ class _EvTvPlayerOpeningOverlayState extends State<EvTvPlayerOpeningOverlay> {
     }
   }
 
+  KeyEventResult handlePageKeyEvent(EvTvAction action, KeyEvent event) {
+    if (!mounted || !widget.visible || !_failed) return KeyEventResult.ignored;
+    if (_retryFocus.hasFocus || _backFocus.hasFocus) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+    switch (action) {
+      case EvTvAction.left:
+      case EvTvAction.up:
+      case EvTvAction.down:
+        widget.onActivity?.call();
+        if (widget.onRetry != null && evTvFocusUsable(_retryFocus)) {
+          _retryFocus.requestFocus();
+          return KeyEventResult.handled;
+        }
+        if (widget.onBack != null && evTvFocusUsable(_backFocus)) {
+          _backFocus.requestFocus();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      case EvTvAction.right:
+        widget.onActivity?.call();
+        if (widget.onBack != null && evTvFocusUsable(_backFocus)) {
+          _backFocus.requestFocus();
+          return KeyEventResult.handled;
+        }
+        if (widget.onRetry != null && evTvFocusUsable(_retryFocus)) {
+          _retryFocus.requestFocus();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      case EvTvAction.select:
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        widget.onActivity?.call();
+        if (widget.onRetry != null) {
+          if (evTvFocusUsable(_retryFocus)) _retryFocus.requestFocus();
+          _timer?.cancel();
+          _timer = null;
+          widget.onRetry?.call();
+          return KeyEventResult.handled;
+        }
+        if (widget.onBack != null) {
+          if (evTvFocusUsable(_backFocus)) _backFocus.requestFocus();
+          widget.onBack?.call();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      default:
+        return KeyEventResult.ignored;
+    }
+  }
+
   KeyEventResult _handleFallbackKey(KeyEvent event) {
     if (!mounted || !widget.visible || !_failed || ModalRoute.of(context)?.isCurrent == false) {
       return KeyEventResult.ignored;
@@ -96,18 +197,8 @@ class _EvTvPlayerOpeningOverlayState extends State<EvTvPlayerOpeningOverlay> {
     if (_retryFocus.hasFocus || _backFocus.hasFocus) return KeyEventResult.ignored;
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
     final a = EvTvGamepadMapper.resolveEvent(event, allowRepeat: true);
-    if (a == EvTvAction.left || a == EvTvAction.right || a == EvTvAction.up || a == EvTvAction.down) {
-      widget.onActivity?.call();
-      if (widget.onRetry != null && evTvFocusUsable(_retryFocus)) {
-        _retryFocus.requestFocus();
-        return KeyEventResult.handled;
-      }
-      if (widget.onBack != null && evTvFocusUsable(_backFocus)) {
-        _backFocus.requestFocus();
-        return KeyEventResult.handled;
-      }
-    }
-    return KeyEventResult.ignored;
+    if (a == null) return KeyEventResult.ignored;
+    return handlePageKeyEvent(a, event);
   }
 
   KeyEventResult _handleKey(bool isRetry, FocusNode _, KeyEvent event) {
@@ -138,11 +229,13 @@ class _EvTvPlayerOpeningOverlayState extends State<EvTvPlayerOpeningOverlay> {
 
   @override
   void dispose() {
+    _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
+    _routeAnimation = null;
+    FocusManager.instance.removeListener(_onGlobalFocusChanged);
     FocusManager.instance.removeLateKeyEventHandler(_handleFallbackKey);
     _timer?.cancel();
     _retryFocus.dispose();
     _backFocus.dispose();
-    _actionsScope.dispose();
     super.dispose();
   }
 
@@ -226,20 +319,16 @@ class _EvTvPlayerOpeningOverlayState extends State<EvTvPlayerOpeningOverlay> {
                       ],
                       if (widget.onRetry != null || widget.onBack != null) ...[
                         SizedBox(height: scale.dp(30)),
-                        FocusScope(
-                          node: _actionsScope,
-                          autofocus: widget.visible && _failed,
-                          child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            if (widget.onRetry != null)
-                              EvTvButton.primary(key: const Key('ev_tv_player_opening_retry'), focusNode: _retryFocus, autofocus: widget.visible && _failed, icon: EvIcons.refresh, label: '立即重试',
-                                onActivity: widget.onActivity, onKeyEvent: (n, e) => _handleKey(true, n, e),
-                                onPressed: () { _timer?.cancel(); _timer = null; widget.onRetry?.call(); }),
-                            if (widget.onRetry != null && widget.onBack != null) SizedBox(width: scale.dp(18)),
-                            if (widget.onBack != null)
-                              EvTvButton.secondary(key: const Key('ev_tv_player_opening_back'), focusNode: _backFocus, autofocus: widget.visible && _failed && widget.onRetry == null, label: '返回详情',
-                                onActivity: widget.onActivity, onKeyEvent: (n, e) => _handleKey(false, n, e), onPressed: widget.onBack),
-                          ]),
-                        ),
+                        Row(mainAxisSize: MainAxisSize.min, children: [
+                          if (widget.onRetry != null)
+                            EvTvButton.primary(key: const Key('ev_tv_player_opening_retry'), focusNode: _retryFocus, autofocus: widget.visible && _failed, icon: EvIcons.refresh, label: '立即重试',
+                              onActivity: widget.onActivity, onKeyEvent: (n, e) => _handleKey(true, n, e),
+                              onPressed: () { _timer?.cancel(); _timer = null; widget.onRetry?.call(); }),
+                          if (widget.onRetry != null && widget.onBack != null) SizedBox(width: scale.dp(18)),
+                          if (widget.onBack != null)
+                            EvTvButton.secondary(key: const Key('ev_tv_player_opening_back'), focusNode: _backFocus, autofocus: widget.visible && _failed && widget.onRetry == null, label: '返回详情',
+                              onActivity: widget.onActivity, onKeyEvent: (n, e) => _handleKey(false, n, e), onPressed: widget.onBack),
+                        ]),
                       ],
                     ]),
                   ),

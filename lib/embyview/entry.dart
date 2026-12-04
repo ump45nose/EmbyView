@@ -269,6 +269,14 @@ class _EmbyViewTvAppHostState extends State<_EmbyViewTvAppHost> {
 
   void _onQaChanged() {
     if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() {});
+        _scheduleQaRunIfNeeded();
+      });
+      return;
+    }
     setState(() {});
     _scheduleQaRunIfNeeded();
   }
