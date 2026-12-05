@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/util/platform_detection.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/playback/playback_events.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 import 'package:moonfin/embyview/ui/shell/ev_scope.dart';
@@ -77,6 +78,7 @@ abstract final class EvPlayer {
     BuildContext context, PlayTarget target, {
     Rect? origin, CardArtwork? art,
     EmbyViewPlayback? playback, Immersion? immersion, EvPlayerPageBuilder? builder,
+    PlaybackEventBus? events,
   }) async {
     if (_isOpening) return;
     final scope = EvScope.maybeOf(context);
@@ -150,6 +152,10 @@ abstract final class EvPlayer {
               if (_externalCloseRequested) nextTarget = null;
               if (scope?.services.data case final BrowseCacheInvalidator invalidator) {
                 invalidator.invalidateBrowseCache();
+              }
+              final eventBus = events ?? scope?.services.playbackEvents;
+              if (eventBus is PlaybackEventBus) {
+                eventBus.emit(PlaybackEnded(targets));
               }
               scope?.shell.notifyPlaybackEnded(EvPlaybackEnded(
                 scope.services.sessionId, scope.services.data, targets,

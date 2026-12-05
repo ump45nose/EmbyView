@@ -34,6 +34,7 @@ import 'embyview.dart';
 import 'learning/ecdict_dictionary.dart';
 import 'learning/learning_service.dart';
 import 'playback/immersion.dart';
+import 'playback/playback_events.dart';
 import 'playback/moonfin_playback.dart';
 import 'playback/native_playback.dart';
 import 'playback/media3_native_playback.dart';
@@ -1824,6 +1825,13 @@ class EmbyViewEntry extends ChangeNotifier {
   late final Future<void> ready;
   late EmbyViewServices _services;
   EmbyViewSessionServices? _session;
+  PlaybackEventBus? _playbackEvents;
+
+  void _closePlaybackEvents() {
+    final events = _playbackEvents;
+    _playbackEvents = null;
+    if (events != null) unawaited(events.close());
+  }
   EmbyViewFailure? _failure;
   Future<void> _release = Future.value();
   String? _bindingKey;
@@ -1839,6 +1847,7 @@ class EmbyViewEntry extends ChangeNotifier {
   Future<void> releaseCurrentSession() {
     if (_closed) return _closeFuture ?? Future.value();
     _session?.invalidate?.call();
+    _closePlaybackEvents();
     final cancellingVoice = _cancelVoice();
     ++_revision;
     _bindingKey = null;
@@ -1875,6 +1884,7 @@ class EmbyViewEntry extends ChangeNotifier {
     final revision = ++_revision;
     _bindingKey = key;
     _session?.invalidate?.call();
+    _closePlaybackEvents();
     // Signed-out discovery and chooser updates must not cancel input in the
     // device's login screen. Revoke only at an authenticated binding boundary.
     final cancellingVoice = changingAccount ? _cancelVoice() : Future<void>.value();
@@ -1899,12 +1909,19 @@ class EmbyViewEntry extends ChangeNotifier {
           await created.dispose();
           return;
         }
+        final events = PlaybackEventBus(
+          created.data is BrowseCacheInvalidator
+              ? created.data as BrowseCacheInvalidator
+              : null,
+        );
+        _playbackEvents = events;
         final base = EmbyViewServices(
           preferences: _preferences,
           accounts: _accounts,
           sessionId: key,
           data: created.data,
           playback: created.playback,
+          playbackEvents: events,
           immersion: created.immersion,
           subtitles: created.subtitles,
           learning: created.learning,
@@ -1920,6 +1937,7 @@ class EmbyViewEntry extends ChangeNotifier {
             sessionId: key,
             data: created.data,
             playback: created.playback,
+            playbackEvents: events,
             immersion: created.immersion,
             subtitles: subtitles,
             learning: created.learning,
@@ -1936,6 +1954,7 @@ class EmbyViewEntry extends ChangeNotifier {
                     origin: origin,
                     art: art,
                     playback: created.playback,
+                    events: events,
                     builder: (innerCtx, session, {origin, art}) {
                       if (tvScope != null && EvTvScope.maybeOf(innerCtx) == null) {
                         return EvTvHoldScrollScope(
@@ -1971,6 +1990,7 @@ class EmbyViewEntry extends ChangeNotifier {
             },
           );
         } catch (_) {
+          _closePlaybackEvents();
           await created.dispose();
           rethrow;
         }
@@ -2010,6 +2030,7 @@ class EmbyViewEntry extends ChangeNotifier {
     _closed = true;
     ++_revision;
     _session?.invalidate?.call();
+    _closePlaybackEvents();
     final closingVoice = _voice?.close().catchError((_) {});
     await _subscription.cancel();
     _bindingKey = null;
