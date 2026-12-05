@@ -638,6 +638,7 @@ void main() {
       expect(embyViewTvRegistration.tvHome, isNotNull);
       expect(embyViewTvRegistration.tvLogin, isNotNull);
       expect(embyViewTvRegistration.tvPlayer, isNotNull);
+      expect(embyViewTvRegistration.tvLearning, isNotNull);
       final routePaths = embyViewTvRegistration.tvRoutes
           .whereType<GoRoute>()
           .map((r) => r.path)
@@ -652,6 +653,7 @@ void main() {
           'search',
           'settings',
           'users',
+          'learning',
         ]),
       );
 
@@ -756,6 +758,19 @@ void main() {
       await tester.tap(find.byKey(const Key('ev_tv_users_add_or_switch_btn')));
       await pumpShort(tester);
       expect(find.byKey(const Key('ev_tv_login_page')), findsOneWidget);
+
+      // Smoke-test tvLearning (/embyview/learning) mounts EvTvAppHost + EvTvVocabPage and pops back.
+      router.go(embyViewHomePath);
+      await pumpShort(tester);
+      expect(find.byKey(const Key('ev_tv_home_page')), findsOneWidget);
+      unawaited(router.push('$embyViewHomePath/learning'));
+      await pumpShort(tester);
+      expect(find.byType(EvTvAppHost), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_vocab_page')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await pumpShort(tester);
+      expect(find.byKey(const Key('ev_tv_vocab_page')), findsNothing);
+      expect(find.byKey(const Key('ev_tv_home_page')), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
       await tester.pump();

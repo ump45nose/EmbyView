@@ -840,7 +840,7 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
                       autofocus: true,
                       obscureText: true,
                       label: '密码',
-                      hintText: '按 OK 语音输入，按 ▶ 切屏幕键盘',
+                      hintText: '按 OK 语音输入，按 ► 切屏幕键盘',
                       onActivity: scope.reportActivity,
                       onSubmitted: (v) => unawaited(_performSwitch(p, password: v)),
                     ),

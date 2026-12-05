@@ -391,7 +391,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
     final inLearn = widget.controller.learningMode.value;
     final bg = isPaper ? const Color(0xFFF5F3EC) : _w(0.06);
     final border = isPaper ? _kPaperBorder : _w(0.14);
-    final text = inLearn ? '已开启 · ◀ ▶ 换句  ▲ 查词  菜单键更多' : '开启学习模式，逐词查词与盲听';
+    final text = inLearn ? '已开启 · ◄ ► 换句  ▲ 查词  菜单键更多' : '开启学习模式，逐词查词与盲听';
     return Container(
       key: const Key('ev_tv_left_learn_banner'),
       padding: EdgeInsets.symmetric(horizontal: scale.dp(16), vertical: scale.dp(12)),

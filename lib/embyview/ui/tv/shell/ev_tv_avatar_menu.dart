@@ -500,7 +500,7 @@ class _EvTvAvatarMenuState extends State<EvTvAvatarMenu> {
                 autofocus: true,
                 obscureText: true,
                 label: '密码',
-                hintText: '按 OK 语音输入，按 ▶ 切屏幕键盘',
+                hintText: '按 OK 语音输入，按 ► 切屏幕键盘',
                 onActivity: widget.onActivity,
                 onSubmitted: (v) => unawaited(_switchProfile(profile, password: v)),
               ),

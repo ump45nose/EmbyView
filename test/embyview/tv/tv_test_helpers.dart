@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
@@ -516,6 +517,7 @@ void expectTvMinFont(WidgetTester tester, {double minDu = EvTvScale.minFontDu}) 
     InlineSpan span,
     double? inheritedFontSize,
     TextScaler scaler,
+    double matrixScale,
     double factor,
     Key? nearestKey,
   ) {
@@ -524,7 +526,7 @@ void expectTvMinFont(WidgetTester tester, {double minDu = EvTvScale.minFontDu}) 
       final text = span.text;
       if (text != null && text.trim().isNotEmpty) {
         final rawSize = effectiveSize ?? 14.0;
-        final du = scaler.scale(rawSize) / factor;
+        final du = (scaler.scale(rawSize) * matrixScale) / factor;
         if (du + 1e-6 < minDu) {
           violations.add((
             text: text.trim().replaceAll(RegExp(r'\s+'), ' '),
@@ -536,7 +538,7 @@ void expectTvMinFont(WidgetTester tester, {double minDu = EvTvScale.minFontDu}) 
       final children = span.children;
       if (children != null) {
         for (final child in children) {
-          walkSpan(child, effectiveSize, scaler, factor, nearestKey);
+          walkSpan(child, effectiveSize, scaler, matrixScale, factor, nearestKey);
         }
       }
     }
@@ -548,12 +550,20 @@ void expectTvMinFont(WidgetTester tester, {double minDu = EvTvScale.minFontDu}) 
     final currentKey = w.key ?? nearestKey;
     if (element is RenderObjectElement && element.renderObject is RenderParagraph) {
       final ro = element.renderObject as RenderParagraph;
-      final mqSize = MediaQuery.maybeSizeOf(element);
-      final viewportWidth = (mqSize != null && mqSize.width > 0)
-          ? mqSize.width
-          : (tester.view.physicalSize.width / tester.view.devicePixelRatio);
-      final factor = viewportWidth > 0 ? viewportWidth / EvTvScale.designWidth : 1.0;
-      walkSpan(ro.text, null, ro.textScaler, factor, currentKey);
+      if (ro.attached && ro.hasSize) {
+        final m = ro.getTransformTo(null).storage;
+        final col0Norm = math.sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+        final col1Norm = math.sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]);
+        final matrixScale = math.min(col0Norm, col1Norm);
+        if (matrixScale > 1e-6) {
+          final mqSize = MediaQuery.maybeSizeOf(element);
+          final viewportWidth = (mqSize != null && mqSize.width > 0)
+              ? mqSize.width
+              : (tester.view.physicalSize.width / tester.view.devicePixelRatio);
+          final factor = viewportWidth > 0 ? viewportWidth / EvTvScale.designWidth : 1.0;
+          walkSpan(ro.text, null, ro.textScaler, matrixScale, factor, currentKey);
+        }
+      }
     }
     element.visitChildren((child) => visit(child, currentKey));
   }

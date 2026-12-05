@@ -218,7 +218,7 @@ class _EvTvLearningOverlayState extends State<EvTvLearningOverlay> {
                 ),
                 child: EvTvVoiceTextField(
                   key: const Key('ev_tv_learn_voice_input'), voice: _learn.voice, controller: _voiceTextCtrl,
-                  focusNode: _voiceFieldNode, label: '说单词查词', hintText: '说出要查的英文单词，按 ▶ 改用键盘',
+                  focusNode: _voiceFieldNode, label: '说单词查词', hintText: '说出要查的英文单词，按 ► 改用键盘',
                   localeId: _learn.foreignLanguageHint ?? 'en-US', autoStartVoice: true, autofocus: true,
                   onActivity: widget.controller.reportActivity, onSubmitted: (t) => unawaited(_learn.lookupSpokenWord(t)),
                 ),
