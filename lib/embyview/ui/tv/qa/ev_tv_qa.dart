@@ -122,7 +122,7 @@ abstract final class EvTvQa {
     return EmbyViewServices(
       preferences: prefs, accounts: real.accounts, sessionId: real.sessionId, data: real.data,
       playback: real.playback, immersion: real.immersion, subtitles: subs, learning: real.learning,
-      openPlayer: real.openPlayer, voice: real.voice, idle: real.idle,
+      openPlayer: real.openPlayer, voice: real.voice, idle: real.idle, host: real.host,
     );
   }
 

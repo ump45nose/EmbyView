@@ -528,4 +528,49 @@ void main() {
     expect(empty.current.learningFocusTags, isEmpty);
     await empty.close();
   });
+
+  test('C4.1 gamepadGuideSeen defaults to false, supports copyWith/equality, persists across restart, and falls back on legacy or corrupt JSON', () async {
+    const defaults = LocalPreferences();
+    expect(defaults.gamepadGuideSeen, isFalse);
+
+    final seen = defaults.copyWith(gamepadGuideSeen: true);
+    expect(seen.gamepadGuideSeen, isTrue);
+    expect(seen.theme, defaults.theme);
+    expect(seen, equals(const LocalPreferences(gamepadGuideSeen: true)));
+    expect(seen.hashCode, equals(const LocalPreferences(gamepadGuideSeen: true).hashCode));
+    expect(seen, isNot(equals(defaults)));
+
+    final reset = seen.copyWith(gamepadGuideSeen: false);
+    expect(reset, equals(defaults));
+    expect(reset.hashCode, equals(defaults.hashCode));
+
+    // Fresh store defaults to false and persists true -> false across restarts.
+    final prefs = await MachinePreferences.open();
+    expect(prefs.current.gamepadGuideSeen, isFalse);
+    await prefs.update(prefs.current.copyWith(gamepadGuideSeen: true));
+    await prefs.close();
+
+    final restored = await MachinePreferences.open();
+    expect(restored.current.gamepadGuideSeen, isTrue);
+    await restored.update(restored.current.copyWith(gamepadGuideSeen: false));
+    await restored.close();
+
+    final restoredFalse = await MachinePreferences.open();
+    expect(restoredFalse.current.gamepadGuideSeen, isFalse);
+    await restoredFalse.close();
+
+    // Legacy JSON without gamepadGuideSeen and non-bool values fall back to false without losing unrelated fields.
+    for (final raw in [
+      '{"theme":"paper"}',
+      '{"theme":"paper","gamepadGuideSeen":"yes"}',
+      '{"theme":"paper","gamepadGuideSeen":1}',
+      '{"theme":"paper","gamepadGuideSeen":null}',
+    ]) {
+      SharedPreferences.setMockInitialValues({'embyview.machine.v1': raw});
+      final legacy = await MachinePreferences.open();
+      expect(legacy.current.theme, ThemeMode.paper, reason: raw);
+      expect(legacy.current.gamepadGuideSeen, isFalse, reason: raw);
+      await legacy.close();
+    }
+  });
 }

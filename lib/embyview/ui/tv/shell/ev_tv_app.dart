@@ -107,6 +107,8 @@ class EvTvAppHostState extends State<EvTvAppHost> {
     _attachAccounts(widget.services);
     EvTvQa.registerPagePreset('b03-zone-anime', _applyZoneAnimePreset);
     EvTvQa.registerPagePreset('b15-saver', _applySaverPreset);
+    EvTvQa.registerPagePreset('e1-back-confirm', _applyBackConfirmPreset);
+    EvTvQa.registerPagePreset('e2-pad-guide', _applyGamepadGuidePreset);
     EvTvQa.current.addListener(_onQaRunChanged);
   }
 
@@ -115,16 +117,35 @@ class EvTvAppHostState extends State<EvTvAppHost> {
     _shellKey.currentState?.setQaScreensaverActive(true);
   }
 
+  void _applyBackConfirmPreset(EvTvQaRun run) {
+    if (!mounted || run.ended || !run.spec.visualOnly) return;
+    _nav.goHome();
+    final launcher = widget.services.host?.launcherName;
+    _shellKey.currentState?.setQaBackConfirmActive(
+      true,
+      launcherName: (launcher != null && launcher.trim().isNotEmpty) ? launcher : 'SOFALUD',
+      profile: EvGamepadProfile.ds5,
+    );
+  }
+
+  void _applyGamepadGuidePreset(EvTvQaRun run) {
+    if (!mounted || run.ended || !run.spec.visualOnly) return;
+    _nav.goHome();
+    _shellKey.currentState?.setQaGamepadGuideActive(true, profile: EvGamepadProfile.ds5);
+  }
+
   void _onQaRunChanged() {
     if (!mounted) return;
     final run = EvTvQa.current.value;
-    final keepSaver =
-        run != null &&
-        !run.ended &&
-        run.spec.visualOnly &&
-        run.launch.caseId == 'b15-saver';
-    if (!keepSaver) {
+    final activeVisual = run != null && !run.ended && run.spec.visualOnly;
+    if (!(activeVisual && run.launch.caseId == 'b15-saver')) {
       _shellKey.currentState?.setQaScreensaverActive(false);
+    }
+    if (!(activeVisual && run.launch.caseId == 'e1-back-confirm')) {
+      _shellKey.currentState?.setQaBackConfirmActive(false);
+    }
+    if (!(activeVisual && run.launch.caseId == 'e2-pad-guide')) {
+      _shellKey.currentState?.setQaGamepadGuideActive(false);
     }
   }
 
@@ -300,6 +321,7 @@ class EvTvAppHostState extends State<EvTvAppHost> {
           route: route,
           onOpenUsers: () => _nav.push(const EvTvUsersRoute(), preferContentFocus: true),
           onSignOut: () => unawaited(_handleSignOut()),
+          onOpenGamepadGuide: () => _shellKey.currentState?.openGamepadGuide(),
         ),
         users: (ctx, route) => EvTvUsersPage(
           route: route,

@@ -19,11 +19,18 @@ enum EvTvSettingsSection { account, look, zones, play, immersion, subs, ai, keys
 
 /// Nine-category TV settings page aligned with `b11-settings-account.png` and `b12-settings-look-paper.png`.
 class EvTvSettingsPage extends StatefulWidget {
-  const EvTvSettingsPage({super.key, this.route = const EvTvSettingsRoute(), this.initialSection, this.onOpenUsers, this.onSignOut});
+  const EvTvSettingsPage({
+    super.key,
+    this.route = const EvTvSettingsRoute(),
+    this.initialSection,
+    this.onOpenUsers,
+    this.onSignOut,
+    this.onOpenGamepadGuide,
+  });
 
   final EvTvSettingsRoute route;
   final EvTvSettingsSection? initialSection;
-  final VoidCallback? onOpenUsers, onSignOut;
+  final VoidCallback? onOpenUsers, onSignOut, onOpenGamepadGuide;
 
   static EvTvSettingsSection parseSection(String? raw) => switch (raw?.trim().toLowerCase()) {
     'look' || 'appearance' || 'theme' || 'saver' => EvTvSettingsSection.look, 'zones' || 'zone' => EvTvSettingsSection.zones,
@@ -613,6 +620,11 @@ class _EvTvSettingsPageState extends State<EvTvSettingsPage> {
     ),
     EvTvSettingsSection.keys => EvTvKeysSettingsPane(
       services: services, configuredSecrets: _secrets, loadingSecrets: _loadingSecrets, onSaveSecret: _saveSecret,
-    ), EvTvSettingsSection.about => const EvTvAboutSettingsPane(),
+    ),
+    EvTvSettingsSection.about => EvTvAboutSettingsPane(
+      showGamepadGuide: services.host?.gamepadPrimary == true,
+      onOpenGamepadGuide: widget.onOpenGamepadGuide ??
+          () => context.findAncestorStateOfType<EvTvShellHostState>()?.openGamepadGuide(),
+    ),
   };
 }
