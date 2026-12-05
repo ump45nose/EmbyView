@@ -510,7 +510,7 @@ class EvTvAppearanceSettingsPane extends StatelessWidget {
       _choiceGroup<ThemeMode>(context, title: '主题模式', subtitle: '自动模式将在 07:00–19:00 使用纸面主题，其余时间使用影院主题。', current: prefs.theme,
         options: const [(ThemeMode.cinema, '影院', 'ev_tv_theme_cinema'), (ThemeMode.paper, '纸面', 'ev_tv_theme_paper'), (ThemeMode.automatic, '自动', 'ev_tv_theme_auto')],
         onSelected: (m) => _update(prefs.copyWith(theme: m))),
-      _toggleRow(context, key: const Key('ev_tv_saver_enabled_toggle'), title: '启用片库屏保', subtitle: '无操作一段时间后轮播片库剧照',
+      _toggleRow(context, key: const Key('ev_tv_saver_enabled_toggle'), title: '启用片库屏保', subtitle: '无操作一段时间后轮播片库剧照和时间',
         value: prefs.screensaverEnabled, onToggle: () => _update(prefs.copyWith(screensaverEnabled: !prefs.screensaverEnabled))),
       _choiceGroup<Duration>(context, title: '屏保等待时间', subtitle: '修改后立即生效。', current: prefs.screensaverDelay,
         options: const [

@@ -478,7 +478,7 @@ void main() {
       services: services, navController: nav,
       slots: EvTvShellSlots(
         settings: (_, r) => EvTvSettingsPage(route: r),
-        screensaver: (_, onWake) => EvTvScreensaver(onWake: onWake, feed: feed),
+        screensaver: (_, onWake) => EvTvScreensaver(onWake: onWake, feed: feed, clock: () => DateTime(2026, 12, 5, 9, 5)),
       ),
     )));
     await tester.pumpAndSettle();
@@ -488,12 +488,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(prefs.current.screensaverDelay, const Duration(minutes: 1));
 
-    // Trigger idle -> screensaver overlays with backdrop and logo only (no clock/caption)
+    // Trigger idle -> screensaver overlays with backdrop, time-only clock, and logo (no date/weekday/caption)
     idle.triggerIdle();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byKey(const Key('ev_tv_screensaver')), findsOneWidget);
-    expect(find.byKey(const Key('ev_tv_screensaver_clock')), findsNothing);
+    final clockFinder = find.byKey(const Key('ev_tv_screensaver_clock'));
+    expect(clockFinder, findsOneWidget);
+    expect(find.descendant(of: clockFinder, matching: find.text('09:05')), findsOneWidget);
+    expect(find.descendant(of: clockFinder, matching: find.byType(Text)), findsOneWidget);
+    expect(find.textContaining('12 月'), findsNothing);
+    expect(find.textContaining('周六'), findsNothing);
     expect(find.byKey(const Key('ev_tv_screensaver_logo')), findsOneWidget);
     expect(find.textContaining('第 1 季第 4 集'), findsNothing);
 

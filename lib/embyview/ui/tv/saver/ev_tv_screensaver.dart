@@ -9,13 +9,32 @@ import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/home/home.dart';
 import 'package:moonfin/embyview/ui/tv/kit/tv_kit.dart';
 
-/// Full-screen TV backdrop screensaver showing only the backdrop and title logo.
+const _kClockShadow = [Shadow(offset: Offset(0, 3), blurRadius: 14, color: Color.fromRGBO(0, 0, 0, 0.52))];
+const _kClockVignette = FittedBox(
+  fit: BoxFit.fill,
+  child: SizedBox.square(
+    dimension: 100,
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: RadialGradient(
+          center: Alignment(0.24, 0.0),
+          radius: 0.70,
+          colors: [Color.fromRGBO(0, 0, 0, 0.42), Color.fromRGBO(0, 0, 0, 0.0)],
+          stops: [0.0, 0.70],
+        ),
+      ),
+    ),
+  ),
+);
+
+/// Full-screen TV backdrop screensaver showing backdrop, title logo, and time.
 class EvTvScreensaver extends StatefulWidget {
-  const EvTvScreensaver({super.key, required this.onWake, this.feed, this.data, this.cycleDuration = EvDurations.heroCycle});
+  const EvTvScreensaver({super.key, required this.onWake, this.feed, this.data, this.clock = DateTime.now, this.cycleDuration = EvDurations.heroCycle});
 
   final VoidCallback onWake;
   final EvTvSaverFeed? feed;
   final EmbyViewData? data;
+  final DateTime Function() clock;
   final Duration cycleDuration;
 
   @override
@@ -28,7 +47,8 @@ class _EvTvScreensaverState extends State<EvTvScreensaver> with SingleTickerProv
   EvTvSaverFeed? _ownedFeed;
   List<EvTvSaverSlide> _slides = const [];
   int _index = 0;
-  Timer? _cycleTimer;
+  late DateTime _now = widget.clock();
+  Timer? _clockTimer, _cycleTimer;
   bool _fetchedFallback = false;
 
   EvTvSaverFeed? get _activeFeed => widget.feed ?? _ownedFeed;
@@ -39,6 +59,10 @@ class _EvTvScreensaverState extends State<EvTvScreensaver> with SingleTickerProv
     _kenBurns.repeat(reverse: true);
     widget.feed?.addListener(_syncFromFeed);
     _syncFromFeed();
+    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final next = widget.clock();
+      if (mounted && (next.minute != _now.minute || next.hour != _now.hour)) setState(() => _now = next);
+    });
     _restartCycleTimer();
   }
 
@@ -83,11 +107,13 @@ class _EvTvScreensaverState extends State<EvTvScreensaver> with SingleTickerProv
     });
   }
 
+  String _formatTime(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
   @override
   void dispose() {
     widget.feed?.removeListener(_syncFromFeed);
     _ownedFeed?..removeListener(_syncFromFeed)..dispose();
-    _cycleTimer?.cancel(); _kenBurns.dispose(); _focusNode.dispose();
+    _clockTimer?.cancel(); _cycleTimer?.cancel(); _kenBurns.dispose(); _focusNode.dispose();
     super.dispose();
   }
 
@@ -108,9 +134,10 @@ class _EvTvScreensaverState extends State<EvTvScreensaver> with SingleTickerProv
         behavior: HitTestBehavior.opaque, onTap: widget.onWake,
         child: ColoredBox(
           key: const Key('ev_tv_screensaver'), color: const Color(0xFF09090B),
-          child: slide == null
-              ? const SizedBox.expand()
-              : AnimatedSwitcher(
+          child: Stack(fit: StackFit.expand, children: [
+            if (slide != null)
+              Positioned.fill(
+                child: AnimatedSwitcher(
                   key: const Key('ev_tv_screensaver_switcher'),
                   duration: EvDurations.crossfade, switchInCurve: EvCurves.soft, switchOutCurve: EvCurves.soft,
                   child: Stack(
@@ -185,6 +212,35 @@ class _EvTvScreensaverState extends State<EvTvScreensaver> with SingleTickerProv
                     ],
                   ),
                 ),
+              ),
+            Positioned(
+              key: const Key('ev_tv_screensaver_clock'), right: scale.safeHorizontal, top: scale.dp(66),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned.fill(
+                    child: ExcludeSemantics(
+                      child: IgnorePointer(
+                        child: FractionalTranslation(
+                          translation: const Offset(-0.15, 0.0),
+                          child: Transform.scale(scaleX: 1.9, scaleY: 2.2, child: _kClockVignette),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Text(
+                    _formatTime(_now),
+                    style: theme.displayStyle(scale.displayFont(132), color: white, height: 1.0).copyWith(
+                      fontWeight: FontWeight.w200,
+                      letterSpacing: -scale.dp(2),
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                      shadows: _kClockShadow,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ]),
         ),
       ),
     );

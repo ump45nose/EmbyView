@@ -50,6 +50,23 @@ List<EvScreensaverSlide> evBuildScreensaverSlides(HomeData data) {
 }
 
 const _kWhite = Color(0xFFFFFFFF);
+const _kClockShadow = [Shadow(offset: Offset(0, 3), blurRadius: 14, color: Color.fromRGBO(0, 0, 0, 0.52))];
+const _kClockVignette = FittedBox(
+  fit: BoxFit.fill,
+  child: SizedBox.square(
+    dimension: 100,
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: RadialGradient(
+          center: Alignment(0.24, 0.0),
+          radius: 0.70,
+          colors: [Color.fromRGBO(0, 0, 0, 0.42), Color.fromRGBO(0, 0, 0, 0.0)],
+          stops: [0.0, 0.70],
+        ),
+      ),
+    ),
+  ),
+);
 const _kTitleShadow = [Shadow(offset: Offset(0, 2), blurRadius: 12, color: Color.fromRGBO(0, 0, 0, 0.50))];
 const _kLogoSpotShadow = IgnorePointer(
   child: DecoratedBox(
@@ -65,8 +82,9 @@ const _kLogoSpotShadow = IgnorePointer(
 );
 
 class _EvScreensaverView extends StatefulWidget {
-  const _EvScreensaverView({required this.slides, required this.cycleDuration});
+  const _EvScreensaverView({required this.slides, required this.clock, required this.cycleDuration});
   final List<EvScreensaverSlide> slides;
+  final DateTime Function() clock;
   final Duration cycleDuration;
   @override
   State<_EvScreensaverView> createState() => _EvScreensaverViewState();
@@ -74,7 +92,8 @@ class _EvScreensaverView extends StatefulWidget {
 
 class _EvScreensaverViewState extends State<_EvScreensaverView> with SingleTickerProviderStateMixin {
   late final AnimationController _kenBurns = AnimationController(vsync: this, duration: EvDurations.kenBurns);
-  Timer? _cycleTimer;
+  late DateTime _now = widget.clock();
+  Timer? _clockTimer, _cycleTimer;
   int _index = 0;
   bool _motionDisabled = false;
 
@@ -82,6 +101,10 @@ class _EvScreensaverViewState extends State<_EvScreensaverView> with SingleTicke
   void initState() {
     super.initState();
     _kenBurns.repeat(reverse: true);
+    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final next = widget.clock();
+      if (mounted && (next.minute != _now.minute || next.hour != _now.hour)) setState(() => _now = next);
+    });
     _restartCycle();
   }
 
@@ -105,21 +128,23 @@ class _EvScreensaverViewState extends State<_EvScreensaverView> with SingleTicke
   }
 
   @override
-  void dispose() { _cycleTimer?.cancel(); _kenBurns.dispose(); super.dispose(); }
+  void dispose() { _clockTimer?.cancel(); _cycleTimer?.cancel(); _kenBurns.dispose(); super.dispose(); }
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvScale.of(context);
     final slide = widget.slides.isNotEmpty ? widget.slides[_index % widget.slides.length] : null;
+    final time = '${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}';
     Widget titleOf(EvScreensaverSlide s) => Text(
       s.title, key: const Key('ev_screensaver_title'), maxLines: 1, overflow: TextOverflow.ellipsis,
       style: theme.displayStyle(scale.font(2.5), color: _kWhite, height: 1.12).copyWith(shadows: _kTitleShadow),
     );
     return ColoredBox(
       key: const Key('ev_screensaver'), color: const Color(0xFF09090B),
-      child: slide == null
-          ? const SizedBox.expand()
-          : AnimatedSwitcher(
+      child: Stack(fit: StackFit.expand, children: [
+        if (slide != null)
+          Positioned.fill(
+            child: AnimatedSwitcher(
               key: const Key('ev_screensaver_switcher'),
               duration: _motionDisabled ? Duration.zero : EvDurations.crossfade,
               switchInCurve: EvCurves.soft,
@@ -171,6 +196,35 @@ class _EvScreensaverViewState extends State<_EvScreensaverView> with SingleTicke
                 ],
               ),
             ),
+          ),
+        Positioned(
+          key: const Key('ev_screensaver_clock'), right: scale.gutter, top: scale.rem(3.5),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
+                child: ExcludeSemantics(
+                  child: IgnorePointer(
+                    child: FractionalTranslation(
+                      translation: const Offset(-0.15, 0.0),
+                      child: Transform.scale(scaleX: 1.9, scaleY: 2.2, child: _kClockVignette),
+                    ),
+                  ),
+                ),
+              ),
+              Text(
+                time,
+                style: theme.displayStyle(scale.font(5.5), color: _kWhite, height: 1.0).copyWith(
+                  fontWeight: FontWeight.w200,
+                  letterSpacing: -scale.rem(0.12),
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  shadows: _kClockShadow,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ]),
     );
   }
 }
@@ -180,12 +234,13 @@ class _EvScreensaverViewState extends State<_EvScreensaverView> with SingleTicke
 class EvScreensaverHost extends StatefulWidget {
   const EvScreensaverHost({
     super.key, required this.services, required this.child, this.shell, this.immersion,
-    this.modalBlocked = false, this.cycleDuration = EvDurations.heroCycle,
+    this.modalBlocked = false, this.clock = DateTime.now, this.cycleDuration = EvDurations.heroCycle,
   });
   final EmbyViewServices services;
   final EvShellController? shell;
   final Immersion? immersion;
   final bool modalBlocked;
+  final DateTime Function() clock;
   final Duration cycleDuration;
   final Widget child;
   @override
@@ -350,7 +405,7 @@ class _EvScreensaverHostState extends State<EvScreensaverHost> {
       if (_saverActive)
         Positioned.fill(
           key: const Key('ev_screensaver_overlay'),
-          child: _EvScreensaverView(slides: _slides, cycleDuration: widget.cycleDuration),
+          child: _EvScreensaverView(slides: _slides, clock: widget.clock, cycleDuration: widget.cycleDuration),
         ),
     ]),
   );

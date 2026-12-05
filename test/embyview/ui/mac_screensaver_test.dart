@@ -117,7 +117,7 @@ HomeData _sampleHome() => HomeData(
 
 void main() {
   group('W4.2 Mac screensaver', () {
-    testWidgets('C4.3: idle shows backdrop carousel and ClearLogo/title only across Cinema/Paper & sizes', (tester) async {
+    testWidgets('C4.3: idle shows backdrop carousel, time-only clock, and ClearLogo/title across Cinema/Paper & sizes', (tester) async {
       for (final (size, mode) in [
         (const Size(1440, 900), ThemeMode.cinema), (const Size(1440, 900), ThemeMode.paper),
         (const Size(2560, 1440), ThemeMode.cinema), (const Size(2560, 1440), ThemeMode.paper),
@@ -127,6 +127,7 @@ void main() {
 
         await tester.pumpWidget(MaterialApp(home: EvShell(
           services: env.services, configureWindow: false, enableStageMotion: false,
+          screensaverClock: () => DateTime(2026, 12, 5, 9, 5),
           screensaverCycleDuration: const Duration(seconds: 5),
           homeBuilder: (_) => const Center(child: Text('HOME')),
         )));
@@ -136,7 +137,12 @@ void main() {
         await tester.pump(const Duration(minutes: 1, seconds: 1));
         await tester.pump(const Duration(milliseconds: 50));
         expect(find.byKey(const Key('ev_screensaver')), findsOneWidget);
-        expect(find.byKey(const Key('ev_screensaver_clock')), findsNothing);
+        final clockFinder = find.byKey(const Key('ev_screensaver_clock'));
+        expect(clockFinder, findsOneWidget);
+        expect(find.descendant(of: clockFinder, matching: find.text('09:05')), findsOneWidget);
+        expect(find.descendant(of: clockFinder, matching: find.byType(Text)), findsOneWidget);
+        expect(find.textContaining('12 月'), findsNothing);
+        expect(find.textContaining('周六'), findsNothing);
         expect(find.byKey(const Key('ev_screensaver_logo')), findsOneWidget);
         expect(find.textContaining('第 1 季第 4 集'), findsNothing);
 

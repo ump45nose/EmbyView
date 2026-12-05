@@ -31,6 +31,7 @@ class EvShell extends StatefulWidget {
     this.homeBuilder, this.zoneBuilder, this.wallBuilder,
     this.configureWindow = true, this.onConfigureWindow, this.windowDragBuilder,
     this.enableStageMotion = true, this.renderGlobalOverlays = true,
+    this.screensaverClock = DateTime.now,
     this.screensaverCycleDuration = EvDurations.heroCycle,
   });
 
@@ -46,6 +47,7 @@ class EvShell extends StatefulWidget {
   final bool configureWindow, enableStageMotion, renderGlobalOverlays;
   final FutureOr<void> Function()? onConfigureWindow;
   final WidgetBuilder? windowDragBuilder;
+  final DateTime Function() screensaverClock;
   final Duration screensaverCycleDuration;
 
   @override
@@ -600,7 +602,7 @@ class _EvShellState extends State<EvShell> {
         child: EvScope(
           services: widget.services, stage: _stage, immersion: _immersion, shell: _shell,
           child: widget.renderGlobalOverlays
-              ? EvScreensaverHost(services: widget.services, shell: _shell, immersion: _immersion, cycleDuration: widget.screensaverCycleDuration, child: body)
+              ? EvScreensaverHost(services: widget.services, shell: _shell, immersion: _immersion, clock: widget.screensaverClock, cycleDuration: widget.screensaverCycleDuration, child: body)
               : body,
         ),
       ),
