@@ -61,7 +61,14 @@ IDI_APP_ICON            ICON                    "resources\\app_icon.ico"
 //
 
 #if defined(FLUTTER_VERSION_MAJOR) && defined(FLUTTER_VERSION_MINOR) && defined(FLUTTER_VERSION_PATCH) && defined(FLUTTER_VERSION_BUILD)
-#define VERSION_AS_NUMBER FLUTTER_VERSION_MAJOR,FLUTTER_VERSION_MINOR,FLUTTER_VERSION_PATCH,FLUTTER_VERSION_BUILD
+#if FLUTTER_VERSION_BUILD >= 30000000 && (FLUTTER_VERSION_BUILD - 30000000) <= 65535
+#define EMBYVIEW_BUILD_PART (FLUTTER_VERSION_BUILD - 30000000)
+#elif FLUTTER_VERSION_BUILD > 65535
+#define EMBYVIEW_BUILD_PART 65535
+#else
+#define EMBYVIEW_BUILD_PART FLUTTER_VERSION_BUILD
+#endif
+#define VERSION_AS_NUMBER FLUTTER_VERSION_MAJOR,FLUTTER_VERSION_MINOR,FLUTTER_VERSION_PATCH,EMBYVIEW_BUILD_PART
 #else
 #define VERSION_AS_NUMBER 1,0,0,0
 #endif
@@ -89,13 +96,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "org.moonfin" "\0"
-            VALUE "FileDescription", "Moonfin" "\0"
+            VALUE "CompanyName", "EmbyView" "\0"
+            VALUE "FileDescription", "EmbyView" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "moonfin" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 org.moonfin. All rights reserved." "\0"
-            VALUE "OriginalFilename", "moonfin.exe" "\0"
-            VALUE "ProductName", "Moonfin" "\0"
+            VALUE "InternalName", "EmbyView" "\0"
+            VALUE "LegalCopyright", "EmbyView (GPL-3.0, based on Moonfin 3.1.1)" "\0"
+            VALUE "OriginalFilename", "EmbyView.exe" "\0"
+            VALUE "ProductName", "EmbyView" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

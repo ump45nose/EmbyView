@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' show MaterialApp;
 import 'package:flutter/services.dart';
@@ -30,10 +31,13 @@ import 'package:moonfin/playback/aether_backend.dart';
 // The sample front end below compiles using this barrel alone for all models.
 import 'package:moonfin/embyview/embyview.dart' as ev;
 import 'package:moonfin/embyview/entry.dart';
+import 'package:moonfin/embyview/prefs/desktop_gamepad_bridge.dart';
 import 'package:moonfin/embyview/ui/login/ev_login_models.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 import 'package:moonfin/embyview/ui/wall/ev_wall_page.dart';
+import 'package:moonfin/embyview/ui/tv/focus/ev_tv_hold_scroll.dart';
 import 'package:moonfin/embyview/ui/tv/player/player.dart';
+import 'package:moonfin/embyview/ui/tv/qa/qa.dart';
 import 'package:moonfin/embyview/ui/tv/shell/shell.dart';
 
 class _Accounts implements ev.EmbyViewAccounts {
@@ -979,6 +983,315 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     expect(EvMenuChannel.instance.hasHandler, isFalse);
   });
+
+  test('isEmbyViewTvDevice enables Windows regardless of flavor while keeping Android TV strict', () {
+    for (final android in [true, false]) {
+      for (final tv in [true, false]) {
+        for (final flavor in ['embyview', 'moonfin', null]) {
+          expect(
+            isEmbyViewTvDevice(
+              isAndroid: android,
+              isTV: tv,
+              flavor: flavor,
+              isWindows: true,
+            ),
+            isTrue,
+          );
+          expect(
+            isEmbyViewTvDevice(
+              isAndroid: android,
+              isTV: tv,
+              flavor: flavor,
+              isWindows: false,
+            ),
+            android && tv && flavor == 'embyview',
+          );
+        }
+      }
+    }
+  });
+
+  test('EmbyViewServices.host survives before sign-in, switching, release, close, and QA wrapping', () async {
+    addTearDown(EvTvQa.resetForTest);
+    final accounts = _Accounts(const ev.AccountSnapshot(phase: ev.AccountPhase.signedOut));
+    final host = _FakeHost(
+      const ev.EmbyViewHostSnapshot(
+        launcherName: 'SOFALUD',
+        exitsToLauncher: true,
+        gamepadPrimary: true,
+        gamepadProfile: ev.EvGamepadProfile.ds5,
+        gamepadConnected: true,
+      ),
+    );
+    final subtitles = _Subtitles();
+    final registration = EmbyViewRegistration()
+      ..stageTwoSubtitles = ((_) => subtitles);
+    final entry = EmbyViewEntry(
+      preferences: _Preferences(),
+      accounts: accounts,
+      host: host,
+      registration: registration,
+      createSession: (account) => _session(account.current!.id),
+    );
+
+    // Before sign-in
+    expect(entry.services.host, same(host));
+    await entry.ready;
+    expect(entry.services.host, same(host));
+
+    // Signed in
+    accounts.emit(_signedIn('a'));
+    await pumpEventQueue();
+    expect(entry.services.signedIn, isTrue);
+    expect(entry.services.host, same(host));
+
+    // Account switch
+    accounts.emit(const ev.AccountSnapshot(phase: ev.AccountPhase.switching));
+    expect(entry.services.host, same(host));
+    accounts.emit(_signedIn('b'));
+    await pumpEventQueue();
+    expect(entry.services.host, same(host));
+
+    // Release & close
+    await entry.releaseCurrentSession();
+    expect(entry.services.host, same(host));
+    await entry.close();
+    expect(entry.services.host, same(host));
+    entry.dispose();
+    await accounts.controller.close();
+  });
+
+  testWidgets('TV host and tvPlayer preserve services.host even under EvTvQa wrapping', (tester) async {
+    addTearDown(EvTvQa.resetForTest);
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final host = _FakeHost(
+      const ev.EmbyViewHostSnapshot(
+        launcherName: 'SOFALUD',
+        exitsToLauncher: true,
+        gamepadPrimary: true,
+      ),
+    );
+    final accounts = _Accounts(_signedIn('a'));
+    final data = _TvData();
+    final playback = _TvPlayback();
+    final subtitles = _Subtitles();
+    final services = ev.EmbyViewServices(
+      preferences: _Preferences(),
+      accounts: accounts,
+      sessionId: 'session-a',
+      data: data,
+      playback: playback,
+      immersion: _Immersion(),
+      subtitles: subtitles,
+      host: host,
+    );
+
+    // Activate a visualOnly QA run with theme override so EvTvQa.servicesFor wraps services.
+    final visualCaseId = EvTvQa.cases.entries.firstWhere((e) => e.value.visualOnly).key;
+    EvTvQa.startLaunch(EvTvQaLaunch(caseId: visualCaseId, theme: ev.ThemeMode.paper));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => embyViewTvRegistration.tvPlayer!(
+            context,
+            _TvSession(const ev.PlayTarget(itemId: 'm1', startAt: Duration.zero)),
+          ),
+        ),
+      ),
+    );
+    // Verify tvPlayer with EvTvScope preserves host after _TvQaUnwrapSubtitles.
+    ev.EmbyViewServices? capturedPlayerServices;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: EvTvScope(
+          services: services,
+          nav: EvTvNavController(),
+          holdScroll: EvTvHoldScrollController(),
+          requestTopBarFocus: () {},
+          reportActivity: () {},
+          child: Builder(
+            builder: (context) {
+              final widget = embyViewTvRegistration.tvPlayer!(
+                context,
+                _TvSession(const ev.PlayTarget(itemId: 'm1', startAt: Duration.zero)),
+              ) as EvTvQaPlayerHost;
+              capturedPlayerServices = widget.services;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      ),
+    );
+    expect(capturedPlayerServices?.host, same(host));
+    await accounts.controller.close();
+  });
+
+  test('parseEmbyViewLaunchArgs and WindowsEmbyViewHost handle initial, relaunch, and exit order', () async {
+    final parsed1 = parseEmbyViewLaunchArgs([
+      r'C:\Users\me\EmbyView.exe',
+      '--launcher=SOFALUD',
+      '--tv-qa=case=home&theme=paper&fake=1',
+    ]);
+    expect(parsed1.launcherName, 'SOFALUD');
+    expect(parsed1.tvQa?.caseId, 'home');
+    expect(parsed1.tvQa?.theme, ev.ThemeMode.paper);
+    expect(parsed1.tvQa?.fake, isTrue);
+
+    final parsed2 = parseEmbyViewLaunchArgs([
+      '--launcher',
+      'BigPicture',
+      'embyview://tv-qa?case=detail&item=42',
+    ]);
+    expect(parsed2.launcherName, 'BigPicture');
+    expect(parsed2.tvQa?.caseId, 'detail');
+    expect(parsed2.tvQa?.itemId, '42');
+
+    final parsed3 = parseEmbyViewLaunchArgs([
+      '--launcher=',
+      'moonfin://tv-qa?case=search',
+    ]);
+    expect(parsed3.launcherName, isNull);
+    expect(parsed3.tvQa?.caseId, 'search');
+
+    const channel = MethodChannel('embyview/windows_host_test');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final methodCalls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      methodCalls.add(call);
+      if (call.method == 'getLaunchArgs') {
+        return <String>['--launcher=SOFALUD', '--tv-qa=case=home'];
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final qaLaunches = <EvTvQaLaunch>[];
+    var normalRelaunches = 0;
+    final exitOrder = <String>[];
+
+    final host = WindowsEmbyViewHost(
+      channel: channel,
+      bridgeFactory: (onInput) => DesktopGamepadBridge(
+        events: const Stream.empty(),
+        connectionEvents: const Stream.empty(),
+        listGamepads: () async => const [],
+        onGamepadInput: onInput,
+      ),
+      closeActivePlayer: () async => exitOrder.add('player'),
+      closeEntry: () async => exitOrder.add('entry'),
+      prepareForExit: () async => exitOrder.add('prepareForExit'),
+      onTvQaLaunch: qaLaunches.add,
+      onNormalRelaunch: () => normalRelaunches++,
+      exitStepTimeout: const Duration(milliseconds: 200),
+    );
+
+    host.start();
+    await host.initialLaunchArgsReady;
+
+    expect(host.exitsToLauncher, isTrue);
+    expect(host.gamepadPrimary, isTrue);
+    expect(host.launcherName, 'SOFALUD');
+    expect(host.gamepadProfile, ev.EvGamepadProfile.ds5);
+    expect(qaLaunches.map((l) => l.caseId), ['home']);
+    expect(normalRelaunches, 0);
+
+    // Secondary normal launch via onLaunchArgs clears QA and refreshes launcher.
+    final codec = const StandardMethodCodec();
+    await messenger.handlePlatformMessage(
+      channel.name,
+      codec.encodeMethodCall(const MethodCall('onLaunchArgs', <String>['--launcher=Standalone'])),
+      (_) {},
+    );
+    expect(host.launcherName, 'Standalone');
+    expect(host.gamepadProfile, ev.EvGamepadProfile.xbox);
+    expect(normalRelaunches, 1);
+
+    // Graceful exit order: player -> entry -> prepareForExit -> exitProcess({'code': 0}).
+    await host.exit();
+    expect(exitOrder, ['player', 'entry', 'prepareForExit']);
+    final exitCall = methodCalls.where((c) => c.method == 'exitProcess').single;
+    expect(exitCall.arguments, {'code': 0});
+  });
+
+  testWidgets('EmbyViewAutoHideCursor starts hidden, reveals on mouse move, hides after 3s or gamepad input', (tester) async {
+    final gamepadInputs = StreamController<void>.broadcast();
+    addTearDown(gamepadInputs.close);
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: EmbyViewAutoHideCursor(
+          gamepadInputEvents: gamepadInputs.stream,
+          child: const SizedBox(width: 400, height: 400),
+        ),
+      ),
+    );
+
+    MouseCursor currentCursor() =>
+        tester.widget<MouseRegion>(find.byType(MouseRegion)).cursor;
+
+    // Starts hidden.
+    expect(currentCursor(), SystemMouseCursors.none);
+
+    // Mouse hover reveals cursor.
+    final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await gesture.addPointer(location: const Offset(100, 100));
+    await gesture.moveTo(const Offset(120, 120));
+    await tester.pump();
+    expect(currentCursor(), SystemMouseCursors.basic);
+
+    // Still visible before 3 seconds.
+    await tester.pump(const Duration(seconds: 2, milliseconds: 900));
+    expect(currentCursor(), SystemMouseCursors.basic);
+
+    // Hidden after 3 seconds idle.
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(currentCursor(), SystemMouseCursors.none);
+
+    // Reveal again, then gamepad input hides immediately.
+    await gesture.moveTo(const Offset(140, 140));
+    await tester.pump();
+    expect(currentCursor(), SystemMouseCursors.basic);
+
+    gamepadInputs.add(null);
+    await tester.pump();
+    await tester.pump();
+    expect(currentCursor(), SystemMouseCursors.none);
+
+    await gesture.removePointer();
+  });
+}
+
+class _FakeHost implements ev.EmbyViewHost {
+  _FakeHost(this.snapshot);
+
+  @override
+  final ev.EmbyViewHostSnapshot snapshot;
+
+  @override
+  Stream<ev.EmbyViewHostSnapshot> get changes => const Stream.empty();
+
+  @override
+  String? get launcherName => snapshot.launcherName;
+
+  @override
+  bool get exitsToLauncher => snapshot.exitsToLauncher;
+
+  @override
+  bool get gamepadPrimary => snapshot.gamepadPrimary;
+
+  @override
+  ev.EvGamepadProfile get gamepadProfile => snapshot.gamepadProfile;
+
+  @override
+  bool get gamepadConnected => snapshot.gamepadConnected;
+
+  @override
+  Future<void> exit() async {}
 }
 
 class _FakeTvLoginBackend implements EvLoginBackend {

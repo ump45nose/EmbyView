@@ -4,8 +4,10 @@
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
 
+#include <cstdint>
 #include <cwchar>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -17,6 +19,54 @@ std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
 
 // Posted after a nested WM_SIZE. WM_APP + 1 is native_game's.
 constexpr UINT kResyncViewMessage = WM_APP + 2;
+// Posted by embyview/windows_host exitProcess so teardown runs outside the
+// engine's MethodChannel dispatch stack.
+constexpr UINT kExitProcessMessage = WM_APP + 3;
+// WM_COPYDATA tag carrying newline-delimited UTF-8 launch arguments from a
+// secondary single-instance activation.
+constexpr ULONG_PTR kLaunchArgsCopyDataTag = 0x45564C41;
+
+std::vector<std::string> SplitLaunchArgsPayload(const std::string& payload) {
+  std::vector<std::string> args;
+  if (payload.empty()) {
+    return args;
+  }
+  size_t start = 0;
+  while (start <= payload.size()) {
+    const size_t newline_pos = payload.find('\n', start);
+    if (newline_pos == std::string::npos) {
+      args.push_back(payload.substr(start));
+      break;
+    }
+    args.push_back(payload.substr(start, newline_pos - start));
+    start = newline_pos + 1;
+  }
+  return args;
+}
+
+int ParseExitCodeArgument(const flutter::EncodableValue* arguments) {
+  if (arguments == nullptr) {
+    return 0;
+  }
+  if (const auto* int_val = std::get_if<int32_t>(arguments)) {
+    return static_cast<int>(*int_val);
+  }
+  if (const auto* int64_val = std::get_if<int64_t>(arguments)) {
+    return static_cast<int>(*int64_val);
+  }
+  if (const auto* map_val = std::get_if<flutter::EncodableMap>(arguments)) {
+    const auto it = map_val->find(flutter::EncodableValue("code"));
+    if (it != map_val->end()) {
+      if (const auto* int_val = std::get_if<int32_t>(&it->second)) {
+        return static_cast<int>(*int_val);
+      }
+      if (const auto* int64_val = std::get_if<int64_t>(&it->second)) {
+        return static_cast<int>(*int64_val);
+      }
+    }
+  }
+  return 0;
+}
 
 // Heartbeat that keeps the HDR companion windows in position - see the
 // WM_TIMER note in RouteMessage. The id is 'HD', chosen not to collide with
@@ -226,8 +276,9 @@ bool SetHdrStateForWindow(HWND hwnd, bool enabled) {
 
 }  // namespace
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project,
+                             std::vector<std::string> launch_args)
+    : project_(project), launch_args_(std::move(launch_args)) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -318,6 +369,38 @@ bool FlutterWindow::OnCreate() {
         result->NotImplemented();
       });
 
+  windows_host_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "embyview/windows_host",
+          &flutter::StandardMethodCodec::GetInstance());
+
+  windows_host_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& method_call,
+             std::unique_ptr<
+                 flutter::MethodResult<flutter::EncodableValue>> result) {
+        const auto& method = method_call.method_name();
+
+        if (method == "getLaunchArgs") {
+          result->Success(flutter::EncodableValue(BuildLaunchArgsPayload()));
+          return;
+        }
+
+        if (method == "exitProcess") {
+          const int exit_code = ParseExitCodeArgument(method_call.arguments());
+          result->Success();
+          HWND hwnd = GetHandle();
+          if (hwnd != nullptr) {
+            ::PostMessageW(hwnd, kExitProcessMessage,
+                           static_cast<WPARAM>(exit_code), 0);
+          } else {
+            ::PostQuitMessage(exit_code);
+          }
+          return;
+        }
+
+        result->NotImplemented();
+      });
+
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -352,6 +435,7 @@ void FlutterWindow::UpdateHdrSyncTimer() {
 void FlutterWindow::OnDestroy() {
   KillTimer(GetHandle(), kHdrSyncTimerId);
   hdr_sync_timer_running_ = false;
+  windows_host_channel_ = nullptr;
   hdr_overlay_ = nullptr;
   hdr_video_ = nullptr;
 
@@ -370,10 +454,52 @@ void FlutterWindow::SizeChildToClientArea() {
   SizeChildContent(frame.right, frame.bottom);
 }
 
+flutter::EncodableList FlutterWindow::BuildLaunchArgsPayload() const {
+  flutter::EncodableList payload;
+  payload.reserve(launch_args_.size());
+  for (const auto& arg : launch_args_) {
+    payload.emplace_back(arg);
+  }
+  return payload;
+}
+
+void FlutterWindow::HandleLaunchArgsCopyData(const COPYDATASTRUCT* copy_data) {
+  std::string raw_payload;
+  if (copy_data != nullptr && copy_data->lpData != nullptr &&
+      copy_data->cbData > 0) {
+    raw_payload.assign(static_cast<const char*>(copy_data->lpData),
+                       static_cast<size_t>(copy_data->cbData));
+  }
+  launch_args_ = SplitLaunchArgsPayload(raw_payload);
+
+  HWND hwnd = GetHandle();
+  if (hwnd != nullptr) {
+    if (::IsIconic(hwnd)) {
+      ::ShowWindow(hwnd, SW_RESTORE);
+    } else {
+      ::ShowWindow(hwnd, SW_SHOW);
+    }
+    ::SetForegroundWindow(hwnd);
+  }
+
+  if (windows_host_channel_) {
+    windows_host_channel_->InvokeMethod(
+        "onLaunchArgs",
+        std::make_unique<flutter::EncodableValue>(BuildLaunchArgsPayload()));
+  }
+}
+
 LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == kExitProcessMessage) {
+    const int exit_code = static_cast<int>(wparam);
+    SetQuitOnClose(false);
+    Destroy();
+    ::PostQuitMessage(exit_code);
+    return 0;
+  }
   if (message == kResyncViewMessage) {
     SizeChildToClientArea();
     return 0;
@@ -409,6 +535,49 @@ LRESULT
 FlutterWindow::RouteMessage(HWND hwnd, UINT const message,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
+  if (message == WM_COPYDATA && lparam != 0) {
+    const auto* copy_data = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
+    if (copy_data->dwData == kLaunchArgsCopyDataTag) {
+      HandleLaunchArgsCopyData(copy_data);
+      return TRUE;
+    }
+  }
+
+  // Keep the runner locked to borderless fullscreen so Dart's window_manager
+  // geometry restoration cannot flash a 1280x720 titled frame or trigger a
+  // secondary swapchain rebuild.
+  if (message == WM_STYLECHANGING &&
+      wparam == static_cast<WPARAM>(GWL_STYLE) && lparam != 0) {
+    auto* style_struct = reinterpret_cast<STYLESTRUCT*>(lparam);
+    style_struct->styleNew =
+        (style_struct->styleNew &
+         ~static_cast<DWORD>(WS_CAPTION | WS_THICKFRAME)) |
+        static_cast<DWORD>(WS_POPUP);
+    return 0;
+  }
+
+  if (message == WM_WINDOWPOSCHANGING && lparam != 0 && !::IsIconic(hwnd)) {
+    auto* window_pos = reinterpret_cast<WINDOWPOS*>(lparam);
+    const bool hiding = (window_pos->flags & SWP_HIDEWINDOW) != 0;
+    const bool wants_move_or_size =
+        (window_pos->flags & (SWP_NOMOVE | SWP_NOSIZE)) !=
+        (SWP_NOMOVE | SWP_NOSIZE);
+    if (!hiding && wants_move_or_size) {
+      HMONITOR monitor = ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+      MONITORINFO monitor_info = {};
+      monitor_info.cbSize = sizeof(monitor_info);
+      if (monitor != nullptr && ::GetMonitorInfoW(monitor, &monitor_info)) {
+        window_pos->x = static_cast<int>(monitor_info.rcMonitor.left);
+        window_pos->y = static_cast<int>(monitor_info.rcMonitor.top);
+        window_pos->cx = static_cast<int>(monitor_info.rcMonitor.right -
+                                          monitor_info.rcMonitor.left);
+        window_pos->cy = static_cast<int>(monitor_info.rcMonitor.bottom -
+                                          monitor_info.rcMonitor.top);
+        window_pos->flags &= ~static_cast<UINT>(SWP_NOMOVE | SWP_NOSIZE);
+      }
+    }
+  }
+
   // Ahead of the plugin dispatch, deliberately: the registered-delegate chain
   // stops at the first plugin that claims a message, and window_manager
   // registers before these windows exist, so a delegate never sees

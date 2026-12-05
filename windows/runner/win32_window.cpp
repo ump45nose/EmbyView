@@ -128,16 +128,37 @@ bool Win32Window::Create(const std::wstring& title,
   const wchar_t* window_class =
       WindowClassRegistrar::GetInstance()->GetWindowClass();
 
-  const POINT target_point = {static_cast<LONG>(origin.x),
-                              static_cast<LONG>(origin.y)};
-  HMONITOR monitor = MonitorFromPoint(target_point, MONITOR_DEFAULTTONEAREST);
-  UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
-  double scale_factor = dpi / 96.0;
+  const POINT primary_point = {0, 0};
+  HMONITOR monitor = MonitorFromPoint(primary_point, MONITOR_DEFAULTTOPRIMARY);
+  MONITORINFO monitor_info = {};
+  monitor_info.cbSize = sizeof(monitor_info);
+
+  int x = 0;
+  int y = 0;
+  int width = 0;
+  int height = 0;
+  if (monitor != nullptr && GetMonitorInfoW(monitor, &monitor_info)) {
+    x = static_cast<int>(monitor_info.rcMonitor.left);
+    y = static_cast<int>(monitor_info.rcMonitor.top);
+    width = static_cast<int>(monitor_info.rcMonitor.right -
+                             monitor_info.rcMonitor.left);
+    height = static_cast<int>(monitor_info.rcMonitor.bottom -
+                              monitor_info.rcMonitor.top);
+  } else {
+    UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
+    double scale_factor = dpi / 96.0;
+    x = Scale(static_cast<int>(origin.x), scale_factor);
+    y = Scale(static_cast<int>(origin.y), scale_factor);
+    width = Scale(static_cast<int>(size.width), scale_factor);
+    height = Scale(static_cast<int>(size.height), scale_factor);
+  }
+
+  constexpr DWORD kBorderlessFullscreenStyle =
+      WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX;
 
   HWND window = CreateWindow(
-      window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
-      Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
-      Scale(size.width, scale_factor), Scale(size.height, scale_factor),
+      window_class, title.c_str(), kBorderlessFullscreenStyle,
+      x, y, width, height,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
 
   if (!window) {

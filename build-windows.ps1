@@ -4,7 +4,9 @@ param(
   [ValidateSet('x64', 'arm64')]
   [string]$Architecture = 'x64',
 
-  [switch]$Store
+  [switch]$Store,
+
+  [switch]$SkipClean
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,6 +40,9 @@ function Get-IsccPath {
       }
     }
   }
+
+  $isccCmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+  if ($isccCmd) { return $isccCmd.Source }
 
   throw "ISCC.exe not found. Install Inno Setup 6 first."
 }
@@ -245,7 +250,7 @@ function Copy-VcRuntimeDlls {
   Write-Host "Bundled Visual C++ runtime from $($crtDir.FullName)"
 }
 
-function Get-AppVersion {
+function Get-AppVersionInfo {
   $pubspecPath = Join-Path $repoRoot "pubspec.yaml"
   if (-not (Test-Path $pubspecPath)) {
     throw "pubspec.yaml not found at $pubspecPath"
@@ -257,12 +262,51 @@ function Get-AppVersion {
   }
 
   $fullVersion = ($versionLine -split ':', 2)[1].Trim()
-  $appVersion = ($fullVersion -split '\+', 2)[0].Trim()
+  $parts = $fullVersion -split '\+', 2
+  $appVersion = $parts[0].Trim()
   if ([string]::IsNullOrWhiteSpace($appVersion)) {
     throw "Invalid version value in pubspec.yaml: $fullVersion"
   }
 
-  return $appVersion
+  if ($parts.Count -lt 2 -or [string]::IsNullOrWhiteSpace($parts[1])) {
+    throw "Missing monotonic +buildNumber in pubspec.yaml version: $fullVersion"
+  }
+
+  $parsedBuild = 0
+  if (-not [int]::TryParse($parts[1].Trim(), [ref]$parsedBuild) -or $parsedBuild -lt 0) {
+    throw "Invalid integer buildNumber in pubspec.yaml version: $fullVersion"
+  }
+
+  if ($parsedBuild -ge 30000000 -and ($parsedBuild - 30000000) -le 65535) {
+    $winBuildPart = $parsedBuild - 30000000
+  } elseif ($parsedBuild -gt 65535) {
+    $winBuildPart = 65535
+  } else {
+    $winBuildPart = $parsedBuild
+  }
+
+  $normalized = Get-NormalizedVersion $appVersion
+  $winFileVersion = "$($normalized.Major).$($normalized.Minor).$($normalized.Build).$winBuildPart"
+
+  return [PSCustomObject]@{
+    AppVersion     = $appVersion
+    BuildNumber    = $parsedBuild
+    WinFileVersion = $winFileVersion
+  }
+}
+
+function Get-GitCommit {
+  $gitCmd = Get-Command git -ErrorAction SilentlyContinue
+  if (-not $gitCmd) {
+    throw "git not found. Install Git or add it to PATH."
+  }
+
+  $commit = (& $gitCmd.Source rev-parse --short HEAD | Out-String).Trim()
+  if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($commit)) {
+    throw "Failed to resolve short git commit via 'git rev-parse --short HEAD'."
+  }
+
+  return $commit
 }
 
 function Invoke-CheckedCommand {
@@ -281,6 +325,8 @@ function Invoke-CheckedCommand {
 function New-InnoScript {
   param(
     [string]$AppVersion,
+    [int]$BuildNumber,
+    [string]$WinFileVersion,
     [string]$InstallerBaseName,
     [string]$OutputDir,
     [string]$IconPath,
@@ -301,17 +347,19 @@ function New-InnoScript {
   }
 
   $iss = @"
-#define MyAppName "Moonfin"
-#define MyAppVersion "$AppVersion"
-#define MyAppPublisher "Moonfin"
-#define MyAppExeName "moonfin.exe"
+#define MyAppName "EmbyView"
+#define MyAppVersion "$AppVersion+$BuildNumber"
+#define MyAppPublisher "EmbyView"
+#define MyAppExeName "EmbyView.exe"
 
 [Setup]
-AppId={{2B684544-2B56-47BE-B52F-6F7A94BCA4E1}
+AppId={{8E4F3A21-6C7B-4D9E-9A12-5B3E7C8D4F01}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+VersionInfoVersion=$WinFileVersion
+VersionInfoTextVersion=$AppVersion+$BuildNumber
 AppPublisher={#MyAppPublisher}
-DefaultDirName={autopf}\Moonfin
+DefaultDirName={localappdata}\Programs\EmbyView
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=$OutputDir
@@ -320,9 +368,8 @@ SetupIconFile=$IconPath
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-PrivilegesRequired=admin
-PrivilegesRequiredOverridesAllowed=dialog
-UsePreviousPrivileges=yes
+PrivilegesRequired=lowest
+CloseApplications=yes
 ArchitecturesAllowed=$archesAllowed
 ArchitecturesInstallIn64BitMode=$archesInstallIn64Bit
 
@@ -340,10 +387,55 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\EmbyView.exe"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\EmbyView.exe"; ValueType: string; ValueName: "Path"; ValueData: "{app}"
+Root: HKCU; Subkey: "Software\EmbyView"; ValueType: dword; ValueName: "BuildNumber"; ValueData: "$BuildNumber"; Flags: uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\embyview"; Flags: dontcreatekey uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\moonfin"; Flags: dontcreatekey uninsdeletekey
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function HasCommandLineSwitch(const SwitchName: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+  begin
+    if CompareText(ParamStr(I), SwitchName) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+function InitializeSetup(): Boolean;
+var
+  InstalledBuild: Cardinal;
+  IncomingBuild: Cardinal;
+begin
+  Result := True;
+  IncomingBuild := $BuildNumber;
+  if RegQueryDWordValue(HKCU, 'Software\EmbyView', 'BuildNumber', InstalledBuild) then
+  begin
+    if (InstalledBuild > IncomingBuild) and (not HasCommandLineSwitch('/ALLOWDOWNGRADE')) then
+    begin
+      if not WizardSilent then
+      begin
+        MsgBox(
+          'A newer build of EmbyView (build ' + IntToStr(InstalledBuild) +
+          ') is already installed. Downgrading to build ' + IntToStr(IncomingBuild) +
+          ' is not allowed unless /ALLOWDOWNGRADE is specified.',
+          mbError, MB_OK
+        );
+      end;
+      Result := False;
+    end;
+  end;
+end;
 "@
 
   Set-Content -Path $IssPath -Value $iss -Encoding UTF8
@@ -355,38 +447,56 @@ if ($Store) {
 } else {
   $isccExe = Get-IsccPath
 }
-$appVersion = Get-AppVersion
-# x64 keeps the original "Moonfin_Windows_v<version>" name; arm64 follows the same
-# scheme with a "WindowsARM64" platform token.
+$versionInfo = Get-AppVersionInfo
+$appVersion = $versionInfo.AppVersion
+$buildNumber = $versionInfo.BuildNumber
+$winFileVersion = $versionInfo.WinFileVersion
+$gitCommit = Get-GitCommit
+
 if ($Architecture -eq 'arm64') {
-  $installerBaseName = "Moonfin_WindowsARM64_v$appVersion"
+  $installerBaseName = "EmbyView_WindowsARM64_v$appVersion"
 } else {
-  $installerBaseName = "Moonfin_Windows_v$appVersion"
+  $installerBaseName = "EmbyView_Windows_v$appVersion"
 }
-# Named outside Moonfin_* so the release job doesn't attach it, since an
+# Named outside EmbyView_* so the release job doesn't attach it, since an
 # unsigned MSIX only installs through the Store.
-$storePackageBaseName = $installerBaseName -replace '^Moonfin_', 'MoonfinStore_'
+$storePackageBaseName = $installerBaseName -replace '^EmbyView_', 'EmbyViewStore_'
 $distributionChannel = if ($Store) { 'msstore' } else { 'windows' }
 
 Push-Location $repoRoot
 try {
-  Write-Host "Moonfin version: $appVersion (target: $Architecture)"
+  Write-Host "EmbyView version: $appVersion+$buildNumber (WinFileVersion: $winFileVersion, commit: $gitCommit, target: $Architecture)"
 
   Assert-ToolchainVersions -FlutterExe $flutterExe
 
   Initialize-LibarchiveForWindows -Triplet $vcpkgTriplet
 
-  Write-Host "Cleaning previous Flutter outputs..."
-  Invoke-CheckedCommand -Name "flutter clean" -FilePath $flutterExe -Arguments @("clean")
+  if (-not $SkipClean) {
+    Write-Host "Cleaning previous Flutter outputs..."
+    Invoke-CheckedCommand -Name "flutter clean" -FilePath $flutterExe -Arguments @("clean")
+  } else {
+    Write-Host "Skipping flutter clean (-SkipClean specified)."
+  }
 
   Write-Host "Resolving Dart and Flutter packages..."
-  Invoke-CheckedCommand -Name "flutter pub get" -FilePath $flutterExe -Arguments @("pub", "get")
+  $pubGetArgs = @("pub", "get")
+  if (Test-Path (Join-Path $repoRoot "pubspec.lock")) {
+    $pubGetArgs += "--enforce-lockfile"
+  }
+  Invoke-CheckedCommand -Name "flutter pub get" -FilePath $flutterExe -Arguments $pubGetArgs
 
   Write-Host "Building Windows $Architecture release..."
-  Invoke-CheckedCommand -Name "flutter build windows" -FilePath $flutterExe -Arguments @("build", "windows", "--release", "--dart-define=DISTRIBUTION_CHANNEL=$distributionChannel")
+  Invoke-CheckedCommand -Name "flutter build windows" -FilePath $flutterExe -Arguments @(
+    "build", "windows", "--release",
+    "--build-name=$appVersion",
+    "--build-number=$buildNumber",
+    "--dart-define=EMBYVIEW_VERSION=$appVersion",
+    "--dart-define=EMBYVIEW_COMMIT=$gitCommit",
+    "--dart-define=DISTRIBUTION_CHANNEL=$distributionChannel"
+  )
 
   $releaseDir = Join-Path $repoRoot "build\windows\$Architecture\runner\Release"
-  $releaseExe = Join-Path $releaseDir "moonfin.exe"
+  $releaseExe = Join-Path $releaseDir "EmbyView.exe"
   if (-not (Test-Path $releaseExe)) {
     throw "Missing release binary: $releaseExe"
   }
@@ -419,7 +529,7 @@ try {
 
   $outputDir = Join-Path $repoRoot "build\windows\installer"
   $iconPath = Join-Path $repoRoot "windows\runner\resources\app_icon.ico"
-  $issPath = Join-Path $outputDir "moonfin.generated.iss"
+  $issPath = Join-Path $outputDir "embyview.generated.iss"
   $outputExe = Join-Path $outputDir "$installerBaseName.exe"
   $rootExe = Join-Path $repoRoot "$installerBaseName.exe"
 
@@ -429,7 +539,16 @@ try {
     throw "Missing app icon: $iconPath"
   }
 
-  New-InnoScript -AppVersion $appVersion -InstallerBaseName $installerBaseName -OutputDir $outputDir -IconPath $iconPath -ReleaseDir $releaseDir -IssPath $issPath -Architecture $Architecture
+  New-InnoScript `
+    -AppVersion $appVersion `
+    -BuildNumber $buildNumber `
+    -WinFileVersion $winFileVersion `
+    -InstallerBaseName $installerBaseName `
+    -OutputDir $outputDir `
+    -IconPath $iconPath `
+    -ReleaseDir $releaseDir `
+    -IssPath $issPath `
+    -Architecture $Architecture
 
   Write-Host "Building installer EXE..."
   Invoke-CheckedCommand -Name "ISCC" -FilePath $isccExe -Arguments @($issPath)
