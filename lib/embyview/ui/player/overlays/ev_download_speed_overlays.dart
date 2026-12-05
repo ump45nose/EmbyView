@@ -25,7 +25,7 @@ Color evDownloadSpeedArrowColor(
       bytesPerSec < _kLowSpeedThresholdBytesPerSec) {
     return pal.accent;
   }
-  return pal.isPaper ? const Color(0xFF5F7346) : const Color(0xFF7BE0A5);
+  return const Color(0xFF7BE0A5);
 }
 
 /// Shared inner readout pairing a tinted downward half-arrow (`⇂`) with a
@@ -304,20 +304,19 @@ class _EvBufferingPillState extends State<EvBufferingPill>
     final theme = EvTheme.of(context);
     final scale = EvScale.of(context);
     final pal = EvPanelPalette.of(theme);
-    final isPaper = pal.isPaper;
     final speedLabel = widget.displayMode == DownloadSpeedDisplayMode.off
         ? null
         : evFormatDownloadSpeed(widget.bytesPerSec);
     final message = speedLabel != null ? '正在缓冲 · $speedLabel' : '正在缓冲';
-    final pillRadius = BorderRadius.circular(999);
+    final cardRadius = BorderRadius.circular(scale.rem(1.125));
 
     final surface = DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: pillRadius,
+        borderRadius: cardRadius,
         boxShadow: pal.softShadow(scale),
       ),
       child: ClipRRect(
-        borderRadius: pillRadius,
+        borderRadius: cardRadius,
         child: BackdropFilter(
           filter: ui.ImageFilter.blur(
             sigmaX: pal.blurSigma,
@@ -325,32 +324,32 @@ class _EvBufferingPillState extends State<EvBufferingPill>
           ),
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: isPaper ? pal.glassBg : const Color(0x7528282E),
-              borderRadius: pillRadius,
+              color: const Color(0x7528282E),
+              borderRadius: cardRadius,
               border: Border.all(color: pal.glassBorder, width: 1),
             ),
             child: Stack(
               fit: StackFit.passthrough,
               children: [
-                if (!isPaper)
-                  const Positioned(
-                    left: 16,
-                    right: 16,
-                    top: 0,
-                    height: 1,
-                    child: ColoredBox(color: Color(0x24FFFFFF)),
-                  ),
+                const Positioned(
+                  left: 16,
+                  right: 16,
+                  top: 0,
+                  height: 1,
+                  child: ColoredBox(color: Color(0x24FFFFFF)),
+                ),
                 Padding(
                   padding: EdgeInsets.symmetric(
-                    horizontal: scale.rem(1.0),
-                    vertical: scale.rem(0.5625),
+                    horizontal: scale.rem(1.25),
+                    vertical: scale.rem(0.95),
                   ),
-                  child: Row(
+                  child: Column(
                     mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       SizedBox(
-                        width: scale.rem(0.95),
-                        height: scale.rem(0.95),
+                        width: scale.rem(1.85),
+                        height: scale.rem(1.85),
                         child: AnimatedBuilder(
                           animation: _spinCtrl,
                           builder: (_, _) => CustomPaint(
@@ -362,21 +361,19 @@ class _EvBufferingPillState extends State<EvBufferingPill>
                           ),
                         ),
                       ),
-                      SizedBox(width: scale.rem(0.5)),
-                      Flexible(
-                        child: Text(
-                          message,
-                          maxLines: 1,
-                          softWrap: false,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme
-                              .bodyStyle(
-                                scale.rem(0.875),
-                                fontWeight: FontWeight.w500,
-                                color: pal.ink,
-                              )
-                              .copyWith(fontFeatures: _kTabular),
-                        ),
+                      SizedBox(height: scale.rem(0.55)),
+                      Text(
+                        message,
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme
+                            .bodyStyle(
+                              scale.rem(0.875),
+                              fontWeight: FontWeight.w500,
+                              color: pal.ink,
+                            )
+                            .copyWith(fontFeatures: _kTabular),
                       ),
                     ],
                   ),
@@ -390,33 +387,25 @@ class _EvBufferingPillState extends State<EvBufferingPill>
 
     return IgnorePointer(
       child: Align(
-        alignment: Alignment.topCenter,
-        child: AnimatedPadding(
-          duration: const Duration(milliseconds: 220),
-          curve: EvCurves.soft,
-          padding: EdgeInsets.only(
-            top: widget.toastVisible ? scale.rem(8.5) : scale.rem(5.5),
+        alignment: Alignment.center,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: math.max(0.0, scale.size.width - scale.gutter * 2),
           ),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: math.max(0.0, scale.size.width - scale.gutter * 2),
-            ),
-            child: AnimatedOpacity(
-              key: const Key('ev_player_buffering_opacity'),
-              opacity: widget.visible ? 1.0 : 0.0,
+          child: AnimatedOpacity(
+            key: const Key('ev_player_buffering_opacity'),
+            opacity: widget.visible ? 1.0 : 0.0,
+            duration: const Duration(milliseconds: 240),
+            curve: EvCurves.soft,
+            child: AnimatedContainer(
+              key: const Key('ev_player_buffering_pill'),
               duration: const Duration(milliseconds: 240),
-              curve: EvCurves.soft,
-              child: AnimatedContainer(
-                key: const Key('ev_player_buffering_pill'),
-                duration: const Duration(milliseconds: 240),
-                curve: const Cubic(0.2, 0.8, 0.2, 1.0),
-                transform: widget.visible
-                    ? Matrix4.identity()
-                    : (Matrix4.translationValues(0.0, -scale.rem(0.45), 0.0)
-                        ..multiply(Matrix4.diagonal3Values(0.96, 0.96, 1.0))),
-                transformAlignment: Alignment.center,
-                child: surface,
-              ),
+              curve: const Cubic(0.2, 0.8, 0.2, 1.0),
+              transform: widget.visible
+                  ? Matrix4.identity()
+                  : Matrix4.diagonal3Values(0.94, 0.94, 1.0),
+              transformAlignment: Alignment.center,
+              child: surface,
             ),
           ),
         ),

@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
+import 'package:moonfin/embyview/ui/player/controls/ev_track_language.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
 /// Audio track selection tab inside [EvPlayerPanel].
@@ -27,6 +28,15 @@ class EvAudioTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context), pal = EvPanelPalette.of(t);
     final tracks = snapshot.audioTracks;
+    final displayInfos = evDisambiguateTracks(
+      tracks,
+      baseTitleOf: (tr) {
+        final lang = evTrackLanguage(tr.language, tr.name);
+        if (lang.code != null && lang.title.isNotEmpty) return lang.title;
+        return tr.name.trim().isNotEmpty ? tr.name.trim() : lang.title;
+      },
+      formatKeyOf: (tr) => (tr.format ?? '').trim().toLowerCase(),
+    );
     String? firstNonCommentaryId;
     for (final tr in tracks) {
       if (!_isCommentary(tr)) {
@@ -44,8 +54,10 @@ class EvAudioTab extends StatelessWidget {
           child: tracks.isEmpty
               ? Padding(padding: EdgeInsets.all(s.rem(0.875)), child: Text('无可选音轨', style: t.bodyStyle(s.rem(0.875), color: pal.subInk)))
               : Column(mainAxisSize: MainAxisSize.min, children: [
-                  for (final track in tracks) ...[
+                  for (var i = 0; i < tracks.length; i++) ...[
                     Builder(builder: (_) {
+                      final track = tracks[i];
+                      final info = displayInfos[i];
                       final commentary = _isCommentary(track);
                       final isOriginal = !commentary && (track.id == firstNonCommentaryId || track.name.contains('原声'));
                       final selected = track.id == snapshot.selectedAudioId;
@@ -56,11 +68,18 @@ class EvAudioTab extends StatelessWidget {
                           : (isOriginal ? EvIcons.audio : EvIcons.vol);
                       final iconColor = selected
                           ? pal.ink
-                          : (pal.isPaper ? const Color(0xFF3D3D3A) : const Color.fromRGBO(245, 245, 247, 0.64));
+                          : const Color.fromRGBO(245, 245, 247, 0.64);
                       return EvPanelTrackRow(
                         key: Key('ev_audio_track_${track.id}'),
                         selected: selected,
-                        title: track.name,
+                        title: info.semanticLabel,
+                        titleWidget: EvTrackTitleRow(
+                          title: info.baseTitle,
+                          ordinal: info.ordinal,
+                          extra: info.extra,
+                          fontSize: s.font(1.0),
+                          fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                        ),
                         subtitleWidget: (roleTag != null || tech.isNotEmpty)
                             ? Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -88,7 +107,7 @@ class EvAudioTab extends StatelessWidget {
                               icon,
                               size: s.rem(1.25),
                               color: iconColor,
-                              active: selected || pal.isPaper,
+                              active: selected,
                             ),
                           ),
                         ),
@@ -160,7 +179,7 @@ class EvVideoTab extends StatelessWidget {
     Widget stat(String label, String val) => Expanded(
       child: Container(
         padding: EdgeInsets.symmetric(horizontal: s.rem(0.75), vertical: s.rem(0.625)),
-        decoration: BoxDecoration(color: pal.isPaper ? const Color(0xFFF0EEE6) : const Color.fromRGBO(255, 255, 255, 0.06), borderRadius: BorderRadius.circular(s.rem(0.75))),
+        decoration: BoxDecoration(color: const Color.fromRGBO(255, 255, 255, 0.06), borderRadius: BorderRadius.circular(s.rem(0.75))),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.rem(0.8125), color: pal.subInk)),
           SizedBox(height: s.rem(0.125)),
@@ -211,7 +230,7 @@ class EvVideoTab extends StatelessWidget {
             Row(children: [
               Container(
                 width: s.rem(2.625), height: s.rem(2.625), padding: EdgeInsets.all(s.rem(0.5)),
-                decoration: BoxDecoration(color: pal.isPaper ? const Color(0xFFF0EEE6) : const Color.fromRGBO(255, 255, 255, 0.10), borderRadius: BorderRadius.circular(s.rem(0.75))),
+                decoration: BoxDecoration(color: const Color.fromRGBO(255, 255, 255, 0.10), borderRadius: BorderRadius.circular(s.rem(0.75))),
                 child: EvIcon(EvIcons.a4k, size: s.rem(1.625), color: pal.ink),
               ),
               SizedBox(width: s.rem(0.75)),
@@ -231,11 +250,11 @@ class EvVideoTab extends StatelessWidget {
                 key: const Key('ev_video_a4k_reason'),
                 padding: EdgeInsets.symmetric(horizontal: s.rem(0.75), vertical: s.rem(0.625)),
                 decoration: BoxDecoration(
-                  color: pal.isPaper ? const Color.fromRGBO(217, 119, 87, 0.14) : const Color.fromRGBO(255, 159, 10, 0.16),
+                  color: const Color.fromRGBO(255, 159, 10, 0.16),
                   borderRadius: BorderRadius.circular(s.rem(0.75)),
-                  border: Border.all(color: pal.isPaper ? const Color.fromRGBO(181, 83, 47, 0.28) : const Color.fromRGBO(255, 159, 10, 0.35)),
+                  border: Border.all(color: const Color.fromRGBO(255, 159, 10, 0.35)),
                 ),
-                child: Text(reasonText, style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w500, color: pal.isPaper ? const Color(0xFFB5532F) : const Color(0xFFFFD57E), height: 1.45)),
+                child: Text(reasonText, style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w500, color: const Color(0xFFFFD57E), height: 1.45)),
               ),
             ],
             SizedBox(height: s.rem(0.875)),
@@ -313,13 +332,11 @@ class _PanelSpringSegmented<T> extends StatelessWidget {
                       decoration: BoxDecoration(
                         color: pal.segActiveBg,
                         borderRadius: pillRadius,
-                        boxShadow: [
+                        boxShadow: const [
                           BoxShadow(
-                            offset: const Offset(0, 1),
-                            blurRadius: pal.isPaper ? 3 : 5,
-                            color: pal.isPaper
-                                ? const Color.fromRGBO(20, 20, 19, 0.12)
-                                : const Color.fromRGBO(0, 0, 0, 0.28),
+                            offset: Offset(0, 1),
+                            blurRadius: 5,
+                            color: Color.fromRGBO(0, 0, 0, 0.28),
                           ),
                         ],
                       ),

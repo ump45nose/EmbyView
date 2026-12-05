@@ -37,7 +37,7 @@ class EvNoticeState {
        triedAddressCount = 0,
        autoTick = false;
 
-  static const String defaultServerName = '家里的 Emby';
+  static const String defaultServerName = defaultFriendlyServerName;
   static const String defaultSwitchedMessage = '内网连不上，已换到 Tailscale 地址';
 
   factory EvNoticeState.fromConnectionEvent(ConnectionNoticeEvent event) {
@@ -80,10 +80,8 @@ class EvNoticeState {
   final bool autoTick;
   final Duration? autoDismissAfter;
 
-  String get displayServerName {
-    final trimmed = serverName?.trim() ?? '';
-    return trimmed.isNotEmpty ? trimmed : defaultServerName;
-  }
+  String get displayServerName =>
+      resolveServerDisplayName(reportedName: serverName);
 
   String get displaySwitchedMessage {
     final trimmed = message?.trim() ?? '';
@@ -251,7 +249,8 @@ class _EvNoticeCapsuleState extends State<EvNoticeCapsule>
     return ListenableBuilder(
       listenable: listenable,
       builder: (context, _) {
-        final onImage = widget.onImageBackdrop ??
+        final onImage =
+            widget.onImageBackdrop ??
             (scope != null &&
                 scope.stage.mode != EvStageMode.ambient &&
                 scope.stage.mode != EvStageMode.person &&
@@ -270,7 +269,9 @@ class _EvNoticeCapsuleState extends State<EvNoticeCapsule>
     final isSwitched = notice.kind == EvNoticeKind.switched;
 
     final dotColor = isSwitched
-        ? (t.isPaper && !t.onImage ? const Color(0xFF5F8A4E) : const Color(0xFF34C759))
+        ? (t.isPaper && !t.onImage
+              ? const Color(0xFF5F8A4E)
+              : const Color(0xFF34C759))
         : (t.isPaper ? const Color(0xFFD97757) : const Color(0xFFFFB547));
 
     final dotSize = s.rem(0.5);
@@ -285,8 +286,12 @@ class _EvNoticeCapsuleState extends State<EvNoticeCapsule>
             animation: _pulse,
             builder: (_, _) {
               final progress = _pulse.value;
-              final spread = progress < 0.7 ? (progress / 0.7) * s.rem(0.5) : s.rem(0.5);
-              final alpha = progress < 0.7 ? 0.55 * (1.0 - progress / 0.7) : 0.0;
+              final spread = progress < 0.7
+                  ? (progress / 0.7) * s.rem(0.5)
+                  : s.rem(0.5);
+              final alpha = progress < 0.7
+                  ? 0.55 * (1.0 - progress / 0.7)
+                  : 0.0;
               return Container(
                 key: const Key('ev_notice_dot_offline'),
                 width: dotSize,
@@ -389,10 +394,7 @@ class _EvNoticeCapsuleState extends State<EvNoticeCapsule>
               offset: Offset(0, -s.rem(0.75) * (1.0 - _slide.value)),
               child: child,
             ),
-            child: Semantics(
-              liveRegion: true,
-              child: pill,
-            ),
+            child: Semantics(liveRegion: true, child: pill),
           ),
         ),
       ),

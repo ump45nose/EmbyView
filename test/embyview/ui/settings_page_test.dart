@@ -79,6 +79,7 @@ class _FakePreferences implements EmbyViewPreferences {
   final Set<String> _translationOrigins;
   Completer<void>? preferenceWrite;
   Completer<Set<SecretKind>>? nextSecretsRead;
+  bool failNextPreferenceWrite = false;
   bool failNextSecretWrite = false;
   final MediaFolderStatus _authorizedFolderResult;
   final _changes = StreamController<LocalPreferences>.broadcast();
@@ -115,6 +116,10 @@ class _FakePreferences implements EmbyViewPreferences {
   Future<void> update(LocalPreferences value) async {
     updateCalls.add(value);
     await preferenceWrite?.future;
+    if (failNextPreferenceWrite) {
+      failNextPreferenceWrite = false;
+      throw const EmbyViewFailure('无法保存设置，请重试。', retryable: true);
+    }
     _emit(value);
   }
 
@@ -1087,8 +1092,7 @@ void main() {
       expect(find.textContaining('3 次翻译未计费'), findsOneWidget);
       await tester.enterText(address, 'example.com');
       await tester.enterText(model, '');
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('ev_ai_translation_save')));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(find.text('请输入有效的翻译服务地址'), findsOneWidget);
       expect(find.text('请输入翻译模型名称'), findsOneWidget);
@@ -1096,7 +1100,7 @@ void main() {
 
       await tester.enterText(address, 'https://example.com/v1');
       await tester.enterText(model, 'custom-model');
-      await tester.tap(find.byKey(const Key('ev_ai_translation_save')));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(env.prefs.current.translationBaseUrl, 'https://example.com/v1');
       expect(env.prefs.current.translationModel, 'custom-model');
@@ -1233,7 +1237,7 @@ void main() {
       expect(statusText('已设置'), findsNothing);
 
       final writing = env.prefs.preferenceWrite = Completer<void>();
-      await tester.tap(key('ev_ai_translation_save'));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pump();
       await tester.tap(key('ev_settings_nav_keys'));
       await tester.pumpAndSettle();
@@ -1249,23 +1253,20 @@ void main() {
 
       final lateRead = env.prefs.nextSecretsRead = Completer<Set<SecretKind>>();
       await tester.enterText(address, defaultTranslationBaseUrl);
-      await tester.pump();
-      await tester.tap(key('ev_ai_translation_save'));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(statusText('检测中'), findsOneWidget);
       expect(tester.widget<EvButton>(edit).onPressed, isNull);
 
       await tester.enterText(address, 'https://example.org/v1');
-      await tester.pump();
-      await tester.tap(key('ev_ai_translation_save'));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(statusText('缺少'), findsOneWidget);
       lateRead.complete({SecretKind.openAi});
       await tester.pumpAndSettle();
       expect(statusText('缺少'), findsOneWidget);
       await tester.enterText(address, defaultTranslationBaseUrl);
-      await tester.pump();
-      await tester.tap(key('ev_ai_translation_save'));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(statusText('已设置'), findsOneWidget);
       expect(env.prefs.setSecretCalls, isEmpty);
@@ -1526,8 +1527,9 @@ void main() {
         matching: find.byType(EditableText),
       );
       await tester.enterText(modelEditable, 'gpt-4.1-mini');
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('ev_ai_translation_save')));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('ev_ai_translation_saved_flash')), findsOneWidget);
       await tester.pumpAndSettle();
 
       final toastFinder = find.byKey(const Key('ev_settings_toast'));
@@ -1539,6 +1541,74 @@ void main() {
       await tester.pumpAndSettle();
       expect(toastFinder, findsOneWidget);
       expect(tester.getTopLeft(toastFinder).dy, closeTo(topBeforeScroll, 0.5));
+    });
+
+    testWidgets('AI translation flash waits for save success, saves on field switch/dispose, and keeps latest in-flight edit', (tester) async {
+      final env = await _pumpSettings(tester, initialSection: EvSettingsSection.ai);
+      Finder input(String name) => find.descendant(
+        of: find.byKey(Key(name)), matching: find.byType(EditableText),
+      );
+      final address = input('ev_ai_translation_address');
+      final model = input('ev_ai_translation_model');
+      final flash = find.byKey(const Key('ev_ai_translation_saved_flash'));
+
+      // 1. Save failure does not flash "已保存" and shows banner error; flash does not appear before completion.
+      final failingWrite = env.prefs.preferenceWrite = Completer<void>();
+      env.prefs.failNextPreferenceWrite = true;
+      await tester.enterText(model, 'model-fail');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(flash, findsNothing);
+      failingWrite.complete();
+      await tester.pumpAndSettle();
+      expect(flash, findsNothing);
+      expect(find.text('无法保存设置，请重试。'), findsOneWidget);
+      expect(env.prefs.current.translationModel, defaultTranslationModel);
+      env.prefs.preferenceWrite = null;
+
+      // 2. Switching focus from address to model saves address immediately without blurring model.
+      await tester.enterText(address, 'https://first.example/v1');
+      await tester.tap(model);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(env.prefs.current.translationBaseUrl, 'https://first.example/v1');
+      expect(flash, findsOneWidget);
+      await tester.pumpAndSettle();
+
+      // 3. Editing again while a save is in flight is not dropped; only latest value persists.
+      final firstWrite = env.prefs.preferenceWrite = Completer<void>();
+      await tester.enterText(address, 'https://second.example/v1');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(flash, findsNothing);
+
+      // Submit intermediate value then latest value while firstWrite is still pending.
+      await tester.enterText(address, 'https://ignored.example/v1');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      await tester.enterText(address, 'https://latest.example/v1');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(flash, findsNothing);
+
+      env.prefs.preferenceWrite = null;
+      firstWrite.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(env.prefs.current.translationBaseUrl, 'https://latest.example/v1');
+      expect(
+        env.prefs.updateCalls.map((p) => p.translationBaseUrl).where((u) => u == 'https://ignored.example/v1'),
+        isEmpty,
+      );
+      expect(flash, findsOneWidget);
+      await tester.pumpAndSettle();
+
+      // 4. Disposing pane with an unsaved valid edit submits it once.
+      await tester.enterText(model, 'model-on-dispose');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('ev_settings_nav_keys')));
+      await tester.pumpAndSettle();
+      expect(env.prefs.current.translationModel, 'model-on-dispose');
     });
 
     testWidgets('mouse click animations match keyboard transitions across sidebar, segmented control, toggle, and ghost button', (tester) async {

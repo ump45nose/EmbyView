@@ -521,7 +521,7 @@ class _EvShellState extends State<EvShell> {
                               builder: (context, _) {
                                 final current = _shell.current;
                                 return EvTopBar(
-                                  zones: _shell.zones, activeTabId: current.activeTabId,
+                                  zones: _shell.zones, activeTabId: _shell.activeTabId,
                                   navigationStyle: _prefs.navigation, autoTuck: current is EvZoneDestination,
                                   scrolled: _shell.scrolled, topFade: _shell.topFade,
                                   onImageBackdrop: _stage.mode != EvStageMode.ambient,

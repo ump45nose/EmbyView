@@ -33,10 +33,8 @@ String evTvFormatResumeSubtitle(ResumeCard resume) {
 /// Screensaver slide sourced from Home's loaded cards.
 @immutable
 class EvTvSaverSlide {
-  const EvTvSaverSlide({required this.itemId, required this.title, this.year, this.caption, required this.backdropPlan, this.backdrop, this.logo});
+  const EvTvSaverSlide({required this.itemId, required this.title, required this.backdropPlan, this.backdrop, this.logo});
   final String itemId, title;
-  final int? year;
-  final String? caption;
   final ArtworkPlan backdropPlan;
   final ArtworkRef? backdrop, logo;
 }
@@ -48,20 +46,16 @@ class EvTvSaverFeed extends ChangeNotifier {
 
   void updateFromHome(HomeData data) {
     final seen = <String>{}, out = <EvTvSaverSlide>[];
-    void addCard(MediaCard card, {String? caption}) {
+    void addCard(MediaCard card) {
       if (!seen.add(card.id)) return;
       final plan = evTvBackdropPlan(card);
       if (plan.layers.isEmpty) return;
       out.add(EvTvSaverSlide(
-        itemId: card.id, title: card.seriesName?.isNotEmpty == true ? card.seriesName! : card.title, year: card.year,
-        caption: caption, backdropPlan: plan, backdrop: card.art.backdrops.firstOrNull ?? plan.layers.first.source, logo: card.art.logo,
+        itemId: card.id, title: card.seriesName?.isNotEmpty == true ? card.seriesName! : card.title,
+        backdropPlan: plan, backdrop: card.art.backdrops.firstOrNull ?? plan.layers.first.source, logo: card.art.logo,
       ));
     }
-    for (final r in data.continueWatching) {
-      final sub = evTvFormatResumeSubtitle(r), y = r.card.year != null ? ' · ${r.card.year}' : '';
-      final t = r.card.seriesName?.isNotEmpty == true ? r.card.seriesName! : r.card.title;
-      addCard(r.card, caption: sub.isNotEmpty ? '$t$y　$sub' : '$t$y');
-    }
+    for (final r in data.continueWatching) { addCard(r.card); }
     for (final rec in data.recommendations) { addCard(rec.card); }
     for (final s in [data.recentMovies, data.anime, data.series, data.documentaries, data.collections]) {
       if (s == null) continue;

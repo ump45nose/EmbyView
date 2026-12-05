@@ -43,6 +43,7 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
   int _activeIndex = 0;
   String? _failedLogoKey;
   bool _disableAnimations = false;
+  bool _billboardHovered = false;
 
   @override
   void initState() {
@@ -105,21 +106,38 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
     _syncRotation(restart: restartRotation || (oldWidget.previewCard != null && widget.previewCard == null));
   }
 
+  bool get _isPaused => (widget.pauseAutoRotate?.value ?? false) || _billboardHovered;
+
   bool get _shouldRotate =>
       widget.enableAutoRotate &&
-      !(widget.pauseAutoRotate?.value ?? false) &&
+      !_isPaused &&
       !_disableAnimations &&
       widget.recommendations.length > 1 &&
       widget.previewCard == null;
 
+  void _setBillboardHovered(bool hovered) {
+    if (_billboardHovered == hovered) return;
+    setState(() => _billboardHovered = hovered);
+    _syncRotation(restart: false);
+  }
+
   void _onPauseChanged() {
     if (!mounted) return;
-    _syncRotation(restart: !(widget.pauseAutoRotate?.value ?? false));
+    setState(() {});
+    _syncRotation(restart: false);
   }
 
   void _syncRotation({bool restart = false}) {
     if (_shouldRotate) {
-      if (restart || !_cycleController.isAnimating) _cycleController.forward(from: 0.0);
+      if (restart) {
+        _cycleController.forward(from: 0.0);
+      } else if (!_cycleController.isAnimating) {
+        if (_cycleController.value >= 1.0) {
+          _cycleController.forward(from: 0.0);
+        } else {
+          _cycleController.forward();
+        }
+      }
     } else if (_cycleController.isAnimating) {
       _cycleController.stop();
     }
@@ -193,10 +211,15 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
                 if (displayed != null)
                   Positioned(
                     left: scale.gutter, bottom: scale.rem(2.25), width: bbW,
-                    child: AnimatedSwitcher(
-                      duration: EvDurations.heroSwap, switchInCurve: EvCurves.out, switchOutCurve: EvCurves.soft,
-                      layoutBuilder: (cur, prev) => Stack(alignment: Alignment.bottomLeft, children: [...prev, ?cur]),
-                      child: _buildBillboard(context, displayed, scale),
+                    child: MouseRegion(
+                      key: const Key('ev_hero_billboard_hover'),
+                      onEnter: (_) => _setBillboardHovered(true),
+                      onExit: (_) => _setBillboardHovered(false),
+                      child: AnimatedSwitcher(
+                        duration: EvDurations.heroSwap, switchInCurve: EvCurves.out, switchOutCurve: EvCurves.soft,
+                        layoutBuilder: (cur, prev) => Stack(alignment: Alignment.bottomLeft, children: [...prev, ?cur]),
+                        child: _buildBillboard(context, displayed, scale),
+                      ),
                     ),
                   ),
                 Positioned(
@@ -221,17 +244,12 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
   Widget _buildBillboard(BuildContext context, HomeRecommendation rec, EvScale scale) {
     final theme = EvTheme.of(context), card = rec.card;
     final isPreview = widget.previewCard != null && widget.previewCard!.id == card.id;
-    final isContinue = rec.resume != null || rec.reason == RecommendationReason.continueWatching;
 
     return Column(
       key: ValueKey<String>('ev_hero_bb_${card.id}_${isPreview ? 'p' : 'r'}'),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (isContinue) ...[
-          _buildResumeCapsule(theme, scale, rec),
-          SizedBox(height: scale.rem(1.25)),
-        ],
         _buildTitleArtwork(theme, scale, card),
         SizedBox(height: scale.rem(1.25)),
         _buildMetaLine(theme, scale, card),
@@ -249,58 +267,6 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
         SizedBox(height: scale.rem(1.5)),
         _buildActions(scale, rec),
       ],
-    );
-  }
-
-  Widget _buildResumeCapsule(EvTheme theme, EvScale scale, HomeRecommendation rec) {
-    final badgeSize = scale.rem(1.625);
-    final progress = EvCard.resumeProgress(rec.resume) ?? 0.0;
-    final pct = (progress * 100).round().clamp(0, 100);
-    final secondaryLabel = EvCard.resumeSubtitle(rec.resume);
-
-    final leading = SizedBox(
-      key: const Key('ev_hero_resume_ring'), width: badgeSize, height: badgeSize,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          CustomPaint(
-            size: Size.square(badgeSize),
-            painter: _HeroRingPainter(
-              progress: progress, trackColor: theme.fill3,
-              progressColor: theme.isPaper ? theme.brand : theme.ink,
-              strokeWidth: math.max(2.0, badgeSize * (3.0 / 26.0)),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(3),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text('$pct%', style: theme.bodyStyle(scale.rem(0.5625), fontWeight: FontWeight.w700, color: theme.ink, height: 1.0)),
-            ),
-          ),
-        ],
-      ),
-    );
-
-    return EvGlass(
-      key: const Key('ev_hero_reason'),
-      borderRadius: BorderRadius.circular(999),
-      padding: EdgeInsets.fromLTRB(scale.rem(0.3125), 0, scale.rem(1.0), 0),
-      child: SizedBox(
-        height: scale.rem(2.25),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            leading,
-            SizedBox(width: scale.rem(0.5)),
-            Text('继续观看', style: theme.bodyStyle(scale.font(0.9375), fontWeight: FontWeight.w600, color: theme.ink)),
-            if (secondaryLabel != null && secondaryLabel.isNotEmpty) ...[
-              SizedBox(width: scale.rem(0.5)),
-              Text(secondaryLabel, style: theme.bodyStyle(scale.font(0.875), fontWeight: FontWeight.w500, color: theme.ink3)),
-            ],
-          ],
-        ),
-      ),
     );
   }
 
@@ -471,6 +437,8 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
 
   Widget _buildDots(BuildContext context, EvScale scale) {
     final theme = EvTheme.of(context), n = widget.recommendations.length, active = _activeIndex.clamp(0, n - 1);
+    final showProgress = widget.enableAutoRotate && !_disableAnimations && widget.previewCard == null;
+    final showPaused = showProgress && _isPaused;
     return EvGlass(
       key: const Key('ev_hero_dots'),
       borderRadius: BorderRadius.circular(999),
@@ -480,7 +448,7 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (var i = 0; i < n; i++)
+            for (var i = 0; i < n; i++) ...[
               Semantics(
                 button: true, selected: i == active, label: '第 ${i + 1} 部推荐',
                 child: MouseRegion(
@@ -505,7 +473,7 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
                                     builder: (_, _) => Align(
                                       alignment: Alignment.centerLeft,
                                       child: FractionallySizedBox(
-                                        widthFactor: (_shouldRotate ? _cycleController.value : 1.0).clamp(0.0, 1.0),
+                                        widthFactor: (showProgress ? _cycleController.value : 1.0).clamp(0.0, 1.0),
                                         heightFactor: 1.0,
                                         child: ColoredBox(color: theme.ink),
                                       ),
@@ -519,6 +487,13 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
                   ),
                 ),
               ),
+              if (i == active && showPaused)
+                Padding(
+                  key: const Key('ev_hero_dots_paused'),
+                  padding: EdgeInsets.symmetric(horizontal: scale.rem(0.125)),
+                  child: EvIcon(EvIcons.pause, size: scale.rem(0.75), color: theme.ink2),
+                ),
+            ],
           ],
         ),
       ),
@@ -529,28 +504,4 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
     final mTotal = math.max(1, d.inMinutes), h = mTotal ~/ 60, m = mTotal % 60;
     return h == 0 ? '$m 分钟' : (m == 0 ? '$h 小时' : '$h 小时 $m 分');
   }
-}
-
-class _HeroRingPainter extends CustomPainter {
-  const _HeroRingPainter({required this.progress, required this.trackColor, required this.progressColor, required this.strokeWidth});
-  final double progress, strokeWidth;
-  final Color trackColor, progressColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final c = Offset(size.width / 2, size.height / 2);
-    final r = math.max(0.0, size.shortestSide / 2 - strokeWidth / 2);
-    canvas.drawCircle(c, r, Paint()..color = trackColor..style = PaintingStyle.stroke..strokeWidth = strokeWidth);
-    final sweep = 2 * math.pi * progress.clamp(0.0, 1.0);
-    if (sweep > 0) {
-      canvas.drawArc(
-        Rect.fromCircle(center: c, radius: r), -math.pi / 2, sweep, false,
-        Paint()..color = progressColor..style = PaintingStyle.stroke..strokeWidth = strokeWidth..strokeCap = StrokeCap.round,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_HeroRingPainter old) =>
-      old.progress != progress || old.trackColor != trackColor || old.progressColor != progressColor || old.strokeWidth != strokeWidth;
 }

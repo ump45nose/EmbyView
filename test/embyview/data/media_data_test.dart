@@ -136,7 +136,7 @@ class Fixture {
                     rows = rows.where((e) => e['Id'] == 'b').toList();
                   }
                   if (p['GenreIds'] != null) {
-                    rows = rows.where((e) => (e['GenreItems'] as List).any((g) => g['Id'] == p['GenreIds'])).toList();
+                    rows = rows.where((e) => (e['GenreItems'] as List).any((g) => p['GenreIds'].toString().split(',').contains(g['Id']))).toList();
                   }
                   if (p['Years'] != null) {
                     rows = rows
@@ -164,6 +164,92 @@ class Fixture {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+  test('search alone never records IME fragments; explicit history cleans persisted fragments', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+    await f.data.search("ha'li");
+    expect((await f.data.searchLanding()).recentTerms, isEmpty);
+    await f.data.recordSearchTerm('dmkj');
+    await f.data.recordSearchTerm("gui'wu'zhe");
+    expect((await f.data.searchLanding()).recentTerms, ['dmkj']);
+    final prefs = await SharedPreferences.getInstance();
+    final key = prefs.getKeys().singleWhere((k) => k.endsWith('.terms'));
+    await prefs.setStringList(key, ["ha'li", 'dmkj', "ha'l"]);
+    final restored = EmbyMediaData(client: f.client);
+    addTearDown(restored.dispose);
+    expect((await restored.searchLanding()).recentTerms, ['dmkj']);
+    expect(prefs.getStringList(key), ['dmkj']);
+  });
+
+  test('genre aliases merge counts, query all IDs, and normalize search and card labels', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+    f.items[0]['Genres'] = ['Drama', '劇情'];
+    f.items[0]['GenreItems'] = [{'Id': 'english', 'Name': 'Drama'}];
+    f.items[1]['Genres'] = ['剧情'];
+    f.items[1]['GenreItems'] = [{'Id': 'chinese', 'Name': '剧情'}];
+    f.items[2]['Genres'] = ['劇情'];
+    f.items[2]['GenreItems'] = [{'Id': 'traditional', 'Name': '劇情'}];
+    f.items[3]['ProductionYear'] = 0;
+    f.hook = (o) async => o.path == '/Genres' ? {'Items': [
+      {'Id': 'g1', 'Name': '科幻'},
+      {'Id': 'english', 'Name': 'Drama'},
+      {'Id': 'chinese', 'Name': '剧情'},
+      {'Id': 'traditional', 'Name': '劇情'},
+    ]} : null;
+    final facets = await f.data.wallFacets(query());
+    expect(facets.genres.map((g) => (g.label, g.count)), [('剧情', 3), ('科幻', 1)]);
+    expect(facets.years.map((g) => g.label), ['2024']);
+    final genre = facets.genres.first;
+    expect(genre.value.split(','), ['english', 'chinese', 'traditional']);
+    final wall = await f.data.openWall((
+      scope: WallScope.zone('movies'), sort: WallSort.score, sortOrder: null,
+      watched: WatchFilter.all, genreId: genre.value, years: null, technology: null,
+    ));
+    expect(wall.info.total, 3);
+    expect(f.requests.any((r) => r.queryParameters['GenreIds'] == genre.value), isTrue);
+    final results = await f.data.search('剧情');
+    expect(results.bestMatch?.genres, ['剧情']);
+    expect(results.total, 3);
+  });
+
+  test('merged genre counts deduplicate an item belonging to multiple aliased genres', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+    f.items[0]['Genres'] = ['Drama', '剧情'];
+    f.items[0]['GenreItems'] = [
+      {'Id': 'english', 'Name': 'Drama'},
+      {'Id': 'chinese', 'Name': '剧情'},
+    ];
+    f.hook = (o) async => o.path == '/Genres' ? {'Items': [
+      {'Id': 'g1', 'Name': '科幻'},
+      {'Id': 'english', 'Name': 'Drama'},
+      {'Id': 'chinese', 'Name': '剧情'},
+    ]} : null;
+    final facets = await f.data.wallFacets(query());
+    expect(facets.genres.map((g) => (g.label, g.count)), [('科幻', 3), ('剧情', 1)]);
+    final genreQueries = f.requests
+        .where((r) => r.path.endsWith('/Items') && r.queryParameters['GenreIds'] != null)
+        .map((r) => r.queryParameters['GenreIds'])
+        .toList();
+    expect(genreQueries, containsAll(['g1', 'english,chinese']));
+    expect(genreQueries.where((ids) => ids == 'english' || ids == 'chinese'), isEmpty);
+  });
+
+  test('inferred zone icons are distinct and saved manual choices stay unchanged', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+    f.preferences.addAll([
+      const ZonePreference(id: 'one', name: '电影', iconKey: 'film', colorSlot: 0, rule: ZoneRule.genre('g1')),
+      const ZonePreference(id: 'two', name: '电影二', iconKey: 'film', colorSlot: 1, rule: ZoneRule.genre('g1')),
+      const ZonePreference(id: 'manual', name: '手选', iconKey: 'nav_movie', colorSlot: 2, rule: ZoneRule.genre('g1')),
+    ]);
+    final zones = await f.data.zones();
+    expect(zones.map((z) => z.iconKey).toSet().length, 3);
+    expect(zones.last.iconKey, 'nav_movie');
+    expect(f.preferences.map((z) => z.iconKey), ['film', 'film', 'nav_movie']);
+  });
+
   test('episode 20806 inherits series identity, including when only the series has a Logo', () async {
     final f = Fixture();
     addTearDown(f.dispose);
@@ -324,6 +410,8 @@ void main() {
       addTearDown(f.dispose);
       expect((await f.data.search('dmkj')).bestMatch?.id, 'b');
       expect((await f.data.search('Inception')).bestMatch?.id, 'b');
+      await f.data.recordSearchTerm('Inception');
+      await f.data.recordSearchTerm('dmkj');
       f.data.dispose();
       f.requests.clear();
       final restored = EmbyMediaData(
@@ -777,9 +865,9 @@ void main() {
         'v_tv': 'nav_tv',
         'v_anime': 'nav_anime',
         'v_doc': 'nav_doc',
-        'v_doc_trad': 'nav_doc',
-        'v_box': 'nav_box',
-        'v_other': 'film',
+        'v_doc_trad': 'nav_box',
+        'v_box': 'star',
+        'v_other': 'heart',
       },
     );
   });

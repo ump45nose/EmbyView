@@ -962,7 +962,7 @@ void main() {
       },
     );
 
-    testWidgets('player uses paper chrome in paper theme (terracotta play button, paper islands, ink active chip) with tooltips in 名字 · 键 format', (
+    testWidgets('player stays cinema chrome even in paper theme with tooltips in 名字 · 键 format', (
       tester,
     ) async {
       _setViewport(tester, const Size(1440, 900));
@@ -994,7 +994,7 @@ void main() {
       );
       expect(
         (playBox.decoration as BoxDecoration).color,
-        const Color(0xFFB5532F),
+        const Color(0xFFF5F5F7),
       );
 
       final activeSubsChip = tester.widget<AnimatedContainer>(
@@ -1005,7 +1005,7 @@ void main() {
       );
       expect(
         (activeSubsChip.decoration as BoxDecoration).color,
-        const Color(0xFF141413),
+        const Color.fromRGBO(255, 255, 255, 0.14),
       );
 
       // Volume slider track & fill must have non-zero rendered geometry (not collapsed inside Center).

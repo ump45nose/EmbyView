@@ -155,16 +155,20 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
     return name.isNotEmpty ? name : '未知字幕';
   }
 
-  String _subtitleTrackMeta(PlaybackTrack track) {
+  String? _subtitleTrackFormat(PlaybackTrack track) {
     final raw = track.format?.trim() ?? '';
-    final fmt = switch (raw.toLowerCase()) {
+    return switch (raw.toLowerCase()) {
       '' => null,
       'subrip' => 'SRT',
-      'pgssub' => 'PGS',
+      'pgssub' || 'sup' => 'PGS',
       'dvdsub' => 'VobSub',
       'mov_text' => 'TX3G',
       _ => raw.toUpperCase(),
     };
+  }
+
+  String _subtitleTrackMeta(PlaybackTrack track) {
+    final fmt = _subtitleTrackFormat(track);
     final parts = <String>[
       if (fmt != null && fmt.isNotEmpty) fmt,
       _sourceLabel(track.source),
@@ -181,19 +185,16 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
     return null;
   }
 
-  String _audioTrackTitle(PlaybackTrack track) {
+  String _audioTrackBaseTitle(PlaybackTrack track) {
     final name = track.name.trim();
-    final lower = name.toLowerCase();
-    final isCommentary = name.contains('评论') || lower.contains('commentary');
     final lang = evTrackLanguage(track.language, name);
-    final base = lang.code == 'en'
+    return lang.code == 'en'
         ? '英语'
         : lang.code == 'zh'
             ? '中文'
             : (lang.code != null && lang.title.isNotEmpty)
                 ? lang.title
                 : (name.isNotEmpty ? name : '未知音轨');
-    return isCommentary ? '$base · 导演评论' : base;
   }
 
   String _audioTrackMeta(PlaybackTrack track) {
@@ -392,6 +393,12 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
     final items = <Widget>[];
     if (_secondaryMode && canSecondary) {
       final secId = snap.secondarySubtitleId;
+      final secInfos = evDisambiguateTracks(
+        secondaryTracks,
+        baseTitleOf: _subtitleTrackTitle,
+        formatKeyOf: (tr) => _subtitleTrackFormat(tr) ?? '',
+        skipExtra: (tr) => tr.source == PlaybackTrackSource.ai,
+      );
       items.add(
         _PopOption(
           key: const Key('ev_pop_sub_sec_off'),
@@ -406,13 +413,16 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
       );
       for (var i = 0; i < secondaryTracks.length; i++) {
         final tr = secondaryTracks[i];
+        final info = secInfos[i];
         final sel = tr.id == secId;
         items.add(
           _PopOption(
             key: Key('ev_pop_sub_sec_${tr.id}'),
             checked: sel,
             highlighted: widget.highlightedIndex == i + 1,
-            title: _subtitleTrackTitle(tr),
+            title: info.baseTitle,
+            ordinal: info.ordinal,
+            extra: info.extra,
             subtitle: _subtitleTrackMeta(tr),
             onTap: () {
               widget.onSelectSecondarySubtitle?.call(tr.id);
@@ -423,6 +433,12 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
       }
     } else {
       final selId = snap.selectedSubtitleId;
+      final subInfos = evDisambiguateTracks(
+        tracks,
+        baseTitleOf: _subtitleTrackTitle,
+        formatKeyOf: (tr) => _subtitleTrackFormat(tr) ?? '',
+        skipExtra: (tr) => tr.source == PlaybackTrackSource.ai,
+      );
       items.add(
         _PopOption(
           key: const Key('ev_pop_sub_off'),
@@ -437,13 +453,16 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
       );
       for (var i = 0; i < tracks.length; i++) {
         final tr = tracks[i];
+        final info = subInfos[i];
         final sel = tr.id == selId;
         items.add(
           _PopOption(
             key: Key('ev_pop_sub_${tr.id}'),
             checked: sel,
             highlighted: widget.highlightedIndex == i + 1,
-            title: _subtitleTrackTitle(tr),
+            title: info.baseTitle,
+            ordinal: info.ordinal,
+            extra: info.extra,
             subtitle: tr.source == PlaybackTrackSource.ai ? null : _subtitleTrackMeta(tr),
             tag: tr.source == PlaybackTrackSource.ai ? null : _subtitleTrackTag(tr, i),
             trailingIcon: tr.source == PlaybackTrackSource.ai ? EvIcons.aisub : null,
@@ -514,6 +533,11 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
   Widget _buildAudio(EvTheme t, EvScale s, EvPanelPalette pal, double maxH) {
     final snap = widget.snapshot;
     final tracks = snap.audioTracks;
+    final audioInfos = evDisambiguateTracks(
+      tracks,
+      baseTitleOf: _audioTrackBaseTitle,
+      formatKeyOf: (tr) => (tr.format ?? '').trim().toLowerCase(),
+    );
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -537,7 +561,9 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
                       key: Key('ev_pop_audio_${tracks[i].id}'),
                       checked: tracks[i].id == snap.selectedAudioId,
                       highlighted: widget.highlightedIndex == i,
-                      title: _audioTrackTitle(tracks[i]),
+                      title: audioInfos[i].baseTitle,
+                      ordinal: audioInfos[i].ordinal,
+                      extra: audioInfos[i].extra,
                       subtitle: _audioTrackMeta(tracks[i]),
                       tag: i == 0 ? '默认' : null,
                       onTap: () {
@@ -636,6 +662,8 @@ class _PopOption extends StatefulWidget {
     super.key,
     required this.checked,
     required this.title,
+    this.ordinal,
+    this.extra,
     this.subtitle,
     this.tag,
     this.trailingIcon,
@@ -645,7 +673,8 @@ class _PopOption extends StatefulWidget {
 
   final bool checked, highlighted;
   final String title;
-  final String? subtitle, tag;
+  final int? ordinal;
+  final String? extra, subtitle, tag;
   final EvIconData? trailingIcon;
   final VoidCallback onTap;
 
@@ -685,11 +714,12 @@ class _PopOptionState extends State<_PopOption> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      widget.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.bodyStyle(s.font(0.9375), fontWeight: widget.checked ? FontWeight.w600 : FontWeight.w400, color: pal.ink),
+                    EvTrackTitleRow(
+                      title: widget.title,
+                      ordinal: widget.ordinal,
+                      extra: widget.extra,
+                      fontSize: s.font(0.9375),
+                      fontWeight: widget.checked ? FontWeight.w600 : FontWeight.w400,
                     ),
                     if (widget.subtitle != null && widget.subtitle!.isNotEmpty)
                       Padding(

@@ -7,7 +7,6 @@ import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
 const _kTabular = [FontFeature.tabularFigures()];
-const _kPaperBrand = Color(0xFFD97757);
 
 /// Darkened scrim rendered behind player OSD controls whenever the pause / info
 /// overlay is visible so the video dims while controls remain legible.
@@ -77,22 +76,14 @@ class EvPauseOverlay extends StatelessWidget {
     return logo == null && raw.isNotEmpty ? raw : null;
   }
 
-  String? _formatRemainingMeta() {
-    final dur = snapshot.duration ?? _card?.duration;
-    if (dur == null || dur <= Duration.zero) return null;
-    final rem = dur > snapshot.position ? dur - snapshot.position : Duration.zero;
-    return evFormatPauseRemainingLine(rem, clock());
-  }
-
-  Widget _metaTag(EvTheme theme, EvScale scale, EvPanelPalette pal, String text) {
-    final paper = pal.isPaper;
+  Widget _metaTag(EvTheme theme, EvScale scale, String text) {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: scale.rem(0.4), vertical: scale.rem(0.08)),
       decoration: BoxDecoration(
-        color: paper ? pal.fill2 : const Color.fromRGBO(255, 255, 255, 0.08),
+        color: const Color.fromRGBO(255, 255, 255, 0.08),
         borderRadius: BorderRadius.circular(scale.rem(0.28)),
         border: Border.all(
-          color: paper ? pal.solidBorder : const Color.fromRGBO(255, 255, 255, 0.22),
+          color: const Color.fromRGBO(255, 255, 255, 0.22),
           width: 1,
         ),
       ),
@@ -103,17 +94,17 @@ class EvPauseOverlay extends StatelessWidget {
         style: theme.bodyStyle(
           scale.rem(0.72),
           fontWeight: FontWeight.w600,
-          color: paper ? pal.ink2 : const Color.fromRGBO(255, 255, 255, 0.88),
+          color: const Color.fromRGBO(255, 255, 255, 0.88),
         ),
       ),
     );
   }
 
-  Widget _dot(EvPanelPalette pal) => Container(
+  Widget _dot() => Container(
     width: 3,
     height: 3,
-    decoration: BoxDecoration(
-      color: pal.isPaper ? const Color.fromRGBO(20, 20, 19, 0.30) : const Color.fromRGBO(255, 255, 255, 0.36),
+    decoration: const BoxDecoration(
+      color: Color.fromRGBO(255, 255, 255, 0.36),
       shape: BoxShape.circle,
     ),
   );
@@ -123,12 +114,10 @@ class EvPauseOverlay extends StatelessWidget {
     final theme = EvTheme.of(context);
     final scale = EvScale.of(context);
     final pal = EvPanelPalette.of(theme);
-    final paper = pal.isPaper;
     final cardData = _card;
     final logo = art?.logo ?? detail?.card.art.logo ?? snapshot.item?.art.logo;
     final title = _resolveTitle(logo);
     final overview = (detail?.card.overview ?? snapshot.item?.overview)?.trim();
-    final meta = _formatRemainingMeta();
     final eyebrowSize = scale.font(0.875);
     final score = cardData?.score;
     final year = cardData?.year;
@@ -181,7 +170,7 @@ class EvPauseOverlay extends StatelessWidget {
                 .bodyStyle(
                   eyebrowSize,
                   fontWeight: FontWeight.w600,
-                  color: paper ? pal.accent : const Color.fromRGBO(255, 255, 255, 0.62),
+                  color: const Color.fromRGBO(255, 255, 255, 0.62),
                 )
                 .copyWith(letterSpacing: eyebrowSize * 0.12),
           ),
@@ -191,18 +180,12 @@ class EvPauseOverlay extends StatelessWidget {
             title,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: paper
-                ? theme.displayStyle(
-                    scale.rem(1.75),
-                    color: pal.ink,
-                    height: 1.2,
-                  )
-                : theme.bodyStyle(
-                    scale.rem(2.0),
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFFFFFFFF),
-                    height: 1.2,
-                  ),
+            style: theme.bodyStyle(
+              scale.rem(2.0),
+              fontWeight: FontWeight.w700,
+              color: const Color(0xFFFFFFFF),
+              height: 1.2,
+            ),
           ),
         if (hasSpecMeta)
           Padding(
@@ -220,7 +203,7 @@ class EvPauseOverlay extends StatelessWidget {
                       vertical: scale.rem(0.1),
                     ),
                     decoration: BoxDecoration(
-                      color: paper ? pal.fill2 : const Color.fromRGBO(255, 255, 255, 0.14),
+                      color: const Color.fromRGBO(255, 255, 255, 0.14),
                       borderRadius: BorderRadius.circular(scale.rem(0.35)),
                     ),
                     child: Row(
@@ -230,7 +213,7 @@ class EvPauseOverlay extends StatelessWidget {
                         EvIcon(
                           EvIcons.star,
                           size: scale.rem(0.75),
-                          color: paper ? _kPaperBrand : const Color(0xFFF5C451),
+                          color: const Color(0xFFF5C451),
                           forcePaper: false,
                         ),
                         Text(
@@ -239,7 +222,7 @@ class EvPauseOverlay extends StatelessWidget {
                               .bodyStyle(
                                 scale.rem(0.75),
                                 fontWeight: FontWeight.w700,
-                                color: paper ? pal.ink : const Color(0xFFFFFFFF),
+                                color: const Color(0xFFFFFFFF),
                               )
                               .copyWith(fontFeatures: _kTabular),
                         ),
@@ -252,33 +235,33 @@ class EvPauseOverlay extends StatelessWidget {
                     style: theme
                         .bodyStyle(
                           scale.rem(0.8125),
-                          color: paper ? pal.ink2 : const Color.fromRGBO(255, 255, 255, 0.78),
+                          color: const Color.fromRGBO(255, 255, 255, 0.78),
                         )
                         .copyWith(fontFeatures: _kTabular),
                   ),
-                if (year != null && durMins != null) _dot(pal),
+                if (year != null && durMins != null) _dot(),
                 if (durMins != null)
                   Text(
                     '$durMins 分钟',
                     style: theme
                         .bodyStyle(
                           scale.rem(0.8125),
-                          color: paper ? pal.ink2 : const Color.fromRGBO(255, 255, 255, 0.78),
+                          color: const Color.fromRGBO(255, 255, 255, 0.78),
                         )
                         .copyWith(fontFeatures: _kTabular),
                   ),
                 if (rating != null && rating.isNotEmpty) ...[
-                  if (year != null || durMins != null) _dot(pal),
+                  if (year != null || durMins != null) _dot(),
                   Text(
                     rating,
                     style: theme.bodyStyle(
                       scale.rem(0.8125),
-                      color: paper ? pal.ink2 : const Color.fromRGBO(255, 255, 255, 0.78),
+                      color: const Color.fromRGBO(255, 255, 255, 0.78),
                     ),
                   ),
                 ],
-                if (dvJoined.isNotEmpty) _metaTag(theme, scale, pal, dvJoined),
-                if (qAudio != null && qAudio.isNotEmpty) _metaTag(theme, scale, pal, qAudio),
+                if (dvJoined.isNotEmpty) _metaTag(theme, scale, dvJoined),
+                if (qAudio != null && qAudio.isNotEmpty) _metaTag(theme, scale, qAudio),
               ],
             ),
           ),
@@ -291,7 +274,7 @@ class EvPauseOverlay extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: theme.bodyStyle(
                 scale.rem(1.0),
-                color: paper ? pal.ink2 : const Color.fromRGBO(255, 255, 255, 0.78),
+                color: const Color.fromRGBO(255, 255, 255, 0.78),
                 height: 1.6,
               ),
             ),
@@ -305,7 +288,7 @@ class EvPauseOverlay extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         infoHeaderAndBody,
-        if (meta != null || hasActions)
+        if (hasActions)
           Padding(
             padding: EdgeInsets.only(top: scale.rem(0.875)),
             child: Wrap(
@@ -313,16 +296,6 @@ class EvPauseOverlay extends StatelessWidget {
               runSpacing: scale.rem(0.5),
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (meta != null)
-                  Text(
-                    meta,
-                    style: theme
-                        .bodyStyle(
-                          scale.rem(0.9375),
-                          color: paper ? pal.ink3 : const Color.fromRGBO(255, 255, 255, 0.62),
-                        )
-                        .copyWith(fontFeatures: _kTabular),
-                  ),
                 if (onToggleFavorite != null)
                   _PauseActionButton(
                     key: const Key('ev_pause_favorite_btn'),
@@ -353,29 +326,7 @@ class EvPauseOverlay extends StatelessWidget {
       // Playback resumes via the play button, Space, or clicking outside the card.
       behavior: HitTestBehavior.opaque,
       onTap: () {},
-      child: paper
-          ? Container(
-              padding: EdgeInsets.fromLTRB(
-                scale.rem(2.0),
-                scale.rem(1.75),
-                scale.rem(2.0),
-                scale.rem(1.6),
-              ),
-              decoration: BoxDecoration(
-                color: pal.paperCardBg,
-                borderRadius: BorderRadius.circular(scale.rem(0.625)),
-                border: Border.all(color: pal.solidBorder, width: 1),
-                boxShadow: [
-                  BoxShadow(
-                    offset: Offset(0, scale.rem(1.0)),
-                    blurRadius: scale.rem(3.0),
-                    color: const Color.fromRGBO(0, 0, 0, 0.35),
-                  ),
-                ],
-              ),
-              child: cardContent,
-            )
-          : cardContent,
+      child: cardContent,
     );
 
     return IgnorePointer(
@@ -386,7 +337,7 @@ class EvPauseOverlay extends StatelessWidget {
           if (includeScrim) EvPauseOverlayScrim(visible: visible),
           Positioned(
             left: scale.gutter,
-            bottom: paper ? scale.rem(17.0) : scale.rem(12.0),
+            bottom: scale.rem(12.0),
             width: math.min(scale.rem(38), scale.size.width * 0.48),
             child: AnimatedOpacity(
               opacity: visible ? 1.0 : 0.0,
@@ -456,8 +407,6 @@ class _PauseActionButtonState extends State<_PauseActionButton>
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context);
-    final pal = widget.pal;
-    final paper = pal.isPaper;
     final enabled = widget.onTap != null && !widget.busy;
     final radius = BorderRadius.circular(999);
 
@@ -471,12 +420,8 @@ class _PauseActionButtonState extends State<_PauseActionButton>
         final Color fg;
         Color? borderColor;
         if (widget.active) {
-          bg = paper ? pal.accent : const Color(0xEBFFFFFF);
-          fg = paper ? const Color(0xFFFAF9F5) : const Color(0xFF0B0B0D);
-        } else if (paper) {
-          bg = hov ? const Color(0xFFE8E6DC) : pal.fill2;
-          fg = pal.ink;
-          borderColor = pal.solidBorder;
+          bg = const Color(0xEBFFFFFF);
+          fg = const Color(0xFF0B0B0D);
         } else {
           bg = hov
               ? const Color.fromRGBO(255, 255, 255, 0.22)

@@ -1151,6 +1151,7 @@ abstract interface class EmbyViewData {
     int limit = 20,
   });
   Future<SearchLanding> searchLanding({String? zoneId});
+  Future<void> recordSearchTerm(String text);
   Future<SearchResults> search(
     String text, {
     String? zoneId,

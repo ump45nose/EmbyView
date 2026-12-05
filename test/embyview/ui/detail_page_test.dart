@@ -878,9 +878,9 @@ void main() {
         expect(h.immersionPlayback.playThemeCalls.length, 1);
         expect(h.immersionPlayback.playThemeCalls.first?.id, 'song_m1');
 
-        // 2. Shell chrome updated for detail page (center tabs remain visible, theme capsule in topbar rightActions).
+        // 2. Shell chrome updated for detail page (unified top bar: back + tabs + avatar).
         expect(h.shell.hideTabs, isFalse);
-        expect(h.shell.hideAvatar, isTrue);
+        expect(h.shell.hideAvatar, isFalse);
         expect(h.shell.showBack, isTrue);
         expect(find.byKey(const Key('ev_detail_status_pill')), findsNothing);
 
@@ -2887,6 +2887,111 @@ void main() {
         expect(find.text('信息'), findsOneWidget);
         expect(find.text('语言'), findsNothing);
         expect(find.text('规格'), findsNothing);
+      },
+    );
+
+    test('evCrewRoleLabel maps Emby crew roles to <=2 Chinese chars and falls back to 其他', () {
+      expect(evCrewRoleLabel('Conductor'), '指挥');
+      expect(evCrewRoleLabel('Lyricist'), '作词');
+      expect(evCrewRoleLabel('Arranger'), '编曲');
+      expect(evCrewRoleLabel('Editor'), '剪辑');
+      expect(evCrewRoleLabel('Engineer'), '混音');
+      expect(evCrewRoleLabel('Mixer'), '混音');
+      expect(evCrewRoleLabel('Remixer'), '混音');
+      expect(evCrewRoleLabel('GuestStar'), '客串');
+      expect(evCrewRoleLabel('Creator'), '主创');
+      expect(evCrewRoleLabel('Author'), '原著');
+      expect(evCrewRoleLabel('Translator'), '翻译');
+      expect(evCrewRoleLabel('Artist'), '艺人');
+      expect(evCrewRoleLabel('AlbumArtist'), '艺人');
+      expect(evCrewRoleLabel('UnknownRole'), '其他');
+      expect(evCrewRoleLabel(''), '其他');
+      expect(evCrewRoleLabel('   '), '其他');
+    });
+
+    testWidgets(
+      'EvDetailFactsSection places 其他 duty last after recognized crew labels',
+      (tester) async {
+        const detail = MediaDetail(
+          card: MediaCard(
+            id: 'm_crew_order',
+            kind: MediaKind.movie,
+            title: '幕后排序测试',
+          ),
+        );
+        const people = [
+          PersonCredit(id: 'p_unknown', name: '未知人员', role: 'FoleyArtist'),
+          PersonCredit(id: 'p_cond', name: '久石让', role: 'Conductor'),
+          PersonCredit(id: 'p_dir', name: '宫崎骏', role: 'Director'),
+        ];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: MediaQuery(
+              data: const MediaQueryData(size: Size(1280, 800), devicePixelRatio: 1.0),
+              child: EvThemeScope(
+                themeMode: ThemeMode.paper,
+                child: const SingleChildScrollView(
+                  child: EvDetailFactsSection(detail: detail, people: people),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('导演'), findsOneWidget);
+        expect(find.text('指挥'), findsOneWidget);
+        expect(find.text('其他'), findsOneWidget);
+        expect(find.text('Conductor'), findsNothing);
+        expect(find.text('FoleyArtist'), findsNothing);
+
+        final yDir = tester.getTopLeft(find.text('导演')).dy;
+        final yCond = tester.getTopLeft(find.text('指挥')).dy;
+        final yOther = tester.getTopLeft(find.text('其他')).dy;
+        expect(yDir, lessThan(yCond));
+        expect(yCond, lessThan(yOther));
+      },
+    );
+
+    testWidgets(
+      'paper detail hero inactive action buttons use ink icon on white ghost surface',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final h = _createHarness(
+          initialPrefs: const LocalPreferences(theme: ThemeMode.paper),
+        );
+        addTearDown(h.dispose);
+
+        await tester.pumpWidget(
+          _wrapDetail(
+            h,
+            size: const Size(1440, 900),
+            child: const EvDetailPage(itemId: 'm1', enableAnimations: false),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        for (final key in const [Key('ev_detail_favorite_btn'), Key('ev_detail_played_btn')]) {
+          final btn = find.byKey(key);
+          expect(btn, findsOneWidget);
+          final icon = tester.widget<EvIcon>(
+            find.descendant(of: btn, matching: find.byType(EvIcon)),
+          );
+          expect(icon.color, EvTheme.paper.ink);
+          expect(icon.color, isNot(Colors.white));
+
+          final box = tester.widget<AnimatedContainer>(
+            find.descendant(of: btn, matching: find.byType(AnimatedContainer)),
+          );
+          final deco = box.decoration as BoxDecoration;
+          expect(deco.color, EvTheme.paper.glassSolid);
+          expect(deco.border, Border.all(color: const Color(0xFFD1CFC5), width: 1));
+        }
       },
     );
   });

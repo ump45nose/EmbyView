@@ -73,8 +73,8 @@ class _EvPersonPageState extends State<EvPersonPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       scope.shell.updateChrome(
-        hideTabs: true,
-        hideAvatar: true,
+        hideTabs: false,
+        hideAvatar: false,
         showBack: true,
         clearTitlePlate: true,
         rightActions: const [],

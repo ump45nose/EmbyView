@@ -147,6 +147,9 @@ class _FakeData implements EmbyViewData {
     return details[itemId]!;
   }
 
+  final recordedTerms = <String>[];
+  @override Future<void> recordSearchTerm(String text) async => recordedTerms.add(text);
+
   final List<({String? zoneId})> landingCalls = [];
   final List<({String text, String? zoneId, int offset, int limit})> searchCalls = [];
 
@@ -297,6 +300,45 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
   }
+
+  testWidgets('IME composing does not search or record; commit, idle, submit and result selection record', (tester) async {
+    await setViewport(tester, const Size(1440, 900));
+    final data = _FakeData(landing: const SearchLanding(), catalog: _sampleCatalog());
+    final h = _Harness(data: data);
+    addTearDown(h.dispose);
+    await tester.pumpWidget(h.wrap(const EvSearchPage()));
+    await tester.pumpAndSettle();
+    tester.testTextInput.updateEditingValue(const TextEditingValue(
+      text: "dao'meng", selection: TextSelection.collapsed(offset: 8), composing: TextRange(start: 0, end: 8),
+    ));
+    await tester.pump(const Duration(seconds: 2));
+    expect(data.searchCalls, isEmpty);
+    expect(data.recordedTerms, isEmpty);
+    tester.testTextInput.updateEditingValue(const TextEditingValue(
+      text: '盗梦', selection: TextSelection.collapsed(offset: 2), composing: TextRange(start: 0, end: 2),
+    ));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(data.searchCalls, isEmpty);
+    tester.testTextInput.updateEditingValue(const TextEditingValue(
+      text: '盗梦', selection: TextSelection.collapsed(offset: 2),
+    ));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(data.searchCalls.single.text, '盗梦');
+    expect(data.recordedTerms, isEmpty);
+    await tester.pump(const Duration(milliseconds: 1300));
+    expect(data.recordedTerms, ['盗梦']);
+    await tester.enterText(find.byType(EditableText), 'dmkj');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(data.recordedTerms.last, 'dmkj');
+    await tester.enterText(find.byType(EditableText), 'Inception');
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('ev_search_top_detail')));
+    await tester.pump();
+    expect(data.recordedTerms.last, 'Inception');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('ambient stage, autofocus search field, landing recent pills & shelves, and palette trigger', (tester) async {
     await setViewport(tester, const Size(1440, 900));

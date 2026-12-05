@@ -170,17 +170,28 @@ class EvAvatarMenu extends StatelessWidget {
           ...state.profiles,
           if (current != null && state.profiles.every((p) => p.id != current.id)) current,
         ];
-        final serverTitle = (state.serverName?.trim().isNotEmpty ?? false)
-            ? state.serverName!.trim()
-            : 'Emby 服务器';
+        final prefs = scope?.services.preferences.current;
+        final serverId = current?.serverId ?? profiles.firstOrNull?.serverId;
         final rawAddr = state.activeAddress?.url ?? state.serverAddress ?? '';
-        final displayAddr = formatServerAddressForDisplay(rawAddr);
-        final connLabel = switch (state.connection) {
-          ConnectionState.connected => '已连接',
+        final serverTitle = resolveServerDisplayName(
+          alias: prefs?.serverAliasFor(
+            serverId: serverId,
+            serverName: state.serverName,
+            serverAddress: rawAddr,
+          ),
+          reportedName: state.serverName,
+        );
+        final rawNetLabel = state.activeAddress?.label.trim().isNotEmpty == true
+            ? state.activeAddress!.label.trim()
+            : (rawAddr.trim().isNotEmpty ? inferServerAddressLabel(rawAddr) : '');
+        final netLabel = rawNetLabel == '内网' ? '局域网' : rawNetLabel;
+        final serverSub = switch (state.connection) {
+          ConnectionState.connected => netLabel.isNotEmpty ? '已连接 · $netLabel' : '已连接',
           ConnectionState.disconnected => '已断开',
-          ConnectionState.unknown => displayAddr.isEmpty ? '未连接' : '已连接',
+          ConnectionState.unknown => rawAddr.trim().isEmpty
+              ? '未连接'
+              : (netLabel.isNotEmpty ? '已连接 · $netLabel' : '已连接'),
         };
-        final serverSub = displayAddr.isNotEmpty ? '$displayAddr · $connLabel' : connLabel;
 
         return SizedBox(
           width: scale.rem(15.5),

@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 // ignore: deprecated_member_use
-import 'package:flutter/material.dart' show Tooltip;
+import 'package:flutter/material.dart' show Theme, Tooltip;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
@@ -27,6 +27,8 @@ import 'package:moonfin/embyview/ui/player/panel/ev_audio_video_tabs.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 import 'package:moonfin/embyview/ui/player/sheet/ev_player_bottom_sheet.dart';
 import 'package:moonfin/embyview/ui/player/sheet/ev_player_person_overlay.dart';
+
+final _kPlayerCinemaThemeData = EvTheme.cinema.toThemeData();
 
 /// Main Stage 5 player control page composing opening transition, video frame,
 /// OSD controls, overlays, bottom info/chapter/cast drawer, and the four-tab
@@ -431,6 +433,26 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _pauseCardVisible = false;
     }
     setState(() {});
+  }
+
+  void _toggleLearningMode() {
+    final willEnable = !_learningCtrl.enabled;
+    _learningCtrl.toggleEnabled();
+    if (willEnable && _learningCtrl.enabled) {
+      final closePanel = _panelOpen && _panelTab == 'subs';
+      final closePopover = _activePopover == EvPlayerPopoverKind.subs;
+      if (closePanel || closePopover) {
+        setState(() {
+          if (closePanel) _panelOpen = false;
+          if (closePopover) {
+            _activePopover = null;
+            _popoverHighlightIndex = -1;
+          }
+        });
+      }
+    }
+    _reclaimPlayerFocus();
+    _pokeControls();
   }
 
   void _bindSubtitles(EmbyViewSubtitles? service) {
@@ -1670,10 +1692,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         if (isDown) _setScreenLocked(!_screenLocked);
         return KeyEventResult.handled;
       case ShortcutAction.toggleLearningMode:
-        if (isDown) {
-          _learningCtrl.toggleEnabled();
-          _pokeControls();
-        }
+        if (isDown) _toggleLearningMode();
         return KeyEventResult.handled;
       case ShortcutAction.learningPeek:
         if (isDown) _learningCtrl.handlePeekKeyDown();
@@ -2121,7 +2140,16 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       child: Stack(fit: StackFit.expand, children: [
         ExcludeFocus(
           excluding: notebookOpen,
-          child: Offstage(offstage: notebookOpen, child: player),
+          child: Offstage(
+            offstage: notebookOpen,
+            child: Theme(
+              data: _kPlayerCinemaThemeData,
+              child: DefaultTextStyle(
+                style: EvTheme.cinema.bodyStyle(15),
+                child: player,
+              ),
+            ),
+          ),
         ),
         if (notebookOpen)
           EvVocabPage(
@@ -2185,7 +2213,9 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         onToggleSheetTab: _toggleSheetTab,
         onTogglePopover: _togglePopover,
         learningController: _learningCtrl,
-        onToggleLearning: () { _learningCtrl.toggleEnabled(); _reclaimPlayerFocus(); _pokeControls(); },
+        onToggleLearning: _toggleLearningMode,
+        vocabCount: _vocabCount,
+        onOpenVocab: _openNotebook,
         seekLeftNonce: _seekLeftNonce, seekRightNonce: _seekRightNonce, forcedScrubHoverFraction: widget.initialScrubHoverFraction, clock: widget.clock,
         onBack: _handleClose, onTogglePlay: _togglePlayPause, onSeek: (p) { unawaited(widget.session.seek(p)); _pokeControls(); }, onSeekBy: _seekBy,
         onSetVolume: (v) { unawaited(widget.session.setVolume(v)); _pokeControls(); }, onToggleMute: () { unawaited(widget.session.setMuted(!snap.muted)); _pokeControls(); },
@@ -2318,7 +2348,6 @@ class _EvLockPillState extends State<_EvLockPill> {
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           borderRadius: pillRadius,
-                          boxShadow: pal.isPaper ? pal.softShadow(s) : null,
                         ),
                         child: ClipRRect(
                           borderRadius: pillRadius,
@@ -2331,9 +2360,7 @@ class _EvLockPillState extends State<_EvLockPill> {
                                 color: _pillHovered ? pal.glassHoverBg : pal.glassBg,
                                 borderRadius: pillRadius,
                                 border: Border.all(
-                                  color: pal.isPaper
-                                      ? pal.glassBorder
-                                      : const Color.fromRGBO(255, 255, 255, 0.14),
+                                  color: const Color.fromRGBO(255, 255, 255, 0.14),
                                   width: 1,
                                 ),
                               ),
