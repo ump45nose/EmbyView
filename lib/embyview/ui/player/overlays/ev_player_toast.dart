@@ -25,12 +25,11 @@ class EvPlayerToast extends StatelessWidget {
     final theme = EvTheme.of(context);
     final scale = EvScale.of(context);
     final pal = EvPanelPalette.of(theme);
-    final isPaper = pal.isPaper;
     final fgColor = pal.ink;
     final resolvedIconColor = iconColor ??
         (icon == EvIcons.ok
-            ? (isPaper ? const Color(0xFF5F7346) : const Color(0xFF7BE0A5))
-            : (isPaper ? pal.ink : const Color(0xD9FFFFFF)));
+            ? const Color(0xFF7BE0A5)
+            : const Color(0xD9FFFFFF));
     final pillRadius = BorderRadius.circular(999);
 
     final surface = DecoratedBox(
@@ -44,7 +43,7 @@ class EvPlayerToast extends StatelessWidget {
           filter: ui.ImageFilter.blur(sigmaX: pal.blurSigma, sigmaY: pal.blurSigma),
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: isPaper ? pal.glassBg : const Color(0x7528282E),
+              color: const Color(0x7528282E),
               borderRadius: pillRadius,
               border: Border.all(
                 color: pal.glassBorder,
@@ -54,8 +53,7 @@ class EvPlayerToast extends StatelessWidget {
             child: Stack(
               fit: StackFit.passthrough,
               children: [
-                if (!isPaper)
-                  const Positioned(left: 16, right: 16, top: 0, height: 1, child: ColoredBox(color: Color(0x24FFFFFF))),
+                const Positioned(left: 16, right: 16, top: 0, height: 1, child: ColoredBox(color: Color(0x24FFFFFF))),
                 Padding(
                   padding: EdgeInsets.symmetric(horizontal: scale.rem(1.0), vertical: scale.rem(0.5625)),
                   child: Row(

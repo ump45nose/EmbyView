@@ -146,7 +146,10 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
   void _onQuerySubmitted(String value) {
     _debounceTimer?.cancel();
     final term = value.trim();
-    if (term.isNotEmpty) unawaited(_executeSearch(term, focusFirstResult: true));
+    if (term.isNotEmpty) {
+      unawaited(_recordTerm(term));
+      unawaited(_executeSearch(term, focusFirstResult: true));
+    }
   }
 
   void _pickRecent(String term) {
@@ -217,7 +220,14 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
     }
   }
 
+  Future<void> _recordTerm(String term) async {
+    final data = _boundData;
+    if (data == null || term.isEmpty) return;
+    try { await data.recordSearchTerm(term); } catch (_) { /* History is best effort. */ }
+  }
+
   void _openMedia(MediaCard card) {
+    unawaited(_recordTerm(_activeQuery));
     _cancelVoiceIfActive();
     if (widget.onOpenItem != null) { widget.onOpenItem!(card); return; }
     final nav = _scope?.nav;
@@ -227,6 +237,7 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
   }
 
   void _openPerson(_SearchPersonEntry p) {
+    unawaited(_recordTerm(_activeQuery));
     _cancelVoiceIfActive();
     if (widget.onOpenPerson != null) { widget.onOpenPerson!(p.id, name: p.name, roleHint: p.role); return; }
     _scope?.nav.push(EvTvPersonRoute(p.id, name: p.name, roleHint: p.role));

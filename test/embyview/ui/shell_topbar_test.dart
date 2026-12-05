@@ -1705,7 +1705,7 @@ void main() {
         await tester.pumpWidget(buildBar(hideTabs: true, onImageBackdrop: true));
         await tester.pumpAndSettle();
 
-        // Reveal tabs on image backdrop -> warm-white indicator must appear behind 首页.
+        // Reveal tabs on image backdrop -> paper glass keeps ink active indicator behind 首页.
         await tester.pumpWidget(buildBar(hideTabs: false, onImageBackdrop: true));
         await tester.pumpAndSettle();
 
@@ -1716,9 +1716,9 @@ void main() {
         expect(indRect.left, closeTo(homeRect.left, 1.0));
         expect(indRect.width, closeTo(homeRect.width, 1.0));
         final indBox = tester.widget<DecoratedBox>(indFinder).decoration as BoxDecoration;
-        expect(indBox.color, const Color(0xFFFAF9F5));
+        expect(indBox.color, EvTheme.paper.indBg);
 
-        // Toggling onImageBackdrop false -> true keeps the indicator intact with matching contrast.
+        // Toggling onImageBackdrop false -> true keeps the paper glass indicator intact.
         await tester.pumpWidget(buildBar(hideTabs: false, onImageBackdrop: false));
         await tester.pumpAndSettle();
         expect(
@@ -1731,7 +1731,7 @@ void main() {
         expect(indFinder, findsOneWidget);
         expect(
           (tester.widget<DecoratedBox>(indFinder).decoration as BoxDecoration).color,
-          const Color(0xFFFAF9F5),
+          EvTheme.paper.indBg,
         );
       },
     );

@@ -62,6 +62,9 @@ class EvCard extends StatefulWidget {
   final ValueChanged<bool>? onFocusChanged;
   final void Function(Rect origin)? onActivateWithOrigin;
 
+  // Context rather than a cached card keeps the target current when cards update.
+  static BuildContext? hoveredContext;
+
   static double aspectRatioFor(EvCardStyle style) =>
       style == EvCardStyle.landscape ? 16.0 / 9.0 : 2.0 / 3.0;
 
@@ -113,12 +116,23 @@ class _EvCardState extends State<EvCard> {
   }
 
   void _setHovered(bool value) {
+    if (value) {
+      EvCard.hoveredContext = context;
+    } else if (identical(EvCard.hoveredContext, context)) {
+      EvCard.hoveredContext = null;
+    }
     if (_hovered == value) return;
     setState(() {
       _hovered = value;
       if (value) { _useAnimations = true; } else { _pressed = false; }
     });
     widget.onHoverChanged?.call(value);
+  }
+
+  @override
+  void deactivate() {
+    if (identical(EvCard.hoveredContext, context)) EvCard.hoveredContext = null;
+    super.deactivate();
   }
 
   void _setFocused(bool value) {

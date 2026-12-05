@@ -1287,9 +1287,20 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     );
   }
 
+  String? _stageFourActiveTabId() {
+    for (var i = _s4Stack.length - 1; i >= 0; i--) {
+      final e = _s4Stack[i].entry;
+      if (e is _S4Search) return 'search';
+      if (e is _S4Wall) {
+        final scope = e.query.scope;
+        if (scope is ZoneWallScope) return scope.zoneId;
+      }
+    }
+    return _shell.activeTabId;
+  }
+
   Widget _buildStageFourFrame(BuildContext context, _S4Entry entry) {
-    final isBareChrome = entry is _S4Detail || entry is _S4Collection || entry is _S4Person;
-    final hideTabs = entry is _S4Collection || entry is _S4Person;
+    final activeTabId = _stageFourActiveTabId();
     final page = switch (entry) {
       _S4Detail(:final id, :final itemId, :final openVersionPopover) => EvDetailPage(
         key: ValueKey('s4_detail_${id}_$itemId'), itemId: itemId,
@@ -1340,7 +1351,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                 Positioned.fill(child: EvStage(controller: _runtime.stage, immersion: _runtime.immersion)),
                 Positioned.fill(
                   child: ExcludeFocus(
-                    excluding: _avatarMenuOpen && entry is! _S4Users && !isBareChrome,
+                    excluding: _avatarMenuOpen && entry is! _S4Users,
                     child: page,
                   ),
                 ),
@@ -1348,17 +1359,17 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                   Positioned(left: 0, right: 0, top: 0, child: ListenableBuilder(
                     listenable: Listenable.merge([_shell, _runtime.stage]),
                     builder: (_, _) => EvTopBar(
-                      zones: _shell.zones, activeTabId: entry is _S4Search ? 'search' : null,
+                      zones: _shell.zones, activeTabId: activeTabId,
                       navigationStyle: _prefs.navigation, scrolled: _shell.scrolled, topFade: _shell.topFade,
                       onImageBackdrop: _runtime.stage.mode != EvStageMode.ambient && _runtime.stage.mode != EvStageMode.person, showBack: true,
                       rightActions: entry is _S4Wall ? _shell.rightActions : const [],
-                      hideTabs: hideTabs, hideAvatar: isBareChrome, showSearchTab: true,
+                      hideTabs: false, hideAvatar: false, showSearchTab: true,
                       currentProfile: _account.current, avatarMenuOpen: _avatarMenuOpen,
                       windowDragBuilder: _buildMacWindowDragArea, onSelectTab: _selectStageFourTab,
                       onBack: _popStageFour, onAvatarTap: _toggleAvatarMenu,
                     ),
                   )),
-                if (_avatarMenuOpen && entry is! _S4Users && !isBareChrome) ...[
+                if (_avatarMenuOpen && entry is! _S4Users) ...[
                   Positioned.fill(
                     child: EvModalScrim(
                       key: const Key('ev_avatar_menu_scrim'),

@@ -22,7 +22,7 @@ class EvWordLookupContent extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
-    final sub = t.bodyStyle(s.font(0.8125), color: pal.subInk, height: 1.4);
+    final sub = t.bodyStyle(s.font(0.8125), color: t.ink3, height: 1.4);
     if (controller.lookupLoading) {
       return Text('正在查词…', style: sub);
     }
@@ -38,7 +38,7 @@ class EvWordLookupContent extends StatelessWidget {
     final main = t.bodyStyle(
       s.font(0.875),
       fontWeight: FontWeight.w500,
-      color: pal.ink,
+      color: t.ink,
       height: 1.45,
     );
 
@@ -141,7 +141,7 @@ class EvWordFacts extends StatelessWidget {
     final style = t.bodyStyle(
       s.font(0.8125),
       fontWeight: FontWeight.w600,
-      color: pal.badgeFg,
+      color: t.ink2,
     );
     Widget chip(Key key, List<Widget> children) => Container(
       key: key,
@@ -150,7 +150,7 @@ class EvWordFacts extends StatelessWidget {
         vertical: s.rem(0.12),
       ),
       decoration: BoxDecoration(
-        color: pal.badgeBg,
+        color: t.fill2,
         borderRadius: BorderRadius.circular(s.rem(0.35)),
       ),
       child: Row(
@@ -179,7 +179,7 @@ class EvWordFacts extends StatelessWidget {
               Text(band, style: style),
               Text(
                 '第 $frequencyRank 位',
-                style: t.bodyStyle(s.font(0.8125), color: pal.subInk),
+                style: t.bodyStyle(s.font(0.8125), color: t.ink3),
               ),
             ]),
         ],
@@ -202,7 +202,7 @@ class EvWordForms extends StatelessWidget {
     return Text(
       '词形  ${forms.map((f) => '${f.label} ${f.form}').join(' · ')}',
       key: const Key('ev_word_forms'),
-      style: t.bodyStyle(s.font(0.8125), color: pal.subInk, height: 1.4),
+      style: t.bodyStyle(s.font(0.8125), color: t.ink3, height: 1.4),
     );
   }
 }
@@ -261,12 +261,12 @@ class EvWordAiBlocks extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
-    final ink = t.bodyStyle(s.font(0.8125), color: pal.ink, height: 1.4);
-    final sub = t.bodyStyle(s.font(0.8125), color: pal.subInk, height: 1.4);
+    final ink = t.bodyStyle(s.font(0.8125), color: t.ink, height: 1.4);
+    final sub = t.bodyStyle(s.font(0.8125), color: t.ink3, height: 1.4);
     final label = t.bodyStyle(
       s.font(0.8125),
       fontWeight: FontWeight.w600,
-      color: pal.subInk,
+      color: t.ink3,
       height: 1.4,
     );
     Widget line(String title, String body) => Padding(

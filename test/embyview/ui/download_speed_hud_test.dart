@@ -146,28 +146,27 @@ void main() {
   group('Half-arrow icon & palette colors', () {
     test('registers EvIcons.halfArrowDown and distinguishes arrow color from ink', () {
       expect(EvIcons.all, contains(EvIcons.halfArrowDown));
-      for (final pal in const [EvPanelPalette.cinema, EvPanelPalette.paper]) {
-        final normalColor = evDownloadSpeedArrowColor(
-          pal,
-          bytesPerSec: 18 * 1024 * 1024,
-          phase: PlaybackPhase.playing,
-        );
-        final lowColor = evDownloadSpeedArrowColor(
-          pal,
-          bytesPerSec: 680 * 1024,
-          phase: PlaybackPhase.playing,
-        );
-        final zeroColor = evDownloadSpeedArrowColor(
-          pal,
-          bytesPerSec: 0,
-          phase: PlaybackPhase.playing,
-        );
-        expect(normalColor, isNot(pal.ink));
-        expect(lowColor, pal.accent);
-        expect(lowColor, isNot(pal.ink));
-        expect(zeroColor, pal.ink3);
-        expect(zeroColor, isNot(pal.ink));
-      }
+      const pal = EvPanelPalette.cinema;
+      final normalColor = evDownloadSpeedArrowColor(
+        pal,
+        bytesPerSec: 18 * 1024 * 1024,
+        phase: PlaybackPhase.playing,
+      );
+      final lowColor = evDownloadSpeedArrowColor(
+        pal,
+        bytesPerSec: 680 * 1024,
+        phase: PlaybackPhase.playing,
+      );
+      final zeroColor = evDownloadSpeedArrowColor(
+        pal,
+        bytesPerSec: 0,
+        phase: PlaybackPhase.playing,
+      );
+      expect(normalColor, isNot(pal.ink));
+      expect(lowColor, pal.accent);
+      expect(lowColor, isNot(pal.ink));
+      expect(zeroColor, pal.ink3);
+      expect(zeroColor, isNot(pal.ink));
     });
   });
 
@@ -242,8 +241,8 @@ void main() {
           ),
         ),
       );
-      expect(find.byKey(const Key('ev_player_speed_pill')), findsOneWidget);
-      expect(find.text('680 KB/s'), findsOneWidget);
+      // bufferingOnly never shows top-right speed pill (speed appears under center spinner instead).
+      expect(find.byKey(const Key('ev_player_speed_pill')), findsNothing);
 
       await tester.pumpWidget(
         _shell(

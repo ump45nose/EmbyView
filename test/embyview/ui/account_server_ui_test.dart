@@ -365,7 +365,7 @@ void main() {
 
         expect(find.byKey(const Key('ev_avatar_menu_server_header')), findsOneWidget);
         expect(find.text('家里的 Emby'), findsOneWidget);
-        expect(find.text('nas.local:8096 · 已连接'), findsOneWidget);
+        expect(find.text('已连接 · 局域网'), findsOneWidget);
         expect(find.byKey(const Key('ev_avatar_menu_look')), findsOneWidget);
         expect(
           find.descendant(

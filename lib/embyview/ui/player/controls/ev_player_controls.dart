@@ -54,6 +54,8 @@ class EvPlayerControls extends StatefulWidget {
     this.onTogglePopover,
     this.learningController,
     this.onToggleLearning,
+    this.vocabCount = 0,
+    this.onOpenVocab,
     this.seekLeftNonce = 0,
     this.seekRightNonce = 0,
     this.forcedScrubHoverFraction,
@@ -90,6 +92,8 @@ class EvPlayerControls extends StatefulWidget {
   final ValueChanged<EvPlayerPopoverKind>? onTogglePopover;
   final EvLearningController? learningController;
   final VoidCallback? onToggleLearning;
+  final int vocabCount;
+  final VoidCallback? onOpenVocab;
   final String? activePanelTab, activeSheetTab;
   final int seekLeftNonce, seekRightNonce;
   final double? forcedScrubHoverFraction;
@@ -428,10 +432,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
     final showSpeedPill =
         speedBytes != null &&
         speedText != null &&
-        (widget.downloadSpeedDisplay == DownloadSpeedDisplayMode.always ||
-            (widget.downloadSpeedDisplay ==
-                    DownloadSpeedDisplayMode.bufferingOnly &&
-                snap.phase == PlaybackPhase.buffering));
+        widget.downloadSpeedDisplay == DownloadSpeedDisplayMode.always;
 
     return AnimatedPositioned(
       duration: _kMs350,
@@ -487,9 +488,9 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                             if (meta.primary.isNotEmpty)
                               TextSpan(
                                 text: meta.primary,
-                                style: TextStyle(
+                                style: const TextStyle(
                                   color: _kOnVideoInk,
-                                  fontWeight: t.isPaper ? FontWeight.w500 : FontWeight.w600,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                             if (meta.secondary.isNotEmpty)
@@ -580,13 +581,98 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
     );
   }
 
+  Widget _buildLearningCapsule(
+    EvTheme t,
+    EvScale s,
+    EvPanelPalette pal,
+    EvLearningController ctrl,
+    ShortcutBindings sc,
+  ) {
+    final maskSecondary = switch (ctrl.maskMode) {
+      LearningMaskMode.bilingual => null,
+      LearningMaskMode.foreignOnly => '译文',
+      LearningMaskMode.blind => '盲听',
+    };
+    return _GlassPill(
+      key: const Key('ev_player_learning_capsule'),
+      height: s.rem(2.875),
+      padding: EdgeInsets.symmetric(horizontal: s.rem(0.35)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: s.rem(0.12),
+        children: [
+          _chipBtn(
+            t,
+            s,
+            pal,
+            keyId: 'ev_learn_osd_autopause',
+            label: '句末自动暂停',
+            tooltip: sc.tooltipDotKey('句末自动暂停', ShortcutAction.learningAutoPause),
+            icon: EvIcons.endpause,
+            text: '句末停',
+            active: ctrl.autoPause,
+            onTap: ctrl.toggleAutoPause,
+          ),
+          _chipBtn(
+            t,
+            s,
+            pal,
+            keyId: 'ev_learn_osd_mask',
+            label: '字幕遮罩',
+            tooltip: sc.tooltipDotKey('字幕遮罩', ShortcutAction.learningCycleMask),
+            icon: EvIcons.mask,
+            text: '遮罩',
+            text2: maskSecondary,
+            active: ctrl.maskMode != LearningMaskMode.bilingual,
+            onTap: ctrl.cycleMaskMode,
+          ),
+          _chipBtn(
+            t,
+            s,
+            pal,
+            keyId: 'ev_learn_osd_peek',
+            label: '偷看译文',
+            tooltip: sc.tooltipDotKey('偷看译文', ShortcutAction.learningPeek),
+            icon: EvIcons.eye,
+            text: '偷看',
+            active: ctrl.peeking,
+            onTap: () {
+              if (ctrl.maskMode == LearningMaskMode.bilingual) {
+                ctrl.handlePeekKeyDown();
+              } else {
+                ctrl.togglePeeking();
+              }
+            },
+          ),
+          Container(
+            width: 1,
+            height: s.rem(1.375),
+            margin: EdgeInsets.symmetric(horizontal: s.rem(0.25)),
+            color: pal.line,
+          ),
+          _chipBtn(
+            t,
+            s,
+            pal,
+            keyId: 'ev_learn_osd_vocab',
+            label: '生词本 ${widget.vocabCount}',
+            tooltip: '生词本',
+            icon: EvIcons.book,
+            text: '${widget.vocabCount}',
+            tabular: true,
+            onTap: widget.onOpenVocab,
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context), pal = EvPanelPalette.of(t);
     final snap = widget.snapshot;
     final ctrl = widget.learningController;
     final isLearning = ctrl?.enabled == true;
-    final compact = isLearning && s.size.width <= 1320;
     final sc = ctrl?.shortcuts ?? const ShortcutBindings.defaults();
 
     final epCode = evFormatSeasonEpisodeCode(snap.item, snap.target);
@@ -595,14 +681,6 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
     final audioLabel = evFormatAudioChipLabel(snap);
     final speedLabel = evFormatPlaybackSpeed(snap.playbackSpeed);
     final showEpisodes = widget.hasEpisodes || epCode != null;
-
-    final maskSecondary = ctrl == null
-        ? null
-        : switch (ctrl.maskMode) {
-            LearningMaskMode.bilingual => null,
-            LearningMaskMode.foreignOnly => '译文',
-            LearningMaskMode.blind => '盲听',
-          };
 
     final bottomLeft = widget.panelOpen ? s.rem(2.0) : s.rem(3.0);
     final bottomRight = widget.panelOpen ? s.rem(31.0) : s.rem(3.0);
@@ -681,6 +759,13 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (isLearning && ctrl != null) ...[
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: _buildLearningCapsule(t, s, pal, ctrl, sc),
+                        ),
+                        SizedBox(height: s.rem(0.5)),
+                      ],
                       EvPlayerScrubBar(
                         position: snap.position,
                         duration: snap.duration,
@@ -715,10 +800,10 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                 // Volume island
                                 _island(
                                   s,
-                                  padding: EdgeInsets.only(left: s.rem(0.3), right: compact ? s.rem(0.3) : s.rem(0.9)),
+                                  padding: EdgeInsets.only(left: s.rem(0.3), right: s.rem(0.9)),
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
-                                    spacing: compact ? 0 : s.rem(0.5),
+                                    spacing: s.rem(0.5),
                                     children: [
                                       _iconBtn(
                                         s,
@@ -729,20 +814,20 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                         icon: snap.muted || snap.volume <= 0 ? EvIcons.mute : EvIcons.vol,
                                         onTap: widget.onToggleMute,
                                       ),
-                                      if (!compact) _volumeBar(s, pal, snap.muted ? 0.0 : snap.volume),
+                                      _volumeBar(s, pal, snap.muted ? 0.0 : snap.volume),
                                     ],
                                   ),
                                 ),
                                 SizedBox(width: s.rem(0.75)),
-                                // Center transport or learning islands
-                                if (isLearning && ctrl != null) ...[
+                                // Center transport or learning island (fixed slot count & width)
+                                if (isLearning && ctrl != null)
                                   KeyedSubtree(
                                     key: const Key('ev_player_learning_bar'),
                                     child: _island(
                                       s,
                                       child: Row(
                                         mainAxisSize: MainAxisSize.min,
-                                        spacing: s.rem(0.12),
+                                        spacing: s.rem(0.15),
                                         children: [
                                           _iconBtn(
                                             s,
@@ -752,16 +837,6 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                             tooltip: sc.tooltipDotKey('上一句', ShortcutAction.previousCue),
                                             icon: EvIcons.prev,
                                             onTap: ctrl.jumpPreviousCue,
-                                          ),
-                                          _iconBtn(
-                                            s,
-                                            pal,
-                                            keyId: 'ev_learn_osd_loop',
-                                            label: '单句复读',
-                                            tooltip: sc.tooltipDotKey('单句复读', ShortcutAction.learningLoopCue),
-                                            icon: EvIcons.repeat,
-                                            accentOn: ctrl.loopingCue != null,
-                                            onTap: ctrl.toggleLoopCurrent,
                                           ),
                                           _playBtn(
                                             s,
@@ -778,67 +853,21 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                             icon: EvIcons.next,
                                             onTap: ctrl.jumpNextCue,
                                           ),
+                                          _iconBtn(
+                                            s,
+                                            pal,
+                                            keyId: 'ev_learn_osd_loop',
+                                            label: '单句复读',
+                                            tooltip: sc.tooltipDotKey('单句复读', ShortcutAction.learningLoopCue),
+                                            icon: EvIcons.repeat,
+                                            accentOn: ctrl.loopingCue != null,
+                                            onTap: ctrl.toggleLoopCurrent,
+                                          ),
                                         ],
                                       ),
                                     ),
-                                  ),
-                                  SizedBox(width: s.rem(0.75)),
-                                  _island(
-                                    s,
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      spacing: s.rem(0.12),
-                                      children: [
-                                        _chipBtn(
-                                          t,
-                                          s,
-                                          pal,
-                                          keyId: 'ev_learn_osd_autopause',
-                                          label: '句末自动暂停',
-                                          tooltip: sc.tooltipDotKey('句末自动暂停', ShortcutAction.learningAutoPause),
-                                          icon: EvIcons.endpause,
-                                          text: '句末停',
-                                          accentOn: ctrl.autoPause,
-                                          compact: compact,
-                                          onTap: ctrl.toggleAutoPause,
-                                        ),
-                                        _chipBtn(
-                                          t,
-                                          s,
-                                          pal,
-                                          keyId: 'ev_learn_osd_mask',
-                                          label: '字幕遮罩',
-                                          tooltip: sc.tooltipDotKey('字幕遮罩', ShortcutAction.learningCycleMask),
-                                          icon: EvIcons.mask,
-                                          text: '遮罩',
-                                          text2: compact ? null : maskSecondary,
-                                          accentOn: ctrl.maskMode != LearningMaskMode.bilingual,
-                                          compact: compact,
-                                          onTap: ctrl.cycleMaskMode,
-                                        ),
-                                        _chipBtn(
-                                          t,
-                                          s,
-                                          pal,
-                                          keyId: 'ev_learn_osd_peek',
-                                          label: '偷看译文',
-                                          tooltip: sc.tooltipDotKey('偷看译文', ShortcutAction.learningPeek),
-                                          icon: EvIcons.eye,
-                                          text: '偷看',
-                                          accentOn: ctrl.peeking,
-                                          compact: compact,
-                                          onTap: () {
-                                            if (ctrl.maskMode == LearningMaskMode.bilingual) {
-                                              ctrl.handlePeekKeyDown();
-                                            } else {
-                                              ctrl.togglePeeking();
-                                            }
-                                          },
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ] else
+                                  )
+                                else
                                   _island(
                                     s,
                                     child: Row(
@@ -917,8 +946,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                         tooltip: sc.tooltipDotKey('字幕', ShortcutAction.toggleSubtitleMenu),
                                         icon: EvIcons.cc,
                                         text: subLabel,
-                                        showDown: !compact,
-                                        compact: compact,
+                                        showDown: true,
                                         active: widget.activePopover == EvPlayerPopoverKind.subs ||
                                             (widget.panelOpen && widget.activePanelTab == 'subs'),
                                         onTap: () {
@@ -938,8 +966,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                         tooltip: sc.tooltipDotKey('音轨', ShortcutAction.toggleAudioMenu),
                                         icon: EvIcons.audio,
                                         text: audioLabel,
-                                        showDown: !compact,
-                                        compact: compact,
+                                        showDown: true,
                                         active: widget.activePopover == EvPlayerPopoverKind.audio ||
                                             (widget.panelOpen && widget.activePanelTab == 'audio'),
                                         onTap: () {
@@ -960,7 +987,6 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                         icon: EvIcons.slowSpeed,
                                         text: speedLabel,
                                         tabular: true,
-                                        compact: compact,
                                         active: widget.activePopover == EvPlayerPopoverKind.speed,
                                         accentOn: (snap.playbackSpeed - 1.0).abs() > 0.01,
                                         onTap: () {
@@ -993,7 +1019,6 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                           icon: EvIcons.eps,
                                           text: epCode,
                                           tabular: true,
-                                          compact: compact,
                                           active: widget.sheetOpen && widget.activeSheetTab == 'episodes',
                                           onTap: widget.onToggleSheetTab != null
                                               ? () => widget.onToggleSheetTab!('episodes')
@@ -1009,7 +1034,6 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                         icon: EvIcons.chapters,
                                         text: chInfo?.code,
                                         tabular: true,
-                                        compact: compact,
                                         active: widget.sheetOpen && widget.activeSheetTab == 'chapters',
                                         onTap: widget.onToggleSheetTab != null
                                             ? () => widget.onToggleSheetTab!('chapters')
@@ -1046,8 +1070,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                           label: '外语学习',
                                           tooltip: sc.tooltipDotKey('外语学习', ShortcutAction.toggleLearningMode),
                                           icon: EvIcons.learn,
-                                          accentOn: isLearning,
-                                          active: widget.activePopover == EvPlayerPopoverKind.learn,
+                                          active: isLearning || widget.activePopover == EvPlayerPopoverKind.learn,
                                           onTap: () {
                                             if (isLearning && widget.onTogglePopover != null) {
                                               widget.onTogglePopover!(EvPlayerPopoverKind.learn);
@@ -1101,6 +1124,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
 
 class _GlassPill extends StatelessWidget {
   const _GlassPill({
+    super.key,
     this.width,
     this.height,
     this.padding,

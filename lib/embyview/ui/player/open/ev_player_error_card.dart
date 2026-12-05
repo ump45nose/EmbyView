@@ -11,7 +11,6 @@ import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 
 const _kWhite = Color(0xFFFFFFFF);
 const _kCinemaArc = Color(0xFFFFB547);
-const _kPaperArc = Color(0xFFD97757);
 
 /// Centered playback open-failure error card rendered on top of the blurred
 /// opening backdrop (`.perr` / `.cd` in `.spec/mockups/proto.css` & `proto.js`).
@@ -192,7 +191,7 @@ class _EvPlayerErrorCardState extends State<EvPlayerErrorCard>
                         painter: _CountdownRingPainter(
                           progress: value,
                           trackColor: const Color.fromRGBO(255, 255, 255, 0.18),
-                          arcColor: theme.isPaper ? _kPaperArc : _kCinemaArc,
+                          arcColor: _kCinemaArc,
                           strokeWidth: 3.0 * (ringSize / 56.0),
                         ),
                       ),
