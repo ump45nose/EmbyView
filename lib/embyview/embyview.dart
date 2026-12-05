@@ -4,6 +4,7 @@ library;
 
 export 'contracts/accounts.dart';
 export 'contracts/common.dart';
+export 'contracts/host.dart';
 export 'contracts/idle.dart';
 export 'contracts/learning.dart';
 export 'contracts/media.dart';

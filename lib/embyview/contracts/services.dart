@@ -1,4 +1,5 @@
 import 'accounts.dart';
+import 'host.dart';
 import 'idle.dart';
 import 'learning.dart';
 import 'media.dart';
@@ -21,6 +22,7 @@ class EmbyViewServices {
     this.openPlayer,
     this.voice,
     this.idle,
+    this.host,
   });
 
   final EmbyViewPreferences preferences;
@@ -40,6 +42,8 @@ class EmbyViewServices {
   final VoiceInput? voice;
   /// Single account-scoped inactivity timer.
   final IdleService? idle;
+  /// Platform host capabilities (launcher identity, gamepad state, graceful exit).
+  final EmbyViewHost? host;
 
   bool get signedIn => sessionId != null && data != null;
 }

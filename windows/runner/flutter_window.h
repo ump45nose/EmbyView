@@ -2,9 +2,13 @@
 #define RUNNER_FLUTTER_WINDOW_H_
 
 #include <flutter/dart_project.h>
+#include <flutter/encodable_value.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
 
 #include <memory>
+#include <string>
+#include <vector>
 
 #include <flutter/plugin_registrar_windows.h>
 
@@ -17,7 +21,8 @@
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
-  explicit FlutterWindow(const flutter::DartProject& project);
+  explicit FlutterWindow(const flutter::DartProject& project,
+                         std::vector<std::string> launch_args = {});
   virtual ~FlutterWindow();
 
  protected:
@@ -32,6 +37,8 @@ class FlutterWindow : public Win32Window {
                        LPARAM const lparam) noexcept;
 
   void SizeChildToClientArea();
+  flutter::EncodableList BuildLaunchArgsPayload() const;
+  void HandleLaunchArgsCopyData(const COPYDATASTRUCT* copy_data);
 
   // WM_SIZE re-entrancy - see MessageHandler.
   int size_depth_ = 0;
@@ -44,8 +51,15 @@ class FlutterWindow : public Win32Window {
   // The project to run.
   flutter::DartProject project_;
 
+  // Current launch arguments (initial wWinMain args or latest WM_COPYDATA).
+  std::vector<std::string> launch_args_;
+
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+
+  // Windows host MethodChannel (embyview/windows_host).
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      windows_host_channel_;
 
   // Native HDR video output: mpv's own D3D11 window, and the layered windows
   // the player controls are composited into above it.
