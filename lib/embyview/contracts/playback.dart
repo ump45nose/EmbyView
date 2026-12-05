@@ -4,6 +4,20 @@ import 'package:flutter/widgets.dart';
 import 'common.dart';
 import 'media.dart';
 
+/// The opening and final targets of a completed playback session.
+class PlaybackEnded {
+  const PlaybackEnded(this.targets);
+  final List<PlayTarget> targets;
+
+  bool touches(String itemId) => targets.any(
+    (target) => target.itemId == itemId || target.seriesId == itemId,
+  );
+}
+
+abstract interface class PlaybackEvents {
+  Stream<PlaybackEnded> get ended;
+}
+
 enum PlaybackPhase {
   preparing,
   opening,

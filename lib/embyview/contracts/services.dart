@@ -15,6 +15,7 @@ class EmbyViewServices {
     this.sessionId,
     this.data,
     this.playback,
+    this.playbackEvents,
     this.immersion,
     this.subtitles,
     this.learning,
@@ -28,6 +29,7 @@ class EmbyViewServices {
   final String? sessionId;
   final EmbyViewData? data;
   final EmbyViewPlayback? playback;
+  final PlaybackEvents? playbackEvents;
   final ImmersionPlayback? immersion;
 
   /// Null until stage two registers this capability, or while signed out.
