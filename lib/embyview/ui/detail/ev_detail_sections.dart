@@ -167,7 +167,7 @@ bool evIsCastCredit(PersonCredit person) {
       role == '客串';
 }
 
-/// Normalizes a non-cast crew role into a concise Chinese label for the facts section.
+/// Normalizes a person role into a concise Chinese label (at most 2 CJK chars).
 String evCrewRoleLabel(String rawRole) {
   final trimmed = rawRole.trim();
   return switch (trimmed.toLowerCase()) {
@@ -176,7 +176,17 @@ String evCrewRoleLabel(String rawRole) {
     'producer' || '制片' || '制片人' => '制片',
     'composer' || '配乐' => '配乐',
     'creator' || '主创' => '主创',
-    _ => trimmed.isEmpty ? '主创' : trimmed,
+    'conductor' || '指挥' => '指挥',
+    'lyricist' || '作词' => '作词',
+    'arranger' || '编曲' => '编曲',
+    'editor' || '剪辑' => '剪辑',
+    'engineer' || 'mixer' || 'remixer' || '混音' => '混音',
+    'gueststar' || 'guest star' || '客串' => '客串',
+    'author' || '原著' => '原著',
+    'translator' || '翻译' => '翻译',
+    'artist' || 'albumartist' || 'album artist' || '艺人' => '艺人',
+    'actor' || '演员' || '主演' => '演员',
+    _ => '其他',
   };
 }
 
@@ -229,7 +239,7 @@ class _EvPersonTileState extends State<_EvPersonTile> {
     final t = EvTheme.of(context), s = EvScale.of(context), p = widget.person;
     final sub = (p.character?.trim().isNotEmpty ?? false)
         ? p.character!.trim()
-        : (const {'director': '导演', 'writer': '编剧', 'producer': '制片', 'actor': '演员', 'composer': '配乐'}[p.role.trim().toLowerCase()] ?? p.role.trim());
+        : (p.role.trim().isNotEmpty ? evCrewRoleLabel(p.role) : '');
     final hasAvatar = p.avatar != null && !_failed;
     Widget placeholder() => EvIcon(
       EvIcons.person,
@@ -541,11 +551,13 @@ class _EvDetailFactsSectionState extends State<EvDetailFactsSection> {
       }
     }
     const standardDuties = ['导演', '编剧', '制片', '配乐', '主创'];
+    const fallbackDuty = '其他';
     final orderedDuties = <String>[
       for (final d in standardDuties)
         if (crewByDuty.containsKey(d)) d,
       for (final d in crewByDuty.keys)
-        if (!standardDuties.contains(d)) d,
+        if (!standardDuties.contains(d) && d != fallbackDuty) d,
+      if (crewByDuty.containsKey(fallbackDuty)) fallbackDuty,
     ];
 
     // Column 1: 信息 (类型、出品、幕后职务)

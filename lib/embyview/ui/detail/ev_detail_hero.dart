@@ -1010,11 +1010,15 @@ class _EvDetailActionButtonState extends State<_EvDetailActionButton> {
         fg = Colors.white;
         border = Color.fromRGBO(255, 255, 255, t.isPaper ? 0.30 : 0.22);
       }
-    } else if (t.isPaper) {
+    } else if (t.isPaper && t.onImage) {
       fg = Colors.white;
       bg = Color.fromRGBO(255, 255, 255, _highlighted ? 0.24 : 0.14);
       border = const Color.fromRGBO(255, 255, 255, 0.28);
       useGlass = true;
+    } else if (t.isPaper) {
+      fg = t.ink;
+      bg = _highlighted ? t.fill2 : t.glassSolid;
+      border = const Color(0xFFD1CFC5);
     } else {
       fg = t.ink;
       bg = _highlighted ? t.fill3 : t.fill2;
