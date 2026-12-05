@@ -62,6 +62,8 @@ import 'ui/learning/ev_vocab_page.dart';
 import 'ui/login/ev_moonfin_login_backend.dart';
 import 'ui/palette/ev_command_palette.dart';
 import 'ui/person/ev_person_page.dart';
+import 'ui/phone/phone_host.dart';
+import 'ui/phone/preview/phone_preview.dart';
 import 'ui/player/ev_player_page.dart';
 import 'ui/quicklook/ev_quicklook.dart';
 import 'ui/search/ev_search_page.dart';
@@ -74,6 +76,11 @@ import 'ui/zone/ev_zone_page.dart';
 
 export 'data/diagnostics_exporter.dart' show evExportDiagnosticsViaDialog;
 export 'ui/login/ev_login_models.dart' show EvLoginStep;
+export 'ui/phone/preview/phone_preview.dart'
+    show
+        embyViewPhonePreviewPath,
+        kEmbyViewPhonePreview,
+        resolveInitialPhonePreviewRoute;
 export 'ui/settings/ev_settings_page.dart' show EvSettingsSection;
 
 typedef EmbyViewSessionFactory = FutureOr<EmbyViewSessionServices> Function(
@@ -126,6 +133,11 @@ class EmbyViewSessionServices {
 
 /// Each later stage owns one registration section, without modifying app_router.
 class EmbyViewRegistration {
+  // Phone registration is independent of Mac and TV UI.
+  EmbyViewHomeBuilder? phoneHome;
+  final List<RouteBase> phoneRoutes = [];
+  bool get isPhoneRegistered => phoneHome != null;
+
   // TV registration is independent of the Mac stage-three/five UI.
   EmbyViewHomeBuilder? tvHome;
   EmbyViewTvLoginBuilder? tvLogin;
@@ -190,6 +202,53 @@ final embyViewTvRegistration = _registerTv(
     })
     ..stageTwoSubtitles = (services) => services.subtitles,
 );
+final embyViewPhoneRegistration = _registerPhone(
+  EmbyViewRegistration()
+    ..stageTwoSubtitles = (services) => services.subtitles,
+);
+
+EmbyViewRegistration _registerPhone(EmbyViewRegistration registration) {
+  registration.phoneHome = (context, services) => EvPhoneHost(services: services);
+  Widget phoneHost(String route) => _EmbyViewHome(
+    registration: registration,
+    initialPhoneRoute: route,
+  );
+  registration.phoneRoutes.addAll([
+    GoRoute(
+      path: 'wall',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'detail/:itemId',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'collection/:collectionId',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'person/:personId',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'search',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'settings',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'users',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'downloads',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+  ]);
+  return registration;
+}
 
 class _TvQaUnwrapSubtitles implements EmbyViewSubtitles {
   const _TvQaUnwrapSubtitles(this._inner);
@@ -1783,6 +1842,8 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
     chooseUserOnStartup: () => preferences.current.chooseUserOnStartup,
   );
   final tv = isEmbyViewTv;
+  final phone = isEmbyViewPhone;
+  final useAndroidRuntime = tv || (phone && PlatformDetection.isAndroid);
   final voice = tv
       ? SpeechVoiceInput(
           beforeStart: () async {
@@ -1797,12 +1858,14 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
     dependencies<MediaServerClientFactory>().deviceInfo,
     dependencies<PlaybackManager>(),
     mediaDirectory: preferences.mediaDirectory,
-    supportsLocalAsr: !tv,
+    supportsLocalAsr: !useAndroidRuntime,
   );
   entry = EmbyViewEntry(
     preferences: preferences,
     accounts: accounts,
-    registration: tv ? embyViewTvRegistration : embyViewRegistration,
+    registration: phone
+        ? embyViewPhoneRegistration
+        : (tv ? embyViewTvRegistration : embyViewRegistration),
     voice: voice,
     createSession: (account) {
       final active = dependencies<MediaServerClient>();
@@ -1818,7 +1881,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         throw const EmbyViewFailure('Emby 用户已变更，请重新打开。', retryable: true);
       }
       final manager = dependencies<PlaybackManager>();
-      final EmbyViewNativePlayback native = tv
+      final EmbyViewNativePlayback native = useAndroidRuntime
           ? Media3NativePlayback(dependencies<Media3PlayerBackend>())
           : MacClipNativePlayback(dependencies<AetherBackend>());
       final data = EmbyMediaData(
@@ -1827,7 +1890,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         activeServerId: () => sessions.activeServerId,
         zonePreferences: () => preferences.current.zones,
       );
-      final ImmersionPlayback immersion = tv ? AndroidImmersionPlayback(
+      final ImmersionPlayback immersion = useAndroidRuntime ? AndroidImmersionPlayback(
         preferences: preferences,
         legacyThemeMusic: dependencies.isRegistered<ThemeMusicService>() ? dependencies<ThemeMusicService>() : null,
         mainPlaybackChanges: manager.state.playingStream,
@@ -1854,7 +1917,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         data: data,
         beforeOpen: immersion.stop,
         onSessionOpened: idle.watchPlayback,
-        supportsLocalAsr: !tv,
+        supportsLocalAsr: !useAndroidRuntime,
         preferences: () => preferences.current,
         preferenceChanges: preferences.changes,
         userPreferences: dependencies.isRegistered<UserPreferences>()
@@ -2258,19 +2321,36 @@ String embyViewLoginRoute({
       : Uri(path: embyViewLoginPath, queryParameters: params).toString();
 }
 
+const bool kEmbyViewForcePhone = bool.fromEnvironment('EMBYVIEW_FORCE_PHONE');
+
 bool isEmbyViewTvDevice({required bool isAndroid, required bool isTV, required String? flavor}) =>
     isAndroid && isTV && flavor == 'embyview';
 bool get isEmbyViewTv => isEmbyViewTvDevice(
   isAndroid: PlatformDetection.isAndroid, isTV: PlatformDetection.isTV && !PlatformDetection.canUsePhoneLayout, flavor: appFlavor,
 );
-bool get isEmbyViewPlatform => PlatformDetection.isMacOS || isEmbyViewTv;
+bool isEmbyViewPhoneDevice({
+  required bool isAndroid,
+  required bool isTV,
+  required String? flavor,
+  bool isMacOS = false,
+  bool forcePhone = false,
+}) => (isAndroid && !isTV && flavor == 'embyview') || (isMacOS && forcePhone);
+bool get isEmbyViewPhone => isEmbyViewPhoneDevice(
+  isAndroid: PlatformDetection.isAndroid,
+  isTV: PlatformDetection.isTvDevice || PlatformDetection.isTV,
+  flavor: appFlavor,
+  isMacOS: PlatformDetection.isMacOS,
+  forcePhone: kEmbyViewForcePhone,
+);
+bool get isEmbyViewPlatform => PlatformDetection.isMacOS || isEmbyViewTv || isEmbyViewPhone;
 
 /// Whether the legacy 5-step Moonfin setup wizard must be bypassed for EmbyView.
 bool shouldSkipSetupWizardForEmbyView({
   required bool isMacOS,
   required bool isEmby,
   bool isEmbyTV = false,
-}) => (isMacOS || isEmbyTV) && isEmby;
+  bool isEmbyPhone = false,
+}) => (isMacOS || isEmbyTV || isEmbyPhone) && isEmby;
 
 /// Cold-start destination after restoring an EmbyView session.
 String resolveEmbyViewColdStartRoute({required bool chooseUserOnStartup}) =>
@@ -2291,11 +2371,12 @@ bool isEmbyViewAppMode({
   required String path,
   required bool isMacOS,
   bool isEmbyTV = false,
+  bool isEmbyPhone = false,
   bool? embyServersOnly,
   ServerType? activeServerType,
 }) {
   if (isEmbyViewRoutePath(path)) return true;
-  if (isEmbyTV) return false; // TV stage one keeps legacy auth screens.
+  if (isEmbyTV || isEmbyPhone) return false; // TV & Phone stage one keep legacy auth screens.
   if (!isMacOS) return false;
   if (activeServerType != null) return activeServerType == ServerType.emby;
   if (embyServersOnly != null) return embyServersOnly;
@@ -2327,12 +2408,16 @@ String? embyViewRouteRedirect({
   required bool isEmby,
   required bool authenticated,
   bool isEmbyTV = false,
+  bool isEmbyPhone = false,
   required String legacyHome,
   required String signedOut,
   String? setupPath,
   bool homeRegistered = true,
 }) {
-  final allowed = (isMacOS || isEmbyTV) && isEmby && authenticated;
+  if (kEmbyViewPhonePreview && path == embyViewPhonePreviewPath) {
+    return null;
+  }
+  final allowed = (isMacOS || isEmbyTV || isEmbyPhone) && isEmby && authenticated;
   if (isEmbyViewPath(path) && !allowed) {
     return authenticated ? legacyHome : signedOut;
   }
@@ -2548,13 +2633,26 @@ List<RouteBase> buildEmbyViewRoutes({
   required WidgetBuilder legacyHome,
   EmbyViewRegistration? registration,
 }) {
-  final routes = registration ?? (isEmbyViewTv ? embyViewTvRegistration : embyViewRegistration);
+  final routes = registration ??
+      (isEmbyViewPhone
+          ? embyViewPhoneRegistration
+          : isEmbyViewTv
+              ? embyViewTvRegistration
+              : embyViewRegistration);
+  final childRoutes = routes.isPhoneRegistered
+      ? routes.phoneRoutes
+      : routes.isTvRegistered
+          ? routes.tvRoutes
+          : routes.routes;
   return [
     GoRoute(
       path: embyViewHomePath,
       builder: (context, state) =>
           _EmbyViewHome(legacyHome: legacyHome, registration: routes),
-      routes: routes.isTvRegistered ? routes.tvRoutes : routes.routes,
+      routes: [
+        ...childRoutes,
+        if (kEmbyViewPhonePreview) buildPhonePreviewGoRoute(),
+      ],
     ),
   ];
 }
@@ -2564,11 +2662,13 @@ class _EmbyViewHome extends StatelessWidget {
     required this.registration,
     this.legacyHome,
     this.initialTvRoute,
+    this.initialPhoneRoute,
   });
 
   final WidgetBuilder? legacyHome;
   final EmbyViewRegistration registration;
   final EvTvRoute? initialTvRoute;
+  final String? initialPhoneRoute;
 
   @override
   Widget build(BuildContext context) {
@@ -2580,11 +2680,22 @@ class _EmbyViewHome extends StatelessWidget {
           listenable: entry,
           builder: (context, _) {
             final services = entry.services;
-            final home = registration.tvHome ?? registration.stageThreeHome;
+            final home = registration.phoneHome ?? registration.tvHome ?? registration.stageThreeHome;
             if (home == null && initialTvRoute == null) {
               return legacyHome?.call(context) ?? const SizedBox.shrink();
             }
             final snap = services.accounts.snapshot;
+            if (registration.isPhoneRegistered && !services.signedIn) {
+              if (snap.phase == AccountPhase.signedOut || snap.phase == AccountPhase.choosing) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (context.mounted) GoRouter.maybeOf(context)?.go('/');
+                });
+              }
+              return const Center(child: Text('正在连接…', textDirection: TextDirection.ltr));
+            }
+            if (registration.isPhoneRegistered && initialPhoneRoute != null) {
+              return EvPhoneHost(services: services, initialRoute: initialPhoneRoute);
+            }
             if (registration.isTvRegistered && !services.signedIn) {
               final login = registration.tvLogin;
               if (login != null && (snap.phase == AccountPhase.signedOut || snap.phase == AccountPhase.choosing)) {

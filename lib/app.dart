@@ -283,6 +283,7 @@ class _MoonfinAppState extends State<MoonfinApp> {
                 final hidePlayer =
                     path.startsWith('/player/') ||
                     path == '/live-tv/player' ||
+                    (kEmbyViewPhonePreview && path == embyViewPhonePreviewPath) ||
                     Destinations.isSignedOutRoute(path);
 
                 final overlay = Overlay(
@@ -309,6 +310,7 @@ class _MoonfinAppState extends State<MoonfinApp> {
                                         path: curPath,
                                         isMacOS: PlatformDetection.isMacOS,
                                         isEmbyTV: isEmbyViewTv,
+                                        isEmbyPhone: isEmbyViewPhone,
                                       )) {
                                         return const SizedBox.shrink();
                                       }
@@ -778,7 +780,8 @@ class _GlobalShortcutScopeState extends State<_GlobalShortcutScope>
   bool _isEmbyViewMode() => isEmbyViewAppMode(
     path: _currentRoutePath(),
     isMacOS: PlatformDetection.isMacOS,
-                                        isEmbyTV: isEmbyViewTv,
+    isEmbyTV: isEmbyViewTv,
+    isEmbyPhone: isEmbyViewPhone,
   );
 
   bool _shortcutsDialogOpen = false;

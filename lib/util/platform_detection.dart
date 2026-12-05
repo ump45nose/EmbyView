@@ -81,6 +81,9 @@ class PlatformDetection {
   static bool _isTv = false;
   static void setTvMode(bool value) => _isTv = value;
 
+  /// Raw native TV device flag, independent of layout overrides or touch capability.
+  static bool get isTvDevice => _isTv || isAppleTV || isForcedTv;
+
   static bool _supportsTouchLayout = true;
   static void setSupportsTouchLayout(bool value) =>
       _supportsTouchLayout = value;

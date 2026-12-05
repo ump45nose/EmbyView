@@ -197,7 +197,7 @@ Page<void> _detailPage(
 }
 
 final appRouter = GoRouter(
-  initialLocation: Destinations.startup,
+  initialLocation: resolveInitialPhonePreviewRoute() ?? Destinations.startup,
   observers: [
     FocusRouteObserver(),
     RetroArtworkRouteObserver.instance,
@@ -207,6 +207,7 @@ final appRouter = GoRouter(
   ],
   redirect: (context, state) async {
     final path = state.uri.path;
+    if (kEmbyViewPhonePreview && path == embyViewPhonePreviewPath) return null;
     if (_authRoutes.contains(path)) return null;
     // The old Folders screen, for a bookmark or a link from an older app.
     if (path == '/folders') return Destinations.home;
@@ -230,6 +231,7 @@ final appRouter = GoRouter(
     if (!shouldSkipSetupWizardForEmbyView(
           isMacOS: PlatformDetection.isMacOS,
           isEmbyTV: isEmbyViewTv,
+          isEmbyPhone: isEmbyViewPhone,
           isEmby: isEmby,
         ) &&
         path != Destinations.setup &&
@@ -283,6 +285,7 @@ final appRouter = GoRouter(
       path: path,
       isMacOS: PlatformDetection.isMacOS,
       isEmbyTV: isEmbyViewTv,
+      isEmbyPhone: isEmbyViewPhone,
       isEmby: isEmby,
       authenticated:
           session.state == SessionState.ready &&
@@ -291,7 +294,11 @@ final appRouter = GoRouter(
       legacyHome: Destinations.home,
       signedOut: Destinations.startup,
       setupPath: Destinations.setup,
-      homeRegistered: isEmbyViewTv ? embyViewTvRegistration.tvHome != null : embyViewRegistration.stageThreeHome != null,
+      homeRegistered: isEmbyViewPhone
+          ? embyViewPhoneRegistration.phoneHome != null
+          : isEmbyViewTv
+              ? embyViewTvRegistration.tvHome != null
+              : embyViewRegistration.stageThreeHome != null,
     );
   },
   routes: [
@@ -334,7 +341,10 @@ final appRouter = GoRouter(
     GoRoute(
       path: Destinations.serverSelect,
       redirect: (context, state) {
-        if (!PlatformDetection.isMacOS && !(isEmbyViewTv && embyViewTvRegistration.tvLogin != null)) return null;
+        if ((!PlatformDetection.isMacOS || isEmbyViewPhone) &&
+            !(isEmbyViewTv && embyViewTvRegistration.tvLogin != null)) {
+          return null;
+        }
         final servers = GetIt.instance<ServerRepository>().servers;
         if (servers.every((s) => s.serverType == ServerType.emby)) {
           return embyViewLoginPath;
@@ -367,7 +377,10 @@ final appRouter = GoRouter(
     GoRoute(
       path: Destinations.server,
       redirect: (context, state) {
-        if (!PlatformDetection.isMacOS && !(isEmbyViewTv && embyViewTvRegistration.tvLogin != null)) return null;
+        if ((!PlatformDetection.isMacOS || isEmbyViewPhone) &&
+            !(isEmbyViewTv && embyViewTvRegistration.tvLogin != null)) {
+          return null;
+        }
         final serverId = state.uri.queryParameters['serverId'];
         final server = serverId == null
             ? null
@@ -396,7 +409,9 @@ final appRouter = GoRouter(
         if (server?.serverType == ServerType.plex) {
           return Destinations.plexSignIn;
         }
-        if (isEmbyViewPlatform && (!isEmbyViewTv || embyViewTvRegistration.tvLogin != null) &&
+        if (isEmbyViewPlatform &&
+            !isEmbyViewPhone &&
+            (!isEmbyViewTv || embyViewTvRegistration.tvLogin != null) &&
             server?.serverType == ServerType.emby) {
           return embyViewLoginRoute(
             step: EvLoginStep.users,
