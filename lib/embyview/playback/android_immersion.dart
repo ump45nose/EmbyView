@@ -14,8 +14,8 @@ import '../contracts/preferences.dart';
 
 /// A separate ambient audio player: never enters PlaybackManager or reports
 /// watch progress. Revisions revoke any asynchronous open before it can play.
-final class AndroidImmersionPlayback implements ImmersionPlayback {
-  AndroidImmersionPlayback({
+final class MediaKitImmersionPlayback implements ImmersionPlayback {
+  MediaKitImmersionPlayback({
     required this.preferences,
     this.legacyThemeMusic,
     Stream<bool>? mainPlaybackChanges,
@@ -223,3 +223,6 @@ final class AndroidImmersionPlayback implements ImmersionPlayback {
     }
   }
 }
+
+/// Backwards-compatible alias kept for existing imports and tests.
+typedef AndroidImmersionPlayback = MediaKitImmersionPlayback;

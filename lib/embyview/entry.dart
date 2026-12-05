@@ -10,7 +10,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
-import 'package:media_kit_video/media_kit_video.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
 import 'package:server_emby/server_emby.dart';
@@ -38,10 +37,12 @@ import 'embyview.dart';
 import 'learning/ecdict_dictionary.dart';
 import 'learning/learning_service.dart';
 import 'playback/immersion.dart';
+import 'playback/media_kit_native_playback.dart';
 import 'playback/moonfin_playback.dart';
 import 'playback/native_playback.dart';
 import 'playback/media3_native_playback.dart';
 import 'playback/android_immersion.dart';
+import 'playback/playback_wakelock.dart';
 import 'ui/tv/focus/ev_tv_hold_scroll.dart';
 import 'ui/tv/kit/ev_tv_shader_warmup.dart';
 import 'ui/tv/learning/learning.dart';
@@ -1842,9 +1843,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
       }
       final manager = dependencies<PlaybackManager>();
       final EmbyViewNativePlayback native = isWindows
-          ? _WindowsTransitionalNativePlayback(
-              dependencies<MediaKitPlayerBackend>(),
-            )
+          ? MediaKitNativePlayback(dependencies<MediaKitPlayerBackend>())
           : tv
           ? Media3NativePlayback(dependencies<Media3PlayerBackend>())
           : AetherNativePlayback(dependencies<AetherBackend>());
@@ -1854,7 +1853,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         activeServerId: () => sessions.activeServerId,
         zonePreferences: () => preferences.current.zones,
       );
-      final ImmersionPlayback immersion = tv ? AndroidImmersionPlayback(
+      final ImmersionPlayback immersion = tv ? MediaKitImmersionPlayback(
         preferences: preferences,
         legacyThemeMusic: dependencies.isRegistered<ThemeMusicService>() ? dependencies<ThemeMusicService>() : null,
         mainPlaybackChanges: manager.state.playingStream,
@@ -1870,6 +1869,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         voice: voice,
         onIdle: immersion.stop,
       );
+      final wakelock = PlaybackWakelockBinding();
       final settings = preferences.current;
       final subtitleMemory = SubtitleSelectionMemory(profileScopeId: profileId);
       final playback = MoonfinPlaybackAdapter(
@@ -1880,7 +1880,10 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         activeServerId: () => sessions.activeServerId,
         data: data,
         beforeOpen: immersion.stop,
-        onSessionOpened: idle.watchPlayback,
+        onSessionOpened: (session) {
+          idle.watchPlayback(session);
+          wakelock.watch(session);
+        },
         supportsLocalAsr: !tv,
         preferences: () => preferences.current,
         preferenceChanges: preferences.changes,
@@ -1919,11 +1922,12 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         learning: learning,
         idle: idle,
         invalidate: () {
+          unawaited(wakelock.dispose().catchError((_) {}));
           unawaited(idle.close().catchError((_) {}));
           closingSubtitles ??= subtitles.close();
           closingLearning ??= learning.close();
           data.dispose();
-          stoppingImmersion ??= immersion is AndroidImmersionPlayback ? immersion.close() : immersion.stop();
+          stoppingImmersion ??= immersion is MediaKitImmersionPlayback ? immersion.close() : immersion.stop();
           // Observe errors immediately; dispose still awaits the original result.
           unawaited(stoppingImmersion!.catchError((_) {}));
           unawaited(closingSubtitles?.catchError((_) {}));
@@ -1931,6 +1935,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         },
         dispose: () async {
           try {
+            await wakelock.dispose();
             await idle.close();
             await playback.dispose();
             // The stage-one fallback page still opens the shared legacy player.
@@ -1946,7 +1951,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
                   await stoppingImmersion;
                   if (immersion is MacImmersionPlayback) {
                     await immersion.close();
-                  } else if (immersion is AndroidImmersionPlayback) {
+                  } else if (immersion is MediaKitImmersionPlayback) {
                     await immersion.close();
                   }
                 } finally {
@@ -3062,115 +3067,4 @@ class _EmbyViewAutoHideCursorState extends State<EmbyViewAutoHideCursor> {
       ),
     );
   }
-}
-
-/// Transitional Windows playback port backed by [MediaKitPlayerBackend] so
-/// signed-in cold start can bind a session and render the TV home before
-/// Stage 3 replaces it with the full media_kit native playback adapter.
-class _WindowsTransitionalNativePlayback implements EmbyViewNativePlayback {
-  _WindowsTransitionalNativePlayback(this.backend);
-
-  @override
-  final MediaKitPlayerBackend backend;
-
-  NativePlaybackSnapshot _snapshot = const NativePlaybackSnapshot();
-
-  @override
-  NativePlaybackSnapshot get snapshot => _snapshot;
-
-  @override
-  Stream<NativePlaybackSnapshot> get changes => const Stream.empty();
-
-  @override
-  Stream<({int sourceGeneration, LiveNativeSubtitleCue? cue})>
-  get subtitleCues => const Stream.empty();
-
-  @override
-  Stream<Map<String, dynamic>> get remoteCommands => const Stream.empty();
-
-  @override
-  Widget videoSurface({Key? key, required VideoZoomMode zoomMode}) {
-    final controller = backend.videoController;
-    if (controller == null) return SizedBox.expand(key: key);
-    return Video(
-      key: key,
-      controller: controller,
-      controls: NoVideoControls,
-      fit: switch (zoomMode) {
-        VideoZoomMode.fit => BoxFit.contain,
-        VideoZoomMode.fill => BoxFit.cover,
-        VideoZoomMode.stretch => BoxFit.fill,
-      },
-    );
-  }
-
-  @override
-  void configureNextSource({
-    required int sourceGeneration,
-    int? sessionCacheByteBudget,
-    bool anime4k = false,
-  }) {
-    _snapshot = NativePlaybackSnapshot(sourceGeneration: sourceGeneration);
-  }
-
-  @override
-  bool hasMountedSubtitle(String url) => true;
-
-  @override
-  void stageAdditionalSubtitles(List<NativeSidecar> subtitles) {}
-
-  @override
-  Future<void> loadExternalSubtitle(
-    String url, {
-    String? title,
-    String? language,
-    String? codec,
-    int? sourceGeneration,
-    bool select = true,
-  }) async {}
-
-  @override
-  Future<void> supersedeExternalSubtitleSelection() async {}
-
-  @override
-  Future<void> setLearningSubtitleCapture({
-    required bool enabled,
-    required bool hideNative,
-  }) async {}
-
-  @override
-  Future<void> setAnime4k(bool enabled) async {}
-
-  @override
-  Future<void> setAnime4kComparison(double? split) async {}
-
-  @override
-  Future<void> setPictureInPicture(bool enabled) async {}
-
-  @override
-  bool get fullscreenSupported => false;
-
-  @override
-  bool get fullscreen => false;
-
-  @override
-  Stream<bool> get fullscreenChanges => const Stream.empty();
-
-  @override
-  Future<void> setFullscreen(bool enabled) async {}
-
-  @override
-  Future<void> setFrameRateMode(FrameRateMode mode, {double? sourceFps}) async {}
-
-  @override
-  Future<void> restoreDisplayMode() async {}
-
-  @override
-  Future<void> selectAudioOutput(String deviceId) async {}
-
-  @override
-  Future<void> openAudioOutputSettings() async {}
-
-  @override
-  Future<void> dispose() async {}
 }
