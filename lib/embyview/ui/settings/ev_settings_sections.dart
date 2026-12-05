@@ -235,9 +235,60 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
   final _urlCtrl = TextEditingController();
   final _labelCtrl = TextEditingController();
   final _subCtrl = TextEditingController();
+  final _aliasCtrl = TextEditingController();
+  final _aliasFocus = FocusNode(debugLabel: 'ev_settings_server_alias');
+  bool _editingAlias = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _aliasFocus.addListener(_onAliasFocusChanged);
+  }
+
+  void _onAliasFocusChanged() {
+    if (!_aliasFocus.hasFocus && _editingAlias) {
+      _commitServerAlias();
+    }
+  }
+
+  String _currentAliasKey() {
+    final snap = widget.snapshot;
+    final serverId = snap.current?.serverId ?? snap.profiles.firstOrNull?.serverId;
+    final addr = snap.activeAddress?.url ?? snap.serverAddress;
+    return serverAliasKey(serverId: serverId, serverName: snap.serverName, serverAddress: addr);
+  }
+
+  void _startEditServerAlias(String currentDisplay) {
+    setState(() {
+      _editingAlias = true;
+      _aliasCtrl.text = currentDisplay;
+      _aliasCtrl.selection = TextSelection(baseOffset: 0, extentOffset: currentDisplay.length);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _editingAlias) _aliasFocus.requestFocus();
+    });
+  }
+
+  void _commitServerAlias() {
+    if (!_editingAlias) return;
+    final trimmed = _aliasCtrl.text.trim();
+    final key = _currentAliasKey();
+    final nextMap = Map<String, String>.from(widget.prefs.serverAliases);
+    if (trimmed.isEmpty) {
+      nextMap.remove(key);
+    } else {
+      nextMap[key] = trimmed;
+    }
+    setState(() => _editingAlias = false);
+    widget.onUpdatePrefs(widget.prefs.copyWith(serverAliases: Map.unmodifiable(nextMap)));
+  }
 
   @override
   void dispose() {
+    _aliasFocus
+      ..removeListener(_onAliasFocusChanged)
+      ..dispose();
+    _aliasCtrl.dispose();
     _urlCtrl.dispose();
     _labelCtrl.dispose();
     _subCtrl.dispose();
@@ -471,12 +522,25 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
     final profiles = [...snapshot.profiles, if (cur != null && snapshot.profiles.every((p) => p.id != cur.id)) cur];
     final addresses = _addresses;
     final activeAddr = snapshot.activeAddress ?? (addresses.isNotEmpty ? addresses.first : null);
-    final serverName = (snapshot.serverName?.trim().isNotEmpty ?? false) ? snapshot.serverName!.trim() : 'Emby 服务器';
+    final serverId = cur?.serverId ?? profiles.firstOrNull?.serverId;
+    final rawReportedName = snapshot.serverName?.trim() ?? '';
+    final serverName = resolveServerDisplayName(
+      alias: prefs.serverAliasFor(
+        serverId: serverId,
+        serverName: snapshot.serverName,
+        serverAddress: activeAddr?.url ?? snapshot.serverAddress,
+      ),
+      reportedName: snapshot.serverName,
+    );
     final ver = snapshot.serverVersion?.trim();
     final activeLabel = activeAddr?.label.trim().isNotEmpty == true
         ? activeAddr!.label.trim()
         : (activeAddr != null ? inferServerAddressLabel(activeAddr.url) : '');
     final overviewParts = <String>[
+      if (rawReportedName.isNotEmpty && rawReportedName != serverName) ...[
+        '服务器自报名称 $rawReportedName',
+        if (addresses.length > 1) '${addresses.length} 个地址',
+      ],
       if (ver != null && ver.isNotEmpty) 'Emby $ver',
       if (activeLabel.isNotEmpty) '走$activeLabel',
       if (snapshot.latencyMs != null) '${snapshot.latencyMs} ms',
@@ -502,6 +566,41 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
             child: EvIcon(EvIcons.server, size: s.rem(1.5), color: t.ink),
           ),
           title: serverName,
+          titleWidget: _editingAlias
+              ? ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: s.rem(18.0)),
+                  child: EvSettingsTextField(
+                    key: const Key('ev_settings_server_alias_input'),
+                    controller: _aliasCtrl,
+                    focusNode: _aliasFocus,
+                    height: s.rem(2.35),
+                    placeholder: defaultFriendlyServerName,
+                    onSubmitted: (_) => _commitServerAlias(),
+                  ),
+                )
+              : MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    key: const Key('ev_settings_server_name_edit'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _startEditServerAlias(serverName),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            serverName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.bodyStyle(s.font(1.0625), fontWeight: FontWeight.w600, color: t.ink),
+                          ),
+                        ),
+                        SizedBox(width: s.rem(0.5)),
+                        EvIcon(EvIcons.edit, size: s.rem(0.95), color: t.ink3),
+                      ],
+                    ),
+                  ),
+                ),
           subtitle: serverDesc,
           trailing: EvStatusIndicator(key: const Key('ev_settings_connection_status'), label: connLabel, tone: connTone),
         ),
@@ -801,7 +900,7 @@ class EvLookSettingsPane extends StatelessWidget {
             ])),
       ]),
       EvSettingsGroup(title: '屏保', children: [
-        _toggleRow('ev_toggle_screensaver', '启用片库屏保', '无操作一段时间后轮播片库剧照与时钟；播放中或弹出菜单打开时不进入',
+        _toggleRow('ev_toggle_screensaver', '启用片库屏保', '无操作一段时间后轮播片库剧照和时间',
           prefs.screensaverEnabled, (v) => onUpdatePrefs(prefs.copyWith(screensaverEnabled: v))),
         EvSettingsRow(title: '屏保等待时间', subtitle: '修改后立即生效',
           trailing: EvSegmentedControl<int>(
@@ -981,7 +1080,7 @@ class EvPlaySettingsPane extends StatelessWidget {
         ),
       ]),
       EvSettingsGroup(title: '起播', children: [
-        _toggleRow('ev_toggle_preresolve115', '115 起播预解析', '提前用播放器同一 UA 取得跳转后的地址，目标 2 秒内出画面',
+        _toggleRow('ev_toggle_preresolve115', '115 起播预解析', '点播放前先解析好 115 地址，约 2 秒出画面',
           prefs.preResolve115, (v) => onUpdatePrefs(prefs.copyWith(preResolve115: v))),
         EvSettingsRow(title: '预读缓存', subtitle: '拖动进度条后更快续上',
           trailing: EvSegmentedControl<int>(value: _nearest(prefs.readAheadBytes, const [_mb64, _mb256, _gb1]),
@@ -1016,7 +1115,6 @@ class EvPlaySettingsPane extends StatelessWidget {
             ],
           ),
         ),
-        EvSettingsRow(title: '本地片库', subtitle: '直接播放原画，不转码', trailing: evValueText(t, s, '直接播放')),
       ]),
       EvSettingsGroup(title: '显示', children: [
         EvSettingsRow(
@@ -1371,7 +1469,7 @@ class EvAiSettingsPane extends StatefulWidget {
   final Future<void> Function(SecretKind, String?) onSaveSecret;
   final AiUsage? usage;
   final List<SeasonJob> jobs;
-  final ValueChanged<LocalPreferences> onUpdatePrefs;
+  final Future<bool> Function(LocalPreferences) onUpdatePrefs;
   final Future<void> Function(String jobId) onCancelJob;
   @override State<EvAiSettingsPane> createState() => _EvAiSettingsPaneState();
 }
@@ -1381,32 +1479,134 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
   late final _budgetCtrl = TextEditingController(text: _fmt(widget.prefs.monthlyBudgetMicros));
   late final _address = TextEditingController(text: widget.prefs.translationBaseUrl);
   late final _model = TextEditingController(text: widget.prefs.translationModel);
+  final _addressFocus = FocusNode(debugLabel: 'ev_ai_translation_address_focus');
+  final _modelFocus = FocusNode(debugLabel: 'ev_ai_translation_model_focus');
   String? _budgetError, _addressError, _modelError;
+  bool _savedFlash = false;
+  bool _savingTranslation = false;
+  bool _pendingTranslation = false;
+  String? _inFlightAddress, _inFlightModel;
+  String? _lastSavedAddress, _lastSavedModel;
+  Timer? _savedFlashTimer;
   String _fmt(int m) => m % 1000000 == 0 ? '${m ~/ 1000000}' : (m / 1000000.0).toStringAsFixed(2);
+
+  @override
+  void initState() {
+    super.initState();
+    _addressFocus.addListener(_onAddressFocusChange);
+    _modelFocus.addListener(_onModelFocusChange);
+  }
+
+  void _onAddressFocusChange() {
+    if (!_addressFocus.hasFocus) _onTranslationFieldBlur();
+  }
+
+  void _onModelFocusChange() {
+    if (!_modelFocus.hasFocus) _onTranslationFieldBlur();
+  }
+
+  void _onTranslationFieldBlur() {
+    final baselineAddress = _inFlightAddress ?? _lastSavedAddress ?? widget.prefs.translationBaseUrl;
+    final baselineModel = _inFlightModel ?? _lastSavedModel ?? widget.prefs.translationModel;
+    final changed = _address.text.trim() != baselineAddress || _model.text.trim() != baselineModel;
+    if (changed) unawaited(_applyTranslation());
+  }
 
   @override void didUpdateWidget(EvAiSettingsPane old) {
     super.didUpdateWidget(old);
-    if (old.prefs.translationBaseUrl != widget.prefs.translationBaseUrl) _address.text = widget.prefs.translationBaseUrl;
-    if (old.prefs.translationModel != widget.prefs.translationModel) _model.text = widget.prefs.translationModel;
+    if (old.prefs.translationBaseUrl != widget.prefs.translationBaseUrl) {
+      _lastSavedAddress = null;
+      if (!_pendingTranslation &&
+          !_addressFocus.hasFocus &&
+          (_address.text.trim() == old.prefs.translationBaseUrl ||
+              _address.text.trim() == widget.prefs.translationBaseUrl)) {
+        _address.text = widget.prefs.translationBaseUrl;
+      }
+    }
+    if (old.prefs.translationModel != widget.prefs.translationModel) {
+      _lastSavedModel = null;
+      if (!_pendingTranslation &&
+          !_modelFocus.hasFocus &&
+          (_model.text.trim() == old.prefs.translationModel ||
+              _model.text.trim() == widget.prefs.translationModel)) {
+        _model.text = widget.prefs.translationModel;
+      }
+    }
     if (old.prefs.monthlyBudgetMicros != widget.prefs.monthlyBudgetMicros) _budgetCtrl.text = _fmt(widget.prefs.monthlyBudgetMicros);
   }
   @override void dispose() {
+    _savedFlashTimer?.cancel();
+    _addressFocus
+      ..removeListener(_onAddressFocusChange)
+      ..dispose();
+    _modelFocus
+      ..removeListener(_onModelFocusChange)
+      ..dispose();
+    final address = _address.text.trim(), model = _model.text.trim();
+    final baselineAddress = _inFlightAddress ?? _lastSavedAddress ?? widget.prefs.translationBaseUrl;
+    final baselineModel = _inFlightModel ?? _lastSavedModel ?? widget.prefs.translationModel;
+    if ((address != baselineAddress || model != baselineModel) &&
+        parseTranslationBaseUrl(address) != null &&
+        model.isNotEmpty) {
+      final onUpdatePrefs = widget.onUpdatePrefs;
+      final next = widget.prefs.copyWith(translationBaseUrl: address, translationModel: model);
+      unawaited(Future<void>.microtask(() => onUpdatePrefs(next)));
+    }
     _address.dispose();
     _model.dispose();
     _budgetCtrl.dispose();
     super.dispose();
   }
 
-  void _applyTranslation() {
+  Future<void> _applyTranslation() async {
+    if (_savingTranslation) {
+      _pendingTranslation = true;
+      return;
+    }
     final address = _address.text.trim(), model = _model.text.trim();
-    if (widget.savingAddress) return;
     final valid = parseTranslationBaseUrl(address) != null;
     setState(() {
       _addressError = valid ? null : '请输入有效的翻译服务地址';
       _modelError = model.isEmpty ? '请输入翻译模型名称' : null;
     });
-    if (valid && model.isNotEmpty) {
-      widget.onUpdatePrefs(widget.prefs.copyWith(translationBaseUrl: address, translationModel: model));
+    if (!valid || model.isEmpty) return;
+    final baselineAddress = _lastSavedAddress ?? widget.prefs.translationBaseUrl;
+    final baselineModel = _lastSavedModel ?? widget.prefs.translationModel;
+    if (address == baselineAddress && model == baselineModel) return;
+
+    _savingTranslation = true;
+    _inFlightAddress = address;
+    _inFlightModel = model;
+    if (_savedFlash) {
+      _savedFlashTimer?.cancel();
+      setState(() => _savedFlash = false);
+    }
+    final ok = await widget.onUpdatePrefs(
+      widget.prefs.copyWith(translationBaseUrl: address, translationModel: model),
+    );
+    _savingTranslation = false;
+    _inFlightAddress = null;
+    _inFlightModel = null;
+    if (ok) {
+      _lastSavedAddress = address;
+      _lastSavedModel = model;
+    }
+    if (!mounted) return;
+    if (_pendingTranslation) {
+      _pendingTranslation = false;
+      final nextAddress = _address.text.trim(), nextModel = _model.text.trim();
+      if (nextAddress != (_lastSavedAddress ?? widget.prefs.translationBaseUrl) ||
+          nextModel != (_lastSavedModel ?? widget.prefs.translationModel)) {
+        await _applyTranslation();
+        return;
+      }
+    }
+    if (ok) {
+      _savedFlashTimer?.cancel();
+      setState(() => _savedFlash = true);
+      _savedFlashTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted) setState(() => _savedFlash = false);
+      });
     }
   }
 
@@ -1414,7 +1614,7 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
     final v = double.tryParse(_budgetCtrl.text.trim().replaceFirst(RegExp(r'^\$'), ''));
     if (v == null || v < 0 || v > 1000000) { setState(() => _budgetError = '请输入有效的美元金额'); return; }
     setState(() => _budgetError = null);
-    widget.onUpdatePrefs(widget.prefs.copyWith(monthlyBudgetMicros: (v * 1000000).round()));
+    unawaited(widget.onUpdatePrefs(widget.prefs.copyWith(monthlyBudgetMicros: (v * 1000000).round())));
   }
 
   @override
@@ -1429,7 +1629,7 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
       ListenableBuilder(listenable: Listenable.merge([_address, _model]), builder: (_, _) {
         final addressChanged = _address.text.trim() != prefs.translationBaseUrl;
         final origin = parseTranslationBaseUrl(prefs.translationBaseUrl)?.origin;
-        final changed = addressChanged || _model.text.trim() != prefs.translationModel;
+        final savedColor = t.isPaper ? const Color(0xFF4A7C59) : const Color(0xFF5FD3A6);
         return _SecretGroup(title: '翻译服务', items: const [_translationKey], origin: origin,
           keyNotice: widget.savingAddress ? '正在保存地址' : addressChanged || origin == null ? '请先保存地址' : null,
           configuredSecrets: widget.configuredSecrets, loadingSecrets: widget.loadingSecrets, onSaveSecret: widget.onSaveSecret,
@@ -1443,8 +1643,9 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
                 child: EvSettingsTextField(
                   key: const Key('ev_ai_translation_address'),
                   controller: _address,
+                  focusNode: _addressFocus,
                   keyboardType: TextInputType.url,
-                  onSubmitted: (_) => _applyTranslation(),
+                  onSubmitted: (_) => unawaited(_applyTranslation()),
                 ),
               ),
             ),
@@ -1452,23 +1653,27 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
               title: '翻译模型',
               subtitle: _modelError ?? '用于双语字幕翻译与语境精讲的模型名称',
               subtitleColor: _modelError == null ? null : evDangerColor,
-              trailing: SizedBox(
-                width: s.rem(21.0),
-                child: EvSettingsTextField(
-                  key: const Key('ev_ai_translation_model'),
-                  controller: _model,
-                  onSubmitted: (_) => _applyTranslation(),
-                ),
-              ),
-            ),
-            EvSettingsRow(
-              title: '保存服务配置',
-              subtitle: changed ? '地址或模型已修改，保存后生效' : '修改接口地址或模型后点击保存',
-              trailing: EvButton.ghost(
-                key: const Key('ev_ai_translation_save'),
-                small: true,
-                label: '保存配置',
-                onPressed: changed && !widget.savingAddress ? _applyTranslation : null,
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_savedFlash) ...[
+                    Text(
+                      '✓ 已保存',
+                      key: const Key('ev_ai_translation_saved_flash'),
+                      style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w600, color: savedColor),
+                    ),
+                    SizedBox(width: s.rem(0.75)),
+                  ],
+                  SizedBox(
+                    width: s.rem(21.0),
+                    child: EvSettingsTextField(
+                      key: const Key('ev_ai_translation_model'),
+                      controller: _model,
+                      focusNode: _modelFocus,
+                      onSubmitted: (_) => unawaited(_applyTranslation()),
+                    ),
+                  ),
+                ],
               ),
             ),
           ]);
@@ -1478,7 +1683,7 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
           trailing: EvSegmentedControl<int>(
             value: _presets.contains(prefs.monthlyBudgetMicros) ? prefs.monthlyBudgetMicros : null,
             options: [for (final p in _presets) EvSegmentOption(key: Key('ev_ai_budget_${p ~/ 1000000}'), value: p, label: evFormatMicros(p, trimZeroCents: true))],
-            onChanged: (v) { setState(() => _budgetError = null); widget.onUpdatePrefs(prefs.copyWith(monthlyBudgetMicros: v)); },
+            onChanged: (v) { setState(() => _budgetError = null); unawaited(widget.onUpdatePrefs(prefs.copyWith(monthlyBudgetMicros: v))); },
           )),
         EvSettingsRow(title: '自定义金额（美元）', subtitle: _budgetError, subtitleColor: _budgetError != null ? evDangerColor : null,
           trailing: SizedBox(width: s.rem(13.0), child: Row(children: [

@@ -170,6 +170,8 @@ class _RichTvData extends FakeTvData {
   final Future<List<PersonCredit>> Function(String itemId)? peopleHandler;
   final Page<ResumeCard>? resumePage;
   final List<String> searchedTerms = [];
+  final recordedTerms = <String>[];
+  @override Future<void> recordSearchTerm(String text) async => recordedTerms.add(text);
 
   @override
   Future<SearchLanding> searchLanding({String? zoneId}) async => const SearchLanding(recentTerms: ['幕府将军', '诺兰']);
@@ -254,6 +256,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(voice.startCalls, 1);
+    expect(data.recordedTerms, isEmpty);
 
     // Partial text renders gray (ink4) + waveform visible
     voice.emitPartial('黑暗骑', soundLevel: 0.8);
@@ -263,11 +266,13 @@ void main() {
     expect(partialRich.textSpan!.toPlainText(), '黑暗骑');
     final partialSpan = (partialRich.textSpan! as TextSpan).children!.first as TextSpan;
     expect(partialSpan.style!.color, EvTheme.cinema.ink4);
+    expect(data.recordedTerms, isEmpty);
 
     // Final text commits to ink color and searches movie + people
     voice.emitFinal('黑暗骑士');
     await tester.pumpAndSettle();
     expect(data.searchedTerms, contains('黑暗骑士'));
+    expect(data.recordedTerms, ['黑暗骑士']);
     final committedRich = tester.widget<Text>(find.byKey(const Key('ev_tv_voice_text')));
     final committedSpan = (committedRich.textSpan! as TextSpan).children!.first as TextSpan;
     expect(committedSpan.style!.color, EvTheme.cinema.ink);
@@ -281,6 +286,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(nav.current, isA<EvTvDetailRoute>());
     expect(find.text('DETAIL:22258'), findsOneWidget);
+    expect(data.recordedTerms, ['黑暗骑士', '黑暗骑士']);
 
     // Return to search and click actor -> EvTvPersonRoute
     nav.pop();
@@ -289,6 +295,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(nav.current, isA<EvTvPersonRoute>());
     expect(find.text('PERSON:30826:Christian Bale'), findsOneWidget);
+    expect(data.recordedTerms, ['黑暗骑士', '黑暗骑士', '黑暗骑士']);
 
     // Back to search, start voice via OK on field, leave page -> voice.cancel() called
     nav.pop();
@@ -471,7 +478,7 @@ void main() {
       services: services, navController: nav,
       slots: EvTvShellSlots(
         settings: (_, r) => EvTvSettingsPage(route: r),
-        screensaver: (_, onWake) => EvTvScreensaver(onWake: onWake, feed: feed, clock: () => DateTime(2026, 11, 29, 23, 41)),
+        screensaver: (_, onWake) => EvTvScreensaver(onWake: onWake, feed: feed, clock: () => DateTime(2026, 12, 5, 9, 5)),
       ),
     )));
     await tester.pumpAndSettle();
@@ -481,15 +488,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(prefs.current.screensaverDelay, const Duration(minutes: 1));
 
-    // Trigger idle -> screensaver overlays with clock, logo, and resume caption
+    // Trigger idle -> screensaver overlays with backdrop, time-only clock, and logo (no date/weekday/caption)
     idle.triggerIdle();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byKey(const Key('ev_tv_screensaver')), findsOneWidget);
-    expect(find.text('23:41'), findsOneWidget);
-    expect(find.text('11 月 29 日 周日'), findsOneWidget);
+    final clockFinder = find.byKey(const Key('ev_tv_screensaver_clock'));
+    expect(clockFinder, findsOneWidget);
+    expect(find.descendant(of: clockFinder, matching: find.text('09:05')), findsOneWidget);
+    expect(find.descendant(of: clockFinder, matching: find.byType(Text)), findsOneWidget);
+    expect(find.textContaining('12 月'), findsNothing);
+    expect(find.textContaining('周六'), findsNothing);
     expect(find.byKey(const Key('ev_tv_screensaver_logo')), findsOneWidget);
-    expect(find.textContaining('第 1 季第 4 集'), findsOneWidget);
+    expect(find.textContaining('第 1 季第 4 集'), findsNothing);
 
     // Any key wakes screensaver and returns to settings page
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -601,17 +612,17 @@ void main() {
       child: EvTvScreensaver(
         onWake: () {},
         feed: feed,
-        clock: () => DateTime(2026, 11, 29, 21, 15),
         cycleDuration: const Duration(seconds: 2),
       ),
     )));
     await tester.pump();
 
-    // Slide 1: backdrop + logo + caption live inside the same atomic slide subtree.
+    // Slide 1: backdrop + title/logo live inside the same atomic slide subtree.
     final slide1 = find.byKey(const ValueKey('ev_tv_saver_slide_m_1'));
     expect(slide1, findsOneWidget);
     expect(find.descendant(of: slide1, matching: find.byType(EvTvArtwork)), findsOneWidget);
-    expect(find.descendant(of: slide1, matching: find.text('鬼武者 · 2023')), findsOneWidget);
+    expect(find.descendant(of: slide1, matching: find.byKey(const ValueKey('ev_tv_saver_logo_m_1'))), findsOneWidget);
+    expect(find.text('鬼武者 · 2023'), findsNothing);
 
     // Advance past cycleDuration + crossfade (1100ms) -> Slide 2 replaces Slide 1 atomically.
     await tester.pump(const Duration(seconds: 2));
@@ -619,9 +630,9 @@ void main() {
     final slide2 = find.byKey(const ValueKey('ev_tv_saver_slide_m_2'));
     expect(slide2, findsOneWidget);
     expect(find.descendant(of: slide2, matching: find.byType(EvTvArtwork)), findsOneWidget);
-    expect(find.descendant(of: slide2, matching: find.text('拯救地球 · 2025')), findsOneWidget);
-    // Outgoing slide 1 keeps its own paired backdrop + caption during crossfade, then disappears once crossfade completes.
-    expect(find.descendant(of: slide1, matching: find.text('鬼武者 · 2023')), findsOneWidget);
+    expect(find.descendant(of: slide2, matching: find.byKey(const ValueKey('ev_tv_saver_logo_m_2'))), findsOneWidget);
+    // Outgoing slide 1 keeps its own paired backdrop + logo during crossfade, then disappears once crossfade completes.
+    expect(find.descendant(of: slide1, matching: find.byKey(const ValueKey('ev_tv_saver_logo_m_1'))), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 700));
     expect(find.byKey(const ValueKey('ev_tv_saver_slide_m_1')), findsNothing);
     expect(slide2, findsOneWidget);

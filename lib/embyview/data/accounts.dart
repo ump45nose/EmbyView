@@ -389,8 +389,16 @@ class MoonfinEmbyViewAccounts implements EmbyViewAccounts {
     if (!_changes.isClosed) _changes.add(value);
   }
 
-  void _emitNotice(ConnectionNoticeEvent event, {bool replayIfUnobserved = false}) {
+  void _emitNotice(ConnectionNoticeEvent raw, {bool replayIfUnobserved = false}) {
     if (_connectionNotices.isClosed) return;
+    final snap = _snapshot;
+    final reported = raw.serverName ?? snap.serverName;
+    final alias = preferences?.current.serverAliasFor(
+      serverId: snap.current?.serverId ?? snap.profiles.firstOrNull?.serverId,
+      serverName: reported,
+      serverAddress: snap.activeAddress?.url ?? snap.serverAddress,
+    );
+    final event = raw.withServerName(resolveServerDisplayName(alias: alias, reportedName: reported));
     if (_connectionNotices.hasListener) {
       _pendingColdStartNotice = null;
       _connectionNotices.add(event);

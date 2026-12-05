@@ -289,9 +289,12 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
     if (!message.events.any((e) => e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.space)) return false;
 
     final primary = FocusManager.instance.primaryFocus, focusCtx = primary?.context;
-    if (focusCtx == null || !focusCtx.mounted || !_isInSubtree(focusCtx) || _isEditableText(focusCtx)) return false;
-
-    final target = widget.resolveFocusTarget?.call(focusCtx) ?? _resolveEvCard(focusCtx);
+    // Text entry always wins over a hovered card.
+    if (focusCtx != null && focusCtx.mounted && _isEditableText(focusCtx)) return false;
+    final focusedTarget = focusCtx != null && focusCtx.mounted && _isInSubtree(focusCtx)
+        ? widget.resolveFocusTarget?.call(focusCtx) ?? _resolveEvCard(focusCtx)
+        : null;
+    final target = focusedTarget ?? _resolveHoveredCard();
     if (target == null) return false;
     _restoreFocus = primary;
     _controller.open(target);
@@ -312,10 +315,18 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
         target = widget.resolveFocusTarget?.call(restoreCtx) ?? _resolveEvCard(restoreCtx);
       }
     }
+    target ??= _resolveHoveredCard();
     target ??= _controller.current;
     if (target == null) return;
     _restoreFocus = focusToRestore;
     _controller.open(target);
+  }
+
+  EvQuickLookTarget? _resolveHoveredCard() {
+    final hovered = EvCard.hoveredContext;
+    return hovered != null && hovered.mounted && _isInSubtree(hovered)
+        ? _resolveEvCard(hovered)
+        : null;
   }
 
   bool _isInSubtree(BuildContext target) {

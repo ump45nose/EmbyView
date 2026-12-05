@@ -9,7 +9,6 @@ import 'package:moonfin/embyview/ui/player/learning/ev_word_details.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
 const _kWhite = Color(0xFFFFFFFF);
-const _kTerracottaDeep = Color(0xFFB5532F);
 
 /// Interactive bilingual subtitle overlay rendered over video during Learning Mode.
 /// Supports word clicking, hover auto-pause, 3-level masking + peek, sofa D-pad
@@ -158,21 +157,14 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
     final showTranslating =
         !hasTranslation && wantTranslation && controller.translatingCurrentCue;
 
-    final foreignBase =
-        (theme.isPaper
-                ? theme.serifStyle(
-                    scale.font(1.875),
-                    fontWeight: FontWeight.w600,
-                    color: _kWhite,
-                    height: 1.35,
-                  )
-                : theme.bodyStyle(
-                    scale.font(1.875),
-                    fontWeight: FontWeight.w600,
-                    color: _kWhite,
-                    height: 1.35,
-                  ))
-            .copyWith(
+    final foreignBase = theme
+        .bodyStyle(
+          scale.font(1.875),
+          fontWeight: FontWeight.w600,
+          color: _kWhite,
+          height: 1.35,
+        )
+        .copyWith(
               shadows: const [
                 Shadow(
                   offset: Offset(0, 1),
@@ -221,9 +213,7 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
             borderRadius: BorderRadius.circular(scale.rem(0.875)),
             border: Border.all(
               color: controller.loopingCue?.id == cue.id
-                  ? (theme.isPaper
-                        ? const Color.fromRGBO(217, 119, 87, 0.75)
-                        : const Color(0x66FFFFFF))
+                  ? const Color(0x66FFFFFF)
                   : showBackdrop
                   ? const Color(0x21FFFFFF)
                   : const Color(0x00000000),
@@ -275,24 +265,16 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                                 currentItemOnly: true,
                               );
 
-                              final wordAccent = theme.isPaper
-                                  ? const Color(0xFFD97757)
-                                  : const Color(0xFFF3B48F);
+                              const wordAccent = Color(0xFFF3B48F);
                               final bg = isFocused
-                                  ? (theme.isPaper
-                                        ? const Color.fromRGBO(217, 119, 87, 0.30)
-                                        : const Color(0x38F3B48F))
+                                  ? const Color(0x38F3B48F)
                                   : isSelected
                                   ? (isSaved
-                                        ? (theme.isPaper
-                                              ? const Color.fromRGBO(217, 119, 87, 0.28)
-                                              : const Color(0x38F3B48F))
+                                        ? const Color(0x38F3B48F)
                                         : const Color(0x26FFFFFF))
                                   : isHovered
                                   ? (isSaved
-                                        ? (theme.isPaper
-                                              ? const Color.fromRGBO(217, 119, 87, 0.22)
-                                              : const Color(0x2EF3B48F))
+                                        ? const Color(0x2EF3B48F)
                                         : const Color(0x1EFFFFFF))
                                   : const Color(0x00000000);
 
@@ -423,19 +405,14 @@ class _FloatingLookupCard extends StatelessWidget {
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
     final pal = EvPanelPalette.of(t);
-    final paper = pal.isPaper;
     final cue = controller.selectedCue;
     if (cue == null) return const SizedBox.shrink();
 
-    final bg = paper
-        ? const Color.fromRGBO(250, 249, 245, 0.94)
-        : const Color.fromRGBO(26, 26, 31, 0.84);
-    final border = paper
-        ? const Color.fromRGBO(20, 20, 19, 0.09)
-        : const Color.fromRGBO(255, 255, 255, 0.09);
+    const bg = Color.fromRGBO(26, 26, 31, 0.84);
+    const border = Color.fromRGBO(255, 255, 255, 0.09);
     final ink = pal.ink;
     final sub = pal.subInk;
-    final accent = paper ? _kTerracottaDeep : const Color(0xD9FFFFFF);
+    const accent = Color(0xD9FFFFFF);
     final word = controller.selectedWord;
     final isSentence = controller.showingSentenceAnalysis;
     final saved = word != null && controller.isWordSaved(word, currentItemOnly: true);
@@ -447,8 +424,8 @@ class _FloatingLookupCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(s.rem(1.25)),
         child: BackdropFilter(
           filter: ui.ImageFilter.blur(
-            sigmaX: paper ? 30 : 38,
-            sigmaY: paper ? 30 : 38,
+            sigmaX: 38,
+            sigmaY: 38,
           ),
           child: Container(
             padding: EdgeInsets.all(s.rem(1.0)),
@@ -458,9 +435,9 @@ class _FloatingLookupCard extends StatelessWidget {
               border: Border.all(color: border),
               boxShadow: [
                 BoxShadow(
-                  offset: Offset(0, s.rem(paper ? 0.5 : 0.75)),
-                  blurRadius: s.rem(paper ? 1.75 : 2.5),
-                  color: Color.fromRGBO(0, 0, 0, paper ? 0.18 : 0.42),
+                  offset: Offset(0, s.rem(0.75)),
+                  blurRadius: s.rem(2.5),
+                  color: const Color.fromRGBO(0, 0, 0, 0.42),
                 ),
               ],
             ),
@@ -531,17 +508,11 @@ class _FloatingLookupCard extends StatelessWidget {
                                 controller.wordResult?.lemma.isNotEmpty == true
                                     ? controller.wordResult!.lemma
                                     : (word ?? ''),
-                                style: paper
-                                    ? t.serifStyle(
-                                        s.font(1.25),
-                                        fontWeight: FontWeight.w600,
-                                        color: ink,
-                                      )
-                                    : t.bodyStyle(
-                                        s.font(1.1875),
-                                        fontWeight: FontWeight.w700,
-                                        color: ink,
-                                      ),
+                                style: t.bodyStyle(
+                                  s.font(1.1875),
+                                  fontWeight: FontWeight.w700,
+                                  color: ink,
+                                ),
                               ),
                               if (controller.wordResult?.phonetic.isNotEmpty ==
                                   true)
@@ -603,9 +574,7 @@ class _FloatingLookupCard extends StatelessWidget {
                     EvWordLookupContent(
                       controller: controller,
                       pal: pal,
-                      errorColor: paper
-                          ? const Color(0xFFC8463A)
-                          : const Color(0xFFFF8A80),
+                      errorColor: const Color(0xFFFF8A80),
                     ),
                   ] else ...[
                     if (controller.sentenceLoading)
@@ -618,7 +587,7 @@ class _FloatingLookupCard extends StatelessWidget {
                          controller.sentenceError!,
                          style: t.bodyStyle(
                            s.font(0.875),
-                           color: paper ? const Color(0xFFC8463A) : const Color(0xFFFF8A80),
+                           color: const Color(0xFFFF8A80),
                          ),
                        )
                     else if (controller.sentenceResult case final res?) ...[
@@ -815,7 +784,7 @@ class _MiniChipButton extends StatelessWidget {
           ),
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: BorderRadius.circular(t.isPaper ? s.rem(0.5) : 999),
+            borderRadius: BorderRadius.circular(999),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,

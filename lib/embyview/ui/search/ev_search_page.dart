@@ -33,14 +33,16 @@ class _EvSearchPageState extends State<EvSearchPage> {
   EvScope? _scope;
   String? _boundSessionId, _landingError, _searchError;
   EmbyViewData? _boundData;
-  Timer? _debounceTimer;
+  Timer? _debounceTimer, _historyTimer;
+  late TextEditingValue _lastInput = _controller.value;
+  bool get _isComposing => _controller.value.composing.isValid && !_controller.value.composing.isCollapsed;
   int _landingGen = 0, _searchGen = 0;
   String? _playingCardId, _playError;
   int _playRequest = 0;
 
   SearchLanding? _landing;
   SearchResults? _results;
-  String _activeQuery = '';
+  String _activeQuery = '', _resultQuery = '';
   bool _loadingLanding = false, _searchedSinceLanding = false, _searching = false, _loadingMore = false, _inputFocused = false;
 
   bool get _isQueryMode => _controller.text.trim().isNotEmpty || _activeQuery.isNotEmpty;
@@ -48,6 +50,8 @@ class _EvSearchPageState extends State<EvSearchPage> {
   @override
   void initState() {
     super.initState();
+    _lastInput = _controller.value;
+    _controller.addListener(_onInputValue);
     _inputFocus.addListener(_onInputFocus);
     _scrollController.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _inputFocus.requestFocus(); });
@@ -62,9 +66,10 @@ class _EvSearchPageState extends State<EvSearchPage> {
     if (first) {
       _syncStageAndChrome(scope);
       final q = _controller.text.trim();
-      unawaited(q.isNotEmpty ? _executeSearch(q) : _loadLanding());
+      if (_isComposing) return;
+      if (q.isNotEmpty) { _scheduleHistory(q); unawaited(_executeSearch(q)); } else { unawaited(_loadLanding()); }
     } else if (switched) {
-      _debounceTimer?.cancel();
+      _cancelTimers();
       _searchGen++; _landingGen++; _controller.clear();
       setState(() { _clearSearchFields(); _landing = null; _landingError = null; _searchedSinceLanding = false; });
       _syncStageAndChrome(scope);
@@ -76,23 +81,24 @@ class _EvSearchPageState extends State<EvSearchPage> {
   void didUpdateWidget(EvSearchPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.zoneId == widget.zoneId) return;
-    _debounceTimer?.cancel();
+    _cancelTimers();
     _playRequest++; _playingCardId = null; _playError = null;
     _landing = null; _results = null; _searchError = null; _landingError = null;
     final q = _controller.text.trim();
-    unawaited(q.isNotEmpty ? _executeSearch(q) : _loadLanding());
+    if (_isComposing) return;
+    if (q.isNotEmpty) { _scheduleHistory(q); unawaited(_executeSearch(q)); } else { unawaited(_loadLanding()); }
   }
 
   @override
   void dispose() {
-    _debounceTimer?.cancel();
+    _cancelTimers();
     _inputFocus..removeListener(_onInputFocus)..dispose();
     _scrollController..removeListener(_onScroll)..dispose();
-    _controller.dispose();
+    _controller..removeListener(_onInputValue)..dispose();
     super.dispose();
   }
 
-  void _clearSearchFields() { _playRequest++; _playingCardId = null; _playError = null; _activeQuery = ''; _results = null; _searching = false; _loadingMore = false; _searchError = null; }
+  void _clearSearchFields() { _playRequest++; _playingCardId = null; _playError = null; _activeQuery = ''; _resultQuery = ''; _results = null; _searching = false; _loadingMore = false; _searchError = null; }
   void _onInputFocus() { if (mounted && _inputFocused != _inputFocus.hasFocus) setState(() => _inputFocused = _inputFocus.hasFocus); }
   void _onScroll() { if (_scrollController.hasClients) _scope?.shell.setScrollOffset(_scrollController.offset); }
 
@@ -125,18 +131,60 @@ class _EvSearchPageState extends State<EvSearchPage> {
     else if (_searchedSinceLanding) { unawaited(_loadLanding(silent: true)); }
   }
 
-  void _onQueryChanged(String value) {
+  void _cancelTimers() {
     _debounceTimer?.cancel();
+    _historyTimer?.cancel();
+  }
+
+  // EditableText.onChanged does not fire when only the composing range changes.
+  void _onInputValue() {
+    final previous = _lastInput;
+    _lastInput = _controller.value;
+    if (previous.text == _lastInput.text && previous.composing != _lastInput.composing) {
+      _onQueryChanged(_lastInput.text);
+    }
+  }
+
+  Future<void> _recordTerm(String term) async {
+    final data = _boundData;
+    if (data == null || term.isEmpty || _isComposing) return;
+    try { await data.recordSearchTerm(term); } catch (_) { /* History is best effort. */ }
+  }
+
+  void _scheduleHistory(String term) {
+    _historyTimer?.cancel();
+    _historyTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted && !_isComposing && _controller.text.trim() == term) unawaited(_recordTerm(term));
+    });
+  }
+
+  void _recordSelectedResult() {
+    if (_resultQuery.isEmpty || _isComposing) return;
+    if (_controller.text.trim() == _resultQuery) _historyTimer?.cancel();
+    unawaited(_recordTerm(_resultQuery));
+  }
+
+  void _onQueryChanged(String value) {
+    _cancelTimers();
+    if (_isComposing) {
+      _searchGen++;
+      setState(() { _searching = false; _loadingMore = false; });
+      return;
+    }
     final term = value.trim();
     if (term.isEmpty) { _returnToLanding(); return; }
     setState(() { _playRequest++; _playingCardId = null; _playError = null; });
+    _scheduleHistory(term);
     _debounceTimer = Timer(_debounceDelay, () => unawaited(_executeSearch(term)));
   }
 
   void _submitNow([String? overrideTerm]) {
-    _debounceTimer?.cancel();
+    _cancelTimers();
     final term = (overrideTerm ?? _controller.text).trim();
-    term.isEmpty ? _clearQuery() : unawaited(_executeSearch(term));
+    if (_isComposing) return;
+    if (term.isEmpty) { _clearQuery(); return; }
+    unawaited(_recordTerm(term));
+    unawaited(_executeSearch(term));
   }
 
   void _pickRecentTerm(String term) {
@@ -144,7 +192,7 @@ class _EvSearchPageState extends State<EvSearchPage> {
     _submitNow(term);
   }
 
-  void _clearQuery() { _debounceTimer?.cancel(); _controller.clear(); _returnToLanding(); _inputFocus.requestFocus(); }
+  void _clearQuery() { _cancelTimers(); _controller.clear(); _returnToLanding(); _inputFocus.requestFocus(); }
 
   Future<void> _executeSearch(String term) async {
     final data = _boundData;
@@ -154,7 +202,7 @@ class _EvSearchPageState extends State<EvSearchPage> {
     try {
       final res = await data.search(term, zoneId: widget.zoneId, offset: 0, limit: _pageSize);
       if (!mounted || gen != _searchGen) return;
-      setState(() { _results = res; _searching = false; _searchedSinceLanding = true; });
+      setState(() { _resultQuery = term; _results = res; _searching = false; _searchedSinceLanding = true; });
     } catch (e) {
       if (!mounted || gen != _searchGen) return;
       setState(() { _searching = false; _searchError = e is EmbyViewFailure ? e.reason : '搜索失败，请重试。'; });
@@ -191,6 +239,7 @@ class _EvSearchPageState extends State<EvSearchPage> {
   }
 
   void _openCard(MediaCard card) {
+    _recordSelectedResult();
     if (_playingCardId != null) setState(() { _playRequest++; _playingCardId = null; });
     if (card.kind == MediaKind.collection) {
       final openCol = EvScope.maybeOf(context)?.shell.onOpenCollection;
@@ -204,9 +253,13 @@ class _EvSearchPageState extends State<EvSearchPage> {
   }
   void _playTarget(PlayTarget target, CardArtwork art, {Rect? origin}) => widget.onPlayTarget != null
       ? widget.onPlayTarget!(target, art, origin) : unawaited(EvPlayer.open(context, target, origin: origin, art: art));
-  void _playCard(MediaCard card) => _playTarget(PlayTarget(itemId: card.id), card.art);
+  void _playCard(MediaCard card) {
+    _recordSelectedResult();
+    _playTarget(PlayTarget(itemId: card.id), card.art);
+  }
 
   Future<void> _playBestMatch(MediaCard card, {Rect? origin}) async {
+    _recordSelectedResult();
     final data = _boundData;
     final searchGen = _searchGen;
     final request = ++_playRequest;
@@ -321,7 +374,7 @@ class _EvSearchPageState extends State<EvSearchPage> {
 
   Widget _buildResults(EvTheme t, EvScale s) {
     if (_searching && _results == null) return Padding(padding: EdgeInsets.only(top: s.rem(2.5)), child: const EvShelf(title: '', loading: true));
-    if (_searchError != null && _results == null) return _buildMessage(t, s, title: _searchError!, subtitle: '请稍后重试', actionLabel: '重试', onAction: () => _submitNow(_activeQuery));
+    if (_searchError != null && _results == null) return _buildMessage(t, s, title: _searchError!, subtitle: '请稍后重试', actionLabel: '重试', onAction: () => unawaited(_executeSearch(_activeQuery)));
     final res = _results;
     if (res == null) return const SizedBox.shrink();
     final groups = res.groups.where((g) => g.items.isNotEmpty).toList();

@@ -84,7 +84,7 @@ class EvChaptersTab extends StatelessWidget {
                         final selected = i == activeIdx;
                         final label = evFormatChapterLabel(chapter.name, index: i) ?? '第 ${i + 1} 章';
                         final badgeBg = selected
-                            ? (pal.isPaper ? const Color.fromRGBO(181, 83, 47, 0.14) : const Color.fromRGBO(255, 255, 255, 0.18))
+                            ? const Color.fromRGBO(255, 255, 255, 0.18)
                             : pal.badgeBg;
                         final badgeFg = selected ? pal.checkColor : pal.badgeFg;
                         return EvPanelTrackRow(

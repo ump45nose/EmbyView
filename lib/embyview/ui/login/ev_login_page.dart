@@ -6,6 +6,7 @@ import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/login/ev_login_models.dart';
 import 'package:moonfin/embyview/ui/shell/ev_avatar_menu.dart';
+import 'package:moonfin/embyview/ui/shell/ev_scope.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_primitives.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
@@ -962,9 +963,15 @@ class EvLoginPageState extends State<EvLoginPage>
   }
 
   Widget _buildUsersPhase(EvTheme t, EvScale s) {
-    final serverName = _server?.name.trim().isNotEmpty == true
-        ? _server!.name.trim()
-        : EvLoginDemoData.server.name;
+    final prefs = EvScope.maybeOf(context)?.services.preferences.current;
+    final serverName = resolveServerDisplayName(
+      alias: prefs?.serverAliasFor(
+        serverId: _server?.id,
+        serverName: _server?.name,
+        serverAddress: _server?.address,
+      ),
+      reportedName: _server?.name ?? EvLoginDemoData.server.name,
+    );
     final avatarSize = s.rem(7.5);
     final isPassStep = _step == EvLoginStep.pass;
     final selectedId = isPassStep && !_manualUserMode ? _selectedUser?.id : null;

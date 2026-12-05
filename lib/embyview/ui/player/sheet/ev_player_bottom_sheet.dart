@@ -899,7 +899,7 @@ class _SheetChapterCardState extends State<_SheetChapterCard> {
                         ),
                         decoration: BoxDecoration(
                           color: const Color.fromRGBO(0, 0, 0, 0.65),
-                          borderRadius: BorderRadius.circular(s.rem(pal.isPaper ? 0.25 : 0.3)),
+                          borderRadius: BorderRadius.circular(s.rem(0.3)),
                         ),
                         child: Text(
                           timeStr,

@@ -160,8 +160,6 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
 
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
-    final pal = EvPanelPalette.of(t);
-    final paper = pal.isPaper;
     final vw = s.size.width > 0 ? s.size.width : 1440.0;
     final vh = s.size.height > 0 ? s.size.height : 900.0;
     final cardW = math.min(s.rem(23.5), math.max(s.rem(18.0), vw - s.gutter * 2));
@@ -204,7 +202,7 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
                     ),
                   );
                 },
-                child: _buildCard(t, s, paper, maxH),
+                child: _buildCard(t, s, maxH),
               ),
             ),
           ],
@@ -213,34 +211,29 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
     );
   }
 
-  Widget _buildCard(EvTheme t, EvScale s, bool paper, double maxH) {
+  Widget _buildCard(EvTheme t, EvScale s, double maxH) {
     final pal = EvPanelPalette.of(t);
-    final radius = BorderRadius.circular(s.rem(paper ? pal.popoverRadiusRem : 1.25));
-    final bg = paper
-        ? pal.paperCardBg
-        : const Color.fromRGBO(24, 24, 30, 0.84);
+    final radius = BorderRadius.circular(s.rem(1.25));
+    const bg = Color.fromRGBO(24, 24, 30, 0.84);
     final border = pal.solidBorder;
     final ink = pal.ink;
     final sub = pal.ink3;
-    final divider = paper
-        ? pal.line
-        : const Color.fromRGBO(255, 255, 255, 0.08);
+    const divider = Color.fromRGBO(255, 255, 255, 0.08);
     final shadows = pal.softShadow(s);
 
-    final sections = _buildSections(t, s, paper, ink, sub);
+    final sections = _buildSections(t, s, ink, sub);
 
     final inner = Stack(
       children: [
-        if (!paper)
-          const Positioned(
-            left: 1,
-            right: 1,
-            top: 0,
-            height: 1,
-            child: IgnorePointer(
-              child: ColoredBox(color: Color.fromRGBO(255, 255, 255, 0.18)),
-            ),
+        const Positioned(
+          left: 1,
+          right: 1,
+          top: 0,
+          height: 1,
+          child: IgnorePointer(
+            child: ColoredBox(color: Color.fromRGBO(255, 255, 255, 0.18)),
           ),
+        ),
         ConstrainedBox(
           constraints: BoxConstraints(maxHeight: maxH),
           child: Column(
@@ -259,7 +252,7 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
                     EvIcon(
                       EvIcons.info,
                       size: s.rem(1.0),
-                      color: paper ? const Color(0xFFB5532F) : ink,
+                      color: ink,
                     ),
                     SizedBox(width: s.rem(0.45)),
                     Expanded(
@@ -284,9 +277,7 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           color: hovered
-                              ? (paper
-                                    ? const Color(0xFFF0EEE6)
-                                    : const Color.fromRGBO(255, 255, 255, 0.12))
+                              ? const Color.fromRGBO(255, 255, 255, 0.12)
                               : evTransparent,
                           border: focused
                               ? Border.all(color: t.focusColor, width: 1.5)
@@ -352,12 +343,10 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
       decoration: BoxDecoration(borderRadius: radius, boxShadow: shadows),
       child: ClipRRect(
         borderRadius: radius,
-        child: paper
-            ? box
-            : BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 36, sigmaY: 36),
-                child: box,
-              ),
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 36, sigmaY: 36),
+          child: box,
+        ),
       ),
     );
   }
@@ -365,7 +354,6 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
   List<Widget> _buildSections(
     EvTheme t,
     EvScale s,
-    bool paper,
     Color ink,
     Color sub,
   ) {
@@ -401,7 +389,7 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
 
     // 1. 播放
     final playRows = <(String, Widget)>[
-      ('播放方式', _methodBadge(t, s, paper, stats.playMethod)),
+      ('播放方式', _methodBadge(t, s, stats.playMethod)),
     ];
     if (stats.playMethod == PlaybackMethod.transcode &&
         stats.transcodeReasons.isNotEmpty) {
@@ -522,27 +510,20 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
   Widget _methodBadge(
     EvTheme t,
     EvScale s,
-    bool paper,
     PlaybackMethod method,
   ) {
     final (bg, fg) = switch (method) {
       PlaybackMethod.directPlay => (
-        paper
-            ? const Color.fromRGBO(181, 83, 47, 0.12)
-            : const Color.fromRGBO(52, 199, 89, 0.18),
-        paper ? const Color(0xFFB5532F) : const Color(0xFF5CE07B),
+        const Color.fromRGBO(52, 199, 89, 0.18),
+        const Color(0xFF5CE07B),
       ),
       PlaybackMethod.directStream => (
-        paper
-            ? const Color(0xFFF0EEE6)
-            : const Color.fromRGBO(255, 255, 255, 0.12),
-        paper ? const Color(0xFF3D3D3A) : const Color(0xFFF5F5F7),
+        const Color.fromRGBO(255, 255, 255, 0.12),
+        const Color(0xFFF5F5F7),
       ),
       PlaybackMethod.transcode => (
-        paper
-            ? const Color.fromRGBO(181, 107, 18, 0.14)
-            : const Color.fromRGBO(255, 159, 10, 0.18),
-        paper ? const Color(0xFFB56B12) : const Color(0xFFFFD57E),
+        const Color.fromRGBO(255, 159, 10, 0.18),
+        const Color(0xFFFFD57E),
       ),
     };
     return Container(

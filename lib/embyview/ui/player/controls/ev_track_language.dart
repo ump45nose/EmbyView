@@ -1,3 +1,4 @@
+import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/util/language_codes.dart';
 import 'package:moonfin/util/language_matching.dart';
 
@@ -242,4 +243,154 @@ String? _chineseScript(String value) {
   final fallback = name.split(' (').first.trim();
   final generic = const {'', 'subtitle', 'und', 'unknown', 'undefined', 'undetermined'}.contains(fallback.toLowerCase());
   return (code: null, title: generic ? '未标明语言' : fallback, badge: '—');
+}
+
+/// Disambiguated display label for a subtitle or audio track.
+class EvTrackDisplayInfo {
+  const EvTrackDisplayInfo({
+    required this.baseTitle,
+    this.ordinal,
+    this.extra,
+  });
+
+  final String baseTitle;
+  final int? ordinal;
+  final String? extra;
+
+  String get semanticLabel => [
+    baseTitle,
+    if (ordinal != null) '$ordinal',
+    if (extra != null && extra!.isNotEmpty) extra!,
+  ].join(' ');
+}
+
+const _kIgnoredTrackTokens = <String>{
+  'srt', 'subrip', 'ass', 'ssa', 'pgs', 'pgssub', 'sup', 'vobsub', 'dvdsub',
+  'tx3g', 'mov_text', 'webvtt', 'vtt', 'dvb_subtitle', 'dvbsub',
+  'aac', 'ac3', 'ac-3', 'eac3', 'e-ac-3', 'dts', 'dts-hd', 'truehd', 'flac',
+  'mp3', 'opus', 'pcm', 'vorbis', 'alac', 'atmos',
+  '5.1', '7.1', '2.0', '1.0', 'stereo', 'mono', 'surround',
+  'default', '默认', 'subtitle', 'subtitles', 'sub', 'audio', 'track',
+  'und', 'unknown', 'undefined', 'undetermined',
+  'embedded', 'external', '内嵌', '外挂',
+};
+
+final _kSegmentSplit = RegExp(r'[()\[\]（）·,/|]+|\s+[-–—]\s+');
+final _kLeadingSep = RegExp(r'^[\s\-–—·:/]+');
+
+String _stripLeadingLanguageToken(String segment, Set<String> langTokens) {
+  final trimmed = segment.trim();
+  if (trimmed.isEmpty) return '';
+  final lower = trimmed.toLowerCase();
+  for (final tok in langTokens) {
+    if (tok.isEmpty) continue;
+    if (lower == tok) return '';
+    if (lower.startsWith(tok)) {
+      final nextIdx = tok.length;
+      if (nextIdx < trimmed.length) {
+        final nextChar = trimmed[nextIdx];
+        if (RegExp(r'[\s\-–—·:/(\[]').hasMatch(nextChar)) {
+          return trimmed.substring(nextIdx).replaceFirst(_kLeadingSep, '').trim();
+        }
+      }
+    }
+  }
+  return trimmed;
+}
+
+/// Extracts the meaningful part of [track.name] beyond its language name,
+/// format, layout, and generic tags (e.g. `SDH`, `简体`, `繁體`, `Commentary`).
+String? evTrackExtraDescriptor(
+  PlaybackTrack track, {
+  required String baseTitle,
+}) {
+  final raw = track.name.trim();
+  if (raw.isEmpty) return null;
+
+  final baseLower = baseTitle.trim().toLowerCase();
+  final lang = evTrackLanguage(track.language, raw);
+  final langTokens = <String>{
+    if (baseLower.isNotEmpty) baseLower,
+    if (lang.code != null) lang.code!,
+    if (lang.title.isNotEmpty) lang.title.toLowerCase(),
+    if (track.language != null && track.language!.trim().isNotEmpty)
+      track.language!.trim().toLowerCase(),
+    if (lang.code != null)
+      for (final e in _codes.entries)
+        if (e.value == lang.code) e.key,
+  };
+  // Sort longest first so multi-word names like `简体中文` strip before `中文`.
+  final sortedLangTokens = langTokens.toList()
+    ..sort((a, b) => b.length.compareTo(a.length));
+  final langSet = sortedLangTokens.toSet();
+
+  final formatLower = track.format?.trim().toLowerCase() ?? '';
+  final layoutLower = track.layout?.trim().toLowerCase() ?? '';
+  final qualifierLowers = {for (final q in track.qualifiers) q.trim().toLowerCase()};
+
+  final kept = <String>[];
+  final seen = <String>{};
+  for (final rawSeg in raw.split(_kSegmentSplit)) {
+    final cleaned = _stripLeadingLanguageToken(rawSeg, langSet);
+    if (cleaned.isEmpty) continue;
+    final lower = cleaned.toLowerCase();
+    if (langSet.contains(lower)) continue;
+    if (_kIgnoredTrackTokens.contains(lower)) continue;
+    if (formatLower.isNotEmpty && lower == formatLower) continue;
+    if (layoutLower.isNotEmpty && lower == layoutLower) continue;
+    if (track.isForced && (lower == 'forced' || lower == '强制')) continue;
+    if (qualifierLowers.contains(lower)) continue;
+    // Avoid duplicating Chinese script when already present in baseTitle.
+    if (baseLower.contains('简') &&
+        (lower == '简体' || lower == '簡體' || lower == 'simplified' || lower == 'chs' || lower == 'hans')) {
+      continue;
+    }
+    if ((baseLower.contains('繁') || baseLower.contains('正體')) &&
+        (lower == '繁体' || lower == '繁體' || lower == 'traditional' || lower == 'cht' || lower == 'hant')) {
+      continue;
+    }
+    if (baseLower == lower || baseLower.contains(lower) && lower.length >= 2) {
+      continue;
+    }
+    if (seen.add(lower)) kept.add(cleaned);
+  }
+  if (kept.isEmpty) return null;
+  return kept.join(' ');
+}
+
+/// Computes disambiguated display labels for [tracks]: tracks sharing the same
+/// language, format, and source receive 1-based ordinal badges (`1`, `2`, `3`)
+/// in their original order; unique tracks receive no ordinal badge.
+List<EvTrackDisplayInfo> evDisambiguateTracks(
+  List<PlaybackTrack> tracks, {
+  required String Function(PlaybackTrack track) baseTitleOf,
+  required String Function(PlaybackTrack track) formatKeyOf,
+  bool Function(PlaybackTrack track)? skipExtra,
+}) {
+  final baseTitles = <String>[for (final tr in tracks) baseTitleOf(tr)];
+  final keys = <(String, String, PlaybackTrackSource)>[
+    for (var i = 0; i < tracks.length; i++)
+      (baseTitles[i].trim().toLowerCase(), formatKeyOf(tracks[i]).trim().toLowerCase(), tracks[i].source),
+  ];
+  final counts = <(String, String, PlaybackTrackSource), int>{};
+  for (final key in keys) {
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  final seen = <(String, String, PlaybackTrackSource), int>{};
+  return [
+    for (var i = 0; i < tracks.length; i++)
+      () {
+        final key = keys[i];
+        final count = counts[key] ?? 0;
+        final ordinal = count > 1 ? (seen[key] = (seen[key] ?? 0) + 1) : null;
+        final extra = (skipExtra?.call(tracks[i]) ?? false)
+            ? null
+            : evTrackExtraDescriptor(tracks[i], baseTitle: baseTitles[i]);
+        return EvTrackDisplayInfo(
+          baseTitle: baseTitles[i],
+          ordinal: ordinal,
+          extra: extra,
+        );
+      }(),
+  ];
 }

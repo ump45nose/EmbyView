@@ -82,6 +82,7 @@ abstract final class EvIcons {
   static const full = EvIconData('full', 'p 4,9 4,4 9,4 | p 15,4 20,4 20,9 | p 4,15 4,20 9,20 | p 15,20 20,20 20,15');
   static const gear = EvIconData('gear', 'O 12,12,6.6 | c 12,12,3 | c 12,12,6.6 | p 19,12 21.4,12 | p 16.9,16.9 18.6,18.6 | p 12,19 12,21.4 | p 7.1,16.9 5.4,18.6 | p 5,12 2.6,12 | p 7.1,7.1 5.4,5.4 | p 12,5 12,2.6 | p 16.9,7.1 18.6,5.4');
   static const users = EvIconData('users', 'C 9,8,3.4 | a 9,21.5,6.6,195,345 | c 16.8,8.6,2.7 | a 16.8,20.2,5,235,335');
+  static const person = EvIconData('person', 'c 12,8.5,3.6 | a 12,21.5,7.2,195,345');
   static const film = EvIconData('film', 'F 8.5,6 15.5,6 15.5,18 8.5,18 | r 3,4,18,16 | p 7,4 7,20 | p 17,4 17,20 | p 3,9 7,9 | p 3,15 7,15 | p 17,9 21,9 | p 17,15 21,15');
   static const wave = EvIconData('wave', 'p 3,12 5,12 7,7 10,17 13,3.6 16,15 18,12 21,12');
   static const key = EvIconData('key', 'C 8,15.5,4 | p 11,12.5 20,3.5 | p 17,6.5 20,9.5 | p 14.6,8.9 16.6,10.9');
@@ -180,7 +181,7 @@ abstract final class EvIcons {
     navHome, navAnime, navMovie, navTv, navDoc, navBox, navSearch,
     play, pause, prev, next, more, star, plus, check, left, right, down, x,
     search, sort, filter, sortTitle, calendar, ratingStar, arrowUp, arrowDown, tag, sun, spark, aisub, cc, audio, image, chapters, vol, mute,
-    back10, fwd10, pip, full, gear, users, film, wave, key, info,
+    back10, fwd10, pip, full, gear, users, person, film, wave, key, info,
     shuffle, grid, eps, ok, a4k, learn, repeat, endpause, mask, warn, retry, list,
     cmp, palette, lang, stack, edit, zones,
     heart, rocket, ghost, music, balloon, ball, book, globe, crown,

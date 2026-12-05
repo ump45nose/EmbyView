@@ -166,9 +166,7 @@ class _EvSkipIntroOverlayState extends State<EvSkipIntroOverlay>
                         color: pal.fill,
                         borderRadius: BorderRadius.circular(scale.rem(0.375)),
                         border: Border.all(
-                          color: pal.ink.withValues(
-                            alpha: pal.isPaper ? 0.22 : 0.28,
-                          ),
+                          color: pal.ink.withValues(alpha: 0.28),
                           width: 1,
                         ),
                       ),
