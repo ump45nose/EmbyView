@@ -75,6 +75,7 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
   String? _savedNotice;
   int _loadToken = 0, _secretLoadToken = 0;
   bool _savingTranslationAddress = false;
+  LocalPreferences? _pendingTranslationPrefs;
 
   @override
   void initState() {
@@ -161,6 +162,7 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
     _secretsLoaded = false;
     _loadingSecrets = true;
     _savingTranslationAddress = false;
+    _pendingTranslationPrefs = null;
     _zoneTiles = const []; _tilesById = const {}; _zoneFacets = null; _aiUsage = null; _aiJobs = const []; _loadingAiUsage = false;
 
     _prefsSub = services.preferences.changes.listen((next) {
@@ -248,7 +250,7 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
   }
 
   Future<bool> _guard(Future<void> Function() action) async {
-    if (_bannerError != null || _savedNotice != null) {
+    if (mounted && (_bannerError != null || _savedNotice != null)) {
       setState(() {
         _bannerError = null;
         _savedNotice = null;
@@ -563,19 +565,30 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
     final onSwitchServer = widget.onSwitchServer ?? shell?.onSwitchServer;
     final onAddAccount = widget.onAddAccount ?? shell?.onAddAccount ?? openUsers;
     final origin = parseTranslationBaseUrl(_prefs.translationBaseUrl)?.origin;
-    Future<void> update(LocalPreferences next) async {
+    Future<bool> update(LocalPreferences next) async {
       final addressChanged = next.translationBaseUrl != _prefs.translationBaseUrl;
       final translationChanged = addressChanged || next.translationModel != _prefs.translationModel;
-      if (addressChanged) {
-        if (_savingTranslationAddress) return;
-        setState(() => _savingTranslationAddress = true);
+      if (translationChanged && _savingTranslationAddress) {
+        _pendingTranslationPrefs = next;
+        return false;
       }
-      final ok = await _guard(() => services.preferences.update(next));
+      if (addressChanged && mounted) setState(() => _savingTranslationAddress = true);
+      var current = next;
+      var ok = false;
+      while (true) {
+        ok = await _guard(() => services.preferences.update(current));
+        if (!mounted || !identical(_boundServices, services)) return ok;
+        final pending = addressChanged ? _pendingTranslationPrefs : null;
+        if (pending == null) break;
+        _pendingTranslationPrefs = null;
+        current = pending;
+      }
       if (mounted && identical(_boundServices, services)) {
         if (addressChanged) _savingTranslationAddress = false;
         if (ok && translationChanged) _savedNotice = '已保存翻译服务配置';
         if (addressChanged || (ok && translationChanged)) setState(() {});
       }
+      return ok;
     }
     Future<void> saveSecret(SecretKind kind, String? value) async {
       if (kind == SecretKind.openAi && (_savingTranslationAddress || origin == null ||

@@ -1469,7 +1469,7 @@ class EvAiSettingsPane extends StatefulWidget {
   final Future<void> Function(SecretKind, String?) onSaveSecret;
   final AiUsage? usage;
   final List<SeasonJob> jobs;
-  final ValueChanged<LocalPreferences> onUpdatePrefs;
+  final Future<bool> Function(LocalPreferences) onUpdatePrefs;
   final Future<void> Function(String jobId) onCancelJob;
   @override State<EvAiSettingsPane> createState() => _EvAiSettingsPaneState();
 }
@@ -1483,61 +1483,130 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
   final _modelFocus = FocusNode(debugLabel: 'ev_ai_translation_model_focus');
   String? _budgetError, _addressError, _modelError;
   bool _savedFlash = false;
+  bool _savingTranslation = false;
+  bool _pendingTranslation = false;
+  String? _inFlightAddress, _inFlightModel;
+  String? _lastSavedAddress, _lastSavedModel;
   Timer? _savedFlashTimer;
   String _fmt(int m) => m % 1000000 == 0 ? '${m ~/ 1000000}' : (m / 1000000.0).toStringAsFixed(2);
 
   @override
   void initState() {
     super.initState();
-    _addressFocus.addListener(_onTranslationFieldBlur);
-    _modelFocus.addListener(_onTranslationFieldBlur);
+    _addressFocus.addListener(_onAddressFocusChange);
+    _modelFocus.addListener(_onModelFocusChange);
+  }
+
+  void _onAddressFocusChange() {
+    if (!_addressFocus.hasFocus) _onTranslationFieldBlur();
+  }
+
+  void _onModelFocusChange() {
+    if (!_modelFocus.hasFocus) _onTranslationFieldBlur();
   }
 
   void _onTranslationFieldBlur() {
-    if (_addressFocus.hasFocus || _modelFocus.hasFocus) return;
-    final changed = _address.text.trim() != widget.prefs.translationBaseUrl ||
-        _model.text.trim() != widget.prefs.translationModel;
-    if (changed) _applyTranslation();
+    final baselineAddress = _inFlightAddress ?? _lastSavedAddress ?? widget.prefs.translationBaseUrl;
+    final baselineModel = _inFlightModel ?? _lastSavedModel ?? widget.prefs.translationModel;
+    final changed = _address.text.trim() != baselineAddress || _model.text.trim() != baselineModel;
+    if (changed) unawaited(_applyTranslation());
   }
 
   @override void didUpdateWidget(EvAiSettingsPane old) {
     super.didUpdateWidget(old);
-    if (old.prefs.translationBaseUrl != widget.prefs.translationBaseUrl) _address.text = widget.prefs.translationBaseUrl;
-    if (old.prefs.translationModel != widget.prefs.translationModel) _model.text = widget.prefs.translationModel;
+    if (old.prefs.translationBaseUrl != widget.prefs.translationBaseUrl) {
+      _lastSavedAddress = null;
+      if (!_pendingTranslation &&
+          !_addressFocus.hasFocus &&
+          (_address.text.trim() == old.prefs.translationBaseUrl ||
+              _address.text.trim() == widget.prefs.translationBaseUrl)) {
+        _address.text = widget.prefs.translationBaseUrl;
+      }
+    }
+    if (old.prefs.translationModel != widget.prefs.translationModel) {
+      _lastSavedModel = null;
+      if (!_pendingTranslation &&
+          !_modelFocus.hasFocus &&
+          (_model.text.trim() == old.prefs.translationModel ||
+              _model.text.trim() == widget.prefs.translationModel)) {
+        _model.text = widget.prefs.translationModel;
+      }
+    }
     if (old.prefs.monthlyBudgetMicros != widget.prefs.monthlyBudgetMicros) _budgetCtrl.text = _fmt(widget.prefs.monthlyBudgetMicros);
   }
   @override void dispose() {
     _savedFlashTimer?.cancel();
     _addressFocus
-      ..removeListener(_onTranslationFieldBlur)
+      ..removeListener(_onAddressFocusChange)
       ..dispose();
     _modelFocus
-      ..removeListener(_onTranslationFieldBlur)
+      ..removeListener(_onModelFocusChange)
       ..dispose();
+    final address = _address.text.trim(), model = _model.text.trim();
+    final baselineAddress = _inFlightAddress ?? _lastSavedAddress ?? widget.prefs.translationBaseUrl;
+    final baselineModel = _inFlightModel ?? _lastSavedModel ?? widget.prefs.translationModel;
+    if ((address != baselineAddress || model != baselineModel) &&
+        parseTranslationBaseUrl(address) != null &&
+        model.isNotEmpty) {
+      final onUpdatePrefs = widget.onUpdatePrefs;
+      final next = widget.prefs.copyWith(translationBaseUrl: address, translationModel: model);
+      unawaited(Future<void>.microtask(() => onUpdatePrefs(next)));
+    }
     _address.dispose();
     _model.dispose();
     _budgetCtrl.dispose();
     super.dispose();
   }
 
-  void _applyTranslation() {
+  Future<void> _applyTranslation() async {
+    if (_savingTranslation) {
+      _pendingTranslation = true;
+      return;
+    }
     final address = _address.text.trim(), model = _model.text.trim();
-    if (widget.savingAddress) return;
     final valid = parseTranslationBaseUrl(address) != null;
     setState(() {
       _addressError = valid ? null : '请输入有效的翻译服务地址';
       _modelError = model.isEmpty ? '请输入翻译模型名称' : null;
     });
-    if (valid && model.isNotEmpty) {
-      final changed = address != widget.prefs.translationBaseUrl || model != widget.prefs.translationModel;
-      if (changed) {
-        widget.onUpdatePrefs(widget.prefs.copyWith(translationBaseUrl: address, translationModel: model));
-        _savedFlashTimer?.cancel();
-        setState(() => _savedFlash = true);
-        _savedFlashTimer = Timer(const Duration(seconds: 2), () {
-          if (mounted) setState(() => _savedFlash = false);
-        });
+    if (!valid || model.isEmpty) return;
+    final baselineAddress = _lastSavedAddress ?? widget.prefs.translationBaseUrl;
+    final baselineModel = _lastSavedModel ?? widget.prefs.translationModel;
+    if (address == baselineAddress && model == baselineModel) return;
+
+    _savingTranslation = true;
+    _inFlightAddress = address;
+    _inFlightModel = model;
+    if (_savedFlash) {
+      _savedFlashTimer?.cancel();
+      setState(() => _savedFlash = false);
+    }
+    final ok = await widget.onUpdatePrefs(
+      widget.prefs.copyWith(translationBaseUrl: address, translationModel: model),
+    );
+    _savingTranslation = false;
+    _inFlightAddress = null;
+    _inFlightModel = null;
+    if (ok) {
+      _lastSavedAddress = address;
+      _lastSavedModel = model;
+    }
+    if (!mounted) return;
+    if (_pendingTranslation) {
+      _pendingTranslation = false;
+      final nextAddress = _address.text.trim(), nextModel = _model.text.trim();
+      if (nextAddress != (_lastSavedAddress ?? widget.prefs.translationBaseUrl) ||
+          nextModel != (_lastSavedModel ?? widget.prefs.translationModel)) {
+        await _applyTranslation();
+        return;
       }
+    }
+    if (ok) {
+      _savedFlashTimer?.cancel();
+      setState(() => _savedFlash = true);
+      _savedFlashTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted) setState(() => _savedFlash = false);
+      });
     }
   }
 
@@ -1545,7 +1614,7 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
     final v = double.tryParse(_budgetCtrl.text.trim().replaceFirst(RegExp(r'^\$'), ''));
     if (v == null || v < 0 || v > 1000000) { setState(() => _budgetError = '请输入有效的美元金额'); return; }
     setState(() => _budgetError = null);
-    widget.onUpdatePrefs(widget.prefs.copyWith(monthlyBudgetMicros: (v * 1000000).round()));
+    unawaited(widget.onUpdatePrefs(widget.prefs.copyWith(monthlyBudgetMicros: (v * 1000000).round())));
   }
 
   @override
@@ -1576,7 +1645,7 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
                   controller: _address,
                   focusNode: _addressFocus,
                   keyboardType: TextInputType.url,
-                  onSubmitted: (_) => _applyTranslation(),
+                  onSubmitted: (_) => unawaited(_applyTranslation()),
                 ),
               ),
             ),
@@ -1601,7 +1670,7 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
                       key: const Key('ev_ai_translation_model'),
                       controller: _model,
                       focusNode: _modelFocus,
-                      onSubmitted: (_) => _applyTranslation(),
+                      onSubmitted: (_) => unawaited(_applyTranslation()),
                     ),
                   ),
                 ],
@@ -1614,7 +1683,7 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
           trailing: EvSegmentedControl<int>(
             value: _presets.contains(prefs.monthlyBudgetMicros) ? prefs.monthlyBudgetMicros : null,
             options: [for (final p in _presets) EvSegmentOption(key: Key('ev_ai_budget_${p ~/ 1000000}'), value: p, label: evFormatMicros(p, trimZeroCents: true))],
-            onChanged: (v) { setState(() => _budgetError = null); widget.onUpdatePrefs(prefs.copyWith(monthlyBudgetMicros: v)); },
+            onChanged: (v) { setState(() => _budgetError = null); unawaited(widget.onUpdatePrefs(prefs.copyWith(monthlyBudgetMicros: v))); },
           )),
         EvSettingsRow(title: '自定义金额（美元）', subtitle: _budgetError, subtitleColor: _budgetError != null ? evDangerColor : null,
           trailing: SizedBox(width: s.rem(13.0), child: Row(children: [

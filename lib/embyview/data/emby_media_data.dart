@@ -1132,21 +1132,15 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   }
 
   Future<List<FacetOption<String>>> _genreOptions(List<Json> genres, Future<int> Function(String) count) async {
-    final raw = await _options([
-      for (final g in genres) (g['Id'].toString(), normalizedGenreName(g['Name'] as String? ?? '')),
-    ], count);
-    final grouped = <String, List<FacetOption<String>>>{};
-    for (final option in raw) {
-      grouped.putIfAbsent(option.label, () => []).add(option);
+    final grouped = <String, Set<String>>{};
+    for (final g in genres) {
+      final label = normalizedGenreName(g['Name'] as String? ?? '');
+      grouped.putIfAbsent(label, () => <String>{}).add(g['Id'].toString());
     }
-    return [
-      for (final entry in grouped.entries)
-        FacetOption(
-          value: entry.value.map((g) => g.value).toSet().join(','),
-          label: entry.key,
-          count: entry.value.fold<int>(0, (sum, g) => sum + (g.count ?? 0)),
-        ),
-    ]..sort((a, b) => b.count!.compareTo(a.count!));
+    final options = await _options([
+      for (final entry in grouped.entries) (entry.value.join(','), entry.key),
+    ], count);
+    return options..sort((a, b) => b.count!.compareTo(a.count!));
   }
 
   @override

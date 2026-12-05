@@ -213,6 +213,29 @@ void main() {
     expect(results.total, 3);
   });
 
+  test('merged genre counts deduplicate an item belonging to multiple aliased genres', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+    f.items[0]['Genres'] = ['Drama', '剧情'];
+    f.items[0]['GenreItems'] = [
+      {'Id': 'english', 'Name': 'Drama'},
+      {'Id': 'chinese', 'Name': '剧情'},
+    ];
+    f.hook = (o) async => o.path == '/Genres' ? {'Items': [
+      {'Id': 'g1', 'Name': '科幻'},
+      {'Id': 'english', 'Name': 'Drama'},
+      {'Id': 'chinese', 'Name': '剧情'},
+    ]} : null;
+    final facets = await f.data.wallFacets(query());
+    expect(facets.genres.map((g) => (g.label, g.count)), [('科幻', 3), ('剧情', 1)]);
+    final genreQueries = f.requests
+        .where((r) => r.path.endsWith('/Items') && r.queryParameters['GenreIds'] != null)
+        .map((r) => r.queryParameters['GenreIds'])
+        .toList();
+    expect(genreQueries, containsAll(['g1', 'english,chinese']));
+    expect(genreQueries.where((ids) => ids == 'english' || ids == 'chinese'), isEmpty);
+  });
+
   test('inferred zone icons are distinct and saved manual choices stay unchanged', () async {
     final f = Fixture();
     addTearDown(f.dispose);
