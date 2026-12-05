@@ -23,7 +23,9 @@ import 'package:moonfin/embyview/ui/tv/player/overlays/ev_tv_player_feedback.dar
 import 'package:moonfin/embyview/ui/tv/player/overlays/ev_tv_player_opening.dart';
 import 'package:moonfin/embyview/ui/tv/player/overlays/ev_tv_player_subtitle_layer.dart';
 import 'package:moonfin/embyview/ui/tv/player/overlays/ev_tv_skip_intro_overlay.dart';
+import 'package:moonfin/embyview/ui/tv/qa/ev_tv_qa.dart';
 import 'package:moonfin/embyview/ui/tv/saver/saver.dart';
+import 'package:moonfin/embyview/ui/tv/shell/ev_tv_gamepad_overlays.dart';
 import 'package:moonfin/embyview/ui/tv/shell/ev_tv_nav.dart';
 
 /// Full-screen TV player host with fixed 16-layer stack, slot registry,
@@ -89,10 +91,13 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
   late EvPlayerMenuDelegate _menuDelegate;
   bool _ownsController = false, _initialized = false, _wasOpeningVisible = false, _exiting = false;
   bool _screensaverActive = false, _screensaverEnabled = false, _saverFeedLoaded = false;
+  bool _lastGamepadConnected = false, _gamepadDisconnectToastVisible = false;
   Duration _screensaverDelay = _kDefaultScreensaverDelay;
   EmbyViewPreferences? _preferences;
   EmbyViewData? _data;
+  EmbyViewHost? _host;
   StreamSubscription<LocalPreferences>? _prefsSub;
+  StreamSubscription<EmbyViewHostSnapshot>? _hostSub;
   Timer? _screensaverTimer;
   FocusNode? _preScreensaverFocus;
   LogicalKeyboardKey? _swallowWakeKeyUp;
@@ -113,13 +118,37 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
         !_ctrl.isFailedPhase;
   }
 
+  bool get _qaGamepadDisconnectPinned {
+    final run = EvTvQa.current.value;
+    return run != null &&
+        !run.ended &&
+        run.spec.visualOnly &&
+        run.launch.caseId == 'e3-pad-disconnected';
+  }
+
+  void _onQaRunChanged() {
+    if (mounted) setState(() {});
+  }
+
   void _bindServices(EmbyViewServices? next) {
     final nextPrefs = next?.preferences;
     final nextData = next?.data;
+    final nextHost = next?.host;
     if (!identical(_data, nextData)) {
       _data = nextData;
       _saverFeedLoaded = false;
       _saverFeed.clear();
+    }
+    if (!identical(_host, nextHost)) {
+      unawaited(_hostSub?.cancel());
+      _hostSub = null;
+      _host = nextHost;
+      _lastGamepadConnected = nextHost?.gamepadConnected ?? false;
+      if (nextHost == null) {
+        _gamepadDisconnectToastVisible = false;
+      } else {
+        _hostSub = nextHost.changes.listen(_onHostChanged);
+      }
     }
     if (identical(_preferences, nextPrefs)) return;
     unawaited(_prefsSub?.cancel());
@@ -135,6 +164,23 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
       _screensaverDelay = _kDefaultScreensaverDelay;
     }
     if (_initialized) _syncScreensaverState(forceReschedule: true);
+  }
+
+  void _onHostChanged(EmbyViewHostSnapshot next) {
+    final wasConnected = _lastGamepadConnected;
+    _lastGamepadConnected = next.gamepadConnected;
+    if (!mounted || _exiting) return;
+    if (next.gamepadPrimary && wasConnected && !next.gamepadConnected) {
+      final phase = _ctrl.snapshot.value.phase;
+      if (phase == PlaybackPhase.playing || phase == PlaybackPhase.buffering) {
+        unawaited(widget.session.pause());
+      }
+      if (!_gamepadDisconnectToastVisible) {
+        setState(() => _gamepadDisconnectToastVisible = true);
+      }
+    } else if (next.gamepadConnected && _gamepadDisconnectToastVisible) {
+      setState(() => _gamepadDisconnectToastVisible = false);
+    }
   }
 
   void _onPreferencesChanged(LocalPreferences next) {
@@ -334,6 +380,7 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
     }
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
     FocusManager.instance.addLateKeyEventHandler(_handleKeyEvent);
+    EvTvQa.current.addListener(_onQaRunChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _ctrl.isOpeningOverlayActive || _ctrl.isCreditsActive) return;
       if (_ctrl.surface.value.kind == EvTvSurfaceKind.scrub) {
@@ -560,6 +607,9 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
     _cancelScreensaverTimer();
     unawaited(_prefsSub?.cancel());
     _prefsSub = null;
+    unawaited(_hostSub?.cancel());
+    _hostSub = null;
+    EvTvQa.current.removeListener(_onQaRunChanged);
     _saverFeed.dispose();
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     FocusManager.instance.removeLateKeyEventHandler(_handleKeyEvent);
@@ -839,12 +889,31 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
                         valueListenable: _ctrl.surface,
                         builder: (ctx, surface, _) {
                           final custom = EvTvPlayerRegistry.builderFor(EvTvPlayerSlot.toast);
-                          if (custom != null) return custom(ctx, _ctrl, surface);
+                          final scale = EvTvScale.of(ctx);
                           return Stack(
                             fit: StackFit.expand,
                             children: [
-                              EvTvSeekFeedbackOverlay(controller: _ctrl),
-                              EvTvPlayerToast(controller: _ctrl),
+                              if (custom != null)
+                                custom(ctx, _ctrl, surface)
+                              else ...[
+                                EvTvSeekFeedbackOverlay(controller: _ctrl),
+                                EvTvPlayerToast(controller: _ctrl),
+                              ],
+                              Positioned(
+                                left: scale.safeHorizontal,
+                                right: scale.safeHorizontal,
+                                top: scale.dp(88),
+                                child: IgnorePointer(
+                                  child: Center(
+                                    child: EvTvGamepadDisconnectToast(
+                                      key: const Key('ev_tv_player_gamepad_disconnect_toast'),
+                                      visible: (_gamepadDisconnectToastVisible || _qaGamepadDisconnectPinned) &&
+                                          !_screensaverActive,
+                                      subtitle: '已暂停 · 连上后继续',
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ],
                           );
                         },

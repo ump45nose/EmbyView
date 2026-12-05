@@ -805,6 +805,55 @@ void main() {
       // 12. Vocab page: populated & empty
       await checkHostRoute(const EvTvVocabRoute(), vocabSvc: learning);
       await checkHostRoute(const EvTvVocabRoute(), vocabSvc: emptyLearning);
+
+      // 13. Living-room E1–E3 overlays (DS5 & Xbox profiles)
+      for (final profile in EvGamepadProfile.values) {
+        await tester.pumpWidget(wrapTvPlayerTest(
+          Stack(
+            fit: StackFit.expand,
+            children: [
+              Positioned(
+                top: 135,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: EvTvBackConfirmCapsule(profile: profile, launcherName: 'SOFALUD'),
+                ),
+              ),
+              Positioned(
+                top: 88,
+                left: 0,
+                right: 0,
+                child: const Center(
+                  child: EvTvGamepadDisconnectToast(visible: true, subtitle: '已暂停 · 连上后继续'),
+                ),
+              ),
+            ],
+          ),
+          themeMode: themeMode,
+        ));
+        await _settle(tester);
+        expectTvMinFont(tester);
+
+        await tester.pumpWidget(wrapTvPlayerTest(
+          EvTvGamepadGuideModal(profile: profile, onDismiss: () {}),
+          themeMode: themeMode,
+        ));
+        await _settle(tester);
+        expectTvMinFont(tester);
+      }
+
+      // 14. About pane with gamepad guide entry enabled
+      await tester.pumpWidget(wrapTvPlayerTest(
+        SingleChildScrollView(
+          child: EvTvAboutSettingsPane(showGamepadGuide: true, onOpenGamepadGuide: () {}),
+        ),
+        themeMode: themeMode,
+      ));
+      await _settle(tester);
+      expectTvMinFont(tester);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
     });
 
     testWidgets('C8.1.2b all TV player overlays satisfy >= 28du effective font in ${themeMode.name}', (tester) async {

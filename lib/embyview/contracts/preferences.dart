@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import 'accounts.dart';
 import 'learning.dart';
 import 'media.dart';
@@ -143,6 +145,19 @@ class SmbMediaFolderConfig {
   final String share;
   final String directory;
   final String embyRoot;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SmbMediaFolderConfig &&
+          other.host == host &&
+          other.port == port &&
+          other.share == share &&
+          other.directory == directory &&
+          other.embyRoot == embyRoot);
+
+  @override
+  int get hashCode => Object.hash(host, port, share, directory, embyRoot);
 }
 
 class MediaFolderStatus {
@@ -165,6 +180,31 @@ class MediaFolderStatus {
   final String? localRoot;
   final bool? writable;
   final String? reason;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MediaFolderStatus &&
+          other.kind == kind &&
+          other.smb == smb &&
+          other.credentialsConfigured == credentialsConfigured &&
+          other.state == state &&
+          other.embyRoot == embyRoot &&
+          other.localRoot == localRoot &&
+          other.writable == writable &&
+          other.reason == reason);
+
+  @override
+  int get hashCode => Object.hash(
+    kind,
+    smb,
+    credentialsConfigured,
+    state,
+    embyRoot,
+    localRoot,
+    writable,
+    reason,
+  );
 }
 
 const Object _keepPreferenceField = Object();
@@ -176,6 +216,7 @@ class LocalPreferences {
     this.seriesSort = ShelfSort.added,
     this.chooseUserOnStartup = true,
     this.onboardingDismissed = false,
+    this.gamepadGuideSeen = false,
     this.autoSwitchServerAddress = true,
     this.serverAddresses = const {},
     this.serverAliases = const {},
@@ -227,6 +268,7 @@ class LocalPreferences {
   final ShelfSort seriesSort;
   final bool chooseUserOnStartup;
   final bool onboardingDismissed;
+  final bool gamepadGuideSeen;
   final bool autoSwitchServerAddress;
   final Map<String, List<ServerAddressEntry>> serverAddresses;
   final Map<String, String> serverAliases;
@@ -293,6 +335,7 @@ class LocalPreferences {
     ShelfSort? seriesSort,
     bool? chooseUserOnStartup,
     bool? onboardingDismissed,
+    bool? gamepadGuideSeen,
     bool? autoSwitchServerAddress,
     Map<String, List<ServerAddressEntry>>? serverAddresses,
     Map<String, String>? serverAliases,
@@ -336,6 +379,7 @@ class LocalPreferences {
     seriesSort: seriesSort ?? this.seriesSort,
     chooseUserOnStartup: chooseUserOnStartup ?? this.chooseUserOnStartup,
     onboardingDismissed: onboardingDismissed ?? this.onboardingDismissed,
+    gamepadGuideSeen: gamepadGuideSeen ?? this.gamepadGuideSeen,
     autoSwitchServerAddress:
         autoSwitchServerAddress ?? this.autoSwitchServerAddress,
     serverAddresses: serverAddresses ?? this.serverAddresses,
@@ -383,6 +427,117 @@ class LocalPreferences {
     mediaFolder: mediaFolder ?? this.mediaFolder,
     zones: zones ?? this.zones,
   );
+
+  static bool _serverAddressesEqual(
+    Map<String, List<ServerAddressEntry>> a,
+    Map<String, List<ServerAddressEntry>> b,
+  ) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (!b.containsKey(entry.key) || !listEquals(b[entry.key], entry.value)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LocalPreferences &&
+          other.theme == theme &&
+          other.navigation == navigation &&
+          other.seriesSort == seriesSort &&
+          other.chooseUserOnStartup == chooseUserOnStartup &&
+          other.onboardingDismissed == onboardingDismissed &&
+          other.gamepadGuideSeen == gamepadGuideSeen &&
+          other.autoSwitchServerAddress == autoSwitchServerAddress &&
+          _serverAddressesEqual(other.serverAddresses, serverAddresses) &&
+          other.backgroundVideo == backgroundVideo &&
+          other.backgroundVideoDelay == backgroundVideoDelay &&
+          other.detailTrailerDelay == detailTrailerDelay &&
+          other.themeMusic == themeMusic &&
+          other.themeVolume == themeVolume &&
+          other.browseBgmMode == browseBgmMode &&
+          other.browseBgmPreset == browseBgmPreset &&
+          other.browseBgmCustomPath == browseBgmCustomPath &&
+          other.browseBgmCustomName == browseBgmCustomName &&
+          other.quickLook == quickLook &&
+          other.hideUnwatchedOverview == hideUnwatchedOverview &&
+          other.preResolve115 == preResolve115 &&
+          other.readAheadBytes == readAheadBytes &&
+          other.downloadSpeedDisplay == downloadSpeedDisplay &&
+          other.autoPlayNext == autoPlayNext &&
+          other.frameRateMode == frameRateMode &&
+          other.screensaverEnabled == screensaverEnabled &&
+          other.screensaverDelay == screensaverDelay &&
+          other.defaultVersionRule == defaultVersionRule &&
+          other.warnHighBitrateOnExternalNetwork ==
+              warnHighBitrateOnExternalNetwork &&
+          other.anime4kForAnime == anime4kForAnime &&
+          other.anime4kForOther == anime4kForOther &&
+          listEquals(other.audioLanguages, audioLanguages) &&
+          listEquals(other.subtitleLanguages, subtitleLanguages) &&
+          other.subtitleAutoMode == subtitleAutoMode &&
+          setEquals(other.subtitleSources, subtitleSources) &&
+          other.translationBaseUrl == translationBaseUrl &&
+          other.translationModel == translationModel &&
+          other.monthlyBudgetMicros == monthlyBudgetMicros &&
+          other.learningAutoSaveWord == learningAutoSaveWord &&
+          setEquals(other.learningFocusTags, learningFocusTags) &&
+          other.shortcuts == shortcuts &&
+          other.mediaFolder == mediaFolder &&
+          listEquals(other.zones, zones));
+
+  @override
+  int get hashCode => Object.hashAll([
+    theme,
+    navigation,
+    seriesSort,
+    chooseUserOnStartup,
+    onboardingDismissed,
+    gamepadGuideSeen,
+    autoSwitchServerAddress,
+    Object.hashAllUnordered([
+      for (final e in serverAddresses.entries)
+        Object.hash(e.key, Object.hashAll(e.value)),
+    ]),
+    backgroundVideo,
+    backgroundVideoDelay,
+    detailTrailerDelay,
+    themeMusic,
+    themeVolume,
+    browseBgmMode,
+    browseBgmPreset,
+    browseBgmCustomPath,
+    browseBgmCustomName,
+    quickLook,
+    hideUnwatchedOverview,
+    preResolve115,
+    readAheadBytes,
+    downloadSpeedDisplay,
+    autoPlayNext,
+    frameRateMode,
+    screensaverEnabled,
+    screensaverDelay,
+    defaultVersionRule,
+    warnHighBitrateOnExternalNetwork,
+    anime4kForAnime,
+    anime4kForOther,
+    Object.hashAll(audioLanguages),
+    Object.hashAll(subtitleLanguages),
+    subtitleAutoMode,
+    Object.hashAllUnordered(subtitleSources),
+    translationBaseUrl,
+    translationModel,
+    monthlyBudgetMicros,
+    learningAutoSaveWord,
+    Object.hashAllUnordered(learningFocusTags),
+    shortcuts,
+    mediaFolder,
+    Object.hashAll(zones),
+  ]);
 }
 
 abstract interface class EmbyViewPreferences {

@@ -443,6 +443,7 @@ class MachinePreferences implements EmbyViewPreferences {
     'seriesSort': p.seriesSort.name,
     'chooseUser': p.chooseUserOnStartup,
     'onboardingDismissed': p.onboardingDismissed,
+    'gamepadGuideSeen': p.gamepadGuideSeen,
     'autoSwitchServerAddress': p.autoSwitchServerAddress,
     'serverAddresses': {
       for (final entry in p.serverAddresses.entries)
@@ -499,6 +500,9 @@ class MachinePreferences implements EmbyViewPreferences {
       onboardingDismissed: p['onboardingDismissed'] is bool
           ? p['onboardingDismissed'] as bool
           : d.onboardingDismissed,
+      gamepadGuideSeen: p['gamepadGuideSeen'] is bool
+          ? p['gamepadGuideSeen'] as bool
+          : d.gamepadGuideSeen,
       autoSwitchServerAddress: p['autoSwitchServerAddress'] is bool
           ? p['autoSwitchServerAddress'] as bool
           : d.autoSwitchServerAddress,
