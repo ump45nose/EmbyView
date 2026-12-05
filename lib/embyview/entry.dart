@@ -273,10 +273,22 @@ class _EmbyViewTvAppHost extends StatefulWidget {
 
 class _EmbyViewTvAppHostState extends State<_EmbyViewTvAppHost> {
   final _hostKey = GlobalKey<EvTvAppHostState>();
-  late final EvTvNavController _nav = EvTvNavController(
-    initialRoute: widget.initialRoute,
-    idle: widget.services.idle,
-  );
+  late final EvTvNavController _nav = _createNavController();
+
+  EvTvNavController _createNavController() {
+    if (widget.initialRoute is EvTvVocabRoute) {
+      final nav = EvTvNavController(
+        initialRoute: const EvTvHomeRoute(),
+        idle: widget.services.idle,
+      );
+      nav.push(const EvTvVocabRoute());
+      return nav;
+    }
+    return EvTvNavController(
+      initialRoute: widget.initialRoute,
+      idle: widget.services.idle,
+    );
+  }
   late AccountSnapshot _lastAccount = widget.services.accounts.snapshot;
   StreamSubscription<AccountSnapshot>? _accountsSub;
   Object? _menuToken;
@@ -323,6 +335,10 @@ class _EmbyViewTvAppHostState extends State<_EmbyViewTvAppHost> {
   void _scheduleQaRunIfNeeded() {
     final run = EvTvQa.current.value;
     if (run == null || run.ended || run.runId == _lastQaRunId) return;
+    if (widget.initialRoute is EvTvVocabRoute && run.spec.start.routeSpec == 'vocab') {
+      _lastQaRunId = run.runId;
+      return;
+    }
     if (run.spec.start.isPlayback && widget.services.openPlayer == null && widget.services.playback == null) {
       return;
     }
@@ -365,7 +381,13 @@ class _EmbyViewTvAppHostState extends State<_EmbyViewTvAppHost> {
         return true;
       }
     }
-    return _hostKey.currentState?.handleBack() ?? false;
+    if (_hostKey.currentState?.handleBack() ?? false) return true;
+    final nav = Navigator.maybeOf(context);
+    if (nav != null && nav.canPop()) {
+      nav.pop();
+      return true;
+    }
+    return false;
   }
 
   @override
@@ -472,23 +494,17 @@ Widget _buildTvAppHost(
 );
 
 EmbyViewRegistration _registerTv(EmbyViewRegistration registration) {
-  evTvRegisterLearningSlots();
   evTvRegisterPlayerDrawerSlots();
   evTvRegisterPlayerPanelSlots();
+  evTvRegisterLearningSlots();
   if (isEmbyViewTv) {
     unawaited(EvTvQa.attach());
   }
   registration.tvHome = (context, services) => _buildTvAppHost(context, services);
-  registration.tvLearning = (context, services) => EvThemeScope(
-    preferences: EvTvQa.preferencesFor(services.preferences),
-    child: EvTvVocabPage(
-      services: services,
-      onBack: () {
-        final nav = Navigator.maybeOf(context);
-        if (nav != null && nav.canPop()) { nav.pop(); return; }
-        GoRouter.maybeOf(context)?.go(embyViewHomePath);
-      },
-    ),
+  registration.tvLearning = (context, services) => _buildTvAppHost(
+    context,
+    services,
+    initialRoute: const EvTvVocabRoute(),
   );
   registration.tvLogin = (context, services, {required initialStep, serverId}) =>
       EmbyViewTvLoginHost(

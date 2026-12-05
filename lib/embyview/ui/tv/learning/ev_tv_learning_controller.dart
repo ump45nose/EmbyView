@@ -82,8 +82,8 @@ class EvTvLearningController {
   final ValueNotifier<List<BilingualCue>> cues = ValueNotifier(const []);
   final ValueNotifier<int> activeCueIndex = ValueNotifier(-1), focusedWordIndex = ValueNotifier(0), vocabVersion = ValueNotifier(0);
   final ValueNotifier<BilingualCue?> displayCue = ValueNotifier(null);
-  final ValueNotifier<LearningMaskMode> maskMode = ValueNotifier(LearningMaskMode.foreignOnly);
-  final ValueNotifier<bool> peeking = ValueNotifier(false), autoPause = ValueNotifier(false), wordSelectActive = ValueNotifier(false), voiceLookupOpen = ValueNotifier(false), vocabOpen = ValueNotifier(false);
+  final ValueNotifier<LearningMaskMode> maskMode = ValueNotifier(LearningMaskMode.bilingual);
+  final ValueNotifier<bool> peeking = ValueNotifier(false), autoPause = ValueNotifier(false), pauseOnLookup = ValueNotifier(true), singleRepeatEnabled = ValueNotifier(false), wordSelectActive = ValueNotifier(false), voiceLookupOpen = ValueNotifier(false), vocabOpen = ValueNotifier(false);
   final ValueNotifier<String?> loopingCueId = ValueNotifier(null);
   final ValueNotifier<EvTvLearningLookupState?> lookup = ValueNotifier(null);
 
@@ -93,11 +93,16 @@ class EvTvLearningController {
   Set<ExamTag> get focusTags => preferences?.current.learningFocusTags ?? defaultLearningFocusTags;
   List<VocabEntry> get vocab => learning?.vocab ?? const [];
   bool get isDisposed => _disposed;
+  bool get isVoicePillFocused => wordSelectActive.value && focusedWordIndex.value == currentWordTokens().length;
+  LearningToken? get focusedWordToken {
+    final words = currentWordTokens(), idx = focusedWordIndex.value;
+    return idx >= 0 && idx < words.length ? words[idx] : null;
+  }
 
   int _hosts = 0, _lastGeneration = -1, _lookupSeq = 0;
-  bool _attached = false, _disposed = false, _pausedByWordSelect = false, _pausedByVocab = false;
-  String? _lastSelectedSubId, _autoPausedCueId, _lastPlayingCueId, _lastPrimaryLang, _lastSecondaryLang;
-  List<SubtitleCue>? _lastPrimaryCues, _lastSecondaryCues;
+  bool _attached = false, _disposed = false, _pausedByLookup = false, _pausedByVocab = false, _vocabPushedModal = false;
+  String? _lastItemId, _lastSelectedSubId, _autoPausedCueId, _lastPlayingCueId, _lastPrimaryLang, _lastSecondaryLang;
+  List<SubtitleCue>? _lastPrimaryCues, _lastSecondaryCues, _lastPairedZhCues;
   LiveNativeSubtitleCue? _lastNativeCue;
   List<BilingualCue> _documentCues = const [];
   final List<BilingualCue> _liveCues = [];
@@ -105,6 +110,8 @@ class EvTvLearningController {
   int? _pendingCueIndex;
   DateTime? _pendingCueSetAt, _lastLoopSeekAt;
   Duration? _lastLoopSeekPos;
+  FocusNode? _vocabReturnFocus;
+  EvTvPlayerSurface _lastSurface = const EvTvPlayerSurface.none();
   StreamSubscription<List<VocabEntry>>? _vocabSub;
 
   void attachHost() { if (!_disposed && ++_hosts == 1 && !_attached) _attach(); }
@@ -118,10 +125,15 @@ class EvTvLearningController {
 
   void _attach() {
     _attached = true;
+    _lastSurface = player.surface.value;
     player.snapshot.addListener(_syncFromPlayer);
     player.subtitleSnapshot.addListener(_syncFromPlayer);
     player.subtitleTimeOffset.addListener(_syncFromPlayer);
     player.learningMode.addListener(_onLearningModeChanged);
+    player.surface.addListener(_onPlayerSurfaceChanged);
+    player.learningBackHook = handleBack;
+    player.onPrepareDictModal = _prepareDictModal;
+    player.onQaLeftLearnOpened = _onQaLeftLearnOpened;
     _vocabSub = learning?.vocabChanges.listen((_) { if (_attached && !_disposed) vocabVersion.value++; });
     if (learning != null) unawaited(learning!.load().catchError((_) {}));
     _syncFromPlayer();
@@ -134,9 +146,12 @@ class EvTvLearningController {
     player.subtitleSnapshot.removeListener(_syncFromPlayer);
     player.subtitleTimeOffset.removeListener(_syncFromPlayer);
     player.learningMode.removeListener(_onLearningModeChanged);
+    player.surface.removeListener(_onPlayerSurfaceChanged);
     unawaited(_vocabSub?.cancel()); _vocabSub = null;
     if (player.learningKeyHook == handleHiddenControlsKey) player.learningKeyHook = null;
     if (player.learningBackHook == handleBack) player.learningBackHook = null;
+    if (player.onPrepareDictModal == _prepareDictModal) player.onPrepareDictModal = null;
+    if (player.onQaLeftLearnOpened == _onQaLeftLearnOpened) player.onQaLeftLearnOpened = null;
     if (!player.isDisposed && player.learningModalActive.value) {
       player.learningModalActive.value = false;
     }
@@ -148,9 +163,41 @@ class EvTvLearningController {
     _hosts = 0;
     if (_attached) _detach();
     for (final n in <ChangeNotifier>[
-      cues, activeCueIndex, displayCue, maskMode, peeking, autoPause, loopingCueId,
+      cues, activeCueIndex, displayCue, maskMode, peeking, autoPause, pauseOnLookup, singleRepeatEnabled, loopingCueId,
       wordSelectActive, focusedWordIndex, lookup, voiceLookupOpen, vocabOpen, vocabVersion,
     ]) { n.dispose(); }
+  }
+
+  void _onPlayerSurfaceChanged() {
+    if (_disposed) return;
+    final prev = _lastSurface, next = player.surface.value;
+    _lastSurface = next;
+    if (prev.kind == EvTvSurfaceKind.modal && prev.modalKind == EvTvModalKind.dict && next.isNone) {
+      final shouldResume = _pausedByLookup;
+      _pausedByLookup = false;
+      if (shouldResume) unawaited(player.session.resume());
+    }
+  }
+
+  void _onQaLeftLearnOpened() {
+    if (_disposed) return;
+    setSingleRepeat(true, announce: false);
+  }
+
+  void _prepareDictModal() {
+    if (_disposed || vocabOpen.value || lookup.value != null) return;
+    final cue = displayCue.value ?? _fallbackCue();
+    if (cue == null) return;
+    final words = [for (final t in tokenizeLearningText(cue.foreignText)) if (t.isWord) t];
+    if (words.isEmpty) return;
+    var idx = words.indexWhere((t) => (t.lookupWord ?? t.text).length >= 3);
+    if (idx < 0) idx = 0;
+    displayCue.value = cue;
+    peeking.value = true;
+    focusedWordIndex.value = idx;
+    wordSelectActive.value = true;
+    _syncLearningModal();
+    unawaited(lookupWord(words[idx].lookupWord ?? words[idx].text, cue: cue));
   }
 
   void _onLearningModeChanged() {
@@ -162,8 +209,8 @@ class EvTvLearningController {
       _syncFromPlayer();
     } else {
       if (player.learningKeyHook == handleHiddenControlsKey) player.learningKeyHook = null;
-      if (player.learningBackHook == handleBack) player.learningBackHook = null;
       _resetInteractiveState(resume: false);
+      singleRepeatEnabled.value = false;
       loopingCueId.value = null; _pendingCueIndex = null; _autoPausedCueId = null;
     }
   }
@@ -186,12 +233,17 @@ class EvTvLearningController {
   void _syncFromPlayer() {
     if (_disposed) return;
     final play = player.snapshot.value, sub = player.subtitleSnapshot.value;
-    if (_lastGeneration >= 0 && _lastGeneration != play.generation) {
+    final itemChanged = _lastItemId != null && _lastItemId != play.target.itemId;
+    if (itemChanged) {
       _documentCues = const []; _liveCues.clear(); _currentLiveCue = null; _lastNativeCue = null;
-      _lastPrimaryCues = _lastSecondaryCues = null; _lastSelectedSubId = null;
-      _pendingCueIndex = null; _autoPausedCueId = _lastPlayingCueId = null; loopingCueId.value = null;
+      _lastPrimaryCues = _lastSecondaryCues = _lastPairedZhCues = null; _lastSelectedSubId = null;
+      _pendingCueIndex = null; _autoPausedCueId = _lastPlayingCueId = null;
+      singleRepeatEnabled.value = false; loopingCueId.value = null;
       _resetInteractiveState(resume: false);
+    } else if (_lastGeneration >= 0 && _lastGeneration != play.generation) {
+      _lastPrimaryCues = _lastSecondaryCues = _lastPairedZhCues = null;
     }
+    _lastItemId = play.target.itemId;
     _lastGeneration = play.generation;
 
     if (play.selectedSubtitleId != _lastSelectedSubId) {
@@ -204,28 +256,50 @@ class EvTvLearningController {
     final priTr = play.subtitleTracks.where((t) => t.id == play.selectedSubtitleId).firstOrNull;
     final secTr = play.subtitleTracks.where((t) => t.id == play.secondarySubtitleId).firstOrNull;
     final priLang = priTr?.language ?? priTr?.name, secLang = secTr?.language ?? secTr?.name;
+    final priEmbeddedForeign = priCues == null && priTr != null && !isChineseLanguageCode(priLang);
+    final secEmbeddedForeign = secCues == null && secTr != null && !isChineseLanguageCode(secLang);
+    final pairedZhCues = priEmbeddedForeign && secCues != null && isChineseLanguageCode(secLang)
+        ? secCues
+        : (secEmbeddedForeign && priCues != null && isChineseLanguageCode(priLang) ? priCues : null);
+
+    final pairedZhChanged = !identical(pairedZhCues, _lastPairedZhCues);
+    _lastPairedZhCues = pairedZhCues;
 
     var cuesChanged = false;
     if (!identical(priCues, _lastPrimaryCues) || !identical(secCues, _lastSecondaryCues) ||
         priLang != _lastPrimaryLang || secLang != _lastSecondaryLang) {
       _lastPrimaryCues = priCues; _lastSecondaryCues = secCues; _lastPrimaryLang = priLang; _lastSecondaryLang = secLang;
-      _documentCues = buildBilingualCues(primaryCues: priCues, secondaryCues: secCues, primaryLanguage: priLang, secondaryLanguage: secLang);
+      _documentCues = pairedZhCues != null
+          ? const []
+          : buildBilingualCues(primaryCues: priCues, secondaryCues: secCues, primaryLanguage: priLang, secondaryLanguage: secLang);
       cuesChanged = true;
     }
 
+    if (pairedZhChanged && pairedZhCues != null) {
+      for (var i = 0; i < _liveCues.length; i++) {
+        final c = _liveCues[i];
+        if (c.translation != null) continue;
+        final trans = _matchPairedTranslation(pairedZhCues, c.start, c.end);
+        if (trans != null) {
+          _liveCues[i] = BilingualCue(id: c.id, start: c.start, end: c.end, foreignText: c.foreignText, translation: trans);
+          cuesChanged = true;
+        }
+      }
+    }
+
     final nativeCue = play.liveNativeSubtitle;
-    if (!identical(nativeCue, _lastNativeCue)) {
+    if (!identical(nativeCue, _lastNativeCue) || (pairedZhChanged && pairedZhCues != null && nativeCue != null)) {
       _lastNativeCue = nativeCue;
       if (nativeCue == null) {
         if (_currentLiveCue != null) { _currentLiveCue = null; if (_documentCues.isEmpty) cuesChanged = true; }
       } else {
-        final built = _fromNativeCue(nativeCue, priLang, secLang);
-        _currentLiveCue = built;
+        final built = _fromNativeCue(nativeCue, priLang, secLang, pairedZhCues: pairedZhCues);
         if (built != null) {
-          final i = _liveCues.indexWhere((c) => c.id == built.id);
+          _currentLiveCue = built;
+          final i = _liveCues.indexWhere((c) => c.id == built.id || (c.foreignText == built.foreignText && (c.start - built.start).abs() < const Duration(seconds: 2)));
           if (i >= 0) { _liveCues[i] = built; } else { _liveCues..add(built)..sort((a, b) => a.start.compareTo(b.start)); }
+          if (_documentCues.isEmpty) cuesChanged = true;
         }
-        if (_documentCues.isEmpty) cuesChanged = true;
       }
     }
 
@@ -252,8 +326,12 @@ class EvTvLearningController {
       if (!wordSelectActive.value && peeking.value) peeking.value = false;
     }
 
-    final nextDisplay = wordSelectActive.value && displayCue.value != null
-        ? displayCue.value
+    final curDisp = displayCue.value;
+    final refreshedDisp = curDisp != null && curDisp.translation == null && pairedZhChanged && pairedZhCues != null
+        ? (list.where((c) => c.id == curDisp.id).firstOrNull ?? (_currentLiveCue?.id == curDisp.id ? _currentLiveCue : curDisp))
+        : curDisp;
+    final nextDisplay = wordSelectActive.value && refreshedDisp != null
+        ? refreshedDisp
         : ((effectiveIdx >= 0 && effectiveIdx < list.length)
             ? list[effectiveIdx]
             : (_documentCues.isEmpty ? _currentLiveCue : null));
@@ -261,13 +339,34 @@ class EvTvLearningController {
         nextDisplay?.translation != displayCue.value?.translation) {
       displayCue.value = nextDisplay;
     }
+    if (singleRepeatEnabled.value && loopingCueId.value == null && nextDisplay != null) {
+      loopingCueId.value = nextDisplay.id;
+    }
 
     if (player.learningMode.value && play.phase == PlaybackPhase.playing && !wordSelectActive.value && !vocabOpen.value) {
       _enforceLoopAndAutoPause(effPos, list, resolvedIdx);
     }
   }
 
-  BilingualCue? _fromNativeCue(LiveNativeSubtitleCue cue, String? priLang, String? secLang) {
+  static String? _matchPairedTranslation(List<SubtitleCue>? zhCues, Duration start, Duration end) {
+    if (zhCues == null || zhCues.isEmpty) return null;
+    final mid = start + (end - start) ~/ 2;
+    SubtitleCue? best;
+    var bestGap = const Duration(milliseconds: 1500);
+    for (final c in zhCues) {
+      if (c.start <= end && c.end >= start) {
+        final t = cleanSubtitleCueText(c.text);
+        if (t.isNotEmpty) return t;
+      }
+      final cMid = c.start + (c.end - c.start) ~/ 2;
+      final gap = (cMid - mid).abs();
+      if (gap < bestGap) { bestGap = gap; best = c; }
+    }
+    final text = best == null ? '' : cleanSubtitleCueText(best.text);
+    return text.isEmpty ? null : text;
+  }
+
+  BilingualCue? _fromNativeCue(LiveNativeSubtitleCue cue, String? priLang, String? secLang, {List<SubtitleCue>? pairedZhCues}) {
     final pRaw = cue.primaryText?.trim() ?? '', sRaw = cue.secondaryText?.trim() ?? '';
     if (pRaw.isEmpty && sRaw.isEmpty) return null;
     final end = cue.end > cue.start ? cue.end : cue.start + const Duration(seconds: 3);
@@ -277,8 +376,12 @@ class EvTvLearningController {
       final trans = cleanSubtitleCueText(pZh && !sZh ? pRaw : sRaw);
       return foreign.isEmpty ? null : BilingualCue(id: cue.id, start: cue.start, end: end, foreignText: foreign, translation: trans.isEmpty ? null : trans);
     }
+    if (pRaw.isEmpty && isChineseLanguageCode(secLang) && !isChineseLanguageCode(priLang)) return null;
+    if (sRaw.isEmpty && isChineseLanguageCode(priLang) && !isChineseLanguageCode(secLang)) return null;
     final split = splitBilingualLines(pRaw.isNotEmpty ? pRaw : sRaw);
-    return split.foreign.isEmpty ? null : BilingualCue(id: cue.id, start: cue.start, end: end, foreignText: split.foreign, translation: split.translation);
+    final trans = split.translation ?? _matchPairedTranslation(pairedZhCues, cue.start, end);
+    if (pairedZhCues != null && trans != null && split.foreign == trans) return null;
+    return split.foreign.isEmpty ? null : BilingualCue(id: cue.id, start: cue.start, end: end, foreignText: split.foreign, translation: trans);
   }
 
   Duration _cueSeekTarget(Duration cueStart) {
@@ -348,13 +451,44 @@ class EvTvLearningController {
     _jumpToCueIndex(target, label: boundary ? '已是最后一句' : '下一句', icon: EvIcons.next);
   }
 
+  void setSingleRepeat(bool enabled, {bool announce = true}) {
+    player.reportActivity();
+    singleRepeatEnabled.value = enabled;
+    if (!enabled) {
+      loopingCueId.value = null;
+      if (announce) player.showToast('已关闭单句复读', icon: EvIcons.repeat, bottomDu: 475);
+      return;
+    }
+    final list = cues.value;
+    if (list.isNotEmpty) {
+      final anchor = _anchorCueIndex(list), idx = anchor < 0 ? 0 : anchor;
+      loopingCueId.value = list[idx].id;
+    }
+    if (announce) player.showToast('单句复读中', icon: EvIcons.repeat, bottomDu: 475);
+  }
+
+  void toggleSingleRepeat() => setSingleRepeat(!singleRepeatEnabled.value);
+
+  void togglePauseOnLookup() {
+    player.reportActivity();
+    pauseOnLookup.value = !pauseOnLookup.value;
+    player.showToast(pauseOnLookup.value ? '已开启查词自动暂停' : '已关闭查词自动暂停', bottomDu: 475);
+  }
+
+  void jumpToCueById(String cueId) {
+    final idx = cues.value.indexWhere((c) => c.id == cueId);
+    if (idx < 0) return;
+    _jumpToCueIndex(idx, label: '跳转台词', icon: EvIcons.play);
+  }
+
   void repeatCurrentCue({bool toggleLoop = true}) {
     player.reportActivity();
     final list = cues.value;
     if (list.isEmpty) { player.showToast('当前没有可复读的字幕句', icon: EvIcons.warn, bottomDu: 475); return; }
     final anchor = _anchorCueIndex(list), idx = anchor < 0 ? 0 : anchor, cue = list[idx];
     if (toggleLoop) {
-      final wasLooping = loopingCueId.value == cue.id;
+      final wasLooping = singleRepeatEnabled.value || loopingCueId.value == cue.id;
+      singleRepeatEnabled.value = !wasLooping;
       loopingCueId.value = wasLooping ? null : cue.id;
       _jumpToCueIndex(idx, label: wasLooping ? '重播本句' : '单句复读', icon: EvIcons.repeat);
     } else {
@@ -366,7 +500,7 @@ class EvTvLearningController {
     final cue = cues.value[idx];
     _pendingCueIndex = idx; _pendingCueSetAt = player.clock();
     _autoPausedCueId = null; _lastPlayingCueId = cue.id;
-    if (loopingCueId.value != null && icon != EvIcons.repeat) loopingCueId.value = cue.id;
+    if (singleRepeatEnabled.value || (loopingCueId.value != null && icon != EvIcons.repeat)) loopingCueId.value = cue.id;
     activeCueIndex.value = idx; displayCue.value = cue; peeking.value = false;
     final target = _cueSeekTarget(cue.start);
     unawaited(player.session.seek(target));
@@ -407,33 +541,58 @@ class EvTvLearningController {
 
   void enterWordSelect({int? initialWordIndex}) {
     player.reportActivity();
+    if (!player.surface.value.isNone && !wordSelectActive.value) return;
     final cue = displayCue.value ?? _fallbackCue();
     if (cue == null) { player.showToast('当前没有可选字幕句', icon: EvIcons.warn, bottomDu: 475); return; }
     final words = [for (final t in tokenizeLearningText(cue.foreignText)) if (t.isWord) t];
     if (words.isEmpty) { player.showToast('当前句没有可选单词', icon: EvIcons.warn, bottomDu: 475); return; }
     displayCue.value = cue;
     peeking.value = true;
-    final idx = (initialWordIndex ?? 0).clamp(0, words.length - 1);
+    final idx = (initialWordIndex ?? 0).clamp(0, words.length);
     focusedWordIndex.value = idx;
     wordSelectActive.value = true;
     _syncLearningModal();
-    if (player.snapshot.value.phase == PlaybackPhase.playing) { _pausedByWordSelect = true; unawaited(player.session.pause()); }
-    unawaited(lookupWord(words[idx].lookupWord ?? words[idx].text, cue: cue));
   }
 
   bool stepWord(int delta) {
     final words = currentWordTokens(), next = focusedWordIndex.value + delta;
-    if (words.isEmpty || next < 0 || next >= words.length) return false;
+    if (words.isEmpty || next < 0 || next > words.length) return false;
     focusedWordIndex.value = next;
-    unawaited(lookupWord(words[next].lookupWord ?? words[next].text, cue: displayCue.value));
     return true;
   }
 
-  void exitWordSelect({bool resume = true}) => _resetInteractiveState(resume: resume && _pausedByWordSelect);
+  Future<bool> openWordLookup({int? wordIndex, String? rawWord}) async {
+    player.reportActivity();
+    final cue = displayCue.value ?? _fallbackCue();
+    final words = cue == null ? const <LearningToken>[] : [for (final t in tokenizeLearningText(cue.foreignText)) if (t.isWord) t];
+    String? targetWord = rawWord?.trim();
+    if (targetWord == null || targetWord.isEmpty) {
+      final idx = wordIndex ?? focusedWordIndex.value;
+      if (idx < 0 || idx >= words.length) return false;
+      focusedWordIndex.value = idx;
+      targetWord = words[idx].lookupWord ?? words[idx].text;
+    } else if (wordIndex != null && wordIndex >= 0 && wordIndex <= words.length) {
+      focusedWordIndex.value = wordIndex;
+    }
+    if (cue != null) displayCue.value = cue;
+    peeking.value = true;
+    wordSelectActive.value = true;
+    _syncLearningModal();
+    if (pauseOnLookup.value && !_pausedByLookup && player.snapshot.value.phase == PlaybackPhase.playing) {
+      _pausedByLookup = true;
+      unawaited(player.session.pause());
+    }
+    final lookupFuture = lookupWord(targetWord, cue: cue);
+    player.open(const EvTvPlayerSurface.modal(EvTvModalKind.dict));
+    await lookupFuture;
+    return true;
+  }
+
+  void exitWordSelect({bool resume = true}) => _resetInteractiveState(resume: resume && _pausedByLookup);
 
   void _resetInteractiveState({required bool resume}) {
     _lookupSeq++; voiceLookupOpen.value = false; lookup.value = null; wordSelectActive.value = false;
-    focusedWordIndex.value = 0; peeking.value = false; _pausedByWordSelect = false;
+    focusedWordIndex.value = 0; peeking.value = false; _pausedByLookup = false;
     _syncLearningModal();
     if (resume) unawaited(player.session.resume());
   }
@@ -448,7 +607,7 @@ class EvTvLearningController {
     final words = currentWordTokens(), norm = normalizeLearningWord(trimmed);
     final match = words.indexWhere((t) => normalizeLearningWord(t.lookupWord ?? t.text) == norm);
     if (match >= 0) focusedWordIndex.value = match;
-    await lookupWord(trimmed, cue: displayCue.value ?? _fallbackCue());
+    await openWordLookup(rawWord: trimmed);
   }
 
   Future<void> lookupWord(String rawWord, {BilingualCue? cue}) async {
@@ -531,17 +690,35 @@ class EvTvLearningController {
 
   void openVocab() {
     player.reportActivity();
+    if (vocabOpen.value) return;
+    _vocabReturnFocus = FocusManager.instance.primaryFocus;
     vocabOpen.value = true;
     _syncLearningModal();
     if (player.snapshot.value.phase == PlaybackPhase.playing) { _pausedByVocab = true; unawaited(player.session.pause()); }
+    if (player.surface.value.kind != EvTvSurfaceKind.modal) {
+      _vocabPushedModal = player.open(const EvTvPlayerSurface.modal(EvTvModalKind.dict));
+    }
   }
 
   void closeVocab({bool resume = true}) {
     if (!vocabOpen.value) return;
+    final savedFocus = _vocabReturnFocus;
+    final pushedModal = _vocabPushedModal;
+    _vocabReturnFocus = null;
+    _vocabPushedModal = false;
     vocabOpen.value = false;
     _syncLearningModal();
+    if (pushedModal && player.surface.value.kind == EvTvSurfaceKind.modal) player.back();
     final shouldResume = resume && _pausedByVocab; _pausedByVocab = false;
     if (shouldResume) unawaited(player.session.resume());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_disposed || player.isDisposed) return;
+      if (savedFocus != null && savedFocus.canRequestFocus && savedFocus.context != null && savedFocus.context!.mounted && savedFocus.parent != null) {
+        savedFocus.requestFocus();
+      } else {
+        player.onRequestDefaultFocus?.call(player.surface.value);
+      }
+    });
   }
 
   bool handleHiddenControlsKey(EvTvAction action, KeyEvent event) {
@@ -550,6 +727,10 @@ class EvTvLearningController {
       if (voiceLookupOpen.value) return false;
       if (action == EvTvAction.left) { stepWord(-1); return true; }
       if (action == EvTvAction.right) { stepWord(1); return true; }
+      if (action == EvTvAction.select && event is KeyDownEvent) {
+        if (isVoicePillFocused) { openVoiceLookup(); } else { unawaited(openWordLookup()); }
+        return true;
+      }
       if (action == EvTvAction.down && event is KeyDownEvent) { exitWordSelect(resume: true); return true; }
       return false;
     }
@@ -557,6 +738,11 @@ class EvTvLearningController {
       EvTvAction.left => (() { previousCue(); return true; }()),
       EvTvAction.right => (() { nextCue(); return true; }()),
       EvTvAction.up when event is KeyDownEvent => (() { enterWordSelect(); return true; }()),
+      EvTvAction.menu when event is KeyDownEvent => (() {
+        player.rememberFocus(EvTvPlayerButtonId.learning);
+        player.openMenu(EvTvPlayerMenuKind.learning, opener: EvTvPlayerButtonId.learning);
+        return true;
+      }()),
       _ => false,
     };
   }
@@ -564,7 +750,7 @@ class EvTvLearningController {
   bool handleBack() {
     if (vocabOpen.value) { closeVocab(resume: true); return true; }
     if (voiceLookupOpen.value) { closeVoiceLookup(); return true; }
-    if (wordSelectActive.value) { exitWordSelect(resume: true); return true; }
+    if (player.surface.value.isNone && wordSelectActive.value) { exitWordSelect(resume: true); return true; }
     return false;
   }
 }

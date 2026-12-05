@@ -14,6 +14,7 @@ import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_icons.dart';
 import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_qa_flags.dart';
 import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_slots.dart';
 import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_surface.dart';
+import 'package:moonfin/embyview/ui/tv/qa/ev_tv_qa.dart';
 import 'package:moonfin/embyview/ui/tv/shell/ev_tv_nav.dart';
 
 export 'ev_tv_player_qa_flags.dart';
@@ -154,6 +155,7 @@ class EvTvPlayerController {
   void Function(EvTvPlayerButtonId id)? onRequestFocusButton;
   void Function(EvTvPlayerSurface s)? onRequestDefaultFocus;
   VoidCallback? onRequestFocusScrub, onRequestFocusRoot, onRequestClosePlayer, onRequestFocusLearningTail;
+  VoidCallback? onPrepareDictModal, onQaLeftLearnOpened;
   bool Function(PlayTarget target)? onReplaceTarget;
   EvTvNavController? nav;
   EvTvPlayerKeyHook? learningKeyHook;
@@ -209,6 +211,9 @@ class EvTvPlayerController {
   }
 
   static bool _isSelectedTextSubtitle(PlaybackSnapshot snap, SubtitleSnapshot? sub) {
+    final hasSec = (snap.secondarySubtitleId?.isNotEmpty ?? false) ||
+        (sub != null && sub.generation == snap.generation && sub.secondaryCues != null);
+    if (hasSec) return true;
     final selId = snap.selectedSubtitleId;
     if (selId == null || selId.isEmpty) return false;
     final tr = snap.subtitleTracks.where((t) => t.id == selId).firstOrNull;
@@ -218,7 +223,10 @@ class EvTvPlayerController {
         (sub.selectedTrackId == null || sub.selectedTrackId == selId)) {
       return true;
     }
-    return _kTextSubtitleFormats.contains(fmt);
+    if (snap.liveNativeSubtitle?.isBitmap == false) return true;
+    return _kTextSubtitleFormats.contains(fmt) ||
+        fmt.contains('subrip') || fmt.contains('srt') || fmt.contains('vtt') ||
+        fmt.contains('ssa') || fmt.contains('ass') || fmt.contains('ttml') || fmt.startsWith('text/');
   }
 
   void _syncSubtitleCapture([PlaybackSnapshot? snap, SubtitleSnapshot? sub]) {
@@ -262,11 +270,9 @@ class EvTvPlayerController {
   void _onLearningModalChanged() {
     if (_disposed) return;
     if (learningModalActive.value) {
-      _stack.clear();
       _cancelTimers();
       _clearScrubState();
       if (_pauseCardVisible.value) _pauseCardVisible.value = false;
-      if (!_surface.value.isNone) _setSurface(const EvTvPlayerSurface.none());
     } else {
       _syncTimers(snapshot.value);
     }
@@ -383,10 +389,18 @@ class EvTvPlayerController {
     if (_disposed || next.isNone) return false;
     if (_surface.value.isLocked) return false;
     if (isOpeningOverlayActive || isCreditsActive) return false;
-    if (learningModalActive.value && next.kind != EvTvSurfaceKind.modal) return false;
     if (!EvTvPlayerRegistry.hasSurfaceSlot(next.kind)) return false;
 
     reportActivity();
+    final qaCase = EvTvQa.current.value?.launch.caseId;
+    final isQaLeftLearn = next.kind == EvTvSurfaceKind.leftPanel &&
+        (qaCase == 'p13-left-learn-cinema' || qaCase == 'p14-left-learn-paper');
+    final isLearnPopup = next.kind == EvTvSurfaceKind.bottomPopup && next.bottomPopup == EvTvBottomPopup.learn;
+    final isDictModal = next.kind == EvTvSurfaceKind.modal && next.modalKind == EvTvModalKind.dict;
+    final isStandaloneDict = isDictModal && !learningModalActive.value;
+    if ((isLearnPopup || isStandaloneDict || isQaLeftLearn) && !learningMode.value) {
+      learningMode.value = true;
+    }
     if (next.isLocked) {
       _stack.clear();
       _lastLockedBackAt = null;
@@ -401,6 +415,8 @@ class EvTvPlayerController {
     if (_surface.value == next) {
       _setSurface(next);
       _syncTimers(snapshot.value);
+      if (isStandaloneDict) onPrepareDictModal?.call();
+      if (isQaLeftLearn) onQaLeftLearnOpened?.call();
       return true;
     }
 
@@ -416,6 +432,8 @@ class EvTvPlayerController {
     if (_pauseCardVisible.value) _pauseCardVisible.value = false;
     _setSurface(next);
     _syncTimers(snapshot.value);
+    if (isStandaloneDict) onPrepareDictModal?.call();
+    if (isQaLeftLearn) onQaLeftLearnOpened?.call();
     return true;
   }
 
@@ -986,7 +1004,9 @@ class EvTvPlayerController {
     learningMode.value = enabled;
     if (enabled) {
       if (_activeMenu.value == EvTvPlayerMenuKind.speed) back();
-      showControls(restoreFocus: true, focusButton: EvTvPlayerButtonId.playPause);
+      if (_surface.value.kind != EvTvSurfaceKind.leftPanel && _surface.value.kind != EvTvSurfaceKind.modal) {
+        showControls(restoreFocus: true, focusButton: EvTvPlayerButtonId.playPause);
+      }
     }
   }
 

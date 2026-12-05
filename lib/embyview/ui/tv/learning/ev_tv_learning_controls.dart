@@ -102,7 +102,10 @@ class _EvTvLearningControlsState extends State<EvTvLearningControls> {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvTvScale.of(context), c = widget.controller;
     return ListenableBuilder(
-      listenable: Listenable.merge([c.metaSnapshot, _learn.autoPause, _learn.maskMode, _learn.peeking, _learn.loopingCueId]),
+      listenable: Listenable.merge([
+        c.metaSnapshot, _learn.autoPause, _learn.maskMode, _learn.peeking,
+        _learn.loopingCueId, _learn.singleRepeatEnabled,
+      ]),
       builder: (_, _) {
         final phase = c.metaSnapshot.value.phase;
         final playing = phase != PlaybackPhase.paused && phase != PlaybackPhase.ended;
@@ -110,12 +113,13 @@ class _EvTvLearningControlsState extends State<EvTvLearningControls> {
         final maskSub = switch (mask) {
           LearningMaskMode.foreignOnly => '译文',
           LearningMaskMode.blind => '盲听',
-          LearningMaskMode.bilingual => '双语',
+          LearningMaskMode.bilingual => null,
         };
+        final repeating = _learn.singleRepeatEnabled.value || _learn.loopingCueId.value != null;
         return Row(key: const Key('ev_tv_learn_controls'), mainAxisSize: MainAxisSize.min, children: [
           evTvPlayerControlIsland(scale, key: const Key('ev_tv_learn_island_transport'), children: [
             _btn(theme, scale, 0, 'ev_tv_learn_btn_prev_cue', '上一句', EvIcons.prev, onSelect: _learn.previousCue),
-            _btn(theme, scale, 1, 'ev_tv_learn_btn_repeat', '复读', EvIcons.repeat, accentOn: _learn.loopingCueId.value != null, onSelect: _learn.repeatCurrentCue),
+            _btn(theme, scale, 1, 'ev_tv_learn_btn_repeat', '单句复读', EvIcons.repeat, accentOn: repeating, onSelect: _learn.repeatCurrentCue),
             evTvPlayerPlayButton(scale, controller: c, focusNode: widget.playFocusNode, playing: playing, onKeyEvent: (_, e) => _handleKey(2, e)),
             _btn(theme, scale, 3, 'ev_tv_learn_btn_next_cue', '下一句', EvIcons.next, onSelect: _learn.nextCue),
           ]),
