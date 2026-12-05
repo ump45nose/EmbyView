@@ -431,11 +431,12 @@ void main() {
       ));
       expect(ctrl.introPromptActive, isTrue);
 
-      // Dismiss this second intro, then switch episode (generation++) -> dismissed record clears.
+      // Dismiss this second intro, then switch episode (itemId changes + generation++) -> dismissed record clears.
       ctrl.dismissIntroPrompt();
       expect(ctrl.introPromptActive, isFalse);
       session.emit(session.copySnapshot(
         generation: 2,
+        target: const PlayTarget(itemId: 'ep_6', seriesId: 's_bb', seasonId: 'sea_2', episodeNumber: 6),
         position: const Duration(seconds: 210),
         introRange: const TimeRange(start: Duration(seconds: 200), end: Duration(seconds: 250)),
       ));
@@ -559,7 +560,7 @@ void main() {
       expect(ctrl.surface.value, const EvTvPlayerSurface.locked());
     });
 
-    testWidgets('C1.4.7 generation change clears return stack and resets surface to none', (tester) async {
+    testWidgets('C1.4.7 same-item reopen preserves stack while item change clears stack and resets surface', (tester) async {
       final session = FakeTvPlaybackSession(sampleTvEpisodeSnapshot());
       addTearDown(session.close);
       final ctrl = EvTvPlayerController(session: session, initialControlsVisible: false);
@@ -569,7 +570,15 @@ void main() {
       expect(ctrl.open(const EvTvPlayerSurface.bottomPopup(EvTvBottomPopup.subs)), isTrue);
       expect(ctrl.surface.value, const EvTvPlayerSurface.bottomPopup(EvTvBottomPopup.subs));
 
+      // Same-item stream reopen (generation++ with unchanged target.itemId) preserves surface & return stack.
       session.emit(session.copySnapshot(generation: 2));
+      expect(ctrl.surface.value, const EvTvPlayerSurface.bottomPopup(EvTvBottomPopup.subs));
+
+      // Episode/item change resets surface to none and clears return stack.
+      session.emit(session.copySnapshot(
+        generation: 3,
+        target: const PlayTarget(itemId: 'ep_6', seriesId: 's_bb', seasonId: 'sea_2', episodeNumber: 6),
+      ));
       expect(ctrl.surface.value, const EvTvPlayerSurface.none());
       expect(ctrl.controlsVisible.value, isFalse);
       expect(ctrl.activeMenu.value, EvTvPlayerMenuKind.none);

@@ -303,6 +303,7 @@ class FakeTvPlaybackSession implements PlaybackSession, PlaybackQueueControl {
 
   PlaybackSnapshot copySnapshot({
     int? generation,
+    PlayTarget? target,
     PlaybackPhase? phase,
     Duration? position,
     CreditsPromptState? creditsPrompt,
@@ -318,7 +319,7 @@ class FakeTvPlaybackSession implements PlaybackSession, PlaybackQueueControl {
     List<ChapterMark>? chapters,
   }) => PlaybackSnapshot(
     generation: generation ?? _snapshot.generation,
-    target: _snapshot.target,
+    target: target ?? _snapshot.target,
     item: _snapshot.item,
     phase: phase ?? _snapshot.phase,
     firstFrameLatency: _snapshot.firstFrameLatency,

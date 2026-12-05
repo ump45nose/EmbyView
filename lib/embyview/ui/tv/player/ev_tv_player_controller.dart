@@ -92,8 +92,8 @@ class EvTvPlayerController {
     _syncTimers(session.snapshot);
   }
 
-  static const double kRightPanelWidthDu = 464.0;
-  static const double kLeftPanelWidthDu = 464.0;
+  static const double kRightPanelWidthDu = 672.0;
+  static const double kLeftPanelWidthDu = 672.0;
   static const Duration kLockedDoubleBackWindow = Duration(milliseconds: 1500);
 
   final PlaybackSession session;
@@ -168,7 +168,7 @@ class EvTvPlayerController {
   int _toastNonce = 0, _scrubStepStreak = 0, _lastScrubDir = 0, _lastSubNoticeRev = -1;
   DateTime? _lastScrubStepAt;
   String? _lastAudioOutputId, _lastAudioFailureReason;
-  bool _skipOpeningOverlay, _hasFirstFrame = false, _customTextSubtitleActive = false, _captureActive = false, _disposed = false;
+  bool _skipOpeningOverlay, _hasFirstFrame = false, _customTextSubtitleActive = false, _captureActive = false, _reassertingSubtitleCapture = false, _disposed = false;
 
   SubtitlePanel? get subtitlePanel => _subtitlePanel;
   bool get isDisposed => _disposed;
@@ -228,6 +228,22 @@ class EvTvPlayerController {
     if (wantCapture == _captureActive) return;
     _captureActive = wantCapture;
     unawaited(session.setLearningCapture(enabled: wantCapture, hideNative: wantCapture).catchError((_) {}));
+  }
+
+  Future<void> _reassertSubtitleCapture() async {
+    if (_disposed || !_captureActive || _reassertingSubtitleCapture) return;
+    _reassertingSubtitleCapture = true;
+    try {
+      try {
+        await session.setLearningCapture(enabled: false, hideNative: false);
+      } catch (_) {}
+      if (_disposed || !_captureActive) return;
+      try {
+        await session.setLearningCapture(enabled: true, hideNative: true);
+      } catch (_) {}
+    } finally {
+      _reassertingSubtitleCapture = false;
+    }
   }
 
   void _onQaFlagsChanged() {
@@ -606,8 +622,10 @@ class EvTvPlayerController {
     final prev = snapshot.value;
     final wasOpening = isOpeningOverlayActive;
     final wasCredits = isCreditsActive;
+    final hadFirstFrame = _hasFirstFrame;
     final genChanged = prev.generation != next.generation;
-    if (genChanged) {
+    final itemChanged = prev.target.itemId != next.target.itemId;
+    if (itemChanged) {
       _hasFirstFrame = _skipOpeningOverlay || _isReady(next);
       _captureActive = false;
       _dismissedIntroStart = null;
@@ -620,11 +638,22 @@ class EvTvPlayerController {
       _drawerOpener = null;
       if (!_surface.value.isNone) _setSurface(const EvTvPlayerSurface.none());
       retryAttempt.value = 1;
+    } else if (genChanged) {
+      _captureActive = false;
+      _hasFirstFrame = hadFirstFrame || _skipOpeningOverlay || _isReady(next);
     } else if (!_hasFirstFrame && _isReady(next)) {
       _hasFirstFrame = true;
     }
     _syncSubtitleCapture(next);
     snapshot.value = next;
+    final shouldReassertCapture = _captureActive &&
+        ((!hadFirstFrame && _hasFirstFrame) ||
+            (prev.phase != PlaybackPhase.playing && next.phase == PlaybackPhase.playing) ||
+            prev.selectedSubtitleId != next.selectedSubtitleId ||
+            prev.secondarySubtitleId != next.secondarySubtitleId);
+    if (shouldReassertCapture) {
+      unawaited(_reassertSubtitleCapture());
+    }
     creditsState.value = _creditsOf(next);
     openingState.value = _openingOf(next);
     _introPrompt.value = _computeIntroPrompt(next);

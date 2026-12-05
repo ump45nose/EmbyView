@@ -12,7 +12,7 @@ import 'package:moonfin/embyview/ui/tv/kit/ev_tv_scale.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_tokens.dart';
 import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_controller.dart';
 import 'package:moonfin/embyview/ui/tv/player/menus/ev_tv_player_menu_shell.dart';
-import 'package:moonfin/embyview/ui/tv/player/menus/ev_tv_subtitle_subpages.dart';
+import 'package:moonfin/embyview/ui/tv/player/panel/panel.dart';
 
 const String _kOnlineSearchKey = 'ev_tv_sub_menu_online_search';
 const String _kAiPanelKey = 'ev_tv_sub_menu_ai_panel';

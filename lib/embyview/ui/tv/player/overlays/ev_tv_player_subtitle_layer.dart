@@ -127,9 +127,15 @@ class _EvTvPlayerSubtitleLayerState extends State<EvTvPlayerSubtitleLayer> {
       final priRaw = pri == null ? '' : cleanSubtitleCueText(pri.text);
       final priTrans = pri?.translation == null ? '' : cleanSubtitleCueText(pri!.translation!);
       final secRaw = sec == null ? '' : cleanSubtitleCueText(sec.text);
-      final priText = pri == null ? null : (priTrans.isNotEmpty ? priTrans : (priRaw.isNotEmpty ? priRaw : null));
-      final secText = secRaw.isNotEmpty
+      final live = snap.liveNativeSubtitle;
+      final effectiveSec = secRaw.isNotEmpty
           ? secRaw
+          : ((snap.secondarySubtitleId?.isNotEmpty ?? false) && live != null && !live.isBitmap
+                ? cleanSubtitleCueText(live.secondaryText ?? '')
+                : '');
+      final priText = pri == null ? null : (priTrans.isNotEmpty ? priTrans : (priRaw.isNotEmpty ? priRaw : null));
+      final secText = effectiveSec.isNotEmpty
+          ? effectiveSec
           : (priTrans.isNotEmpty && priRaw.isNotEmpty && priRaw != priTrans ? priRaw : null);
       return (keyId: pri?.id, primary: priText, secondary: secText);
     }

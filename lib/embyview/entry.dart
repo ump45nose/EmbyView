@@ -43,6 +43,7 @@ import 'ui/tv/kit/ev_tv_shader_warmup.dart';
 import 'ui/tv/learning/learning.dart';
 import 'ui/tv/login/login.dart';
 import 'ui/tv/player/drawer/ev_tv_player_drawer_shell.dart';
+import 'ui/tv/player/panel/panel.dart';
 import 'ui/tv/qa/qa.dart';
 import 'ui/tv/shell/shell.dart';
 import 'prefs/account_idle.dart';
@@ -473,6 +474,7 @@ Widget _buildTvAppHost(
 EmbyViewRegistration _registerTv(EmbyViewRegistration registration) {
   evTvRegisterLearningSlots();
   evTvRegisterPlayerDrawerSlots();
+  evTvRegisterPlayerPanelSlots();
   if (isEmbyViewTv) {
     unawaited(EvTvQa.attach());
   }
