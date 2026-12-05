@@ -21,8 +21,10 @@ void main() {
     expect(avd.factor, closeTo(0.5, 1e-6));
     expect(avd.safeHorizontal, closeTo(48.0, 1e-6));
     expect(avd.safeVertical, closeTo(27.0, 1e-6));
-    expect(avd.auxFont(12), closeTo(9.5, 1e-6));
-    expect(avd.bodyFont(16), closeTo(11.0, 1e-6));
+    expect(avd.type.aux, closeTo(14.0, 1e-6));
+    expect(avd.type.body, closeTo(16.0, 1e-6));
+    expect(avd.type.label, closeTo(18.0, 1e-6));
+    expect(avd.type.title, closeTo(24.0, 1e-6));
     expect(avd.physicalWidthForDesign(320), 640);
 
     final x90l = EvTvScale.fromViewport(const Size(960, 540), devicePixelRatio: 2.0);
@@ -31,8 +33,10 @@ void main() {
     final hd = EvTvScale.fromViewport(const Size(1920, 1080), devicePixelRatio: 1.0);
     expect(hd.safeHorizontal, 96.0);
     expect(hd.safeVertical, 54.0);
-    expect(hd.auxFont(10), 19.0);
-    expect(hd.bodyFont(14), 22.0);
+    expect(hd.type.aux, 28.0);
+    expect(hd.type.body, 32.0);
+    expect(hd.type.label, 36.0);
+    expect(hd.type.title, 48.0);
   });
 
   testWidgets('EvTvArtwork requests imageForWidth with physical pixel width and ResizeImage', (tester) async {
@@ -367,5 +371,29 @@ void main() {
     ));
     await tester.pump();
     expectTvMinFont(tester);
+  });
+
+  testWidgets('C8.1.2 expectTvMinFont catches Transform.scale shrinking text below 28du', (tester) async {
+    configureTvTestViewport(tester);
+
+    await tester.pumpWidget(_wrapTv(
+      Center(
+        child: Transform.scale(
+          scale: 0.8,
+          child: const Text('缩小字', key: Key('shrunk_text'), style: TextStyle(fontSize: 32)),
+        ),
+      ),
+    ));
+    await tester.pump();
+    expect(
+      () => expectTvMinFont(tester),
+      throwsA(
+        isA<TestFailure>().having(
+          (e) => e.message,
+          'message',
+          allOf(contains('缩小字'), contains('25.6du'), contains('shrunk_text')),
+        ),
+      ),
+    );
   });
 }

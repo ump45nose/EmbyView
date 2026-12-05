@@ -10,7 +10,6 @@ class EvTvScale {
   static const double designWidth = 1920.0, designHeight = 1080.0;
   static const double safeHorizontalDu = 96.0, safeVerticalDu = 54.0;
   static const double minFontDu = 28.0;
-  static const double minAuxFontDu = 19.0, minBodyFontDu = 22.0;
   static const int defaultImageCacheEntries = 320, defaultImageCacheBytes = 128 * 1024 * 1024;
 
   factory EvTvScale.fromViewport(Size viewport, {double devicePixelRatio = 1.0}) => EvTvScale._(
@@ -41,9 +40,6 @@ class EvTvScale {
   EdgeInsets get safePadding => EdgeInsets.symmetric(horizontal: safeHorizontal, vertical: safeVertical);
   EvTvType get type => EvTvType(aux: dp(28.0), body: dp(32.0), label: dp(36.0), title: dp(48.0));
   double display(double du) => dp(math.max(48.0, du));
-  double auxFont([double du = minAuxFontDu]) => dp(math.max(minAuxFontDu, du));
-  double bodyFont([double du = minBodyFontDu]) => dp(math.max(minBodyFontDu, du));
-  double displayFont(double du) => dp(math.max(minBodyFontDu, du));
 
   int physicalWidthForLogical(double logicalWidth) =>
       math.max(1, ((logicalWidth.isFinite && logicalWidth > 0 ? logicalWidth : 1.0) * devicePixelRatio).ceil());
