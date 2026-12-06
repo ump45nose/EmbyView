@@ -325,6 +325,8 @@ class VocabEntry {
     this.reviewCount = 0,
     required this.createdAt,
     required this.updatedAt,
+    this.deletedAt,
+    this.clip,
     this.contextMeaning = '',
     this.examTags = const [],
     this.collins = 0,
@@ -355,6 +357,8 @@ class VocabEntry {
   final int reviewCount;
   final DateTime createdAt;
   final DateTime updatedAt;
+  final DateTime? deletedAt;
+  final String? clip;
 
   /// AI meaning of the word in [sentenceForeign].
   final String contextMeaning;
@@ -430,6 +434,8 @@ class VocabEntry {
     return '';
   }
 
+  static const _keepField = Object();
+
   VocabEntry copyWith({
     String? id,
     VocabKind? kind,
@@ -449,6 +455,8 @@ class VocabEntry {
     int? reviewCount,
     DateTime? createdAt,
     DateTime? updatedAt,
+    Object? deletedAt = _keepField,
+    Object? clip = _keepField,
     String? contextMeaning,
     List<ExamTag>? examTags,
     int? collins,
@@ -478,6 +486,10 @@ class VocabEntry {
     reviewCount: reviewCount ?? this.reviewCount,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: identical(deletedAt, _keepField)
+        ? this.deletedAt
+        : deletedAt as DateTime?,
+    clip: identical(clip, _keepField) ? this.clip : clip as String?,
     contextMeaning: contextMeaning ?? this.contextMeaning,
     examTags: examTags ?? this.examTags,
     collins: collins ?? this.collins,
@@ -509,6 +521,8 @@ class VocabEntry {
     'reviewCount': reviewCount,
     'createdAt': createdAt.toUtc().toIso8601String(),
     'updatedAt': updatedAt.toUtc().toIso8601String(),
+    if (deletedAt != null) 'deletedAt': deletedAt!.toUtc().toIso8601String(),
+    if (clip != null) 'clip': clip,
     if (contextMeaning.isNotEmpty) 'contextMeaning': contextMeaning,
     if (examTags.isNotEmpty) 'examTags': [for (final t in examTags) t.name],
     if (collins > 0) 'collins': collins,
@@ -548,6 +562,10 @@ class VocabEntry {
       reviewCount: (json['reviewCount'] as num?)?.toInt() ?? 0,
       createdAt: created,
       updatedAt: updated,
+      deletedAt: json['deletedAt'] == null
+          ? null
+          : DateTime.parse(json['deletedAt'] as String),
+      clip: json['clip'] as String?,
       contextMeaning: (json['contextMeaning'] ?? '').toString(),
       examTags: _examTagList(json['examTags']),
       collins: (json['collins'] as num?)?.toInt() ?? 0,

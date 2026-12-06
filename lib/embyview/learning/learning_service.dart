@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import '../contracts/internal/media_directory.dart';
 import '../contracts/learning.dart';
 import '../contracts/preferences.dart';
 import 'ecdict_dictionary.dart';
@@ -22,6 +24,7 @@ final class EmbyViewLearningService implements EmbyViewLearning {
     required LocalPreferences Function() preferences,
     required Future<String?> Function(Uri base) readTranslationKey,
     Future<Directory> Function()? storageDirectory,
+    MediaDirectoryProvider? mediaDirectory,
     http.Client Function()? clientFactory,
     LearningSpeech? speech,
     Future<String?> Function(String word)? nativeDictionaryLookup,
@@ -37,7 +40,18 @@ final class EmbyViewLearningService implements EmbyViewLearning {
       return Directory('${support.path}/embyview_learning/$safeScope');
     }
 
-    _store = LearningVocabStore(storageDirectory: resolveDir);
+    _store = LearningVocabStore(
+      storageDirectory: resolveDir,
+      profileScopeId: profileScopeId,
+      mediaDirectory: mediaDirectory,
+      isMediaDirectoryConfigured: () =>
+          preferences().mediaFolder.state != MediaFolderState.unconfigured,
+    );
+    if (mediaDirectory != null) {
+      _lifecycle = AppLifecycleListener(
+        onResume: () => unawaited(_store.load().catchError((_) {})),
+      );
+    }
     _ai = LearningAiClient(
       preferences: preferences,
       readTranslationKey: readTranslationKey,
@@ -49,6 +63,7 @@ final class EmbyViewLearningService implements EmbyViewLearning {
     unawaited(_store.load().catchError((_) {}));
   }
 
+  AppLifecycleListener? _lifecycle;
   late final LearningVocabStore _store;
   late final LearningAiClient _ai;
   final LearningSpeech _speech;
@@ -72,6 +87,13 @@ final class EmbyViewLearningService implements EmbyViewLearning {
 
   @override
   Stream<List<VocabEntry>> get vocabChanges => _store.changes;
+
+  Stream<VocabSyncStatus> get syncStatus => _store.syncStatus;
+  VocabSyncStatus get currentSyncStatus => _store.currentSyncStatus;
+
+  Future<String> writeClip(String entryId, Uint8List bytes) =>
+      _store.writeClip(entryId, bytes);
+  Future<Uint8List> readClip(String fileName) => _store.readClip(fileName);
 
   @override
   Future<void> load() => _store.load();
@@ -185,8 +207,16 @@ final class EmbyViewLearningService implements EmbyViewLearning {
 
   @override
   Future<void> close() async {
-    await _speech.stop();
-    await _store.close();
+    _lifecycle?.dispose();
+    _lifecycle = null;
+    // Cancel the store's retry timer as soon as this account is disposed,
+    // even if stopping speech is slow or fails.
+    final closingStore = _store.close();
+    try {
+      await _speech.stop();
+    } finally {
+      await closingStore;
+    }
   }
 }
 
