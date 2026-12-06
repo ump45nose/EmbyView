@@ -1706,6 +1706,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
       );
       final learning = EmbyViewLearningService(
         profileScopeId: profileId,
+        mediaDirectory: preferences.mediaDirectory,
         preferences: () => preferences.current,
         readTranslationKey: preferences.readTranslationKey,
       );
