@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
@@ -48,6 +49,13 @@ void main() {
       expect(code, contains(r'Software\\Classes\\'));
       expect(code, contains('L"embyview"'));
       expect(code, contains('L"moonfin"'));
+
+      final messageLoopIndex = code.indexOf('::GetMessage(');
+      final terminateIndex = code.indexOf('window.TerminateCleanly(');
+      final coUninitIndex = code.lastIndexOf('::CoUninitialize()');
+      expect(messageLoopIndex, greaterThanOrEqualTo(0));
+      expect(terminateIndex, greaterThan(messageLoopIndex));
+      expect(coUninitIndex, greaterThan(terminateIndex));
     });
 
     test('win32_window.cpp creates borderless fullscreen window on primary monitor and preserves hbrBackground = 0', () {
@@ -87,6 +95,91 @@ void main() {
       expect(cppCode, contains('WM_WINDOWPOSCHANGING'));
       expect(cppCode, contains('rcMonitor'));
       expect(cppCode, contains('IsIconic'));
+    });
+
+    test('flutter_window.cpp tears down plugin channels/registrars before flutter_controller_ and handles WM_CLOSE safely', () {
+      final cppCode = _stripCppComments(_readRepoFile('windows/runner/flutter_window.cpp'));
+
+      final onDestroyMatch = RegExp(
+        r'void FlutterWindow::OnDestroy\(\)\s*\{([\s\S]*?)\n\}',
+      ).firstMatch(cppCode);
+      expect(onDestroyMatch, isNotNull, reason: 'Expected FlutterWindow::OnDestroy()');
+      final onDestroyBody = onDestroyMatch!.group(1)!;
+
+      final teardownOrder = [
+        'g_hdr_display_channel = nullptr;',
+        'windows_host_channel_ = nullptr;',
+        'native_game_ = nullptr;',
+        'native_game_registrar_ = nullptr;',
+        'hdr_overlay_ = nullptr;',
+        'hdr_video_ = nullptr;',
+        'hdr_video_registrar_ = nullptr;',
+        'flutter_controller_ = nullptr;',
+      ];
+      var lastIndex = -1;
+      for (final stmt in teardownOrder) {
+        final idx = onDestroyBody.indexOf(stmt);
+        expect(idx, greaterThan(lastIndex), reason: 'Expected "$stmt" after index $lastIndex in OnDestroy()');
+        lastIndex = idx;
+      }
+
+      expect(cppCode, contains('AllowSetForegroundWindow(ASFW_ANY)'));
+      expect(cppCode, contains('TerminateCleanly'));
+      expect(cppCode, contains('TerminateProcess'));
+      expect(
+        cppCode,
+        matches(
+          RegExp(
+            r'if\s*\(\s*message\s*==\s*kExitProcessMessage\s*\)\s*\{[^}]*TerminateCleanly\(',
+          ),
+        ),
+      );
+      expect(
+        cppCode,
+        matches(
+          RegExp(
+            r'if\s*\(\s*message\s*==\s*WM_DESTROY\s*\)\s*\{[^}]*TerminateCleanly\(',
+          ),
+        ),
+      );
+      expect(cppCode, contains('message == WM_CLOSE'));
+      expect(cppCode, contains('PostMessageW(hwnd, kExitProcessMessage, 0, 0)'));
+    });
+
+    test('windows/runner/resources/app_icon.ico is a valid multi-size PNG-in-ICO', () {
+      final file = File('windows/runner/resources/app_icon.ico');
+      expect(file.existsSync(), isTrue);
+      final bytes = file.readAsBytesSync();
+      expect(bytes.length, greaterThan(6 + 16 * 6));
+
+      final data = ByteData.sublistView(bytes);
+      final reserved = data.getUint16(0, Endian.little);
+      final type = data.getUint16(2, Endian.little);
+      final count = data.getUint16(4, Endian.little);
+      expect(reserved, 0);
+      expect(type, 1);
+      expect(count, greaterThanOrEqualTo(6));
+
+      const pngSig = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+      final dims = <int>[];
+      for (var i = 0; i < count; i++) {
+        final entryOffset = 6 + i * 16;
+        final w = bytes[entryOffset];
+        final h = bytes[entryOffset + 1];
+        expect(w, h, reason: 'Icon entry $i should be square');
+        dims.add(w == 0 ? 256 : w);
+
+        final size = data.getUint32(entryOffset + 8, Endian.little);
+        final imgOffset = data.getUint32(entryOffset + 12, Endian.little);
+        expect(size, greaterThan(pngSig.length));
+        expect(imgOffset + size, lessThanOrEqualTo(bytes.length));
+        expect(
+          bytes.sublist(imgOffset, imgOffset + pngSig.length),
+          equals(pngSig),
+          reason: 'Icon entry $i (${dims.last}px) should embed PNG data',
+        );
+      }
+      expect(dims, containsAll([16, 32, 48, 64, 128, 256]));
     });
   });
 

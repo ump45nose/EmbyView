@@ -45,6 +45,8 @@ import 'playback/media3_native_playback.dart';
 import 'playback/android_immersion.dart';
 import 'playback/playback_wakelock.dart';
 import 'ui/tv/focus/ev_tv_hold_scroll.dart';
+import 'ui/tv/focus/ev_tv_keys.dart';
+import 'ui/tv/kit/ev_tv_scale.dart';
 import 'ui/tv/kit/ev_tv_shader_warmup.dart';
 import 'ui/tv/learning/learning.dart';
 import 'ui/tv/login/login.dart';
@@ -481,22 +483,118 @@ class EmbyViewTvLoginHost extends StatefulWidget {
 class _EmbyViewTvLoginHostState extends State<EmbyViewTvLoginHost> {
   final _loginKey = GlobalKey<EvTvLoginPageState>();
   Object? _menuToken;
+  StreamSubscription<EmbyViewHostSnapshot>? _hostSub;
+  late EmbyViewHostSnapshot _hostSnapshot =
+      widget.services.host?.snapshot ?? const EmbyViewHostSnapshot();
+  bool _backConfirmVisible = false;
+  Timer? _backConfirmTimer;
 
   @override
   void initState() {
     super.initState();
     EvTvShaderWarmup.schedule();
     _menuToken = EvMenuChannel.instance.registerHandler(_handleMenuAction);
+    HardwareKeyboard.instance.addHandler(_onHardwareKey);
+    _attachHost(widget.services.host);
+  }
+
+  @override
+  void didUpdateWidget(EmbyViewTvLoginHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.services.host, widget.services.host)) {
+      _attachHost(widget.services.host);
+    }
+  }
+
+  void _attachHost(EmbyViewHost? host) {
+    unawaited(_hostSub?.cancel());
+    _hostSub = null;
+    _hostSnapshot = host?.snapshot ?? const EmbyViewHostSnapshot();
+    if (!_hostSnapshot.exitsToLauncher && _backConfirmVisible) {
+      _dismissBackConfirm();
+    }
+    if (host != null) {
+      _hostSub = host.changes.listen((next) {
+        if (!mounted) return;
+        setState(() => _hostSnapshot = next);
+        if (!next.exitsToLauncher && _backConfirmVisible) {
+          _dismissBackConfirm();
+        }
+      });
+    }
+  }
+
+  void _showBackConfirm() {
+    _backConfirmTimer?.cancel();
+    if (mounted) setState(() => _backConfirmVisible = true);
+    _backConfirmTimer = Timer(const Duration(seconds: 3), _dismissBackConfirm);
+  }
+
+  void _dismissBackConfirm() {
+    _backConfirmTimer?.cancel();
+    _backConfirmTimer = null;
+    if (mounted && _backConfirmVisible) {
+      setState(() => _backConfirmVisible = false);
+    }
+  }
+
+  bool _handleBack() {
+    if (_loginKey.currentState?.handleBack() ?? false) {
+      _dismissBackConfirm();
+      return true;
+    }
+    final host = widget.services.host;
+    if (host != null && host.exitsToLauncher) {
+      if (_backConfirmVisible) {
+        _dismissBackConfirm();
+        unawaited(host.exit());
+        return true;
+      }
+      _showBackConfirm();
+      return true;
+    }
+    return false;
   }
 
   bool _handleMenuAction(String action, EvMenuActionSource _) {
     if (action != EvMenuAction.back) return false;
-    _loginKey.currentState?.handleBack();
+    _handleBack();
     return true;
+  }
+
+  bool _onHardwareKey(KeyEvent event) {
+    if (!mounted || ModalRoute.of(context)?.isCurrent == false) return false;
+    final editing = EvTvGamepadMapper.isTextInputFocused();
+    if (event is KeyDownEvent &&
+        _backConfirmVisible &&
+        !EvTvGamepadMapper.isBackEvent(event, isEditingText: editing)) {
+      _dismissBackConfirm();
+    }
+    if (FocusManager.instance.primaryFocus == null &&
+        EvTvGamepadMapper.isBackEvent(event, isEditingText: false)) {
+      return _handleBack();
+    }
+    return false;
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode _, KeyEvent event) {
+    final editing = EvTvGamepadMapper.isTextInputFocused();
+    if (EvTvGamepadMapper.isBackEvent(event, isEditingText: editing)) {
+      return _handleBack() ? KeyEventResult.handled : KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent && _backConfirmVisible) {
+      _dismissBackConfirm();
+    }
+    return KeyEventResult.ignored;
   }
 
   @override
   void dispose() {
+    _backConfirmTimer?.cancel();
+    _backConfirmTimer = null;
+    HardwareKeyboard.instance.removeHandler(_onHardwareKey);
+    unawaited(_hostSub?.cancel());
+    _hostSub = null;
     if (_menuToken != null) {
       EvMenuChannel.instance.unregisterHandler(_menuToken!);
       _menuToken = null;
@@ -507,18 +605,50 @@ class _EmbyViewTvLoginHostState extends State<EmbyViewTvLoginHost> {
   @override
   Widget build(BuildContext context) {
     final host = widget.services.host;
-    final child = PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _loginKey.currentState?.handleBack();
-      },
-      child: EvTvLoginPage(
-        key: _loginKey,
-        services: widget.services,
-        backend: widget.backend,
-        initialStep: widget.initialStep,
-        initialServerId: widget.initialServerId,
-        onSignedIn: widget.onSignedIn,
+    final child = Focus(
+      skipTraversal: true,
+      canRequestFocus: false,
+      onKeyEvent: _handleKeyEvent,
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _handleBack();
+        },
+        child: EvThemeScope(
+          preferences: widget.services.preferences,
+          child: Builder(
+            builder: (ctx) {
+              final scale = EvTvScale.of(ctx);
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  EvTvLoginPage(
+                    key: _loginKey,
+                    services: widget.services,
+                    backend: widget.backend,
+                    initialStep: widget.initialStep,
+                    initialServerId: widget.initialServerId,
+                    onSignedIn: widget.onSignedIn,
+                  ),
+                  if (_backConfirmVisible)
+                    Positioned(
+                      left: scale.safeHorizontal,
+                      right: scale.safeHorizontal,
+                      top: scale.px4k(270),
+                      child: IgnorePointer(
+                        child: Center(
+                          child: EvTvBackConfirmCapsule(
+                            profile: _hostSnapshot.gamepadProfile,
+                            launcherName: _hostSnapshot.launcherName,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
       ),
     );
     return EmbyViewAutoHideCursor(

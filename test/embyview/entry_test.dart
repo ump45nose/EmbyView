@@ -1264,34 +1264,166 @@ void main() {
 
     await gesture.removePointer();
   });
+
+  testWidgets('EmbyViewTvLoginHost shows double-back exit capsule on root step when exitsToLauncher is true', (tester) async {
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final host = _FakeHost(
+      const ev.EmbyViewHostSnapshot(
+        launcherName: 'SOFALUD',
+        exitsToLauncher: true,
+        gamepadPrimary: true,
+        gamepadProfile: ev.EvGamepadProfile.ds5,
+      ),
+    );
+    addTearDown(host.close);
+    final accounts = _Accounts(const ev.AccountSnapshot(phase: ev.AccountPhase.signedOut));
+    addTearDown(accounts.controller.close);
+    final services = ev.EmbyViewServices(
+      preferences: _Preferences(),
+      accounts: accounts,
+      host: host,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: EmbyViewTvLoginHost(
+          services: services,
+          backend: _FakeTvLoginBackend(),
+          initialStep: EvLoginStep.server,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(EvTvBackConfirmCapsule), findsNothing);
+    expect(host.exitCalls, 0);
+
+    // First gamepad B press shows capsule without exiting.
+    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
+    await tester.pump();
+    expect(find.byType(EvTvBackConfirmCapsule), findsOneWidget);
+    expect(find.text('返回 SOFALUD'), findsOneWidget);
+    expect(host.exitCalls, 0);
+
+    // Host change updates capsule profile/launcher live.
+    host.emit(
+      const ev.EmbyViewHostSnapshot(
+        launcherName: 'BigPicture',
+        exitsToLauncher: true,
+        gamepadPrimary: true,
+        gamepadProfile: ev.EvGamepadProfile.xbox,
+      ),
+    );
+    await tester.pump();
+    expect(find.text('返回 BigPicture'), findsOneWidget);
+
+    // Pressing any non-back key dismisses the capsule.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(find.byType(EvTvBackConfirmCapsule), findsNothing);
+    expect(host.exitCalls, 0);
+
+    // First Escape press shows capsule; after 3s timeout it auto-dismisses.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byType(EvTvBackConfirmCapsule), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3, milliseconds: 50));
+    expect(find.byType(EvTvBackConfirmCapsule), findsNothing);
+    expect(host.exitCalls, 0);
+
+    // Second back press within 3s dismisses capsule and calls host.exit().
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byType(EvTvBackConfirmCapsule), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
+    await tester.pump();
+    expect(find.byType(EvTvBackConfirmCapsule), findsNothing);
+    expect(host.exitCalls, 1);
+  });
+
+  testWidgets('EmbyViewTvLoginHost does not show exit capsule when exitsToLauncher is false', (tester) async {
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final host = _FakeHost(
+      const ev.EmbyViewHostSnapshot(
+        exitsToLauncher: false,
+        gamepadPrimary: false,
+      ),
+    );
+    addTearDown(host.close);
+    final accounts = _Accounts(const ev.AccountSnapshot(phase: ev.AccountPhase.signedOut));
+    addTearDown(accounts.controller.close);
+    final services = ev.EmbyViewServices(
+      preferences: _Preferences(),
+      accounts: accounts,
+      host: host,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: EmbyViewTvLoginHost(
+          services: services,
+          backend: _FakeTvLoginBackend(),
+          initialStep: EvLoginStep.server,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+
+    expect(find.byType(EvTvBackConfirmCapsule), findsNothing);
+    expect(host.exitCalls, 0);
+  });
 }
 
 class _FakeHost implements ev.EmbyViewHost {
-  _FakeHost(this.snapshot);
+  _FakeHost(this._snapshot);
+
+  ev.EmbyViewHostSnapshot _snapshot;
+  final _changes = StreamController<ev.EmbyViewHostSnapshot>.broadcast(sync: true);
+  int exitCalls = 0;
+
+  void emit(ev.EmbyViewHostSnapshot next) {
+    _snapshot = next;
+    _changes.add(next);
+  }
+
+  Future<void> close() => _changes.close();
 
   @override
-  final ev.EmbyViewHostSnapshot snapshot;
+  ev.EmbyViewHostSnapshot get snapshot => _snapshot;
 
   @override
-  Stream<ev.EmbyViewHostSnapshot> get changes => const Stream.empty();
+  Stream<ev.EmbyViewHostSnapshot> get changes => _changes.stream;
 
   @override
-  String? get launcherName => snapshot.launcherName;
+  String? get launcherName => _snapshot.launcherName;
 
   @override
-  bool get exitsToLauncher => snapshot.exitsToLauncher;
+  bool get exitsToLauncher => _snapshot.exitsToLauncher;
 
   @override
-  bool get gamepadPrimary => snapshot.gamepadPrimary;
+  bool get gamepadPrimary => _snapshot.gamepadPrimary;
 
   @override
-  ev.EvGamepadProfile get gamepadProfile => snapshot.gamepadProfile;
+  ev.EvGamepadProfile get gamepadProfile => _snapshot.gamepadProfile;
 
   @override
-  bool get gamepadConnected => snapshot.gamepadConnected;
+  bool get gamepadConnected => _snapshot.gamepadConnected;
 
   @override
-  Future<void> exit() async {}
+  Future<void> exit() async {
+    exitCalls++;
+  }
 }
 
 class _FakeTvLoginBackend implements EvLoginBackend {

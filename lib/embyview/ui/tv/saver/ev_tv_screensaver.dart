@@ -15,6 +15,7 @@ class EvTvScreensaver extends StatefulWidget {
     required this.onWake,
     this.feed,
     this.data,
+    this.services,
     this.clock = DateTime.now,
     this.cycleDuration = EvDurations.heroCycle,
   });
@@ -22,6 +23,7 @@ class EvTvScreensaver extends StatefulWidget {
   final VoidCallback onWake;
   final EvTvSaverFeed? feed;
   final EmbyViewData? data;
+  final EmbyViewServices? services;
   final DateTime Function() clock;
   final Duration cycleDuration;
 
@@ -78,7 +80,7 @@ class _EvTvScreensaverState extends State<EvTvScreensaver> with SingleTickerProv
       disable ? _kenBurns.stop() : _kenBurns.repeat(reverse: true);
     }
     if (_slides.isEmpty && !_fetchedFallback) {
-      final data = widget.data ?? EvTvScope.maybeOf(context)?.services.data;
+      final data = widget.data ?? widget.services?.data ?? EvTvScope.maybeOf(context)?.services.data;
       if (data != null) {
         _fetchedFallback = true;
         unawaited(_loadFallbackSlides(data));

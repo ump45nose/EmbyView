@@ -181,6 +181,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
+  const int exit_code =
+      (msg.message == WM_QUIT) ? static_cast<int>(msg.wParam) : EXIT_SUCCESS;
+  window.TerminateCleanly(exit_code);
+
   ::CoUninitialize();
   return static_cast<int>(msg.wParam);
 }

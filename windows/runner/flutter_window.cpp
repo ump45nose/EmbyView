@@ -5,6 +5,7 @@
 #include <flutter/standard_method_codec.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <cwchar>
 #include <optional>
 #include <utility>
@@ -435,9 +436,13 @@ void FlutterWindow::UpdateHdrSyncTimer() {
 void FlutterWindow::OnDestroy() {
   KillTimer(GetHandle(), kHdrSyncTimerId);
   hdr_sync_timer_running_ = false;
+  g_hdr_display_channel = nullptr;
   windows_host_channel_ = nullptr;
+  native_game_ = nullptr;
+  native_game_registrar_ = nullptr;
   hdr_overlay_ = nullptr;
   hdr_video_ = nullptr;
+  hdr_video_registrar_ = nullptr;
 
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -452,6 +457,20 @@ void FlutterWindow::SizeChildToClientArea() {
   }
   const RECT frame = GetClientArea();
   SizeChildContent(frame.right, frame.bottom);
+}
+
+void FlutterWindow::TerminateCleanly(int exit_code) noexcept {
+  ::AllowSetForegroundWindow(ASFW_ANY);
+  HWND hwnd = GetHandle();
+  if (hwnd != nullptr) {
+    KillTimer(hwnd, kHdrSyncTimerId);
+    hdr_sync_timer_running_ = false;
+    ::ShowWindow(hwnd, SW_HIDE);
+  }
+  hdr_overlay_ = nullptr;
+  hdr_video_ = nullptr;
+  std::fflush(nullptr);
+  ::TerminateProcess(::GetCurrentProcess(), static_cast<UINT>(exit_code));
 }
 
 flutter::EncodableList FlutterWindow::BuildLaunchArgsPayload() const {
@@ -494,10 +513,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
   if (message == kExitProcessMessage) {
-    const int exit_code = static_cast<int>(wparam);
-    SetQuitOnClose(false);
-    Destroy();
-    ::PostQuitMessage(exit_code);
+    TerminateCleanly(static_cast<int>(wparam));
+    return 0;
+  }
+  if (message == WM_DESTROY) {
+    TerminateCleanly(0);
     return 0;
   }
   if (message == kResyncViewMessage) {
@@ -603,9 +623,17 @@ FlutterWindow::RouteMessage(HWND hwnd, UINT const message,
     }
   }
 
+  if (message == WM_CLOSE) {
+    ::AllowSetForegroundWindow(ASFW_ANY);
+    ::PostMessageW(hwnd, kExitProcessMessage, 0, 0);
+    return 0;
+  }
+
   switch (message) {
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      if (flutter_controller_) {
+        flutter_controller_->engine()->ReloadSystemFonts();
+      }
       break;
   }
 

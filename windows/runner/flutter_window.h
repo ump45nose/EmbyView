@@ -25,6 +25,8 @@ class FlutterWindow : public Win32Window {
                          std::vector<std::string> launch_args = {});
   virtual ~FlutterWindow();
 
+  void TerminateCleanly(int exit_code) noexcept;
+
  protected:
   // Win32Window:
   bool OnCreate() override;

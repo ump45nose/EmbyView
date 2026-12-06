@@ -85,16 +85,14 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
   final GlobalKey<EvTvPlayerOpeningOverlayState> _openingKey = GlobalKey();
   final FocusScopeNode _pageScope = FocusScopeNode(debugLabel: 'ev_tv_player_scope');
   final FocusNode _rootFocus = FocusNode(debugLabel: 'ev_tv_player_root');
-  final EvTvSaverFeed _saverFeed = EvTvSaverFeed();
 
   late EvTvPlayerController _ctrl;
   late EvPlayerMenuDelegate _menuDelegate;
   bool _ownsController = false, _initialized = false, _wasOpeningVisible = false, _exiting = false;
-  bool _screensaverActive = false, _screensaverEnabled = false, _saverFeedLoaded = false;
+  bool _screensaverActive = false, _screensaverEnabled = false;
   bool _lastGamepadConnected = false, _gamepadDisconnectToastVisible = false;
   Duration _screensaverDelay = _kDefaultScreensaverDelay;
   EmbyViewPreferences? _preferences;
-  EmbyViewData? _data;
   EmbyViewHost? _host;
   StreamSubscription<LocalPreferences>? _prefsSub;
   StreamSubscription<EmbyViewHostSnapshot>? _hostSub;
@@ -132,13 +130,7 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
 
   void _bindServices(EmbyViewServices? next) {
     final nextPrefs = next?.preferences;
-    final nextData = next?.data;
     final nextHost = next?.host;
-    if (!identical(_data, nextData)) {
-      _data = nextData;
-      _saverFeedLoaded = false;
-      _saverFeed.clear();
-    }
     if (!identical(_host, nextHost)) {
       unawaited(_hostSub?.cancel());
       _hostSub = null;
@@ -239,7 +231,6 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
     if (!_canRunPauseScreensaver || _screensaverActive) return;
     if (ModalRoute.of(context)?.isCurrent == false) return;
     _preScreensaverFocus = FocusManager.instance.primaryFocus;
-    _ensureSaverFeedLoaded(_data);
     setState(() => _screensaverActive = true);
   }
 
@@ -262,20 +253,6 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
         _focusDefaultForSurface(_ctrl.surface.value);
       }
     });
-  }
-
-  void _ensureSaverFeedLoaded(EmbyViewData? data) {
-    if (_saverFeedLoaded || data == null) return;
-    _saverFeedLoaded = true;
-    unawaited(_loadSaverFeed(data));
-  }
-
-  Future<void> _loadSaverFeed(EmbyViewData data) async {
-    try {
-      final home = await data.home(seriesSort: ShelfSort.added);
-      if (!mounted) return;
-      _saverFeed.updateFromHome(home);
-    } catch (_) {}
   }
 
   bool _onHardwareKey(KeyEvent event) {
@@ -610,7 +587,6 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
     unawaited(_hostSub?.cancel());
     _hostSub = null;
     EvTvQa.current.removeListener(_onQaRunChanged);
-    _saverFeed.dispose();
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     FocusManager.instance.removeLateKeyEventHandler(_handleKeyEvent);
     if (_fallbackMenuToken != null) {
@@ -982,7 +958,7 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
                         key: const Key('ev_tv_player_layer_screensaver'),
                         child: EvTvScreensaver(
                           onWake: () => _dismissScreensaver(restartTimer: true),
-                          feed: _saverFeed,
+                          services: resolvedServices,
                           clock: widget.clock,
                         ),
                       ),
