@@ -1,16 +1,48 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../contracts/media.dart';
 import '../../contracts/services.dart';
-import '../icons/ev_icons.dart';
+import '../../logic/home/home_logic.dart';
+import '../shell/ev_menu_channel.dart';
 import '../theme/ev_theme.dart';
-import 'home/phone_home_page.dart';
+import 'detail/phone_detail_view.dart';
+import 'downloads/phone_downloads_page.dart';
+import 'home/phone_home_view.dart';
+import 'search/phone_search_page.dart';
 import 'shell/phone_shell.dart';
-import 'wall/phone_wall_page.dart';
+import 'wall/phone_wall_view.dart';
+
+sealed class _PhoneRoute {
+  const _PhoneRoute();
+}
+
+final class _PhoneWallRoute extends _PhoneRoute {
+  const _PhoneWallRoute({
+    required this.query,
+    required this.title,
+    required this.iconKey,
+    this.unit = '部',
+    this.zoneId,
+  });
+
+  final WallQuery query;
+  final String title;
+  final String iconKey;
+  final String unit;
+  final String? zoneId;
+}
+
+final class _PhoneDetailRoute extends _PhoneRoute {
+  const _PhoneDetailRoute(this.itemId);
+  final String itemId;
+}
 
 /// Top-level phone host for EmbyView Android phone (and macOS forced phone mode).
-/// Locks orientation to portrait while mounted and restores on dispose.
-/// Stage 1 renders the phone shell with tab switching; Stage 2 connects shared logic.
+/// Owns a single [HomeCache], manages tab/push navigation, locks orientation to
+/// portrait while browsing (unlocking during playback and restoring on return).
 class EvPhoneHost extends StatefulWidget {
   const EvPhoneHost({
     super.key,
@@ -28,55 +60,278 @@ class EvPhoneHost extends StatefulWidget {
 }
 
 class _EvPhoneHostState extends State<EvPhoneHost> {
+  final HomeCache _homeCache = HomeCache();
   PhoneTab _tab = PhoneTab.home;
+  final List<_PhoneRoute> _stack = [];
+  List<ZoneTile> _zones = const [];
+  String? _lastZoneId;
+  Object? _menuToken;
 
   @override
   void initState() {
     super.initState();
+    _lockPortrait();
+    _applyInitialRoute(widget.initialRoute);
+    _menuToken = EvMenuChannel.instance.registerHandler(
+      (action, _) => action == EvMenuAction.back ? _handleBack() : false,
+    );
+  }
+
+  @override
+  void didUpdateWidget(EvPhoneHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.services.sessionId != widget.services.sessionId) {
+      _homeCache.clear();
+      _stack.clear();
+      _zones = const [];
+      _lastZoneId = null;
+      _tab = PhoneTab.home;
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_menuToken != null) {
+      EvMenuChannel.instance.unregisterHandler(_menuToken!);
+      _menuToken = null;
+    }
+    _homeCache.clear();
+    SystemChrome.setPreferredOrientations(const []);
+    super.dispose();
+  }
+
+  void _lockPortrait() {
     SystemChrome.setPreferredOrientations(const [
       DeviceOrientation.portraitUp,
     ]);
   }
 
-  @override
-  void dispose() {
-    SystemChrome.setPreferredOrientations(const []);
-    super.dispose();
+  void _applyInitialRoute(String? raw) {
+    if (raw == null || raw.isEmpty) return;
+    final uri = Uri.tryParse(raw);
+    if (uri == null) return;
+    final segs = uri.pathSegments;
+    final idx = segs.indexOf('embyview');
+    final rest = idx >= 0 ? segs.sublist(idx + 1) : segs;
+    if (rest.isEmpty) return;
+    switch (rest.first) {
+      case 'wall':
+        final zoneId = uri.queryParameters['zone'] ?? '';
+        if (zoneId.isNotEmpty) {
+          _lastZoneId = zoneId;
+          _stack.add(
+            _PhoneWallRoute(
+              query: _defaultWallQuery(ZoneWallScope(zoneId)),
+              title: uri.queryParameters['title'] ?? '片库',
+              iconKey: 'nav_movie',
+              zoneId: zoneId,
+            ),
+          );
+        }
+      case 'detail':
+        if (rest.length > 1 && rest[1].isNotEmpty) {
+          _stack.add(_PhoneDetailRoute(rest[1]));
+        }
+      case 'search':
+        _tab = PhoneTab.search;
+      case 'downloads':
+        _tab = PhoneTab.downloads;
+    }
   }
 
-  Widget _buildTabContent() {
+  bool _handleBack() {
+    if (_stack.isNotEmpty) {
+      setState(() => _stack.removeLast());
+      return true;
+    }
+    if (_tab != PhoneTab.home) {
+      setState(() => _tab = PhoneTab.home);
+      return true;
+    }
+    return false;
+  }
+
+  static WallQuery _defaultWallQuery(WallScope scope) => (
+    scope: scope,
+    sort: WallSort.title,
+    sortOrder: WallSortOrder.ascending,
+    watched: WatchFilter.all,
+    genreId: null,
+    years: null,
+    technology: null,
+  );
+
+  void _selectTab(PhoneTab next) {
+    setState(() {
+      _stack.clear();
+      _tab = next;
+    });
+  }
+
+  void _openZoneWall(ZoneTile zone) {
+    setState(() {
+      _lastZoneId = zone.id;
+      _stack.add(
+        _PhoneWallRoute(
+          query: _defaultWallQuery(ZoneWallScope(zone.id)),
+          title: zone.name,
+          iconKey: zone.iconKey,
+          unit: zone.unit,
+          zoneId: zone.id,
+        ),
+      );
+    });
+  }
+
+  void _openWallQuery(WallQuery query, String title, String iconKey, String unit) {
+    setState(() {
+      _stack.add(
+        _PhoneWallRoute(
+          query: query,
+          title: title,
+          iconKey: iconKey,
+          unit: unit,
+        ),
+      );
+    });
+  }
+
+  void _openDetail(String itemId) {
+    if (itemId.isEmpty) return;
+    setState(() {
+      _stack.add(_PhoneDetailRoute(itemId));
+    });
+  }
+
+  Future<void> _openPlayer(PlayTarget target, {CardArtwork? art}) async {
+    final opener = widget.services.openPlayer;
+    if (opener == null || !mounted) return;
+    SystemChrome.setPreferredOrientations(const []);
+    try {
+      await opener(context, target, art: art);
+    } finally {
+      if (mounted) _lockPortrait();
+    }
+  }
+
+  ZoneTile? _resolveLibraryRootZone() {
+    if (_zones.isEmpty) return null;
+    if (_lastZoneId != null) {
+      final hit = _zones.where((z) => z.id == _lastZoneId).firstOrNull;
+      if (hit != null) return hit;
+    }
+    return _zones.first;
+  }
+
+  Widget _buildActiveView() {
     if (widget.child != null) return widget.child!;
-    return switch (_tab) {
-      PhoneTab.home => PhoneHomePage(
-          state: const PhoneHomeState(loading: true, downloadBadge: 0),
-          onSelectTab: (tab) => setState(() => _tab = tab),
-        ),
-      PhoneTab.library => PhoneWallPage(
-          state: const PhoneWallState(
-            title: '片库',
-            icon: EvIcons.navMovie,
-            countLabel: '',
-            loading: true,
-            downloadBadge: 0,
+    if (_stack.isNotEmpty) {
+      final top = _stack.last;
+      return switch (top) {
+        _PhoneWallRoute() => PhoneWallView(
+            key: ValueKey('wall_${top.zoneId ?? top.title}_${_stack.length}'),
+            services: widget.services,
+            initialQuery: top.query,
+            title: top.title,
+            iconKey: top.iconKey,
+            unit: top.unit,
+            showBack: true,
+            canSwitchZone: false,
+            onBack: _handleBack,
+            onOpenDetail: _openDetail,
+            onSelectTab: _selectTab,
           ),
-          onSelectTab: (tab) => setState(() => _tab = tab),
+        _PhoneDetailRoute(:final itemId) => PhoneDetailView(
+            key: ValueKey('detail_${itemId}_${_stack.length}'),
+            services: widget.services,
+            itemId: itemId,
+            onBack: _handleBack,
+            onPlayTarget: _openPlayer,
+            onSelectTab: _selectTab,
+          ),
+      };
+    }
+
+    return switch (_tab) {
+      PhoneTab.home => PhoneHomeView(
+          services: widget.services,
+          homeCache: _homeCache,
+          onSelectTab: _selectTab,
+          onOpenZone: _openZoneWall,
+          onOpenWallQuery: _openWallQuery,
+          onOpenDetail: _openDetail,
+          onPlayTarget: _openPlayer,
+          onZonesLoaded: (zones) {
+            if (!mounted) return;
+            setState(() {
+              _zones = zones;
+              _lastZoneId ??= zones.firstOrNull?.id;
+            });
+          },
         ),
-      PhoneTab.search || PhoneTab.downloads => PhoneShellScaffold(
-          currentTab: _tab,
-          onSelectTab: (tab) => setState(() => _tab = tab),
-          downloadBadge: 0,
-          body: const SizedBox.expand(),
+      PhoneTab.library => _buildLibraryRoot(),
+      PhoneTab.search => PhoneSearchPage(
+          state: const PhoneSearchState(downloadBadge: 0),
+          onSelectTab: _selectTab,
+        ),
+      PhoneTab.downloads => PhoneDownloadsPage(
+          state: const PhoneDownloadsState(limitGb: 40),
+          onGoLibrary: () => _selectTab(PhoneTab.library),
+          onSelectTab: _selectTab,
         ),
     };
+  }
+
+  Widget _buildLibraryRoot() {
+    final zone = _resolveLibraryRootZone();
+    if (zone == null) {
+      return PhoneHomeView(
+        services: widget.services,
+        homeCache: _homeCache,
+        onSelectTab: _selectTab,
+        onOpenZone: _openZoneWall,
+        onOpenWallQuery: _openWallQuery,
+        onOpenDetail: _openDetail,
+        onPlayTarget: _openPlayer,
+        onZonesLoaded: (zones) {
+          if (!mounted) return;
+          setState(() {
+            _zones = zones;
+            _lastZoneId ??= zones.firstOrNull?.id;
+          });
+        },
+      );
+    }
+    return PhoneWallView(
+      key: ValueKey('lib_root_${zone.id}'),
+      services: widget.services,
+      initialQuery: _defaultWallQuery(ZoneWallScope(zone.id)),
+      title: zone.name,
+      iconKey: zone.iconKey,
+      unit: zone.unit,
+      showBack: false,
+      canSwitchZone: true,
+      availableZones: _zones,
+      selectedZoneId: zone.id,
+      onSelectZone: (next) => setState(() => _lastZoneId = next.id),
+      onOpenDetail: _openDetail,
+      onSelectTab: _selectTab,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return EvThemeScope(
       preferences: widget.services.preferences,
-      child: KeyedSubtree(
-        key: const Key('ev_phone_host'),
-        child: _buildTabContent(),
+      child: PopScope(
+        canPop: _stack.isEmpty && _tab == PhoneTab.home,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _handleBack();
+        },
+        child: KeyedSubtree(
+          key: const Key('ev_phone_host'),
+          child: _buildActiveView(),
+        ),
       ),
     );
   }

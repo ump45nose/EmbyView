@@ -591,10 +591,18 @@ class PhoneTag extends StatelessWidget {
   }
 }
 
-/// Resolves the best [ImageProvider] from an [ArtworkPlan].
-ImageProvider<Object>? resolveArtworkImage(ArtworkPlan? plan) {
+/// Resolves the best [ImageProvider] from an [ArtworkPlan], preferring a width-sized
+/// variant via [ArtworkRef.imageForWidth] when [physicalWidth] is provided.
+ImageProvider<Object>? resolveArtworkImage(
+  ArtworkPlan? plan, {
+  int? physicalWidth,
+}) {
   if (plan == null || plan.layers.isEmpty) return null;
-  return plan.layers.first.source.image;
+  final source = plan.layers.first.source;
+  if (physicalWidth != null && physicalWidth > 0) {
+    return source.imageForWidth(physicalWidth);
+  }
+  return source.image;
 }
 
 /// 2:3 vertical poster card (`.pos`).
@@ -602,6 +610,8 @@ class PhonePoster extends StatelessWidget {
   const PhonePoster({
     super.key,
     this.image,
+    this.fallbackTitle,
+    this.fallbackColor,
     this.width,
     this.progress,
     this.played = false,
@@ -611,6 +621,8 @@ class PhonePoster extends StatelessWidget {
   });
 
   final ImageProvider<Object>? image;
+  final String? fallbackTitle;
+  final int? fallbackColor;
   final double? width;
   final double? progress;
   final bool played;
@@ -623,6 +635,8 @@ class PhonePoster extends StatelessWidget {
     final theme = EvTheme.of(context);
     final r = PhoneMetrics.posterRadius(theme);
     final radius = BorderRadius.circular(r);
+    final hasProgress = progress != null && progress! > 0;
+    final title = fallbackTitle?.trim() ?? '';
     final shadow = theme.isPaper
         ? const [
             BoxShadow(
@@ -639,6 +653,16 @@ class PhonePoster extends StatelessWidget {
             ),
           ];
 
+    Widget buildFallback() {
+      if (title.isEmpty) return ColoredBox(color: PhoneColors.muted(theme));
+      return _PhoneArtworkFallback(
+        title: title,
+        fallbackColor: fallbackColor,
+        maxLines: 3,
+        bottomPadding: hasProgress ? 18 : 10,
+      );
+    }
+
     Widget card = Container(
       width: width,
       decoration: BoxDecoration(
@@ -652,14 +676,17 @@ class PhonePoster extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              ColoredBox(color: PhoneColors.muted(theme)),
-              if (image != null)
+              if (image == null)
+                buildFallback()
+              else ...[
+                ColoredBox(color: PhoneColors.muted(theme)),
                 Image(
                   image: image!,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                  errorBuilder: (_, _, _) => buildFallback(),
                 ),
-              if (progress != null && progress! > 0)
+              ],
+              if (hasProgress)
                 _CardProgressBar(progress: progress!),
               if (played)
                 Positioned(
@@ -704,6 +731,8 @@ class PhoneThumb extends StatelessWidget {
   const PhoneThumb({
     super.key,
     this.image,
+    this.fallbackTitle,
+    this.fallbackColor,
     this.width,
     this.progress,
     this.played = false,
@@ -711,6 +740,8 @@ class PhoneThumb extends StatelessWidget {
   });
 
   final ImageProvider<Object>? image;
+  final String? fallbackTitle;
+  final int? fallbackColor;
   final double? width;
   final double? progress;
   final bool played;
@@ -721,6 +752,8 @@ class PhoneThumb extends StatelessWidget {
     final theme = EvTheme.of(context);
     final r = PhoneMetrics.cardRadius(theme);
     final radius = BorderRadius.circular(r);
+    final hasProgress = progress != null && progress! > 0;
+    final title = fallbackTitle?.trim() ?? '';
     final shadow = theme.isPaper
         ? const [
             BoxShadow(
@@ -737,6 +770,16 @@ class PhoneThumb extends StatelessWidget {
             ),
           ];
 
+    Widget buildFallback() {
+      if (title.isEmpty) return ColoredBox(color: PhoneColors.muted(theme));
+      return _PhoneArtworkFallback(
+        title: title,
+        fallbackColor: fallbackColor,
+        maxLines: 2,
+        bottomPadding: hasProgress ? 20 : 10,
+      );
+    }
+
     Widget card = Container(
       width: width,
       decoration: BoxDecoration(
@@ -750,14 +793,17 @@ class PhoneThumb extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              ColoredBox(color: PhoneColors.muted(theme)),
-              if (image != null)
+              if (image == null)
+                buildFallback()
+              else ...[
+                ColoredBox(color: PhoneColors.muted(theme)),
                 Image(
                   image: image!,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                  errorBuilder: (_, _, _) => buildFallback(),
                 ),
-              if (progress != null && progress! > 0)
+              ],
+              if (hasProgress)
                 _CardProgressBar(progress: progress!),
               if (played)
                 const Positioned(
@@ -775,6 +821,78 @@ class PhoneThumb extends StatelessWidget {
       card = GestureDetector(onTap: onTap, child: card);
     }
     return card;
+  }
+}
+
+/// Fallback artwork block ("底色块 + 片名") matching [EvArtwork] when a media
+/// item has no poster/thumb image or the image fails to load.
+class _PhoneArtworkFallback extends StatelessWidget {
+  const _PhoneArtworkFallback({
+    required this.title,
+    this.fallbackColor,
+    this.maxLines = 3,
+    this.bottomPadding = 10,
+  });
+
+  final String title;
+  final int? fallbackColor;
+  final int maxLines;
+  final double bottomPadding;
+
+  static const int _defaultFallbackColor = 0xff292522;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    final isPaper = theme.isPaper;
+    final rawColor = fallbackColor ?? _defaultFallbackColor;
+    final tint = rawColor == _defaultFallbackColor
+        ? theme.zoneColor(title.codeUnits.fold<int>(0, (h, c) => h * 31 + c))
+        : Color(rawColor);
+
+    return DecoratedBox(
+      key: const ValueKey('phone_artwork_fallback'),
+      decoration: isPaper
+          ? const BoxDecoration(color: Color(0xFFE8E6DC))
+          : const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment(-0.35, -1.0),
+                end: Alignment(0.35, 1.0),
+                colors: [Color(0xFF26262D), Color(0xFF141418)],
+              ),
+            ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: Alignment.bottomLeft,
+            radius: 1.2,
+            stops: isPaper ? const [0.0, 0.65] : const [0.0, 0.60],
+            colors: [
+              tint.withValues(alpha: isPaper ? 0.45 : 0.50),
+              tint.withValues(alpha: 0.0),
+            ],
+          ),
+        ),
+        child: Align(
+          alignment: Alignment.bottomLeft,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(10, 10, 10, bottomPadding),
+            child: Text(
+              title,
+              maxLines: maxLines,
+              overflow: TextOverflow.ellipsis,
+              style: PhoneText.body(
+                theme,
+                size: 14,
+                weight: FontWeight.w600,
+                color: isPaper ? const Color(0xFF141413) : const Color(0xFFFFFFFF),
+                height: 1.25,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

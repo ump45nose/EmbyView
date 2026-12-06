@@ -185,20 +185,21 @@ List<PhoneWallItem> _movieWallItems() {
   ];
 }
 
-PhoneWallState _wallDefaultState({PhoneWallFilterSheetState? filterSheet}) => PhoneWallState(
-  title: '电影',
-  icon: EvIcons.navMovie,
-  countLabel: '733 部',
-  chips: const [
-    PhoneWallChip(id: 'all', label: '全部', count: '733', selected: true),
-    PhoneWallChip(id: 'unplayed', label: '未看', count: '512'),
-    PhoneWallChip(id: 'fav', label: '收藏', count: '23'),
-    PhoneWallChip(id: '4kdv', label: '4K 杜比视界', count: '41'),
-  ],
-  items: _movieWallItems(),
-  activeLetter: 'D',
-  filterSheet: filterSheet,
-);
+PhoneWallState _wallDefaultState({PhoneWallFilterSheetState? filterSheet}) =>
+    PhoneWallState.fromList(
+      title: '电影',
+      icon: EvIcons.navMovie,
+      countLabel: '733 部',
+      chips: const [
+        PhoneWallChip(id: 'all', label: '全部', count: '733', selected: true),
+        PhoneWallChip(id: 'unplayed', label: '未看', count: '512'),
+        PhoneWallChip(id: 'fav', label: '收藏', count: '23'),
+        PhoneWallChip(id: '4kdv', label: '4K 杜比视界', count: '41'),
+      ],
+      items: _movieWallItems(),
+      activeLetter: 'D',
+      filterSheet: filterSheet,
+    );
 
 PhoneDetailState _detailSeriesState({PhoneWifiAskState? wifiAsk}) => PhoneDetailState(
   card: _seriesCard('60077', '绝命毒师', year: 2008, score: 8.9),
@@ -425,7 +426,33 @@ void registerW12BrowsePreviews() {
     'wall',
     'filter',
     (_) => PhoneWallPage(
-      state: _wallDefaultState(filterSheet: const PhoneWallFilterSheetState()),
+      state: _wallDefaultState(
+        filterSheet: const PhoneWallFilterSheetState(
+          sort: WallSort.added,
+          descending: true,
+          watchFilter: WatchFilter.unplayed,
+          genres: [
+            PhoneWallFacetChip(id: '动作', label: '动作'),
+            PhoneWallFacetChip(id: '科幻', label: '科幻'),
+            PhoneWallFacetChip(id: '剧情', label: '剧情'),
+            PhoneWallFacetChip(id: '犯罪', label: '犯罪'),
+            PhoneWallFacetChip(id: '喜剧', label: '喜剧'),
+            PhoneWallFacetChip(id: '冒险', label: '冒险'),
+            PhoneWallFacetChip(id: '惊悚', label: '惊悚'),
+            PhoneWallFacetChip(id: '爱情', label: '爱情'),
+            PhoneWallFacetChip(id: '动画', label: '动画'),
+          ],
+          selectedGenreId: '科幻',
+          decades: [
+            PhoneWallFacetChip(id: '2020s', label: '2020s'),
+            PhoneWallFacetChip(id: '2010s', label: '2010s'),
+            PhoneWallFacetChip(id: '2000s', label: '2000s'),
+            PhoneWallFacetChip(id: 'earlier', label: '更早'),
+          ],
+          resultCount: 48,
+          unit: '部',
+        ),
+      ),
     ),
   );
   registerPhonePreview(

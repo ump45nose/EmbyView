@@ -2192,43 +2192,56 @@ class EmbyViewEntry extends ChangeNotifier {
             learning: created.learning,
             voice: _voice,
             idle: created.idle,
-            openPlayer: registration.tvPlayer == null ? null :
-                (context, target, {origin, art}) async {
-                  if (_closed || revision != _revision || !identical(_session, created)) return;
-                  final tvScope = EvTvScope.maybeOf(context);
-                  final baseBuilder = registration.tvPlayer!;
-                  await EvPlayer.open(
-                    context,
-                    target,
-                    origin: origin,
-                    art: art,
-                    playback: created.playback,
-                    events: events,
-                    builder: (innerCtx, session, {origin, art}) {
-                      if (tvScope != null && EvTvScope.maybeOf(innerCtx) == null) {
-                        return EvTvHoldScrollScope(
-                          controller: tvScope.holdScroll,
-                          child: EvTvScope(
-                            services: tvScope.services,
-                            nav: tvScope.nav,
-                            holdScroll: tvScope.holdScroll,
-                            requestTopBarFocus: tvScope.requestTopBarFocus,
-                            reportActivity: tvScope.reportActivity,
-                            child: Builder(
-                              builder: (scopedCtx) => baseBuilder(
-                                scopedCtx,
-                                session,
-                                origin: origin,
-                                art: art,
+            openPlayer: registration.tvPlayer != null
+                ? (context, target, {origin, art}) async {
+                    if (_closed || revision != _revision || !identical(_session, created)) return;
+                    final tvScope = EvTvScope.maybeOf(context);
+                    final baseBuilder = registration.tvPlayer!;
+                    await EvPlayer.open(
+                      context,
+                      target,
+                      origin: origin,
+                      art: art,
+                      playback: created.playback,
+                      events: events,
+                      builder: (innerCtx, session, {origin, art}) {
+                        if (tvScope != null && EvTvScope.maybeOf(innerCtx) == null) {
+                          return EvTvHoldScrollScope(
+                            controller: tvScope.holdScroll,
+                            child: EvTvScope(
+                              services: tvScope.services,
+                              nav: tvScope.nav,
+                              holdScroll: tvScope.holdScroll,
+                              requestTopBarFocus: tvScope.requestTopBarFocus,
+                              reportActivity: tvScope.reportActivity,
+                              child: Builder(
+                                builder: (scopedCtx) => baseBuilder(
+                                  scopedCtx,
+                                  session,
+                                  origin: origin,
+                                  art: art,
+                                ),
                               ),
                             ),
-                          ),
-                        );
-                      }
-                      return baseBuilder(innerCtx, session, origin: origin, art: art);
-                    },
-                  );
-                },
+                          );
+                        }
+                        return baseBuilder(innerCtx, session, origin: origin, art: art);
+                      },
+                    );
+                  }
+                : registration.isPhoneRegistered
+                ? (context, target, {origin, art}) async {
+                    if (_closed || revision != _revision || !identical(_session, created)) return;
+                    await EvPlayer.open(
+                      context,
+                      target,
+                      origin: origin,
+                      art: art,
+                      playback: created.playback,
+                      events: events,
+                    );
+                  }
+                : null,
           );
           EvDiagnosticsLog.instance.record(
             'app',

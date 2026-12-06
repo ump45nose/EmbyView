@@ -124,6 +124,8 @@ class PhoneHomePage extends StatelessWidget {
     this.onSelectZone,
     this.onTapUser,
     this.onPlayHero,
+    this.onTapHero,
+    this.onSelectHeroIndex,
     this.onToggleHeroWatchlist,
     this.onTapContinueAll,
     this.onTapResumeItem,
@@ -139,6 +141,8 @@ class PhoneHomePage extends StatelessWidget {
   final ValueChanged<String>? onSelectZone;
   final VoidCallback? onTapUser;
   final VoidCallback? onPlayHero;
+  final VoidCallback? onTapHero;
+  final ValueChanged<int>? onSelectHeroIndex;
   final VoidCallback? onToggleHeroWatchlist;
   final VoidCallback? onTapContinueAll;
   final ValueChanged<MediaCard>? onTapResumeItem;
@@ -172,6 +176,8 @@ class PhoneHomePage extends StatelessWidget {
         onSelectZone: onSelectZone,
         onTapUser: onTapUser,
         onPlayHero: onPlayHero,
+        onTapHero: onTapHero,
+        onSelectHeroIndex: onSelectHeroIndex,
         onToggleHeroWatchlist: onToggleHeroWatchlist,
         onTapContinueAll: onTapContinueAll,
         onTapResumeItem: onTapResumeItem,
@@ -196,6 +202,8 @@ class _HomeContentBody extends StatelessWidget {
     this.onSelectZone,
     this.onTapUser,
     this.onPlayHero,
+    this.onTapHero,
+    this.onSelectHeroIndex,
     this.onToggleHeroWatchlist,
     this.onTapContinueAll,
     this.onTapResumeItem,
@@ -207,6 +215,8 @@ class _HomeContentBody extends StatelessWidget {
   final ValueChanged<String>? onSelectZone;
   final VoidCallback? onTapUser;
   final VoidCallback? onPlayHero;
+  final VoidCallback? onTapHero;
+  final ValueChanged<int>? onSelectHeroIndex;
   final VoidCallback? onToggleHeroWatchlist;
   final VoidCallback? onTapContinueAll;
   final ValueChanged<MediaCard>? onTapResumeItem;
@@ -341,25 +351,29 @@ class _HomeContentBody extends StatelessWidget {
                     top: 300,
                     height: 76,
                     width: 250,
-                    child: Align(
-                      alignment: Alignment.bottomLeft,
-                      child: hero.logo != null
-                          ? Image(
-                              image: hero.logo!,
-                              height: 76,
-                              fit: BoxFit.contain,
-                              alignment: Alignment.bottomLeft,
-                              errorBuilder: (_, _, _) => Text(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onTapHero,
+                      child: Align(
+                        alignment: Alignment.bottomLeft,
+                        child: hero.logo != null
+                            ? Image(
+                                image: hero.logo!,
+                                height: 76,
+                                fit: BoxFit.contain,
+                                alignment: Alignment.bottomLeft,
+                                errorBuilder: (_, _, _) => Text(
+                                  hero.card.title,
+                                  maxLines: 2,
+                                  style: PhoneText.title(theme, size: 32),
+                                ),
+                              )
+                            : Text(
                                 hero.card.title,
                                 maxLines: 2,
                                 style: PhoneText.title(theme, size: 32),
                               ),
-                            )
-                          : Text(
-                              hero.card.title,
-                              maxLines: 2,
-                              style: PhoneText.title(theme, size: 32),
-                            ),
+                      ),
                     ),
                   ),
                 // Hero meta line
@@ -406,29 +420,36 @@ class _HomeContentBody extends StatelessWidget {
                     ),
                   ),
                 // Hero carousel dots
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  top: 476,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      for (var i = 0; i < state.heroCount; i++) ...[
-                        if (i > 0) const SizedBox(width: 6),
-                        Container(
-                          width: i == state.heroIndex ? 18 : 6,
-                          height: 6,
-                          decoration: BoxDecoration(
-                            color: theme.ink.withValues(
-                              alpha: i == state.heroIndex ? 0.90 : 0.30,
+                if (state.heroCount > 1)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: 476,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        for (var i = 0; i < state.heroCount; i++) ...[
+                          if (i > 0) const SizedBox(width: 6),
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: onSelectHeroIndex == null
+                                ? null
+                                : () => onSelectHeroIndex!(i),
+                            child: Container(
+                              width: i == state.heroIndex ? 18 : 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                color: theme.ink.withValues(
+                                  alpha: i == state.heroIndex ? 0.90 : 0.30,
+                                ),
+                                borderRadius: BorderRadius.circular(3),
+                              ),
                             ),
-                            borderRadius: BorderRadius.circular(3),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
               ],
             ),
           ),
@@ -456,7 +477,15 @@ class _HomeContentBody extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           PhoneThumb(
-                            image: item.thumb ?? resolveArtworkImage(item.card.art.landscape),
+                            image: item.thumb ??
+                                resolveArtworkImage(
+                                  item.card.art.landscape,
+                                  physicalWidth: (200 * MediaQuery.devicePixelRatioOf(context)).round(),
+                                ),
+                            fallbackTitle: item.card.art.landscape.fallbackTitle.isNotEmpty
+                                ? item.card.art.landscape.fallbackTitle
+                                : item.card.title,
+                            fallbackColor: item.card.art.landscape.fallbackColor,
                             width: 200,
                             progress: item.progress,
                           ),
@@ -509,7 +538,14 @@ class _HomeContentBody extends StatelessWidget {
                 itemBuilder: (context, index) {
                   final card = shelf.items[index];
                   return PhonePoster(
-                    image: resolveArtworkImage(card.art.poster),
+                    image: resolveArtworkImage(
+                      card.art.poster,
+                      physicalWidth: (116 * MediaQuery.devicePixelRatioOf(context)).round(),
+                    ),
+                    fallbackTitle: card.art.poster.fallbackTitle.isNotEmpty
+                        ? card.art.poster.fallbackTitle
+                        : card.title,
+                    fallbackColor: card.art.poster.fallbackColor,
                     width: 116,
                     onTap: () => onTapCard?.call(card),
                   );

@@ -114,8 +114,10 @@ class PhoneDetailState {
     this.overview = '',
     this.seasons = const [],
     this.selectedSeasonIndex = 0,
+    this.loadingEpisodes = false,
     this.episodes = const [],
     this.cast = const [],
+    this.actionError,
     this.wifiAsk,
     this.downloadBadge = 2,
   });
@@ -134,8 +136,10 @@ class PhoneDetailState {
   final String overview;
   final List<PhoneDetailSeason> seasons;
   final int selectedSeasonIndex;
+  final bool loadingEpisodes;
   final List<PhoneDetailEpisode> episodes;
   final List<PhoneDetailCastMember> cast;
+  final String? actionError;
   final PhoneWifiAskState? wifiAsk;
   final int downloadBadge;
 
@@ -228,6 +232,13 @@ class PhoneDetailPage extends StatelessWidget {
                 onQueueDownload: onWifiQueueDownload,
                 onCancel: onWifiCancel,
               ),
+            )
+          : state.actionError != null
+          ? Positioned(
+              left: 20,
+              right: 20,
+              bottom: 92,
+              child: _ActionErrorBanner(message: state.actionError!),
             )
           : null,
       body: body,
@@ -417,12 +428,35 @@ class _DetailSeriesBody extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 14),
-              for (final ep in state.episodes)
-                _EpisodeRow(
-                  episode: ep,
-                  onTap: () => onTapEpisode?.call(ep),
-                  onDownload: () => onDownloadEpisode?.call(ep),
-                ),
+              if (state.loadingEpisodes && state.episodes.isEmpty)
+                for (var i = 0; i < 3; i++)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: PhoneMetrics.pagePadding,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        PhoneSkeleton(width: 144, height: 81, borderRadius: 12),
+                        SizedBox(width: 14),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            PhoneSkeleton(width: 130, height: 16, borderRadius: 6),
+                            SizedBox(height: 8),
+                            PhoneSkeleton(width: 70, height: 14, borderRadius: 6),
+                          ],
+                        ),
+                      ],
+                    ),
+                  )
+              else
+                for (final ep in state.episodes)
+                  _EpisodeRow(
+                    episode: ep,
+                    onTap: () => onTapEpisode?.call(ep),
+                    onDownload: () => onDownloadEpisode?.call(ep),
+                  ),
             ],
           ),
         ),
@@ -989,6 +1023,36 @@ class _WifiAskSheetContent extends StatelessWidget {
           onTap: onCancel,
         ),
       ],
+    );
+  }
+}
+
+class _ActionErrorBanner extends StatelessWidget {
+  const _ActionErrorBanner({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    final danger = PhoneColors.destructive(theme);
+    return PhoneGlass(
+      borderRadius: 16,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(
+        children: [
+          EvIcon(EvIcons.alert, size: 18, color: danger, active: false),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: PhoneText.body(theme, size: 14),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
