@@ -436,7 +436,7 @@ void main() {
           of: find.byKey(const Key('ev_player_pause_card')),
           matching: find.textContaining('23:17 结束'),
         ),
-        findsOneWidget,
+        findsNothing,
       );
 
       // Clicking the pause card itself must NOT resume playback.

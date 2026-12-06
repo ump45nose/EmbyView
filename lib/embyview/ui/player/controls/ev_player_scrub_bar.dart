@@ -191,8 +191,8 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
   }
 
   Widget _tipPill(EvTheme t, EvScale s, String text) {
-    final bg = t.isPaper ? const Color(0xFFFAF9F5) : const Color(0xC71E1A32);
-    final fg = t.isPaper ? const Color(0xFFB5532F) : const Color(0xFFDCD0FF);
+    const bg = Color(0xC71E1A32);
+    const fg = Color(0xFFDCD0FF);
     return ClipRRect(
       borderRadius: BorderRadius.circular(999),
       child: BackdropFilter(
@@ -202,7 +202,6 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
           padding: EdgeInsets.symmetric(horizontal: s.rem(0.6875), vertical: s.rem(0.375)),
           decoration: BoxDecoration(
             color: bg, borderRadius: BorderRadius.circular(999),
-            boxShadow: t.isPaper ? const [BoxShadow(offset: Offset(0, 4), blurRadius: 16, color: Color(0x38000000))] : null,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min, spacing: s.rem(0.375),
@@ -220,13 +219,12 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
     );
   }
 
-  Widget _compactPreviewPill(EvTheme t, EvScale s, EvPanelPalette pal, Duration pos, String? chapter) {
-    final paper = pal.isPaper;
+  Widget _compactPreviewPill(EvTheme t, EvScale s, Duration pos, String? chapter) {
     final r = BorderRadius.circular(s.rem(0.7));
-    final bg = paper ? pal.paperCardBg : const Color(0xC71A1A20);
-    final border = paper ? pal.solidBorder : const Color(0x26FFFFFF);
-    final timeFg = paper ? pal.accent : _kWhite;
-    final chapFg = paper ? pal.ink : const Color(0xBFFFFFFF);
+    const bg = Color(0xC71A1A20);
+    const border = Color(0x26FFFFFF);
+    const timeFg = _kWhite;
+    const chapFg = Color(0xBFFFFFFF);
     final content = Container(
       key: const Key('ev_player_trick_compact'),
       padding: EdgeInsets.symmetric(
@@ -276,27 +274,25 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
           BoxShadow(
             offset: Offset(0, s.rem(0.6)),
             blurRadius: s.rem(2.0),
-            color: paper ? const Color.fromRGBO(0, 0, 0, 0.40) : const Color(0x66000000),
+            color: const Color(0x66000000),
           ),
         ],
       ),
       child: ClipRRect(
         borderRadius: r,
-        child: paper
-            ? content
-            : BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                child: content,
-              ),
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: content,
+        ),
       ),
     );
   }
 
-  Widget _previewCard(EvTheme t, EvScale s, EvPanelPalette pal, Duration pos, String? chapter) {
+  Widget _previewCard(EvTheme t, EvScale s, Duration pos, String? chapter) {
     final hasThumb = _thumb != null && !_thumbLoadFailed;
     final Widget body;
     if (!hasThumb) {
-      body = _compactPreviewPill(t, s, pal, pos, chapter);
+      body = _compactPreviewPill(t, s, pos, chapter);
     } else {
       final thumb = _thumb!;
       final r = s.rem(0.7);
@@ -316,86 +312,35 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
           },
         ),
       );
-      if (pal.isPaper) {
-        body = Container(
-          key: const Key('ev_player_trick_card'),
-          decoration: BoxDecoration(
-            color: pal.paperCardBg,
-            borderRadius: BorderRadius.circular(r),
-            border: Border.all(color: pal.solidBorder, width: 1.0),
-            boxShadow: [
-              BoxShadow(
-                offset: Offset(0, s.rem(0.6)),
-                blurRadius: s.rem(2.0),
-                color: const Color.fromRGBO(0, 0, 0, 0.40),
-              ),
-            ],
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              thumbImg,
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: s.rem(0.65), vertical: s.rem(0.45)),
-                child: Row(
-                  children: [
-                    Text(
-                      evFormatPlayerTime(pos),
-                      maxLines: 1,
-                      style: t
-                          .bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w700, color: pal.accent)
-                          .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-                    ),
-                    if (chapter != null && chapter.isNotEmpty) ...[
-                      SizedBox(width: s.rem(0.4)),
-                      Expanded(
-                        child: Text(
-                          chapter,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w500, color: pal.ink),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-        );
-      } else {
-        const sh = [Shadow(offset: Offset(0, 1), blurRadius: 4, color: Color(0xCC000000))];
-        body = Column(
-          key: const Key('ev_player_trick_card'),
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              decoration: BoxDecoration(
-                color: _kDarkBg, borderRadius: BorderRadius.circular(r),
-                border: Border.all(color: const Color(0xBFFFFFFF), width: 1.5),
-                boxShadow: [BoxShadow(offset: Offset(0, s.rem(1.0)), blurRadius: s.rem(2.0), color: const Color(0x80000000))],
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(math.max(0.0, r - 1.5)),
-                child: thumbImg,
-              ),
+      const sh = [Shadow(offset: Offset(0, 1), blurRadius: 4, color: Color(0xCC000000))];
+      body = Column(
+        key: const Key('ev_player_trick_card'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              color: _kDarkBg, borderRadius: BorderRadius.circular(r),
+              border: Border.all(color: const Color(0xBFFFFFFF), width: 1.5),
+              boxShadow: [BoxShadow(offset: Offset(0, s.rem(1.0)), blurRadius: s.rem(2.0), color: const Color(0x80000000))],
             ),
-            SizedBox(height: s.rem(0.5)),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(math.max(0.0, r - 1.5)),
+              child: thumbImg,
+            ),
+          ),
+          SizedBox(height: s.rem(0.5)),
+          Text(
+            evFormatPlayerTime(pos), maxLines: 1,
+            style: t.bodyStyle(s.rem(0.9375), fontWeight: FontWeight.w600, color: _kWhite)
+                .copyWith(fontFeatures: const [FontFeature.tabularFigures()], shadows: sh),
+          ),
+          if (chapter != null && chapter.isNotEmpty)
             Text(
-              evFormatPlayerTime(pos), maxLines: 1,
-              style: t.bodyStyle(s.rem(0.9375), fontWeight: FontWeight.w600, color: _kWhite)
-                  .copyWith(fontFeatures: const [FontFeature.tabularFigures()], shadows: sh),
+              chapter, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w500, color: const Color(0xBFFFFFFF)).copyWith(shadows: sh),
             ),
-            if (chapter != null && chapter.isNotEmpty)
-              Text(
-                chapter, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w500, color: const Color(0xBFFFFFFF)).copyWith(shadows: sh),
-              ),
-          ],
-        );
-      }
+        ],
+      );
     }
     return Align(
       alignment: Alignment.bottomCenter,
@@ -482,7 +427,7 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
                               child: IgnorePointer(
                                 child: AnimatedBuilder(
                                   animation: _auroraCtrl,
-                                  builder: (_, _) => CustomPaint(painter: _AuroraPainter(segs, _auroraCtrl.value, theme.isPaper)),
+                                  builder: (_, _) => CustomPaint(painter: _AuroraPainter(segs, _auroraCtrl.value)),
                                 ),
                               ),
                             ),
@@ -498,7 +443,7 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
                                     shape: BoxShape.circle, color: pal.scrubKnobBg,
                                     boxShadow: [
                                       BoxShadow(
-                                        spreadRadius: scale.rem(pal.isPaper ? 0.3 : 0.25),
+                                        spreadRadius: scale.rem(0.25),
                                         blurRadius: 0,
                                         color: pal.scrubKnobHalo,
                                       ),
@@ -531,7 +476,7 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
                       child: AnimatedOpacity(
                         opacity: hover != null ? 1.0 : 0.0,
                         duration: const Duration(milliseconds: 200), curve: EvCurves.soft,
-                        child: _previewCard(theme, scale, pal, pvPos, _chapterLabel(pvPos)),
+                        child: _previewCard(theme, scale, pvPos, _chapterLabel(pvPos)),
                       ),
                     ),
                   ),
@@ -600,25 +545,22 @@ class _ScrubTrackPainter extends CustomPainter {
 }
 
 class _AuroraPainter extends CustomPainter {
-  const _AuroraPainter(this.segments, this.phase, this.isPaper);
+  const _AuroraPainter(this.segments, this.phase);
   final List<(double, double)> segments;
   final double phase;
-  final bool isPaper;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (segments.isEmpty || size.width <= 0 || size.height <= 0) return;
-    final colors = isPaper
-        ? const [Color(0xFFD97757), Color(0xFFE8A88A), Color(0xFFD97757), Color(0xFFE8A88A)]
-        : const [Color(0xFF9F7BFF), Color(0xFF6FB8FF), Color(0xFF5FE0C0), Color(0xFF9F7BFF)];
+    const colors = [Color(0xFF9F7BFF), Color(0xFF6FB8FF), Color(0xFF5FE0C0), Color(0xFF9F7BFF)];
     final shift = -phase * size.width * 2;
     final shader = ui.Gradient.linear(
       Offset(shift, 0), Offset(shift + size.width * 3, 0),
       colors, const [0.0, 0.33, 0.66, 1.0], TileMode.repeated,
     );
     final glow = Paint()
-      ..color = isPaper ? const Color(0xB3D97757) : const Color(0xCC8C8CFF)
-      ..maskFilter = MaskFilter.blur(BlurStyle.normal, isPaper ? 4 : 5);
+      ..color = const Color(0xCC8C8CFF)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
     final fill = Paint()..shader = shader;
     for (final (s, e) in segments) {
       final rr = RRect.fromRectAndRadius(Rect.fromLTWH(s * size.width, 0, math.max(2.0, (e - s) * size.width), size.height), const Radius.circular(2));
@@ -629,7 +571,7 @@ class _AuroraPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_AuroraPainter o) {
-    if (o.phase != phase || o.isPaper != isPaper || o.segments.length != segments.length) return true;
+    if (o.phase != phase || o.segments.length != segments.length) return true;
     for (var i = 0; i < segments.length; i++) {
       if (o.segments[i] != segments[i]) return true;
     }

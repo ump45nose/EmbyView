@@ -302,6 +302,7 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
       _clearQuery();
       return;
     }
+    unawaited(_recordTerm(term));
     unawaited(_executeSearch(term, focusFirstResult: true));
   }
 
@@ -539,7 +540,18 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
     }
   }
 
+  Future<void> _recordTerm(String term) async {
+    final data = _boundData;
+    if (data == null || term.isEmpty) return;
+    try {
+      await data.recordSearchTerm(term);
+    } catch (_) {
+      /* History is best effort. */
+    }
+  }
+
   void _openMedia(MediaCard card) {
+    unawaited(_recordTerm(_activeQuery));
     _cancelVoiceIfActive();
     if (_playingCardId != null) {
       setState(() {
@@ -561,6 +573,7 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
   }
 
   void _openPerson(_SearchPersonEntry p) {
+    unawaited(_recordTerm(_activeQuery));
     _cancelVoiceIfActive();
     if (widget.onOpenPerson != null) {
       widget.onOpenPerson!(p.id, name: p.name, roleHint: p.role);

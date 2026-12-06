@@ -8,9 +8,6 @@ import 'package:moonfin/embyview/ui/player/learning/ev_learning_controller.dart'
 import 'package:moonfin/embyview/ui/player/learning/ev_word_details.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
-const _kPaperTerracotta = Color(0xFFD97757);
-const _kPaperDeep = Color(0xFFB5532F);
-
 /// Right-hand player panel 「学习」 tab: mask & playback controls, full-film
 /// scrollable bilingual dialogue with clickable words, film vocab list, and
 /// an embedded bottom AI lookup / sentence-explanation drawer.
@@ -200,9 +197,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
         borderRadius: BorderRadius.circular(s.rem(0.75)),
         border: Border.all(
           color: active
-              ? (pal.isPaper
-                    ? const Color(0xFFD1CFC5)
-                    : const Color.fromRGBO(255, 255, 255, 0.16))
+              ? const Color.fromRGBO(255, 255, 255, 0.16)
               : pal.cardBorder,
         ),
       ),
@@ -235,7 +230,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
           evPanelTap(
             key: const Key('ev_learning_panel_toggle_mode'),
             label: active ? '退出学习模式' : '开启学习模式',
-            focusRadius: BorderRadius.circular(pal.isPaper ? s.rem(0.5) : 999),
+            focusRadius: BorderRadius.circular(999),
             onTap: ctrl.toggleEnabled,
             child: Container(
               padding: EdgeInsets.symmetric(
@@ -243,15 +238,8 @@ class _EvLearningTabState extends State<EvLearningTab> {
                 vertical: s.rem(0.32),
               ),
               decoration: BoxDecoration(
-                color: active
-                    ? (pal.isPaper ? const Color(0xFFFFFFFF) : pal.ghostBg)
-                    : pal.primaryBg,
-                borderRadius: BorderRadius.circular(
-                  pal.isPaper ? s.rem(0.5) : 999,
-                ),
-                border: active && pal.isPaper
-                    ? Border.all(color: const Color(0xFFD1CFC5))
-                    : null,
+                color: active ? pal.ghostBg : pal.primaryBg,
+                borderRadius: BorderRadius.circular(999),
               ),
               child: Text(
                 active ? '退出' : '开启',
@@ -307,15 +295,6 @@ class _EvLearningTabState extends State<EvLearningTab> {
                         ? pal.segActiveBg
                         : evTransparent,
                     borderRadius: BorderRadius.circular(s.rem(0.5)),
-                    boxShadow: ctrl.maskMode == mode && pal.isPaper
-                        ? const [
-                            BoxShadow(
-                              offset: Offset(0, 1),
-                              blurRadius: 2,
-                              color: Color.fromRGBO(20, 20, 19, 0.10),
-                            ),
-                          ]
-                        : null,
                   ),
                   child: Text(
                     label,
@@ -506,11 +485,9 @@ class _EvLearningTabState extends State<EvLearningTab> {
       horizontalPadding: s.rem(0.6875),
       borderRadius: BorderRadius.circular(s.rem(0.625)),
       backgroundColor: pal.cardBg,
-      focusedBackgroundColor: pal.isPaper
-          ? const Color(0xFFFFFFFF)
-          : const Color.fromRGBO(255, 255, 255, 0.09),
+      focusedBackgroundColor: const Color.fromRGBO(255, 255, 255, 0.09),
       borderColor: pal.cardBorder,
-      accentColor: pal.isPaper ? _kPaperTerracotta : t.focusColor,
+      accentColor: t.focusColor,
       textColor: pal.ink,
       placeholderColor: pal.subInk,
       iconColor: pal.subInk,
@@ -606,11 +583,9 @@ class _EvLearningTabState extends State<EvLearningTab> {
       );
     }
 
-    final activeAccent = pal.isPaper ? _kPaperDeep : pal.ink;
-    final bookmarkColor = pal.isPaper ? _kPaperDeep : const Color(0xFFF5F5F7);
-    final savedUnderlineColor = pal.isPaper
-        ? _kPaperTerracotta
-        : const Color.fromRGBO(255, 255, 255, 0.55);
+    final activeAccent = pal.ink;
+    const bookmarkColor = Color(0xFFF5F5F7);
+    const savedUnderlineColor = Color.fromRGBO(255, 255, 255, 0.55);
 
     return ListView.separated(
       controller: _listScroll,
@@ -641,9 +616,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
             borderRadius: radius,
             border: Border.all(
               color: (isActive || isLoop)
-                  ? (pal.isPaper
-                        ? const Color(0xFFD9CFC6)
-                        : const Color.fromRGBO(255, 255, 255, 0.22))
+                  ? const Color.fromRGBO(255, 255, 255, 0.22)
                   : pal.cardBorder,
             ),
           ),
@@ -698,14 +671,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
                                   vertical: s.rem(0.0625),
                                 ),
                                 decoration: BoxDecoration(
-                                  color: pal.isPaper
-                                      ? const Color.fromRGBO(181, 83, 47, 0.14)
-                                      : const Color.fromRGBO(
-                                          255,
-                                          255,
-                                          255,
-                                          0.16,
-                                        ),
+                                  color: const Color.fromRGBO(255, 255, 255, 0.16),
                                   borderRadius: BorderRadius.circular(999),
                                 ),
                                 child: Text(
@@ -713,9 +679,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
                                   style: t.bodyStyle(
                                     s.font(0.75),
                                     fontWeight: FontWeight.w600,
-                                    color: pal.isPaper
-                                        ? _kPaperDeep
-                                        : const Color(0xFFFFFFFF),
+                                    color: const Color(0xFFFFFFFF),
                                   ),
                                 ),
                               ),
@@ -914,7 +878,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
       );
     }
 
-    final jumpColor = pal.isPaper ? _kPaperDeep : pal.ink;
+    final jumpColor = pal.ink;
 
     return ListView.separated(
       padding: EdgeInsets.only(bottom: s.rem(0.75)),
@@ -942,17 +906,11 @@ class _EvLearningTabState extends State<EvLearningTab> {
                       children: [
                         Text(
                           e.word,
-                          style: pal.isPaper
-                              ? t.serifStyle(
-                                  s.font(0.9375),
-                                  fontWeight: FontWeight.w600,
-                                  color: pal.ink,
-                                )
-                              : t.bodyStyle(
-                                  s.font(0.9375),
-                                  fontWeight: FontWeight.w700,
-                                  color: pal.ink,
-                                ),
+                          style: t.bodyStyle(
+                            s.font(0.9375),
+                            fontWeight: FontWeight.w700,
+                            color: pal.ink,
+                          ),
                         ),
                         if (e.phonetic.isNotEmpty)
                           Text(
@@ -1058,9 +1016,7 @@ class _EmbeddedLookupDrawer extends StatelessWidget {
     final word = controller.selectedWord;
     final saved =
         word != null && controller.isWordSaved(word, currentItemOnly: true);
-    final errColor = pal.isPaper
-        ? const Color(0xFFC8463A)
-        : const Color(0xFFFF8A80);
+    const errColor = Color(0xFFFF8A80);
 
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: s.rem(15.5)),
@@ -1068,14 +1024,10 @@ class _EmbeddedLookupDrawer extends StatelessWidget {
         key: const Key('ev_learning_embedded_lookup'),
         padding: EdgeInsets.all(s.rem(0.75)),
         decoration: BoxDecoration(
-          color: pal.isPaper
-              ? const Color(0xFFFFFFFF)
-              : const Color.fromRGBO(255, 255, 255, 0.07),
+          color: const Color.fromRGBO(255, 255, 255, 0.07),
           borderRadius: BorderRadius.circular(s.rem(0.875)),
           border: Border.all(
-            color: pal.isPaper
-                ? pal.cardBorder
-                : const Color.fromRGBO(255, 255, 255, 0.12),
+            color: const Color.fromRGBO(255, 255, 255, 0.12),
           ),
         ),
         child: SingleChildScrollView(
@@ -1183,17 +1135,11 @@ class _EmbeddedLookupDrawer extends StatelessWidget {
                             controller.wordResult?.lemma.isNotEmpty == true
                                 ? controller.wordResult!.lemma
                                 : (word ?? ''),
-                            style: pal.isPaper
-                                ? t.serifStyle(
-                                    s.font(1.125),
-                                    fontWeight: FontWeight.w600,
-                                    color: pal.ink,
-                                  )
-                                : t.bodyStyle(
-                                    s.font(1.0625),
-                                    fontWeight: FontWeight.w700,
-                                    color: pal.ink,
-                                  ),
+                            style: t.bodyStyle(
+                              s.font(1.0625),
+                              fontWeight: FontWeight.w700,
+                              color: pal.ink,
+                            ),
                           ),
                           if (controller.wordResult?.phonetic.isNotEmpty ==
                               true)
@@ -1256,9 +1202,7 @@ class _EmbeddedLookupDrawer extends StatelessWidget {
                           ),
                           decoration: BoxDecoration(
                             color: saved ? pal.ghostBg : pal.primaryBg,
-                            borderRadius: BorderRadius.circular(
-                              pal.isPaper ? s.rem(0.45) : 999,
-                            ),
+                            borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
                             saved ? '移出生词本' : '生词本',
@@ -1367,9 +1311,7 @@ class _EmbeddedLookupDrawer extends StatelessWidget {
                           ),
                           decoration: BoxDecoration(
                             color: pal.ghostBg,
-                            borderRadius: BorderRadius.circular(
-                              pal.isPaper ? s.rem(0.45) : 999,
-                            ),
+                            borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
                             '收藏金句',

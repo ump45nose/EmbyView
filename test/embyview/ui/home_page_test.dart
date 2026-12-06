@@ -685,11 +685,9 @@ void main() {
           findsOneWidget,
         );
 
-        // First recommendation: continue watching with resume ring + percentage + remaining time + logo + meta + badges.
-        expect(find.byKey(const Key('ev_hero_resume_ring')), findsOneWidget);
-        expect(find.descendant(of: heroFinder, matching: find.text('63%')), findsOneWidget);
-        expect(find.descendant(of: heroFinder, matching: find.text('继续观看')), findsOneWidget);
-        expect(find.descendant(of: heroFinder, matching: find.text('第 9 集 · 剩 9 分钟')), findsOneWidget);
+        // First recommendation: continue watching progress is embedded in primary button (no separate resume capsule).
+        expect(find.byKey(const Key('ev_hero_resume_ring')), findsNothing);
+        expect(find.byKey(const Key('ev_hero_reason')), findsNothing);
         expect(find.byKey(const ValueKey<String>('ev_hero_logo_home_test_logo_hero_resume')), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.byType(EvScoreBadge)), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.text('9.2')), findsOneWidget);
@@ -852,8 +850,8 @@ void main() {
         await tester.pumpAndSettle();
 
         // Hero still uses EvOnImage with light onImage ink even in paper theme.
-        final reasonCtx = tester.element(find.byKey(const Key('ev_hero_reason')));
-        final heroTheme = EvTheme.of(reasonCtx);
+        final metaCtx = tester.element(find.byKey(const Key('ev_hero_meta')));
+        final heroTheme = EvTheme.of(metaCtx);
         expect(heroTheme.isPaper, isTrue);
         expect(heroTheme.onImage, isTrue);
         expect(heroTheme.ink, const Color(0xFFF5F5F7));

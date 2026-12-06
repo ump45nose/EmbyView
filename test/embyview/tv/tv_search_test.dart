@@ -149,6 +149,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(data.searchCalls.last.text, '盗梦空间');
     expect(data.searchCalls.last.zoneId, 'anime');
+    expect(data.recordedSearchTerms, contains('盗梦空间'));
 
     // Clear button is visible in Paper theme with dark gray inkMuted icon (#3D3D3A).
     expect(find.byKey(const Key('ev_tv_search_clear')), findsOneWidget);

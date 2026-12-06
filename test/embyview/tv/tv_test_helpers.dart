@@ -83,7 +83,9 @@ class FakeTvData extends Fake implements EmbyViewData {
         ZoneTile(id: 'tv', name: '剧集', iconKey: 'nav_tv', colorSlot: 2, total: 40, unit: '部'),
       ];
   final List<ZoneTile> _zones;
+  final List<String> recordedSearchTerms = [];
   @override Future<List<ZoneTile>> zones() async => _zones;
+  @override Future<void> recordSearchTerm(String text) async => recordedSearchTerms.add(text);
 }
 
 class FakeTvIdle extends Fake implements IdleService {

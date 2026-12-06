@@ -101,12 +101,13 @@ class EvSettingsRow extends StatelessWidget {
     super.key,
     this.leading,
     required this.title,
+    this.titleWidget,
     this.subtitle,
     this.subtitleColor,
     this.bottom,
     this.trailing,
   });
-  final Widget? leading, bottom, trailing;
+  final Widget? leading, titleWidget, bottom, trailing;
   final String title;
   final String? subtitle;
   final Color? subtitleColor;
@@ -129,14 +130,15 @@ class EvSettingsRow extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    title,
-                    style: t.bodyStyle(
-                      s.font(1.0),
-                      fontWeight: FontWeight.w500,
-                      color: t.ink,
-                    ),
-                  ),
+                  titleWidget ??
+                      Text(
+                        title,
+                        style: t.bodyStyle(
+                          s.font(1.0),
+                          fontWeight: FontWeight.w500,
+                          color: t.ink,
+                        ),
+                      ),
                   if (subtitle != null && subtitle!.isNotEmpty) ...[
                     SizedBox(height: s.rem(0.25)),
                     Text(
@@ -519,6 +521,7 @@ class EvSettingsTextField extends StatelessWidget {
   const EvSettingsTextField({
     super.key,
     required this.controller,
+    this.focusNode,
     this.placeholder,
     this.obscureText = false,
     this.maxLength,
@@ -529,6 +532,7 @@ class EvSettingsTextField extends StatelessWidget {
   });
 
   final TextEditingController controller;
+  final FocusNode? focusNode;
   final String? placeholder;
   final bool obscureText;
   final int? maxLength;
@@ -542,6 +546,7 @@ class EvSettingsTextField extends StatelessWidget {
     final s = EvScale.of(context);
     return EvTextField(
       controller: controller,
+      focusNode: focusNode,
       placeholder: placeholder,
       obscureText: obscureText,
       maxLength: maxLength,

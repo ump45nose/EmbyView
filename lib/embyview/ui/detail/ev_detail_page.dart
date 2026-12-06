@@ -133,7 +133,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
     _ownsChrome = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      scope.shell.updateChrome(hideTabs: false, hideAvatar: true, showBack: true, clearTitlePlate: true, rightActions: const [], topFade: 0, scrolled: false);
+      scope.shell.updateChrome(hideTabs: false, hideAvatar: false, showBack: true, clearTitlePlate: true, rightActions: const [], topFade: 0, scrolled: false);
       scope.stage..setMode(EvStageMode.detail, detailNoBlur: false)..setScrollProgress(0)..setVeilLifted(false)..clearPreviewBackdrop();
     });
     unawaited(_loadAll());
@@ -1397,7 +1397,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
       (widget.onOpenItem ?? _scope?.shell.onOpenDetail)?.call(c.id);
     }
 
-    return Column(
+    final bodyColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         EvDetailHero(
@@ -1539,6 +1539,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
         EvDetailPeopleShelf(people: _people, onOpenPerson: _openPerson),
         EvDetailFactsSection(
           detail: d,
+          people: _people,
           seasons: _seasons,
           quality: effectiveQuality,
           subtitlesEnabled: subsOn,
@@ -1548,10 +1549,12 @@ class _EvDetailPageState extends State<EvDetailPage> {
           sampleEpisodeCode: nextUp.code,
           onOpenGenre: _openGenre,
           onOpenStudio: _openStudio,
+          onOpenPerson: _openPerson,
           onOpenExternalUrl: widget.onOpenExternalUrl,
           enableAnimations: widget.enableAnimations,
         ),
       ],
     );
+    return t.isPaper ? ColoredBox(color: t.bg, child: bodyColumn) : bodyColumn;
   }
 }

@@ -416,7 +416,7 @@ void main() {
       expect(tester.widget<EvDetailPage>(find.byType(EvDetailPage)).itemId, 'm1');
       final detailTopBar = tester.widget<EvTopBar>(find.byType(EvTopBar));
       expect(detailTopBar.hideTabs, isFalse);
-      expect(detailTopBar.hideAvatar, isTrue);
+      expect(detailTopBar.hideAvatar, isFalse);
       expect(detailTopBar.showBack, isTrue);
 
       // search?zone=movie&q=星际
@@ -437,7 +437,7 @@ void main() {
       await _pumpFrames(tester, 200);
       expect(find.byType(EvSettingsPage), findsOneWidget);
       final settingsTopBar = tester.widget<EvTopBar>(find.byType(EvTopBar));
-      expect(settingsTopBar.activeTabId, isNull);
+      expect(settingsTopBar.activeTabId, 'home');
       expect(settingsTopBar.showSearchTab, isTrue);
       expect(settingsTopBar.showBack, isTrue);
       expect(find.byKey(const Key('ev_zone_editor_dialog')), findsOneWidget);
@@ -507,7 +507,7 @@ void main() {
       expect(find.byType(EvStage), findsOneWidget);
       final topBar = tester.widget<EvTopBar>(find.byType(EvTopBar));
       expect(topBar.hideTabs, isFalse);
-      expect(topBar.hideAvatar, isTrue);
+      expect(topBar.hideAvatar, isFalse);
       expect(topBar.showBack, isTrue);
       expect(playback.preparedIds, contains('s1'));
       expect(immersion.playedThemes.any((t) => t?.id == 'theme_s1'), isTrue);

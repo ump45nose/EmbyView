@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' hide Page, ThemeMode;
 import 'package:flutter/services.dart';
@@ -732,10 +733,11 @@ void main() {
     var cardPlayCount = 0;
     var suppressed = false;
     final textController = TextEditingController();
-    final textFocus = FocusNode();
+    final textFocus = FocusNode(), cardFocus = FocusNode();
     addTearDown(() {
       textController.dispose();
       textFocus.dispose();
+      cardFocus.dispose();
     });
 
     await tester.pumpWidget(MaterialApp(
@@ -748,7 +750,7 @@ void main() {
             isSuppressed: () => suppressed,
             child: Column(
               children: [
-                EvCard(card: card, style: EvCardStyle.poster, width: 180, onPlay: () => cardPlayCount++),
+                EvCard(card: card, style: EvCardStyle.poster, width: 180, focusNode: cardFocus, onPlay: () => cardPlayCount++),
                 SizedBox(
                   width: 240,
                   child: EditableText(
@@ -789,6 +791,28 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await tester.pump();
     expect(controller.isOpen, isFalse);
+
+    // Hover fallback must not steal Space from the text field.
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(find.byType(EvCard)));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    expect(controller.isOpen, isFalse);
+
+    // No focused card, but the mouse is over one: Space opens QuickLook.
+    textFocus.unfocus();
+    await tester.pump();
+    expect(cardFocus.hasFocus, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(controller.current?.card.id, card.id);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await mouse.moveTo(const Offset(10, 850));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    expect(controller.isOpen, isFalse);
+    await mouse.removePointer();
 
     // 4. Unmount EvQuickLookHost -> restores original keyMessageHandler cleanly.
     await tester.pumpWidget(const SizedBox.shrink());

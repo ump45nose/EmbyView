@@ -34,6 +34,7 @@ import 'embyview.dart';
 import 'learning/ecdict_dictionary.dart';
 import 'learning/learning_service.dart';
 import 'playback/immersion.dart';
+import 'playback/playback_events.dart';
 import 'playback/moonfin_playback.dart';
 import 'playback/native_playback.dart';
 import 'playback/media3_native_playback.dart';
@@ -1433,9 +1434,20 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     );
   }
 
+  String? _stageFourActiveTabId() {
+    for (var i = _s4Stack.length - 1; i >= 0; i--) {
+      final e = _s4Stack[i].entry;
+      if (e is _S4Search) return 'search';
+      if (e is _S4Wall) {
+        final scope = e.query.scope;
+        if (scope is ZoneWallScope) return scope.zoneId;
+      }
+    }
+    return _shell.activeTabId;
+  }
+
   Widget _buildStageFourFrame(BuildContext context, _S4Entry entry) {
-    final isBareChrome = entry is _S4Detail || entry is _S4Collection || entry is _S4Person;
-    final hideTabs = entry is _S4Collection || entry is _S4Person;
+    final activeTabId = _stageFourActiveTabId();
     final page = switch (entry) {
       _S4Detail(:final id, :final itemId, :final openVersionPopover) => EvDetailPage(
         key: ValueKey('s4_detail_${id}_$itemId'), itemId: itemId,
@@ -1486,7 +1498,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                 Positioned.fill(child: EvStage(controller: _runtime.stage, immersion: _runtime.immersion)),
                 Positioned.fill(
                   child: ExcludeFocus(
-                    excluding: _avatarMenuOpen && entry is! _S4Users && !isBareChrome,
+                    excluding: _avatarMenuOpen && entry is! _S4Users,
                     child: page,
                   ),
                 ),
@@ -1494,17 +1506,17 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                   Positioned(left: 0, right: 0, top: 0, child: ListenableBuilder(
                     listenable: Listenable.merge([_shell, _runtime.stage]),
                     builder: (_, _) => EvTopBar(
-                      zones: _shell.zones, activeTabId: entry is _S4Search ? 'search' : null,
+                      zones: _shell.zones, activeTabId: activeTabId,
                       navigationStyle: _prefs.navigation, scrolled: _shell.scrolled, topFade: _shell.topFade,
                       onImageBackdrop: _runtime.stage.mode != EvStageMode.ambient && _runtime.stage.mode != EvStageMode.person, showBack: true,
                       rightActions: entry is _S4Wall ? _shell.rightActions : const [],
-                      hideTabs: hideTabs, hideAvatar: isBareChrome, showSearchTab: true,
+                      hideTabs: false, hideAvatar: false, showSearchTab: true,
                       currentProfile: _account.current, avatarMenuOpen: _avatarMenuOpen,
                       windowDragBuilder: _buildMacWindowDragArea, onSelectTab: _selectStageFourTab,
                       onBack: _popStageFour, onAvatarTap: _toggleAvatarMenu,
                     ),
                   )),
-                if (_avatarMenuOpen && entry is! _S4Users && !isBareChrome) ...[
+                if (_avatarMenuOpen && entry is! _S4Users) ...[
                   Positioned.fill(
                     child: EvModalScrim(
                       key: const Key('ev_avatar_menu_scrim'),
@@ -1971,6 +1983,13 @@ class EmbyViewEntry extends ChangeNotifier {
   late final Future<void> ready;
   late EmbyViewServices _services;
   EmbyViewSessionServices? _session;
+  PlaybackEventBus? _playbackEvents;
+
+  void _closePlaybackEvents() {
+    final events = _playbackEvents;
+    _playbackEvents = null;
+    if (events != null) unawaited(events.close());
+  }
   EmbyViewFailure? _failure;
   Future<void> _release = Future.value();
   String? _bindingKey;
@@ -1986,6 +2005,7 @@ class EmbyViewEntry extends ChangeNotifier {
   Future<void> releaseCurrentSession() {
     if (_closed) return _closeFuture ?? Future.value();
     _session?.invalidate?.call();
+    _closePlaybackEvents();
     final cancellingVoice = _cancelVoice();
     ++_revision;
     _bindingKey = null;
@@ -2022,6 +2042,7 @@ class EmbyViewEntry extends ChangeNotifier {
     final revision = ++_revision;
     _bindingKey = key;
     _session?.invalidate?.call();
+    _closePlaybackEvents();
     // Signed-out discovery and chooser updates must not cancel input in the
     // device's login screen. Revoke only at an authenticated binding boundary.
     final cancellingVoice = changingAccount ? _cancelVoice() : Future<void>.value();
@@ -2046,12 +2067,19 @@ class EmbyViewEntry extends ChangeNotifier {
           await created.dispose();
           return;
         }
+        final events = PlaybackEventBus(
+          created.data is BrowseCacheInvalidator
+              ? created.data as BrowseCacheInvalidator
+              : null,
+        );
+        _playbackEvents = events;
         final base = EmbyViewServices(
           preferences: _preferences,
           accounts: _accounts,
           sessionId: key,
           data: created.data,
           playback: created.playback,
+          playbackEvents: events,
           immersion: created.immersion,
           subtitles: created.subtitles,
           learning: created.learning,
@@ -2067,6 +2095,7 @@ class EmbyViewEntry extends ChangeNotifier {
             sessionId: key,
             data: created.data,
             playback: created.playback,
+            playbackEvents: events,
             immersion: created.immersion,
             subtitles: subtitles,
             learning: created.learning,
@@ -2083,6 +2112,7 @@ class EmbyViewEntry extends ChangeNotifier {
                     origin: origin,
                     art: art,
                     playback: created.playback,
+                    events: events,
                     builder: (innerCtx, session, {origin, art}) {
                       if (tvScope != null && EvTvScope.maybeOf(innerCtx) == null) {
                         return EvTvHoldScrollScope(
@@ -2118,6 +2148,7 @@ class EmbyViewEntry extends ChangeNotifier {
             },
           );
         } catch (_) {
+          _closePlaybackEvents();
           await created.dispose();
           rethrow;
         }
@@ -2157,6 +2188,7 @@ class EmbyViewEntry extends ChangeNotifier {
     _closed = true;
     ++_revision;
     _session?.invalidate?.call();
+    _closePlaybackEvents();
     final closingVoice = _voice?.close().catchError((_) {});
     await _subscription.cancel();
     _bindingKey = null;

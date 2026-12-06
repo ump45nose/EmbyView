@@ -307,6 +307,16 @@ class _EvTvAccountSettingsPaneState extends State<EvTvAccountSettingsPane> {
       if (snap.serverVersion?.isNotEmpty == true) 'Emby ${snap.serverVersion}', ?activeRouteLabel,
       if (snap.latencyMs != null) '${snap.latencyMs} ms',
     ].join(' · ');
+    final serverTitle = snap.connection == ConnectionState.unknown && (snap.serverName?.trim().isEmpty ?? true)
+        ? '未连接服务器'
+        : resolveServerDisplayName(
+            alias: widget.prefs.serverAliasFor(
+              serverId: snap.current?.serverId ?? snap.profiles.firstOrNull?.serverId,
+              serverName: snap.serverName,
+              serverAddress: snap.activeAddress?.url ?? snap.serverAddress,
+            ),
+            reportedName: snap.serverName,
+          );
     final profiles = snap.profiles.isNotEmpty ? snap.profiles : [if (snap.current != null) snap.current!];
 
     return Column(
@@ -322,7 +332,7 @@ class _EvTvAccountSettingsPaneState extends State<EvTvAccountSettingsPane> {
                 width: scale.dp(56), height: scale.dp(56), alignment: Alignment.center,
                 decoration: BoxDecoration(color: theme.fill2, borderRadius: BorderRadius.circular(scale.dp(14))),
                 child: EvIcon(EvIcons.server, size: scale.dp(28), color: theme.ink),
-              ), title: snap.serverName?.isNotEmpty == true ? snap.serverName! : '未连接服务器',
+              ), title: serverTitle,
               subtitle: serverMeta.isNotEmpty ? serverMeta : (activeUrl ?? '尚未配置服务器'),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,

@@ -40,144 +40,96 @@ Widget evPanelTap({
       : child,
 );
 
-/// Palette projection derived from [EvTheme] shared across all player chrome
-/// surfaces (control islands, popovers, bottom drawer, lock pill, toast,
-/// pause card, stats popover, learning lookup, and side panel).
+/// Fixed cinema palette shared across all player chrome surfaces (control
+/// islands, popovers, bottom drawer, lock pill, toast, pause card, stats
+/// popover, learning lookup, and side panel).
 class EvPanelPalette {
-  const EvPanelPalette._(this.theme);
-  factory EvPanelPalette.of(EvTheme theme) => EvPanelPalette._(theme);
+  const EvPanelPalette._();
+  factory EvPanelPalette.of(EvTheme _) => cinema;
 
-  static const cinema = EvPanelPalette._(EvTheme.cinema);
-  static const paper = EvPanelPalette._(EvTheme.paper);
-
-  final EvTheme theme;
-  bool get isPaper => theme.isPaper;
+  static const cinema = EvPanelPalette._();
 
   // Typography & semantic ink on floating surfaces
-  Color get ink => isPaper ? const Color(0xFF141413) : const Color(0xFFF5F5F7);
-  Color get ink2 =>
-      isPaper ? const Color(0xFF3D3D3A) : const Color.fromRGBO(245, 245, 247, 0.78);
-  Color get ink3 =>
-      isPaper ? const Color(0xFF66655F) : const Color.fromRGBO(245, 245, 247, 0.55);
-  Color get subInk =>
-      isPaper ? theme.ink3 : const Color.fromRGBO(255, 255, 255, 0.56);
+  Color get ink => const Color(0xFFF5F5F7);
+  Color get ink2 => const Color.fromRGBO(245, 245, 247, 0.78);
+  Color get ink3 => const Color.fromRGBO(245, 245, 247, 0.55);
+  Color get subInk => const Color.fromRGBO(255, 255, 255, 0.56);
 
   // Neutral fills & hairlines on floating surfaces
-  Color get line =>
-      isPaper ? const Color(0xFFE8E6DC) : const Color.fromRGBO(255, 255, 255, 0.12);
-  Color get fill =>
-      isPaper ? const Color.fromRGBO(20, 20, 19, 0.05) : const Color.fromRGBO(255, 255, 255, 0.08);
-  Color get fill2 =>
-      isPaper ? const Color(0xFFF0EEE6) : const Color.fromRGBO(255, 255, 255, 0.14);
+  Color get line => const Color.fromRGBO(255, 255, 255, 0.12);
+  Color get fill => const Color.fromRGBO(255, 255, 255, 0.08);
+  Color get fill2 => const Color.fromRGBO(255, 255, 255, 0.14);
 
-  // Accent tokens (terracotta on paper surfaces / video overlays; peach in cinema)
-  Color get accent => isPaper ? const Color(0xFFB5532F) : const Color(0xFFF3B48F);
-  Color get videoAccent => isPaper ? const Color(0xFFD97757) : const Color(0xFFF3B48F);
+  // Accent tokens
+  Color get accent => const Color(0xFFF3B48F);
+  Color get videoAccent => const Color(0xFFF3B48F);
 
   // Translucent glass pills (islands, round buttons, lock pill, toast)
-  Color get glassBg =>
-      isPaper ? const Color.fromRGBO(250, 249, 245, 0.92) : const Color.fromRGBO(30, 30, 36, 0.56);
-  Color get glassHoverBg =>
-      isPaper ? const Color.fromRGBO(250, 249, 245, 0.98) : const Color.fromRGBO(38, 38, 46, 0.72);
-  Color get glassActiveBg =>
-      isPaper ? const Color(0xFFFFFFFF) : const Color.fromRGBO(46, 46, 56, 0.82);
-  Color get glassBorder =>
-      isPaper ? const Color.fromRGBO(20, 20, 19, 0.08) : const Color.fromRGBO(255, 255, 255, 0.08);
-  Color get glassActiveBorder =>
-      isPaper ? const Color.fromRGBO(20, 20, 19, 0.16) : const Color.fromRGBO(255, 255, 255, 0.24);
-  Color get glassEdgeTop =>
-      isPaper ? const Color(0x00000000) : const Color.fromRGBO(255, 255, 255, 0.14);
+  Color get glassBg => const Color.fromRGBO(30, 30, 36, 0.56);
+  Color get glassHoverBg => const Color.fromRGBO(38, 38, 46, 0.72);
+  Color get glassActiveBg => const Color.fromRGBO(46, 46, 56, 0.82);
+  Color get glassBorder => const Color.fromRGBO(255, 255, 255, 0.08);
+  Color get glassActiveBorder => const Color.fromRGBO(255, 255, 255, 0.24);
+  Color get glassEdgeTop => const Color.fromRGBO(255, 255, 255, 0.14);
 
-  // Solid paper / dark popovers & drawers
-  Color get solidBg =>
-      isPaper ? const Color(0xFFFFFFFF) : const Color.fromRGBO(26, 26, 31, 0.95);
-  Color get solidBorder =>
-      isPaper ? const Color(0xFFE8E6DC) : const Color.fromRGBO(255, 255, 255, 0.10);
-  Color get paperCardBg =>
-      isPaper ? const Color(0xFFFAF9F5) : const Color.fromRGBO(26, 26, 31, 0.95);
-  double get blurSigma => isPaper ? 18.0 : 32.0;
+  // Solid dark popovers & drawers
+  Color get solidBg => const Color.fromRGBO(26, 26, 31, 0.95);
+  Color get solidBorder => const Color.fromRGBO(255, 255, 255, 0.10);
+  double get blurSigma => 32.0;
 
   // Player primary / active control fills
-  Color get playBtnBg => isPaper ? const Color(0xFFB5532F) : const Color(0xFFF5F5F7);
-  Color get playBtnHoverBg => isPaper ? const Color(0xFF9F4829) : const Color(0xFFFFFFFF);
-  Color get playBtnFg => isPaper ? const Color(0xFFFFFFFF) : const Color(0xFF0B0B0D);
-  Color get selectedChipBg =>
-      isPaper ? const Color(0xFF141413) : const Color.fromRGBO(255, 255, 255, 0.14);
-  Color get selectedChipFg =>
-      isPaper ? const Color(0xFFFAF9F5) : const Color(0xFFF5F5F7);
-  Color get speedSelectedBg =>
-      isPaper ? const Color(0xFF141413) : const Color(0xFFF5F5F7);
-  Color get speedSelectedFg =>
-      isPaper ? const Color(0xFFFAF9F5) : const Color(0xFF0B0B0D);
-  Color get seasonActiveBg =>
-      isPaper ? const Color(0xFFB5532F) : const Color(0xFFF5F5F7);
-  Color get seasonActiveFg =>
-      isPaper ? const Color(0xFFFFFFFF) : const Color(0xFF0B0B0D);
+  Color get playBtnBg => const Color(0xFFF5F5F7);
+  Color get playBtnHoverBg => const Color(0xFFFFFFFF);
+  Color get playBtnFg => const Color(0xFF0B0B0D);
+  Color get selectedChipBg => const Color.fromRGBO(255, 255, 255, 0.14);
+  Color get selectedChipFg => const Color(0xFFF5F5F7);
+  Color get speedSelectedBg => const Color(0xFFF5F5F7);
+  Color get speedSelectedFg => const Color(0xFF0B0B0D);
+  Color get seasonActiveBg => const Color(0xFFF5F5F7);
+  Color get seasonActiveFg => const Color(0xFF0B0B0D);
 
   // Volume & scrub bar tokens
-  Color get volTrackBg =>
-      isPaper ? const Color(0xFFE8E6DC) : const Color.fromRGBO(255, 255, 255, 0.25);
-  Color get volTrackFill =>
-      isPaper ? const Color(0xFF141413) : const Color(0xFFFFFFFF);
-  Color get scrubPlayed =>
-      isPaper ? const Color(0xFFD97757) : const Color(0xFFFFFFFF);
-  Color get scrubKnobBg =>
-      isPaper ? const Color(0xFFFAF9F5) : const Color(0xFFFFFFFF);
-  Color get scrubKnobHalo =>
-      isPaper ? const Color.fromRGBO(217, 119, 87, 0.35) : const Color.fromRGBO(255, 255, 255, 0.18);
+  Color get volTrackBg => const Color.fromRGBO(255, 255, 255, 0.25);
+  Color get volTrackFill => const Color(0xFFFFFFFF);
+  Color get scrubPlayed => const Color(0xFFFFFFFF);
+  Color get scrubKnobBg => const Color(0xFFFFFFFF);
+  Color get scrubKnobHalo => const Color.fromRGBO(255, 255, 255, 0.18);
 
   // Radii & drawer card tokens
-  double get popoverRadiusRem => isPaper ? 0.75 : 1.0;
-  double get drawerRadiusRem => isPaper ? 0.75 : 1.25;
-  double get drawerCardRadiusRem => isPaper ? 0.375 : 0.625;
-  Color get drawerActiveFrame =>
-      isPaper ? const Color(0xFF141413) : const Color(0xFFFFFFFF);
-  Color get drawerThumbBg =>
-      isPaper ? const Color(0xFFF0EEE6) : const Color(0xFF18181D);
-  Color get drawerThumbBorder =>
-      isPaper ? const Color(0xFFE8E6DC) : const Color.fromRGBO(255, 255, 255, 0.10);
-  Color get drawerThumbHoverBorder =>
-      isPaper ? const Color.fromRGBO(20, 20, 19, 0.35) : const Color.fromRGBO(255, 255, 255, 0.45);
+  double get popoverRadiusRem => 1.0;
+  double get drawerRadiusRem => 1.25;
+  double get drawerCardRadiusRem => 0.625;
+  Color get drawerActiveFrame => const Color(0xFFFFFFFF);
+  Color get drawerThumbBg => const Color(0xFF18181D);
+  Color get drawerThumbBorder => const Color.fromRGBO(255, 255, 255, 0.10);
+  Color get drawerThumbHoverBorder => const Color.fromRGBO(255, 255, 255, 0.45);
 
   List<BoxShadow> softShadow(EvScale s) => [
     BoxShadow(
-      offset: Offset(0, s.rem(isPaper ? 0.5 : 0.75)),
-      blurRadius: s.rem(isPaper ? 2.0 : 2.5),
-      color: Color.fromRGBO(0, 0, 0, isPaper ? 0.28 : 0.45),
+      offset: Offset(0, s.rem(0.75)),
+      blurRadius: s.rem(2.5),
+      color: const Color.fromRGBO(0, 0, 0, 0.45),
     ),
   ];
 
   // Side panel tokens
-  Color get cardBg =>
-      isPaper ? const Color(0xFFFFFFFF) : const Color.fromRGBO(255, 255, 255, 0.05);
-  Color get cardBorder =>
-      isPaper ? theme.line : const Color.fromRGBO(255, 255, 255, 0.08);
-  Color get rowHover =>
-      isPaper ? theme.fill2 : const Color.fromRGBO(255, 255, 255, 0.07);
-  Color get rowSelected =>
-      isPaper ? theme.fill2 : const Color.fromRGBO(255, 255, 255, 0.10);
-  Color get badgeBg =>
-      isPaper ? theme.fill2 : const Color.fromRGBO(255, 255, 255, 0.10);
-  Color get badgeFg =>
-      isPaper ? theme.ink2 : const Color.fromRGBO(255, 255, 255, 0.85);
-  Color get checkColor =>
-      isPaper ? const Color(0xFFB5532F) : const Color(0xFFFFFFFF);
-  Color get segBg =>
-      isPaper ? theme.fill2 : const Color.fromRGBO(255, 255, 255, 0.08);
-  Color get segActiveBg =>
-      isPaper ? const Color(0xFFFFFFFF) : const Color.fromRGBO(255, 255, 255, 0.18);
-  Color get segActiveFg => isPaper ? theme.ink : const Color(0xFFFFFFFF);
-  Color get segInactiveFg =>
-      isPaper ? theme.ink3 : const Color.fromRGBO(255, 255, 255, 0.72);
-  Color get primaryBg => theme.priBg;
-  Color get primaryFg => theme.priFg;
-  Color get ghostBg =>
-      isPaper ? theme.fill2 : const Color.fromRGBO(255, 255, 255, 0.10);
-  Color get ghostFg => isPaper ? theme.ink : const Color(0xFFFFFFFF);
-  Color get toggleOff =>
-      isPaper ? const Color(0xFFD1CFC5) : const Color.fromRGBO(255, 255, 255, 0.20);
-  Color get toggleOn =>
-      isPaper ? const Color(0xFFB5532F) : const Color(0xFF34C759);
+  Color get cardBg => const Color.fromRGBO(255, 255, 255, 0.05);
+  Color get cardBorder => const Color.fromRGBO(255, 255, 255, 0.08);
+  Color get rowHover => const Color.fromRGBO(255, 255, 255, 0.07);
+  Color get rowSelected => const Color.fromRGBO(255, 255, 255, 0.10);
+  Color get badgeBg => const Color.fromRGBO(255, 255, 255, 0.10);
+  Color get badgeFg => const Color.fromRGBO(255, 255, 255, 0.85);
+  Color get checkColor => const Color(0xFFFFFFFF);
+  Color get segBg => const Color.fromRGBO(255, 255, 255, 0.08);
+  Color get segActiveBg => const Color.fromRGBO(255, 255, 255, 0.18);
+  Color get segActiveFg => const Color(0xFFFFFFFF);
+  Color get segInactiveFg => const Color.fromRGBO(255, 255, 255, 0.72);
+  Color get primaryBg => EvTheme.cinema.priBg;
+  Color get primaryFg => EvTheme.cinema.priFg;
+  Color get ghostBg => const Color.fromRGBO(255, 255, 255, 0.10);
+  Color get ghostFg => const Color(0xFFFFFFFF);
+  Color get toggleOff => const Color.fromRGBO(255, 255, 255, 0.20);
+  Color get toggleOn => const Color(0xFF34C759);
 }
 
 /// Section heading (`h5`) inside the player side panel.
@@ -211,15 +163,15 @@ class EvPanelHairlineTag extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = EvTheme.of(context), s = EvScale.of(context), pal = EvPanelPalette.of(t);
+    final t = EvTheme.of(context), s = EvScale.of(context);
     return Container(
       height: s.rem(1.0625),
       padding: EdgeInsets.symmetric(horizontal: s.rem(0.35)),
       decoration: BoxDecoration(
-        color: pal.isPaper ? const Color(0xFFF0EEE6) : const Color(0x00000000),
+        color: const Color(0x00000000),
         borderRadius: BorderRadius.circular(s.rem(0.25)),
         border: Border.all(
-          color: pal.isPaper ? const Color(0xFFE2DFD4) : const Color.fromRGBO(245, 245, 247, 0.22),
+          color: const Color.fromRGBO(245, 245, 247, 0.22),
         ),
       ),
       child: Center(
@@ -232,12 +184,93 @@ class EvPanelHairlineTag extends StatelessWidget {
               .bodyStyle(
                 s.font(0.6875),
                 fontWeight: FontWeight.w600,
-                color: pal.isPaper ? const Color(0xFF3D3D3A) : const Color.fromRGBO(245, 245, 247, 0.84),
+                color: const Color.fromRGBO(245, 245, 247, 0.84),
                 height: 1.0,
               )
               .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
         ),
       ),
+    );
+  }
+}
+
+/// Track title row with optional ordinal badge (`1`, `2`, `3`) for duplicate
+/// tracks sharing language/format/source and optional extra descriptor
+/// (`SDH`, `简体`, `Commentary`, etc.).
+class EvTrackTitleRow extends StatelessWidget {
+  const EvTrackTitleRow({
+    super.key,
+    required this.title,
+    this.ordinal,
+    this.extra,
+    required this.fontSize,
+    this.fontWeight = FontWeight.w400,
+  });
+
+  final String title;
+  final int? ordinal;
+  final String? extra;
+  final double fontSize;
+  final FontWeight fontWeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = EvTheme.of(context), s = EvScale.of(context), pal = EvPanelPalette.of(t);
+    final hasOrdinal = ordinal != null;
+    final hasExtra = extra != null && extra!.isNotEmpty;
+    if (!hasOrdinal && !hasExtra) {
+      return Text(
+        title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: t.bodyStyle(fontSize, fontWeight: fontWeight, color: pal.ink),
+      );
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          flex: hasExtra ? 0 : 1,
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: t.bodyStyle(fontSize, fontWeight: fontWeight, color: pal.ink),
+          ),
+        ),
+        if (hasOrdinal) ...[
+          SizedBox(width: s.rem(0.4)),
+          Container(
+            constraints: BoxConstraints(minWidth: s.rem(1.375)),
+            height: s.rem(1.25),
+            padding: EdgeInsets.symmetric(horizontal: s.rem(0.375)),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: pal.fill2,
+              borderRadius: BorderRadius.circular(s.rem(0.375)),
+            ),
+            child: Text(
+              '$ordinal',
+              maxLines: 1,
+              softWrap: false,
+              style: t
+                  .bodyStyle(s.font(0.8125), fontWeight: FontWeight.w700, color: pal.ink2, height: 1.0)
+                  .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+            ),
+          ),
+        ],
+        if (hasExtra) ...[
+          SizedBox(width: s.rem(0.4)),
+          Flexible(
+            child: Text(
+              extra!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.bodyStyle(fontSize, fontWeight: FontWeight.w500, color: pal.ink2),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -248,6 +281,7 @@ class EvPanelTrackRow extends StatelessWidget {
     super.key,
     required this.badge,
     required this.title,
+    this.titleWidget,
     this.subtitle,
     this.subtitleWidget,
     required this.selected,
@@ -257,6 +291,7 @@ class EvPanelTrackRow extends StatelessWidget {
 
   final Widget badge;
   final String title;
+  final Widget? titleWidget;
   final String? subtitle;
   final Widget? subtitleWidget;
   final bool selected;
@@ -287,7 +322,8 @@ class EvPanelTrackRow extends StatelessWidget {
             SizedBox(width: s.rem(0.75)),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.font(1.0), fontWeight: selected ? FontWeight.w600 : FontWeight.w400, color: pal.ink)),
+                titleWidget ??
+                    Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.font(1.0), fontWeight: selected ? FontWeight.w600 : FontWeight.w400, color: pal.ink)),
                 if (subtitleWidget != null)
                   Padding(
                     padding: EdgeInsets.only(top: s.rem(0.1875)),
@@ -363,7 +399,7 @@ class _EvPanelButtonState extends State<EvPanelButton> {
                   height: s.rem(2.375), padding: EdgeInsets.symmetric(horizontal: s.rem(1.0)),
                   decoration: BoxDecoration(
                     color: widget.primary ? pal.primaryBg : pal.ghostBg,
-                    borderRadius: BorderRadius.circular(pal.isPaper ? s.rem(0.625) : 999),
+                    borderRadius: BorderRadius.circular(999),
                     border: _foc ? Border.all(color: t.focusColor, width: 1.5) : null,
                   ),
                   child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -427,7 +463,7 @@ class _EvPlayerPanelState extends State<EvPlayerPanel> {
   String get _tab => widget.activeTab == 'pic' ? 'video' : widget.activeTab;
 
   Widget _header(EvTheme t, EvScale s, EvPanelPalette pal) {
-    final dimFg = pal.isPaper ? pal.subInk : const Color.fromRGBO(255, 255, 255, 0.62);
+    const dimFg = Color.fromRGBO(255, 255, 255, 0.62);
     return Padding(
       padding: EdgeInsets.fromLTRB(s.rem(1.125), s.rem(1.125), s.rem(1.125), s.rem(0.75)),
       child: Row(children: [
@@ -435,7 +471,7 @@ class _EvPlayerPanelState extends State<EvPlayerPanel> {
           child: Container(
             padding: EdgeInsets.all(s.rem(0.2)),
             decoration: BoxDecoration(
-              color: pal.isPaper ? const Color(0xFFF0EEE6) : const Color.fromRGBO(255, 255, 255, 0.07),
+              color: const Color.fromRGBO(255, 255, 255, 0.07),
               borderRadius: BorderRadius.circular(s.rem(0.8125)),
             ),
             child: Row(
@@ -455,16 +491,14 @@ class _EvPlayerPanelState extends State<EvPlayerPanel> {
                           height: s.rem(2.125),
                           padding: EdgeInsets.symmetric(horizontal: s.rem(0.55)),
                           decoration: BoxDecoration(
-                            color: pal.isPaper ? const Color(0xFFFFFFFF) : const Color.fromRGBO(255, 255, 255, 0.16),
+                            color: const Color.fromRGBO(255, 255, 255, 0.16),
                             borderRadius: BorderRadius.circular(s.rem(0.625)),
                             border: focused ? Border.all(color: t.focusColor, width: 1.5) : null,
-                            boxShadow: [
+                            boxShadow: const [
                               BoxShadow(
-                                offset: const Offset(0, 1),
-                                blurRadius: pal.isPaper ? 3 : 4,
-                                color: pal.isPaper
-                                    ? const Color.fromRGBO(20, 20, 19, 0.12)
-                                    : const Color.fromRGBO(0, 0, 0, 0.25),
+                                offset: Offset(0, 1),
+                                blurRadius: 4,
+                                color: Color.fromRGBO(0, 0, 0, 0.25),
                               ),
                             ],
                           ),
@@ -506,9 +540,7 @@ class _EvPlayerPanelState extends State<EvPlayerPanel> {
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
                           color: hovered
-                              ? (pal.isPaper
-                                    ? const Color.fromRGBO(20, 20, 19, 0.06)
-                                    : const Color.fromRGBO(255, 255, 255, 0.08))
+                              ? const Color.fromRGBO(255, 255, 255, 0.08)
                               : evTransparent,
                           borderRadius: BorderRadius.circular(s.rem(0.625)),
                           border: focused ? Border.all(color: t.focusColor, width: 1.5) : null,
@@ -537,7 +569,7 @@ class _EvPlayerPanelState extends State<EvPlayerPanel> {
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: hov
-                  ? (pal.isPaper ? const Color(0xFFF0EEE6) : const Color.fromRGBO(255, 255, 255, 0.12))
+                  ? const Color.fromRGBO(255, 255, 255, 0.12)
                   : evTransparent,
               border: foc ? Border.all(color: t.focusColor, width: 1.5) : null,
             ),
@@ -594,23 +626,22 @@ class _EvPlayerPanelState extends State<EvPlayerPanel> {
             transform: widget.open ? Matrix4.identity() : (Matrix4.translationValues(panelW + s.rem(2.0), 0, 0)..multiply(Matrix4.diagonal3Values(0.98, 0.98, 1.0))),
             decoration: BoxDecoration(
               borderRadius: radius,
-              boxShadow: [BoxShadow(offset: Offset(0, s.rem(pal.isPaper ? 0.5 : 1.0)), blurRadius: s.rem(pal.isPaper ? 2.0 : 3.0), color: Color.fromRGBO(0, 0, 0, pal.isPaper ? 0.25 : 0.40))],
+              boxShadow: [BoxShadow(offset: Offset(0, s.rem(1.0)), blurRadius: s.rem(3.0), color: const Color.fromRGBO(0, 0, 0, 0.40))],
             ),
             child: TickerMode(
               enabled: widget.open,
               child: ClipRRect(
                 borderRadius: radius,
                 child: BackdropFilter(
-                  filter: ui.ImageFilter.blur(sigmaX: pal.isPaper ? 30 : 40, sigmaY: pal.isPaper ? 30 : 40),
+                  filter: ui.ImageFilter.blur(sigmaX: 40, sigmaY: 40),
                   child: DecoratedBox(
                     decoration: BoxDecoration(
-                      color: pal.isPaper ? const Color.fromRGBO(250, 249, 245, 0.94) : const Color.fromRGBO(26, 26, 31, 0.78),
+                      color: const Color.fromRGBO(26, 26, 31, 0.78),
                       borderRadius: radius,
-                      border: Border.all(color: pal.isPaper ? const Color.fromRGBO(20, 20, 19, 0.08) : const Color.fromRGBO(255, 255, 255, 0.07)),
+                      border: Border.all(color: const Color.fromRGBO(255, 255, 255, 0.07)),
                     ),
                     child: Stack(children: [
-                      if (!pal.isPaper)
-                        const Positioned(left: 1, right: 1, top: 0, height: 1, child: IgnorePointer(child: ColoredBox(color: Color.fromRGBO(255, 255, 255, 0.14)))),
+                      const Positioned(left: 1, right: 1, top: 0, height: 1, child: IgnorePointer(child: ColoredBox(color: Color.fromRGBO(255, 255, 255, 0.14)))),
                       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                         _header(t, s, pal),
                         Expanded(

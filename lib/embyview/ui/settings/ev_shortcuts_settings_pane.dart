@@ -207,11 +207,6 @@ class _EvShortcutsSettingsPaneState extends State<EvShortcutsSettingsPane> {
       ShortcutAction.nextEpisode,
       ShortcutAction.toggleSubtitleMenu,
       ShortcutAction.toggleAudioMenu,
-      ShortcutAction.speedDown,
-      ShortcutAction.speedUp,
-      ShortcutAction.speedReset,
-      ShortcutAction.previousCue,
-      ShortcutAction.nextCue,
       ShortcutAction.volumeUp,
       ShortcutAction.volumeDown,
       ShortcutAction.toggleMute,
@@ -219,9 +214,16 @@ class _EvShortcutsSettingsPaneState extends State<EvShortcutsSettingsPane> {
       ShortcutAction.toggleLearningMode,
       ShortcutAction.toggleScreenLock,
     ];
+    const speedActions = [
+      ShortcutAction.speedDown,
+      ShortcutAction.speedUp,
+      ShortcutAction.speedReset,
+    ];
     const learningActions = [
-      ShortcutAction.learningPeek,
+      ShortcutAction.previousCue,
+      ShortcutAction.nextCue,
       ShortcutAction.learningLoopCue,
+      ShortcutAction.learningPeek,
       ShortcutAction.learningCycleMask,
       ShortcutAction.learningAutoPause,
       ShortcutAction.learningWordFocus,
@@ -263,6 +265,13 @@ class _EvShortcutsSettingsPaneState extends State<EvShortcutsSettingsPane> {
           title: '播放',
           children: [
             for (final action in playbackActions)
+              _buildConfigurableRow(t, s, action, shortcuts),
+          ],
+        ),
+        EvSettingsGroup(
+          title: '倍速',
+          children: [
+            for (final action in speedActions)
               _buildConfigurableRow(t, s, action, shortcuts),
           ],
         ),

@@ -173,12 +173,12 @@ void main() {
     });
     tearDown(() => messenger.setMockMethodCallHandler(folderChannel, null));
 
-    test('defaults to always for legacy configs and persists all modes', () async {
+    test('defaults to bufferingOnly for legacy configs and persists all modes', () async {
       SharedPreferences.setMockInitialValues({
         'embyview.machine.v1': '{"theme":"cinema","readAheadBytes":268435456}',
       });
       var prefs = await MachinePreferences.open();
-      expect(prefs.current.downloadSpeedDisplay, DownloadSpeedDisplayMode.always);
+      expect(prefs.current.downloadSpeedDisplay, DownloadSpeedDisplayMode.bufferingOnly);
 
       await prefs.update(
         prefs.current.copyWith(
@@ -204,12 +204,19 @@ void main() {
       expect(prefs.current.downloadSpeedDisplay, DownloadSpeedDisplayMode.off);
       await prefs.close();
 
-      // Unrecognized persisted value falls back safely to default (always).
+      SharedPreferences.setMockInitialValues({
+        'embyview.machine.v1': '{"downloadSpeedDisplay":"always"}',
+      });
+      prefs = await MachinePreferences.open();
+      expect(prefs.current.downloadSpeedDisplay, DownloadSpeedDisplayMode.always);
+      await prefs.close();
+
+      // Unrecognized persisted value falls back safely to default (bufferingOnly).
       SharedPreferences.setMockInitialValues({
         'embyview.machine.v1': '{"downloadSpeedDisplay":"unknownMode"}',
       });
       prefs = await MachinePreferences.open();
-      expect(prefs.current.downloadSpeedDisplay, DownloadSpeedDisplayMode.always);
+      expect(prefs.current.downloadSpeedDisplay, DownloadSpeedDisplayMode.bufferingOnly);
       await prefs.close();
     });
   });
