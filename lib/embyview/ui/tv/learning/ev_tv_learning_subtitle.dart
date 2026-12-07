@@ -68,19 +68,11 @@ class _EvTvLearningSubtitleState extends State<EvTvLearningSubtitle> {
         c.subtitleSafeInsetsDu,
         c.subtitleBottomOverrideDu,
         c.subtitleFontScale,
-        _learn.displayCue,
-        _learn.maskMode,
-        _learn.peeking,
-        _learn.wordSelectActive,
-        _learn.focusedWordIndex,
-        _learn.lookup,
-        _learn.vocabVersion,
-        _learn.vocabOpen,
-        _learn.singleRepeatEnabled,
-        _learn.loopingCueId,
+        _learn,
       ]),
       builder: (_, _) {
-        final cue = _learn.displayCue.value;
+        final st = _learn.state;
+        final cue = _learn.displayCue;
         final surf = c.surface.value;
         final isPersonModal =
             surf.kind == EvTvSurfaceKind.modal && surf.modalKind == EvTvModalKind.person;
@@ -91,16 +83,16 @@ class _EvTvLearningSubtitleState extends State<EvTvLearningSubtitle> {
             c.hasActiveScrub ||
             c.hasOpenDrawer ||
             isPersonModal ||
-            _learn.vocabOpen.value) {
+            st.notebookOpen) {
           return const SizedBox.shrink();
         }
 
         final fScale = c.subtitleFontScale.value;
-        final mask = _learn.maskMode.value;
-        final selecting = _learn.wordSelectActive.value;
+        final mask = st.maskMode;
+        final selecting = _learn.wordSelectActive;
         final isDictModal =
             surf.kind == EvTvSurfaceKind.modal && surf.modalKind == EvTvModalKind.dict;
-        final peek = _learn.peeking.value || selecting;
+        final peek = st.peeking || selecting;
         final blindMasked = mask == LearningMaskMode.blind && !peek;
         final zhMasked =
             (mask == LearningMaskMode.foreignOnly || mask == LearningMaskMode.blind) && !peek;
@@ -113,7 +105,7 @@ class _EvTvLearningSubtitleState extends State<EvTvLearningSubtitle> {
             surf.kind == EvTvSurfaceKind.bottomPopup;
         final boxed = selecting ||
             surf.kind == EvTvSurfaceKind.leftPanel ||
-            _learn.loopingCueId.value == cue.id;
+            st.loopingCue?.id == cue.id;
         final bottomDu = c.subtitleBottomOverrideDu.value ??
             (selecting ? 64.0 : (showControls ? 226.0 : 88.0));
 
@@ -133,8 +125,8 @@ class _EvTvLearningSubtitleState extends State<EvTvLearningSubtitle> {
                 : theme.bodyStyle(foreignSize, fontWeight: FontWeight.w600, color: _kWhite, height: 1.25))
             .copyWith(shadows: textShadows);
 
-        final lookedNorm = isDictModal && _learn.lookup.value != null
-            ? normalizeLearningWord(_learn.lookup.value!.word)
+        final lookedNorm = isDictModal && st.selectedWord != null
+            ? normalizeLearningWord(st.selectedWord!)
             : '';
 
         var wordCursor = 0;
@@ -147,9 +139,9 @@ class _EvTvLearningSubtitleState extends State<EvTvLearningSubtitle> {
           }
           final wIdx = wordCursor++;
           final norm = normalizeLearningWord(tok.lookupWord ?? tok.text);
-          final focused = selecting && wIdx == _learn.focusedWordIndex.value;
+          final focused = selecting && wIdx == _learn.focusedWordIndex;
           final looked = isDictModal && lookedNorm.isNotEmpty && norm == lookedNorm;
-          final saved = _learn.isWordSaved(tok.lookupWord ?? tok.text);
+          final saved = _learn.logic.isWordSaved(tok.lookupWord ?? tok.text, currentItemOnly: true);
           final activeBg = focused && !isDictModal
               ? _kWhite
               : (focused || looked

@@ -10,6 +10,7 @@ class _FakeLearning implements EmbyViewLearning {
   final List<VocabEntry> _entries;
   EmbyViewFailure? aiFailure;
   Completer<WordLookupResult?>? delayedFast;
+  Completer<void>? saveGate;
   bool missLocal = false;
   final _ctrl = StreamController<List<VocabEntry>>.broadcast(sync: true);
   final List<String> fastLookups = [], aiLookups = [], spokenWords = [];
@@ -113,6 +114,7 @@ class _FakeLearning implements EmbyViewLearning {
 
   @override
   Future<VocabEntry> saveVocab(VocabEntry entry) async {
+    await saveGate?.future;
     _entries.removeWhere(
       (e) =>
           e.id == entry.id ||
@@ -978,4 +980,174 @@ void main() {
       expect(hang.gate.isCompleted, false);
     },
   );
+
+  test('switching primary subtitle track discards stale in-flight lookup and AI results', () async {
+    service.delayedFast = Completer<WordLookupResult?>();
+    session.snapshot = const PlaybackSnapshot(
+      generation: 1,
+      target: PlayTarget(itemId: 'film1'),
+      phase: PlaybackPhase.playing,
+      position: Duration(seconds: 11),
+      subtitleTracks: [
+        PlaybackTrack(
+          id: 'en1',
+          name: 'English 1',
+          language: 'en',
+          source: PlaybackTrackSource.embedded,
+        ),
+        PlaybackTrack(
+          id: 'en2',
+          name: 'English 2',
+          language: 'en',
+          source: PlaybackTrackSource.embedded,
+        ),
+      ],
+      selectedSubtitleId: 'en1',
+    );
+    session.events.add(session.snapshot);
+
+    final pending = logic.lookupWordInCue('ridge', cue);
+    session.snapshot = const PlaybackSnapshot(
+      generation: 1,
+      target: PlayTarget(itemId: 'film1'),
+      phase: PlaybackPhase.playing,
+      position: Duration(seconds: 11),
+      subtitleTracks: [
+        PlaybackTrack(
+          id: 'en1',
+          name: 'English 1',
+          language: 'en',
+          source: PlaybackTrackSource.embedded,
+        ),
+        PlaybackTrack(
+          id: 'en2',
+          name: 'English 2',
+          language: 'en',
+          source: PlaybackTrackSource.embedded,
+        ),
+      ],
+      selectedSubtitleId: 'en2',
+    );
+    session.events.add(session.snapshot);
+
+    service.delayedFast!.complete(
+      const WordLookupResult(
+        word: 'ridge',
+        lemma: 'ridge',
+        phonetic: '/rɪdʒ/',
+        partOfSpeech: 'n.',
+        contextMeaning: '山脊',
+        commonMeaning: '山脊',
+        isFastLocal: true,
+      ),
+    );
+    await pending;
+    await flush();
+
+    expect(logic.state.selectedWord, isNull);
+    expect(logic.state.wordResult, isNull);
+    expect(service.aiLookups, isEmpty);
+  });
+
+  test('switching primary subtitle track during a word save does not leave the word stuck saving', () async {
+    PlaybackSnapshot onTrack(String id) => PlaybackSnapshot(
+      generation: 1,
+      target: const PlayTarget(itemId: 'film1'),
+      phase: PlaybackPhase.playing,
+      position: const Duration(seconds: 11),
+      subtitleTracks: const [
+        PlaybackTrack(
+          id: 'en1',
+          name: 'English 1',
+          language: 'en',
+          source: PlaybackTrackSource.embedded,
+        ),
+        PlaybackTrack(
+          id: 'en2',
+          name: 'English 2',
+          language: 'en',
+          source: PlaybackTrackSource.embedded,
+        ),
+      ],
+      selectedSubtitleId: id,
+    );
+    session.snapshot = onTrack('en1');
+    session.events.add(session.snapshot);
+    await logic.lookupWordInCue('ridge', cue);
+    await flush();
+
+    service.saveGate = Completer<void>();
+    final saving = logic.saveCurrentWord();
+    await flush();
+    expect(logic.state.savingWord, isTrue);
+    session.snapshot = onTrack('en2');
+    session.events.add(session.snapshot);
+    service.saveGate!.complete();
+    service.saveGate = null;
+    await saving;
+    await flush();
+    expect(service.vocab.map((e) => e.normalizedWord), ['ridge']);
+
+    await logic.lookupWordInCue('ridge', cue);
+    await flush();
+    expect(logic.state.savingWord, isFalse);
+    await logic.saveCurrentWord();
+    await flush();
+    expect(service.vocab, isEmpty);
+  });
+
+  test('TV opt-out switches suppress unshown auto-enable, auto-pair, auto-translate and auto-AI requests', () async {
+    logic.dispose();
+    session.calls.clear();
+    service.aiLookups.clear();
+    session.snapshot = const PlaybackSnapshot(
+      generation: 1,
+      target: PlayTarget(itemId: 'film1'),
+      phase: PlaybackPhase.playing,
+      position: Duration(seconds: 11),
+      subtitleTracks: [
+        PlaybackTrack(
+          id: 'en',
+          name: 'English',
+          language: 'en',
+          source: PlaybackTrackSource.embedded,
+        ),
+        PlaybackTrack(
+          id: 'zh',
+          name: '中文',
+          language: 'zh',
+          source: PlaybackTrackSource.embedded,
+        ),
+      ],
+      selectedSubtitleId: 'en',
+    );
+    logic = LearningLogic(
+      services: EmbyViewServices(
+        preferences: prefs,
+        accounts: _Accounts(),
+        learning: service,
+      ),
+      session: session,
+      subtitlePanel: panel,
+      manageNativeCapture: false,
+      autoEnableOnForeign: false,
+      autoPairBilingualTrack: false,
+      autoTranslateBilingual: false,
+      autoAiSupplement: false,
+    );
+    expect(logic.state.enabled, isFalse);
+    logic.setEnabled(true);
+    expect(session.calls, isEmpty);
+
+    await logic.lookupWordInCue('ridge', cue);
+    await flush();
+    expect(logic.state.wordResult?.lemma, 'ridge');
+    expect(logic.state.aiSupplement, isNull);
+    expect(service.aiLookups, isEmpty);
+
+    // Explicit AI request still works on demand.
+    await logic.requestAiExplain();
+    expect(logic.state.aiSupplement, isNotNull);
+    expect(service.aiLookups, ['ridge']);
+  });
 }

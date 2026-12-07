@@ -3,8 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/learning/learning_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
-import 'package:moonfin/embyview/ui/player/learning/ev_learning_controller.dart';
 import 'package:moonfin/embyview/ui/player/learning/ev_word_details.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
@@ -28,7 +28,7 @@ class EvLearningSubtitleOverlay extends StatelessWidget {
     this.onOpenLearningPanel,
   });
 
-  final EvLearningController controller;
+  final LearningLogic controller;
   final bool controlsVisible;
   final bool panelOpen;
   final double? bottomOffset;
@@ -45,21 +45,22 @@ class EvLearningSubtitleOverlay extends StatelessWidget {
       listenable: controller,
       builder: (context, _) {
         final ctrl = controller;
-        if (!ctrl.enabled || creditsActive || scrubHovering || hidden) {
+        final st = ctrl.state;
+        if (!st.enabled || creditsActive || scrubHovering || hidden) {
           return const SizedBox.shrink();
         }
-        final cue = ctrl.displayCue;
-        if (cue == null && !ctrl.hasLookupOpen) {
+        final cue = st.displayCue;
+        if (cue == null && !st.hasLookupOpen) {
           return const SizedBox.shrink();
         }
         final showCueBox = cue != null &&
-            !(ctrl.maskMode == LearningMaskMode.blind &&
-                !ctrl.peeking &&
-                !ctrl.wordFocusActive &&
+            !(st.maskMode == LearningMaskMode.blind &&
+                !st.peeking &&
+                !st.wordFocusActive &&
                 // The open lookup reveals only its own sentence; blind
                 // listening continues for later lines while it stays open.
-                !(ctrl.hasLookupOpen && ctrl.selectedCue?.id == cue.id));
-        if (!showCueBox && (panelOpen || !ctrl.hasLookupOpen)) {
+                !(st.hasLookupOpen && st.selectedCue?.id == cue.id));
+        if (!showCueBox && (panelOpen || !st.hasLookupOpen)) {
           return const SizedBox.shrink();
         }
         final theme = EvTheme.of(context);
@@ -78,7 +79,7 @@ class EvLearningSubtitleOverlay extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (!panelOpen && ctrl.hasLookupOpen)
+              if (!panelOpen && st.hasLookupOpen)
                 Padding(
                   padding: EdgeInsets.only(bottom: scale.rem(0.75)),
                   child: _FloatingLookupCard(
@@ -113,7 +114,7 @@ class _InteractiveCueBox extends StatefulWidget {
   });
 
   final BilingualCue cue;
-  final EvLearningController controller;
+  final LearningLogic controller;
   final EvTheme theme;
   final EvScale scale;
 
@@ -137,10 +138,11 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
   Widget build(BuildContext context) {
     final cue = widget.cue;
     final controller = widget.controller;
+    final st = controller.state;
     final theme = widget.theme;
     final scale = widget.scale;
-    final mask = controller.maskMode;
-    final revealAll = controller.peeking;
+    final mask = st.maskMode;
+    final revealAll = st.peeking;
 
     // Split multi-line foreign cues into separate Wraps so newline tokens never
     // create 2-line punctuation boxes that misalign vertically with words.
@@ -155,7 +157,7 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
     final wantTranslation = mask == LearningMaskMode.bilingual || revealAll;
     final showTranslation = hasTranslation && wantTranslation;
     final showTranslating =
-        !hasTranslation && wantTranslation && controller.translatingCurrentCue;
+        !hasTranslation && wantTranslation && st.translatingCurrentCue;
 
     final foreignBase = theme
         .bodyStyle(
@@ -181,9 +183,9 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
 
     final showBackdrop =
         _cueHovered ||
-        controller.wordFocusActive ||
-        (controller.hasLookupOpen && controller.selectedCue?.id == cue.id) ||
-        controller.loopingCue?.id == cue.id;
+        st.wordFocusActive ||
+        (st.hasLookupOpen && st.selectedCue?.id == cue.id) ||
+        st.loopingCue?.id == cue.id;
 
     return MouseRegion(
       onEnter: (_) {
@@ -212,7 +214,7 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                 : const Color(0x00000000),
             borderRadius: BorderRadius.circular(scale.rem(0.875)),
             border: Border.all(
-              color: controller.loopingCue?.id == cue.id
+              color: st.loopingCue?.id == cue.id
                   ? const Color(0x66FFFFFF)
                   : showBackdrop
                   ? const Color(0x21FFFFFF)
@@ -250,15 +252,15 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                               final lookupWord = token.lookupWord ?? token.text;
                               final wordKey = '${cue.id}:$lineIdx:$i';
                               final isSelected =
-                                  controller.selectedCue?.id == cue.id &&
-                                  controller.selectedWord != null &&
+                                  st.selectedCue?.id == cue.id &&
+                                  st.selectedWord != null &&
                                   normalizeLearningWord(
-                                        controller.selectedWord!,
+                                        st.selectedWord!,
                                       ) ==
                                       normalizeLearningWord(lookupWord);
                               final isFocused =
-                                  controller.wordFocusActive &&
-                                  controller.focusedWordIndex == myOrd;
+                                  st.wordFocusActive &&
+                                  st.focusedWordIndex == myOrd;
                               final isHovered = _hoveredWordKey == wordKey;
                               final isSaved = controller.isWordSaved(
                                 lookupWord,
@@ -367,11 +369,11 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                     ),
                   ),
                 ),
-              if (controller.wordFocusActive)
+              if (st.wordFocusActive)
                 Padding(
                   padding: EdgeInsets.only(top: scale.rem(0.35)),
                   child: Text(
-                    controller.hasLookupOpen
+                    st.hasLookupOpen
                         ? '←/→ 切词 · Enter/A 收藏 · ↑/↓ 精讲 · Esc/B 继续'
                         : '←/→ 选词 · Enter/A 查词 · Esc/B 继续',
                     key: const Key('ev_learning_word_focus_hint'),
@@ -396,7 +398,7 @@ class _FloatingLookupCard extends StatelessWidget {
     this.onOpenPanel,
   });
 
-  final EvLearningController controller;
+  final LearningLogic controller;
   final VoidCallback? onOpenPanel;
   final double maxHeight;
 
@@ -405,7 +407,8 @@ class _FloatingLookupCard extends StatelessWidget {
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
     final pal = EvPanelPalette.of(t);
-    final cue = controller.selectedCue;
+    final st = controller.state;
+    final cue = st.selectedCue;
     if (cue == null) return const SizedBox.shrink();
 
     const bg = Color.fromRGBO(26, 26, 31, 0.84);
@@ -413,8 +416,8 @@ class _FloatingLookupCard extends StatelessWidget {
     final ink = pal.ink;
     final sub = pal.subInk;
     const accent = Color(0xD9FFFFFF);
-    final word = controller.selectedWord;
-    final isSentence = controller.showingSentenceAnalysis;
+    final word = st.selectedWord;
+    final isSentence = st.showingSentenceAnalysis;
     final saved = word != null && controller.isWordSaved(word, currentItemOnly: true);
 
     return ConstrainedBox(
@@ -505,8 +508,8 @@ class _FloatingLookupCard extends StatelessWidget {
                             spacing: s.rem(0.5),
                             children: [
                               Text(
-                                controller.wordResult?.lemma.isNotEmpty == true
-                                    ? controller.wordResult!.lemma
+                                st.wordResult?.lemma.isNotEmpty == true
+                                    ? st.wordResult!.lemma
                                     : (word ?? ''),
                                 style: t.bodyStyle(
                                   s.font(1.1875),
@@ -514,13 +517,13 @@ class _FloatingLookupCard extends StatelessWidget {
                                   color: ink,
                                 ),
                               ),
-                              if (controller.wordResult?.phonetic.isNotEmpty ==
+                              if (st.wordResult?.phonetic.isNotEmpty ==
                                   true)
                                 Text(
-                                  controller.wordResult!.phonetic,
+                                  st.wordResult!.phonetic,
                                   style: t.bodyStyle(s.font(0.875), color: sub),
                                 ),
-                               if (controller
+                               if (st
                                        .wordResult
                                        ?.partOfSpeech
                                        .isNotEmpty ==
@@ -537,7 +540,7 @@ class _FloatingLookupCard extends StatelessWidget {
                                      ),
                                    ),
                                    child: Text(
-                                     controller.wordResult!.partOfSpeech,
+                                     st.wordResult!.partOfSpeech,
                                      style: t.bodyStyle(
                                        s.font(0.8125),
                                        fontWeight: FontWeight.w600,
@@ -555,7 +558,7 @@ class _FloatingLookupCard extends StatelessWidget {
                             icon: EvIcons.vol,
                             fg: ink,
                             hoverBg: pal.rowHover,
-                            onTap: () => controller.speak(word),
+                            onTap: () => unawaited(controller.speak(word)),
                           ),
                         SizedBox(width: s.rem(0.25)),
                         if (word != null)
@@ -577,20 +580,20 @@ class _FloatingLookupCard extends StatelessWidget {
                       errorColor: const Color(0xFFFF8A80),
                     ),
                   ] else ...[
-                    if (controller.sentenceLoading)
+                    if (st.sentenceLoading)
                       Text(
                         '正在拆解整句语法与地道表达…',
                         style: t.bodyStyle(s.font(0.875), color: sub),
                       )
-                     else if (controller.sentenceError != null)
+                     else if (st.sentenceError != null)
                        Text(
-                         controller.sentenceError!,
+                         st.sentenceError!,
                          style: t.bodyStyle(
                            s.font(0.875),
                            color: const Color(0xFFFF8A80),
                          ),
                        )
-                    else if (controller.sentenceResult case final res?) ...[
+                    else if (st.sentenceResult case final res?) ...[
                       if (res.structure.isNotEmpty)
                         Text(
                           res.structure,

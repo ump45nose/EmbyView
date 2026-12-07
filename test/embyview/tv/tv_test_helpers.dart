@@ -230,9 +230,23 @@ class FakeTvPlaybackSession implements PlaybackSession, PlaybackQueueControl {
   Future<void> Function()? onToggleAudioOutput;
   final _thumbArt = SpyArtworkRef('thumb');
 
+  bool _emitting = false;
+
   void emit(PlaybackSnapshot next) {
     _snapshot = next;
-    if (!_ctrl.isClosed) _ctrl.add(next);
+    if (_ctrl.isClosed) return;
+    if (_emitting) {
+      scheduleMicrotask(() {
+        if (!_ctrl.isClosed && identical(_snapshot, next)) _ctrl.add(next);
+      });
+      return;
+    }
+    _emitting = true;
+    try {
+      _ctrl.add(next);
+    } finally {
+      _emitting = false;
+    }
   }
 
   @override PlaybackSnapshot get snapshot => _snapshot;
