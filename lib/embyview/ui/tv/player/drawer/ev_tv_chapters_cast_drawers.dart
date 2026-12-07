@@ -4,7 +4,6 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
-import 'package:moonfin/embyview/ui/player/panel/ev_chapters_tab.dart';
 import 'package:moonfin/embyview/ui/player/sheet/ev_player_bottom_sheet.dart'
     show evLocalizePersonRole;
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
@@ -96,9 +95,11 @@ class _EvTvChaptersDrawerState extends State<EvTvChaptersDrawer> {
       autofocus: true,
       child: ValueListenableBuilder<PlaybackSnapshot>(
         valueListenable: c.metaSnapshot,
-        builder: (_, snap, _) {
-          final chapters = snap.chapters;
-          final activeIdx = EvChaptersTab.activeChapterIndex(chapters, snap.position);
+        builder: (_, _, _) {
+          final st = c.flowLogic.state;
+          final snap = st.playback;
+          final chapters = st.chapters;
+          final activeIdx = st.activeChapterIndex;
           final resized = evTvResizeFocusNodes(_nodes, chapters.length, 'ev_tv_chapter_card');
           if (!_initialFocusHandled || resized) {
             _initialFocusHandled = true;
@@ -189,7 +190,7 @@ class _EvTvChaptersDrawerState extends State<EvTvChaptersDrawer> {
                               }
                             },
                             onSelect: () {
-                              unawaited(c.seekTo(ch.start));
+                              unawaited(c.flowLogic.seekChapter(ch));
                               c.back();
                             },
                             builder: (_, focused) {
@@ -277,13 +278,6 @@ class _EvTvChaptersDrawerState extends State<EvTvChaptersDrawer> {
   }
 }
 
-class _CastState {
-  const _CastState({this.loading = true, this.people = const [], this.error});
-  final bool loading;
-  final List<PersonCredit> people;
-  final String? error;
-}
-
 /// Top slide-down Cast & Crew horizontal avatar drawer aligned with `p08-drawer-cast.png`.
 /// Persists selected `personId` + `scrollOffset` in [evTvDrawerSessionOf] across unmount/remount
 /// when opening & returning from [EvTvPersonModal].
@@ -303,25 +297,54 @@ class _EvTvCastDrawerState extends State<EvTvCastDrawer> {
   final _scope = FocusScopeNode(debugLabel: 'ev_tv_drawer_cast_scope');
   final _shellKey = GlobalKey<EvTvPlayerDrawerShellState>();
   final _scroll = ScrollController();
-  final _state = ValueNotifier(const _CastState());
   final List<FocusNode> _nodes = [];
-  int _token = 0;
   int _lastFocusedIdx = 0;
   bool _suppressNextFocusScroll = false;
+  bool _appliedInitialFocus = false;
+  List<PersonCredit>? _lastPeople;
+  bool? _lastLoadingPeople;
+  String? _lastPeopleError;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    final flow = widget.controller.flowLogic;
+    _captureCastViewState();
+    flow.addListener(_onFlowChanged);
+    scheduleMicrotask(() {
+      if (!mounted || !identical(widget.controller.flowLogic, flow)) return;
+      unawaited(flow.loadCast(loadDetail: false));
+      _syncFromFlow();
+    });
+  }
+
+  @override
+  void didUpdateWidget(EvTvCastDrawer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      oldWidget.controller.flowLogic.removeListener(_onFlowChanged);
+      _appliedInitialFocus = false;
+      _lastPeople = null;
+      _lastLoadingPeople = null;
+      _lastPeopleError = null;
+      final flow = widget.controller.flowLogic;
+      _captureCastViewState();
+      flow.addListener(_onFlowChanged);
+      scheduleMicrotask(() {
+        if (!mounted || !identical(widget.controller.flowLogic, flow)) return;
+        unawaited(flow.loadCast(loadDetail: false));
+        _syncFromFlow();
+      });
+    }
   }
 
   @override
   void dispose() {
+    widget.controller.flowLogic.removeListener(_onFlowChanged);
     for (final n in _nodes) {
       n.dispose();
     }
     _scroll.dispose();
-    _state.dispose();
     _scope.dispose();
     super.dispose();
   }
@@ -339,43 +362,32 @@ class _EvTvCastDrawerState extends State<EvTvCastDrawer> {
     widget.controller.back();
   }
 
-  Future<void> _load() async {
-    final tok = ++_token;
-    final dataSvc = widget.controller.services?.data;
-    if (dataSvc == null) {
-      _applyPeople(const []);
-      return;
-    }
-    final snap = widget.controller.snapshot.value;
-    final itemId = snap.item?.id ?? snap.target.itemId;
-    var seriesId = snap.item?.seriesId ?? snap.target.seriesId;
-    try {
-      var list = await dataSvc.people(itemId);
-      if (!mounted || tok != _token) return;
-      if (list.isEmpty) {
-        if (seriesId == null || seriesId.isEmpty) {
-          seriesId = (await dataSvc.detail(itemId)).card.seriesId;
-          if (!mounted || tok != _token) return;
-        }
-        if (seriesId != null && seriesId.isNotEmpty) {
-          list = await dataSvc.people(seriesId);
-          if (!mounted || tok != _token) return;
-        }
-      }
-      _applyPeople(list);
-    } catch (_) {
-      if (mounted && tok == _token) {
-        _state.value = const _CastState(loading: false, error: '加载演职人员信息失败');
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _shellKey.currentState?.focusActiveTab();
-        });
-      }
-    }
+  bool _captureCastViewState() {
+    final st = widget.controller.flowLogic.state;
+    final changed =
+        _lastLoadingPeople != st.loadingPeople ||
+        !identical(_lastPeople, st.people) ||
+        _lastPeopleError != st.peopleError;
+    _lastLoadingPeople = st.loadingPeople;
+    _lastPeopleError = st.peopleError;
+    return changed;
   }
 
-  void _applyPeople(List<PersonCredit> list) {
+  void _onFlowChanged() {
+    if (!mounted) return;
+    final changed = _captureCastViewState();
+    _syncFromFlow();
+    if (changed) setState(() {});
+  }
+
+  void _syncFromFlow() {
+    final st = widget.controller.flowLogic.state;
+    if (st.loadingPeople) return;
+    final list = st.people;
+    if (_appliedInitialFocus && identical(list, _lastPeople)) return;
+    _lastPeople = list;
+    _appliedInitialFocus = true;
     evTvResizeFocusNodes(_nodes, list.length, 'ev_tv_cast_card');
-    _state.value = _CastState(loading: false, people: list);
 
     final session = evTvDrawerSessionOf(widget.controller);
     final keepTab = session.keepTabFocus;
@@ -445,28 +457,29 @@ class _EvTvCastDrawerState extends State<EvTvCastDrawer> {
     final itemW = scale.dp(_itemWDu);
     final placeholderBg = isPaper ? const Color(0xFFEBE8DE) : const Color(0xFF3A3A42);
 
+    final st = c.flowLogic.state;
+    evTvResizeFocusNodes(_nodes, st.people.length, 'ev_tv_cast_card');
+
     return FocusScope(
       node: _scope,
       autofocus: true,
-      child: ValueListenableBuilder<_CastState>(
-        valueListenable: _state,
-        builder: (_, st, _) => EvTvPlayerDrawerShell(
-          key: _shellKey,
-          surfaceKey: const Key('ev_tv_drawer_cast'),
-          controller: c,
-          activeKind: EvTvPlayerDrawerKind.cast,
-          onFocusContent: _focusRail,
-          onClose: _closeDrawerAndResetMemory,
-          child: st.loading || st.people.isEmpty
-              ? SizedBox(
-                  height: scale.dp(220),
-                  child: Center(
-                    child: Text(
-                      st.loading ? '正在加载演职人员…' : (st.error ?? '暂无演职人员信息'),
-                      style: theme.bodyStyle(scale.type.body, color: tokens.inkMuted),
+      child: EvTvPlayerDrawerShell(
+            key: _shellKey,
+            surfaceKey: const Key('ev_tv_drawer_cast'),
+            controller: c,
+            activeKind: EvTvPlayerDrawerKind.cast,
+            onFocusContent: _focusRail,
+            onClose: _closeDrawerAndResetMemory,
+            child: st.loadingPeople || st.people.isEmpty
+                ? SizedBox(
+                    height: scale.dp(220),
+                    child: Center(
+                      child: Text(
+                        st.loadingPeople ? '正在加载演职人员…' : (st.peopleError ?? '暂无演职人员信息'),
+                        style: theme.bodyStyle(scale.type.body, color: tokens.inkMuted),
+                      ),
                     ),
-                  ),
-                )
+                  )
               : SizedBox(
                   height: scale.dp(310),
                   child: EvTvDrawerFadeRail(
@@ -594,7 +607,6 @@ class _EvTvCastDrawerState extends State<EvTvCastDrawer> {
                     ),
                   ),
                 ),
-        ),
       ),
     );
   }

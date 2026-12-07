@@ -417,4 +417,15 @@ void main() {
     expect(notifications, 0);
     expect(panel.calls, ['search:old', 'close']);
   });
+
+  test('F2: subtitles constructor parameter exposes bound panel and closes it on dispose', () {
+    final boundPanel = _Panel();
+    final direct = PlayerTracksLogic(
+      session: session,
+      subtitles: _Subtitles(boundPanel),
+    );
+    expect(identical(direct.panel, boundPanel), isTrue);
+    direct.dispose();
+    expect(boundPanel.calls, ['close']);
+  });
 }
