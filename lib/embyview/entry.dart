@@ -634,7 +634,7 @@ class _EmbyViewTvLoginHostState extends State<EmbyViewTvLoginHost> {
                     Positioned(
                       left: scale.safeHorizontal,
                       right: scale.safeHorizontal,
-                      top: scale.px4k(270),
+                      top: scale.dp(88),
                       child: IgnorePointer(
                         child: Center(
                           child: EvTvBackConfirmCapsule(

@@ -69,7 +69,7 @@ class MachinePreferences implements EmbyViewPreferences {
       List.unmodifiable(defaultZones),
       loadDefaultZones,
       smbChannel,
-      useSmb ?? Platform.isAndroid,
+      useSmb ?? (Platform.isAndroid || Platform.isWindows),
     );
     if (result._useSmb || result._smbConfig != null) {
       await result._openSmb(connect: false);

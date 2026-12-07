@@ -109,6 +109,7 @@ void main() {
       final teardownOrder = [
         'g_hdr_display_channel = nullptr;',
         'windows_host_channel_ = nullptr;',
+        'smb_channel_ = nullptr;',
         'native_game_ = nullptr;',
         'native_game_registrar_ = nullptr;',
         'hdr_overlay_ = nullptr;',
@@ -144,6 +145,62 @@ void main() {
       );
       expect(cppCode, contains('message == WM_CLOSE'));
       expect(cppCode, contains('PostMessageW(hwnd, kExitProcessMessage, 0, 0)'));
+
+      final terminateMatch = RegExp(
+        r'void FlutterWindow::TerminateCleanly\([^)]*\)\s*noexcept\s*\{([\s\S]*?)\n\}',
+      ).firstMatch(cppCode);
+      expect(terminateMatch, isNotNull, reason: 'Expected FlutterWindow::TerminateCleanly()');
+      expect(terminateMatch!.group(1)!, contains('smb_channel_ = nullptr;'));
+    });
+
+    test('WindowsSmbChannel implements embyview/smb without C++ exceptions and wires into runner CMake/FlutterWindow', () {
+      final runnerCmake = _readRepoFile('windows/runner/CMakeLists.txt');
+      expect(runnerCmake, contains('"smb_channel.cpp"'));
+      expect(runnerCmake, contains('"mpr.lib"'));
+      expect(runnerCmake, contains('"ole32.lib"'));
+
+      final windowHeader = _stripCppComments(_readRepoFile('windows/runner/flutter_window.h'));
+      final windowCpp = _stripCppComments(_readRepoFile('windows/runner/flutter_window.cpp'));
+      expect(windowHeader, contains('#include "smb_channel.h"'));
+      expect(windowHeader, contains('std::unique_ptr<WindowsSmbChannel> smb_channel_;'));
+      expect(windowCpp, contains('std::make_unique<WindowsSmbChannel>('));
+
+      final smbHeader = _stripCppComments(_readRepoFile('windows/runner/smb_channel.h'));
+      final smbCpp = _stripCppComments(_readRepoFile('windows/runner/smb_channel.cpp'));
+
+      expect(smbHeader, isNot(matches(RegExp(r'\b(try|catch|throw)\b'))));
+      expect(smbCpp, isNot(matches(RegExp(r'\b(try|catch|throw)\b'))));
+      expect(smbHeader, isNot(contains('std::get<')));
+      expect(smbCpp, isNot(contains('std::get<')));
+
+      expect(smbHeader, contains('void Stop() noexcept;'));
+      expect(smbCpp, contains('"embyview/smb"'));
+      for (final method in [
+        '"open"',
+        '"close"',
+        '"type"',
+        '"list"',
+        '"read"',
+        '"isWritable"',
+        '"mkdir"',
+        '"writeAtomic"',
+        '"rename"',
+        '"delete"',
+      ]) {
+        expect(smbCpp, contains(method), reason: 'Expected SMB method $method');
+      }
+      for (final code in ['"path"', '"denied"', '"read_only"', '"closed"', '"unavailable"']) {
+        expect(smbCpp, contains(code), reason: 'Expected SMB error code $code');
+      }
+      expect(smbCpp, contains('WNetAddConnection2W'));
+      expect(smbCpp, contains('WNetCancelConnection2W'));
+      expect(smbCpp, contains('ERROR_SESSION_CREDENTIAL_CONFLICT'));
+      expect(smbCpp, contains('FILE_ATTRIBUTE_REPARSE_POINT'));
+      expect(smbCpp, contains('FILE_FLAG_OPEN_REPARSE_POINT'));
+      expect(smbCpp, contains('GetFileInformationByHandle'));
+      expect(smbCpp, contains('FlushFileBuffers'));
+      expect(smbCpp, contains('MoveFileExW'));
+      expect(smbCpp, contains('SecureZeroMemory'));
     });
 
     test('windows/runner/resources/app_icon.ico is a valid multi-size PNG-in-ICO', () {

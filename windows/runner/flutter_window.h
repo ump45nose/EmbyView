@@ -15,6 +15,7 @@
 #include "hdr_overlay_window.h"
 #include "hdr_video_window.h"
 #include "native_game.h"
+#include "smb_channel.h"
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
@@ -62,6 +63,9 @@ class FlutterWindow : public Win32Window {
   // Windows host MethodChannel (embyview/windows_host).
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       windows_host_channel_;
+
+  // Native Windows SMB MethodChannel (embyview/smb).
+  std::unique_ptr<WindowsSmbChannel> smb_channel_;
 
   // Native HDR video output: mpv's own D3D11 window, and the layered windows
   // the player controls are composited into above it.

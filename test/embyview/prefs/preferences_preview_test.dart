@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -361,6 +362,11 @@ void main() {
     expect(prefs.current.mediaFolder.smb?.share, 'share');
     expect(calls, isEmpty);
     await prefs.close();
+  });
+
+  test('MachinePreferences defaults to SMB media folder mode on Android and Windows', () {
+    final source = File('lib/embyview/prefs/machine_preferences.dart').readAsStringSync();
+    expect(source, contains('useSmb ?? (Platform.isAndroid || Platform.isWindows)'));
   });
 
   test('authorized muted video and theme coexist, track actual time, and stop before handoff', () async {

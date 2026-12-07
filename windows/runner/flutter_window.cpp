@@ -402,6 +402,9 @@ bool FlutterWindow::OnCreate() {
         result->NotImplemented();
       });
 
+  smb_channel_ = std::make_unique<WindowsSmbChannel>(
+      flutter_controller_->engine()->messenger());
+
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -438,8 +441,10 @@ void FlutterWindow::OnDestroy() {
   hdr_sync_timer_running_ = false;
   g_hdr_display_channel = nullptr;
   windows_host_channel_ = nullptr;
+  smb_channel_ = nullptr;
   native_game_ = nullptr;
   native_game_registrar_ = nullptr;
+  smb_channel_ = nullptr;
   hdr_overlay_ = nullptr;
   hdr_video_ = nullptr;
   hdr_video_registrar_ = nullptr;
@@ -467,6 +472,7 @@ void FlutterWindow::TerminateCleanly(int exit_code) noexcept {
     hdr_sync_timer_running_ = false;
     ::ShowWindow(hwnd, SW_HIDE);
   }
+  smb_channel_ = nullptr;
   hdr_overlay_ = nullptr;
   hdr_video_ = nullptr;
   std::fflush(nullptr);
