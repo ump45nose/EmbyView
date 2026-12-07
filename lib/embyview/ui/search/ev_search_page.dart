@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/search/search_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/search/ev_search_top_match.dart';
 
@@ -23,29 +24,23 @@ class EvSearchPage extends StatefulWidget {
 }
 
 class _EvSearchPageState extends State<EvSearchPage> {
-  static const _debounceDelay = Duration(milliseconds: 180);
-  static const _pageSize = 20;
-
   late final _controller = TextEditingController(text: widget.initialQuery ?? '');
   final _inputFocus = FocusNode(debugLabel: 'ev_search_input');
   final _scrollController = ScrollController();
 
   EvScope? _scope;
-  String? _boundSessionId, _landingError, _searchError;
-  EmbyViewData? _boundData;
-  Timer? _debounceTimer, _historyTimer;
+  EmbyViewServices? _boundServices;
+  String? _boundSessionId;
+  SearchLogic? _logic;
   late TextEditingValue _lastInput = _controller.value;
   bool get _isComposing => _controller.value.composing.isValid && !_controller.value.composing.isCollapsed;
-  int _landingGen = 0, _searchGen = 0;
-  String? _playingCardId, _playError;
-  int _playRequest = 0;
+  int _playSeq = 0;
+  bool _inputFocused = false;
 
-  SearchLanding? _landing;
-  SearchResults? _results;
-  String _activeQuery = '', _resultQuery = '';
-  bool _loadingLanding = false, _searchedSinceLanding = false, _searching = false, _loadingMore = false, _inputFocused = false;
+  bool _isQueryMode(SearchState state) => _controller.text.trim().isNotEmpty || state.activeQuery.isNotEmpty;
 
-  bool get _isQueryMode => _controller.text.trim().isNotEmpty || _activeQuery.isNotEmpty;
+  SearchLogic _createLogic(EmbyViewServices services) =>
+      SearchLogic(services: services, zoneId: widget.zoneId, supplementPeople: false);
 
   @override
   void initState() {
@@ -61,44 +56,57 @@ class _EvSearchPageState extends State<EvSearchPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = EvScope.of(context), first = _scope == null;
-    final switched = _boundSessionId != scope.services.sessionId || !identical(_boundData, scope.services.data);
-    _scope = scope; _boundSessionId = scope.services.sessionId; _boundData = scope.services.data;
+    final switched = _boundSessionId != scope.services.sessionId || !identical(_boundServices, scope.services);
+    _scope = scope;
+    _boundSessionId = scope.services.sessionId;
+    _boundServices = scope.services;
     if (first) {
+      _logic = _createLogic(scope.services);
       _syncStageAndChrome(scope);
       final q = _controller.text.trim();
       if (_isComposing) return;
-      if (q.isNotEmpty) { _scheduleHistory(q); unawaited(_executeSearch(q)); } else { unawaited(_loadLanding()); }
+      if (q.isNotEmpty) {
+        unawaited(_logic!.searchNow(q, recordHistory: true));
+      } else {
+        unawaited(_logic!.loadLanding());
+      }
     } else if (switched) {
-      _cancelTimers();
-      _searchGen++; _landingGen++; _controller.clear();
-      setState(() { _clearSearchFields(); _landing = null; _landingError = null; _searchedSinceLanding = false; });
+      _playSeq++;
+      _logic?.dispose();
+      _logic = _createLogic(scope.services);
+      _controller.clear();
+      _lastInput = _controller.value;
       _syncStageAndChrome(scope);
-      unawaited(_loadLanding());
+      unawaited(_logic!.loadLanding());
+      setState(() {});
     }
   }
 
   @override
   void didUpdateWidget(EvSearchPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.zoneId == widget.zoneId) return;
-    _cancelTimers();
-    _playRequest++; _playingCardId = null; _playError = null;
-    _landing = null; _results = null; _searchError = null; _landingError = null;
+    if (oldWidget.zoneId == widget.zoneId || _boundServices == null) return;
+    _playSeq++;
+    _logic?.dispose();
+    _logic = _createLogic(_boundServices!);
     final q = _controller.text.trim();
     if (_isComposing) return;
-    if (q.isNotEmpty) { _scheduleHistory(q); unawaited(_executeSearch(q)); } else { unawaited(_loadLanding()); }
+    if (q.isNotEmpty) {
+      unawaited(_logic!.searchNow(q, recordHistory: true));
+    } else {
+      unawaited(_logic!.loadLanding());
+    }
   }
 
   @override
   void dispose() {
-    _cancelTimers();
+    _logic?.dispose();
     _inputFocus..removeListener(_onInputFocus)..dispose();
     _scrollController..removeListener(_onScroll)..dispose();
     _controller..removeListener(_onInputValue)..dispose();
     super.dispose();
   }
 
-  void _clearSearchFields() { _playRequest++; _playingCardId = null; _playError = null; _activeQuery = ''; _resultQuery = ''; _results = null; _searching = false; _loadingMore = false; _searchError = null; }
   void _onInputFocus() { if (mounted && _inputFocused != _inputFocus.hasFocus) setState(() => _inputFocused = _inputFocus.hasFocus); }
   void _onScroll() { if (_scrollController.hasClients) _scope?.shell.setScrollOffset(_scrollController.offset); }
 
@@ -109,33 +117,6 @@ class _EvSearchPageState extends State<EvSearchPage> {
     scope.shell..updateChrome(clearTitlePlate: true, rightActions: const [], hideTabs: false, hideAvatar: false)..setScrollOffset(0.0);
   });
 
-  Future<void> _loadLanding({bool silent = false}) async {
-    final data = _boundData;
-    if (data == null) return;
-    final gen = ++_landingGen;
-    if (!silent) setState(() { _loadingLanding = true; _landingError = null; });
-    try {
-      final landing = await data.searchLanding(zoneId: widget.zoneId);
-      if (!mounted || gen != _landingGen) return;
-      setState(() { _landing = landing; _loadingLanding = false; _landingError = null; _searchedSinceLanding = false; });
-    } catch (e) {
-      if (!mounted || gen != _landingGen) return;
-      setState(() { _loadingLanding = false; if (!silent) _landingError = e is EmbyViewFailure ? e.reason : '无法加载推荐内容，请重试。'; });
-    }
-  }
-
-  void _returnToLanding() {
-    _searchGen++;
-    setState(_clearSearchFields);
-    if (_landing == null && !_loadingLanding) { unawaited(_loadLanding()); }
-    else if (_searchedSinceLanding) { unawaited(_loadLanding(silent: true)); }
-  }
-
-  void _cancelTimers() {
-    _debounceTimer?.cancel();
-    _historyTimer?.cancel();
-  }
-
   // EditableText.onChanged does not fire when only the composing range changes.
   void _onInputValue() {
     final previous = _lastInput;
@@ -145,102 +126,38 @@ class _EvSearchPageState extends State<EvSearchPage> {
     }
   }
 
-  Future<void> _recordTerm(String term) async {
-    final data = _boundData;
-    if (data == null || term.isEmpty || _isComposing) return;
-    try { await data.recordSearchTerm(term); } catch (_) { /* History is best effort. */ }
-  }
-
-  void _scheduleHistory(String term) {
-    _historyTimer?.cancel();
-    _historyTimer = Timer(const Duration(milliseconds: 1500), () {
-      if (mounted && !_isComposing && _controller.text.trim() == term) unawaited(_recordTerm(term));
-    });
-  }
-
-  void _recordSelectedResult() {
-    if (_resultQuery.isEmpty || _isComposing) return;
-    if (_controller.text.trim() == _resultQuery) _historyTimer?.cancel();
-    unawaited(_recordTerm(_resultQuery));
-  }
-
   void _onQueryChanged(String value) {
-    _cancelTimers();
-    if (_isComposing) {
-      _searchGen++;
-      setState(() { _searching = false; _loadingMore = false; });
-      return;
-    }
-    final term = value.trim();
-    if (term.isEmpty) { _returnToLanding(); return; }
-    setState(() { _playRequest++; _playingCardId = null; _playError = null; });
-    _scheduleHistory(term);
-    _debounceTimer = Timer(_debounceDelay, () => unawaited(_executeSearch(term)));
+    _playSeq++;
+    _logic?.updateInput(value, composing: _isComposing);
   }
 
   void _submitNow([String? overrideTerm]) {
-    _cancelTimers();
-    final term = (overrideTerm ?? _controller.text).trim();
     if (_isComposing) return;
+    final term = (overrideTerm ?? _controller.text).trim();
     if (term.isEmpty) { _clearQuery(); return; }
-    unawaited(_recordTerm(term));
-    unawaited(_executeSearch(term));
+    _playSeq++;
+    if (_logic?.state.composing == true) _logic?.updateInput(term, composing: false);
+    unawaited(_logic?.submit(term));
   }
 
   void _pickRecentTerm(String term) {
     _controller.value = TextEditingValue(text: term, selection: TextSelection.collapsed(offset: term.length));
+    _lastInput = _controller.value;
     _submitNow(term);
   }
 
-  void _clearQuery() { _cancelTimers(); _controller.clear(); _returnToLanding(); _inputFocus.requestFocus(); }
-
-  Future<void> _executeSearch(String term) async {
-    final data = _boundData;
-    if (data == null) return;
-    final gen = ++_searchGen;
-    setState(() { _playRequest++; _playingCardId = null; _playError = null; _activeQuery = term; _searching = true; _loadingMore = false; _searchError = null; });
-    try {
-      final res = await data.search(term, zoneId: widget.zoneId, offset: 0, limit: _pageSize);
-      if (!mounted || gen != _searchGen) return;
-      setState(() { _resultQuery = term; _results = res; _searching = false; _searchedSinceLanding = true; });
-    } catch (e) {
-      if (!mounted || gen != _searchGen) return;
-      setState(() { _searching = false; _searchError = e is EmbyViewFailure ? e.reason : '搜索失败，请重试。'; });
-    }
-  }
-
-  Future<void> _loadMore(int nextOffset) async {
-    final data = _boundData, cur = _results;
-    if (data == null || cur == null || _loadingMore || _activeQuery.isEmpty) return;
-    final gen = _searchGen;
-    setState(() => _loadingMore = true);
-    try {
-      final more = await data.search(_activeQuery, zoneId: widget.zoneId, offset: nextOffset, limit: _pageSize);
-      if (!mounted || gen != _searchGen) return;
-      SearchGroup makeGroup(String id, String name, List<MediaCard> items, int total, int? next) =>
-          SearchGroup(libraryId: id, name: name, items: items, total: total, nextOffset: items.length < total ? next : null);
-      final byLib = <String, SearchGroup>{for (final g in cur.groups) g.libraryId: makeGroup(g.libraryId, g.name, g.items, g.total, more.nextOffset)};
-      final order = <String>[for (final g in cur.groups) g.libraryId];
-      for (final inc in more.groups) {
-        final ex = byLib[inc.libraryId], next = inc.nextOffset ?? more.nextOffset;
-        if (ex == null) { byLib[inc.libraryId] = makeGroup(inc.libraryId, inc.name, inc.items, inc.total, next); order.add(inc.libraryId); continue; }
-        final seen = {for (final c in ex.items) c.id};
-        final merged = [...ex.items, for (final c in inc.items) if (seen.add(c.id)) c];
-        byLib[inc.libraryId] = makeGroup(ex.libraryId, ex.name.isNotEmpty ? ex.name : inc.name, merged, math.max(ex.total, inc.total), next);
-      }
-      setState(() {
-        _results = SearchResults(bestMatch: cur.bestMatch ?? more.bestMatch,
-            groups: [for (final id in order) byLib[id]!], total: math.max(cur.total, more.total), nextOffset: more.nextOffset);
-        _loadingMore = false;
-      });
-    } catch (_) {
-      if (mounted && gen == _searchGen) setState(() => _loadingMore = false);
-    }
+  void _clearQuery() {
+    _playSeq++;
+    _controller.clear();
+    _lastInput = _controller.value;
+    _logic?.updateInput('', composing: false);
+    _inputFocus.requestFocus();
   }
 
   void _openCard(MediaCard card) {
-    _recordSelectedResult();
-    if (_playingCardId != null) setState(() { _playRequest++; _playingCardId = null; });
+    unawaited(_logic?.selectResult());
+    _playSeq++;
+    _logic?.cancelPlay();
     if (card.kind == MediaKind.collection) {
       final openCol = EvScope.maybeOf(context)?.shell.onOpenCollection;
       if (openCol != null) {
@@ -254,50 +171,39 @@ class _EvSearchPageState extends State<EvSearchPage> {
   void _playTarget(PlayTarget target, CardArtwork art, {Rect? origin}) => widget.onPlayTarget != null
       ? widget.onPlayTarget!(target, art, origin) : unawaited(EvPlayer.open(context, target, origin: origin, art: art));
   void _playCard(MediaCard card) {
-    _recordSelectedResult();
+    unawaited(_logic?.selectResult());
     _playTarget(PlayTarget(itemId: card.id), card.art);
   }
 
   Future<void> _playBestMatch(MediaCard card, {Rect? origin}) async {
-    _recordSelectedResult();
-    final data = _boundData;
-    final searchGen = _searchGen;
-    final request = ++_playRequest;
-    setState(() { _playingCardId = card.kind == MediaKind.series ? card.id : null; _playError = null; });
-    bool current() => mounted && request == _playRequest && searchGen == _searchGen && identical(data, _boundData);
-    try {
-      var target = PlayTarget(itemId: card.id);
-      if (card.kind == MediaKind.series) {
-        if (data == null) return;
-        final detail = await data.detail(card.id);
-        if (!current()) return;
-        // The detail page uses the same facade result, including resume position.
-        final episode = detail.resume?.target ?? detail.playTarget;
-        if (episode == null || episode.itemId == card.id) {
-          throw const EmbyViewFailure('没有可播放的分集。');
-        }
-        target = episode;
-      }
-      if (current()) _playTarget(target, card.art, origin: origin);
-    } catch (error) {
-      if (current()) setState(() { _playError = error is EmbyViewFailure ? error.reason : '无法加载可播放分集，请重试。'; });
-    } finally {
-      if (mounted && request == _playRequest) setState(() { _playingCardId = null; });
-    }
+    final logic = _logic;
+    if (logic == null) return;
+    final seq = ++_playSeq;
+    await logic.prepareBestMatch(card);
+    if (!mounted || !identical(logic, _logic) || seq != _playSeq) return;
+    final target = logic.takePlayTarget();
+    if (target != null) _playTarget(target, card.art, origin: origin);
   }
 
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context);
-    return ScrollConfiguration(
-      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-      child: SingleChildScrollView(
-        key: const Key('ev_search_scroller'), controller: _scrollController, padding: EdgeInsets.only(top: s.rem(7.0), bottom: s.rem(6.0)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Padding(padding: EdgeInsets.symmetric(horizontal: s.gutter), child: _buildSearchField(t, s)),
-          _isQueryMode ? _buildResults(t, s) : _buildLanding(t, s),
-        ]),
-      ),
+    final logic = _logic!;
+    return ListenableBuilder(
+      listenable: logic,
+      builder: (context, _) {
+        final state = logic.state;
+        return ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+          child: SingleChildScrollView(
+            key: const Key('ev_search_scroller'), controller: _scrollController, padding: EdgeInsets.only(top: s.rem(7.0), bottom: s.rem(6.0)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Padding(padding: EdgeInsets.symmetric(horizontal: s.gutter), child: _buildSearchField(t, s)),
+              _isQueryMode(state) ? _buildResults(t, s, state) : _buildLanding(t, s, state),
+            ]),
+          ),
+        );
+      },
     );
   }
 
@@ -339,10 +245,10 @@ class _EvSearchPageState extends State<EvSearchPage> {
     )));
   }
 
-  Widget _buildLanding(EvTheme t, EvScale s) {
-    if (_loadingLanding && _landing == null) return Padding(padding: EdgeInsets.only(top: s.rem(3.0)), child: const EvShelf(title: '', loading: true));
-    if (_landingError != null && _landing == null) return _buildMessage(t, s, title: _landingError!, subtitle: '检查服务器连接后重试', actionLabel: '重试', onAction: () => unawaited(_loadLanding()));
-    final landing = _landing;
+  Widget _buildLanding(EvTheme t, EvScale s, SearchState state) {
+    if (state.loadingLanding && state.landing == null) return Padding(padding: EdgeInsets.only(top: s.rem(3.0)), child: const EvShelf(title: '', loading: true));
+    if (state.landingError != null && state.landing == null) return _buildMessage(t, s, title: state.landingError!, subtitle: '检查服务器连接后重试', actionLabel: '重试', onAction: () => unawaited(_logic?.loadLanding()));
+    final landing = state.landing;
     if (landing == null) return const SizedBox.shrink();
     return Column(key: const Key('ev_search_landing'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (landing.recentTerms.isNotEmpty)
@@ -372,22 +278,22 @@ class _EvSearchPageState extends State<EvSearchPage> {
       )),
   );
 
-  Widget _buildResults(EvTheme t, EvScale s) {
-    if (_searching && _results == null) return Padding(padding: EdgeInsets.only(top: s.rem(2.5)), child: const EvShelf(title: '', loading: true));
-    if (_searchError != null && _results == null) return _buildMessage(t, s, title: _searchError!, subtitle: '请稍后重试', actionLabel: '重试', onAction: () => unawaited(_executeSearch(_activeQuery)));
-    final res = _results;
+  Widget _buildResults(EvTheme t, EvScale s, SearchState state) {
+    if (state.searching && state.results == null) return Padding(padding: EdgeInsets.only(top: s.rem(2.5)), child: const EvShelf(title: '', loading: true));
+    if (state.searchError != null && state.results == null) return _buildMessage(t, s, title: state.searchError!, subtitle: '请稍后重试', actionLabel: '重试', onAction: () => unawaited(_logic?.searchNow(state.activeQuery)));
+    final res = state.results;
     if (res == null) return const SizedBox.shrink();
     final groups = res.groups.where((g) => g.items.isNotEmpty).toList();
     if (res.bestMatch == null && groups.isEmpty) {
-      return _buildMessage(t, s, key: const Key('ev_search_empty'), title: '没有找到“$_activeQuery”', subtitle: '换个片名、原名或演员试试');
+      return _buildMessage(t, s, key: const Key('ev_search_empty'), title: '没有找到“${state.activeQuery}”', subtitle: '换个片名、原名或演员试试');
     }
     return Padding(
       key: const Key('ev_search_results'), padding: EdgeInsets.symmetric(horizontal: s.gutter),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (res.bestMatch != null) ...[
           _heading(t, s, '最佳匹配'),
-          EvSearchTopMatch(card: res.bestMatch!, query: _activeQuery,
-            playing: _playingCardId == res.bestMatch!.id, playError: _playError,
+          EvSearchTopMatch(card: res.bestMatch!, query: state.activeQuery,
+            playing: state.playingCardId == res.bestMatch!.id, playError: state.playError,
             onPlay: (origin) => unawaited(_playBestMatch(res.bestMatch!, origin: origin)), onOpenDetail: () => _openCard(res.bestMatch!)),
         ],
         for (final g in groups) ...[
@@ -396,7 +302,7 @@ class _EvSearchPageState extends State<EvSearchPage> {
           if (g.items.length < g.total && g.nextOffset != null)
             Padding(padding: EdgeInsets.only(top: s.rem(1.5)), child: Align(alignment: Alignment.centerLeft, child: EvButton.ghost(
               key: Key('ev_search_more_${g.libraryId}'), small: true, glass: true,
-              label: _loadingMore ? '正在加载…' : '加载更多', onPressed: _loadingMore ? null : () => unawaited(_loadMore(g.nextOffset!)),
+              label: state.loadingMore ? '正在加载…' : '加载更多', onPressed: state.loadingMore ? null : () => unawaited(_logic?.loadMore(g.nextOffset!)),
             ))),
         ],
       ]),

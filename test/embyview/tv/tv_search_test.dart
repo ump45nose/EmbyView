@@ -400,4 +400,170 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('TV keyboard input does not record search history on pause', (tester) async {
+    configureTvTestViewport(tester);
+    final prefs = FakeTvPreferences(const LocalPreferences(theme: ThemeMode.cinema));
+    final accounts = FakeTvAccounts();
+    final idle = FakeTvIdle();
+    final data = _SearchFakeData(
+      searchHandler: (q, _, _, _) async => SearchResults(bestMatch: _card('m1', 'Inception'), total: 1),
+    );
+    final nav = EvTvNavController(initialRoute: const EvTvSearchRoute(), idle: idle);
+    addTearDown(() async {
+      await prefs.close();
+      await accounts.close();
+      await idle.close();
+      nav.dispose();
+    });
+
+    final services = EmbyViewServices(preferences: prefs, accounts: accounts, sessionId: 's1', data: data, idle: idle);
+    await tester.pumpWidget(
+      _tvApp(
+        EvTvShellHost(
+          services: services,
+          navController: nav,
+          slots: EvTvShellSlots(search: (_, r) => EvTvSearchPage(route: r)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Enter keyboard mode and type a single letter, then wait > 1.5s.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    expect(find.byKey(const Key('ev_tv_voice_keyboard_input')), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('ev_tv_voice_keyboard_input')), 'i');
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(data.searchCalls.map((c) => c.text), ['i']);
+    await tester.pump(const Duration(seconds: 2));
+    expect(data.recordedSearchTerms, isEmpty);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('TV IME composing does not search or record; committing searches without pause history', (tester) async {
+    configureTvTestViewport(tester);
+    final prefs = FakeTvPreferences(const LocalPreferences(theme: ThemeMode.cinema));
+    final accounts = FakeTvAccounts();
+    final idle = FakeTvIdle();
+    final data = _SearchFakeData(
+      searchHandler: (q, _, _, _) async => SearchResults(bestMatch: _card('m1', '盗梦空间'), total: 1),
+    );
+    final nav = EvTvNavController(initialRoute: const EvTvSearchRoute(), idle: idle);
+    addTearDown(() async {
+      await prefs.close();
+      await accounts.close();
+      await idle.close();
+      nav.dispose();
+    });
+
+    final services = EmbyViewServices(preferences: prefs, accounts: accounts, sessionId: 's1', data: data, idle: idle);
+    await tester.pumpWidget(
+      _tvApp(
+        EvTvShellHost(
+          services: services,
+          navController: nav,
+          slots: EvTvShellSlots(search: (_, r) => EvTvSearchPage(route: r)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Enter keyboard mode.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    expect(find.byKey(const Key('ev_tv_voice_keyboard_input')), findsOneWidget);
+
+    // Composing pinyin must not trigger search or record history.
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: "dao'meng",
+        selection: TextSelection.collapsed(offset: 8),
+        composing: TextRange(start: 0, end: 8),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 2));
+    expect(data.searchCalls, isEmpty);
+    expect(data.recordedSearchTerms, isEmpty);
+
+    // Still composing with candidate text -> still no search.
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '盗梦',
+        selection: TextSelection.collapsed(offset: 2),
+        composing: TextRange(start: 0, end: 2),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(data.searchCalls, isEmpty);
+
+    // Commit (composing cleared without text change) -> searches after debounce, still no pause history.
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(text: '盗梦', selection: TextSelection.collapsed(offset: 2)),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(data.searchCalls.map((c) => c.text), ['盗梦']);
+    await tester.pump(const Duration(seconds: 2));
+    expect(data.recordedSearchTerms, isEmpty);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('TV leaving the keyboard while composing commits the text and searches', (tester) async {
+    configureTvTestViewport(tester);
+    final prefs = FakeTvPreferences(const LocalPreferences(theme: ThemeMode.cinema));
+    final accounts = FakeTvAccounts();
+    final idle = FakeTvIdle();
+    final data = _SearchFakeData(
+      searchHandler: (q, _, _, _) async => SearchResults(bestMatch: _card('m1', '盗梦空间'), total: 1),
+    );
+    final nav = EvTvNavController(initialRoute: const EvTvSearchRoute(), idle: idle);
+    addTearDown(() async {
+      await prefs.close();
+      await accounts.close();
+      await idle.close();
+      nav.dispose();
+    });
+
+    final services = EmbyViewServices(preferences: prefs, accounts: accounts, sessionId: 's1', data: data, idle: idle);
+    await tester.pumpWidget(
+      _tvApp(
+        EvTvShellHost(
+          services: services,
+          navController: nav,
+          slots: EvTvShellSlots(search: (_, r) => EvTvSearchPage(route: r)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Enter keyboard mode.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    expect(find.byKey(const Key('ev_tv_voice_keyboard_input')), findsOneWidget);
+
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '盗梦',
+        selection: TextSelection.collapsed(offset: 2),
+        composing: TextRange(start: 0, end: 2),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(data.searchCalls, isEmpty);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(data.searchCalls.map((c) => c.text), ['盗梦']);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

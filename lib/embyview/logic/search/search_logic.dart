@@ -95,10 +95,16 @@ final class SearchState {
 /// for a different zone. takePlayTarget consumes a prepared target exactly once;
 /// the caller opens it with the matching card artwork.
 final class SearchLogic extends ChangeNotifier {
-  SearchLogic({required EmbyViewServices services, this.zoneId})
-    : _data = services.data;
+  SearchLogic({
+    required EmbyViewServices services,
+    this.zoneId,
+    this.supplementPeople = true,
+    this.recordOnPause = true,
+  }) : _data = services.data;
   final EmbyViewData? _data;
   final String? zoneId;
+  final bool supplementPeople;
+  final bool recordOnPause;
   SearchState _state = const SearchState();
   SearchState get state => _state;
   Timer? _debounce, _history;
@@ -217,7 +223,7 @@ final class SearchLogic extends ChangeNotifier {
       }
       return;
     }
-    _scheduleHistory(term);
+    if (recordOnPause) _scheduleHistory(term);
     _debounce = Timer(
       const Duration(milliseconds: 180),
       () => unawaited(_search(term)),
@@ -385,7 +391,9 @@ final class SearchLogic extends ChangeNotifier {
           searching: false,
         ),
       );
-      if (people.isEmpty) unawaited(_supplementPeople(result, term, token));
+      if (supplementPeople && people.isEmpty) {
+        unawaited(_supplementPeople(result, term, token));
+      }
     } catch (e) {
       if (_current(token)) {
         _emit(
@@ -533,6 +541,19 @@ final class SearchLogic extends ChangeNotifier {
     final target = state.playTarget;
     if (target != null) _emit(state.copyWith(playTarget: null));
     return target;
+  }
+
+  /// Invalidates any in-flight best-match playback preparation and clears its state.
+  void cancelPlay() {
+    if (_disposed) return;
+    ++_playGen;
+    if (state.playingCardId != null ||
+        state.playTarget != null ||
+        state.playError != null) {
+      _emit(
+        state.copyWith(playingCardId: null, playTarget: null, playError: null),
+      );
+    }
   }
 
   @override

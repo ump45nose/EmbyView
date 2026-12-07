@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/contracts/accounts.dart';
+import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/contracts/services.dart';
@@ -27,6 +28,7 @@ class Data implements EmbyViewData {
   List<PersonCredit> credits = [];
   final peopleCalls = <String>[];
   Completer<List<PersonCredit>>? peopleGate;
+  Completer<MediaDetail>? detailGate;
   MediaDetail detailValue = const MediaDetail(
     card: series,
     playTarget: PlayTarget(itemId: 'episode'),
@@ -64,7 +66,8 @@ class Data implements EmbyViewData {
   }
 
   @override
-  Future<MediaDetail> detail(String itemId) async => detailValue;
+  Future<MediaDetail> detail(String itemId) async =>
+      detailGate == null ? detailValue : detailGate!.future;
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -346,6 +349,69 @@ void main() {
       expect(logic.state.resultQuery, 'abc');
       await tester.pump(const Duration(seconds: 2));
       expect(data.records, isEmpty);
+    },
+  );
+  test('supplementPeople: false skips background people fetches', () async {
+    final macLogic = SearchLogic(
+      services: EmbyViewServices(
+        preferences: Prefs(),
+        accounts: Accounts(),
+        data: data,
+      ),
+      supplementPeople: false,
+    );
+    addTearDown(macLogic.dispose);
+    data.credits = [const PersonCredit(id: 'p1', name: 'Actor', role: 'actor')];
+    final search = macLogic.submit('q');
+    data.pending.last.complete(const SearchResults(bestMatch: film));
+    await search;
+    await Future<void>.delayed(Duration.zero);
+    expect(data.peopleCalls, isEmpty);
+    expect(macLogic.state.people, isEmpty);
+  });
+  testWidgets(
+    'recordOnPause: false skips pause history while submit still records once',
+    (tester) async {
+      final tvLogic = SearchLogic(
+        services: EmbyViewServices(
+          preferences: Prefs(),
+          accounts: Accounts(),
+          data: data,
+        ),
+        recordOnPause: false,
+      );
+      addTearDown(tvLogic.dispose);
+      tvLogic.updateInput('i');
+      await tester.pump(const Duration(milliseconds: 180));
+      data.pending.last.complete(const SearchResults());
+      await tester.pump(const Duration(seconds: 2));
+      expect(data.records, isEmpty);
+
+      final submitted = tvLogic.submit('inception');
+      data.pending.last.complete(const SearchResults());
+      await submitted;
+      await tester.pump(const Duration(seconds: 2));
+      expect(data.records, ['inception']);
+    },
+  );
+  test(
+    'cancelPlay invalidates in-flight prepareBestMatch and suppresses late error or target',
+    () async {
+      final gate = Completer<MediaDetail>();
+      data.detailGate = gate;
+      final pendingPlay = logic.prepareBestMatch(series);
+      expect(logic.state.playingCardId, 'series');
+
+      logic.cancelPlay();
+      expect(logic.state.playingCardId, isNull);
+      expect(logic.state.playTarget, isNull);
+      expect(logic.state.playError, isNull);
+
+      gate.completeError(const EmbyViewFailure('网络失败'));
+      await pendingPlay;
+      expect(logic.state.playingCardId, isNull);
+      expect(logic.state.playTarget, isNull);
+      expect(logic.state.playError, isNull);
     },
   );
 }
