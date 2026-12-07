@@ -79,6 +79,7 @@ abstract final class EvIcons {
     'pip',
     'openbox_br | R 13.5,13.5,7.5,5.5 | p 7.5,8.8 11.1,12.4 | p 11.1,9.4 11.1,12.4 8.1,12.4',
   );
+  static const pipPhone = EvIconData('pip_phone', 'r 3,5,18,14 | R 12,11,6,5');
   static const full = EvIconData('full', 'p 4,9 4,4 9,4 | p 15,4 20,4 20,9 | p 4,15 4,20 9,20 | p 15,20 20,20 20,15');
   static const gear = EvIconData('gear', 'O 12,12,6.6 | c 12,12,3 | c 12,12,6.6 | p 19,12 21.4,12 | p 16.9,16.9 18.6,18.6 | p 12,19 12,21.4 | p 7.1,16.9 5.4,18.6 | p 5,12 2.6,12 | p 7.1,7.1 5.4,5.4 | p 12,5 12,2.6 | p 16.9,7.1 18.6,5.4');
   static const users = EvIconData('users', 'C 9,8,3.4 | a 9,21.5,6.6,195,345 | c 16.8,8.6,2.7 | a 16.8,20.2,5,235,335');
@@ -202,7 +203,7 @@ abstract final class EvIcons {
     navHome, navAnime, navMovie, navTv, navDoc, navBox, navSearch,
     play, pause, prev, next, more, star, plus, check, left, right, down, x,
     search, sort, filter, sortTitle, calendar, ratingStar, arrowUp, arrowDown, tag, sun, spark, aisub, cc, audio, image, chapters, vol, mute,
-    back10, fwd10, pip, full, gear, users, person, film, wave, key, info,
+    back10, fwd10, pip, pipPhone, full, gear, users, person, film, wave, key, info,
     shuffle, grid, eps, ok, a4k, learn, repeat, endpause, mask, warn, retry, list,
     cmp, palette, lang, stack, edit, zones,
     heart, rocket, ghost, music, balloon, ball, book, globe, crown,

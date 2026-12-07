@@ -63,6 +63,7 @@ import 'ui/login/ev_moonfin_login_backend.dart';
 import 'ui/palette/ev_command_palette.dart';
 import 'ui/person/ev_person_page.dart';
 import 'ui/phone/phone_host.dart';
+import 'ui/phone/player/phone_player_page.dart';
 import 'ui/phone/preview/phone_preview.dart';
 import 'ui/player/ev_player_page.dart';
 import 'ui/quicklook/ev_quicklook.dart';
@@ -135,6 +136,7 @@ class EmbyViewSessionServices {
 class EmbyViewRegistration {
   // Phone registration is independent of Mac and TV UI.
   EmbyViewHomeBuilder? phoneHome;
+  EmbyViewPlayerBuilder? phonePlayer;
   final List<RouteBase> phoneRoutes = [];
   bool get isPhoneRegistered => phoneHome != null;
 
@@ -209,6 +211,17 @@ final embyViewPhoneRegistration = _registerPhone(
 
 EmbyViewRegistration _registerPhone(EmbyViewRegistration registration) {
   registration.phoneHome = (context, services) => EvPhoneHost(services: services);
+  registration.phonePlayer = (context, session, {origin, art}) {
+    final services = installedEmbyViewEntry?.services;
+    if (services == null) {
+      return const SizedBox.shrink();
+    }
+    return PhonePlayerPage(
+      session: session,
+      services: services,
+      art: art,
+    );
+  };
   Widget phoneHost(String route) => _EmbyViewHome(
     registration: registration,
     initialPhoneRoute: route,
@@ -2232,6 +2245,7 @@ class EmbyViewEntry extends ChangeNotifier {
                 : registration.isPhoneRegistered
                 ? (context, target, {origin, art}) async {
                     if (_closed || revision != _revision || !identical(_session, created)) return;
+                    final phoneBuilder = registration.phonePlayer;
                     await EvPlayer.open(
                       context,
                       target,
@@ -2239,6 +2253,7 @@ class EmbyViewEntry extends ChangeNotifier {
                       art: art,
                       playback: created.playback,
                       events: events,
+                      builder: phoneBuilder,
                     );
                   }
                 : null,

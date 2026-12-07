@@ -11,6 +11,7 @@ import '../../../contracts/preferences.dart';
 import '../../theme/ev_theme.dart';
 import 'phone_browse_previews.dart';
 import 'phone_more_previews.dart';
+import 'phone_player_previews.dart';
 
 /// Compile-time flag gating phone preview routes and fake fixture data.
 /// When false (default in release builds), preview routes and fixtures are
@@ -54,6 +55,7 @@ void _ensureBuiltins() {
   if (kEmbyViewPhonePreview) {
     registerW12BrowsePreviews();
     registerW13MorePreviews();
+    registerW31PlayerPreviews();
   }
   _builtinsRegistrar?.call();
 }
@@ -265,21 +267,24 @@ class _EvPhonePreviewPageState extends State<EvPhonePreviewPage> {
             key: Key('ev_phone_preview_${widget.page}_${widget.stateName}'),
             color: theme.bg,
             child: Center(
-              child: RepaintBoundary(
-                key: _boundaryKey,
-                child: SizedBox(
-                  width: frameWidth,
-                  height: frameHeight,
-                  child: ClipRect(
-                    child: MediaQuery(
-                      data: MediaQuery.of(context).copyWith(
-                        size: Size(frameWidth, frameHeight),
-                        padding: EdgeInsets.zero,
-                        viewPadding: EdgeInsets.zero,
-                        viewInsets: EdgeInsets.zero,
-                        textScaler: TextScaler.noScaling,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: RepaintBoundary(
+                  key: _boundaryKey,
+                  child: SizedBox(
+                    width: frameWidth,
+                    height: frameHeight,
+                    child: ClipRect(
+                      child: MediaQuery(
+                        data: MediaQuery.of(context).copyWith(
+                          size: Size(frameWidth, frameHeight),
+                          padding: EdgeInsets.zero,
+                          viewPadding: EdgeInsets.zero,
+                          viewInsets: EdgeInsets.zero,
+                          textScaler: TextScaler.noScaling,
+                        ),
+                        child: body,
                       ),
-                      child: body,
                     ),
                   ),
                 ),

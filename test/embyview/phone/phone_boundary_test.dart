@@ -16,9 +16,11 @@ void main() {
     final violations = <String>[];
     for (final file in files) {
       final path = file.path.replaceAll('\\', '/');
-      // 仅 *_view.dart 与 phone_host.dart 允许依赖 logic/；
-      // phone_host.dart 作为唯一非 *_view.dart 例外，只用于持有全手机端共用的 HomeCache。
-      final canImportLogic = path.endsWith('_view.dart') || path.endsWith('/phone_host.dart');
+      // 仅 *_view.dart、phone_host.dart（持有共用 HomeCache）与
+      // phone_player_page.dart（持有播放器共用逻辑）允许依赖 logic/。
+      final canImportLogic = path.endsWith('_view.dart') ||
+          path.endsWith('/phone_host.dart') ||
+          path.endsWith('/phone_player_page.dart');
       final content = file.readAsStringSync();
       for (final m in _importRe.allMatches(content)) {
         final target = m.group(1)!;

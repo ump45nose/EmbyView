@@ -206,12 +206,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   Future<void> _openPlayer(PlayTarget target, {CardArtwork? art}) async {
     final opener = widget.services.openPlayer;
     if (opener == null || !mounted) return;
-    SystemChrome.setPreferredOrientations(const []);
-    try {
-      await opener(context, target, art: art);
-    } finally {
-      if (mounted) _lockPortrait();
-    }
+    await opener(context, target, art: art);
   }
 
   ZoneTile? _resolveLibraryRootZone() {
