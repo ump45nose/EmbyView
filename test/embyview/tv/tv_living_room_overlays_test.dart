@@ -300,15 +300,17 @@ void main() {
       expect(find.text('知道了'), findsOneWidget);
       expect(idle.snapshot.blockers, contains(IdleBlock.modal));
 
-      // Verify E2 pill keycap height (40du = 80px@4K), row 5/6 minWidthDu alignment (58+7+58 == 123), and dismiss button height (60du = 120px@4K).
+      // Verify E2 pill keycap height (40du = 80px@4K), equal shoulder widths, row 5/6 label alignment (0px delta), and dismiss button height (60du = 120px@4K).
       final l1Finder = find.ancestor(of: find.text('L1'), matching: find.byType(EvTvGamepadPillKeycap));
       final r1Finder = find.ancestor(of: find.text('R1'), matching: find.byType(EvTvGamepadPillKeycap));
       final stickFinder = find.ancestor(of: find.text('左摇杆'), matching: find.byType(EvTvGamepadPillKeycap));
-      expect(tester.getRect(l1Finder).height, closeTo(40.0, 0.5));
-      expect(tester.getRect(stickFinder).height, closeTo(40.0, 0.5));
-      expect(tester.widget<EvTvGamepadPillKeycap>(l1Finder).minWidthDu, 58);
-      expect(tester.widget<EvTvGamepadPillKeycap>(r1Finder).minWidthDu, 58);
-      expect(tester.widget<EvTvGamepadPillKeycap>(stickFinder).minWidthDu, 123);
+      final l1Rect = tester.getRect(l1Finder);
+      final r1Rect = tester.getRect(r1Finder);
+      final stickRect = tester.getRect(stickFinder);
+      expect(l1Rect.height, closeTo(40.0, 0.5));
+      expect(stickRect.height, closeTo(40.0, 0.5));
+      expect(l1Rect.width, r1Rect.width);
+      expect(tester.getRect(find.text('翻页')).left, tester.getRect(find.text('移动焦点')).left);
       final dismissBtnContainer = tester.widget<AnimatedContainer>(
         find.descendant(
           of: find.byKey(const Key('ev_tv_gamepad_guide_dismiss_btn')),
@@ -317,7 +319,7 @@ void main() {
       );
       expect(dismissBtnContainer.constraints?.maxHeight, closeTo(60.0, 0.5));
 
-      // Switch host profile to Xbox -> dynamically updates to A/B/X/Y and LB/RB.
+      // Switch host profile to Xbox -> dynamically updates to A/B/X/Y and LB/RB with equal shoulder widths and 0px label alignment.
       host.emit(host.snapshot.copyWith(gamepadProfile: EvGamepadProfile.xbox));
       await tester.pumpAndSettle();
       expect(find.text('LB'), findsOneWidget);
@@ -326,6 +328,10 @@ void main() {
       expect(find.text('B'), findsOneWidget);
       expect(find.text('X'), findsOneWidget);
       expect(find.text('Y'), findsOneWidget);
+      final lbFinder = find.ancestor(of: find.text('LB'), matching: find.byType(EvTvGamepadPillKeycap));
+      final rbFinder = find.ancestor(of: find.text('RB'), matching: find.byType(EvTvGamepadPillKeycap));
+      expect(tester.getRect(lbFinder).width, tester.getRect(rbFinder).width);
+      expect(tester.getRect(find.text('翻页')).left, tester.getRect(find.text('移动焦点')).left);
 
       // Press Confirm -> closes modal, unblocks idle, persists gamepadGuideSeen = true.
       await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonA);

@@ -98,11 +98,13 @@ class EvTvGamepadPillKeycap extends StatelessWidget {
   const EvTvGamepadPillKeycap({
     super.key,
     required this.label,
-    required this.minWidthDu,
+    this.minWidthDu,
+    this.horizontalPaddingDu = 8,
   });
 
   final String label;
-  final double minWidthDu;
+  final double? minWidthDu;
+  final double horizontalPaddingDu;
 
   @override
   Widget build(BuildContext context) {
@@ -112,10 +114,12 @@ class EvTvGamepadPillKeycap extends StatelessWidget {
     final stroke = math.max(1.5, scale.px4k(4));
     return Container(
       height: scale.dp(40),
-      constraints: BoxConstraints(
-        minWidth: scale.dp(minWidthDu),
-      ),
-      padding: EdgeInsets.symmetric(horizontal: scale.dp(12)),
+      constraints: minWidthDu == null
+          ? null
+          : BoxConstraints(
+              minWidth: scale.dp(minWidthDu!),
+            ),
+      padding: EdgeInsets.symmetric(horizontal: scale.dp(horizontalPaddingDu)),
       alignment: Alignment.center,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
@@ -431,28 +435,34 @@ class _EvTvGamepadGuideModalState extends State<EvTvGamepadGuideModal> {
                             SizedBox(height: scale.px4k(6)),
                             bindingRow(
                               key: const Key('ev_tv_gamepad_guide_row_page'),
-                              badge: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  EvTvGamepadPillKeycap(
-                                    label: isDs5 ? 'L1' : 'LB',
-                                    minWidthDu: 58,
-                                  ),
-                                  SizedBox(width: scale.dp(7)),
-                                  EvTvGamepadPillKeycap(
-                                    label: isDs5 ? 'R1' : 'RB',
-                                    minWidthDu: 58,
-                                  ),
-                                ],
+                              badge: SizedBox(
+                                width: scale.dp(135),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: EvTvGamepadPillKeycap(
+                                        label: isDs5 ? 'L1' : 'LB',
+                                      ),
+                                    ),
+                                    SizedBox(width: scale.dp(7)),
+                                    Expanded(
+                                      child: EvTvGamepadPillKeycap(
+                                        label: isDs5 ? 'R1' : 'RB',
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                               label: '翻页',
                             ),
                             SizedBox(height: scale.px4k(16)),
                             bindingRow(
                               key: const Key('ev_tv_gamepad_guide_row_stick'),
-                              badge: const EvTvGamepadPillKeycap(
-                                label: '左摇杆',
-                                minWidthDu: 123,
+                              badge: SizedBox(
+                                width: scale.dp(135),
+                                child: const EvTvGamepadPillKeycap(
+                                  label: '左摇杆',
+                                ),
                               ),
                               label: '移动焦点',
                             ),

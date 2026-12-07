@@ -113,12 +113,6 @@ class _StartupScreenState extends State<StartupScreen>
 
     await serverRepo.loadStoredServers();
 
-    Future<EmbyViewEntry>? prewarmEntry;
-    if (isEmbyViewPlatform) {
-      prewarmEntry = ensureMoonfinEmbyViewEntry();
-      unawaited(prewarmEntry.then<void>((_) {}, onError: (_, _) {}));
-    }
-
     if (isEmbyViewPlatform && mounted) {
       final lastId = authPrefs.savedLastServerId;
       final candidate = (lastId.isNotEmpty ? serverRepo.getServer(lastId) : null) ??
@@ -140,7 +134,7 @@ class _StartupScreenState extends State<StartupScreen>
           : serverRepo.getServer(session.activeServerId!);
       if (isEmbyViewPlatform &&
           activeServer?.serverType == ServerType.emby) {
-        await (prewarmEntry ?? ensureMoonfinEmbyViewEntry());
+        await ensureMoonfinEmbyViewEntry();
         if (mounted) context.go(embyViewHomePath);
       } else if (mounted) {
         context.go(Destinations.home);
@@ -175,7 +169,9 @@ class _StartupScreenState extends State<StartupScreen>
 
     final restored = (authPrefs.shouldAlwaysAuthenticate || pinEnabledForAutoLoginUser)
         ? false
-        : await session.restoreSession();
+        : await session.restoreSession(
+            backgroundValidateToken: isEmbyViewPlatform,
+          );
 
     if (!mounted) return;
 
@@ -208,21 +204,39 @@ class _StartupScreenState extends State<StartupScreen>
         }
       }
 
-      if (!GetIt.instance<ConnectivityService>().canReachServer) {
-        await _waitForNetworkSettle();
-      }
-      if (!mounted) return;
       final activeServer = session.activeServerId == null
           ? null
           : serverRepo.getServer(session.activeServerId!);
+      final connectivity = GetIt.instance<ConnectivityService>();
+      final skipNetworkSettle = isEmbyViewPlatform &&
+          activeServer?.serverType == ServerType.emby &&
+          connectivity.isOnline;
+      if (!skipNetworkSettle && !connectivity.canReachServer) {
+        await _waitForNetworkSettle();
+      }
+      if (!mounted) return;
       if (isEmbyViewPlatform &&
           activeServer?.serverType == ServerType.emby) {
-        final entry = await (prewarmEntry ?? ensureMoonfinEmbyViewEntry());
+        final entry = await ensureMoonfinEmbyViewEntry();
         if (!mounted) return;
         final chooseUser =
             entry.services.preferences.current.chooseUserOnStartup;
+        if (!(chooseUser && !isEmbyViewTv)) {
+          final data = entry.services.data;
+          if (data != null) {
+            unawaited(
+              data
+                  .home(
+                    seriesSort: entry.services.preferences.current.seriesSort,
+                  )
+                  .then<void>((_) {}, onError: (_, _) {}),
+            );
+          }
+        }
         context.go(
-          resolveEmbyViewColdStartRoute(chooseUserOnStartup: chooseUser && !isEmbyViewTv),
+          resolveEmbyViewColdStartRoute(
+            chooseUserOnStartup: chooseUser && !isEmbyViewTv,
+          ),
         );
       } else {
         context.go(Destinations.home);
