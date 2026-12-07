@@ -23,8 +23,6 @@ const _pending = <String, String>{
   'tv/wall/ev_tv_wall_page.dart': '分区墙',
   'zone/ev_zone_page.dart': '分区',
   'tv/home/ev_tv_zone_page.dart': '分区',
-  // TV QA 验收入口
-  'tv/qa/ev_tv_qa.dart': 'TV QA 验收入口',
   // 外壳：登录态路由、退出、播完刷新、背景音乐、屏保
   'shell/ev_shell.dart': '外壳',
   'shell/ev_player.dart': '外壳',
@@ -35,9 +33,6 @@ const _pending = <String, String>{
   'tv/shell/ev_tv_shell_host.dart': '外壳',
   'tv/shell/ev_tv_avatar_menu.dart': '外壳',
   'tv/saver/ev_tv_screensaver.dart': '外壳',
-  // Mac 独有入口
-  'palette/ev_command_palette.dart': 'Mac 命令面板',
-  'quicklook/ev_quicklook.dart': 'Mac 快速预览',
 };
 
 final _facadeType = RegExp(r'\b(EmbyViewData|WallListing|EmbyViewAccounts)\b');

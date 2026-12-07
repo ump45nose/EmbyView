@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide Page;
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/palette/command_palette_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
 /// Controls open/close state for [EvCommandPaletteHost].
@@ -155,16 +156,12 @@ class _EvCommandPaletteOverlayState extends State<EvCommandPaletteOverlay>
   late final AnimationController _enterController;
   late final CurvedAnimation _fadeAnim, _springAnim;
   EvScope? _scope;
-  EmbyViewData? _boundData;
+  EmbyViewServices? _boundServices;
+  CommandPaletteLogic? _logic;
   StreamSubscription<LocalPreferences>? _prefsSub;
   LocalPreferences _prefs = const LocalPreferences();
 
-  Timer? _debounceTimer;
-  int _searchGen = 0, _initGen = 0, _selectedIndex = 0;
-  bool _searchPending = false;
-  List<ResumeCard> _resumeItems = const [];
-  List<ZoneTile> _fetchedZones = const [];
-  List<({MediaCard card, String? groupName})> _movieHits = const [];
+  int _selectedIndex = 0;
   List<_PaletteItem> _flatItems = const [];
 
   bool get _isComposing => _queryController.value.composing.isValid && !_queryController.value.composing.isCollapsed;
@@ -179,73 +176,52 @@ class _EvCommandPaletteOverlayState extends State<EvCommandPaletteOverlay>
     WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _inputFocus.requestFocus(); });
   }
 
+  void _rebuildLogic(EvScope scope) {
+    _logic?.dispose();
+    final logic = CommandPaletteLogic(
+      services: scope.services,
+      debounceDuration: widget.debounceDuration,
+    );
+    _logic = logic;
+    unawaited(logic.loadInitial(fetchZones: scope.shell.zones.isEmpty));
+    if (_queryController.text.trim().isNotEmpty) {
+      logic.updateQuery(_queryController.text);
+    }
+  }
+
+  @override
+  void didUpdateWidget(EvCommandPaletteOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.debounceDuration != widget.debounceDuration && _scope != null) {
+      _rebuildLogic(_scope!);
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) _enterController.value = 1.0;
     final scope = EvScope.maybeOf(context);
-    if (identical(scope, _scope) && identical(scope?.services.data, _boundData)) return;
+    if (identical(scope, _scope) && identical(scope?.services, _boundServices)) return;
     _scope?.shell.removeListener(_onShellChanged);
     unawaited(_prefsSub?.cancel());
+    _logic?.dispose();
+    _logic = null;
     _scope = scope;
-    _boundData = scope?.services.data;
+    _boundServices = scope?.services;
     if (scope != null) {
       scope.shell.addListener(_onShellChanged);
       _prefs = scope.services.preferences.current;
       _prefsSub = scope.services.preferences.changes.listen((next) { if (mounted) setState(() => _prefs = next); });
-      unawaited(_loadInitial(scope));
+      _rebuildLogic(scope);
     }
   }
 
   void _onShellChanged() { if (mounted) setState(() {}); }
 
-  Future<void> _loadInitial(EvScope scope) async {
-    final data = scope.services.data;
-    if (data == null) return;
-    final gen = ++_initGen;
-    final (resumes, zones) = await (
-      data.continueWatching(limit: 4).then((p) => p.items, onError: (_) => const <ResumeCard>[]),
-      scope.shell.zones.isEmpty ? data.zones().then((z) => z, onError: (_) => const <ZoneTile>[]) : Future.value(const <ZoneTile>[]),
-    ).wait;
-    if (!mounted || gen != _initGen) return;
-    setState(() { _resumeItems = resumes.take(4).toList(); if (zones.isNotEmpty) _fetchedZones = zones; });
-  }
-
   void _onQueryChanged(String value) {
-    _debounceTimer?.cancel();
-    final term = value.trim();
-    if (term.isEmpty) {
-      _searchGen++;
-      setState(() { _movieHits = const []; _searchPending = false; _selectedIndex = 0; });
-      return;
-    }
-    setState(() { _searchPending = _boundData != null; _selectedIndex = 0; });
-    if (_boundData != null) _debounceTimer = Timer(widget.debounceDuration, () => unawaited(_executeSearch(term)));
-  }
-
-  Future<void> _executeSearch(String term) async {
-    final data = _boundData;
-    if (data == null) return;
-    final gen = ++_searchGen;
-    try {
-      final res = await data.search(term, limit: 6);
-      if (!mounted || gen != _searchGen) return;
-      final hits = <({MediaCard card, String? groupName})>[];
-      final seen = <String>{};
-      if (res.bestMatch case final best? when seen.add(best.id)) {
-        hits.add((card: best, groupName: _groupNameFor(res, best.libraryId)));
-      }
-      for (final g in res.groups) {
-        for (final c in g.items) {
-          if (hits.length >= 6) break;
-          if (seen.add(c.id)) hits.add((card: c, groupName: g.name));
-        }
-        if (hits.length >= 6) break;
-      }
-      setState(() { _movieHits = hits; _searchPending = false; });
-    } catch (_) {
-      if (mounted && gen == _searchGen) setState(() { _movieHits = const []; _searchPending = false; });
-    }
+    setState(() => _selectedIndex = 0);
+    _logic?.updateQuery(value);
   }
 
   KeyEventResult _handleKeyEvent(KeyEvent event) {
@@ -281,16 +257,16 @@ class _EvCommandPaletteOverlayState extends State<EvCommandPaletteOverlay>
 
   VoidCallback _closeThen(VoidCallback? fn) => () { widget.onClose?.call(); fn?.call(); };
 
-  List<_PaletteGroup> _buildGroups(BuildContext context, EvTheme theme) {
+  List<_PaletteGroup> _buildGroups(BuildContext context, EvTheme theme, CommandPaletteState state) {
     final scope = _scope;
-    final zones = scope != null && scope.shell.zones.isNotEmpty ? scope.shell.zones : _fetchedZones;
+    final zones = scope != null && scope.shell.zones.isNotEmpty ? scope.shell.zones : state.fetchedZones;
     final cmds = _buildCommands(scope, theme, zones);
     final q = _queryController.text.trim().toLowerCase();
     if (q.isEmpty) {
       return [
-        if (_resumeItems.isNotEmpty)
+        if (state.resumeItems.isNotEmpty)
           ('继续观看', [
-            for (final r in _resumeItems)
+            for (final r in state.resumeItems)
               _PaletteItem(
                 id: 'resume_${r.card.id}', title: r.card.title, hint: EvCard.resumeSubtitle(r),
                 icon: EvIcons.film, poster: r.card.art.poster.layers.isNotEmpty ? r.card.art.poster : null,
@@ -301,7 +277,7 @@ class _EvCommandPaletteOverlayState extends State<EvCommandPaletteOverlay>
       ];
     }
     final movies = [
-      for (final hit in _movieHits)
+      for (final hit in state.movieHits)
         _PaletteItem(
           id: 'movie_${hit.card.id}', title: hit.card.title, hint: _formatMovieSubtitle(hit.card, hit.groupName),
           icon: EvIcons.film, poster: hit.card.art.poster.layers.isNotEmpty ? hit.card.art.poster : null,
@@ -365,25 +341,17 @@ class _EvCommandPaletteOverlayState extends State<EvCommandPaletteOverlay>
   }
 
   void _runRandom(EvScope? scope, List<ZoneTile> zones) {
-    final data = scope?.services.data, openDetail = widget.onOpenDetail ?? scope?.shell.onOpenDetail;
-    final capturedSessionId = scope?.services.accounts.snapshot.sessionId;
+    final logic = _logic, openDetail = widget.onOpenDetail ?? scope?.shell.onOpenDetail;
     widget.onClose?.call();
-    if (data == null || openDetail == null || capturedSessionId == null) return;
-    unawaited(() async {
-      try {
-        final candidates = zones.isNotEmpty ? zones : await data.zones();
-        if (candidates.isEmpty) return;
-        final card = await data.randomInZone(_pickRandomZone(candidates).id);
-        final snap = scope?.services.accounts.snapshot;
-        if (card == null || snap == null || snap.sessionId != capturedSessionId || snap.phase != AccountPhase.signedIn) return;
-        openDetail(card.id);
-      } catch (_) {}
-    }());
+    if (logic == null || openDetail == null) return;
+    unawaited(logic.pickRandom(knownZones: zones).then((card) {
+      if (card != null) openDetail(card.id);
+    }));
   }
 
   @override
   void dispose() {
-    _debounceTimer?.cancel();
+    _logic?.dispose();
     _scope?.shell.removeListener(_onShellChanged);
     unawaited(_prefsSub?.cancel());
     _fadeAnim.dispose(); _springAnim.dispose(); _enterController.dispose();
@@ -393,8 +361,17 @@ class _EvCommandPaletteOverlayState extends State<EvCommandPaletteOverlay>
 
   @override
   Widget build(BuildContext context) {
+    final logic = _logic;
+    if (logic == null) return _buildContent(context, const CommandPaletteState());
+    return ListenableBuilder(
+      listenable: logic,
+      builder: (context, _) => _buildContent(context, logic.state),
+    );
+  }
+
+  Widget _buildContent(BuildContext context, CommandPaletteState state) {
     final t = EvTheme.of(context), s = EvScale.of(context);
-    final groups = _buildGroups(context, t);
+    final groups = _buildGroups(context, t, state);
     final flat = [for (final g in groups) ...g.$2];
     _flatItems = flat;
     final selected = flat.isEmpty ? -1 : _selectedIndex.clamp(0, flat.length - 1);
@@ -426,7 +403,7 @@ class _EvCommandPaletteOverlayState extends State<EvCommandPaletteOverlay>
             child: EvGlass(
               key: const Key('ev_palette_box'), borderRadius: BorderRadius.circular(s.rem(1.25)),
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                _buildInputRow(t, s), Flexible(child: _buildList(t, s, groups, selected)),
+                _buildInputRow(t, s), Flexible(child: _buildList(t, s, groups, selected, state.searchPending)),
               ]),
             ),
           ),
@@ -475,12 +452,12 @@ class _EvCommandPaletteOverlayState extends State<EvCommandPaletteOverlay>
     ]),
   );
 
-  Widget _buildList(EvTheme t, EvScale s, List<_PaletteGroup> groups, int selected) {
+  Widget _buildList(EvTheme t, EvScale s, List<_PaletteGroup> groups, int selected, bool searchPending) {
     if (groups.isEmpty) {
       return Padding(
         key: const Key('ev_palette_empty'),
         padding: EdgeInsets.symmetric(horizontal: s.rem(1.25), vertical: s.rem(1.5)),
-        child: Text(_searchPending ? '正在搜索…' : '没有匹配的影片或命令',
+        child: Text(searchPending ? '正在搜索…' : '没有匹配的影片或命令',
           style: t.bodyStyle(s.font(0.8125), fontWeight: FontWeight.w600, color: t.ink3)),
       );
     }
@@ -564,19 +541,11 @@ String _navLabel(NavigationStyle s) => switch (s) {
   NavigationStyle.icon => '图标', NavigationStyle.iconAndText => '图标 + 文字', NavigationStyle.text => '文字',
 };
 
-ZoneTile _pickRandomZone(List<ZoneTile> zones) => zones.firstWhere(
-  (z) => const {'movie', 'movies'}.contains(z.id.toLowerCase()) || const {'nav_movie', 'movie'}.contains(z.iconKey.toLowerCase()) || z.name == '电影',
-  orElse: () => zones.first,
-);
-
 String _zoneKeywords(ZoneTile z) => switch (z.id.toLowerCase()) {
   'anime' => 'fanju fj 番剧', 'movie' || 'movies' => 'dianying dy 电影',
   'tv' || 'series' => 'juji jj 剧集', 'doc' || 'documentary' => 'jilupian jlp 纪录片',
   'box' || 'boxset' || 'collections' => 'heji hj 合集', _ => '',
 };
-
-String? _groupNameFor(SearchResults res, String? libraryId) =>
-    libraryId == null ? null : res.groups.where((g) => g.libraryId == libraryId && g.name.isNotEmpty).firstOrNull?.name;
 
 String? _formatMovieSubtitle(MediaCard card, String? groupName) {
   final kind = card.genres.isNotEmpty ? card.genres.first : (groupName?.isNotEmpty == true ? groupName! : switch (card.kind) {

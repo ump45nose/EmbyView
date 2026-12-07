@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/quicklook/quicklook_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
 /// Target payload opened inside [EvQuickLookHost].
@@ -91,13 +92,12 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
 
   final GlobalKey _mediaKey = GlobalKey();
   EvScope? _scope;
+  EmbyViewServices? _boundServices;
+  QuickLookLogic? _logic;
   FocusNode? _restoreFocus;
   String? _activeCardId, _failedLogoKey;
-  int _loadToken = 0;
   bool _videoActive = false;
   bool _closingAnimActive = false;
-  MediaQuality? _loadedQuality;
-  SubtitleAvailability? _availability;
 
   @override
   void initState() {
@@ -125,11 +125,46 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
     _QuickLookKeyDispatcher.add(_handleKeyMessage);
   }
 
+  void _onLogicChanged() {
+    if (!mounted || !_controller.isOpen) return;
+    final state = _logic?.state;
+    final video = state?.previewVideo;
+    if (video == null ||
+        _videoActive ||
+        state?.cardId != _controller.current?.card.id) {
+      return;
+    }
+    final scope = _scope;
+    if (scope == null) return;
+    _videoActive = true;
+    unawaited(scope.immersion.showMutedVideo(video, label: ''));
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _scope = EvScope.maybeOf(context);
-    if (_controller.isOpen && _activeCardId != _controller.current!.card.id) _onTargetOpened(_controller.current!);
+    final scope = EvScope.maybeOf(context);
+    final servicesChanged = !identical(scope?.services, _boundServices);
+    _scope = scope;
+    if (servicesChanged) {
+      _boundServices = scope?.services;
+      _logic?.removeListener(_onLogicChanged);
+      _logic?.dispose();
+      _logic = scope == null
+          ? null
+          : (QuickLookLogic(services: scope.services)..addListener(_onLogicChanged));
+    }
+    if (_controller.isOpen) {
+      if (_activeCardId != _controller.current!.card.id) {
+        _onTargetOpened(_controller.current!);
+      } else if (servicesChanged) {
+        if (_videoActive) {
+          _videoActive = false;
+          unawaited(_scope?.immersion.stopVideo());
+        }
+        _logic?.open(_controller.current!.card);
+      }
+    }
   }
 
   @override
@@ -154,7 +189,8 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
     if (_ownsController) _controller.dispose();
     _anim.removeStatusListener(_onAnimStatus);
     _fadeAnim.dispose(); _scaleCurve.dispose(); _anim.dispose();
-    ++_loadToken;
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
     if (_videoActive) { _videoActive = false; unawaited(_scope?.immersion.stopVideo()); }
     super.dispose();
   }
@@ -180,10 +216,10 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
   }
 
   void _onTargetOpened(EvQuickLookTarget target) {
-    final prevId = _activeCardId, wasClosing = _closingAnimActive, card = target.card, token = ++_loadToken;
+    final prevId = _activeCardId, wasClosing = _closingAnimActive, card = target.card;
     _closingAnimActive = false;
     if (_videoActive && prevId != card.id) { _videoActive = false; unawaited(_scope?.immersion.stopVideo()); }
-    _activeCardId = card.id; _failedLogoKey = null; _loadedQuality = null; _availability = null;
+    _activeCardId = card.id; _failedLogoKey = null;
     if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
       _anim.value = 1.0;
     } else if (wasClosing && prevId == card.id && _anim.value > 0.0) {
@@ -191,32 +227,13 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
     } else {
       _anim.forward(from: 0.0);
     }
-
-    final services = _scope?.services, data = services?.data, subtitles = services?.subtitles;
-    if (data != null) {
-      unawaited(_safe(() => data.quality(card.id)).then((q) {
-        if (mounted && token == _loadToken && _controller.isOpen && _controller.current?.card.id == card.id && q != null) setState(() => _loadedQuality = q);
-      }));
-      unawaited(_safe(() => data.themeMedia(card.id)).then((media) {
-        if (!mounted || token != _loadToken || !_controller.isOpen || _controller.current?.card.id != card.id) return;
-        final video = media?.backgroundVideo ?? media?.trailer, scope = _scope;
-        if (video == null || scope == null || !scope.services.preferences.current.backgroundVideo) return;
-        _videoActive = true;
-        unawaited(scope.immersion.showMutedVideo(video, label: ''));
-        setState(() {});
-      }));
-    }
-    if (subtitles != null) {
-      unawaited(_safe(() => subtitles.availability(card.id)).then((av) {
-        if (mounted && token == _loadToken && _controller.isOpen && _controller.current?.card.id == card.id && av != null) setState(() => _availability = av);
-      }));
-    }
+    _logic?.open(card);
   }
 
   void _onTargetClosing() {
     if (_closingAnimActive) return;
     _closingAnimActive = true;
-    ++_loadToken;
+    _logic?.clear();
     if (_videoActive) { _videoActive = false; unawaited(_scope?.immersion.stopVideo()); }
     if ((MediaQuery.maybeDisableAnimationsOf(context) ?? false) || _anim.value <= 0.0) {
       _anim.value = 0.0;
@@ -229,8 +246,8 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
 
   void _onTargetClosed() {
     _closingAnimActive = false;
-    ++_loadToken;
-    _activeCardId = _failedLogoKey = null; _loadedQuality = null; _availability = null;
+    _logic?.clear();
+    _activeCardId = _failedLogoKey = null;
     _anim.stop();
     if (_videoActive) { _videoActive = false; unawaited(_scope?.immersion.stopVideo()); }
     final restore = _restoreFocus; _restoreFocus = null;
@@ -394,13 +411,6 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
     (widget.onOpenDetail ?? _scope?.shell.onOpenDetail)?.call(target.card.id);
   }
 
-  static Future<T?> _safe<T>(Future<T> Function() fn) async { try { return await fn(); } catch (_) { return null; } }
-
-  static MediaQuality? _mergeQuality(MediaQuality? fetched, MediaQuality? base) => fetched == null ? base : base == null ? fetched : MediaQuality(
-    resolution: fetched.resolution ?? base.resolution, videoRange: fetched.videoRange ?? base.videoRange,
-    audioLabel: fetched.audioLabel ?? base.audioLabel, origin: fetched.origin ?? base.origin,
-  );
-
   @override
   Widget build(BuildContext context) {
     final target = _controller.current;
@@ -411,15 +421,25 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
           excluding: target != null && !_controller.isClosing,
           child: widget.child,
         ),
-        if (target != null) Positioned.fill(child: _buildOverlay(context, target)),
+        if (target != null)
+          Positioned.fill(
+            child: _logic == null
+                ? _buildOverlay(context, target, const QuickLookState())
+                : ListenableBuilder(
+                    listenable: _logic!,
+                    builder: (ctx, _) => _buildOverlay(ctx, target, _logic!.state),
+                  ),
+          ),
       ],
     );
   }
 
-  Widget _buildOverlay(BuildContext context, EvQuickLookTarget target) {
+  Widget _buildOverlay(BuildContext context, EvQuickLookTarget target, QuickLookState state) {
     final t = EvTheme.of(context), s = EvScale.of(context);
-    final quality = _mergeQuality(_loadedQuality, target.card.quality);
-    final showSubtitles = _scope?.services.subtitles != null;
+    final matchesCard = state.cardId == target.card.id;
+    final quality = matchesCard ? (state.quality ?? target.card.quality) : target.card.quality;
+    final availability = matchesCard ? state.availability : null;
+    final showSubtitles = state.hasSubtitles;
 
     return IgnorePointer(
       ignoring: _controller.isClosing,
@@ -458,7 +478,7 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
                     borderRadius: radius,
                     child: SingleChildScrollView(child: Column(
                       mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [_buildMedia(s, target.card), _buildBody(t, s, target, quality, showSubtitles)],
+                      children: [_buildMedia(s, target.card), _buildBody(t, s, target, quality, availability, showSubtitles)],
                     )),
                   ),
                 ),
@@ -531,9 +551,9 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
     );
   }
 
-  Widget _buildBody(EvTheme t, EvScale s, EvQuickLookTarget target, MediaQuality? quality, bool showSubtitles) {
+  Widget _buildBody(EvTheme t, EvScale s, EvQuickLookTarget target, MediaQuality? quality, SubtitleAvailability? availability, bool showSubtitles) {
     final overview = target.card.overview?.trim() ?? '';
-    final subPill = showSubtitles ? _buildSubtitlePill(t, s, _availability) : null;
+    final subPill = showSubtitles ? _buildSubtitlePill(t, s, availability) : null;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(s.rem(2.0), s.rem(1.25), s.rem(2.0), s.rem(1.75)),
