@@ -495,7 +495,7 @@ void main() {
     expect(sw.elapsed, lessThan(const Duration(seconds: 2)));
   });
 
-  test('restoreSession(backgroundValidateToken: true) restores immediately and tears down on background 401', () async {
+  test('restoreSessionFast restores immediately and tears down on background 401', () async {
     final prefStore = PreferenceStore();
     await prefStore.init();
     final userPrefs = UserPreferences(prefStore);
@@ -554,7 +554,7 @@ void main() {
     );
 
     // Completes immediately without waiting for getCurrentUser() or withCheckedType().
-    final restored = await repo.restoreSession(backgroundValidateToken: true);
+    final restored = await repo.restoreSessionFast();
     expect(restored, isTrue);
     expect(repo.state, SessionState.ready);
     expect(repo.activeServerId, 'srv-emby');

@@ -215,7 +215,15 @@ class SessionRepository {
   bool get hasCheckedWriteAccess => _hasCheckedWriteAccess;
   set hasCheckedWriteAccess(bool value) => _hasCheckedWriteAccess = value;
 
-  Future<bool> restoreSession({bool backgroundValidateToken = false}) async {
+  Future<bool> restoreSession() =>
+      _restoreSessionInternal(backgroundValidateToken: false);
+
+  Future<bool> restoreSessionFast() =>
+      _restoreSessionInternal(backgroundValidateToken: true);
+
+  Future<bool> _restoreSessionInternal({
+    required bool backgroundValidateToken,
+  }) async {
     _setState(SessionState.restoring);
 
     final behavior = _authPrefs.loginBehavior;
@@ -240,7 +248,7 @@ class SessionRepository {
     }
 
     try {
-      return await switchCurrentSession(
+      return await _switchCurrentSessionInternal(
         serverId: serverId,
         userId: userId,
         validateToken: !backgroundValidateToken,
@@ -257,6 +265,21 @@ class SessionRepository {
   }
 
   Future<bool> switchCurrentSession({
+    required String serverId,
+    required String userId,
+    String? username,
+    String? password,
+    bool validateToken = false,
+  }) => _switchCurrentSessionInternal(
+    serverId: serverId,
+    userId: userId,
+    username: username,
+    password: password,
+    validateToken: validateToken,
+    backgroundValidateToken: false,
+  );
+
+  Future<bool> _switchCurrentSessionInternal({
     required String serverId,
     required String userId,
     String? username,

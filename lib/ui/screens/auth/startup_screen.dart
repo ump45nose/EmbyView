@@ -169,9 +169,9 @@ class _StartupScreenState extends State<StartupScreen>
 
     final restored = (authPrefs.shouldAlwaysAuthenticate || pinEnabledForAutoLoginUser)
         ? false
-        : await session.restoreSession(
-            backgroundValidateToken: isEmbyViewPlatform,
-          );
+        : (isEmbyViewPlatform
+              ? await session.restoreSessionFast()
+              : await session.restoreSession());
 
     if (!mounted) return;
 

@@ -158,7 +158,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
 
   // Bound actual HTTP requests, including nested facet and shelf loads.
   Future<T> _boundedRequest<T>(Future<T> Function() request) async {
-    if (_activeRequests < 8) {
+    if (_activeRequests < 4) {
       _activeRequests++;
     } else {
       final waiter = Completer<void>();
@@ -1529,7 +1529,11 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
 
   @override
   Future<HomeData> home({required ShelfSort seriesSort}) {
-    _check();
+    try {
+      _check();
+    } catch (e, st) {
+      return Future<HomeData>.error(e, st);
+    }
     final key = (_revision, seriesSort);
     final existing = _homeInFlight[key];
     if (existing != null) return existing;
