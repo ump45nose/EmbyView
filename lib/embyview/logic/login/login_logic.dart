@@ -99,9 +99,8 @@ final class LoginLogic extends ChangeNotifier {
     final previous = _discovery;
     _discovery = null;
     _emit(state.copyWith(discovering: true));
+    unawaited(previous?.cancel());
     try {
-      await previous?.cancel();
-      if (!_currentScan(token)) return;
       _discovery = backend.discoverServers().listen(
         (servers) {
           if (_currentScan(token)) _emit(state.copyWith(discovered: servers));
@@ -110,7 +109,10 @@ final class LoginLogic extends ChangeNotifier {
           if (_currentScan(token)) _emit(state.copyWith(discovering: false));
         },
         onDone: () {
-          if (_currentScan(token)) _emit(state.copyWith(discovering: false));
+          if (_currentScan(token)) {
+            _discovery = null;
+            _emit(state.copyWith(discovering: false));
+          }
         },
       );
     } catch (_) {
@@ -243,11 +245,15 @@ final class LoginLogic extends ChangeNotifier {
     }
   }
 
-  Future<void> retryConnection() => connect(
-    state.address.trim().isNotEmpty
-        ? state.address
-        : state.failure?.address ?? '',
-  );
+  Future<void> retryConnection({String? address}) {
+    final edited = address?.trim() ?? '';
+    if (edited.isNotEmpty) return connect(edited);
+    return connect(
+      state.address.trim().isNotEmpty
+          ? state.address
+          : state.failure?.address ?? '',
+    );
+  }
   void cancelCertificate() => editAddress();
   void editAddress() {
     if (_blocked) return;

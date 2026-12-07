@@ -44,6 +44,10 @@ final class UsersLogic extends ChangeNotifier {
   final VoidCallback? onSignedOut, onAddUser, onSwitchServer, onManageUsers;
   UsersState _state;
   UsersState get state => _state;
+
+  /// Whether this logic instance is already bound to [services]'s accounts.
+  bool sameAccounts(EmbyViewServices services) =>
+      identical(_accounts, services.accounts);
   late final StreamSubscription<AccountSnapshot> _subscription;
   String? _activeSessionId, _activeUserId;
   bool _disposed = false;

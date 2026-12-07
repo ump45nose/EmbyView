@@ -3,13 +3,12 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/users/users_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
 const Color _kTransparent = Color(0x00000000);
 const Color _kDangerCinema = Color(0xFFE5484D);
 const Color _kDangerPaper = Color(0xFFC8463A);
-
-enum _UsersFormMode { none, password, signIn }
 
 /// Multi-user "Who's watching?" profile selector mirroring `vProfiles` in
 /// `.spec/mockups/proto.js` and `.profiles` / `.pf` in `.spec/mockups/proto.css`.
@@ -32,18 +31,8 @@ class EvUsersPage extends StatefulWidget {
 }
 
 class _EvUsersPageState extends State<EvUsersPage> {
-  EmbyViewAccounts? _boundAccounts;
-  StreamSubscription<AccountSnapshot>? _accountsSub;
-  AccountSnapshot _snapshot = const AccountSnapshot(phase: AccountPhase.choosing);
-  String? _activeSessionId, _activeUserId;
-
-  late bool _manageMode = widget.initialManageMode;
-  String? _confirmRemoveProfileId;
-
-  bool _busy = false;
-  String? _switchingProfileId, _statusText, _errorMessage;
-  AccountProfile? _failedProfile, _passwordProfile;
-  _UsersFormMode _formMode = _UsersFormMode.none;
+  UsersLogic? _logic;
+  UsersState? _prevState;
 
   final _serverCtrl = TextEditingController(), _userCtrl = TextEditingController(), _passwordCtrl = TextEditingController();
   final _serverFocus = FocusNode(debugLabel: 'ev_users_server');
@@ -53,9 +42,12 @@ class _EvUsersPageState extends State<EvUsersPage> {
   @override
   void didUpdateWidget(EvUsersPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialManageMode != widget.initialManageMode) {
-      _manageMode = widget.initialManageMode;
-      _confirmRemoveProfileId = null;
+    if (oldWidget.initialManageMode != widget.initialManageMode ||
+        (oldWidget.onAddUser == null) != (widget.onAddUser == null)) {
+      final scope = EvScope.maybeOf(context);
+      if (scope != null && _logic != null) {
+        _rebuildLogic(scope.services);
+      }
     }
   }
 
@@ -63,232 +55,86 @@ class _EvUsersPageState extends State<EvUsersPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = EvScope.of(context);
-    if (!identical(_boundAccounts, scope.services.accounts)) {
-      _bindScope(scope);
-    } else if (scope.services.sessionId != _activeSessionId && scope.services.accounts.snapshot.phase == AccountPhase.signedIn) {
-      _onAccountChanged(scope.services.accounts.snapshot);
-    }
-  }
-
-  void _bindScope(EvScope scope) {
-    final accounts = scope.services.accounts;
-    _boundAccounts = accounts;
-    unawaited(_accountsSub?.cancel());
-    _snapshot = accounts.snapshot;
-    _activeSessionId = _snapshot.sessionId;
-    _activeUserId = _snapshot.current?.id;
-    _resetTransientState();
-    _accountsSub = accounts.changes.listen(_onAccountChanged);
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      scope.immersion.onCardHoverEnd();
-      scope.stage..setMode(EvStageMode.ambient)..setScrollProgress(0.6)..setVeilLifted(false)..clearPreviewBackdrop();
-      scope.shell.updateChrome(clearTitlePlate: true, rightActions: const [], hideTabs: true, hideAvatar: true);
-    });
-  }
-
-  void _onAccountChanged(AccountSnapshot next) {
-    if (!mounted) return;
-    final inProgress = next.phase == AccountPhase.switching || next.phase == AccountPhase.signingIn;
-    final switched = next.phase == AccountPhase.signedIn &&
-        next.failure == null &&
-        (next.sessionId != _activeSessionId || next.current?.id != _activeUserId);
-    setState(() {
-      _snapshot = next;
-      if (_confirmRemoveProfileId != null && next.profiles.every((p) => p.id != _confirmRemoveProfileId) && next.current?.id != _confirmRemoveProfileId) {
-        _confirmRemoveProfileId = null;
-      }
-      if (inProgress) return;
-      if (switched) {
-        _activeSessionId = next.sessionId;
-        _activeUserId = next.current?.id;
-        _resetTransientState();
-      } else if (next.phase == AccountPhase.signedIn && next.failure != null && next.current?.id == _activeUserId) {
-        _activeSessionId = next.sessionId;
-        if (!_busy) _errorMessage ??= next.failure!.reason;
-      } else if (next.phase == AccountPhase.signedIn && next.failure == null && !_busy) {
-        _errorMessage = null;
-        _failedProfile = null;
-      } else if (next.failure != null && !_busy) {
-        _errorMessage ??= next.failure!.reason;
-      }
-    });
-  }
-
-  void _resetTransientState() {
-    _busy = false;
-    _switchingProfileId = _statusText = _errorMessage = null;
-    _failedProfile = _passwordProfile = null;
-    _formMode = _UsersFormMode.none;
-    _passwordCtrl.clear();
-  }
-
-  List<AccountProfile> get _profiles => <AccountProfile>[
-    ..._snapshot.profiles,
-    if (_snapshot.current != null && _snapshot.profiles.every((p) => p.id != _snapshot.current!.id)) _snapshot.current!,
-  ];
-
-  bool _needsPassword(EmbyViewFailure failure) {
-    const codes = {'password_required', 'auth_required', 'unauthorized', 'invalid_credentials', 'sign_in_failed'};
-    return (failure.code != null && codes.contains(failure.code!.toLowerCase())) ||
-        failure.reason.contains('密码') || failure.reason.contains('重新登录');
-  }
-
-  Future<void> _onProfileActivated(AccountProfile profile) async {
-    if (_busy || _manageMode) return;
-    if (_snapshot.current?.id == profile.id && _snapshot.phase == AccountPhase.signedIn) {
-      setState(_resetTransientState);
-      widget.onSelected?.call(profile);
-      return;
-    }
-    await _performSwitch(profile);
-  }
-
-  void _applySignedIn(AccountSnapshot snap, [AccountProfile? fallback]) {
-    final selected = snap.current ?? fallback;
-    setState(() { _snapshot = snap; _activeSessionId = snap.sessionId; _activeUserId = selected?.id; _resetTransientState(); });
-    if (selected != null) widget.onSelected?.call(selected);
-  }
-
-  Future<void> _performSwitch(AccountProfile profile, {String? password}) async {
-    final accounts = _boundAccounts;
-    if (accounts == null || _busy) return;
-    setState(() {
-      _busy = true;
-      _switchingProfileId = profile.id;
-      _statusText = '正在切换至 ${profile.displayName}…';
-      _errorMessage = null;
-      _failedProfile = null;
-      if (password == null) { _formMode = _UsersFormMode.none; _passwordProfile = null; }
-    });
-    try {
-      await accounts.switchTo(profile.id, password: password);
-      if (mounted) _applySignedIn(accounts.snapshot, profile);
-    } catch (error) {
-      if (!mounted) return;
-      final failure = error is EmbyViewFailure ? error : null;
-      final showPw = password != null || (failure != null && _needsPassword(failure));
-      setState(() {
-        _busy = false;
-        _switchingProfileId = _statusText = null;
-        _errorMessage = failure?.reason ?? '切换用户失败，请重试。';
-        _failedProfile = profile;
-        if (showPw) { _passwordProfile = profile; _formMode = _UsersFormMode.password; }
-      });
-      if (showPw) _requestLater(_passwordFocus);
-    }
-  }
-
-  Future<void> _performRemove(AccountProfile profile) async {
-    final accounts = _boundAccounts;
-    if (accounts == null || _busy) return;
-    final wasCurrent = _snapshot.current?.id == profile.id;
-    setState(() {
-      _busy = true;
-      _statusText = '正在移出 ${profile.displayName}…';
-      _errorMessage = null;
-      _confirmRemoveProfileId = null;
-    });
-    try {
-      await accounts.removeLocalAccount(profile.id);
-      if (!mounted) return;
-      setState(() {
-        _snapshot = accounts.snapshot;
-        _busy = false;
-        _statusText = null;
-      });
-      if (wasCurrent) {
-        (widget.onSignedOutToUserPicker ?? EvScope.maybeOf(context)?.shell.onSignedOutToUserPicker)?.call();
-      }
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _statusText = null;
-        _errorMessage = error is EmbyViewFailure ? error.reason : '无法移出本机账号，请重试。';
+    if (_logic == null || !_logic!.sameAccounts(scope.services)) {
+      _rebuildLogic(scope.services);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        scope.immersion.onCardHoverEnd();
+        scope.stage..setMode(EvStageMode.ambient)..setScrollProgress(0.6)..setVeilLifted(false)..clearPreviewBackdrop();
+        scope.shell.updateChrome(clearTitlePlate: true, rightActions: const [], hideTabs: true, hideAvatar: true);
       });
     }
   }
 
-  void _openPasswordForm(AccountProfile profile) {
+  void _rebuildLogic(EmbyViewServices services) {
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
     _passwordCtrl.clear();
-    setState(() { _passwordProfile = profile; _formMode = _UsersFormMode.password; });
-    _requestLater(_passwordFocus);
+    final logic = UsersLogic(
+      services: services,
+      initialManageMode: widget.initialManageMode,
+      onSelected: (profile) => widget.onSelected?.call(profile),
+      onSignedOut: () => (widget.onSignedOutToUserPicker ?? EvScope.maybeOf(context)?.shell.onSignedOutToUserPicker)?.call(),
+      onAddUser: widget.onAddUser != null ? () => widget.onAddUser?.call() : null,
+      onSwitchServer: () => (widget.onSwitchServer ?? EvScope.maybeOf(context)?.shell.onSwitchServer)?.call(),
+      onManageUsers: () => widget.onManageUsers?.call(),
+    );
+    _prevState = logic.state;
+    logic.addListener(_onLogicChanged);
+    _logic = logic;
   }
 
-  void _onAddUserActivated() {
-    if (_busy) return;
-    if (widget.onAddUser != null) { widget.onAddUser!(); return; }
-    if (_formMode == _UsersFormMode.signIn) { _closeForm(); return; }
-    if (_serverCtrl.text.isEmpty && (_snapshot.serverAddress?.isNotEmpty ?? false)) _serverCtrl.text = _snapshot.serverAddress!;
-    _passwordCtrl.clear();
-    setState(() { _errorMessage = null; _failedProfile = _passwordProfile = null; _formMode = _UsersFormMode.signIn; });
-    _requestLater(_serverCtrl.text.isEmpty ? _serverFocus : _userFocus);
+  void _onLogicChanged() {
+    final logic = _logic;
+    if (logic == null) return;
+    final prev = _prevState;
+    final next = logic.state;
+    _prevState = next;
+    if (prev == null) return;
+
+    if (prev.formMode != next.formMode) {
+      if (next.formMode == UsersFormMode.none) {
+        _passwordCtrl.clear();
+      } else if (next.formMode == UsersFormMode.password) {
+        _passwordCtrl.clear();
+        _requestLater(_passwordFocus);
+      } else if (next.formMode == UsersFormMode.signIn) {
+        if (_serverCtrl.text.isEmpty && (next.snapshot.serverAddress?.isNotEmpty ?? false)) {
+          _serverCtrl.text = next.snapshot.serverAddress!;
+        }
+        _passwordCtrl.clear();
+        _requestLater(_serverCtrl.text.isEmpty ? _serverFocus : _userFocus);
+      }
+    } else if (next.formMode == UsersFormMode.password &&
+        prev.passwordProfile?.id != next.passwordProfile?.id) {
+      _passwordCtrl.clear();
+      _requestLater(_passwordFocus);
+    } else if (next.formMode == UsersFormMode.password &&
+        prev.busyPhase &&
+        !next.busyPhase &&
+        next.errorMessage != null) {
+      _requestLater(_passwordFocus);
+    }
   }
 
   Future<void> _submitSignIn() async {
-    final accounts = _boundAccounts;
-    if (accounts == null || _busy) return;
-    final uri = Uri.tryParse(_serverCtrl.text.trim()), username = _userCtrl.text.trim();
-    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https') || uri.host.isEmpty) {
-      setState(() => _errorMessage = '请填写有效的 Emby 服务器地址（如 http://nas.local:8096）。');
-      _serverFocus.requestFocus();
-      return;
-    }
-    if (username.isEmpty) {
-      setState(() => _errorMessage = '请填写用户名。');
-      _userFocus.requestFocus();
-      return;
-    }
-    setState(() { _busy = true; _switchingProfileId = _errorMessage = null; _failedProfile = null; _statusText = '正在登录 $username…'; });
-    try {
-      await accounts.signIn(uri, username, _passwordCtrl.text);
-      if (!mounted) return;
+    final logic = _logic;
+    if (logic == null) return;
+    await logic.submitSignIn(
+      address: _serverCtrl.text,
+      username: _userCtrl.text,
+      password: _passwordCtrl.text,
+    );
+    if (!mounted) return;
+    final err = logic.state.errorMessage;
+    if (err == null &&
+        logic.state.formMode == UsersFormMode.none &&
+        logic.state.snapshot.phase == AccountPhase.signedIn) {
       _userCtrl.clear();
-      _applySignedIn(accounts.snapshot);
-    } catch (error) {
-      if (!mounted) return;
-      setState(() { _busy = false; _statusText = null; _errorMessage = error is EmbyViewFailure ? error.reason : '登录失败，请检查信息后重试。'; });
-    }
-  }
-
-  void _closeForm() {
-    _passwordCtrl.clear();
-    setState(() { _formMode = _UsersFormMode.none; _passwordProfile = null; _errorMessage = null; });
-  }
-
-  void _handleToggleManageMode() {
-    if (_busy) return;
-    if (_manageMode) {
-      setState(() {
-        _manageMode = false;
-        _confirmRemoveProfileId = null;
-      });
-      return;
-    }
-    setState(() {
-      _manageMode = true;
-      _confirmRemoveProfileId = null;
-      _formMode = _UsersFormMode.none;
-      _passwordProfile = null;
-      _errorMessage = null;
-    });
-    widget.onManageUsers?.call();
-  }
-
-  void _handleSwitchServer() {
-    if (_busy) return;
-    (widget.onSwitchServer ?? EvScope.maybeOf(context)?.shell.onSwitchServer)?.call();
-  }
-
-  void _handleEscape() {
-    if (_formMode != _UsersFormMode.none) {
-      _closeForm();
-    } else if (_confirmRemoveProfileId != null) {
-      setState(() => _confirmRemoveProfileId = null);
-    } else if (_manageMode) {
-      setState(() => _manageMode = false);
+    } else if (err == '请填写有效的 Emby 服务器地址（如 http://nas.local:8096）。') {
+      _serverFocus.requestFocus();
+    } else if (err == '请填写用户名。') {
+      _userFocus.requestFocus();
     }
   }
 
@@ -296,7 +142,8 @@ class _EvUsersPageState extends State<EvUsersPage> {
 
   @override
   void dispose() {
-    unawaited(_accountsSub?.cancel());
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
     _serverCtrl.dispose(); _userCtrl.dispose(); _passwordCtrl.dispose();
     _serverFocus.dispose(); _userFocus.dispose(); _passwordFocus.dispose();
     super.dispose();
@@ -304,29 +151,33 @@ class _EvUsersPageState extends State<EvUsersPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = EvTheme.of(context), scale = EvScale.of(context);
-    final profiles = _profiles, currentId = _snapshot.current?.id, avatarSize = scale.rem(7.5);
-    final busyPhase = _busy || _snapshot.phase == AccountPhase.switching || _snapshot.phase == AccountPhase.signingIn;
-    final statusLabel = _statusText ??
-        (_snapshot.phase == AccountPhase.signingIn ? '正在登录…' : _snapshot.phase == AccountPhase.switching ? '正在切换用户…' : null);
-    final serverName = _snapshot.serverName?.trim() ?? '';
-    final displayAddr = formatServerAddressForDisplay(_snapshot.activeAddress?.url ?? _snapshot.serverAddress ?? '');
-    final serverLabel = [
-      if (serverName.isNotEmpty) serverName,
-      if (displayAddr.isNotEmpty) displayAddr,
-    ].join(' · ');
+    final logic = _logic!;
+    return ListenableBuilder(
+      listenable: logic,
+      builder: (context, _) => _buildPage(context, logic, logic.state),
+    );
+  }
 
-    final hasEscAction = _formMode != _UsersFormMode.none || _confirmRemoveProfileId != null || _manageMode;
+  Widget _buildPage(BuildContext context, UsersLogic logic, UsersState state) {
+    final theme = EvTheme.of(context), scale = EvScale.of(context);
+    final profiles = state.profiles, currentId = state.snapshot.current?.id, avatarSize = scale.rem(7.5);
+    final busyPhase = state.busyPhase;
+    final statusLabel = state.statusLabel;
+    final serverLabel = state.serverLabel;
+    final manageMode = state.manageMode;
+    final formMode = state.formMode;
+
+    final hasEscAction = formMode != UsersFormMode.none || state.confirmRemoveProfileId != null || manageMode;
 
     return Shortcuts(
-      shortcuts: _formMode == _UsersFormMode.none ? const <ShortcutActivator, Intent>{
+      shortcuts: formMode == UsersFormMode.none ? const <ShortcutActivator, Intent>{
         SingleActivator(LogicalKeyboardKey.arrowLeft): DirectionalFocusIntent(TraversalDirection.left),
         SingleActivator(LogicalKeyboardKey.arrowRight): DirectionalFocusIntent(TraversalDirection.right),
         SingleActivator(LogicalKeyboardKey.arrowUp): DirectionalFocusIntent(TraversalDirection.up),
         SingleActivator(LogicalKeyboardKey.arrowDown): DirectionalFocusIntent(TraversalDirection.down),
       } : const {},
       child: CallbackShortcuts(
-        bindings: {if (hasEscAction) const SingleActivator(LogicalKeyboardKey.escape): _handleEscape},
+        bindings: {if (hasEscAction) const SingleActivator(LogicalKeyboardKey.escape): logic.handleBack},
         child: FocusTraversalGroup(
           child: SizedBox.expand(
             key: const Key('ev_users_page'),
@@ -338,7 +189,7 @@ class _EvUsersPageState extends State<EvUsersPage> {
                   child: Center(
                     child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.center, children: [
                       Text(
-                        _manageMode ? '管理这台 Mac 上的账号' : '谁在看？',
+                        manageMode ? '管理这台 Mac 上的账号' : '谁在看？',
                         key: const Key('ev_users_title'),
                         textAlign: TextAlign.center,
                         style: theme.displayStyle(scale.font(2.75)),
@@ -360,7 +211,7 @@ class _EvUsersPageState extends State<EvUsersPage> {
                                   _EvUserTile(
                                     key: Key('ev_users_profile_${profiles[i].id}'),
                                     label: profiles[i].displayName,
-                                    subtitle: _switchingProfileId == profiles[i].id
+                                    subtitle: state.switchingProfileId == profiles[i].id
                                         ? '切换中…'
                                         : (currentId == profiles[i].id ? '当前' : null),
                                     subtitleKey: currentId == profiles[i].id
@@ -368,32 +219,32 @@ class _EvUsersPageState extends State<EvUsersPage> {
                                         : null,
                                     avatarSize: avatarSize,
                                     enabled: !busyPhase,
-                                    interactive: !_manageMode,
-                                    onActivate: () => unawaited(_onProfileActivated(profiles[i])),
+                                    interactive: !manageMode,
+                                    onActivate: () => unawaited(logic.activateProfile(profiles[i])),
                                     avatar: EvAvatarButton(profile: profiles[i], size: avatarSize, colorIndex: i),
                                   ),
-                                  if (_manageMode) ...[
+                                  if (manageMode) ...[
                                     SizedBox(height: scale.rem(1.0)),
-                                    if (_confirmRemoveProfileId == profiles[i].id)
-                                      _buildRemoveConfirmCard(theme, scale, profiles[i], busyPhase)
+                                    if (state.confirmRemoveProfileId == profiles[i].id)
+                                      _buildRemoveConfirmCard(theme, scale, logic, profiles[i], busyPhase)
                                     else
                                       _EvRemovePillButton(
                                         key: Key('ev_users_remove_btn_${profiles[i].id}'),
                                         label: currentId == profiles[i].id ? '退出并移出' : '移出本机',
                                         enabled: !busyPhase,
-                                        onTap: () => setState(() => _confirmRemoveProfileId = profiles[i].id),
+                                        onTap: () => logic.requestRemove(profiles[i]),
                                       ),
                                   ],
                                 ],
                               ),
                             ),
-                          if (!_manageMode)
+                          if (!manageMode)
                             _EvUserTile(
                               key: const Key('ev_users_add_btn'),
                               label: '添加用户',
                               avatarSize: avatarSize,
                               enabled: !busyPhase,
-                              onActivate: _onAddUserActivated,
+                              onActivate: logic.addUser,
                               avatar: Container(
                                 width: avatarSize,
                                 height: avatarSize,
@@ -408,8 +259,8 @@ class _EvUsersPageState extends State<EvUsersPage> {
                         SizedBox(height: scale.rem(1.75)),
                         Text(statusLabel, key: const Key('ev_users_status'), style: theme.bodyStyle(scale.font(0.9375), fontWeight: FontWeight.w500, color: theme.ink2)),
                       ],
-                      if (_errorMessage != null) ...[SizedBox(height: scale.rem(1.5)), _buildErrorBanner(theme, scale, _errorMessage!)],
-                      if (_formMode != _UsersFormMode.none) ...[SizedBox(height: scale.rem(1.75)), _buildInlineForm(theme, scale, busyPhase)],
+                      if (state.errorMessage != null) ...[SizedBox(height: scale.rem(1.5)), _buildErrorBanner(theme, scale, logic, state, state.errorMessage!)],
+                      if (formMode != UsersFormMode.none) ...[SizedBox(height: scale.rem(1.75)), _buildInlineForm(theme, scale, logic, state, busyPhase)],
                       SizedBox(height: scale.rem(3.0)),
                       Wrap(
                         key: const Key('ev_users_footer'),
@@ -433,12 +284,12 @@ class _EvUsersPageState extends State<EvUsersPage> {
                               ],
                             ),
                           ),
-                          if (_manageMode)
+                          if (manageMode)
                             EvButton.primary(
                               key: const Key('ev_users_manage_btn'),
                               label: '完成',
                               small: true,
-                              onPressed: busyPhase ? null : _handleToggleManageMode,
+                              onPressed: busyPhase ? null : logic.toggleManageMode,
                             )
                           else ...[
                             EvButton.ghost(
@@ -446,14 +297,14 @@ class _EvUsersPageState extends State<EvUsersPage> {
                               icon: EvIcons.edit,
                               label: '管理',
                               small: true,
-                              onPressed: busyPhase ? null : _handleToggleManageMode,
+                              onPressed: busyPhase ? null : logic.toggleManageMode,
                             ),
                             EvButton.ghost(
                               key: const Key('ev_users_switch_server_btn'),
                               icon: EvIcons.server,
                               label: '换服务器',
                               small: true,
-                              onPressed: busyPhase ? null : _handleSwitchServer,
+                              onPressed: busyPhase ? null : logic.switchServer,
                             ),
                           ],
                         ],
@@ -469,7 +320,7 @@ class _EvUsersPageState extends State<EvUsersPage> {
     );
   }
 
-  Widget _buildRemoveConfirmCard(EvTheme theme, EvScale scale, AccountProfile profile, bool busy) {
+  Widget _buildRemoveConfirmCard(EvTheme theme, EvScale scale, UsersLogic logic, AccountProfile profile, bool busy) {
     return SizedBox(
       width: scale.rem(16.0),
       child: EvGlass(
@@ -491,14 +342,14 @@ class _EvUsersPageState extends State<EvUsersPage> {
                 _EvDangerPrimaryButton(
                   key: Key('ev_users_remove_confirm_ok_${profile.id}'),
                   label: '移出',
-                  onPressed: busy ? null : () => unawaited(_performRemove(profile)),
+                  onPressed: busy ? null : () => unawaited(logic.confirmRemove()),
                 ),
                 SizedBox(width: scale.rem(0.5)),
                 EvButton.ghost(
                   key: Key('ev_users_remove_confirm_cancel_${profile.id}'),
                   label: '取消',
                   small: true,
-                  onPressed: busy ? null : () => setState(() => _confirmRemoveProfileId = null),
+                  onPressed: busy ? null : logic.cancelRemove,
                 ),
               ],
             ),
@@ -508,8 +359,9 @@ class _EvUsersPageState extends State<EvUsersPage> {
     );
   }
 
-  Widget _buildErrorBanner(EvTheme theme, EvScale scale, String message) {
-    final failed = _failedProfile;
+  Widget _buildErrorBanner(EvTheme theme, EvScale scale, UsersLogic logic, UsersState state, String message) {
+    final failed = state.failedProfile;
+    final busy = state.busyPhase;
     final danger = theme.isPaper ? _kDangerPaper : _kDangerCinema;
     return ConstrainedBox(
       constraints: BoxConstraints(maxWidth: scale.rem(34.0)),
@@ -524,10 +376,10 @@ class _EvUsersPageState extends State<EvUsersPage> {
           Flexible(child: Text(message, style: theme.bodyStyle(scale.font(0.9375), color: danger, height: 1.4))),
           if (failed != null) ...[
             SizedBox(width: scale.rem(0.75)),
-            EvButton.ghost(key: const Key('ev_users_retry_btn'), label: '重试', small: true, glass: false, onPressed: _busy ? null : () => unawaited(_performSwitch(failed))),
-            if (_formMode != _UsersFormMode.password) ...[
+            EvButton.ghost(key: const Key('ev_users_retry_btn'), label: '重试', small: true, glass: false, onPressed: busy ? null : () => unawaited(logic.retrySwitch())),
+            if (state.formMode != UsersFormMode.password) ...[
               SizedBox(width: scale.rem(0.375)),
-              EvButton.ghost(key: const Key('ev_users_enter_password_btn'), label: '输入密码', small: true, glass: false, onPressed: _busy ? null : () => _openPasswordForm(failed)),
+              EvButton.ghost(key: const Key('ev_users_enter_password_btn'), label: '输入密码', small: true, glass: false, onPressed: busy ? null : () => logic.openPasswordForm(failed)),
             ],
           ],
         ]),
@@ -535,16 +387,16 @@ class _EvUsersPageState extends State<EvUsersPage> {
     );
   }
 
-  Widget _buildInlineForm(EvTheme theme, EvScale scale, bool busy) {
-    final isPw = _formMode == _UsersFormMode.password && _passwordProfile != null;
-    void submit() => isPw ? unawaited(_performSwitch(_passwordProfile!, password: _passwordCtrl.text)) : unawaited(_submitSignIn());
+  Widget _buildInlineForm(EvTheme theme, EvScale scale, UsersLogic logic, UsersState state, bool busy) {
+    final isPw = state.formMode == UsersFormMode.password && state.passwordProfile != null;
+    void submit() => isPw ? unawaited(logic.submitPassword(_passwordCtrl.text)) : unawaited(_submitSignIn());
     return ConstrainedBox(
       constraints: BoxConstraints(maxWidth: scale.rem(28.0)),
       child: EvGlass(
         key: Key(isPw ? 'ev_users_password_form' : 'ev_users_signin_form'),
         borderRadius: BorderRadius.circular(scale.rem(1.125)), padding: EdgeInsets.all(scale.rem(1.25)),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(isPw ? '为 ${_passwordProfile!.displayName} 输入密码' : '添加用户', style: theme.bodyStyle(scale.font(1.0625), fontWeight: FontWeight.w600, color: theme.ink)),
+          Text(isPw ? '为 ${state.passwordProfile!.displayName} 输入密码' : '添加用户', style: theme.bodyStyle(scale.font(1.0625), fontWeight: FontWeight.w600, color: theme.ink)),
           SizedBox(height: scale.rem(0.875)),
           if (!isPw) ...[
             _EvTextField(key: const Key('ev_users_server_field'), controller: _serverCtrl, focusNode: _serverFocus,
@@ -558,7 +410,7 @@ class _EvUsersPageState extends State<EvUsersPage> {
               placeholder: isPw ? '密码' : '密码（可留空）', obscureText: true, onSubmitted: (_) => submit()),
           SizedBox(height: scale.rem(1.0)),
           Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-            EvButton.ghost(key: const Key('ev_users_form_cancel_btn'), label: '取消', small: true, glass: false, onPressed: busy ? null : _closeForm),
+            EvButton.ghost(key: const Key('ev_users_form_cancel_btn'), label: '取消', small: true, glass: false, onPressed: busy ? null : logic.closeForm),
             SizedBox(width: scale.rem(0.625)),
             EvButton.primary(key: const Key('ev_users_form_submit_btn'), label: isPw ? '验证并切换' : '登录', small: true, onPressed: busy ? null : submit),
           ]),

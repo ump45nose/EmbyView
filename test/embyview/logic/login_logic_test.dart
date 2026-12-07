@@ -289,4 +289,17 @@ void main() {
     expect(notified, 0);
     expect(other.state.step, EvLoginStep.server);
   });
+
+  test('retryConnection uses edited address when provided', () async {
+    backend.result = const EvServerConnectFailure(
+      EvConnectFailure(address: 'old.invalid:8096', reason: 'timeout'),
+    );
+    await logic.connect('http://old.invalid:8096');
+    expect(logic.state.step, EvLoginStep.fail);
+
+    backend.result = const EvServerConnectSuccess(server: server, users: [user]);
+    await logic.retryConnection(address: '  http://new.invalid:8096  ');
+    expect(backend.address, 'http://new.invalid:8096');
+    expect(logic.state.step, EvLoginStep.users);
+  });
 }
