@@ -18,7 +18,8 @@ import 'learning_vocab_store.dart';
 const _kDictChannel = MethodChannel('embyview/dictionary');
 
 /// Concrete per-(server, user) Foreign Language Assisted Learning service.
-final class EmbyViewLearningService implements EmbyViewLearning {
+final class EmbyViewLearningService
+    implements EmbyViewLearning, VocabSyncCapability {
   EmbyViewLearningService({
     required String profileScopeId,
     required LocalPreferences Function() preferences,
@@ -88,11 +89,15 @@ final class EmbyViewLearningService implements EmbyViewLearning {
   @override
   Stream<List<VocabEntry>> get vocabChanges => _store.changes;
 
+  @override
   Stream<VocabSyncStatus> get syncStatus => _store.syncStatus;
+  @override
   VocabSyncStatus get currentSyncStatus => _store.currentSyncStatus;
 
+  @override
   Future<String> writeClip(String entryId, Uint8List bytes) =>
       _store.writeClip(entryId, bytes);
+  @override
   Future<Uint8List> readClip(String fileName) => _store.readClip(fileName);
 
   @override

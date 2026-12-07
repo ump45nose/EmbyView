@@ -641,3 +641,26 @@ abstract interface class EmbyViewLearning {
 
   Future<void> close();
 }
+
+/// Optional platform capture of the original audio for a subtitle time range.
+/// Returns null when capture is unavailable (e.g. audio passthrough).
+abstract interface class ClipCapturer {
+  Future<Uint8List?> capture({required Duration start, required Duration end});
+}
+
+/// State of the local vocabulary replica and its NAS mirror.
+enum VocabSyncState { localOnly, synced, pending, failed }
+
+final class VocabSyncStatus {
+  const VocabSyncStatus(this.state, {this.reason});
+  final VocabSyncState state;
+  final String? reason;
+}
+
+/// Optional NAS notebook capabilities; the core learning interface is unchanged.
+abstract interface class VocabSyncCapability {
+  Stream<VocabSyncStatus> get syncStatus;
+  VocabSyncStatus get currentSyncStatus;
+  Future<String> writeClip(String entryId, Uint8List bytes);
+  Future<Uint8List> readClip(String fileName);
+}

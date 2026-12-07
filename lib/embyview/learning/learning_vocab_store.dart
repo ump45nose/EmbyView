@@ -9,13 +9,7 @@ import '../contracts/common.dart';
 import '../contracts/internal/media_directory.dart';
 import '../contracts/learning.dart';
 
-enum VocabSyncState { localOnly, synced, pending, failed }
-
-final class VocabSyncStatus {
-  const VocabSyncStatus(this.state, {this.reason});
-  final VocabSyncState state;
-  final String? reason;
-}
+export '../contracts/learning.dart' show VocabSyncState, VocabSyncStatus;
 
 /// Per-(server, user) complete local replica and shared NAS notebook.
 final class LearningVocabStore {
