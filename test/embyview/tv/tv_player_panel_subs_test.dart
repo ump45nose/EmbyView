@@ -1010,6 +1010,40 @@ void main() {
       expect(primaryRect.bottom, lessThanOrEqualTo(secondaryRect.top));
     });
 
+    testWidgets('双语字幕在单轨空档只显示一行', (tester) async {
+      const zh = SubtitleCue(id: 'zh', start: Duration.zero, end: Duration(minutes: 20), text: '你好');
+      PlaybackSnapshot snapshot(String? primary) => _panelSnapshot(
+        selectedSubtitleId: 'en', secondarySubtitleId: 'zh', nativeSubtitlesSuppressed: true,
+        liveNativeSubtitle: LiveNativeSubtitleCue(id: 'live', start: Duration.zero,
+          end: const Duration(minutes: 20), primaryText: primary, secondaryText: '你好'),
+      );
+      final h = await _mountPlayer(tester, snapshot: snapshot('Hello'),
+        subtitleSnapshot: const SubtitleSnapshot(generation: 1, selectedTrackId: 'en',
+          secondaryTrackId: 'zh', secondaryCues: [zh]));
+      final primary = find.byKey(const Key('ev_tv_player_subtitle_primary'));
+      final secondary = find.byKey(const Key('ev_tv_player_subtitle_secondary'));
+      expect(tester.widget<Text>(primary).data, 'Hello');
+      expect(tester.widget<Text>(secondary).data, '你好');
+      for (final value in ['', null]) {
+        h.session.emit(snapshot(value));
+        await tester.pumpAndSettle();
+        expect(tester.widget<Text>(primary).data, '你好');
+        expect(secondary, findsNothing);
+      }
+    });
+
+    testWidgets('主字幕文档空档时显示内嵌副字幕一次', (tester) async {
+      await _mountPlayer(tester,
+        snapshot: _panelSnapshot(selectedSubtitleId: 'zh', secondarySubtitleId: 'en',
+          nativeSubtitlesSuppressed: true,
+          liveNativeSubtitle: const LiveNativeSubtitleCue(id: 'live', start: Duration.zero,
+            end: Duration(minutes: 20), secondaryText: 'Hello')),
+        subtitleSnapshot: const SubtitleSnapshot(generation: 1, selectedTrackId: 'zh',
+          cues: [SubtitleCue(id: 'earlier', start: Duration.zero, end: Duration(seconds: 5), text: '你好')]));
+      expect(tester.widget<Text>(find.byKey(const Key('ev_tv_player_subtitle_primary'))).data, 'Hello');
+      expect(find.byKey(const Key('ev_tv_player_subtitle_secondary')), findsNothing);
+    });
+
     testWidgets('同片源 generation 自增保留右栏与 D3 返回栈，真跨片 itemId 变化清空栈回 none', (tester) async {
       final h = await _mountPlayer(tester);
 

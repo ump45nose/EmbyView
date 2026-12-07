@@ -137,20 +137,24 @@ class _EvTvPlayerSubtitleLayerState extends State<EvTvPlayerSubtitleLayer> {
       final secText = effectiveSec.isNotEmpty
           ? effectiveSec
           : (priTrans.isNotEmpty && priRaw.isNotEmpty && priRaw != priTrans ? priRaw : null);
-      return (keyId: pri?.id, primary: priText, secondary: secText);
+      if (priText == null && effectiveSec.isNotEmpty) {
+        return (keyId: sec?.id ?? live?.id, primary: effectiveSec, secondary: null);
+      }
+      return (keyId: pri?.id, primary: priText, secondary: secText != priText ? secText : null);
     }
 
     final live = snap.liveNativeSubtitle;
-    if (live != null && !live.isBitmap) {
-      final pRaw = cleanSubtitleCueText(live.primaryText ?? '');
-      final sRaw = snap.secondarySubtitleId == null ? '' : cleanSubtitleCueText(live.secondaryText ?? '');
-      if (pRaw.isNotEmpty || sRaw.isNotEmpty) {
-        final priText = pRaw.isNotEmpty ? pRaw : sRaw;
-        final secText = sec?.text.trim().isNotEmpty == true
-            ? sec!.text.trim()
-            : (pRaw.isNotEmpty && sRaw.isNotEmpty && sRaw != pRaw ? sRaw : null);
-        return (keyId: live.id, primary: priText, secondary: secText);
-      }
+    final pRaw = live != null && !live.isBitmap ? cleanSubtitleCueText(live.primaryText ?? '') : '';
+    final sRaw = live != null && !live.isBitmap && snap.secondarySubtitleId != null
+        ? cleanSubtitleCueText(live.secondaryText ?? '') : '';
+    final docSecRaw = sec == null ? '' : cleanSubtitleCueText(sec.text);
+    final effectiveSec = docSecRaw.isNotEmpty ? docSecRaw : sRaw;
+    if (pRaw.isNotEmpty) {
+      return (keyId: live!.id, primary: pRaw,
+          secondary: effectiveSec.isNotEmpty && effectiveSec != pRaw ? effectiveSec : null);
+    }
+    if (effectiveSec.isNotEmpty) {
+      return (keyId: sec?.id ?? live?.id, primary: effectiveSec, secondary: null);
     }
     return (keyId: null, primary: null, secondary: null);
   }
