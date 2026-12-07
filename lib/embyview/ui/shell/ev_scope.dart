@@ -84,18 +84,6 @@ class EvChromeTitlePlate {
   @override int get hashCode => Object.hash(iconKey, title, colorSlot, total, unit, addedThisMonth);
 }
 
-/// Playback progress belongs to the authenticated data binding that opened it.
-class EvPlaybackEnded {
-  const EvPlaybackEnded(this.sessionId, this.dataOwner, this.targets);
-
-  final String? sessionId;
-  final EmbyViewData? dataOwner;
-  final List<PlayTarget> targets;
-
-  bool matches(EmbyViewServices services) =>
-      sessionId == services.sessionId && identical(dataOwner, services.data);
-}
-
 /// Shared navigation stack, zone catalog, top-bar chrome state, global overlays
 /// (shortcuts reference & connection notice capsule), and macOS menu bar
 /// dispatcher owned by or supplied to [EvShell].
@@ -267,22 +255,12 @@ class EvShellController extends ChangeNotifier {
   HomeData? cachedHomeFor(String? sessionId, Object? dataOwner) =>
       homeCache.cachedHomeForOwner(sessionId, dataOwner);
 
-  final _playbackEnded = StreamController<EvPlaybackEnded>.broadcast();
-  Stream<EvPlaybackEnded> get playbackEnded => _playbackEnded.stream;
-
-  void notifyPlaybackEnded(EvPlaybackEnded event) {
-    if (_playbackEnded.isClosed) return;
-    homeCache.invalidateForOwner(event.sessionId, event.dataOwner);
-    _playbackEnded.add(event);
-  }
-
   @override
   void dispose() {
     _disposed = true;
     homeCache.clear();
     _modalBlockTokens.clear();
     _modalBlocked.dispose();
-    unawaited(_playbackEnded.close());
     super.dispose();
   }
 

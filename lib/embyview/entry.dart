@@ -33,6 +33,7 @@ import 'data/emby_media_data.dart';
 import 'embyview.dart';
 import 'learning/ecdict_dictionary.dart';
 import 'learning/learning_service.dart';
+import 'logic/shell/shell_logic.dart';
 import 'playback/immersion.dart';
 import 'playback/playback_events.dart';
 import 'playback/moonfin_playback.dart';
@@ -831,6 +832,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
   String? _lastSignedInUserId;
   late LocalPreferences _prefs;
   late AccountSnapshot _account;
+  ShellLogic? _shellLogic;
   StreamSubscription<LocalPreferences>? _prefsSub;
   StreamSubscription<AccountSnapshot>? _accountsSub;
   StreamSubscription<ConnectionNoticeEvent>? _noticeSub;
@@ -910,6 +912,15 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
   }
 
   void _attachServices(EmbyViewServices services) {
+    _shellLogic?.dispose();
+    _shellLogic = ShellLogic(
+      services: services,
+      onNavigate: (dest, _) {
+        if (dest == ShellDestination.loginUsers) {
+          _handleSignedOutToUserPicker();
+        }
+      },
+    );
     unawaited(_prefsSub?.cancel());
     unawaited(_accountsSub?.cancel());
     unawaited(_noticeSub?.cancel());
@@ -1013,6 +1024,8 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
       EvMenuChannel.instance.unregisterHandler(_menuToken!);
       _menuToken = null;
     }
+    _shellLogic?.dispose();
+    _shellLogic = null;
     unawaited(_prefsSub?.cancel());
     unawaited(_accountsSub?.cancel());
     unawaited(_noticeSub?.cancel());
@@ -1539,7 +1552,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                   Positioned(right: scale.rem(1.5), top: scale.rem(4.0), child: FocusScope(
                     node: _s4MenuScope,
                     child: EvAvatarMenu(
-                      accounts: widget.services.accounts,
+                      logic: _shellLogic,
                       themeMode: _prefs.theme,
                       onSwitchUsers: _openUsers,
                       onOpenVocab: _openVocab,

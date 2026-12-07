@@ -82,6 +82,20 @@ class _FakePreferences implements EmbyViewPreferences {
 }
 
 class _FakeAccounts implements EmbyViewAccounts {
+  _FakeAccounts({String sessionId = 'session-1'})
+    : _snapshot = AccountSnapshot(
+        phase: AccountPhase.signedIn,
+        sessionId: sessionId,
+      );
+
+  final AccountSnapshot _snapshot;
+
+  @override
+  AccountSnapshot get snapshot => _snapshot;
+
+  @override
+  Stream<AccountSnapshot> get changes => const Stream.empty();
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -210,7 +224,7 @@ EmbyViewServices _services({
   String sessionId = 'session-1',
 }) => EmbyViewServices(
   preferences: prefs,
-  accounts: _FakeAccounts(),
+  accounts: _FakeAccounts(sessionId: sessionId),
   sessionId: sessionId,
   data: data,
   immersion: playback,

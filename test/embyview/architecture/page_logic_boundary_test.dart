@@ -12,22 +12,10 @@ const _uiRoot = 'lib/embyview/ui';
 const _dataRoot = 'lib/embyview/data/';
 
 /// 永久例外：只定义会话身份、不取数据的接线文件。
-const _wiring = <String, String>{
-  'shell/ev_scope.dart': '播完事件按数据门面实例判断归属，只比较身份不调用',
-};
+const _wiring = <String, String>{};
 
 /// 待迁移：按页面逻辑分组，迁完一组就删掉对应条目。
 const _pending = <String, String>{
-  // 外壳：登录态路由、退出、播完刷新、背景音乐、屏保
-  'shell/ev_shell.dart': '外壳',
-  'shell/ev_player.dart': '外壳',
-  'shell/ev_avatar_menu.dart': '外壳',
-  'shell/ev_screensaver.dart': '外壳',
-  'stage/immersion.dart': '外壳',
-  'tv/shell/ev_tv_app.dart': '外壳',
-  'tv/shell/ev_tv_shell_host.dart': '外壳',
-  'tv/shell/ev_tv_avatar_menu.dart': '外壳',
-  'tv/saver/ev_tv_screensaver.dart': '外壳',
 };
 
 final _facadeType = RegExp(r'\b(EmbyViewData|WallListing|EmbyViewAccounts)\b');

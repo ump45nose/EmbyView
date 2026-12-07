@@ -221,9 +221,12 @@ class EvTvSaverSlide {
 /// Observable feed of loaded backdrop/logo slides shared with the TV screensaver.
 class EvTvSaverFeed extends ChangeNotifier {
   List<EvTvSaverSlide> _slides = const [];
+  HomeData? _lastHome;
   List<EvTvSaverSlide> get slides => _slides;
+  HomeData? get lastHome => _lastHome;
 
   void updateFromHome(HomeData data) {
+    _lastHome = data;
     final seen = <String>{}, out = <EvTvSaverSlide>[];
     void addCard(MediaCard card, {String? caption}) {
       if (!seen.add(card.id)) return;
@@ -258,7 +261,13 @@ class EvTvSaverFeed extends ChangeNotifier {
     notifyListeners();
   }
 
-  void clear() { if (_slides.isNotEmpty) { _slides = const []; notifyListeners(); } }
+  void clear() {
+    if (_slides.isNotEmpty || _lastHome != null) {
+      _slides = const [];
+      _lastHome = null;
+      notifyListeners();
+    }
+  }
 }
 
 /// Display model for the hero bottom-right browse BGM capsule.

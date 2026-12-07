@@ -788,7 +788,7 @@ void main() {
   testWidgets('6. C4.8: Creating custom "杜比视界" zone in Settings updates topbar & Home and loads zone page', (tester) async {
     await _setViewport(tester);
     final prefs = _FakePrefs();
-    final accounts = _FakeAccounts();
+    final accounts = _FakeAccounts(sessionId: 'sess-custom-zone');
     final data = _FakeData(prefs);
     final playback = _FakePlayback();
     final immersion = _FakeImmersion();

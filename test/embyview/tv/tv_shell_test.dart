@@ -226,7 +226,9 @@ void main() {
     expect(find.byKey(const Key('ev_tv_avatar_menu')), findsOneWidget);
     expect(find.text('影院'), findsOneWidget);
 
-    // 切换用户(0) -> 生词本(1) -> 外观(2)
+    // 当前账号(0) -> 切换用户(1) -> 生词本(2) -> 外观(3)
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -264,7 +266,7 @@ void main() {
     final nav = EvTvNavController(idle: idle);
     addTearDown(() async { nav.dispose(); await prefs.close(); await accounts.close(); await idle.close(); });
 
-    final services = EmbyViewServices(preferences: prefs, accounts: accounts, sessionId: 'sess_style', data: data, idle: idle);
+    final services = EmbyViewServices(preferences: prefs, accounts: accounts, sessionId: accounts.snapshot.sessionId, data: data, idle: idle);
     await tester.pumpWidget(_tvApp(EvTvShellHost(
       services: services,
       navController: nav,
@@ -337,7 +339,7 @@ void main() {
     });
 
     var randomPressed = 0;
-    final services = EmbyViewServices(preferences: prefs, accounts: accounts, sessionId: 'sess_zone', data: data, idle: idle);
+    final services = EmbyViewServices(preferences: prefs, accounts: accounts, sessionId: accounts.snapshot.sessionId, data: data, idle: idle);
     await tester.pumpWidget(_tvApp(EvTvShellHost(
       services: services,
       navController: nav,
@@ -716,7 +718,7 @@ void main() {
     final nav = EvTvNavController(idle: idle);
     addTearDown(() async { nav.dispose(); await prefs.close(); await accounts.close(); await idle.close(); });
 
-    final services = EmbyViewServices(preferences: prefs, accounts: accounts, sessionId: 'sess_qa', data: data, idle: idle);
+    final services = EmbyViewServices(preferences: prefs, accounts: accounts, sessionId: accounts.snapshot.sessionId, data: data, idle: idle);
     await tester.pumpWidget(_tvApp(EvTvAppHost(
       services: services,
       navController: nav,

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shell/shell_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/shell/ev_scope.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
@@ -119,10 +120,11 @@ class _EvAvatarButtonState extends State<EvAvatarButton> {
 }
 
 /// Frosted glass account popover menu mirroring `#usermenu.menu.glass`.
-class EvAvatarMenu extends StatelessWidget {
+class EvAvatarMenu extends StatefulWidget {
   const EvAvatarMenu({
     super.key,
-    required this.accounts,
+    this.logic,
+    this.services,
     this.themeMode,
     this.onSelectProfile,
     this.onSwitchUsers,
@@ -133,10 +135,21 @@ class EvAvatarMenu extends StatelessWidget {
     this.onSignOut,
     this.onDismiss,
   });
-  final EmbyViewAccounts accounts;
+  final ShellLogic? logic;
+  final EmbyViewServices? services;
   final ThemeMode? themeMode;
   final ValueChanged<AccountProfile>? onSelectProfile;
   final VoidCallback? onSwitchUsers, onOpenVocab, onOpenLook, onManageZones, onOpenSettings, onSignOut, onDismiss;
+
+  @override
+  State<EvAvatarMenu> createState() => _EvAvatarMenuState();
+}
+
+class _EvAvatarMenuState extends State<EvAvatarMenu> {
+  ShellLogic? _ownedLogic;
+  EmbyViewServices? _boundServices;
+  String? _boundSessionId;
+  EvScope? _scope;
 
   String _themeModeLabel(ThemeMode mode) => switch (mode) {
     ThemeMode.cinema => '影院',
@@ -149,49 +162,81 @@ class EvAvatarMenu extends StatelessWidget {
     child: SizedBox(height: 1, child: ColoredBox(color: theme.line)),
   );
 
+  void _onNavigate(ShellDestination dest, String? serverId) {
+    if (!mounted) return;
+    switch (dest) {
+      case ShellDestination.loginUsers:
+        (widget.onSignOut ?? _scope?.shell.onSignedOutToUserPicker)?.call();
+      case ShellDestination.users:
+        widget.onSwitchUsers?.call();
+      case ShellDestination.loginServer:
+      case ShellDestination.home:
+      case ShellDestination.accountSettings:
+        break;
+    }
+  }
+
+  void _syncLogic(BuildContext context) {
+    _scope = EvScope.maybeOf(context);
+    if (widget.logic != null) {
+      _ownedLogic?.dispose();
+      _ownedLogic = null;
+      _boundServices = null;
+      _boundSessionId = null;
+      return;
+    }
+    final services = widget.services ?? _scope?.services;
+    assert(services != null, 'EvAvatarMenu requires either logic, services, or an ancestor EvScope.');
+    if (_ownedLogic == null ||
+        !identical(_boundServices, services) ||
+        _boundSessionId != services!.sessionId) {
+      _ownedLogic?.dispose();
+      _boundServices = services;
+      _boundSessionId = services!.sessionId;
+      _ownedLogic = ShellLogic(services: services, onNavigate: _onNavigate);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncLogic(context);
+  }
+
+  @override
+  void didUpdateWidget(EvAvatarMenu oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.logic, widget.logic) ||
+        !identical(oldWidget.services, widget.services) ||
+        oldWidget.services?.sessionId != widget.services?.sessionId) {
+      _syncLogic(context);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ownedLogic?.dispose();
+    _ownedLogic = null;
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvScale.of(context);
     final scope = EvScope.maybeOf(context);
-    final signOutCallback = onSignOut ?? scope?.shell.onSignedOutToUserPicker;
-    final openVocabCallback = onOpenVocab ?? scope?.shell.onOpenVocab;
-    final openLookCallback = onOpenLook ?? scope?.shell.onOpenLook;
-    final vocabCount = scope?.services.learning?.vocab.length ?? 0;
-    final effectiveThemeMode =
-        themeMode ??
-        scope?.services.preferences.current.theme ??
-        (theme.isPaper ? ThemeMode.paper : ThemeMode.cinema);
-    return StreamBuilder<AccountSnapshot>(
-      stream: accounts.changes,
-      initialData: accounts.snapshot,
-      builder: (context, snap) {
-        final state = snap.data ?? accounts.snapshot, current = state.current;
-        final profiles = <AccountProfile>[
-          ...state.profiles,
-          if (current != null && state.profiles.every((p) => p.id != current.id)) current,
-        ];
-        final prefs = scope?.services.preferences.current;
-        final serverId = current?.serverId ?? profiles.firstOrNull?.serverId;
-        final rawAddr = state.activeAddress?.url ?? state.serverAddress ?? '';
-        final serverTitle = resolveServerDisplayName(
-          alias: prefs?.serverAliasFor(
-            serverId: serverId,
-            serverName: state.serverName,
-            serverAddress: rawAddr,
-          ),
-          reportedName: state.serverName,
-        );
-        final rawNetLabel = state.activeAddress?.label.trim().isNotEmpty == true
-            ? state.activeAddress!.label.trim()
-            : (rawAddr.trim().isNotEmpty ? inferServerAddressLabel(rawAddr) : '');
-        final netLabel = rawNetLabel == '内网' ? '局域网' : rawNetLabel;
-        final serverSub = switch (state.connection) {
-          ConnectionState.connected => netLabel.isNotEmpty ? '已连接 · $netLabel' : '已连接',
-          ConnectionState.disconnected => '已断开',
-          ConnectionState.unknown => rawAddr.trim().isEmpty
-              ? '未连接'
-              : (netLabel.isNotEmpty ? '已连接 · $netLabel' : '已连接'),
-        };
+    final logic = widget.logic ?? _ownedLogic!;
+    final openVocabCallback = widget.onOpenVocab ?? scope?.shell.onOpenVocab;
+    final openLookCallback = widget.onOpenLook ?? scope?.shell.onOpenLook;
+    return ListenableBuilder(
+      listenable: logic,
+      builder: (context, _) {
+        final state = logic.state;
+        final current = state.account.current;
+        final profiles = state.profiles;
+        final serverTitle = state.serverName;
+        final serverSub = state.connectionLabel;
+        final vocabCount = state.vocabCount;
+        final effectiveThemeMode = widget.themeMode ?? state.preferences.theme;
 
         return SizedBox(
           width: scale.rem(15.5),
@@ -255,11 +300,11 @@ class EvAvatarMenu extends StatelessWidget {
                           : null,
                       onTap: () {
                         final target = profiles[i];
-                        onDismiss?.call();
-                        if (onSelectProfile != null) {
-                          onSelectProfile!(target);
-                        } else if (current?.id != target.id) {
-                          unawaited(accounts.switchTo(target.id));
+                        widget.onDismiss?.call();
+                        if (widget.onSelectProfile != null) {
+                          widget.onSelectProfile!(target);
+                        } else {
+                          unawaited(logic.selectProfile(target));
                         }
                       },
                     ),
@@ -270,8 +315,8 @@ class EvAvatarMenu extends StatelessWidget {
                   leading: EvIcon(EvIcons.users, size: scale.rem(1.125), color: theme.ink),
                   label: '切换用户…',
                   onTap: () {
-                    onDismiss?.call();
-                    onSwitchUsers?.call();
+                    widget.onDismiss?.call();
+                    widget.onSwitchUsers?.call();
                   },
                 ),
                 if (openVocabCallback != null)
@@ -281,7 +326,7 @@ class EvAvatarMenu extends StatelessWidget {
                     label: '生词本',
                     shortcut: vocabCount > 0 ? '$vocabCount 词' : null,
                     onTap: () {
-                      onDismiss?.call();
+                      widget.onDismiss?.call();
                       openVocabCallback();
                     },
                   ),
@@ -291,18 +336,18 @@ class EvAvatarMenu extends StatelessWidget {
                   label: '外观',
                   shortcut: _themeModeLabel(effectiveThemeMode),
                   onTap: () {
-                    onDismiss?.call();
+                    widget.onDismiss?.call();
                     openLookCallback?.call();
                   },
                 ),
-                if (onManageZones != null)
+                if (widget.onManageZones != null)
                   _EvMenuItem(
                     key: const Key('ev_avatar_menu_zones'),
                     leading: EvIcon(EvIcons.zones, size: scale.rem(1.125), color: theme.ink),
                     label: '分区',
                     onTap: () {
-                      onDismiss?.call();
-                      onManageZones?.call();
+                      widget.onDismiss?.call();
+                      widget.onManageZones?.call();
                     },
                   ),
                 _EvMenuItem(
@@ -311,8 +356,8 @@ class EvAvatarMenu extends StatelessWidget {
                   label: '设置',
                   shortcut: '⌘ ,',
                   onTap: () {
-                    onDismiss?.call();
-                    onOpenSettings?.call();
+                    widget.onDismiss?.call();
+                    widget.onOpenSettings?.call();
                   },
                 ),
                 _divider(theme, scale),
@@ -321,14 +366,8 @@ class EvAvatarMenu extends StatelessWidget {
                   leading: EvIcon(EvIcons.logout, size: scale.rem(1.125), color: theme.ink),
                   label: '退出登录',
                   onTap: () {
-                    onDismiss?.call();
-                    unawaited(() async {
-                      try {
-                        await accounts.signOut();
-                      } finally {
-                        signOutCallback?.call();
-                      }
-                    }());
+                    widget.onDismiss?.call();
+                    unawaited(logic.signOut());
                   },
                 ),
               ],

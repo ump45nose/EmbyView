@@ -111,6 +111,19 @@ final class ShellMusicLogic extends ChangeNotifier {
     }
   }
 
+  Future<PreviewRef?> resolveBackgroundVideo(String itemId) async {
+    if (!_valid) return null;
+    final data = _services.data;
+    if (data == null) return null;
+    try {
+      final media = await data.themeMedia(itemId);
+      if (!_valid) return null;
+      return media.backgroundVideo;
+    } catch (_) {
+      return null;
+    }
+  }
+
   void clear() {
     if (_disposed) return;
     ++_token;

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shell/shell_music_logic.dart';
 import 'package:moonfin/embyview/playback/browse_bgm.dart';
 import 'package:moonfin/embyview/ui/stage/ev_stage_controller.dart';
 
@@ -40,6 +41,7 @@ class Immersion extends ChangeNotifier {
   final PresetBgmResolver _presetBgmResolver;
 
   EmbyViewServices? _services;
+  ShellMusicLogic? _musicLogic;
   StreamSubscription<ImmersionSnapshot>? _immersionSub;
   StreamSubscription<LocalPreferences>? _prefsSub;
   WidgetBuilder? _videoSurfaceBuilder;
@@ -92,6 +94,12 @@ class Immersion extends ChangeNotifier {
 
   void _attachServices(EmbyViewServices? services) {
     _services = services;
+    _musicLogic = services == null
+        ? null
+        : ShellMusicLogic(
+            services: services,
+            resolvePreset: _presetBgmResolver,
+          );
     final playback = services?.immersion;
     _snapshot = playback?.snapshot ?? const ImmersionSnapshot();
     _videoSurfaceBuilder = playback == null
@@ -145,10 +153,13 @@ class Immersion extends ChangeNotifier {
     ++_browseBgmToken;
 
     final previous = _services;
+    final oldMusicLogic = _musicLogic;
     final oldImmersionSub = _immersionSub;
     final oldPrefsSub = _prefsSub;
+    _musicLogic = null;
     _immersionSub = null;
     _prefsSub = null;
+    oldMusicLogic?.dispose();
 
     _hoveredCardId = _activePreviewItemId = null;
     _videoFromHover = false;
@@ -206,7 +217,8 @@ class Immersion extends ChangeNotifier {
     final prefs = _services?.preferences.current;
     if (!allowVideo ||
         prefs?.backgroundVideo == false ||
-        _services?.data == null ||
+        _musicLogic == null ||
+        _services?.signedIn != true ||
         _services?.immersion == null) {
       return;
     }
@@ -220,20 +232,15 @@ class Immersion extends ChangeNotifier {
   }
 
   Future<void> _loadHoverVideo(MediaCard card, int token) async {
-    final data = _services?.data;
-    if (data == null) return;
-    ThemeMedia media;
-    try {
-      media = await data.themeMedia(card.id);
-    } catch (_) {
-      return;
-    }
+    final music = _musicLogic;
+    if (music == null) return;
+    final video = await music.resolveBackgroundVideo(card.id);
     if (!_canRun ||
         token != _hoverToken ||
+        !identical(_musicLogic, music) ||
         _services?.preferences.current.backgroundVideo == false) {
       return;
     }
-    final video = media.backgroundVideo;
     if (video == null) return;
     await _showMutedVideoInternal(
       video,
@@ -344,6 +351,7 @@ class Immersion extends ChangeNotifier {
       _browseHeroCard = null;
       _cancelBrowseBgmTimer();
       ++_browseBgmToken;
+      _musicLogic?.clear();
       if (!_detailOwnsTheme && _activeTheme != null) {
         unawaited(_stopThemeInternal());
       }
@@ -366,6 +374,7 @@ class Immersion extends ChangeNotifier {
     final prefs = _services?.preferences.current;
     if (playback == null || prefs == null) return;
     if (prefs.browseBgmMode == BrowseBgmMode.off) {
+      _musicLogic?.clear();
       if (_activeTheme != null) unawaited(_stopThemeInternal());
       return;
     }
@@ -386,79 +395,44 @@ class Immersion extends ChangeNotifier {
     final services = _services;
     final playback = services?.immersion;
     final prefs = services?.preferences.current;
+    final music = _musicLogic;
     if (!_canRun ||
         token != _browseBgmToken ||
         _browseBgmOwner == null ||
         _detailOwnsTheme ||
         playback == null ||
-        prefs == null) {
+        prefs == null ||
+        music == null) {
       return;
     }
     if (prefs.browseBgmMode == BrowseBgmMode.off) {
+      music.clear();
       if (_activeTheme != null) await _stopThemeInternal();
       return;
     }
 
-    if (prefs.browseBgmMode == BrowseBgmMode.movieTheme) {
-      final card = _browseHeroCard;
-      final data = services?.data;
-      if (card != null && data != null) {
-        try {
-          final media = await data.themeMedia(card.id);
-          if (!_canRun ||
-              token != _browseBgmToken ||
-              _browseBgmOwner == null ||
-              _detailOwnsTheme) {
-            return;
-          }
-          if (media.songs.isNotEmpty) {
-            final song = media.songs.first;
-            if (_activeTheme?.id == song.id && _snapshot.theme != PreviewState.failed) {
-              return;
-            }
-            await _playManagedTheme(
-              song,
-              label: card.title,
-              isPreset: false,
-              isDetail: false,
-            );
-            return;
-          }
-        } catch (_) {
-          // Fall back to preset BGM below when theme lookup fails.
-        }
-      }
-    }
-
+    await music.select(_browseHeroCard);
     if (!_canRun ||
         token != _browseBgmToken ||
         _browseBgmOwner == null ||
-        _detailOwnsTheme) {
+        _detailOwnsTheme ||
+        !identical(_musicLogic, music)) {
       return;
     }
-    PreviewRef? preset;
-    try {
-      preset = await _presetBgmResolver(prefs);
-    } catch (_) {
-      preset = null;
-    }
-    if (!_canRun ||
-        token != _browseBgmToken ||
-        _browseBgmOwner == null ||
-        _detailOwnsTheme) {
-      return;
-    }
-    if (preset == null) {
+    final selected = music.state;
+    if (selected.loading) return;
+    final song = selected.song;
+    if (song == null) {
       if (_activeTheme != null) await _stopThemeInternal();
       return;
     }
-    if (_activeTheme?.id == preset.id && _snapshot.theme != PreviewState.failed) {
+    if (_activeTheme?.id == song.id && _snapshot.theme != PreviewState.failed) {
       return;
     }
     await _playManagedTheme(
-      preset,
-      label: preset.name,
-      isPreset: true,
+      song,
+      label: selected.label ?? song.name,
+      isPreset: selected.isPreset,
       isDetail: false,
     );
   }
@@ -469,6 +443,7 @@ class Immersion extends ChangeNotifier {
     if (!_canRun || _services?.preferences.current.themeMusic == false) return;
     _cancelBrowseBgmTimer();
     ++_browseBgmToken;
+    _musicLogic?.clear();
     await _playManagedTheme(
       song,
       label: song.name,
@@ -550,6 +525,7 @@ class Immersion extends ChangeNotifier {
     ++_videoToken;
     ++_themeToken;
     ++_browseBgmToken;
+    _musicLogic?.clear();
     _hoveredCardId = _activePreviewItemId = null;
     _videoFromHover = false;
     _activeVideo = _activeTheme = null;
@@ -622,6 +598,8 @@ class Immersion extends ChangeNotifier {
     ++_browseBgmToken;
     _browseBgmOwner = null;
     _browseHeroCard = null;
+    _musicLogic?.dispose();
+    _musicLogic = null;
     unawaited(_immersionSub?.cancel());
     unawaited(_prefsSub?.cancel());
     unawaited(_quiet(() => _services?.immersion?.stop()));

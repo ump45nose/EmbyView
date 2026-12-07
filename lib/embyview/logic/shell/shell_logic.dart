@@ -186,7 +186,13 @@ final class ShellLogic extends ChangeNotifier {
         if (!_bindingValid) return;
         _emit(
           state.copyWith(
-            notice: event.kind == ConnectionNoticeKind.recovered ? null : event,
+            // "Recovered" replaces a visible offline/switched notice (TV shows
+            // a short banner, Mac just dismisses); with nothing shown it clears.
+            notice:
+                event.kind == ConnectionNoticeKind.recovered &&
+                    state.notice == null
+                ? null
+                : event,
           ),
         );
       }),
@@ -358,6 +364,10 @@ final class ShellLogic extends ChangeNotifier {
 
   Future<void> signOut() async {
     if (_blocked) return;
+    // The account change rebuilds the shell's logic before this completes;
+    // the user still asked to leave, so deliver the navigation regardless.
+    final navigate = onNavigate;
+    final serverId = state.serverId;
     _emit(
       state.copyWith(busy: true, errorMessage: null, passwordProfile: null),
     );
@@ -377,7 +387,7 @@ final class ShellLogic extends ChangeNotifier {
       );
     } finally {
       // Mac routes to the user picker even if signOut throws.
-      if (!_disposed) signedOut();
+      navigate?.call(ShellDestination.loginUsers, serverId);
     }
   }
 

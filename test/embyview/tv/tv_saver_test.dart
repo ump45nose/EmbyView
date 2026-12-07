@@ -148,7 +148,7 @@ void main() {
       nav.dispose();
     });
 
-    final services = EmbyViewServices(preferences: prefs, accounts: accounts, sessionId: 's1', data: data, idle: idle);
+    final services = EmbyViewServices(preferences: prefs, accounts: accounts, sessionId: accounts.snapshot.sessionId, data: data, idle: idle);
 
     await tester.pumpWidget(
       _tvApp(
