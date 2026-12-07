@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../contracts/accounts.dart';
 import '../../contracts/common.dart';
 import '../../contracts/media.dart';
 import '../../contracts/playback.dart';
+import '../../contracts/preferences.dart';
 import '../../contracts/services.dart';
 import 'player_flow_state.dart';
 
@@ -34,28 +36,35 @@ import 'player_flow_state.dart';
 ///   the playback host owns emission. Dispose on session/account replacement.
 final class PlayerFlowLogic extends ChangeNotifier {
   PlayerFlowLogic({
-    required EmbyViewServices services,
+    EmbyViewServices? services,
     required PlaybackSession session,
   }) : _services = services,
        _session = session,
-       _state = PlayerFlowState(playback: session.snapshot) {
+       _state = PlayerFlowState(
+         playback: session.snapshot,
+         serverAddress: _serverAddressOf(services?.accounts.snapshot),
+         connectionState: services?.accounts.snapshot.connection,
+       ) {
     _subscription = session.changes.listen(_onSnapshot);
-    _events = services.playbackEvents?.ended.listen(_onEnded);
+    _events = services?.playbackEvents?.ended.listen(_onEnded);
+    _accounts = services?.accounts.changes.listen(_onAccount);
   }
 
   static const creditsCountdown = Duration(seconds: 5);
   static const creditsZeroGrace = Duration(milliseconds: 500);
 
-  final EmbyViewServices _services;
+  final EmbyViewServices? _services;
   final PlaybackSession _session;
   late final StreamSubscription<PlaybackSnapshot> _subscription;
   StreamSubscription<PlaybackEnded>? _events;
+  StreamSubscription<AccountSnapshot>? _accounts;
   PlayerFlowState _state;
   PlayerFlowState get state => _state;
-  EmbyViewData? get _data => _services.data;
+  EmbyViewData? get _data => _services?.data;
+  bool get hasData => _data != null;
   bool _disposed = false;
   int _epoch = 0, _episodesToken = 0, _castToken = 0, _personToken = 0;
-  bool _episodesOpened = false, _castOpened = false;
+  bool _episodesOpened = false, _castOpened = false, _castLoadDetail = true, _detailAttempted = false;
   String? _seriesId;
   final _seasonCache = <String, List<EpisodeCard>>{};
 
@@ -71,6 +80,18 @@ final class PlayerFlowLogic extends ChangeNotifier {
       _session.snapshot.generation == state.playback.generation &&
       _session.snapshot.target.itemId == state.itemId;
 
+  static String? _serverAddressOf(AccountSnapshot? account) =>
+      account?.activeAddress?.url ?? account?.serverAddress;
+
+  void _onAccount(AccountSnapshot account) {
+    if (_disposed) return;
+    final addr = _serverAddressOf(account);
+    if (addr == state.serverAddress && account.connection == state.connectionState) {
+      return;
+    }
+    _emit(state.copyWith(serverAddress: addr, connectionState: account.connection));
+  }
+
   void _onSnapshot(PlaybackSnapshot snapshot) {
     if (_disposed) return;
     final old = state;
@@ -82,11 +103,16 @@ final class PlayerFlowLogic extends ChangeNotifier {
       _episodesToken++;
       _castToken++;
       _personToken++;
-      _episodesOpened = _castOpened = false;
+      _episodesOpened = _castOpened = _detailAttempted = false;
       _seriesId = null;
       _seasonCache.clear();
       _emit(
-        PlayerFlowState(playback: snapshot, creditsRun: old.creditsRun + 1),
+        PlayerFlowState(
+          playback: snapshot,
+          creditsRun: old.creditsRun + 1,
+          serverAddress: old.serverAddress,
+          connectionState: old.connectionState,
+        ),
       );
     } else {
       final next = old.copyWith(playback: snapshot);
@@ -102,7 +128,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
     }
   }
 
-  Future<void> _action(
+  Future<bool> _action(
     Future<void> Function() run,
     String failure, {
     bool credits = false,
@@ -110,7 +136,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
     if (!_current(_epoch) ||
         state.actionBusy ||
         state.replacementTarget != null) {
-      return;
+      return false;
     }
     final epoch = _epoch, creditRun = state.creditsRun;
     _emit(
@@ -120,9 +146,11 @@ final class PlayerFlowLogic extends ChangeNotifier {
         creditsHandled: credits ? true : state.creditsHandled,
       ),
     );
+    var succeeded = false;
     try {
-      if (!_current(epoch)) return;
+      if (!_current(epoch)) return false;
       await run();
+      succeeded = _current(epoch);
     } catch (error) {
       if (_current(epoch)) {
         _emit(
@@ -137,6 +165,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
     } finally {
       if (_current(epoch)) _emit(state.copyWith(actionBusy: false));
     }
+    return succeeded;
   }
 
   /// Hide this intro prompt without moving playback. Like TV, remember its
@@ -229,7 +258,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
     return target;
   }
 
-  Future<void> seekChapter(ChapterMark chapter) =>
+  Future<bool> seekChapter(ChapterMark chapter) =>
       _action(() => _session.seek(chapter.start), '跳转失败');
 
   static PlayTarget resumeTarget(
@@ -385,32 +414,45 @@ final class PlayerFlowLogic extends ChangeNotifier {
     }
   }
 
-  Future<void> loadCast({bool refresh = false}) async {
+  Future<void> loadCast({bool refresh = false, bool loadDetail = true}) async {
     if (!_current(_epoch)) return;
-    if (!refresh && _castOpened && state.peopleError == null) return;
+    if (!refresh && _castOpened && state.peopleError == null) {
+      if (!loadDetail || _detailAttempted) return;
+    }
     _castOpened = true;
+    _castLoadDetail = loadDetail;
+    if (loadDetail) _detailAttempted = true;
     final data = _data;
     if (data == null) return;
     final token = ++_castToken, epoch = _epoch, itemId = state.itemId;
     bool valid() => _current(epoch) && token == _castToken;
     _emit(state.copyWith(loadingPeople: true, peopleError: null));
     // Mac loads detail independently: a detail failure must not hide cast.
-    final detailFuture = () async {
-      try {
-        final detail = await data.detail(itemId);
-        if (valid()) _emit(state.copyWith(detail: detail));
-        return detail;
-      } catch (_) {
-        return null;
-      }
-    }();
+    // TV cast drawer does not display detail, so it passes loadDetail: false
+    // and only fetches detail if people is empty and seriesId is missing.
+    Future<MediaDetail?>? detailFuture;
+    if (loadDetail) {
+      detailFuture = () async {
+        try {
+          final detail = await data.detail(itemId);
+          if (valid()) _emit(state.copyWith(detail: detail));
+          return detail;
+        } catch (_) {
+          return null;
+        }
+      }();
+    }
     try {
       var people = await data.people(itemId);
       if (!valid()) return;
       if (people.isEmpty) {
         var series = state.seriesId;
         if (series == null || series.isEmpty) {
-          series = (await detailFuture)?.card.seriesId;
+          series = (detailFuture != null
+                  ? await detailFuture
+                  : await data.detail(itemId))
+              ?.card
+              .seriesId;
         }
         if (!valid()) return;
         if (series != null && series.isNotEmpty && series != itemId) {
@@ -428,7 +470,53 @@ final class PlayerFlowLogic extends ChangeNotifier {
         );
       }
     }
-    await detailFuture;
+    if (detailFuture != null) await detailFuture;
+  }
+
+  Future<({bool ok, bool value, String? error})> toggleFavorite() async {
+    final data = _data;
+    final itemId = state.itemId;
+    if (!_current(_epoch) || data == null || itemId.isEmpty || state.favoriteBusy) {
+      return (ok: false, value: state.isFavorite, error: null);
+    }
+    final epoch = _epoch;
+    final prev = state.isFavorite;
+    final next = !prev;
+    _emit(state.copyWith(favoriteOverride: next, favoriteBusy: true));
+    try {
+      await data.setFavorite(itemId, next);
+      if (!_current(epoch)) return (ok: false, value: prev, error: null);
+      _emit(state.copyWith(favoriteBusy: false));
+      return (ok: true, value: next, error: null);
+    } catch (error) {
+      if (!_current(epoch)) return (ok: false, value: prev, error: null);
+      final msg = _message(error, '收藏状态更新失败，请重试');
+      _emit(state.copyWith(favoriteOverride: prev, favoriteBusy: false));
+      return (ok: false, value: prev, error: msg);
+    }
+  }
+
+  Future<({bool ok, bool value, String? error})> togglePlayed() async {
+    final data = _data;
+    final itemId = state.itemId;
+    if (!_current(_epoch) || data == null || itemId.isEmpty || state.playedBusy) {
+      return (ok: false, value: state.isPlayed, error: null);
+    }
+    final epoch = _epoch;
+    final prev = state.isPlayed;
+    final next = !prev;
+    _emit(state.copyWith(playedOverride: next, playedBusy: true));
+    try {
+      await data.setPlayed(itemId, next);
+      if (!_current(epoch)) return (ok: false, value: prev, error: null);
+      _emit(state.copyWith(playedBusy: false));
+      return (ok: true, value: next, error: null);
+    } catch (error) {
+      if (!_current(epoch)) return (ok: false, value: prev, error: null);
+      final msg = _message(error, '观看状态更新失败，请重试');
+      _emit(state.copyWith(playedOverride: prev, playedBusy: false));
+      return (ok: false, value: prev, error: msg);
+    }
   }
 
   Future<void> loadPerson(PersonCredit person) async {
@@ -479,8 +567,12 @@ final class PlayerFlowLogic extends ChangeNotifier {
   }
 
   /// Mac keeps playing while viewing a person. Selecting another work
-  /// requests host replacement using only the work ID.
-  Future<void> playPersonWork(MediaCard work) async {
+  /// requests host replacement using only the work ID (or resolves TV's
+  /// series playTarget / same-series queue switch when [resolveSeriesTarget] is true).
+  Future<void> playPersonWork(
+    MediaCard work, {
+    bool resolveSeriesTarget = false,
+  }) async {
     if (!_current(_epoch)) return;
     if (work.id == state.itemId) {
       _emit(state.copyWith(actionError: '当前正在播放《${work.title}》'));
@@ -488,6 +580,43 @@ final class PlayerFlowLogic extends ChangeNotifier {
     }
     final epoch = _epoch, visit = _personToken;
     await _action(() async {
+      if (resolveSeriesTarget) {
+        final curSeriesId = state.seriesId;
+        if (work.kind == MediaKind.episode &&
+            curSeriesId != null &&
+            curSeriesId.isNotEmpty &&
+            work.seriesId == curSeriesId &&
+            _session is PlaybackQueueControl) {
+          final ok = await (_session as PlaybackQueueControl).playEpisode(
+            work.id,
+          );
+          if (!ok && _current(epoch) && visit == _personToken) {
+            _emit(state.copyWith(actionError: '未能切换到该集'));
+          }
+          return;
+        }
+        PlayTarget? resolvedSeriesTarget;
+        if (work.kind == MediaKind.series && _data != null) {
+          try {
+            final det = await _data!.detail(work.id);
+            resolvedSeriesTarget = det.playTarget;
+          } catch (_) {}
+          if (!_current(epoch) || visit != _personToken) return;
+        }
+        final target = work.kind == MediaKind.series
+            ? (resolvedSeriesTarget ??
+                  PlayTarget(itemId: work.id, seriesId: work.id))
+            : PlayTarget(
+                itemId: work.id,
+                seriesId: work.seriesId,
+                seasonId: work.seasonId,
+                episodeNumber: work.episodeNumber,
+              );
+        if (_current(epoch) && visit == _personToken) {
+          _emit(state.copyWith(replacementTarget: target));
+        }
+        return;
+      }
       if (_current(epoch) && visit == _personToken) {
         _emit(state.copyWith(replacementTarget: PlayTarget(itemId: work.id)));
       }
@@ -499,7 +628,9 @@ final class PlayerFlowLogic extends ChangeNotifier {
       ? null
       : selectDefaultMediaVersion(
           detail.versions,
-          ruleName: _services.preferences.current.defaultVersionRule.name,
+          ruleName: (_services?.preferences.current ?? const LocalPreferences())
+              .defaultVersionRule
+              .name,
           rememberedId: detail.card.id == state.itemId
               ? state.rememberedVersionId ?? detail.rememberedVersionId
               : detail.rememberedVersionId,
@@ -532,7 +663,9 @@ final class PlayerFlowLogic extends ChangeNotifier {
       return;
     }
     if (_episodesOpened) unawaited(loadEpisodes(refresh: true));
-    if (_castOpened) unawaited(loadCast(refresh: true));
+    if (_castOpened) {
+      unawaited(loadCast(refresh: true, loadDetail: _castLoadDetail));
+    }
   }
 
   static String _message(Object error, String fallback) =>
@@ -543,6 +676,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
     _disposed = true;
     unawaited(_subscription.cancel());
     unawaited(_events?.cancel());
+    unawaited(_accounts?.cancel());
     super.dispose();
   }
 }

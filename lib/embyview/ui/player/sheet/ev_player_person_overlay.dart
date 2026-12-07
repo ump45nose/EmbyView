@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/player/player_flow_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/player/sheet/ev_player_bottom_sheet.dart';
@@ -24,16 +25,14 @@ class EvPlayerPersonOverlay extends StatefulWidget {
     super.key,
     required this.credit,
     required this.pausedAt,
-    this.sourceItem,
-    this.data,
+    required this.flowLogic,
     required this.onClose,
     this.onSelectWork,
   });
 
   final PersonCredit credit;
   final Duration pausedAt;
-  final MediaCard? sourceItem;
-  final EmbyViewData? data;
+  final PlayerFlowLogic flowLogic;
   final VoidCallback onClose;
   final ValueChanged<MediaCard>? onSelectWork;
 
@@ -44,10 +43,6 @@ class EvPlayerPersonOverlay extends StatefulWidget {
 class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
     with SingleTickerProviderStateMixin {
   late final AnimationController _entryCtrl;
-  PersonDetail? _detail;
-  bool _loading = true;
-  Object? _error;
-  int _loadToken = 0;
   bool _portraitFailed = false;
 
   @override
@@ -57,15 +52,21 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
       vsync: this,
       duration: const Duration(milliseconds: 480),
     )..forward();
-    unawaited(_load());
+    if (widget.flowLogic.state.person?.id != widget.credit.id) {
+      scheduleMicrotask(() {
+        if (mounted) unawaited(widget.flowLogic.loadPerson(widget.credit));
+      });
+    }
   }
 
   @override
   void didUpdateWidget(EvPlayerPersonOverlay old) {
     super.didUpdateWidget(old);
-    if (old.credit.id != widget.credit.id || !identical(old.data, widget.data)) {
+    if (old.credit.id != widget.credit.id || !identical(old.flowLogic, widget.flowLogic)) {
       _portraitFailed = false;
-      unawaited(_load());
+      scheduleMicrotask(() {
+        if (mounted) unawaited(widget.flowLogic.loadPerson(widget.credit));
+      });
     }
   }
 
@@ -75,50 +76,8 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
     super.dispose();
   }
 
-  Future<void> _load() async {
-    final data = widget.data;
-    final token = ++_loadToken;
-    if (data == null) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _error = null;
-          _detail = null;
-        });
-      }
-      return;
-    }
-    if (mounted) {
-      setState(() {
-        _loading = true;
-        _error = null;
-      });
-    }
-    try {
-      final loaded = await data.person(
-        widget.credit.id,
-        name: widget.credit.name,
-        roleHint: widget.credit.role,
-        sourceItem: widget.sourceItem,
-      );
-      if (!mounted || token != _loadToken) return;
-      setState(() {
-        _detail = loaded;
-        _loading = false;
-        _error = null;
-      });
-    } catch (e) {
-      if (!mounted || token != _loadToken) return;
-      setState(() {
-        _error = e;
-        _loading = false;
-      });
-    }
-  }
-
-  String _subtitleLine() {
+  String _subtitleLine(PersonDetail? d) {
     final c = widget.credit;
-    final d = _detail;
     final charName = c.character?.trim() ?? '';
     final rolePart = charName.isNotEmpty ? '饰 $charName' : evLocalizePersonRole(c.role);
     final birth = d?.birthDateUtc;
@@ -146,14 +105,6 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
     const fill = _kCinemaFill;
     const fill2 = _kCinemaFill2;
     final radius = BorderRadius.circular(s.rem(1.25));
-
-    final name = (_detail?.name.trim().isNotEmpty == true) ? _detail!.name.trim() : widget.credit.name;
-    final initial = name.isNotEmpty ? name.substring(0, 1) : '?';
-    final portrait = _detail?.portrait ?? widget.credit.avatar;
-    final hasPortrait = portrait != null && !_portraitFailed;
-    final sub = _subtitleLine();
-    final bio = _detail?.overview?.trim() ?? '';
-    final works = _detail?.works ?? const <PersonWork>[];
     final maxBoxW = math.min(s.rem(36.0), math.max(s.rem(20.0), s.size.width - s.rem(3.0)));
 
     return Positioned.fill(
@@ -188,7 +139,22 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
             ],
           );
         },
-        child: Container(
+        child: ListenableBuilder(
+          listenable: widget.flowLogic,
+          builder: (_, _) {
+            final st = widget.flowLogic.state;
+            final detail = st.personDetail;
+            final loading = st.loadingPerson;
+            final error = st.personError;
+            final name = (detail?.name.trim().isNotEmpty == true) ? detail!.name.trim() : widget.credit.name;
+            final initial = name.isNotEmpty ? name.substring(0, 1) : '?';
+            final portrait = detail?.portrait ?? widget.credit.avatar;
+            final hasPortrait = portrait != null && !_portraitFailed;
+            final sub = _subtitleLine(detail);
+            final bio = detail?.overview?.trim() ?? '';
+            final works = detail?.works ?? const <PersonWork>[];
+
+            return Container(
           key: const Key('ev_person_overlay'),
           width: maxBoxW,
           constraints: BoxConstraints(maxHeight: math.max(s.rem(20.0), s.size.height - s.rem(4.0))),
@@ -323,7 +289,7 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                                   ],
                                 ),
                                 SizedBox(height: s.rem(0.5)),
-                                if (_loading && bio.isEmpty)
+                                if (loading && bio.isEmpty)
                                   Text('正在加载人物资料…', style: t.bodyStyle(s.rem(0.8125), color: ink3))
                                 else if (bio.isNotEmpty)
                                   Text(
@@ -366,12 +332,12 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                               ],
                             ),
                             SizedBox(height: s.rem(0.6)),
-                            if (_error != null && _detail == null)
+                            if (error != null && detail == null)
                               Row(
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      _error is EmbyViewFailure ? (_error as EmbyViewFailure).reason : '加载参演作品失败',
+                                      error,
                                       style: t.bodyStyle(s.rem(0.8125), color: ink3),
                                     ),
                                   ),
@@ -379,11 +345,11 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                                     key: const Key('ev_person_overlay_retry'),
                                     label: '重试',
                                     small: true,
-                                    onPressed: () => unawaited(_load()),
+                                    onPressed: () => unawaited(widget.flowLogic.loadPerson(widget.credit)),
                                   ),
                                 ],
                               )
-                            else if (_loading && works.isEmpty)
+                            else if (loading && works.isEmpty)
                               Text('正在读取片库作品…', style: t.bodyStyle(s.rem(0.8125), color: ink3))
                             else if (works.isEmpty)
                               Text('片库中暂无其他参演作品', style: t.bodyStyle(s.rem(0.8125), color: ink3))
@@ -473,6 +439,8 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
               ],
             ),
           ),
+        );
+          },
         ),
       ),
     );

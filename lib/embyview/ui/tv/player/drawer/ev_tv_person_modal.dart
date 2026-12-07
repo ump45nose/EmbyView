@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/player/player_flow_state.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
@@ -16,24 +17,6 @@ import 'package:moonfin/embyview/ui/tv/player/drawer/ev_tv_chapters_cast_drawers
 import 'package:moonfin/embyview/ui/tv/player/drawer/ev_tv_player_drawer_shell.dart';
 import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_controller.dart';
 import 'package:moonfin/embyview/ui/tv/player/menus/ev_tv_player_menu_shell.dart';
-
-class _PersonModalState {
-  const _PersonModalState({
-    this.loadingPerson = false,
-    this.loadingWorks = true,
-    this.person,
-    this.detail,
-    this.works = const [],
-    this.error,
-  });
-
-  final bool loadingPerson;
-  final bool loadingWorks;
-  final PersonCredit? person;
-  final PersonDetail? detail;
-  final List<MediaCard> works;
-  final String? error;
-}
 
 /// Centered actor bio & filmography modal (`p09-person-modal.png`) registered in [EvTvPlayerSlot.modal].
 class EvTvPersonModal extends StatefulWidget {
@@ -61,16 +44,17 @@ class _EvTvPersonModalState extends State<EvTvPersonModal> {
   final _retryFocus = FocusNode(debugLabel: 'ev_tv_person_modal_retry');
   final _worksScroll = ScrollController();
   final List<FocusNode> _workNodes = [];
-  final ValueNotifier<_PersonModalState> _state = ValueNotifier(const _PersonModalState());
 
-  int _token = 0;
   bool _pausedLocally = false;
   bool _switchingWork = false;
+  bool _qaLoadingCast = false;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_initLoad());
+    scheduleMicrotask(() {
+      if (mounted) unawaited(_initLoad());
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && evTvFocusUsable(_resumeFocus)) {
         _resumeFocus.requestFocus();
@@ -83,7 +67,9 @@ class _EvTvPersonModalState extends State<EvTvPersonModal> {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.surface.payload, widget.surface.payload) ||
         !identical(oldWidget.controller, widget.controller)) {
-      unawaited(_initLoad());
+      scheduleMicrotask(() {
+        if (mounted) unawaited(_initLoad());
+      });
     }
   }
 
@@ -95,22 +81,20 @@ class _EvTvPersonModalState extends State<EvTvPersonModal> {
     _worksScroll.dispose();
     _resumeFocus.dispose();
     _retryFocus.dispose();
-    _state.dispose();
     _scope.dispose();
     super.dispose();
   }
 
   Future<void> _initLoad() async {
-    final tok = ++_token;
+    final c = widget.controller;
+    final flow = c.flowLogic;
     final payload = widget.surface.payload;
     if (payload is PersonCredit) {
-      _state.value = _PersonModalState(loadingPerson: false, loadingWorks: true, person: payload);
-      await _loadPersonDetail(payload, tok);
+      await flow.loadPerson(payload);
       return;
     }
 
     // QA visual deep-link (`payload == null`): pause after frame if playing and resolve the first real person.
-    final c = widget.controller;
     if (!widget.surface.pausedByOpen) {
       final phase = c.snapshot.value.phase;
       if (phase != PlaybackPhase.paused && phase != PlaybackPhase.ended) {
@@ -123,111 +107,41 @@ class _EvTvPersonModalState extends State<EvTvPersonModal> {
       }
     }
 
-    final dataSvc = c.services?.data;
-    if (dataSvc == null) {
-      _state.value = const _PersonModalState(loadingPerson: false, loadingWorks: false);
-      return;
-    }
-    _state.value = const _PersonModalState(loadingPerson: true, loadingWorks: true);
-    try {
-      final snap = c.snapshot.value;
-      final itemId = snap.item?.id ?? snap.target.itemId;
-      var seriesId = snap.item?.seriesId ?? snap.target.seriesId;
-      var list = await dataSvc.people(itemId);
-      if (!mounted || tok != _token) return;
-      if (list.isEmpty) {
-        if (seriesId == null || seriesId.isEmpty) {
-          seriesId = (await dataSvc.detail(itemId)).card.seriesId;
-          if (!mounted || tok != _token) return;
-        }
-        if (seriesId != null && seriesId.isNotEmpty) {
-          list = await dataSvc.people(seriesId);
-          if (!mounted || tok != _token) return;
-        }
-      }
-      if (list.isEmpty) {
-        _state.value = const _PersonModalState(loadingPerson: false, loadingWorks: false);
-        return;
-      }
-      final first = list.first;
-      _state.value = _PersonModalState(loadingPerson: false, loadingWorks: true, person: first);
-      await _loadPersonDetail(first, tok);
-    } catch (_) {
-      if (!mounted || tok != _token) return;
-      _state.value = const _PersonModalState(
-        loadingPerson: false,
-        loadingWorks: false,
-        error: '加载演职人员信息失败',
-      );
+    if (!flow.hasData) return;
+    if (mounted) setState(() => _qaLoadingCast = true);
+    await flow.loadCast(loadDetail: false);
+    if (!mounted || !identical(widget.controller.flowLogic, flow)) return;
+    setState(() => _qaLoadingCast = false);
+    final people = flow.state.people;
+    if (people.isNotEmpty) {
+      await flow.loadPerson(people.first);
     }
   }
 
-  Future<void> _loadPersonDetail(PersonCredit person, int tok) async {
-    final dataSvc = widget.controller.services?.data;
-    if (dataSvc == null) {
-      evTvResizeFocusNodes(_workNodes, 0, 'ev_tv_person_work');
-      _state.value = _PersonModalState(
-        loadingPerson: false,
-        loadingWorks: false,
-        person: person,
-      );
-      return;
+  List<MediaCard> _filteredWorks(PlayerFlowState st) {
+    final detail = st.personDetail;
+    if (detail == null) return const [];
+    final snap = st.playback;
+    final curItemId = snap.item?.id ?? snap.target.itemId;
+    final curSeriesId = snap.item?.seriesId ?? snap.target.seriesId;
+    final seen = <String>{};
+    final filtered = <MediaCard>[];
+    for (final w in detail.works) {
+      final card = w.card;
+      if (card.id.isEmpty || card.id == curItemId) continue;
+      if (curSeriesId != null && curSeriesId.isNotEmpty && card.id == curSeriesId) continue;
+      if (!seen.add(card.id)) continue;
+      filtered.add(card);
+      if (filtered.length >= _maxWorks) break;
     }
-    try {
-      final snap = widget.controller.snapshot.value;
-      final detail = await dataSvc.person(
-        person.id,
-        name: person.name,
-        roleHint: evTvFormatPersonCreditRole(person),
-        sourceItem: snap.item,
-      );
-      if (!mounted || tok != _token) return;
-      final curItemId = snap.item?.id ?? snap.target.itemId;
-      final curSeriesId = snap.item?.seriesId ?? snap.target.seriesId;
-      final seen = <String>{};
-      final filtered = <MediaCard>[];
-      for (final w in detail.works) {
-        final card = w.card;
-        if (card.id.isEmpty || card.id == curItemId) continue;
-        if (curSeriesId != null && curSeriesId.isNotEmpty && card.id == curSeriesId) continue;
-        if (!seen.add(card.id)) continue;
-        filtered.add(card);
-        if (filtered.length >= _maxWorks) break;
-      }
-      evTvResizeFocusNodes(_workNodes, filtered.length, 'ev_tv_person_work');
-      _state.value = _PersonModalState(
-        loadingPerson: false,
-        loadingWorks: false,
-        person: person,
-        detail: detail,
-        works: filtered,
-      );
-    } catch (e) {
-      if (!mounted || tok != _token) return;
-      evTvResizeFocusNodes(_workNodes, 0, 'ev_tv_person_work');
-      final reason = e is EmbyViewFailure && e.reason.trim().isNotEmpty
-          ? '加载参演作品失败：${e.reason.trim()}'
-          : '加载参演作品失败';
-      _state.value = _PersonModalState(
-        loadingPerson: false,
-        loadingWorks: false,
-        person: person,
-        error: reason,
-      );
-    }
+    return filtered;
   }
 
   void _retry() {
-    final cur = _state.value;
-    if (cur.person != null) {
-      final tok = ++_token;
-      _state.value = _PersonModalState(
-        loadingPerson: false,
-        loadingWorks: true,
-        person: cur.person,
-        detail: cur.detail,
-      );
-      unawaited(_loadPersonDetail(cur.person!, tok));
+    final flow = widget.controller.flowLogic;
+    final person = flow.state.person;
+    if (person != null) {
+      unawaited(flow.loadPerson(person));
     } else {
       unawaited(_initLoad());
     }
@@ -236,6 +150,7 @@ class _EvTvPersonModalState extends State<EvTvPersonModal> {
   void _dismissAndResume() {
     final c = widget.controller;
     c.reportActivity();
+    c.flowLogic.closePerson();
     final resumeLocally = _pausedLocally && !widget.surface.pausedByOpen;
     _pausedLocally = false;
     c.back();
@@ -249,60 +164,32 @@ class _EvTvPersonModalState extends State<EvTvPersonModal> {
     _switchingWork = true;
     try {
       final c = widget.controller;
+      final flow = c.flowLogic;
       c.reportActivity();
       _pausedLocally = false;
-      final snap = c.snapshot.value;
-      final curSeriesId = snap.item?.seriesId ?? snap.target.seriesId;
 
-      PlayTarget? resolvedSeriesTarget;
-      if (work.kind == MediaKind.series) {
-        final dataSvc = c.services?.data;
-        if (dataSvc != null) {
-          try {
-            final det = await dataSvc.detail(work.id);
-            resolvedSeriesTarget = det.playTarget;
-          } catch (_) {}
-          if (!mounted) return;
-        }
-      }
+      await flow.playPersonWork(work, resolveSeriesTarget: true);
+      if (!mounted) return;
+      final target = flow.takeReplacementTarget();
+      final err = flow.state.actionError;
 
       // Never call c.back() here (would mistakenly resume the old playback session).
       final session = evTvDrawerSessionOf(c);
       session.castPersonId = null;
       session.castScrollOffset = 0.0;
+      flow.closePerson();
       c.close();
 
-      if (work.kind == MediaKind.episode &&
-          curSeriesId != null &&
-          curSeriesId.isNotEmpty &&
-          work.seriesId == curSeriesId &&
-          c.session is PlaybackQueueControl) {
-        final q = c.session as PlaybackQueueControl;
-        try {
-          final ok = await q.playEpisode(work.id);
-          if (!ok) {
-            c.showToast('未能切换到该集', icon: EvIcons.warn);
+      if (target != null) {
+        final replaced = c.onReplaceTarget?.call(target) ?? false;
+        if (!replaced && mounted) {
+          final openPlayer = c.services?.openPlayer;
+          if (openPlayer != null) {
+            await openPlayer(context, target, art: work.art);
           }
-        } catch (e) {
-          c.showToast(e is EmbyViewFailure ? e.reason : '切集失败', icon: EvIcons.warn);
         }
-        return;
-      }
-
-      final target = work.kind == MediaKind.series
-          ? (resolvedSeriesTarget ?? PlayTarget(itemId: work.id, seriesId: work.id))
-          : PlayTarget(
-              itemId: work.id,
-              seriesId: work.seriesId,
-              seasonId: work.seasonId,
-              episodeNumber: work.episodeNumber,
-            );
-      final replaced = c.onReplaceTarget?.call(target) ?? false;
-      if (!replaced && mounted) {
-        final openPlayer = c.services?.openPlayer;
-        if (openPlayer != null) {
-          await openPlayer(context, target, art: work.art);
-        }
+      } else if (err != null) {
+        c.showToast(err, icon: EvIcons.warn);
       }
     } finally {
       _switchingWork = false;
@@ -330,7 +217,9 @@ class _EvTvPersonModalState extends State<EvTvPersonModal> {
     if (a == EvTvAction.up) {
       if (_workNodes.isNotEmpty && evTvFocusUsable(_workNodes.first)) {
         _workNodes.first.requestFocus();
-      } else if (_state.value.error != null && evTvFocusUsable(_retryFocus)) {
+      } else if ((widget.controller.flowLogic.state.personError != null ||
+              widget.controller.flowLogic.state.peopleError != null) &&
+          evTvFocusUsable(_retryFocus)) {
         _retryFocus.requestFocus();
       }
       return KeyEventResult.handled;
@@ -439,16 +328,28 @@ class _EvTvPersonModalState extends State<EvTvPersonModal> {
                 ),
                 child: Padding(
                   padding: EdgeInsets.all(scale.dp(36)),
-                  child: ValueListenableBuilder<_PersonModalState>(
-                    valueListenable: _state,
-                    builder: (_, st, _) {
-                      final person = st.person;
-                      final detail = st.detail;
+                  child: ListenableBuilder(
+                    listenable: c.flowLogic,
+                    builder: (_, _) {
+                      final st = c.flowLogic.state;
+                      final payloadPerson = widget.surface.payload is PersonCredit
+                          ? widget.surface.payload as PersonCredit
+                          : null;
+                      final waitingInitial = c.flowLogic.hasData &&
+                          ((payloadPerson != null && st.person?.id != payloadPerson.id) ||
+                              (payloadPerson == null && st.person == null && st.peopleError == null));
+                      final loadingPerson = _qaLoadingCast || st.loadingPeople || (payloadPerson == null && waitingInitial);
+                      final loadingWorks = loadingPerson || st.loadingPerson || waitingInitial;
+                      final person = st.person ?? payloadPerson;
+                      final detail = st.personDetail;
+                      final works = _filteredWorks(st);
+                      final error = st.personError ?? (person == null ? st.peopleError : null);
+                      evTvResizeFocusNodes(_workNodes, works.length, 'ev_tv_person_work');
                       final name = detail?.name.trim().isNotEmpty == true
                           ? detail!.name.trim()
                           : (person?.name.trim().isNotEmpty == true
                                 ? person!.name.trim()
-                                : (st.loadingPerson ? '正在加载…' : '暂无演职人员信息'));
+                                : (loadingPerson ? '正在加载…' : '暂无演职人员信息'));
                       final portrait = detail?.portrait ?? person?.avatar;
                       final initial = name.isNotEmpty ? name.characters.first.toUpperCase() : '?';
 
@@ -579,7 +480,7 @@ class _EvTvPersonModalState extends State<EvTvPersonModal> {
                           SizedBox(height: scale.dp(14)),
 
                           // Filmography body: loading / error+retry / empty / works rail
-                          if (st.loadingWorks)
+                          if (loadingWorks)
                             SizedBox(
                               key: const Key('ev_tv_person_modal_loading'),
                               height: scale.dp(180),
@@ -590,7 +491,7 @@ class _EvTvPersonModalState extends State<EvTvPersonModal> {
                                 ),
                               ),
                             )
-                          else if (st.error != null)
+                          else if (error != null)
                             SizedBox(
                               key: const Key('ev_tv_person_modal_error'),
                               height: scale.dp(140),
@@ -605,7 +506,7 @@ class _EvTvPersonModalState extends State<EvTvPersonModal> {
                                   SizedBox(width: scale.dp(12)),
                                   Expanded(
                                     child: Text(
-                                      st.error!,
+                                      error,
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                       style: theme.bodyStyle(
@@ -666,7 +567,7 @@ class _EvTvPersonModalState extends State<EvTvPersonModal> {
                                 ],
                               ),
                             )
-                          else if (st.works.isEmpty)
+                          else if (works.isEmpty)
                             SizedBox(
                               key: const Key('ev_tv_person_modal_empty'),
                               height: scale.dp(120),
@@ -693,11 +594,11 @@ class _EvTvPersonModalState extends State<EvTvPersonModal> {
                                     scale.dp(24),
                                     scale.dp(14),
                                   ),
-                                  itemCount: st.works.length,
+                                  itemCount: works.length,
                                   separatorBuilder: (_, _) =>
                                       SizedBox(width: scale.dp(_workGapDu)),
                                   itemBuilder: (_, i) {
-                                    final work = st.works[i];
+                                    final work = works[i];
                                     final art = work.art.landscape.layers.isNotEmpty
                                         ? work.art.landscape
                                         : work.art.poster;

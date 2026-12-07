@@ -314,6 +314,12 @@ Widget _wrapPlayer({
   ),
 );
 
+EmbyViewServices _sheetServices(EmbyViewData data) => EmbyViewServices(
+  preferences: _StubPrefs(),
+  accounts: _StubAccounts(),
+  data: data,
+);
+
 void main() {
   group('V3 Player Bottom Sheet & Person Overlay', () {
     testWidgets('sheet toggle, video reflow with 1rem radius, mutual exclusion with panel/stats, OSD stay-awake & Esc close', (tester) async {
@@ -327,7 +333,7 @@ void main() {
       await tester.pumpWidget(_wrapPlayer(
         child: EvPlayerPage(
           session: session,
-          data: data,
+          services: _sheetServices(data),
           clock: () => DateTime(2026, 11, 28, 21, 46),
           onClose: () => closedPlayer++,
         ),
@@ -413,7 +419,7 @@ void main() {
       await tester.pumpWidget(_wrapPlayer(
         child: EvPlayerPage(
           session: session,
-          data: data,
+          services: _sheetServices(data),
           clock: () => DateTime(2026, 11, 28, 21, 46),
         ),
       ));
@@ -497,7 +503,7 @@ void main() {
       await tester.pumpWidget(_wrapPlayer(
         child: EvPlayerPage(
           session: session,
-          data: data,
+          services: _sheetServices(data),
           initialSheetOpen: true,
           initialSheetTab: 'chapters',
         ),
@@ -524,7 +530,7 @@ void main() {
         child: EvPlayerPage(
           key: const ValueKey('empty_chapters'),
           session: emptySession,
-          data: data,
+          services: _sheetServices(data),
           initialSheetOpen: true,
           initialSheetTab: 'chapters',
         ),
@@ -548,7 +554,7 @@ void main() {
       await tester.pumpWidget(_wrapPlayer(
         child: EvPlayerPage(
           session: session,
-          data: data,
+          services: _sheetServices(data),
           initialSheetOpen: true,
           initialSheetTab: 'cast',
         ),
@@ -640,7 +646,7 @@ void main() {
                     const PlayTarget(itemId: 'm_inception'),
                     builder: (_, session, {origin, art}) => EvPlayerPage(
                       session: session,
-                      data: data,
+                      services: services,
                       initialSheetOpen: session.snapshot.target.itemId == 'm_inception',
                       initialSheetTab: 'cast',
                     ),
@@ -714,7 +720,7 @@ void main() {
       await tester.pumpWidget(_wrapPlayer(
         child: EvPlayerPage(
           session: session,
-          data: data,
+          services: _sheetServices(data),
           initialSheetOpen: true,
           initialSheetTab: 'cast',
         ),
@@ -762,7 +768,7 @@ void main() {
               mode: mode,
               child: EvPlayerPage(
                 session: session,
-                data: data,
+                services: _sheetServices(data),
                 initialSheetOpen: true,
                 initialSheetTab: tab,
               ),

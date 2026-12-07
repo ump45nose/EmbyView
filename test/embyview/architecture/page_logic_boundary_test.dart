@@ -31,13 +31,6 @@ const _pending = <String, String>{
   'tv/settings/ev_tv_settings_account_pane.dart': '设置',
   'tv/settings/ev_tv_settings_sub_ai_panes.dart': '设置（版本信息、诊断导出）',
   'tv/settings/ev_tv_settings_zone_editor.dart': '设置',
-  // 播放器（会话控制部分）
-  'player/ev_player_page.dart': '播放器',
-  'player/sheet/ev_player_person_overlay.dart': '播放器',
-  'tv/player/drawer/ev_tv_chapters_cast_drawers.dart': '播放器',
-  'tv/player/drawer/ev_tv_episodes_drawer.dart': '播放器',
-  'tv/player/drawer/ev_tv_person_modal.dart': '播放器',
-  'tv/player/panel/ev_tv_right_play_tab.dart': '播放器',
   // TV QA 验收入口
   'tv/qa/ev_tv_qa.dart': 'TV QA 验收入口',
   // 外壳：登录态路由、退出、播完刷新、背景音乐、屏保

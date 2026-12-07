@@ -43,11 +43,13 @@ export 'player_tracks_state.dart';
 /// and UI animations stay with each platform.
 final class PlayerTracksLogic extends ChangeNotifier {
   PlayerTracksLogic({
-    required EmbyViewServices services,
+    EmbyViewServices? services,
     required PlaybackSession session,
+    EmbyViewSubtitles? subtitles,
   }) : _session = session,
-       _supportsLocalAsr = services.subtitles?.supportsLocalAsr ?? false {
-    _panel = services.subtitles?.bind(session);
+       _supportsLocalAsr =
+           (subtitles ?? services?.subtitles)?.supportsLocalAsr ?? false {
+    _panel = (subtitles ?? services?.subtitles)?.bind(session);
     _play = session.snapshot;
     _sub = _panel?.snapshot;
     _state = _project();
@@ -58,6 +60,7 @@ final class PlayerTracksLogic extends ChangeNotifier {
   final PlaybackSession _session;
   final bool _supportsLocalAsr;
   late final SubtitlePanel? _panel;
+  SubtitlePanel? get panel => _panel;
   late final StreamSubscription<PlaybackSnapshot> _playSub;
   StreamSubscription<SubtitleSnapshot>? _panelSub;
   late PlaybackSnapshot _play;

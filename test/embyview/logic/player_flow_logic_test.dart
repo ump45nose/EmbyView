@@ -126,13 +126,25 @@ class _Data extends Fake implements EmbyViewData {
   final detailCalls = <String>[];
   final episodeCalls = <String>[];
   final remembered = <(String, String)>[];
+  final favoriteCalls = <(String, bool)>[];
+  final playedCalls = <(String, bool)>[];
   final pendingEpisodes = <String, Completer<SeasonEpisodes>>{};
+  final detailById = <String, MediaDetail>{};
+  final peopleByItem = <String, List<PersonCredit>>{};
   Completer<List<PersonCredit>>? pendingPeople;
   Completer<PersonDetail>? pendingPerson;
+  Completer<void>? pendingFavorite;
+  Completer<void>? pendingPlayed;
   bool failRemember = false;
+  bool failFavorite = false;
+  bool failPlayed = false;
+  bool failDetail = false;
   @override
   Future<MediaDetail> detail(String itemId) async {
     detailCalls.add(itemId);
+    if (failDetail) throw const EmbyViewFailure('详情不可用');
+    final custom = detailById[itemId];
+    if (custom != null) return custom;
     return MediaDetail(
       card: itemId == _ep.id ? _ep : _next,
       versions: const [_version, _version4k],
@@ -151,6 +163,7 @@ class _Data extends Fake implements EmbyViewData {
   Future<List<PersonCredit>> people(String itemId) async {
     peopleCalls.add(itemId);
     if (pendingPeople != null) return pendingPeople!.future;
+    if (peopleByItem.containsKey(itemId)) return peopleByItem[itemId]!;
     return itemId == 'series' ? [_person] : [];
   }
 
@@ -166,6 +179,20 @@ class _Data extends Fake implements EmbyViewData {
     if (failRemember) throw StateError('offline');
     remembered.add((itemId, version.id));
   }
+
+  @override
+  Future<void> setFavorite(String itemId, bool favorite) async {
+    favoriteCalls.add((itemId, favorite));
+    if (pendingFavorite != null) await pendingFavorite!.future;
+    if (failFavorite) throw const EmbyViewFailure('收藏同步失败');
+  }
+
+  @override
+  Future<void> setPlayed(String itemId, bool played) async {
+    playedCalls.add((itemId, played));
+    if (pendingPlayed != null) await pendingPlayed!.future;
+    if (failPlayed) throw const EmbyViewFailure('已看同步失败');
+  }
 }
 
 class _Prefs extends Fake implements EmbyViewPreferences {
@@ -173,7 +200,29 @@ class _Prefs extends Fake implements EmbyViewPreferences {
   LocalPreferences get current => const LocalPreferences();
 }
 
-class _Accounts extends Fake implements EmbyViewAccounts {}
+class _Accounts extends Fake implements EmbyViewAccounts {
+  _Accounts({
+    AccountSnapshot initial = const AccountSnapshot(
+      phase: AccountPhase.signedIn,
+      serverAddress: 'https://emby.example.com',
+      connection: ConnectionState.connected,
+    ),
+  }) : _snapshot = initial;
+
+  AccountSnapshot _snapshot;
+  final stream = StreamController<AccountSnapshot>.broadcast(sync: true);
+
+  @override
+  AccountSnapshot get snapshot => _snapshot;
+
+  @override
+  Stream<AccountSnapshot> get changes => stream.stream;
+
+  void emit(AccountSnapshot next) {
+    _snapshot = next;
+    stream.add(next);
+  }
+}
 
 class _Events implements PlaybackEvents {
   final stream = StreamController<PlaybackEnded>.broadcast(sync: true);
@@ -547,4 +596,252 @@ void main() {
       session: session,
     );
   });
+
+  test('F1: progress tick preserves list identity for people, episodes, seasons, and chapters', () async {
+    const chapters = [ChapterMark(start: Duration(seconds: 10))];
+    session.push(snap(seconds: 5, chapters: chapters));
+    await logic.loadCast();
+    await logic.loadEpisodes();
+    final peopleBefore = logic.state.people;
+    final episodesBefore = logic.state.episodes;
+    final seasonsBefore = logic.state.seasons;
+    final chaptersBefore = logic.state.chapters;
+    expect(peopleBefore, isNotEmpty);
+    expect(episodesBefore, isNotEmpty);
+    expect(seasonsBefore, isNotEmpty);
+
+    session.push(snap(seconds: 6, chapters: chapters));
+    expect(identical(logic.state.people, peopleBefore), isTrue);
+    expect(identical(logic.state.episodes, episodesBefore), isTrue);
+    expect(identical(logic.state.seasons, seasonsBefore), isTrue);
+    expect(identical(logic.state.chapters, chaptersBefore), isTrue);
+  });
+
+  test('F2: toggleFavorite and togglePlayed support success, failure rollback, busy rejection, and stale item drop', () async {
+    // Success
+    final favOk = await logic.toggleFavorite();
+    expect(favOk, (ok: true, value: true, error: null));
+    expect(logic.state.isFavorite, isTrue);
+    expect(logic.state.favoriteBusy, isFalse);
+
+    // Failure rollback + error message
+    data.failFavorite = true;
+    final favFail = await logic.toggleFavorite();
+    expect(favFail, (ok: false, value: true, error: '收藏同步失败'));
+    expect(logic.state.isFavorite, isTrue);
+    expect(logic.state.favoriteBusy, isFalse);
+    data.failFavorite = false;
+
+    // Busy rejection + stale item change drop
+    final pendingFav = Completer<void>();
+    data.pendingFavorite = pendingFav;
+    final inFlight = logic.toggleFavorite();
+    expect(logic.state.favoriteBusy, isTrue);
+    final rejected = await logic.toggleFavorite();
+    expect(rejected.ok, isFalse);
+    expect(rejected.error, isNull);
+    session.push(snap(generation: 2, card: _next));
+    pendingFav.complete();
+    final staleRes = await inFlight;
+    expect(staleRes.ok, isFalse);
+    expect(logic.state.itemId, 'e2');
+    expect(logic.state.isFavorite, isFalse);
+    expect(logic.state.favoriteBusy, isFalse);
+    data.pendingFavorite = null;
+
+    // Played: success, failure rollback, busy rejection, stale item drop
+    final playedOk = await logic.togglePlayed();
+    expect(playedOk, (ok: true, value: true, error: null));
+    expect(logic.state.isPlayed, isTrue);
+
+    data.failPlayed = true;
+    final playedFail = await logic.togglePlayed();
+    expect(playedFail, (ok: false, value: true, error: '已看同步失败'));
+    expect(logic.state.isPlayed, isTrue);
+    data.failPlayed = false;
+
+    final pendingPlay = Completer<void>();
+    data.pendingPlayed = pendingPlay;
+    final inFlightPlay = logic.togglePlayed();
+    expect(logic.state.playedBusy, isTrue);
+    final rejectedPlay = await logic.togglePlayed();
+    expect(rejectedPlay.ok, isFalse);
+    session.push(snap(generation: 3, card: _ep));
+    pendingPlay.complete();
+    final stalePlay = await inFlightPlay;
+    expect(stalePlay.ok, isFalse);
+    expect(logic.state.isPlayed, isFalse);
+    expect(logic.state.playedBusy, isFalse);
+  });
+
+  test('F2: serverAddress and connectionState initialize, track updates, survive item change, and unsubscribe on dispose', () async {
+    final accounts = _Accounts(
+      initial: const AccountSnapshot(
+        phase: AccountPhase.signedIn,
+        serverAddress: 'http://192.168.1.10:8096',
+        connection: ConnectionState.connected,
+      ),
+    );
+    final local = PlayerFlowLogic(
+      services: EmbyViewServices(
+        preferences: _Prefs(),
+        accounts: accounts,
+        data: data,
+      ),
+      session: session,
+    );
+    expect(local.state.serverAddress, 'http://192.168.1.10:8096');
+    expect(local.state.connectionState, ConnectionState.connected);
+
+    accounts.emit(
+      const AccountSnapshot(
+        phase: AccountPhase.signedIn,
+        serverAddress: 'http://192.168.1.10:8096',
+        activeAddress: ServerAddressEntry(id: 'a2', url: 'https://remote.example.com'),
+        connection: ConnectionState.disconnected,
+      ),
+    );
+    expect(local.state.serverAddress, 'https://remote.example.com');
+    expect(local.state.connectionState, ConnectionState.disconnected);
+
+    // Preserved across generation/item change
+    session.push(snap(generation: 2, card: _next));
+    expect(local.state.serverAddress, 'https://remote.example.com');
+    expect(local.state.connectionState, ConnectionState.disconnected);
+
+    // Unsubscribed on dispose
+    expect(accounts.stream.hasListener, isTrue);
+    local.dispose();
+    expect(accounts.stream.hasListener, isFalse);
+    await accounts.stream.close();
+  });
+
+  test('F2 & N5: loadCast(loadDetail: false) skips detail unless fallback needed, preserves switch on playback-ended, and avoids detail retry loop', () async {
+    // 1. People non-empty -> no detail call
+    data.peopleByItem['e1'] = const [_person];
+    await logic.loadCast(loadDetail: false);
+    expect(data.detailCalls, isEmpty);
+    expect(logic.state.people, const [_person]);
+
+    // Playback-ended refresh preserves loadDetail: false
+    events.stream.add(const PlaybackEnded([PlayTarget(itemId: 'e1')]));
+    await settle();
+    expect(data.detailCalls, isEmpty);
+    expect(data.peopleCalls, ['e1', 'e1']);
+
+    // 2. People empty & seriesId missing -> falls back to detail(itemId) once
+    data.peopleByItem.clear();
+    data.peopleCalls.clear();
+    data.detailCalls.clear();
+    const epNoSeries = MediaCard(id: 'e_noseries', title: 'NoSeries', kind: MediaKind.episode);
+    data.detailById['e_noseries'] = const MediaDetail(
+      card: MediaCard(id: 'e_noseries', title: 'NoSeries', kind: MediaKind.episode, seriesId: 'series'),
+    );
+    session.push(snap(generation: 2, card: epNoSeries));
+    await logic.loadCast(loadDetail: false);
+    expect(data.detailCalls, ['e_noseries']);
+    expect(data.peopleCalls, ['e_noseries', 'series']);
+    expect(logic.state.people, const [_person]);
+
+    // 3. N5: Mac loadCast(loadDetail: true) when detail fails should not re-fetch on subsequent open
+    data.detailCalls.clear();
+    data.peopleCalls.clear();
+    data.failDetail = true;
+    data.peopleByItem['e2'] = const [_person];
+    session.push(snap(generation: 3, card: _next));
+    await logic.loadCast();
+    expect(data.detailCalls, ['e2']);
+    expect(logic.state.detail, isNull);
+    expect(logic.state.people, const [_person]);
+    await logic.loadCast();
+    expect(data.detailCalls, ['e2']);
+    expect(data.peopleCalls, ['e2']);
+  });
+
+  test('F2: playPersonWork(resolveSeriesTarget: true) covers queue, series detail/fallback, and movie target', () async {
+    await logic.loadPerson(_person);
+
+    // Branch 1a: same-series episode uses queue when available (success)
+    session.queueAccepts = true;
+    await logic.playPersonWork(_next, resolveSeriesTarget: true);
+    expect(session.selected, ['e2']);
+    expect(logic.takeReplacementTarget(), isNull);
+    expect(logic.state.actionError, isNull);
+
+    // Branch 1b: same-series episode queue returns false -> actionError
+    session.queueAccepts = false;
+    await logic.playPersonWork(_next, resolveSeriesTarget: true);
+    expect(logic.state.actionError, '未能切换到该集');
+    expect(logic.takeReplacementTarget(), isNull);
+
+    // Branch 2a: MediaKind.series resolves detail().playTarget
+    const seriesWork = MediaCard(id: 'ser_bcs', title: 'BCS', kind: MediaKind.series);
+    const resolvedTarget = PlayTarget(
+      itemId: 'bcs_s1e1',
+      seriesId: 'ser_bcs',
+      seasonId: 'bcs_s1',
+      episodeNumber: 1,
+    );
+    data.detailById['ser_bcs'] = const MediaDetail(card: seriesWork, playTarget: resolvedTarget);
+    await logic.playPersonWork(seriesWork, resolveSeriesTarget: true);
+    final tSeries = logic.takeReplacementTarget()!;
+    expect(tSeries.itemId, 'bcs_s1e1');
+    expect(tSeries.seriesId, 'ser_bcs');
+    expect(tSeries.seasonId, 'bcs_s1');
+    expect(tSeries.episodeNumber, 1);
+
+    // Branch 2b: MediaKind.series detail fails -> falls back to PlayTarget(itemId, seriesId)
+    data.failDetail = true;
+    await logic.playPersonWork(seriesWork, resolveSeriesTarget: true);
+    final tFallback = logic.takeReplacementTarget()!;
+    expect(tFallback.itemId, 'ser_bcs');
+    expect(tFallback.seriesId, 'ser_bcs');
+    data.failDetail = false;
+
+    // Branch 3: movie / other work preserves metadata fields
+    const movieWork = MediaCard(
+      id: 'mv_1',
+      title: 'Movie',
+      kind: MediaKind.movie,
+      seriesId: 'col_1',
+      seasonId: 'sea_x',
+      episodeNumber: 7,
+    );
+    await logic.playPersonWork(movieWork, resolveSeriesTarget: true);
+    final tMovie = logic.takeReplacementTarget()!;
+    expect(tMovie.itemId, 'mv_1');
+    expect(tMovie.seriesId, 'col_1');
+    expect(tMovie.seasonId, 'sea_x');
+    expect(tMovie.episodeNumber, 7);
+  });
+
+  test('N3: seekChapter returns true on seek and false when ignored while actionBusy', () async {
+    const ch = ChapterMark(start: Duration(seconds: 42));
+    expect(await logic.seekChapter(ch), isTrue);
+    expect(session.seeks, [const Duration(seconds: 42)]);
+
+    // Simulate actionBusy by starting playPersonWork with pending series detail
+    await logic.loadPerson(_person);
+    const seriesWork = MediaCard(id: 'ser_busy', title: 'Busy', kind: MediaKind.series);
+    final gate = Completer<MediaDetail>();
+    final busyData = _BusyDetailData(gate);
+    final local = PlayerFlowLogic(
+      services: EmbyViewServices(preferences: _Prefs(), accounts: _Accounts(), data: busyData),
+      session: session,
+    );
+    addTearDown(local.dispose);
+    await local.loadPerson(_person);
+    final pendingAction = local.playPersonWork(seriesWork, resolveSeriesTarget: true);
+    expect(local.state.actionBusy, isTrue);
+    expect(await local.seekChapter(ch), isFalse);
+    gate.complete(const MediaDetail(card: seriesWork));
+    await pendingAction;
+  });
+}
+
+class _BusyDetailData extends _Data {
+  _BusyDetailData(this._gate);
+  final Completer<MediaDetail> _gate;
+  @override
+  Future<MediaDetail> detail(String itemId) => _gate.future;
 }

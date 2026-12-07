@@ -63,9 +63,7 @@ class EvTvRightPlayTabState extends State<EvTvRightPlayTab> {
   final _statsFocus = FocusNode(debugLabel: 'ev_tv_right_play_stats');
 
   StreamSubscription<LocalPreferences>? _prefsSub;
-  StreamSubscription<AccountSnapshot>? _accountsSub;
   LocalPreferences _prefs = const LocalPreferences();
-  AccountSnapshot? _account;
   bool _initialFocusApplied = false;
 
   @override
@@ -99,20 +97,11 @@ class EvTvRightPlayTabState extends State<EvTvRightPlayTab> {
     } else {
       _prefs = const LocalPreferences();
     }
-    final accounts = services?.accounts;
-    if (accounts != null) {
-      _account = accounts.snapshot;
-      _accountsSub = accounts.changes.listen((n) { if (mounted) setState(() => _account = n); });
-    } else {
-      _account = null;
-    }
   }
 
   void _detachServices() {
     unawaited(_prefsSub?.cancel());
     _prefsSub = null;
-    unawaited(_accountsSub?.cancel());
-    _accountsSub = null;
   }
 
   @override
@@ -421,7 +410,8 @@ class EvTvRightPlayTabState extends State<EvTvRightPlayTab> {
     final origin = snap.stats?.origin ?? snap.quality?.origin;
     final isDirect115 = origin == MediaOrigin.direct115;
     final speed = evFormatDownloadSpeed(snap.downloadSpeedBytesPerSec);
-    final rawAddr = _account?.activeAddress?.url ?? _account?.serverAddress;
+    final flowState = widget.controller.flowLogic.state;
+    final rawAddr = flowState.serverAddress;
     final displayAddr = (rawAddr != null && rawAddr.trim().isNotEmpty) ? formatServerAddressForDisplay(rawAddr) : null;
     final originSub = <String>[
       if (isDirect115) ...['strm', ?speed, if (_prefs.preResolve115) '已预解析']
@@ -429,7 +419,7 @@ class EvTvRightPlayTabState extends State<EvTvRightPlayTab> {
       if (displayAddr != null && displayAddr.isNotEmpty) displayAddr,
     ].join(' · ');
 
-    final isDisconnected = _account?.connection == ConnectionState.disconnected;
+    final isDisconnected = flowState.connectionState == ConnectionState.disconnected;
     final isBuffering = snap.phase == PlaybackPhase.buffering ||
         snap.phase == PlaybackPhase.opening || snap.phase == PlaybackPhase.preparing;
     final connLabel = isDisconnected ? '离线/重连中' : (isBuffering ? '缓冲中' : '已连接');
@@ -872,9 +862,10 @@ class EvTvRightPlayTabState extends State<EvTvRightPlayTab> {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), tokens = EvTvTokens.of(context), scale = EvTvScale.of(context);
-    return ValueListenableBuilder<PlaybackSnapshot>(
-      valueListenable: widget.controller.snapshot,
-      builder: (_, snap, _) {
+    return ListenableBuilder(
+      listenable: widget.controller.flowLogic,
+      builder: (_, _) {
+        final snap = widget.controller.flowLogic.state.playback;
         final showAnime4k = snap.anime4k.state != Anime4kState.unsupported;
         final out = snap.audioOutput;
         final allDevices = out.devices.isNotEmpty

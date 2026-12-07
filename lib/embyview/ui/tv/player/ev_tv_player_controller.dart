@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/player/player_flow_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/player/open/ev_player_opening.dart';
@@ -73,6 +74,7 @@ class EvTvPlayerController {
     }
     _lastAudioOutputId = session.snapshot.audioOutput.current?.id;
     _lastAudioFailureReason = session.snapshot.audioOutput.failure?.reason;
+    flowLogic = PlayerFlowLogic(services: services, session: session);
     learningMode.addListener(_syncSubtitleCapture);
     learningModalActive.addListener(_onLearningModalChanged);
     _sessionSub = session.changes.listen(_onSnapshot);
@@ -99,6 +101,7 @@ class EvTvPlayerController {
 
   final PlaybackSession session;
   final EmbyViewServices? services;
+  late final PlayerFlowLogic flowLogic;
   final Duration controlsAutoHideDelay, pauseCardDelay;
   final DateTime Function() clock;
 
@@ -184,9 +187,8 @@ class EvTvPlayerController {
   bool get hasOpenMenu => _activeMenu.value != EvTvPlayerMenuKind.none;
   bool get hasOpenDrawer => _activeDrawer.value != EvTvPlayerDrawerKind.none;
   bool get hasActiveScrub => scrubTarget.value != null;
-  bool get hasChapters => metaSnapshot.value.chapters.isNotEmpty;
-  bool get hasEpisodes => (metaSnapshot.value.item?.seriesId ?? metaSnapshot.value.target.seriesId)?.isNotEmpty == true ||
-      metaSnapshot.value.item?.kind == MediaKind.episode || metaSnapshot.value.nextEpisode != null || metaSnapshot.value.previousEpisode != null;
+  bool get hasChapters => flowLogic.state.chapters.isNotEmpty;
+  bool get hasEpisodes => flowLogic.state.hasEpisodes;
   bool get showAudioOutputButton =>
       metaSnapshot.value.audioOutput.switchingSupported || metaSnapshot.value.audioOutput.current != null || metaSnapshot.value.audioOutput.devices.isNotEmpty;
 
@@ -520,6 +522,7 @@ class EvTvPlayerController {
 
   void dismissIntroPrompt() {
     if (_disposed) return;
+    flowLogic.dismissIntroPrompt();
     final start = snapshot.value.introRange?.start;
     if (start != null) _dismissedIntroStart = start;
     _introPrompt.value = false;
@@ -836,10 +839,20 @@ class EvTvPlayerController {
   }
 
   Future<void> seekTo(Duration position) async { reportActivity(); await session.seek(position); }
-  Future<void> skipIntro() async { reportActivity(); await session.skipIntro(); }
-  Future<void> playPrevious() async { reportActivity(); if (session case final PlaybackQueueControl q) await q.playPrevious(); }
-  Future<void> playNext({bool finishCurrent = true}) async { reportActivity(); await session.playNext(finishCurrent: finishCurrent); }
-  Future<void> dismissCreditsPrompt() async { reportActivity(); await session.dismissCreditsPrompt(); }
+  Future<void> skipIntro() async { reportActivity(); await flowLogic.skipIntro(); }
+  Future<void> playPrevious() async { reportActivity(); await flowLogic.playPrevious(); }
+  Future<void> playNext({bool finishCurrent = true}) async {
+    reportActivity();
+    if (finishCurrent) {
+      await flowLogic.playNext();
+    } else {
+      await session.playNext(finishCurrent: false);
+    }
+  }
+  Future<void> dismissCreditsPrompt() async {
+    reportActivity();
+    await flowLogic.dismissCreditsPrompt(creditsRun: flowLogic.state.creditsRun);
+  }
   Future<void> retryOpen() async { reportActivity(); retryAttempt.value++; retryNonce.value++; await session.retryOpen(); }
 
   Future<void> toggleAudioOutput() async {
@@ -1071,6 +1084,7 @@ class EvTvPlayerController {
     learningModalActive.removeListener(_onLearningModalChanged);
     _cancelTimers(); _toastTimer?.cancel(); _scrubSettleTimer?.cancel();
     unawaited(_sessionSub?.cancel()); unawaited(_subSub?.cancel());
+    flowLogic.dispose();
     if (_subtitlePanel != null) { unawaited(_subtitlePanel!.close().catchError((_) {})); _subtitlePanel = null; }
     for (final n in <ChangeNotifier>[
       snapshot, metaSnapshot, creditsState, openingState, subtitleSnapshot,
