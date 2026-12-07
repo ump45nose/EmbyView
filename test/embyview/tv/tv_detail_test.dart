@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/playback/playback_events.dart';
 import 'package:moonfin/embyview/ui/tv/collection/collection.dart';
 import 'package:moonfin/embyview/ui/tv/detail/detail.dart';
 import 'package:moonfin/embyview/ui/tv/kit/tv_kit.dart';
@@ -141,7 +142,7 @@ _DetailTestData _fixture() {
   );
 }
 
-Future<({EvTvNavController nav, _DetailTestData data, _SpySubtitles subs, List<PlayTarget> played})> _mountDetail(
+Future<({EvTvNavController nav, _DetailTestData data, _SpySubtitles subs, PlaybackEventBus events, List<PlayTarget> played})> _mountDetail(
   WidgetTester tester,
   String itemId, {
   ThemeMode mode = ThemeMode.cinema,
@@ -154,11 +155,12 @@ Future<({EvTvNavController nav, _DetailTestData data, _SpySubtitles subs, List<P
   final accounts = FakeTvAccounts();
   final data = customData ?? _fixture();
   final subs = _SpySubtitles(supportsLocalAsrValue: supportsLocalAsr);
+  final events = PlaybackEventBus();
   final idle = FakeTvIdle();
   final played = <PlayTarget>[];
   final nav = EvTvNavController(initialRoute: pushOverHome ? const EvTvHomeRoute() : EvTvDetailRoute(itemId), idle: idle);
   if (pushOverHome) nav.push(EvTvDetailRoute(itemId));
-  addTearDown(() async { nav.dispose(); await prefs.close(); await accounts.close(); await subs.close(); await idle.close(); });
+  addTearDown(() async { nav.dispose(); await prefs.close(); await accounts.close(); await subs.close(); await events.close(); await idle.close(); });
 
   await tester.pumpWidget(MediaQuery(
     data: const MediaQueryData(size: Size(1920, 1080), devicePixelRatio: 1.0),
@@ -166,7 +168,7 @@ Future<({EvTvNavController nav, _DetailTestData data, _SpySubtitles subs, List<P
       textDirection: TextDirection.ltr,
       child: EvTvShellHost(
         services: EmbyViewServices(
-          preferences: prefs, accounts: accounts, sessionId: 's1', data: data, subtitles: subs, idle: idle,
+          preferences: prefs, accounts: accounts, sessionId: 's1', data: data, playbackEvents: events, subtitles: subs, idle: idle,
           openPlayer: (_, target, {origin, art}) async => played.add(target),
         ),
         navController: nav,
@@ -180,7 +182,7 @@ Future<({EvTvNavController nav, _DetailTestData data, _SpySubtitles subs, List<P
     ),
   ));
   await tester.pumpAndSettle();
-  return (nav: nav, data: data, subs: subs, played: played);
+  return (nav: nav, data: data, subs: subs, events: events, played: played);
 }
 
 void main() {
@@ -507,5 +509,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_tv_season_ai_unsupported_modal')), findsNothing);
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_detail_ai_season');
+  });
+
+  testWidgets('F2 playback refresh failure on cached season keeps existing episode cards without error card', (tester) async {
+    final env = await _mountDetail(tester, 'series_bb');
+    expect(find.byKey(const Key('ev_tv_ep_ep_s2e5')), findsOneWidget);
+    expect(find.byKey(const Key('ev_tv_ep_ep_s2e6')), findsOneWidget);
+    expect(find.byKey(const Key('ev_tv_detail_season_error')), findsNothing);
+
+    env.data.failSeasonId = 's2';
+    env.events.emit(const PlaybackEnded([PlayTarget(itemId: 'ep_s2e5', seriesId: 'series_bb')]));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('ev_tv_ep_ep_s2e5')), findsOneWidget);
+    expect(find.byKey(const Key('ev_tv_ep_ep_s2e6')), findsOneWidget);
+    expect(find.byKey(const Key('ev_tv_detail_season_error')), findsNothing);
   });
 }
