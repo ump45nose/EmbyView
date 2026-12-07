@@ -750,7 +750,7 @@ void main() {
       final services = EmbyViewServices(
         preferences: prefs,
         accounts: accounts,
-        sessionId: 'sess-failover',
+        sessionId: accounts.snapshot.sessionId,
         data: data,
         playback: _FakePlayback(),
         immersion: _FakeImmersion(),

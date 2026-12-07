@@ -105,6 +105,11 @@ class _FakeAccounts implements EmbyViewAccounts {
     }
   }
 
+  void emit(AccountSnapshot next) {
+    _snapshot = next;
+    _changes.add(next);
+  }
+
   Future<void> close() => _changes.close();
 
   @override
@@ -828,6 +833,14 @@ void main() {
       expect(find.byKey(const Key('ev_topbar_tab_movie')), findsNothing);
 
       // Update services with a new sessionId -> rebinds Immersion and reloads zones.
+      accounts.emit(
+        const AccountSnapshot(
+          phase: AccountPhase.signedIn,
+          current: _kProfileSfw,
+          profiles: [_kProfileSfw],
+          sessionId: 'sess-2',
+        ),
+      );
       servicesNotifier.value = EmbyViewServices(
         preferences: prefs,
         accounts: accounts,

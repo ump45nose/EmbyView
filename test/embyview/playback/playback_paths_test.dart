@@ -166,8 +166,6 @@ void main() {
       final immersion = Immersion();
       final nav = EvTvNavController();
       final hold = EvTvHoldScrollController();
-      final legacy = <EvPlaybackEnded>[];
-      final legacySub = shell.playbackEnded.listen(legacy.add);
       late BuildContext context;
       final body = Builder(builder: (ctx) {
         context = ctx;
@@ -204,14 +202,12 @@ void main() {
       expect(received.single.targets.last.itemId, 'final');
       expect(received.single.touches('series'), isTrue);
       expect(drainedAtDelivery, [true]);
-      expect(clearsAtDelivery, [tv ? 1 : 2]); // Mac retains the old invalidation.
-      expect(legacy, hasLength(tv ? 0 : 1));
+      expect(clearsAtDelivery, [1]);
       expect(EvPlayer.isOpening, isFalse);
       // Cancel fake-zone listeners and unmount scopes first; entry/account
       // lifecycle runs in the real async zone, including stream cancellation.
       await tester.pumpWidget(const SizedBox()); print('PROBE: unmounted');
       await sub.cancel(); print('PROBE: cancelled sub');
-      await legacySub.cancel(); print('PROBE: cancelled legacy');
       shell.dispose();
       immersion.dispose();
       nav.dispose();

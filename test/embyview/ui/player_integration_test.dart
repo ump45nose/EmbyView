@@ -10,6 +10,7 @@ import 'package:moonfin/playback/mpv_player_registry.dart';
 import 'package:moonfin/util/app_exit.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/entry.dart';
+import 'package:moonfin/embyview/playback/playback_events.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_page.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_controls.dart';
@@ -281,14 +282,21 @@ void main() {
   testWidgets('application exit waits for playback stop, shares close with route pop and notifies only after drain', (tester) async {
     final gate = Completer<void>();
     final session = _TestSession(_initialSnap(), onClose: () => gate.future);
-    final services = EmbyViewServices(preferences: _StubPrefs(), accounts: _StubAccounts(), playback: _TestPlayback(session));
+    final playbackEvents = PlaybackEventBus();
+    final services = EmbyViewServices(
+      preferences: _StubPrefs(),
+      accounts: _StubAccounts(),
+      playback: _TestPlayback(session),
+      playbackEvents: playbackEvents,
+    );
     final stage = EvStageController();
     final immersion = Immersion(stage: stage, services: services);
     final shell = EvShellController();
-    final events = <EvPlaybackEnded>[];
-    final sub = shell.playbackEnded.listen(events.add);
+    final events = <PlaybackEnded>[];
+    final sub = services.playbackEvents!.ended.listen(events.add);
     addTearDown(() async {
       await sub.cancel();
+      await playbackEvents.close();
       immersion.dispose();
       stage.dispose();
       shell.dispose();

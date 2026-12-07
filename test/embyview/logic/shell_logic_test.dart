@@ -394,6 +394,11 @@ void main() {
       expect(logic.state.retrying, true);
       await logic.retryConnection();
       expect(f.accounts.calls, ['retry']);
+      // Recovery replaces a visible notice (TV shows a short banner);
+      // with nothing shown it stays clear.
+      f.accounts.notices.add(const ConnectionNoticeEvent.recovered());
+      expect(logic.state.notice?.kind, ConnectionNoticeKind.recovered);
+      logic.dismissNotice();
       f.accounts.notices.add(const ConnectionNoticeEvent.recovered());
       expect(logic.state.notice, null);
       retry.complete();
@@ -601,6 +606,21 @@ void main() {
     expect(saver.state.loading, false);
   });
 
+  test('saver fallback joins a fetch already in flight instead of fetching again', () async {
+    final f = _Fixture();
+    final saver = ShellSaverLogic(services: f.services());
+    addTearDown(saver.dispose);
+    final pending = Completer<HomeData>();
+    f.data.homeAction = () => pending.future;
+    final first = saver.load();
+    final second = saver.load();
+    expect(f.data.sorts, hasLength(1));
+    pending.complete(home('only'));
+    await Future.wait([first, second]);
+    expect(saver.state.current?.itemId, 'only');
+    expect(saver.state.loading, false);
+  });
+
   test(
     'music uses shared selection: first track, preset fallback, off and errors',
     () async {
@@ -718,7 +738,7 @@ void main() {
     expect(f.data.sorts, isEmpty);
   });
 
-  test('disposed account operation does not notify or navigate', () async {
+  test('disposed sign-out does not notify but still reaches the user picker', () async {
     final f = _Fixture();
     final routes = <ShellDestination>[];
     final logic = ShellLogic(
@@ -735,7 +755,7 @@ void main() {
     signOut.complete();
     await pending;
     expect(updates, 0);
-    expect(routes, isEmpty);
+    expect(routes, [ShellDestination.loginUsers]);
   });
 
   test(
@@ -806,4 +826,24 @@ void main() {
       expect(notifications, 0);
     },
   );
+
+  test('music resolveBackgroundVideo returns clip, drops stale account and swallows errors', () async {
+    final f = _Fixture();
+    final music = ShellMusicLogic(
+      services: f.services(),
+      resolvePreset: (_) async => null,
+    );
+    addTearDown(music.dispose);
+    const clip = _Song('clip-1');
+    f.data.themeAction = (_) async => const ThemeMedia(backgroundVideo: clip);
+    expect(await music.resolveBackgroundVideo('m1'), clip);
+    f.data.themeAction = (_) async => throw StateError('boom');
+    expect(await music.resolveBackgroundVideo('m2'), null);
+    final pending = Completer<ThemeMedia>();
+    f.data.themeAction = (_) => pending.future;
+    final req = music.resolveBackgroundVideo('m3');
+    f.accounts.emit(_switching);
+    pending.complete(const ThemeMedia(backgroundVideo: clip));
+    expect(await req, null);
+  });
 }

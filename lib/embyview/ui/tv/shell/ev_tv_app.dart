@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shell/shell_logic.dart';
+import 'package:moonfin/embyview/logic/shell/shell_saver_logic.dart';
 import 'package:moonfin/embyview/ui/login/ev_login_models.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/tv/collection/collection.dart';
@@ -82,13 +84,11 @@ class EvTvAppHostState extends State<EvTvAppHost> {
 
   EvLoginBackend? _cachedLoginBackend;
   bool _resolvedLoginBackend = false;
-  StreamSubscription<AccountSnapshot>? _accountsSub;
+  late ShellLogic _shellLogic;
+  late ShellSaverLogic _saverLogic;
   String? _boundSessionId;
-
-  String? get _currentServerId {
-    final snap = widget.services.accounts.snapshot;
-    return snap.current?.serverId ?? snap.profiles.firstOrNull?.serverId;
-  }
+  AccountPhase? _lastAccountPhase;
+  String? _lastAccountSessionId;
 
   EvLoginBackend? _resolveLoginBackend() {
     if (!_resolvedLoginBackend) {
@@ -102,10 +102,18 @@ class EvTvAppHostState extends State<EvTvAppHost> {
   void initState() {
     super.initState();
     _boundSessionId = widget.services.sessionId;
-    _attachAccounts(widget.services);
+    _saverFeed.addListener(_syncSaverFeed);
+    _attachLogics(widget.services, initial: true);
     EvTvQa.registerPagePreset('b03-zone-anime', _applyZoneAnimePreset);
     EvTvQa.registerPagePreset('b15-saver', _applySaverPreset);
     EvTvQa.current.addListener(_onQaRunChanged);
+  }
+
+  void _syncSaverFeed() {
+    final home = _saverFeed.lastHome;
+    if (home != null) {
+      _saverLogic.updateFromHome(home);
+    }
   }
 
   void _applySaverPreset(EvTvQaRun run) {
@@ -139,17 +147,16 @@ class EvTvAppHostState extends State<EvTvAppHost> {
       _nav.selectTopTab(EvTvZoneRoute(existing.id, title: existing.name));
       return;
     }
-    final data = widget.services.data;
-    if (data == null) return;
     unawaited(
-      data.zones().then((zones) {
+      _shellLogic.loadZones().then((_) {
         if (!mounted || run.ended) return;
+        final zones = _shellLogic.state.zones;
         if (zones.isNotEmpty) _nav.setZones(zones);
         final target = _matchAnimeZone(zones);
         if (target != null) {
           _nav.selectTopTab(EvTvZoneRoute(target.id, title: target.name));
         }
-      }).catchError((_) {}),
+      }),
     );
   }
 
@@ -176,15 +183,24 @@ class EvTvAppHostState extends State<EvTvAppHost> {
     if (oldWidget.services.sessionId != widget.services.sessionId) {
       _boundSessionId = widget.services.sessionId;
       _clearSessionUi();
-      _attachAccounts(widget.services);
+      _attachLogics(widget.services, initial: false);
     } else if (!identical(oldWidget.services, widget.services)) {
-      _attachAccounts(widget.services);
+      _attachLogics(widget.services, initial: false);
     }
   }
 
-  void _attachAccounts(EmbyViewServices services) {
-    unawaited(_accountsSub?.cancel());
-    _accountsSub = services.accounts.changes.listen(_onAccountSnapshot);
+  void _attachLogics(EmbyViewServices services, {required bool initial}) {
+    if (!initial) {
+      _shellLogic.removeListener(_onShellLogicChanged);
+      _shellLogic.dispose();
+      _saverLogic.dispose();
+    }
+    _shellLogic = ShellLogic(services: services, onNavigate: _handleShellNavigate);
+    _saverLogic = ShellSaverLogic(services: services);
+    _lastAccountPhase = _shellLogic.state.account.phase;
+    _lastAccountSessionId = _shellLogic.state.account.sessionId;
+    _shellLogic.addListener(_onShellLogicChanged);
+    _syncSaverFeed();
   }
 
   void _clearSessionUi() {
@@ -193,7 +209,11 @@ class EvTvAppHostState extends State<EvTvAppHost> {
     widget.onCloseActivePlayer?.call();
   }
 
-  void _onAccountSnapshot(AccountSnapshot next) {
+  void _onShellLogicChanged() {
+    final next = _shellLogic.state.account;
+    if (next.phase == _lastAccountPhase && next.sessionId == _lastAccountSessionId) return;
+    _lastAccountPhase = next.phase;
+    _lastAccountSessionId = next.sessionId;
     final leavingSession =
         next.phase == AccountPhase.switching ||
         next.phase == AccountPhase.signedOut ||
@@ -202,21 +222,40 @@ class EvTvAppHostState extends State<EvTvAppHost> {
     if (leavingSession) _clearSessionUi();
   }
 
-  void _navigateToLoginAfterSignOut() {
-    if (!mounted || _nav.current is EvTvLoginRoute) return;
-    final step = widget.services.accounts.snapshot.phase == AccountPhase.choosing ? 'users' : 'server';
-    _nav.push(EvTvLoginRoute(initialStep: step, serverId: _currentServerId));
+  void _handleShellNavigate(ShellDestination dest, String? serverId) {
+    if (!mounted) return;
+    switch (dest) {
+      case ShellDestination.users:
+        _nav.push(const EvTvUsersRoute(), preferContentFocus: true);
+      case ShellDestination.loginUsers:
+        if (_nav.current is EvTvLoginRoute) return;
+        _nav.push(
+          EvTvLoginRoute(initialStep: 'users', serverId: serverId),
+          preferContentFocus: true,
+        );
+      case ShellDestination.loginServer:
+        _nav.push(
+          const EvTvLoginRoute(initialStep: 'server'),
+          preferContentFocus: true,
+        );
+      case ShellDestination.accountSettings:
+        _nav.push(
+          const EvTvSettingsRoute(initialSection: 'account'),
+          preferContentFocus: true,
+        );
+      case ShellDestination.home:
+        _nav.goHome();
+    }
   }
 
   Future<void> _handleSignOut() async {
     _clearSessionUi();
-    await widget.services.accounts.signOut();
-    _navigateToLoginAfterSignOut();
+    await _shellLogic.signOut();
   }
 
   void _handleUsersSignedOut() {
     _clearSessionUi();
-    _navigateToLoginAfterSignOut();
+    _shellLogic.signedOut();
   }
 
   void _handleUserSelected(BuildContext ctx, AccountProfile _) {
@@ -225,18 +264,12 @@ class EvTvAppHostState extends State<EvTvAppHost> {
       _nav.resetForAccountSwitch(initial: const EvTvHomeRoute());
       return;
     }
-    _nav.goHome();
+    _shellLogic.userSelected();
   }
 
-  void _handleAddAccount() => _nav.push(
-    EvTvLoginRoute(initialStep: 'users', serverId: _currentServerId),
-    preferContentFocus: true,
-  );
+  void _handleAddAccount() => _shellLogic.addAccount();
 
-  void _handleSwitchServer() => _nav.push(
-    const EvTvLoginRoute(initialStep: 'server'),
-    preferContentFocus: true,
-  );
+  void _handleSwitchServer() => _shellLogic.switchServer();
 
   Future<void> _handleLoginSignedIn(BuildContext ctx) async {
     await widget.onLoginSignedIn?.call(ctx);
@@ -248,7 +281,10 @@ class EvTvAppHostState extends State<EvTvAppHost> {
   @override
   void dispose() {
     EvTvQa.current.removeListener(_onQaRunChanged);
-    unawaited(_accountsSub?.cancel());
+    _saverFeed.removeListener(_syncSaverFeed);
+    _shellLogic.removeListener(_onShellLogicChanged);
+    _shellLogic.dispose();
+    _saverLogic.dispose();
     _themeController.dispose();
     _saverFeed.dispose();
     if (widget.navController == null) _nav.dispose();
@@ -266,6 +302,8 @@ class EvTvAppHostState extends State<EvTvAppHost> {
       initialRoute: widget.initialRoute,
       navController: _nav,
       holdScrollController: _hold,
+      shellLogic: _shellLogic,
+      saverLogic: _saverLogic,
       themeClock: widget.themeClock,
       onSignOut: () => unawaited(_handleSignOut()),
       slots: EvTvShellSlots(
@@ -296,7 +334,7 @@ class EvTvAppHostState extends State<EvTvAppHost> {
         search: (_, route) => EvTvSearchPage(route: route),
         settings: (_, route) => EvTvSettingsPage(
           route: route,
-          onOpenUsers: () => _nav.push(const EvTvUsersRoute(), preferContentFocus: true),
+          onOpenUsers: _shellLogic.openUsers,
           onSignOut: () => unawaited(_handleSignOut()),
         ),
         users: (ctx, route) => EvTvUsersPage(
@@ -318,8 +356,7 @@ class EvTvAppHostState extends State<EvTvAppHost> {
         ),
         screensaver: (_, onWake) => EvTvScreensaver(
           onWake: onWake,
-          feed: _saverFeed,
-          data: widget.services.data,
+          logic: _saverLogic,
           cycleDuration: widget.saverCycleDuration,
         ),
         themeCapsule: _themeController.buildCapsule,

@@ -413,6 +413,15 @@ class _FakeLearning implements EmbyViewLearning {
   Future<void> close() async => _changes.close();
 }
 
+class _FakePrefs implements EmbyViewPreferences {
+  @override
+  LocalPreferences get current => const LocalPreferences();
+  @override
+  Stream<LocalPreferences> get changes => const Stream.empty();
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _FakeAccounts implements EmbyViewAccounts {
   @override
   AccountSnapshot get snapshot => const AccountSnapshot(
@@ -1644,7 +1653,10 @@ void main() {
     await tester.pumpWidget(
       _wrap(
         EvAvatarMenu(
-          accounts: _FakeAccounts(),
+          services: EmbyViewServices(
+            preferences: _FakePrefs(),
+            accounts: _FakeAccounts(),
+          ),
           onOpenVocab: () => opened = true,
         ),
       ),

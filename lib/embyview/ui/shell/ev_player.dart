@@ -161,20 +161,10 @@ abstract final class EvPlayer {
             } finally {
               _activeSession = null;
               _closingSession = null;
-              try {
-                if (scope?.services.data case final BrowseCacheInvalidator invalidator) {
-                  invalidator.invalidateBrowseCache();
-                }
-              } catch (e, st) {
-                debugPrint('[EvPlayer] Invalidating browse cache failed: $e\n$st');
-              }
               final eventBus = events ?? scope?.services.playbackEvents;
               if (eventBus is PlaybackEventBus) {
                 eventBus.emit(PlaybackEnded(targets));
               }
-              scope?.shell.notifyPlaybackEnded(EvPlaybackEnded(
-                scope.services.sessionId, scope.services.data, targets,
-              ));
             }
           }
         }

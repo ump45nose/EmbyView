@@ -222,16 +222,18 @@ final class ShellSaverLogic extends ChangeNotifier {
 
   Future<void> load() async {
     if (!_valid) return;
-    final token = ++_token;
     final cached = cache?.cachedHomeFor(_services);
     if (cached != null) {
       final slides = buildSlides(cached);
       if (slides.isNotEmpty) {
+        ++_token;
         _replace(slides);
         return;
       }
     }
-    if (state.slides.isNotEmpty) return;
+    // One fetch at a time: a second activation joins the one in flight.
+    if (state.slides.isNotEmpty || state.loading) return;
+    final token = ++_token;
     _emit(state.copyWith(loading: true));
     if (!_valid || token != _token) return;
     try {
