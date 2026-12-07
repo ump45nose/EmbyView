@@ -188,6 +188,17 @@ class _FakePlayer extends Fake implements Player {
   }
 
   @override
+  Future<void> open(
+    Playable playable, {
+    bool play = true,
+  }) async {}
+
+  @override
+  Future<void> setSubtitleTrack(SubtitleTrack track) async {
+    _state = _state.copyWith(track: _state.track.copyWith(subtitle: track));
+  }
+
+  @override
   Future<void> dispose() => stream.close();
 }
 
@@ -263,6 +274,14 @@ class _FakeBackendWithController extends Fake implements MediaKitPlayerBackend {
     }
     releasedPresenters.add(presenter);
   }
+
+  @override
+  Future<void> setEmbyViewNativeSubtitlesSuppressed(bool suppressed) async {
+    final native = player.platform;
+    if (native is NativePlayer) {
+      await native.setProperty('sub-visibility', suppressed ? 'no' : 'yes');
+    }
+  }
 }
 
 Future<void> _flush() async {
@@ -293,6 +312,11 @@ void main() {
   });
 
   group('C3.1 video surface, first frame, and seamless external subtitles', () {
+    test('supportsDirectPlayAudioSwitch is true for zero-reopen audio switching', () {
+      expect(backend.supportsRuntimeTrackSelection, isTrue);
+      expect(backend.supportsDirectPlayAudioSwitch, isTrue);
+    });
+
     testWidgets(
       'renders Video in SDR and switches to HdrVideoGeometry claiming/releasing window when HDR engages',
       (tester) async {
@@ -321,6 +345,7 @@ void main() {
         final video = tester.widget<Video>(find.byType(Video));
         expect(video.controller, same(videoController));
         expect(video.controls, same(NoVideoControls));
+        expect(video.subtitleViewConfiguration.visible, isFalse);
         expect(video.fit, BoxFit.cover);
         expect(video.fill, const Color(0xFF000000));
         expect(video.pauseUponEnteringBackgroundMode, isFalse);
@@ -546,6 +571,75 @@ void main() {
       expect(player.native.properties['sub-visibility'], 'no');
       await port.dispose();
       expect(player.native.properties['sub-visibility'], 'yes');
+    });
+
+    test('native subtitle suppression survives 500ms deferred enable, play, external sub-add, and subtitle track switches', () async {
+      final port = MediaKitNativePlayback(backend);
+
+      port.configureNextSource(sourceGeneration: 9);
+      await port.setLearningSubtitleCapture(enabled: true, hideNative: true);
+      expect(player.native.properties['sub-visibility'], 'no');
+
+      // play() schedules the 500ms delayed _enableNativeSubtitleRendering() pass.
+      await backend.play('https://example.test/video.mkv');
+      expect(player.native.properties['sub-visibility'], 'no');
+
+      // External subtitle selection re-asserts suppression after sub-add.
+      await port.loadExternalSubtitle(
+        'https://example.test/sub.srt',
+        sourceGeneration: 9,
+      );
+      expect(player.native.properties['sub-visibility'], 'no');
+
+      // Runtime embedded subtitle switch must keep sub-visibility=no.
+      player.state = player.state.copyWith(
+        tracks: Tracks(
+          subtitle: [
+            SubtitleTrack.no(),
+            const SubtitleTrack('1', 'zh', 'Chinese'),
+          ],
+        ),
+      );
+      await backend.setSubtitleTrack(1);
+      expect(player.native.properties['sub-visibility'], 'no');
+
+      // Wait past the 500ms deferred _enableNativeSubtitleRendering() timer.
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(player.native.properties['sub-visibility'], 'no');
+
+      // Disabling capture restores sub-visibility=yes.
+      await port.setLearningSubtitleCapture(enabled: false, hideNative: false);
+      expect(player.native.properties['sub-visibility'], 'yes');
+
+      // Re-enable and verify dispose also restores sub-visibility=yes.
+      await port.setLearningSubtitleCapture(enabled: true, hideNative: true);
+      expect(player.native.properties['sub-visibility'], 'no');
+      await port.dispose();
+      expect(player.native.properties['sub-visibility'], 'yes');
+    });
+
+    test('replays current on-screen subtitle cue immediately when capture is enabled', () async {
+      final port = MediaKitNativePlayback(backend);
+      addTearDown(port.dispose);
+
+      port.configureNextSource(sourceGeneration: 10);
+      final cues = <({int sourceGeneration, LiveNativeSubtitleCue? cue})>[];
+      final sub = port.subtitleCues.listen(cues.add);
+      addTearDown(sub.cancel);
+
+      player.state = player.state.copyWith(
+        position: const Duration(seconds: 5),
+        subtitle: const ['First line on screen', '首句在屏字幕'],
+      );
+
+      await port.setLearningSubtitleCapture(enabled: true, hideNative: true);
+      await _flush();
+
+      expect(cues, hasLength(1));
+      expect(cues.single.sourceGeneration, 10);
+      expect(cues.single.cue?.primaryText, 'First line on screen');
+      expect(cues.single.cue?.secondaryText, '首句在屏字幕');
+      expect(cues.single.cue?.start, const Duration(seconds: 5));
     });
   });
 

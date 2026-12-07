@@ -123,7 +123,7 @@ class MediaKitNativePlayback implements EmbyViewNativePlayback {
       audioOutput: _snapshot.audioOutput,
       frameRate: _unsupportedFrameRate,
     );
-    unawaited(_setNativeProperty('sub-visibility', 'yes'));
+    unawaited(backend.setEmbyViewNativeSubtitlesSuppressed(false));
     final controller = backend.videoController;
     if (controller != null) {
       unawaited(
@@ -248,6 +248,9 @@ class MediaKitNativePlayback implements EmbyViewNativePlayback {
         revision != _subtitleRevision) {
       throw NativeSubtitleSelectionFailed();
     }
+    if (_hideNativeSubtitles) {
+      await backend.setEmbyViewNativeSubtitlesSuppressed(true);
+    }
   }
 
   @override
@@ -261,12 +264,16 @@ class MediaKitNativePlayback implements EmbyViewNativePlayback {
     required bool hideNative,
   }) async {
     if (_disposed) return;
+    final wasEnabled = _learningCaptureEnabled;
     _learningCaptureEnabled = enabled;
     _hideNativeSubtitles = enabled && hideNative;
-    await _setNativeProperty(
-      'sub-visibility',
-      _hideNativeSubtitles ? 'no' : 'yes',
-    );
+    await backend.setEmbyViewNativeSubtitlesSuppressed(_hideNativeSubtitles);
+    if (!_disposed &&
+        !wasEnabled &&
+        _learningCaptureEnabled &&
+        backend.player.state.subtitle.any((line) => line.trim().isNotEmpty)) {
+      _onSubtitle(backend.player.state.subtitle);
+    }
   }
 
   void _onSubtitle(List<String> lines) {
@@ -465,14 +472,6 @@ class MediaKitNativePlayback implements EmbyViewNativePlayback {
   @override
   Future<void> restoreDisplayMode() async {}
 
-  Future<void> _setNativeProperty(String key, String value) async {
-    final native = backend.player.platform;
-    if (native is! NativePlayer) return;
-    try {
-      await native.setProperty(key, value);
-    } catch (_) {}
-  }
-
   @override
   Future<void> dispose() async {
     if (_disposed) return;
@@ -480,7 +479,7 @@ class MediaKitNativePlayback implements EmbyViewNativePlayback {
     ++_subtitleRevision;
     _learningCaptureEnabled = false;
     _hideNativeSubtitles = false;
-    await _setNativeProperty('sub-visibility', 'yes');
+    await backend.setEmbyViewNativeSubtitlesSuppressed(false);
     for (final subscription in _subscriptions) {
       await subscription.cancel();
     }
@@ -550,6 +549,9 @@ class _MediaKitVideoSurfaceState extends State<_MediaKitVideoSurface> {
         return Video(
           controller: controller,
           controls: NoVideoControls,
+          subtitleViewConfiguration: const SubtitleViewConfiguration(
+            visible: false,
+          ),
           fit: switch (widget.zoomMode) {
             VideoZoomMode.fit => BoxFit.contain,
             VideoZoomMode.fill => BoxFit.cover,
