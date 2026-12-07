@@ -37,6 +37,7 @@ import 'playback/immersion.dart';
 import 'playback/playback_events.dart';
 import 'playback/moonfin_playback.dart';
 import 'playback/native_playback.dart';
+import 'playback/mac_clip_capturer.dart';
 import 'playback/media3_native_playback.dart';
 import 'playback/android_immersion.dart';
 import 'ui/tv/focus/ev_tv_hold_scroll.dart';
@@ -1793,7 +1794,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
       final manager = dependencies<PlaybackManager>();
       final EmbyViewNativePlayback native = tv
           ? Media3NativePlayback(dependencies<Media3PlayerBackend>())
-          : AetherNativePlayback(dependencies<AetherBackend>());
+          : MacClipNativePlayback(dependencies<AetherBackend>());
       final data = EmbyMediaData(
         client: client,
         serverId: sessions.activeServerId,
