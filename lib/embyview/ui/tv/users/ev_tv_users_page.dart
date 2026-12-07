@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/users/users_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
@@ -34,14 +35,9 @@ class EvTvUsersPage extends StatefulWidget {
 class _EvTvUsersPageState extends State<EvTvUsersPage> {
   EvTvScope? _scope;
   EvTvNavController? _boundNav;
-  EmbyViewAccounts? _boundAccounts;
-  StreamSubscription<AccountSnapshot>? _accountsSub;
-  AccountSnapshot _snapshot = const AccountSnapshot(phase: AccountPhase.choosing);
-
-  bool _manageMode = false;
-  bool _busy = false;
-  String? _switchingId, _statusText, _errorMessage;
-  AccountProfile? _failedProfile, _passwordProfile, _confirmRemoveProfile;
+  UsersLogic? _logic;
+  UsersState? _prevState;
+  bool _selectingSameCurrent = false;
   Object? _modalToken;
 
   final _passwordCtrl = TextEditingController();
@@ -49,13 +45,6 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
   final _manageBtnFocus = FocusNode(debugLabel: 'ev_tv_users_manage_btn');
   final Map<String, FocusNode> _profileNodes = {};
   final Map<String, FocusNode> _removeNodes = {};
-
-  List<AccountProfile> get _profiles => [
-    ..._snapshot.profiles,
-    if (_snapshot.current != null &&
-        _snapshot.profiles.every((p) => p.id != _snapshot.current!.id))
-      _snapshot.current!,
-  ];
 
   FocusNode _profileNodeFor(String id) =>
       _profileNodes.putIfAbsent(id, () => FocusNode(debugLabel: 'ev_tv_users_profile_$id'));
@@ -88,49 +77,89 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
         nav.currentEntry.onLocalBack = _handleLocalBack;
       }
     }
-    if (!identical(_boundAccounts, scope.services.accounts)) {
-      _boundAccounts = scope.services.accounts;
-      unawaited(_accountsSub?.cancel());
-      _snapshot = _boundAccounts!.snapshot;
-      _accountsSub = _boundAccounts!.changes.listen((next) {
-        if (!mounted) return;
-        setState(() {
-          _snapshot = next;
-          if (_confirmRemoveProfile != null &&
-              _profiles.every((p) => p.id != _confirmRemoveProfile!.id)) {
-            _confirmRemoveProfile = null;
-          }
-          if (!_busy && next.failure != null) {
-            _errorMessage ??= next.failure!.reason;
-          }
-        });
-      });
+    if (_logic == null || !_logic!.sameAccounts(scope.services)) {
+      _releaseModalToken(restoreFocus: false);
+      _logic?.removeListener(_onLogicChanged);
+      _logic?.dispose();
+      final logic = UsersLogic(
+        services: scope.services,
+        onSelected: _handleSelected,
+        onSignedOut: _handleSignedOut,
+        onAddUser: _openAddAccount,
+        onSwitchServer: _openSwitchServer,
+      );
+      _prevState = logic.state;
+      logic.addListener(_onLogicChanged);
+      _logic = logic;
     }
   }
 
-  static bool _needsPassword(EmbyViewFailure f) {
-    const codes = {
-      'password_required',
-      'auth_required',
-      'unauthorized',
-      'invalid_credentials',
-      'sign_in_failed',
-    };
-    return (f.code != null && codes.contains(f.code!.toLowerCase())) ||
-        f.reason.contains('密码') ||
-        f.reason.contains('重新登录');
+  void _handleSelected(AccountProfile selected) {
+    final sameCurrent = _selectingSameCurrent;
+    _selectingSameCurrent = false;
+    if (widget.onSelected != null) {
+      widget.onSelected!(selected);
+    } else if (sameCurrent) {
+      _scope?.nav.pop();
+    } else {
+      _scope?.nav.goHome();
+    }
   }
 
-  static String? _formatLastUsed(AccountProfile p) {
-    if (p.lastUsedLabel?.trim().isNotEmpty == true) return p.lastUsedLabel!.trim();
-    final dt = p.lastUsedAt;
-    if (dt == null) return null;
-    final diff = DateTime.now().difference(dt);
-    if (diff.inDays <= 0) return '今天用过';
-    if (diff.inDays == 1) return '昨天用过';
-    return diff.inDays < 30
-        ? '${diff.inDays} 天前用过'
-        : '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')} 用过';
+  void _handleSignedOut() {
+    if (widget.onSignOut != null) {
+      widget.onSignOut!();
+    } else {
+      final step = _logic?.state.snapshot.phase == AccountPhase.choosing ? 'users' : 'server';
+      _scope?.nav.push(EvTvLoginRoute(initialStep: step));
+    }
+  }
+
+  void _onLogicChanged() {
+    final logic = _logic;
+    if (logic == null) return;
+    final prev = _prevState;
+    final next = logic.state;
+    _prevState = next;
+    if (prev == null) return;
+
+    final prevHasPw = prev.formMode == UsersFormMode.password && prev.passwordProfile != null;
+    final nextHasPw = next.formMode == UsersFormMode.password && next.passwordProfile != null;
+    if (!prevHasPw && nextHasPw) {
+      _passwordCtrl.clear();
+      _openModalToken(() {
+        _modalToken = null;
+        _logic?.closeForm();
+      });
+      _focusLater(_passwordFocus);
+    } else if (prevHasPw && !nextHasPw) {
+      _passwordCtrl.clear();
+      final switchedUser = prev.snapshot.current?.id != next.snapshot.current?.id;
+      _releaseModalToken(restoreFocus: !switchedUser);
+    }
+
+    final prevConfirmId = prev.confirmRemoveProfileId;
+    final nextConfirmId = next.confirmRemoveProfileId;
+    if (prevConfirmId == null && nextConfirmId != null) {
+      _openModalToken(() {
+        _modalToken = null;
+        _logic?.cancelRemove();
+      });
+    } else if (prevConfirmId != null && nextConfirmId == null) {
+      final confirmedRemove = next.busy;
+      _releaseModalToken(restoreFocus: !confirmedRemove);
+      if (!confirmedRemove && next.manageMode) {
+        _focusLater(_removeNodeFor(prevConfirmId));
+      }
+    }
+
+    if (!prev.manageMode && next.manageMode) {
+      final list = next.profiles;
+      _focusLater(list.isNotEmpty ? _removeNodeFor(list.first.id) : _manageBtnFocus);
+    } else if (prev.manageMode && !next.manageMode) {
+      final list = next.profiles;
+      _focusLater(list.isNotEmpty ? _profileNodeFor(list.first.id) : _manageBtnFocus);
+    }
   }
 
   void _focusLater(FocusNode? node) {
@@ -140,43 +169,7 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
     });
   }
 
-  bool _handleLocalBack() {
-    if (_busy) return true;
-    if (_confirmRemoveProfile != null) {
-      _closeRemoveConfirmModal();
-      return true;
-    }
-    if (_passwordProfile != null) {
-      _closePasswordModal();
-      return true;
-    }
-    if (_manageMode) {
-      _exitManageMode();
-      return true;
-    }
-    return false;
-  }
-
-  void _enterManageMode() {
-    if (_busy || _manageMode) return;
-    setState(() {
-      _manageMode = true;
-      _errorMessage = null;
-      _failedProfile = null;
-    });
-    final list = _profiles;
-    _focusLater(list.isNotEmpty ? _removeNodeFor(list.first.id) : _manageBtnFocus);
-  }
-
-  void _exitManageMode() {
-    if (!_manageMode) return;
-    setState(() {
-      _manageMode = false;
-      _confirmRemoveProfile = null;
-    });
-    final list = _profiles;
-    _focusLater(list.isNotEmpty ? _profileNodeFor(list.first.id) : _manageBtnFocus);
-  }
+  bool _handleLocalBack() => _logic?.handleBack() ?? false;
 
   void _openModalToken(VoidCallback onExternalClose) {
     final nav = _scope?.nav;
@@ -194,152 +187,37 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
   }
 
   Future<void> _onProfileSelected(AccountProfile p) async {
-    if (_busy || _manageMode) return;
-    if (_snapshot.current?.id == p.id && _snapshot.phase == AccountPhase.signedIn) {
-      widget.onSelected != null ? widget.onSelected!(p) : _scope?.nav.pop();
-      return;
-    }
-    await _performSwitch(p);
-  }
-
-  Future<void> _performSwitch(AccountProfile p, {String? password}) async {
-    final accounts = _boundAccounts;
-    if (accounts == null || _busy) return;
-    setState(() {
-      _busy = true;
-      _switchingId = p.id;
-      _statusText = '正在切换至 ${p.displayName}…';
-      _errorMessage = null;
-      _failedProfile = null;
-    });
-    try {
-      await accounts.switchTo(p.id, password: password);
-      if (!mounted) return;
-      _closePasswordModal(restoreFocus: false);
-      final snap = accounts.snapshot;
-      final selected = snap.current ?? p;
-      setState(() {
-        _snapshot = snap;
-        _busy = false;
-        _switchingId = null;
-        _statusText = null;
-        _errorMessage = null;
-      });
-      widget.onSelected != null ? widget.onSelected!(selected) : _scope?.nav.goHome();
-    } catch (e) {
-      if (!mounted) return;
-      final failure = e is EmbyViewFailure ? e : null;
-      final askPw = password != null || (failure != null && _needsPassword(failure));
-      setState(() {
-        _busy = false;
-        _switchingId = null;
-        _statusText = null;
-        _errorMessage = failure?.reason ?? '切换用户失败，请重试。';
-        _failedProfile = p;
-      });
-      if (askPw && _passwordProfile?.id != p.id) {
-        _openPasswordModal(p);
-      }
-    }
-  }
-
-  void _openPasswordModal(AccountProfile p) {
-    _passwordCtrl.clear();
-    _openModalToken(() {
-      if (mounted) {
-        setState(() {
-          _modalToken = null;
-          _passwordProfile = null;
-        });
-      }
-    });
-    setState(() => _passwordProfile = p);
-    _focusLater(_passwordFocus);
-  }
-
-  void _closePasswordModal({bool restoreFocus = true}) {
-    _passwordCtrl.clear();
-    _releaseModalToken(restoreFocus: restoreFocus);
-    if (mounted && _passwordProfile != null) {
-      setState(() => _passwordProfile = null);
-    }
-  }
-
-  void _openRemoveConfirmModal(AccountProfile p) {
-    if (_busy) return;
-    _openModalToken(() {
-      if (mounted) {
-        setState(() {
-          _modalToken = null;
-          _confirmRemoveProfile = null;
-        });
-      }
-    });
-    setState(() => _confirmRemoveProfile = p);
-  }
-
-  void _closeRemoveConfirmModal({bool restoreFocus = true}) {
-    final target = _confirmRemoveProfile;
-    _releaseModalToken(restoreFocus: restoreFocus);
-    if (mounted && _confirmRemoveProfile != null) {
-      setState(() => _confirmRemoveProfile = null);
-    }
-    if (restoreFocus && target != null && _manageMode) {
-      _focusLater(_removeNodeFor(target.id));
-    }
+    final logic = _logic;
+    if (logic == null) return;
+    _selectingSameCurrent =
+        logic.state.snapshot.current?.id == p.id &&
+        logic.state.snapshot.phase == AccountPhase.signedIn;
+    await logic.activateProfile(p);
+    _selectingSameCurrent = false;
   }
 
   Future<void> _performRemove(AccountProfile p) async {
-    final accounts = _boundAccounts;
-    if (accounts == null || _busy) return;
-    final prevList = _profiles;
+    final logic = _logic;
+    if (logic == null || logic.state.busyPhase) return;
+    final prevList = logic.state.profiles;
     final removedIndex = prevList.indexWhere((item) => item.id == p.id);
-    final wasCurrent = _snapshot.current?.id == p.id;
-    _closeRemoveConfirmModal(restoreFocus: false);
-    setState(() {
-      _busy = true;
-      _statusText = '正在移出 ${p.displayName}…';
-      _errorMessage = null;
-    });
-    try {
-      await accounts.removeLocalAccount(p.id);
-      if (!mounted) return;
-      final snap = accounts.snapshot;
-      setState(() {
-        _snapshot = snap;
-        _busy = false;
-        _statusText = null;
-      });
-      if (wasCurrent) {
-        if (widget.onSignOut != null) {
-          widget.onSignOut!();
-        } else {
-          final step = snap.phase == AccountPhase.choosing ? 'users' : 'server';
-          _scope?.nav.push(EvTvLoginRoute(initialStep: step));
-        }
-        return;
-      }
-      final nextList = _profiles;
-      _pruneStaleNodes(nextList);
-      if (nextList.isEmpty) {
-        setState(() => _manageMode = false);
-      } else {
-        final fallbackIndex = removedIndex.clamp(0, nextList.length - 1);
-        _focusLater(_removeNodeFor(nextList[fallbackIndex].id));
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _statusText = null;
-        _errorMessage = e is EmbyViewFailure ? e.reason : '无法移出本机账号，请重试。';
-      });
+    final wasCurrent = logic.state.snapshot.current?.id == p.id;
+    await logic.confirmRemove();
+    if (!mounted) return;
+    if (logic.state.errorMessage != null) {
       _focusLater(_manageBtnFocus);
+      return;
+    }
+    if (wasCurrent) return;
+    final nextList = logic.state.profiles;
+    _pruneStaleNodes(nextList);
+    if (nextList.isNotEmpty) {
+      final fallbackIndex = removedIndex.clamp(0, nextList.length - 1);
+      _focusLater(_removeNodeFor(nextList[fallbackIndex].id));
     }
   }
 
   void _openAddAccount() {
-    if (_busy) return;
     if (widget.onAddAccount != null) {
       widget.onAddAccount!();
       return;
@@ -348,7 +226,6 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
   }
 
   void _openSwitchServer() {
-    if (_busy) return;
     if (widget.onSwitchServer != null) {
       widget.onSwitchServer!();
       return;
@@ -364,7 +241,8 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
     if (_modalToken != null) {
       _scope?.nav.closeModal(token: _modalToken, restoreFocus: false);
     }
-    unawaited(_accountsSub?.cancel());
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
     _passwordCtrl.dispose();
     _passwordFocus.dispose();
     _manageBtnFocus.dispose();
@@ -379,11 +257,23 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
 
   @override
   Widget build(BuildContext context) {
+    final logic = _logic!;
+    return ListenableBuilder(
+      listenable: logic,
+      builder: (context, _) => _buildPage(context, logic, logic.state),
+    );
+  }
+
+  Widget _buildPage(BuildContext context, UsersLogic logic, UsersState state) {
     final theme = EvTheme.of(context);
     final scale = EvTvScale.of(context);
     final scope = EvTvScope.of(context);
-    final profiles = _profiles;
-    final hasModal = _passwordProfile != null || _confirmRemoveProfile != null;
+    final profiles = state.profiles;
+    final passwordProfile = state.formMode == UsersFormMode.password ? state.passwordProfile : null;
+    final confirmRemoveProfile = state.confirmRemoveProfileId == null
+        ? null
+        : profiles.where((p) => p.id == state.confirmRemoveProfileId).firstOrNull;
+    final hasModal = passwordProfile != null || confirmRemoveProfile != null;
 
     return Focus(
       skipTraversal: true,
@@ -409,7 +299,7 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
               ),
             ),
           ),
-          if (_snapshot.phase == AccountPhase.restoring && profiles.isEmpty)
+          if (state.snapshot.phase == AccountPhase.restoring && profiles.isEmpty)
             const EvTvStateBlock.loading(label: '正在恢复登录状态…')
           else if (profiles.isEmpty)
             EvTvStateBlock.empty(
@@ -420,15 +310,15 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
                 key: const Key('ev_tv_users_add_or_switch_btn'),
                 label: '去登录 / 换服务器',
                 icon: EvIcons.server,
-                onPressed: _openSwitchServer,
+                onPressed: logic.switchServer,
               ),
             )
           else
-            _buildProfilesBody(theme, scale, scope, profiles, hasModal),
-          if (_passwordProfile != null)
-            _buildPasswordOverlay(theme, scale, scope, _passwordProfile!),
-          if (_confirmRemoveProfile != null)
-            _buildRemoveConfirmOverlay(theme, scale, scope, _confirmRemoveProfile!),
+            _buildProfilesBody(theme, scale, scope, logic, state, profiles, hasModal),
+          if (passwordProfile != null)
+            _buildPasswordOverlay(theme, scale, scope, logic, state, passwordProfile),
+          if (confirmRemoveProfile != null)
+            _buildRemoveConfirmOverlay(theme, scale, scope, state, confirmRemoveProfile),
         ],
       ),
     );
@@ -438,18 +328,14 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
     EvTheme theme,
     EvTvScale scale,
     EvTvScope scope,
+    UsersLogic logic,
+    UsersState state,
     List<AccountProfile> profiles,
     bool hasModal,
   ) {
-    final currentId = _snapshot.current?.id;
-    final serverName = _snapshot.serverName?.trim() ?? '';
-    final addr = formatServerAddressForDisplay(
-      _snapshot.activeAddress?.url ?? _snapshot.serverAddress ?? '',
-    );
-    final serverLine = [
-      if (serverName.isNotEmpty) serverName,
-      if (addr.isNotEmpty) addr,
-    ].join(' · ');
+    final currentId = state.snapshot.current?.id;
+    final serverLine = state.serverLabel;
+    final statusLabel = state.statusLabel;
 
     return LayoutBuilder(
       builder: (_, c) => SingleChildScrollView(
@@ -463,12 +349,12 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  _manageMode ? '管理这台电视上的账号' : '谁在看？',
+                  state.manageMode ? '管理这台电视上的账号' : '谁在看？',
                   key: const Key('ev_tv_users_title'),
                   textAlign: TextAlign.center,
                   style: theme.displayStyle(scale.display(64), color: theme.ink),
                 ),
-                if (_manageMode) ...[
+                if (state.manageMode) ...[
                   SizedBox(height: scale.dp(12)),
                   Text(
                     '只删这台电视上保存的登录，服务器上的账号不受影响',
@@ -490,25 +376,27 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
                         theme,
                         scale,
                         scope,
+                        logic,
+                        state,
                         profiles[i],
                         i,
                         isCurrent: profiles[i].id == currentId,
-                        autofocus: i == 0 && !hasModal && !_manageMode,
+                        autofocus: i == 0 && !hasModal && !state.manageMode,
                       ),
-                    if (!_manageMode) _buildAddUserTile(theme, scale, scope),
+                    if (!state.manageMode) _buildAddUserTile(theme, scale, scope, logic, state),
                   ],
                 ),
-                if (_statusText != null) ...[
+                if (statusLabel != null) ...[
                   SizedBox(height: scale.dp(28)),
                   Text(
-                    _statusText!,
+                    statusLabel,
                     key: const Key('ev_tv_users_status'),
                     style: theme.bodyStyle(scale.type.body, color: theme.ink2),
                   ),
                 ],
-                if (_errorMessage != null) ...[
+                if (state.errorMessage != null) ...[
                   SizedBox(height: scale.dp(26)),
-                  _buildErrorBanner(theme, scale, scope, _errorMessage!),
+                  _buildErrorBanner(theme, scale, scope, logic, state, state.errorMessage!),
                 ],
                 SizedBox(height: scale.dp(64)),
                 ConstrainedBox(
@@ -518,7 +406,7 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
                     children: [
                       Container(height: math.max(1.0, scale.dp(1)), color: theme.line),
                       SizedBox(height: scale.dp(22)),
-                      _buildFooter(theme, scale, scope, serverLine),
+                      _buildFooter(theme, scale, scope, logic, state, serverLine),
                     ],
                   ),
                 ),
@@ -534,6 +422,8 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
     EvTheme theme,
     EvTvScale scale,
     EvTvScope scope,
+    UsersLogic logic,
+    UsersState state,
     AccountProfile p,
     int index, {
     required bool isCurrent,
@@ -541,8 +431,9 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
   }) {
     const double avatarDu = 180.0;
     final d = scale.dp(avatarDu);
-    final lastUsed = _formatLastUsed(p);
-    final switching = _switchingId == p.id;
+    final lastUsed = UsersLogic.lastUsedLabel(p);
+    final switching = state.switchingProfileId == p.id;
+    final busy = state.busyPhase;
     final tokens = EvTvTokens.of(context);
 
     Widget avatarTile(bool focused) => SizedBox(
@@ -604,7 +495,7 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
       ),
     );
 
-    if (_manageMode) {
+    if (state.manageMode) {
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -620,7 +511,7 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
             label: isCurrent ? '退出并移出' : '移出本机',
             accent: isCurrent,
             onActivity: scope.reportActivity,
-            onPressed: _busy ? null : () => _openRemoveConfirmModal(p),
+            onPressed: busy ? null : () => logic.requestRemove(p),
           ),
         ],
       );
@@ -632,13 +523,19 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
       kind: EvTvFocusKind.card,
       autofocus: autofocus,
       onActivity: scope.reportActivity,
-      onSelect: _busy ? null : () => unawaited(_onProfileSelected(p)),
+      onSelect: busy ? null : () => unawaited(_onProfileSelected(p)),
       semanticLabel: isCurrent ? '${p.displayName}（当前）' : p.displayName,
       builder: (_, focused) => avatarTile(focused),
     );
   }
 
-  Widget _buildAddUserTile(EvTheme theme, EvTvScale scale, EvTvScope scope) {
+  Widget _buildAddUserTile(
+    EvTheme theme,
+    EvTvScale scale,
+    EvTvScope scope,
+    UsersLogic logic,
+    UsersState state,
+  ) {
     const double avatarDu = 180.0;
     final d = scale.dp(avatarDu);
     final tokens = EvTvTokens.of(context);
@@ -646,7 +543,7 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
       key: const Key('ev_tv_users_add_btn'),
       kind: EvTvFocusKind.card,
       onActivity: scope.reportActivity,
-      onSelect: _busy ? null : _openAddAccount,
+      onSelect: state.busyPhase ? null : logic.addUser,
       semanticLabel: '添加用户',
       builder: (_, focused) => SizedBox(
         width: d + scale.dp(40),
@@ -696,9 +593,13 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
     EvTheme theme,
     EvTvScale scale,
     EvTvScope scope,
+    UsersLogic logic,
+    UsersState state,
     String message,
   ) {
     final errColor = evTvErrorColor(theme);
+    final failed = state.failedProfile;
+    final busy = state.busyPhase;
     return ConstrainedBox(
       constraints: BoxConstraints(maxWidth: scale.dp(1120)),
       child: Container(
@@ -724,20 +625,20 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
                 style: theme.bodyStyle(scale.type.body, color: errColor, height: 1.4),
               ),
             ),
-            if (_failedProfile != null) ...[
+            if (failed != null) ...[
               SizedBox(width: scale.dp(20)),
               EvTvButton.secondary(
                 key: const Key('ev_tv_users_retry_btn'),
                 label: '重试',
                 onActivity: scope.reportActivity,
-                onPressed: _busy ? null : () => unawaited(_performSwitch(_failedProfile!)),
+                onPressed: busy ? null : () => unawaited(logic.retrySwitch()),
               ),
               SizedBox(width: scale.dp(12)),
               EvTvButton.secondary(
                 key: const Key('ev_tv_users_enter_pw_btn'),
                 label: '输入密码',
                 onActivity: scope.reportActivity,
-                onPressed: _busy ? null : () => _openPasswordModal(_failedProfile!),
+                onPressed: busy ? null : () => logic.openPasswordForm(failed),
               ),
             ],
           ],
@@ -750,8 +651,11 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
     EvTheme theme,
     EvTvScale scale,
     EvTvScope scope,
+    UsersLogic logic,
+    UsersState state,
     String serverLine,
   ) {
+    final busy = state.busyPhase;
     return Row(
       key: const Key('ev_tv_users_footer'),
       children: [
@@ -773,13 +677,13 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
           ),
         ),
         SizedBox(width: scale.dp(20)),
-        if (_manageMode)
+        if (state.manageMode)
           EvTvButton.primary(
             key: const Key('ev_tv_users_manage_btn'),
             focusNode: _manageBtnFocus,
             label: '完成',
             onActivity: scope.reportActivity,
-            onPressed: _busy ? null : _exitManageMode,
+            onPressed: busy ? null : logic.toggleManageMode,
           )
         else ...[
           EvTvButton.secondary(
@@ -788,7 +692,7 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
             icon: EvIcons.edit,
             label: '管理',
             onActivity: scope.reportActivity,
-            onPressed: _busy ? null : _enterManageMode,
+            onPressed: busy ? null : logic.toggleManageMode,
           ),
           SizedBox(width: scale.dp(14)),
           EvTvButton.secondary(
@@ -796,7 +700,7 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
             icon: EvIcons.server,
             label: '换服务器',
             onActivity: scope.reportActivity,
-            onPressed: _busy ? null : _openSwitchServer,
+            onPressed: busy ? null : logic.switchServer,
           ),
         ],
       ],
@@ -807,9 +711,12 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
     EvTheme theme,
     EvTvScale scale,
     EvTvScope scope,
+    UsersLogic logic,
+    UsersState state,
     AccountProfile p,
   ) {
     final errColor = evTvErrorColor(theme);
+    final busy = state.busyPhase;
     return Positioned.fill(
       key: const Key('ev_tv_users_password_modal'),
       child: ColoredBox(
@@ -842,12 +749,12 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
                       label: '密码',
                       hintText: '按 OK 语音输入，按 ► 切屏幕键盘',
                       onActivity: scope.reportActivity,
-                      onSubmitted: (v) => unawaited(_performSwitch(p, password: v)),
+                      onSubmitted: (v) => unawaited(logic.submitPassword(v)),
                     ),
-                    if (_errorMessage != null) ...[
+                    if (state.errorMessage != null) ...[
                       SizedBox(height: scale.dp(16)),
                       Text(
-                        _errorMessage!,
+                        state.errorMessage!,
                         style: theme.bodyStyle(scale.type.aux, color: errColor),
                       ),
                     ],
@@ -859,16 +766,16 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
                           key: const Key('ev_tv_users_password_cancel_btn'),
                           label: '取消',
                           onActivity: scope.reportActivity,
-                          onPressed: _busy ? null : _closePasswordModal,
+                          onPressed: busy ? null : logic.closeForm,
                         ),
                         SizedBox(width: scale.dp(16)),
                         EvTvButton.primary(
                           key: const Key('ev_tv_users_password_submit_btn'),
-                          label: _busy ? '验证中…' : '验证并切换',
+                          label: busy ? '验证中…' : '验证并切换',
                           onActivity: scope.reportActivity,
-                          onPressed: _busy
+                          onPressed: busy
                               ? null
-                              : () => unawaited(_performSwitch(p, password: _passwordCtrl.text)),
+                              : () => unawaited(logic.submitPassword(_passwordCtrl.text)),
                         ),
                       ],
                     ),
@@ -886,9 +793,11 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
     EvTheme theme,
     EvTvScale scale,
     EvTvScope scope,
+    UsersState state,
     AccountProfile p,
   ) {
-    final isCurrent = _snapshot.current?.id == p.id;
+    final isCurrent = state.snapshot.current?.id == p.id;
+    final busy = state.busyPhase;
     return Positioned.fill(
       key: const Key('ev_tv_users_remove_confirm_modal'),
       child: ColoredBox(
@@ -924,14 +833,14 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
                           label: '取消',
                           autofocus: true,
                           onActivity: scope.reportActivity,
-                          onPressed: _busy ? null : _closeRemoveConfirmModal,
+                          onPressed: busy ? null : () => _logic?.cancelRemove(),
                         ),
                         SizedBox(width: scale.dp(16)),
                         _EvTvDangerButton(
                           key: const Key('ev_tv_users_remove_confirm_ok_btn'),
                           label: isCurrent ? '退出并移出' : '移出',
                           onActivity: scope.reportActivity,
-                          onPressed: _busy ? null : () => unawaited(_performRemove(p)),
+                          onPressed: busy ? null : () => unawaited(_performRemove(p)),
                         ),
                       ],
                     ),

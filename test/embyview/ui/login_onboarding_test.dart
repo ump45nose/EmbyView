@@ -537,6 +537,58 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'parent rebuild with fresh backend preserves pass step and input',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        late StateSetter rebuildParent;
+        var buildCount = 0;
+
+        await tester.pumpWidget(
+          _wrap(
+            ThemeMode.cinema,
+            StatefulBuilder(
+              builder: (_, setState) {
+                rebuildParent = setState;
+                buildCount++;
+                return EvLoginPage(
+                  backend: EvDemoLoginBackend(),
+                  initialStep: EvLoginStep.users,
+                  initialServer: EvLoginDemoData.server,
+                  initialUsers: EvLoginDemoData.users,
+                  initialDiscoveredServers: EvLoginDemoData.discoveredServers,
+                );
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('ev_login_user_sfw')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_login_password_bar')), findsOneWidget);
+
+        await tester.enterText(
+          find.byKey(const Key('ev_login_password_input')),
+          'stay-here',
+        );
+        await tester.pump();
+
+        rebuildParent(() {});
+        await tester.pumpAndSettle();
+        expect(buildCount, greaterThanOrEqualTo(2));
+        expect(find.byKey(const Key('ev_login_password_bar')), findsOneWidget);
+        final editable = tester.widget<EditableText>(
+          find.byKey(const Key('ev_login_password_input')),
+        );
+        expect(editable.controller.text, 'stay-here');
+      },
+    );
   });
 
   group('Stage 7.2 EvOnboardingCard & MachinePreferences persistence', () {

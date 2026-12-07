@@ -37,9 +37,7 @@ const _pending = <String, String>{
   'tv/person/ev_tv_person_page.dart': '演员',
   'search/ev_search_page.dart': '搜索',
   'tv/search/ev_tv_search_page.dart': '搜索',
-  // 谁在看、设置
-  'users/ev_users_page.dart': '谁在看',
-  'tv/users/ev_tv_users_page.dart': '谁在看',
+  // 设置
   'settings/ev_settings_page.dart': '设置',
   'settings/ev_zone_editor.dart': '设置',
   'settings/ev_settings_sections.dart': '设置（版本信息、诊断导出）',
