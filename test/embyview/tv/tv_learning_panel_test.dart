@@ -270,11 +270,11 @@ void main() {
 
       await tester.tap(find.byKey(const Key('ev_tv_left_vocab_all_btn')));
       await tester.pumpAndSettle();
-      expect(learn.vocabOpen.value, isTrue);
+      expect(learn.state.notebookOpen, isTrue);
       expect(h.session.snapshot.phase, PlaybackPhase.paused);
       h.ctrl.back();
       await tester.pumpAndSettle();
-      expect(learn.vocabOpen.value, isFalse);
+      expect(learn.state.notebookOpen, isFalse);
       expect(h.ctrl.surface.value, const EvTvPlayerSurface.leftPanel());
       expect(h.session.snapshot.phase, PlaybackPhase.playing);
 
@@ -323,8 +323,8 @@ void main() {
     testWidgets('C7.1.4 menu key, 5-entry learning popup stack & word-select/lookup separation', (tester) async {
       final h = await _mountPlayer(tester, initialLearningMode: true, cues: _enCues(), vocab: [_sampleVocab()]);
       final learn = EvTvLearningController.of(h.ctrl);
-      expect(learn.maskMode.value, LearningMaskMode.bilingual);
-      expect(learn.pauseOnLookup.value, isTrue);
+      expect(learn.state.maskMode, LearningMaskMode.bilingual);
+      expect(learn.state.pauseOnLookup, isTrue);
 
       // Remote menu key opens bottomPopup(learn), default focus on 生词本.
       await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
@@ -336,11 +336,11 @@ void main() {
       // 1) 生词本 -> pauses playback, Back returns to bottomPopup(learn) & resumes.
       await tester.tap(find.byKey(const Key('ev_tv_learn_pop_vocab')));
       await tester.pumpAndSettle();
-      expect(learn.vocabOpen.value, isTrue);
+      expect(learn.state.notebookOpen, isTrue);
       expect(h.session.snapshot.phase, PlaybackPhase.paused);
       h.ctrl.back();
       await tester.pumpAndSettle();
-      expect(learn.vocabOpen.value, isFalse);
+      expect(learn.state.notebookOpen, isFalse);
       expect(h.ctrl.surface.value, const EvTvPlayerSurface.bottomPopup(EvTvBottomPopup.learn));
       expect(h.session.snapshot.phase, PlaybackPhase.playing);
 
@@ -373,8 +373,8 @@ void main() {
       await tester.pumpAndSettle();
       learn.enterWordSelect();
       await tester.pump();
-      expect(learn.wordSelectActive.value, isTrue);
-      expect(learn.lookup.value, isNull);
+      expect(learn.wordSelectActive, isTrue);
+      expect(learn.state.hasLookupOpen, isFalse);
       expect(h.learning.fastLookups, isEmpty);
       expect(h.session.snapshot.phase, PlaybackPhase.playing);
       expect(h.ctrl.surface.value, const EvTvPlayerSurface.none());
@@ -390,7 +390,7 @@ void main() {
 
       // Step back onto a word and open lookup -> pauses (pauseOnLookup == true) & pushes modal(dict).
       expect(learn.stepWord(-1), isTrue);
-      final targetIdx = learn.focusedWordIndex.value;
+      final targetIdx = learn.focusedWordIndex;
       await learn.openWordLookup();
       await tester.pump();
       expect(h.ctrl.surface.value, const EvTvPlayerSurface.modal(EvTvModalKind.dict));
@@ -409,17 +409,17 @@ void main() {
       await tester.pump();
       expect(h.ctrl.surface.value, const EvTvPlayerSurface.none());
       expect(h.session.snapshot.phase, PlaybackPhase.playing);
-      expect(learn.wordSelectActive.value, isTrue);
-      expect(learn.focusedWordIndex.value, targetIdx);
+      expect(learn.wordSelectActive, isTrue);
+      expect(learn.focusedWordIndex, targetIdx);
 
       // Next Back exits word select.
       h.ctrl.back();
       await tester.pump();
-      expect(learn.wordSelectActive.value, isFalse);
+      expect(learn.wordSelectActive, isFalse);
 
       // pauseOnLookup == false does not pause during lookup.
       learn.togglePauseOnLookup();
-      expect(learn.pauseOnLookup.value, isFalse);
+      expect(learn.state.pauseOnLookup, isFalse);
       learn.enterWordSelect(initialWordIndex: 0);
       await learn.openWordLookup();
       await tester.pump();
@@ -433,8 +433,8 @@ void main() {
       h.session.emit(_snap(generation: 2, position: const Duration(seconds: 11)));
       await tester.pump();
       expect(h.ctrl.learningMode.value, isTrue);
-      expect(learn.singleRepeatEnabled.value, isTrue);
-      expect(learn.pauseOnLookup.value, isFalse);
+      expect(learn.state.singleRepeatEnabled, isTrue);
+      expect(learn.state.pauseOnLookup, isFalse);
 
       // 5) 退出外语学习 closes popup & disables learning mode.
       h.ctrl.open(const EvTvPlayerSurface.bottomPopup(EvTvBottomPopup.learn));
@@ -478,8 +478,8 @@ void main() {
       ));
       await tester.pump();
 
-      expect(learn.displayCue.value?.foreignText, 'We must cross that ridge before dawn.');
-      expect(learn.displayCue.value?.translation, '天亮之前，我们必须越过那道山脊');
+      expect(learn.displayCue?.foreignText, 'We must cross that ridge before dawn.');
+      expect(learn.displayCue?.translation, '天亮之前，我们必须越过那道山脊');
     });
 
     testWidgets('C7.1.5 late-arriving secondaryCues backfills translation onto existing liveNativeSubtitle', (tester) async {
@@ -500,8 +500,8 @@ void main() {
         cues: null,
       );
       final learn = EvTvLearningController.of(h.ctrl);
-      expect(learn.displayCue.value?.foreignText, 'We must cross that ridge before dawn.');
-      expect(learn.displayCue.value?.translation, isNull);
+      expect(learn.displayCue?.foreignText, 'We must cross that ridge before dawn.');
+      expect(learn.displayCue?.translation, isNull);
 
       h.panel.emit(const SubtitleSnapshot(
         generation: 1,
@@ -513,9 +513,9 @@ void main() {
       ));
       await tester.pump();
 
-      expect(learn.displayCue.value?.foreignText, 'We must cross that ridge before dawn.');
-      expect(learn.displayCue.value?.translation, '天亮之前，我们必须越过那道山脊');
-      expect(learn.cues.value.first.translation, '天亮之前，我们必须越过那道山脊');
+      expect(learn.displayCue?.foreignText, 'We must cross that ridge before dawn.');
+      expect(learn.displayCue?.translation, '天亮之前，我们必须越过那道山脊');
+      expect(learn.state.cues.first.translation, '天亮之前，我们必须越过那道山脊');
     });
 
     testWidgets('C7.1.6 vocab from bottomPopup(learn) hides top bar & Back restores popup', (tester) async {

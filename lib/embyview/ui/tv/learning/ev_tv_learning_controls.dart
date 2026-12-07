@@ -102,20 +102,18 @@ class _EvTvLearningControlsState extends State<EvTvLearningControls> {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvTvScale.of(context), c = widget.controller;
     return ListenableBuilder(
-      listenable: Listenable.merge([
-        c.metaSnapshot, _learn.autoPause, _learn.maskMode, _learn.peeking,
-        _learn.loopingCueId, _learn.singleRepeatEnabled,
-      ]),
+      listenable: Listenable.merge([c.metaSnapshot, _learn]),
       builder: (_, _) {
+        final st = _learn.state;
         final phase = c.metaSnapshot.value.phase;
         final playing = phase != PlaybackPhase.paused && phase != PlaybackPhase.ended;
-        final mask = _learn.maskMode.value;
+        final mask = st.maskMode;
         final maskSub = switch (mask) {
           LearningMaskMode.foreignOnly => '译文',
           LearningMaskMode.blind => '盲听',
           LearningMaskMode.bilingual => null,
         };
-        final repeating = _learn.singleRepeatEnabled.value || _learn.loopingCueId.value != null;
+        final repeating = st.singleRepeatEnabled || st.loopingCue != null;
         return Row(key: const Key('ev_tv_learn_controls'), mainAxisSize: MainAxisSize.min, children: [
           evTvPlayerControlIsland(scale, key: const Key('ev_tv_learn_island_transport'), children: [
             _btn(theme, scale, 0, 'ev_tv_learn_btn_prev_cue', '上一句', EvIcons.prev, onSelect: _learn.previousCue),
@@ -125,9 +123,9 @@ class _EvTvLearningControlsState extends State<EvTvLearningControls> {
           ]),
           SizedBox(width: scale.dp(10)),
           evTvPlayerControlIsland(scale, key: const Key('ev_tv_learn_island_tools'), children: [
-            _btn(theme, scale, 4, 'ev_tv_learn_btn_autopause', '句末停', EvTvPlayerIcons.stopEnd, label: '句末停', accentOn: _learn.autoPause.value, onSelect: _learn.toggleAutoPause),
+            _btn(theme, scale, 4, 'ev_tv_learn_btn_autopause', '句末停', EvTvPlayerIcons.stopEnd, label: '句末停', accentOn: st.autoPause, onSelect: _learn.toggleAutoPause),
             _btn(theme, scale, 5, 'ev_tv_learn_btn_mask', '遮罩', EvIcons.mask, label: '遮罩', subLabel: maskSub, accentOn: mask != LearningMaskMode.bilingual, onSelect: _learn.cycleMaskMode),
-            _btn(theme, scale, 6, 'ev_tv_learn_btn_peek', '偷看', EvIcons.eye, label: '偷看', accentOn: _learn.peeking.value, onSelect: _learn.togglePeeking),
+            _btn(theme, scale, 6, 'ev_tv_learn_btn_peek', '偷看', EvIcons.eye, label: '偷看', accentOn: st.peeking, onSelect: _learn.togglePeeking),
           ]),
         ]);
       },

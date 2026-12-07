@@ -659,8 +659,20 @@ EmbyViewRegistration _registerStageFour(EmbyViewRegistration registration) {
 }
 
 EmbyViewRegistration _registerStageFive(EmbyViewRegistration registration) {
-  registration.stageFivePlayer = (context, session, {origin, art}) =>
-      EvPlayerPage(session: session, origin: origin, art: art);
+  registration.stageFivePlayer = (context, session, {origin, art}) {
+    final playback =
+        EvScope.maybeOf(context)?.services.playback ??
+        installedEmbyViewEntry?.services.playback;
+    final native = session is MoonfinPlaybackSession
+        ? session.native
+        : (playback is MoonfinPlaybackAdapter ? playback.native : null);
+    return EvPlayerPage(
+      session: session,
+      origin: origin,
+      art: art,
+      clipCapturer: native is MacClipNativePlayback ? native : null,
+    );
+  };
   return registration;
 }
 

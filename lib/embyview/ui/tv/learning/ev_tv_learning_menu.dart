@@ -154,7 +154,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
   }
 
   void _focusActiveMask() {
-    final idx = switch (_learn.maskMode.value) {
+    final idx = switch (_learn.state.maskMode) {
       LearningMaskMode.bilingual => 0,
       LearningMaskMode.foreignOnly => 1,
       LearningMaskMode.blind => 2,
@@ -166,7 +166,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
 
   void _focusLowerContent() {
     if (_tab == _LeftLearnTab.dialogue) {
-      if (_learn.cues.value.isEmpty) {
+      if (_learn.state.cues.isEmpty) {
         _focus(_chooseSubsFocus);
       } else {
         _focus(_voiceBtnFocus);
@@ -238,7 +238,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
       }
     });
     try {
-      await voice.start(localeId: _learn.foreignLanguageHint ?? 'en-US');
+      await voice.start(localeId: _learn.state.foreignLanguageHint ?? 'en-US');
     } catch (_) {
       _stopVoice(cancelVoice: false);
     }
@@ -314,14 +314,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
               listenable: Listenable.merge([
                 widget.controller.learningMode,
                 widget.controller.metaSnapshot,
-                _learn.maskMode,
-                _learn.singleRepeatEnabled,
-                _learn.loopingCueId,
-                _learn.autoPause,
-                _learn.pauseOnLookup,
-                _learn.cues,
-                _learn.activeCueIndex,
-                _learn.vocabVersion,
+                _learn,
               ]),
               builder: (ctx, _) => Padding(
                 padding: EdgeInsets.fromLTRB(scale.dp(24), scale.dp(24), scale.dp(24), scale.dp(20)),
@@ -464,7 +457,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
       (LearningMaskMode.foreignOnly, '仅外语', 'ev_tv_left_mask_foreignOnly'),
       (LearningMaskMode.blind, '盲听', 'ev_tv_left_mask_blind'),
     ];
-    final cur = _learn.maskMode.value;
+    final cur = _learn.state.maskMode;
     return Container(
       key: const Key('ev_tv_left_learn_mask_seg'),
       padding: EdgeInsets.all(scale.dp(5)),
@@ -535,11 +528,12 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
   }
 
   Widget _buildToggleChips(EvTheme theme, EvTvTokens tokens, EvTvScale scale, bool isPaper) {
-    final repeating = _learn.singleRepeatEnabled.value || _learn.loopingCueId.value != null;
+    final st = _learn.state;
+    final repeating = st.singleRepeatEnabled || st.loopingCue != null;
     final specs = [
       ('ev_tv_left_chip_repeat', EvIcons.repeat, '单句复读', repeating, _learn.toggleSingleRepeat),
-      ('ev_tv_left_chip_autopause', EvTvPlayerIcons.stopEnd, '句末暂停', _learn.autoPause.value, _learn.toggleAutoPause),
-      ('ev_tv_left_chip_lookup_pause', EvIcons.search, '查词暂停', _learn.pauseOnLookup.value, _learn.togglePauseOnLookup),
+      ('ev_tv_left_chip_autopause', EvTvPlayerIcons.stopEnd, '句末暂停', st.autoPause, _learn.toggleAutoPause),
+      ('ev_tv_left_chip_lookup_pause', EvIcons.search, '查词暂停', st.pauseOnLookup, _learn.togglePauseOnLookup),
     ];
     return Row(
       key: const Key('ev_tv_left_learn_chips'),
@@ -611,9 +605,8 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
   }
 
   Widget _buildSubTabs(EvTheme theme, EvTvTokens tokens, EvTvScale scale, bool isPaper) {
-    final cueCount = _learn.cues.value.length;
-    final itemId = widget.controller.snapshot.value.target.itemId;
-    final vocabCount = _learn.vocab.where((v) => v.itemId == itemId).length;
+    final cueCount = _learn.state.cues.length;
+    final vocabCount = _learn.logic.vocabForCurrentItem().length;
     final divider = isPaper ? _kPaperBorder : _w(0.12);
 
     Widget tabBtn(Key key, FocusNode node, String label, _LeftLearnTab target, int pos) {
@@ -704,7 +697,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
   }
 
   Widget _buildDialogueTab(EvTheme theme, EvTvTokens tokens, EvTvScale scale, bool isPaper) {
-    final allCues = _learn.cues.value;
+    final allCues = _learn.state.cues;
     if (allCues.isEmpty) {
       evTvResizeFocusNodes(_cueNodes, 0, 'ev_tv_left_cue');
       _frozenWindowStart = null;
@@ -712,15 +705,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
     }
 
     final q = _queryCtrl.text.trim();
-    final qLow = q.toLowerCase();
-    final filtered = qLow.isEmpty
-        ? allCues
-        : [
-            for (final c in allCues)
-              if (c.foreignText.toLowerCase().contains(qLow) ||
-                  (c.translation?.toLowerCase().contains(qLow) ?? false))
-                c,
-          ];
+    final filtered = _learn.logic.filteredCues(q);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -990,7 +975,8 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
     bool isPaper,
     List<BilingualCue> list,
   ) {
-    final activeId = _learn.displayCue.value?.id;
+    final st = _learn.state;
+    final activeId = _learn.displayCue?.id;
     final curIdx = activeId == null ? 0 : math.max(0, list.indexWhere((c) => c.id == activeId));
     final anyFocused = _cueNodes.any((n) => n.hasFocus);
     if (!anyFocused && _follow) _frozenWindowStart = null;
@@ -1002,9 +988,9 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
     final window = list.sublist(startIdx, math.min(list.length, startIdx + 16));
     evTvResizeFocusNodes(_cueNodes, window.length, 'ev_tv_left_cue');
 
-    final mask = _learn.maskMode.value;
-    final loopingId = _learn.loopingCueId.value;
-    final repeating = _learn.singleRepeatEnabled.value || loopingId != null;
+    final mask = st.maskMode;
+    final loopingId = st.loopingCue?.id;
+    final repeating = st.singleRepeatEnabled || loopingId != null;
 
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
@@ -1127,7 +1113,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
           for (final tok in tokens)
             TextSpan(
               text: tok.text,
-              style: tok.isWord && _learn.isWordSaved(tok.lookupWord ?? tok.text)
+              style: tok.isWord && _learn.logic.isWordSaved(tok.lookupWord ?? tok.text, currentItemOnly: true)
                   ? base.copyWith(decoration: TextDecoration.underline, decorationColor: underlineColor)
                   : base,
             ),
@@ -1139,8 +1125,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
   }
 
   Widget _buildVocabTab(EvTheme theme, EvTvTokens tokens, EvTvScale scale, bool isPaper) {
-    final itemId = widget.controller.snapshot.value.target.itemId;
-    final list = _learn.vocab.where((v) => v.itemId == itemId).toList();
+    final list = _learn.logic.vocabForCurrentItem();
     evTvResizeFocusNodes(_vocabNodes, list.length * 3, 'ev_tv_left_vocab_act');
 
     Widget iconBtn(
@@ -1242,7 +1227,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
                                   '发音 ${v.word}',
                                   row: r,
                                   col: 0,
-                                  onSelect: () => unawaited(_learn.speakWord(v.word)),
+                                  onSelect: () => unawaited(_learn.logic.speak(v.word)),
                                 ),
                                 SizedBox(width: scale.dp(8)),
                                 iconBtn(
@@ -1262,10 +1247,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
                                   '移出生词本 ${v.word}',
                                   row: r,
                                   col: 2,
-                                  onSelect: () {
-                                    final svc = _learn.learning;
-                                    if (svc != null) unawaited(svc.removeVocab(v.id));
-                                  },
+                                  onSelect: () => unawaited(_learn.logic.removeVocabEntry(v)),
                                 ),
                               ],
                             ),

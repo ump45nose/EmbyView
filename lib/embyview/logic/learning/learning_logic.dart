@@ -45,27 +45,38 @@ export 'learning_state.dart';
 /// Optional shortcutLabels are platform-supplied, presentation-only key names. A generation change invalidates pending UI results.
 final class LearningLogic extends ChangeNotifier {
   LearningLogic({
-    required EmbyViewServices services,
+    EmbyViewServices? services,
     required PlaybackSession session,
+    EmbyViewLearning? learning,
+    LocalPreferences Function()? preferences,
     SubtitlePanel? subtitlePanel,
     ClipCapturer? clipCapturer,
     Future<String> Function(String, Uint8List)? clipWriter,
     Stream<VocabSyncStatus>? syncStatus,
     VocabSyncStatus? currentSyncStatus,
     Map<ShortcutAction, String> shortcutLabels = const {},
+    bool initialEnabled = false,
+    this.manageNativeCapture = true,
+    this.autoEnableOnForeign = true,
+    this.autoPairBilingualTrack = true,
+    this.autoTranslateBilingual = true,
+    this.autoAiSupplement = true,
   }) : _session = session,
-       _learning = services.learning,
-       _preferences = services.preferences,
+       _learning = learning ?? services?.learning,
+       _preferences =
+           preferences ??
+           (() => services?.preferences.current ?? const LocalPreferences()),
        _capturer = clipCapturer,
        _shortcutLabels = Map.unmodifiable(shortcutLabels),
-       _voice = services.voice {
+       _voice = services?.voice,
+       _enabled = initialEnabled {
     final svc = _learning;
     final capability = svc is VocabSyncCapability
         ? svc as VocabSyncCapability
         : null;
     _writeClip = clipWriter ?? capability?.writeClip;
     _syncStatus = currentSyncStatus ?? capability?.currentSyncStatus;
-    _panel = subtitlePanel ?? services.subtitles?.bind(session);
+    _panel = subtitlePanel ?? services?.subtitles?.bind(session);
     _state = _snapshot();
     _subscribeLearning();
     _syncSub = (syncStatus ?? capability?.syncStatus)?.listen((status) {
@@ -88,10 +99,15 @@ final class LearningLogic extends ChangeNotifier {
 
   final PlaybackSession _session;
   final EmbyViewLearning? _learning;
-  final EmbyViewPreferences _preferences;
+  final LocalPreferences Function() _preferences;
   final ClipCapturer? _capturer;
   final Map<ShortcutAction, String> _shortcutLabels;
   final VoiceInput? _voice;
+  final bool manageNativeCapture;
+  final bool autoEnableOnForeign;
+  final bool autoPairBilingualTrack;
+  final bool autoTranslateBilingual;
+  final bool autoAiSupplement;
   StreamSubscription<VoiceSnapshot>? _voiceSub;
   VoiceSnapshot? _voiceSnapshot;
   int _voiceToken = 0;
@@ -106,7 +122,7 @@ final class LearningLogic extends ChangeNotifier {
   VocabSyncStatus? _syncStatus;
   late LearningState _state;
   LearningState get state => _state;
-  LocalPreferences get _prefs => _preferences.current;
+  LocalPreferences get _prefs => _preferences();
   Set<ExamTag> get focusTags => _prefs.learningFocusTags;
   bool get autoSaveWordEnabled => _prefs.learningAutoSaveWord;
   bool _pauseOnLookup = true,
@@ -281,7 +297,7 @@ final class LearningLogic extends ChangeNotifier {
         _lookupLoading) {
       return;
     }
-    if (result == null) {
+    if (result == null && autoAiSupplement) {
       await lookupWordInCue(word, cue);
       return;
     }
@@ -460,7 +476,7 @@ final class LearningLogic extends ChangeNotifier {
   Timer? _autoTranslateTimer;
   bool _autoTranslateAuthFailed = false;
 
-  bool _enabled = false;
+  bool _enabled;
 
   /// Set once the user turns learning mode off by hand; blocks auto-enable for
   /// the rest of this player page, including later episodes.
@@ -644,7 +660,9 @@ final class LearningLogic extends ChangeNotifier {
     final lemma =
         _selectedWord != null &&
             normalizeLearningWord(word) == normalizeLearningWord(_selectedWord!)
-        ? _wordResult?.lemma
+        ? (_wordResult?.lemma.isNotEmpty == true
+              ? _wordResult!.lemma
+              : _aiSupplement?.lemma)
         : null;
     return l.containsWord(word, itemId: itemId) ||
         (lemma?.isNotEmpty == true && l.containsWord(lemma!, itemId: itemId));
@@ -659,7 +677,7 @@ final class LearningLogic extends ChangeNotifier {
     ];
   }
 
-  void _resetForGeneration() {
+  void _resetForGeneration({bool itemChanged = true}) {
     ++_epoch;
     _pendingPause = null;
     _notebookOpen = _notebookClosing = false;
@@ -680,7 +698,7 @@ final class LearningLogic extends ChangeNotifier {
     _activeCueIndex = -1;
     _clearPendingCue();
     _loopingCue = null;
-    _singleRepeatEnabled = false;
+    if (itemChanged) _singleRepeatEnabled = false;
     _pendingWordSaves.clear();
     _peeking = false;
     _wordFocusActive = false;
@@ -709,19 +727,35 @@ final class LearningLogic extends ChangeNotifier {
     if (prevPlay != null &&
         (prevPlay.generation != play.generation ||
             prevPlay.target.itemId != play.target.itemId)) {
-      _resetForGeneration();
+      _resetForGeneration(
+        itemChanged: prevPlay.target.itemId != play.target.itemId,
+      );
       _lastPlay = play;
     }
 
     var changed = false;
     if (play.selectedSubtitleId != _lastSelectedTrackId ||
         play.secondarySubtitleId != _lastSecondaryTrackId) {
+      final primarySwitched =
+          prevPlay != null &&
+          _lastSelectedTrackId != null &&
+          play.selectedSubtitleId != _lastSelectedTrackId;
       _clearPendingCue();
       _lastSecondaryTrackId = play.secondarySubtitleId;
       _lastSelectedTrackId = play.selectedSubtitleId;
       _liveCues.clear();
       _currentLiveCue = null;
       _lastNativeCue = null;
+      if (primarySwitched) {
+        ++_epoch;
+        _pendingWordSaves.clear();
+        _autoTranslateTimer?.cancel();
+        _autoTranslateTimer = null;
+        _liveTranslations.clear();
+        _translatingKeys.clear();
+        _autoTranslateAuthFailed = false;
+        closeLookup(resumeIfPausedByLookup: false);
+      }
       changed = true;
     }
 
@@ -908,7 +942,7 @@ final class LearningLogic extends ChangeNotifier {
   /// and a subtitle is selected. Default subtitle tracks often arrive after
   /// playback starts, so this runs on every playback snapshot.
   void _maybeAutoEnable(PlaybackSnapshot play) {
-    if (_manuallyDisabled) return;
+    if (!autoEnableOnForeign || _manuallyDisabled) return;
     final itemId = play.target.itemId;
     if (_autoEnabledItemId == itemId) return;
     if (!_isForeignWithSubtitles(play)) return;
@@ -959,7 +993,7 @@ final class LearningLogic extends ChangeNotifier {
   }
 
   void _tryAutoPairBilingualTrack(PlaybackSnapshot? play) {
-    if (!_enabled || play == null) return;
+    if (!autoPairBilingualTrack || !_enabled || play == null) return;
     final primaryId = play.selectedSubtitleId;
     if (primaryId == null) return;
     final pairKey = '${play.generation}:$primaryId';
@@ -989,7 +1023,11 @@ final class LearningLogic extends ChangeNotifier {
   }
 
   void _scheduleBilingualAutoTranslate() {
-    if (!_enabled || _maskMode != LearningMaskMode.bilingual) return;
+    if (!autoTranslateBilingual ||
+        !_enabled ||
+        _maskMode != LearningMaskMode.bilingual) {
+      return;
+    }
     if (_autoTranslateAuthFailed || _learning == null) return;
     final cue = activeCue;
     if (cue == null || cue.translation?.trim().isNotEmpty == true) return;
@@ -1136,6 +1174,7 @@ final class LearningLogic extends ChangeNotifier {
   }
 
   void _syncNativeSuppression() {
+    if (!manageNativeCapture) return;
     final wantCapture = _enabled;
     final hasSelectedTrack = _lastPlay?.selectedSubtitleId != null;
     final wantHide =
@@ -1438,11 +1477,12 @@ final class LearningLogic extends ChangeNotifier {
     if (_disposed) return;
     _singleRepeatEnabled = enabled;
     if (enabled) {
-      if (_loopingCue == null) {
-        final cue = activeCue ?? _nearestCue();
-        if (cue != null) toggleLoopCue(cue);
+      final cue = _loopingCue == null ? (activeCue ?? _nearestCue()) : null;
+      if (cue != null) {
+        toggleLoopCue(cue);
+      } else {
+        _message('单句复读中');
       }
-      _message('单句复读中');
     } else {
       ++_loopRevision;
       _loopingCue = null;
@@ -1792,20 +1832,31 @@ final class LearningLogic extends ChangeNotifier {
       if (local != null) {
         _lookupLoading = false;
         _wordResult = local;
-        _aiSupplementLoading = true;
-        _notify();
-        unawaited(
-          _loadAiSupplement(
-            seq,
-            trimmed,
-            selectedCue,
-            local,
-            stepping: stepping,
-          ),
-        );
+        if (autoAiSupplement) {
+          _aiSupplementLoading = true;
+          _notify();
+          unawaited(
+            _loadAiSupplement(
+              seq,
+              trimmed,
+              selectedCue,
+              local,
+              stepping: stepping,
+            ),
+          );
+        } else {
+          _notify();
+        }
         if (autoSaveWordEnabled) {
           await _autoSaveWordIfNeeded(trimmed, selectedCue, local);
         }
+        return;
+      }
+
+      if (!autoAiSupplement) {
+        _lookupLoading = false;
+        _lookupError = '本地词典未收录，可点「AI 讲解」查看语境释义';
+        _notify();
         return;
       }
 
@@ -1835,7 +1886,7 @@ final class LearningLogic extends ChangeNotifier {
     int seq,
     String word,
     BilingualCue cue,
-    WordLookupResult local, {
+    WordLookupResult? local, {
     required bool stepping,
   }) async {
     final service = _learning;
@@ -1858,12 +1909,13 @@ final class LearningLogic extends ChangeNotifier {
       if (seq == _lookupSeq) {
         _aiSupplement = ai;
         _aiSupplementLoading = false;
+        _lookupError = null;
         _notify();
       }
       // The card may have moved on; a saved word still gets the explanation.
       final saved = itemId == null
           ? null
-          : service.findWord(local.lemma, itemId: itemId) ??
+          : (local != null ? service.findWord(local.lemma, itemId: itemId) : null) ??
                 service.findWord(word, itemId: itemId);
       if (saved != null && !saved.hasAiDetails) {
         await service.updateVocab(saved.id, (e) => e.withLookup(ai));
@@ -1896,7 +1948,10 @@ final class LearningLogic extends ChangeNotifier {
     PlaybackSnapshot play,
   ) {
     final now = DateTime.now().toUtc();
-    final targetWord = res?.lemma.isNotEmpty == true ? res!.lemma : word;
+    final ai = identical(res, _wordResult) ? _aiSupplement : null;
+    final targetWord = res?.lemma.isNotEmpty == true
+        ? res!.lemma
+        : (ai?.lemma.isNotEmpty == true ? ai!.lemma : word);
     var entry = VocabEntry(
       id: '${play.target.itemId}_${normalizeLearningWord(targetWord)}_${now.microsecondsSinceEpoch}',
       kind: VocabKind.word,
@@ -1913,7 +1968,6 @@ final class LearningLogic extends ChangeNotifier {
       updatedAt: now,
     );
     if (res != null) entry = entry.withLookup(res);
-    final ai = identical(res, _wordResult) ? _aiSupplement : null;
     if (ai != null) entry = entry.withLookup(ai);
     return entry;
   }
@@ -2276,7 +2330,7 @@ final class LearningLogic extends ChangeNotifier {
     unawaited(_panelSub?.cancel());
     unawaited(_vocabSub?.cancel());
     unawaited(_syncSub?.cancel());
-    if (_captureEnabled || _nativeSuppressed) {
+    if (manageNativeCapture && (_captureEnabled || _nativeSuppressed)) {
       unawaited(
         Future<void>.sync(
           () => _session.setLearningCapture(enabled: false, hideNative: false),

@@ -37,7 +37,7 @@ class _FakeLearning implements EmbyViewLearning {
   final List<VocabEntry> _entries;
   EmbyViewFailure? aiFailure;
   final _ctrl = StreamController<List<VocabEntry>>.broadcast(sync: true);
-  final List<String> fastLookups = [], aiLookups = [], spokenWords = [];
+  final List<String> fastLookups = [], aiLookups = [], spokenWords = [], translations = [];
 
   void _emit() { if (!_ctrl.isClosed) _ctrl.add(List.unmodifiable(_entries)); }
   @override List<VocabEntry> get vocab => List.unmodifiable(_entries);
@@ -76,7 +76,11 @@ class _FakeLearning implements EmbyViewLearning {
     );
   }
 
-  @override Future<String> translateSentence(String sentence, {String? language, String? mediaTitle}) async => '译文';
+  @override
+  Future<String> translateSentence(String sentence, {String? language, String? mediaTitle}) async {
+    translations.add(sentence);
+    return '译文';
+  }
   @override
   Future<SentenceAnalysisResult> analyzeSentence(
     String sentence, {String? translation, String? language, String? mediaTitle}
@@ -131,6 +135,11 @@ PlaybackSnapshot _snap({
   selectedSubtitleId: 'sub_en', subtitleOverlayId: 'sub_en',
 );
 
+List<SubtitleCue> _foreignOnlyCues() => const [
+  SubtitleCue(id: 'c1', start: Duration(seconds: 10), end: Duration(seconds: 14), text: 'Cross that ridge now.'),
+  SubtitleCue(id: 'c2', start: Duration(seconds: 15), end: Duration(seconds: 19), text: 'Do not look back.'),
+];
+
 List<SubtitleCue> _cues() => const [
   SubtitleCue(id: 'c1', start: Duration(seconds: 10), end: Duration(seconds: 14), text: 'Cross that ridge now.\n现在翻过那道山脊。'),
   SubtitleCue(id: 'c2', start: Duration(seconds: 15), end: Duration(seconds: 19), text: 'Do not look back.\n不要回头。'),
@@ -161,6 +170,8 @@ Future<({
   PlaybackPhase phase = PlaybackPhase.playing,
   List<VocabEntry>? vocab,
   EmbyViewFailure? aiFailure,
+  bool learningAutoSaveWord = true,
+  bool foreignOnly = false,
 }) async {
   configureTvTestViewport(tester);
   EvTvPlayerRegistry.resetForTest();
@@ -168,12 +179,12 @@ Future<({
   evTvRegisterPlayerPanelSlots();
   evTvRegisterLearningSlots();
 
-  final prefs = FakeTvPreferences(LocalPreferences(theme: themeMode));
+  final prefs = FakeTvPreferences(LocalPreferences(theme: themeMode, learningAutoSaveWord: learningAutoSaveWord));
   final accounts = FakeTvAccounts();
   final voice = _FakeVoice();
   final learning = _FakeLearning(vocab, aiFailure);
   final session = FakeTvPlaybackSession(_snap(phase: phase));
-  final panel = FakeTvSubtitlePanel(SubtitleSnapshot(generation: 1, selectedTrackId: 'sub_en', cues: _cues()));
+  final panel = FakeTvSubtitlePanel(SubtitleSnapshot(generation: 1, selectedTrackId: 'sub_en', cues: foreignOnly ? _foreignOnlyCues() : _cues()));
   final subs = FakeTvSubtitles(panel);
   final services = EmbyViewServices(
     preferences: prefs, accounts: accounts, sessionId: 's1',
@@ -218,10 +229,10 @@ void main() {
     // ←/→ switches cues in learning none mode.
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pump();
-    expect(learn.displayCue.value?.id, 'c2');
+    expect(learn.displayCue?.id, 'c2');
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
     await tester.pump();
-    expect(learn.displayCue.value?.id, 'c1');
+    expect(learn.displayCue?.id, 'c1');
 
     // Single-sentence repeat loops at cue end; disabling clears loop.
     learn.setSingleRepeat(true, announce: false);
@@ -229,7 +240,7 @@ void main() {
     await tester.pump();
     expect(env.session.seeks.last, const Duration(seconds: 10));
     learn.setSingleRepeat(false, announce: false);
-    expect(learn.loopingCueId.value, isNull);
+    expect(learn.state.loopingCue, isNull);
 
     // Auto-pause pauses at cue end; OK resumes.
     learn.toggleAutoPause();
@@ -246,7 +257,7 @@ void main() {
     // ↑ enters word select; ←/→ moves highlight without opening dict modal; reaches 说单词 pill.
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await tester.pump();
-    expect(learn.wordSelectActive.value, isTrue);
+    expect(learn.wordSelectActive, isTrue);
     expect(env.ctrl.surface.value.isNone, isTrue);
     expect(env.learning.fastLookups, isEmpty);
     expect(find.byKey(const Key('ev_tv_learn_voice_word_btn')), findsOneWidget);
@@ -262,7 +273,7 @@ void main() {
     // OK on 说单词 opens voice input; voice completion opens modal(dict); Back returns to word-select.
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pump();
-    expect(learn.voiceLookupOpen.value, isTrue);
+    expect(learn.voiceLookupOpen, isTrue);
     env.voice.emit(const VoiceSnapshot(phase: VoicePhase.completed, revision: 2, finalText: 'ridge'));
     await tester.pumpAndSettle();
     expect(env.ctrl.surface.value, const EvTvPlayerSurface.modal(EvTvModalKind.dict));
@@ -271,11 +282,24 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(env.ctrl.surface.value.isNone, isTrue);
-    expect(learn.wordSelectActive.value, isTrue);
+    expect(learn.wordSelectActive, isTrue);
+  });
+
+  testWidgets('word select and dict lookup on a foreign-only cue send no translation request', (tester) async {
+    final env = await _mountPlayer(tester, foreignOnly: true, learningAutoSaveWord: false);
+    final learn = EvTvLearningController.of(env.ctrl);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(learn.wordSelectActive, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(env.ctrl.surface.value, const EvTvPlayerSurface.modal(EvTvModalKind.dict));
+    expect(env.learning.translations, isEmpty);
   });
 
   testWidgets('C7.2.2 floating dict card: no x, default save focus, speak, sentence tab, retry, leftPanel stack, pauseOnLookup', (tester) async {
-    final env = await _mountPlayer(tester, aiFailure: const EmbyViewFailure('网关限流，请稍后重试', code: '429'));
+    final env = await _mountPlayer(tester, aiFailure: const EmbyViewFailure('网关限流，请稍后重试', code: '429'), learningAutoSaveWord: false);
     final learn = EvTvLearningController.of(env.ctrl);
 
     // Enter word select, step to "ridge" (index 2), press OK -> opens dict modal.
@@ -284,7 +308,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pump();
-    expect(learn.focusedWordIndex.value, 2);
+    expect(learn.focusedWordIndex, 2);
 
     final pausesBefore = env.session.pauseCalls;
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
@@ -305,7 +329,7 @@ void main() {
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_learn_card_save');
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pumpAndSettle();
-    expect(learn.isWordSaved('ridge'), isTrue);
+    expect(learn.logic.isWordSaved('ridge', currentItemOnly: true), isTrue);
     expect(find.text('移出生词本'), findsOneWidget);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
@@ -352,8 +376,8 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(env.ctrl.surface.value.isNone, isTrue);
-    expect(learn.wordSelectActive.value, isTrue);
-    expect(learn.focusedWordIndex.value, 2);
+    expect(learn.wordSelectActive, isTrue);
+    expect(learn.focusedWordIndex, 2);
     expect(env.session.resumeCalls, greaterThan(resumesBefore));
 
     // When pauseOnLookup is false, opening and closing dict does not pause/resume.

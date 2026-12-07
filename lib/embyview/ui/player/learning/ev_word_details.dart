@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/learning/learning_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
-import 'package:moonfin/embyview/ui/player/learning/ev_learning_controller.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
 /// Word explanation shared by the floating lookup card and the panel drawer:
@@ -14,7 +14,7 @@ class EvWordLookupContent extends StatelessWidget {
     required this.errorColor,
   });
 
-  final EvLearningController controller;
+  final LearningLogic controller;
   final EvPanelPalette pal;
   final Color errorColor;
 
@@ -22,17 +22,18 @@ class EvWordLookupContent extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
+    final st = controller.state;
     final sub = t.bodyStyle(s.font(0.8125), color: t.ink3, height: 1.4);
-    if (controller.lookupLoading) {
+    if (st.lookupLoading) {
       return Text('正在查词…', style: sub);
     }
-    if (controller.lookupError case final error?) {
+    if (st.lookupError case final error?) {
       return Text(
         error,
         style: t.bodyStyle(s.font(0.8125), color: errorColor),
       );
     }
-    final res = controller.wordResult;
+    final res = st.wordResult;
     if (res == null) return const SizedBox.shrink();
     final gap = SizedBox(height: s.rem(0.4));
     final main = t.bodyStyle(
@@ -78,7 +79,7 @@ class EvWordLookupContent extends StatelessWidget {
           ),
         EvWordFacts(
           tags: res.examTags,
-          focus: controller.focusTags,
+          focus: st.focusTags,
           collins: res.collins,
           oxford3000: res.oxford3000,
           frequencyRank: res.frequencyRank,
@@ -88,7 +89,7 @@ class EvWordLookupContent extends StatelessWidget {
           gap,
           EvWordForms(forms: res.forms, pal: pal),
         ],
-        if (controller.aiSupplementLoading)
+        if (st.aiSupplementLoading)
           Padding(
             padding: EdgeInsets.only(top: s.rem(0.5)),
             child: Text(
@@ -97,12 +98,12 @@ class EvWordLookupContent extends StatelessWidget {
               style: sub,
             ),
           )
-        else if (controller.aiSupplementNote case final note?)
+        else if (st.aiSupplementNote case final note?)
           Padding(
             padding: EdgeInsets.only(top: s.rem(0.5)),
             child: Text(note, key: const Key('ev_word_ai_note'), style: sub),
           )
-        else if (controller.aiSupplement case final ai?)
+        else if (st.aiSupplement case final ai?)
           EvWordAiDetails(result: ai, pal: pal, showContext: true),
       ],
     );

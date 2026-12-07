@@ -75,9 +75,9 @@ class _EvTvLearningMenuState extends State<EvTvLearningMenu> {
         child: slotBuilder != null
             ? SingleChildScrollView(child: slotBuilder(context, c, () => c.back()))
             : ListenableBuilder(
-                listenable: Listenable.merge([c.metaSnapshot, _learn.vocabVersion]),
+                listenable: Listenable.merge([c.metaSnapshot, _learn]),
                 builder: (_, _) {
-                  final count = _learn.vocab.length;
+                  final count = _learn.state.vocab.length;
                   final hasEps = c.hasEpisodes;
                   EvTvPlayerMenuOption opt(
                     int idx,
