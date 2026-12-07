@@ -8,6 +8,7 @@ import androidx.media3.extractor.text.SubtitleParser
 import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.parser.AssNoOpSubtitleParser
 import io.github.peerless2012.ass.media.type.AssRenderType
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -78,4 +79,46 @@ class MoonfinAssParserFactoryTest {
         assertFalse(parsesUnderLock(MimeTypes.APPLICATION_SUBRIP))
         assertFalse(parsesUnderLock(MimeTypes.APPLICATION_PGS))
     }
+
+    @Test
+    fun `fallback fonts load once under lock after creating the first ASS track`() {
+        val events = mutableListOf<String>()
+        val factory = MoonfinAssParserFactory(
+            object : SubtitleParser.Factory {
+                override fun supportsFormat(format: Format): Boolean = true
+
+                override fun getCueReplacementBehavior(format: Format): Int =
+                    Format.CUE_REPLACEMENT_BEHAVIOR_MERGE
+
+                override fun create(format: Format): SubtitleParser {
+                    if (format.sampleMimeType == MimeTypes.TEXT_SSA) {
+                        assertTrue(Thread.holdsLock(assHandler))
+                        events.add("ASS track")
+                    } else {
+                        assertFalse(Thread.holdsLock(assHandler))
+                    }
+                    return lockProbe
+                }
+            },
+            assHandler,
+            onAssFontsNeeded = {
+                assertTrue(Thread.holdsLock(assHandler))
+                events.add("fonts")
+            },
+        )
+
+        fun create(mimeType: String) =
+            factory.create(Format.Builder().setSampleMimeType(mimeType).build())
+
+        for (mimeType in listOf(MimeTypes.APPLICATION_SUBRIP, MimeTypes.TEXT_VTT, MimeTypes.APPLICATION_PGS)) {
+            create(mimeType)
+        }
+        assertTrue(events.isEmpty())
+
+        create(MimeTypes.TEXT_SSA)
+        assertEquals(listOf("ASS track", "fonts"), events)
+        create(MimeTypes.TEXT_SSA)
+        assertEquals(listOf("ASS track", "fonts", "ASS track"), events)
+    }
+
 }

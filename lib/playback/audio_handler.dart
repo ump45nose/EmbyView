@@ -360,14 +360,22 @@ class MoonfinAudioHandler extends BaseAudioHandler
 
     if (PlatformDetection.isTV && !_drivesSession(q.currentItem)) {
       // No music session (TV video / nothing playing): emit idle so audio_service
-      // tears down the foreground notification and system controls.
+      // tears down the foreground notification and system controls. Repeated
+      // idle pushes would compete with the native video MediaSession.
+      _cancelPausedIdleTimer();
+      final current = playbackState.value;
+      if (current.processingState == AudioProcessingState.idle &&
+          !current.playing &&
+          current.controls.isEmpty &&
+          current.systemActions.isEmpty) {
+        return;
+      }
       playbackState.add(PlaybackState(
         controls: const [],
         systemActions: const {},
         processingState: AudioProcessingState.idle,
         playing: false,
       ));
-      _cancelPausedIdleTimer();
       return;
     }
 

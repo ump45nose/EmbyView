@@ -23,6 +23,7 @@
         android:name=".MoonfinApplication"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
+        android:largeHeap="true"
         android:requestLegacyExternalStorage="true"
         android:banner="@drawable/moonfin_tv_banner"
         android:enableOnBackInvokedCallback="true"
