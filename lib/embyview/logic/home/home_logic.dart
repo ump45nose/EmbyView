@@ -7,6 +7,7 @@ import '../../contracts/media.dart';
 import '../../contracts/playback.dart';
 import '../../contracts/preferences.dart';
 import '../../contracts/services.dart';
+import 'browse_music_selection.dart';
 import 'home_state.dart';
 
 export 'home_state.dart';
@@ -290,31 +291,28 @@ final class HomeLogic extends ChangeNotifier {
   Future<void> loadThemeSongs(String? itemId) async {
     if (_disposed) return;
     final token = ++_themeToken;
-    final data = _services.data;
-    final mode = _prefs.browseBgmMode;
-    final lookup =
-        mode == BrowseBgmMode.movieTheme && itemId != null && data != null;
+    final query = BrowseMusicQuery(
+      data: _services.data,
+      mode: _prefs.browseBgmMode,
+      itemId: itemId,
+    );
+    final initial = query.initial;
     _emit(
       state.copyWith(
         themeItemId: itemId,
-        themeSongs: const [],
-        themeLoading: lookup,
-        usePresetBgm: !lookup && mode != BrowseBgmMode.off,
+        themeSongs: initial.songs,
+        themeLoading: query.needsLookup,
+        usePresetBgm: initial.usePresetBgm,
       ),
     );
-    if (!lookup || _disposed || token != _themeToken) return;
-    List<PreviewRef> songs;
-    try {
-      songs = (await data.themeMedia(itemId)).songs;
-    } catch (_) {
-      songs = const [];
-    }
+    if (!query.needsLookup || _disposed || token != _themeToken) return;
+    final selection = await query.resolve();
     if (_disposed || token != _themeToken) return;
     _emit(
       state.copyWith(
-        themeSongs: songs,
+        themeSongs: selection.songs,
         themeLoading: false,
-        usePresetBgm: songs.isEmpty,
+        usePresetBgm: selection.usePresetBgm,
       ),
     );
   }
