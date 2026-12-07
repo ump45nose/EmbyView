@@ -469,6 +469,7 @@ class MachinePreferences implements EmbyViewPreferences {
     'screensaverDelay': p.screensaverDelay.inMicroseconds,
     'defaultVersionRule': p.defaultVersionRule.name,
     'warnHighBitrateOnExternalNetwork': p.warnHighBitrateOnExternalNetwork,
+    'mobileNetworkPlaybackPolicy': p.mobileNetworkPlaybackPolicy.name,
     'anime4kAnime': p.anime4kForAnime,
     'anime4kOther': p.anime4kForOther,
     'audioLanguages': p.audioLanguages,
@@ -556,6 +557,11 @@ class MachinePreferences implements EmbyViewPreferences {
           p['warnHighBitrateOnExternalNetwork'] is bool
           ? p['warnHighBitrateOnExternalNetwork'] as bool
           : d.warnHighBitrateOnExternalNetwork,
+      mobileNetworkPlaybackPolicy: _enum(
+        MobileNetworkPlaybackPolicy.values,
+        p['mobileNetworkPlaybackPolicy'],
+        d.mobileNetworkPlaybackPolicy,
+      ),
       anime4kForAnime: p['anime4kAnime'] as bool,
       anime4kForOther: p['anime4kOther'] as bool,
       audioLanguages: _decodeLanguages(

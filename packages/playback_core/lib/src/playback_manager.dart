@@ -1714,6 +1714,13 @@ class PlaybackManager implements AudioOwnable {
     return Duration.zero;
   }
 
+  /// Optional phone-only permit hook checked right before [_autoNext].
+  /// May be sync or async (to query live connectivity even after backgrounding).
+  /// Returning `false` blocks auto-advance. TV and Mac leave this null.
+  FutureOr<bool> Function()? beforeAutoNext;
+  int? _pendingAutoNextToken;
+  int _autoNextOpId = 0;
+
   void _onTrackCompleted(bool completed) {
     if (!completed) return;
 
@@ -1789,6 +1796,58 @@ class PlaybackManager implements AudioOwnable {
         _logCompletion('not-near-end', effectiveDuration: effectiveDuration);
       }
       return;
+    }
+
+    final guard = beforeAutoNext;
+    if (guard != null) {
+      final sessionToken = _playbackSessionToken;
+      if (_pendingAutoNextToken == sessionToken) {
+        _logCompletion('suppressed');
+        return;
+      }
+      final decision = guard();
+      if (decision is Future<bool>) {
+        final itemAtCheck = completedItem;
+        _pendingAutoNextToken = sessionToken;
+        unawaited(
+          decision.then((allowed) {
+            if (_pendingAutoNextToken == sessionToken) {
+              _pendingAutoNextToken = null;
+            }
+            final stale = sessionToken != _playbackSessionToken ||
+                queueService.currentItem == null ||
+                !identical(queueService.currentItem, itemAtCheck) ||
+                _waitingForMedia ||
+                _isManualNexting ||
+                _isAutoNexting ||
+                suppressAutoNext;
+            if (stale) {
+              return;
+            }
+            if (!allowed) {
+              _logCompletion('auto-next-blocked', effectiveDuration: effectiveDuration);
+              return;
+            }
+            _logCompletion('auto-next', effectiveDuration: effectiveDuration);
+            final opId = ++_autoNextOpId;
+            _isAutoNexting = true;
+            _autoNext().whenComplete(() {
+              if (_autoNextOpId == opId) {
+                _isAutoNexting = false;
+              }
+            });
+          }).catchError((_) {
+            if (_pendingAutoNextToken == sessionToken) {
+              _pendingAutoNextToken = null;
+            }
+          }),
+        );
+        return;
+      }
+      if (!decision) {
+        _logCompletion('auto-next-blocked', effectiveDuration: effectiveDuration);
+        return;
+      }
     }
 
     _logCompletion('auto-next', effectiveDuration: effectiveDuration);

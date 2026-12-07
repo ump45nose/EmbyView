@@ -11,7 +11,8 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../../../../util/system_ui.dart';
 import '../../../contracts/media.dart';
 import '../../../contracts/playback.dart';
-import '../../../contracts/preferences.dart' show ThemeMode;
+import '../../../contracts/preferences.dart'
+    show LocalPreferences, MobileNetworkPlaybackPolicy, ThemeMode;
 import '../../../contracts/services.dart';
 import '../../../contracts/subtitles.dart';
 import '../../../logic/player/player_flow_logic.dart';
@@ -19,10 +20,15 @@ import '../../../logic/player/player_tracks_logic.dart';
 import '../../shell/ev_menu_channel.dart';
 import '../../shell/ev_player.dart';
 import '../../theme/ev_theme.dart';
+import '../network/phone_cell_pill.dart';
+import '../network/phone_mobile_network.dart';
+import '../network/phone_wifi_ask_sheet.dart';
+import '../settings/phone_settings_view.dart';
 import 'phone_player_controls.dart';
 import 'phone_player_gestures.dart';
 import 'phone_player_panels.dart';
 import 'phone_player_subtitles.dart';
+import 'phone_player_system_bridge.dart';
 
 /// Formats a language code or title into unified Chinese `…语` form for the
 /// phone player (e.g. `English` / `en` -> `英语`, `日文` -> `日语`, `Hungarian` -> `匈牙利语`).
@@ -128,6 +134,10 @@ abstract class PhonePlayerPlatformBridge {
   Future<double> getBrightness();
   Future<void> setBrightness(double level);
   Future<void> resetBrightness();
+
+  /// Brings the system bars back for a portrait sub-page opened on top of the
+  /// player, without leaving the player; [enterLandscape] hides them again.
+  Future<void> showBarsForSubpage() async {}
 }
 
 /// Serializes platform enter/exit transitions across overlapping [PhonePlayerPage]
@@ -177,6 +187,17 @@ class PhonePlayerPlatformCoordinator {
     return next;
   }
 
+  /// Re-asserts landscape / immersive mode after returning from PiP or a
+  /// portrait subpage without releasing the active holder.
+  Future<void> reapplyIfHeld(Object owner, PhonePlayerPlatformBridge bridge) {
+    final next = _queue.then((_) async {
+      if (!_holders.contains(owner) || !_applied) return;
+      await bridge.enterLandscape();
+    });
+    _queue = next.catchError((_) {});
+    return next;
+  }
+
   @visibleForTesting
   void resetForTest() {
     _holders.clear();
@@ -200,8 +221,7 @@ class DefaultPhonePlayerPlatformBridge extends PhonePlayerPlatformBridge {
 
   @override
   Future<void> enterLandscape() async {
-    final claim = Object();
-    _activeImmersiveClaim = claim;
+    final claim = _activeImmersiveClaim ??= Object();
     if (_isMobile) {
       try {
         _savedVolumeShowSystemUI ??= VolumeController.instance.showSystemUI;
@@ -214,23 +234,22 @@ class DefaultPhonePlayerPlatformBridge extends PhonePlayerPlatformBridge {
         DeviceOrientation.landscapeRight,
       ]);
       SystemUi.hold(claim);
-      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
       // Re-assert after Android finishes the portrait -> landscape window transition.
       unawaited(
-        Future<void>.delayed(const Duration(milliseconds: 350), () async {
-          if (_activeImmersiveClaim == claim && SystemUi.immersive) {
-            try {
-              await SystemChrome.setEnabledSystemUIMode(
-                SystemUiMode.immersiveSticky,
-              );
-            } catch (_) {}
-          }
+        Future<void>.delayed(const Duration(milliseconds: 350), () {
+          if (_activeImmersiveClaim == claim) SystemUi.hold(claim);
         }),
       );
     } catch (_) {}
     try {
-      await WakelockPlus.enable();
+      unawaited(WakelockPlus.enable().catchError((_) {}));
     } catch (_) {}
+  }
+
+  @override
+  Future<void> showBarsForSubpage() async {
+    final claim = _activeImmersiveClaim;
+    if (claim != null) SystemUi.release(claim);
   }
 
   @override
@@ -244,10 +263,9 @@ class DefaultPhonePlayerPlatformBridge extends PhonePlayerPlatformBridge {
       if (claim != null) {
         SystemUi.release(claim);
       }
-      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     } catch (_) {}
     try {
-      await WakelockPlus.disable();
+      unawaited(WakelockPlus.disable().catchError((_) {}));
     } catch (_) {}
     await resetBrightness();
     if (_isMobile && _savedVolumeShowSystemUI != null) {
@@ -325,7 +343,14 @@ class PhonePlayerPage extends StatefulWidget {
     this.art,
     this.platformBridge = const DefaultPhonePlayerPlatformBridge(),
     this.platformCoordinator,
+    this.systemBridge = DefaultPhonePlayerSystemBridge.shared,
+    this.networkMonitor,
+    this.downloadQueue,
     this.controlsAutoHideDelay = const Duration(seconds: 3),
+    this.cellPillDuration = const Duration(seconds: 5),
+    this.backgroundPausedIdleTimeout = const Duration(minutes: 10),
+    this.clock,
+    this.initialMobileNetworkAllowedOnce = false,
     this.initialControlsVisible = true,
     this.tracksLogic,
     this.flowLogic,
@@ -336,7 +361,14 @@ class PhonePlayerPage extends StatefulWidget {
   final CardArtwork? art;
   final PhonePlayerPlatformBridge platformBridge;
   final PhonePlayerPlatformCoordinator? platformCoordinator;
+  final PhonePlayerSystemBridge systemBridge;
+  final PhoneNetworkMonitor? networkMonitor;
+  final PhoneDownloadQueue? downloadQueue;
   final Duration controlsAutoHideDelay;
+  final Duration cellPillDuration;
+  final Duration backgroundPausedIdleTimeout;
+  final DateTime Function()? clock;
+  final bool initialMobileNetworkAllowedOnce;
   final bool initialControlsVisible;
   final PlayerTracksLogic? tracksLogic;
   final PlayerFlowLogic? flowLogic;
@@ -345,7 +377,8 @@ class PhonePlayerPage extends StatefulWidget {
   State<PhonePlayerPage> createState() => _PhonePlayerPageState();
 }
 
-class _PhonePlayerPageState extends State<PhonePlayerPage> {
+class _PhonePlayerPageState extends State<PhonePlayerPage>
+    with WidgetsBindingObserver {
   late final PlayerTracksLogic _tracks;
   late final PlayerFlowLogic _flow;
   late final bool _ownsTracks;
@@ -353,18 +386,38 @@ class _PhonePlayerPageState extends State<PhonePlayerPage> {
   late final PhonePlayerPlatformCoordinator _platformCoordinator;
   final Object _platformToken = Object();
   StreamSubscription<PlaybackSnapshot>? _snapSub;
+  StreamSubscription<bool>? _pipChangedSub;
+  StreamSubscription<String>? _pipActionSub;
+  StreamSubscription<String>? _mediaSessionActionSub;
+  StreamSubscription<PhoneNetworkKind>? _networkSub;
+  StreamSubscription<LocalPreferences>? _prefsSub;
   Object? _menuToken;
+  ModalRoute<dynamic>? _playerRoute;
+  NavigatorState? _playerNavigator;
 
   late PlaybackSnapshot _snap;
   bool _controlsVisible = true;
   bool _locked = false;
   bool _lockHintVisible = false;
+  bool _inPip = false;
+  bool _wifiAskOpen = false;
+  bool _sessionClosedForWifiAsk = false;
+  bool _exiting = false;
+  bool _appInBackground = false;
+  bool _settingsSubpageOpen = false;
   bool _hasFirstFrame = false;
   bool _captureActive = false;
   bool _customTextSubtitleActive = false;
   String? _lastCapturedSubtitleId;
   int _lastGeneration = -1;
   String? _lastItemId;
+  PhoneNetworkKind? _lastNetwork;
+  late MobileNetworkPlaybackPolicy _mobilePolicy;
+  late final PhoneMobilePlaybackPermit _permit;
+  PlayTarget? _resumeTargetAfterAsk;
+  Duration? _resumePositionAfterAsk;
+  int? _resumeBitrateAfterAsk;
+  String _lastNowPlayingKey = '';
 
   _PhonePanelKind _panel = _PhonePanelKind.none;
   PhonePlayerGestureHudState _gestureHud = const PhonePlayerGestureHudState();
@@ -392,7 +445,19 @@ class _PhonePlayerPageState extends State<PhonePlayerPage> {
   Timer? _autoHideTimer;
   Timer? _lockHintTimer;
   Timer? _toastTimer;
+  Timer? _cellPillTimer;
+  Timer? _bgPausedIdleTimer;
+  DateTime? _bgPausedIdleDeadline;
   String? _toastMessage;
+
+  DateTime _now() => widget.clock?.call() ?? DateTime.now();
+  String? _cellPillText;
+  bool _cellPillBitrateUnknown = false;
+
+  PhoneNetworkMonitor get _networkMonitor =>
+      widget.networkMonitor ?? ConnectivityPhoneNetworkMonitor.shared;
+  PhoneDownloadQueue get _downloadQueue =>
+      widget.downloadQueue ?? StubPhoneDownloadQueue.shared;
 
   // Credits countdown state
   Timer? _creditsTimer;
@@ -407,11 +472,27 @@ class _PhonePlayerPageState extends State<PhonePlayerPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _snap = widget.session.snapshot;
     _lastGeneration = _snap.generation;
     _lastItemId = _snapshotItemId(_snap);
     _hasFirstFrame = _isFrameReady(_snap);
     _controlsVisible = widget.initialControlsVisible;
+    _inPip = widget.systemBridge.isInPiP;
+    _mobilePolicy = widget.services.preferences.current.mobileNetworkPlaybackPolicy;
+    _permit = PhoneMobilePlaybackPermit(
+      initiallyAllowedOnce: widget.initialMobileNetworkAllowedOnce ||
+          PhoneMobilePlaybackPermit.takePendingLaunchGrant(
+            _snap.target.itemId,
+            now: _now(),
+          ),
+    );
+    widget.systemBridge.claimPermitOwnership(_platformToken);
+    widget.systemBridge.setAutoNextPermitGuard(
+      _checkAutoNextPermit,
+      owner: _platformToken,
+    );
+    _syncNativePlaybackPermit();
 
     _ownsTracks = widget.tracksLogic == null;
     _ownsFlow = widget.flowLogic == null;
@@ -423,6 +504,13 @@ class _PhonePlayerPageState extends State<PhonePlayerPage> {
     _tracks.addListener(_onTracksChanged);
     _flow.addListener(_onFlowChanged);
     _snapSub = widget.session.changes.listen(_onSnapshot);
+    _pipChangedSub = widget.systemBridge.onPiPChanged.listen(_onPipChanged);
+    _pipActionSub = widget.systemBridge.onPiPAction.listen(_onPipAction);
+    _mediaSessionActionSub =
+        widget.systemBridge.onMediaSessionAction.listen(_onMediaSessionAction);
+    _prefsSub = widget.services.preferences.changes.listen(_onPrefsChanged);
+    _networkSub = _networkMonitor.onNetworkChanged.listen(_onNetworkChanged);
+    unawaited(_initNetworkState());
 
     _platformCoordinator =
         widget.platformCoordinator ?? PhonePlayerPlatformCoordinator.shared;
@@ -438,7 +526,15 @@ class _PhonePlayerPageState extends State<PhonePlayerPage> {
 
     _syncSubtitleCapture();
     _syncCreditsTimer();
+    _syncSystemPlaybackState(forceMetadata: true);
     _scheduleAutoHideIfNeeded();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _playerRoute ??= ModalRoute.of(context);
+    _playerNavigator ??= Navigator.maybeOf(context);
   }
 
   Future<void> _loadInitialLevels() async {
@@ -451,15 +547,35 @@ class _PhonePlayerPageState extends State<PhonePlayerPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _autoHideTimer?.cancel();
     _lockHintTimer?.cancel();
     _toastTimer?.cancel();
+    _cellPillTimer?.cancel();
+    _bgPausedIdleTimer?.cancel();
+    _bgPausedIdleDeadline = null;
     _creditsTimer?.cancel();
+    _permit.revoke();
+    widget.systemBridge.clearAutoNextPermitGuard(_platformToken);
+    unawaited(widget.systemBridge.clearPhonePlaybackPermitState(_platformToken));
     if (_menuToken != null) {
       EvMenuChannel.instance.unregisterHandler(_menuToken!);
       _menuToken = null;
     }
     unawaited(_snapSub?.cancel());
+    unawaited(_pipChangedSub?.cancel());
+    unawaited(_pipActionSub?.cancel());
+    unawaited(_mediaSessionActionSub?.cancel());
+    unawaited(_networkSub?.cancel());
+    unawaited(_prefsSub?.cancel());
+    unawaited(
+      widget.systemBridge.configureAutoPiP(
+        enabled: false,
+        isPlaying: false,
+        hasNext: false,
+        owner: _platformToken,
+      ),
+    );
     _tracks.removeListener(_onTracksChanged);
     _flow.removeListener(_onFlowChanged);
     if (_ownsTracks) _tracks.dispose();
@@ -468,6 +584,524 @@ class _PhonePlayerPageState extends State<PhonePlayerPage> {
       _platformCoordinator.release(_platformToken, widget.platformBridge),
     );
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _appInBackground = true;
+      _syncBackgroundIdleTimer();
+    } else if (state == AppLifecycleState.resumed) {
+      final deadline = _bgPausedIdleDeadline;
+      if (deadline != null &&
+          !_now().isBefore(deadline) &&
+          !_inPip &&
+          !_sessionClosedForWifiAsk &&
+          !_exiting &&
+          _snap.phase == PlaybackPhase.paused) {
+        _appInBackground = false;
+        _closeSessionAndExit();
+        return;
+      }
+      _appInBackground = false;
+      _cancelBackgroundIdleTimer();
+      unawaited(_refreshNetworkOnResume());
+    }
+  }
+
+  void _cancelBackgroundIdleTimer() {
+    _bgPausedIdleTimer?.cancel();
+    _bgPausedIdleTimer = null;
+    _bgPausedIdleDeadline = null;
+  }
+
+  void _syncBackgroundIdleTimer() {
+    final shouldArm = _appInBackground &&
+        !_inPip &&
+        !_sessionClosedForWifiAsk &&
+        !_exiting &&
+        _snap.phase == PlaybackPhase.paused;
+    if (!shouldArm) {
+      _cancelBackgroundIdleTimer();
+      return;
+    }
+    final now = _now();
+    final deadline =
+        _bgPausedIdleDeadline ??= now.add(widget.backgroundPausedIdleTimeout);
+    final remaining = deadline.difference(now);
+    if (remaining <= Duration.zero) {
+      _closeSessionAndExit();
+      return;
+    }
+    if (_bgPausedIdleTimer != null) return;
+    _bgPausedIdleTimer = Timer(remaining, () {
+      _bgPausedIdleTimer = null;
+      if (!mounted) return;
+      if (_appInBackground &&
+          !_inPip &&
+          !_sessionClosedForWifiAsk &&
+          _snap.phase == PlaybackPhase.paused) {
+        _closeSessionAndExit();
+      }
+    });
+  }
+
+  Future<void> _refreshNetworkOnResume() async {
+    if (!mounted || _exiting) return;
+    final prev = _lastNetwork;
+    final live = await _networkMonitor.currentNetwork();
+    if (!mounted || _exiting) return;
+    _lastNetwork = live;
+    _syncNativePlaybackPermit();
+    if (live == PhoneNetworkKind.cellular) {
+      if (!_permit.isPermitted(network: live, policy: _mobilePolicy)) {
+        _closeSessionForWifiAsk();
+      } else if (prev != PhoneNetworkKind.cellular && !_wifiAskOpen) {
+        _showCellPill();
+      }
+    }
+  }
+
+  Future<bool> _checkAutoNextPermit() async {
+    if (!mounted || _exiting) return false;
+    final live = await _networkMonitor.currentNetwork();
+    if (!mounted || _exiting) return false;
+    _lastNetwork = live;
+    _syncNativePlaybackPermit();
+    return _ensureMobilePlaybackPermitted();
+  }
+
+  void _syncNativePlaybackPermit() {
+    unawaited(
+      widget.systemBridge.setPhonePlaybackPermitState(
+        wifiOnly: _mobilePolicy == MobileNetworkPlaybackPolicy.wifiOnly,
+        allowedOnce: _permit.allowedOnceForSession,
+        sessionClosed: _sessionClosedForWifiAsk,
+        owner: _platformToken,
+      ),
+    );
+  }
+
+  void _closeSessionAndExit() {
+    if (_exiting || !mounted) return;
+    _exiting = true;
+    _cancelBackgroundIdleTimer();
+    unawaited(
+      widget.systemBridge.configureAutoPiP(
+        enabled: false,
+        isPlaying: false,
+        hasNext: false,
+        owner: _platformToken,
+      ),
+    );
+    if (!EvPlayer.isClosingSession(widget.session)) {
+      unawaited(EvPlayer.closeActiveSession());
+      if (!EvPlayer.isClosingSession(widget.session)) {
+        unawaited(widget.session.close());
+      }
+    }
+    _exitPlayer();
+  }
+
+  bool _ensureMobilePlaybackPermitted() {
+    if (_sessionClosedForWifiAsk) {
+      if (!_wifiAskOpen && mounted) {
+        setState(() => _wifiAskOpen = true);
+      }
+      return false;
+    }
+    final network = _lastNetwork;
+    if (network != null &&
+        !_permit.isPermitted(network: network, policy: _mobilePolicy)) {
+      _showCellPill();
+      _closeSessionForWifiAsk();
+      return false;
+    }
+    return true;
+  }
+
+  void _closeSessionForWifiAsk() {
+    if (_sessionClosedForWifiAsk) {
+      if (!_wifiAskOpen && mounted) {
+        setState(() => _wifiAskOpen = true);
+      }
+      return;
+    }
+    _sessionClosedForWifiAsk = true;
+    _resumeTargetAfterAsk = _snap.target;
+    _resumePositionAfterAsk = _snap.position;
+    _resumeBitrateAfterAsk = _resolveCurrentBitrateBps();
+    _autoHideTimer?.cancel();
+    _cellPillTimer?.cancel();
+    _cancelBackgroundIdleTimer();
+    unawaited(
+      widget.systemBridge.configureAutoPiP(
+        enabled: false,
+        isPlaying: false,
+        hasNext: false,
+        owner: _platformToken,
+      ),
+    );
+    // Close the active session directly so network reads, MediaSession, and the
+    // foreground service stop immediately. Do NOT call EvPlayer.closeActiveSession(),
+    // which marks an external close and would cancel reopening via pop<PlayTarget>.
+    _syncNativePlaybackPermit();
+    unawaited(widget.session.close());
+    if (mounted) {
+      _cancelScrub(notify: false);
+      setState(() {
+        _wifiAskOpen = true;
+        _controlsVisible = false;
+        _panel = _PhonePanelKind.none;
+        _cellPillText = null;
+        _cellPillBitrateUnknown = false;
+      });
+    }
+  }
+
+  void _handleWifiAskPlayAnyway() {
+    _permit.grantForCurrentViewing();
+    final baseTarget = _resumeTargetAfterAsk ?? _snap.target;
+    PhoneMobilePlaybackPermit.armPendingLaunchGrant(
+      baseTarget.itemId,
+      now: _now(),
+    );
+    _syncNativePlaybackPermit();
+    final pos = _resumePositionAfterAsk;
+    final resumeTarget = PlayTarget(
+      itemId: baseTarget.itemId,
+      mediaSourceId: baseTarget.mediaSourceId ?? _snap.mediaSourceId,
+      startAt: (pos != null && pos > Duration.zero) ? pos : baseTarget.startAt,
+      seriesId: baseTarget.seriesId ?? _snap.item?.seriesId,
+      seasonId: baseTarget.seasonId,
+      episodeNumber: baseTarget.episodeNumber,
+      queueItemIds: baseTarget.queueItemIds,
+      preferredSubtitleStreamIndex: baseTarget.preferredSubtitleStreamIndex,
+      preferredSubtitleOff: baseTarget.preferredSubtitleOff,
+    );
+    setState(() => _wifiAskOpen = false);
+    Navigator.maybeOf(context)?.pop<PlayTarget>(resumeTarget);
+  }
+
+  Future<void> _handleWifiAskQueueDownload() async {
+    final target = _resumeTargetAfterAsk ?? _snap.target;
+    setState(() => _wifiAskOpen = false);
+    await _downloadQueue.enqueueWhenWifi(target);
+    if (mounted) {
+      _exitPlayer();
+    }
+  }
+
+  void _handleWifiAskCancel() {
+    PhoneMobilePlaybackPermit.clearPendingLaunchGrant();
+    setState(() => _wifiAskOpen = false);
+    _exitPlayer();
+  }
+
+  Future<void> _initNetworkState() async {
+    final kind = await _networkMonitor.currentNetwork();
+    if (!mounted) return;
+    _lastNetwork = kind;
+    _syncNativePlaybackPermit();
+    if (kind == PhoneNetworkKind.cellular) {
+      if (!_permit.isPermitted(network: kind, policy: _mobilePolicy)) {
+        _showCellPill();
+        _closeSessionForWifiAsk();
+      } else {
+        _showCellPill();
+      }
+    }
+  }
+
+  void _onPrefsChanged(LocalPreferences next) {
+    if (!mounted) return;
+    final prev = _mobilePolicy;
+    _mobilePolicy = next.mobileNetworkPlaybackPolicy;
+    if (prev != _mobilePolicy) {
+      if (_mobilePolicy == MobileNetworkPlaybackPolicy.wifiOnly) {
+        _permit.revoke();
+        _syncNativePlaybackPermit();
+        if (_lastNetwork == PhoneNetworkKind.cellular &&
+            !_sessionClosedForWifiAsk) {
+          _closeSessionForWifiAsk();
+        }
+      } else {
+        _syncNativePlaybackPermit();
+      }
+      if (_cellPillText != null) {
+        setState(() {
+          _cellPillText = formatMobileNetworkPillText(
+            policy: _mobilePolicy,
+            bitrateBps: _resolveCurrentBitrateBps(),
+          );
+        });
+      }
+    }
+  }
+
+  void _onNetworkChanged(PhoneNetworkKind next) {
+    if (!mounted) return;
+    final prev = _lastNetwork ?? PhoneNetworkKind.wifi;
+    _lastNetwork = next;
+    _syncNativePlaybackPermit();
+    if (next != PhoneNetworkKind.cellular) return;
+    if (!_permit.isPermitted(network: next, policy: _mobilePolicy)) {
+      _showCellPill();
+      _closeSessionForWifiAsk();
+    } else if (prev != PhoneNetworkKind.cellular) {
+      _showCellPill();
+    }
+  }
+
+  int? _resolveCurrentBitrateBps() {
+    if (_resumeBitrateAfterAsk != null && _sessionClosedForWifiAsk) {
+      return _resumeBitrateAfterAsk;
+    }
+    final stats = _snap.stats;
+    if (stats != null) {
+      final fromStats = resolveTotalBitrateBps(
+        videoBitrateBps: stats.videoBitrateBps,
+        audioBitrateBps: stats.audioBitrateBps,
+        fileSizeBytes: stats.fileSizeBytes,
+        duration: _snap.duration,
+      );
+      if (fromStats != null) return fromStats;
+    }
+    final detail = _flow.state.detail;
+    if (detail != null) {
+      final versions = detail.versions;
+      if (versions.isNotEmpty) {
+        final byId = _snap.mediaSourceId == null
+            ? null
+            : versions.where((v) => v.id == _snap.mediaSourceId).firstOrNull;
+        if (byId?.bitrateBps != null && byId!.bitrateBps! > 0) {
+          return byId.bitrateBps;
+        }
+        final resolved = _flow.resolveVersion(detail);
+        if (resolved?.bitrateBps != null && resolved!.bitrateBps! > 0) {
+          return resolved.bitrateBps;
+        }
+        final first = versions.where((v) => (v.bitrateBps ?? 0) > 0).firstOrNull;
+        if (first != null) return first.bitrateBps;
+      }
+      final streamVideo = detail.streams
+          .where((s) => s.type == MediaStreamType.video && (s.bitrateBps ?? 0) > 0)
+          .firstOrNull
+          ?.bitrateBps;
+      final streamAudio = detail.streams
+          .where((s) => s.type == MediaStreamType.audio && (s.bitrateBps ?? 0) > 0)
+          .firstOrNull
+          ?.bitrateBps;
+      return resolveTotalBitrateBps(
+        videoBitrateBps: streamVideo,
+        audioBitrateBps: streamAudio,
+      );
+    }
+    return null;
+  }
+
+  void _showCellPill() {
+    if (!mounted) return;
+    final bitrate = _resolveCurrentBitrateBps();
+    _cellPillTimer?.cancel();
+    setState(() {
+      _cellPillBitrateUnknown = bitrate == null || bitrate <= 0;
+      _cellPillText = formatMobileNetworkPillText(
+        policy: _mobilePolicy,
+        bitrateBps: bitrate,
+      );
+    });
+    _cellPillTimer = Timer(widget.cellPillDuration, () {
+      if (mounted) {
+        setState(() {
+          _cellPillText = null;
+          _cellPillBitrateUnknown = false;
+        });
+      }
+    });
+  }
+
+  Future<void> _openMobileNetSettingsFromPlayer() async {
+    if (_settingsSubpageOpen || !mounted) return;
+    final nav = Navigator.maybeOf(context);
+    if (nav == null) return;
+    final wasPlaying = _snap.phase == PlaybackPhase.playing;
+    if (wasPlaying) {
+      unawaited(widget.session.pause());
+    }
+    _settingsSubpageOpen = true;
+    _syncSystemPlaybackState();
+    try {
+      await SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.portraitUp,
+      ]);
+      await widget.platformBridge.showBarsForSubpage();
+    } catch (_) {}
+    if (!mounted) return;
+    await nav.push<void>(
+      PageRouteBuilder<void>(
+        opaque: true,
+        pageBuilder: (ctx, _, _) => EvThemeScope(
+          preferences: widget.services.preferences,
+          child: PhoneMobileNetSettingsView(
+            services: widget.services,
+            onBack: () => Navigator.of(ctx).maybePop(),
+          ),
+        ),
+      ),
+    );
+    if (!mounted || _exiting) return;
+    _settingsSubpageOpen = false;
+    unawaited(
+      _platformCoordinator.reapplyIfHeld(_platformToken, widget.platformBridge),
+    );
+    _syncSystemPlaybackState();
+  }
+
+  void _onPipChanged(bool inPip) {
+    if (!mounted) return;
+    final wasInPip = _inPip;
+    if (inPip == wasInPip) return;
+    if (inPip) {
+      _autoHideTimer?.cancel();
+      _cancelScrub(notify: false);
+      setState(() {
+        _inPip = true;
+        _controlsVisible = false;
+        _panel = _PhonePanelKind.none;
+        _gestureHud = const PhonePlayerGestureHudState();
+      });
+      _syncBackgroundIdleTimer();
+      _syncSystemPlaybackState();
+    } else {
+      setState(() => _inPip = false);
+      _syncBackgroundIdleTimer();
+      unawaited(
+        _platformCoordinator.reapplyIfHeld(_platformToken, widget.platformBridge),
+      );
+      _scheduleAutoHideIfNeeded();
+    }
+  }
+
+  void _onPipAction(String action) {
+    if (!mounted) return;
+    switch (action) {
+      case 'playPause':
+        if (_snap.phase == PlaybackPhase.playing) {
+          unawaited(widget.session.pause());
+        } else if (_ensureMobilePlaybackPermitted()) {
+          unawaited(widget.session.resume());
+        }
+      case 'seekBack10':
+        if (_sessionClosedForWifiAsk) return;
+        unawaited(widget.session.seekBy(const Duration(seconds: -10)));
+      case 'next':
+        if (_snap.nextEpisode != null && _ensureMobilePlaybackPermitted()) {
+          unawaited(_flow.playNext());
+        }
+      case 'dismissed':
+        _closeSessionAndExit();
+    }
+  }
+
+  void _onMediaSessionAction(String action) {
+    if (!mounted) return;
+    switch (action) {
+      case 'stop':
+        _closeSessionAndExit();
+      case 'networkBlocked':
+        _lastNetwork = PhoneNetworkKind.cellular;
+        _closeSessionForWifiAsk();
+      case 'next':
+        if (_snap.nextEpisode != null && _ensureMobilePlaybackPermitted()) {
+          unawaited(_flow.playNext());
+        }
+    }
+  }
+
+  Future<void> _enterPipManually() async {
+    final isPlaying = _snap.phase == PlaybackPhase.playing;
+    final hasNext = _snap.nextEpisode != null;
+    final entered = await widget.systemBridge.enterPiP(
+      isPlaying: isPlaying,
+      hasNext: hasNext,
+    );
+    if (!mounted) return;
+    if (!entered) {
+      _showToast('画中画未开启，请在系统设置中允许');
+    }
+  }
+
+  void _syncSystemPlaybackState({bool forceMetadata = false}) {
+    if (_sessionClosedForWifiAsk) {
+      unawaited(
+        widget.systemBridge.configureAutoPiP(
+          enabled: false,
+          isPlaying: false,
+          hasNext: false,
+          owner: _platformToken,
+        ),
+      );
+      return;
+    }
+    final isPlaying = _snap.phase == PlaybackPhase.playing;
+    final hasNext = _snap.nextEpisode != null;
+    final autoEnter =
+        isPlaying && !_wifiAskOpen && !_settingsSubpageOpen && !_inPip;
+    unawaited(
+      widget.systemBridge.configureAutoPiP(
+        enabled: autoEnter,
+        isPlaying: isPlaying,
+        hasNext: hasNext,
+        owner: _platformToken,
+      ),
+    );
+    if (_inPip) {
+      unawaited(
+        widget.systemBridge.updatePiPActions(
+          isPlaying: isPlaying,
+          hasNext: hasNext,
+        ),
+      );
+    }
+
+    final (npTitle, npSubtitle) = _nowPlayingLabels();
+    final artworkUrl = DefaultPhonePlayerSystemBridge.resolveArtworkUrl(
+      widget.art ?? _snap.item?.art,
+    );
+    final metaKey = '$npTitle|$npSubtitle|$artworkUrl|$hasNext';
+    if (forceMetadata || metaKey != _lastNowPlayingKey) {
+      _lastNowPlayingKey = metaKey;
+      unawaited(
+        widget.systemBridge.updateNowPlayingMetadata(
+          title: npTitle,
+          subtitle: npSubtitle,
+          artworkUrl: artworkUrl,
+          hasNext: hasNext,
+          hasPrevious: false,
+        ),
+      );
+    }
+  }
+
+  (String, String) _nowPlayingLabels() {
+    final item = _snap.item;
+    if (item == null) return ('正在播放', '');
+    if (item.kind == MediaKind.episode) {
+      final epTitle = item.title.isNotEmpty ? item.title : _titleText();
+      final parts = <String>[];
+      if (item.seriesName != null && item.seriesName!.isNotEmpty) {
+        parts.add(item.seriesName!);
+      }
+      if (item.seasonNumber != null && item.episodeNumber != null) {
+        parts.add('第 ${item.seasonNumber} 季第 ${item.episodeNumber} 集');
+      } else if (item.episodeNumber != null) {
+        parts.add('第 ${item.episodeNumber} 集');
+      }
+      return (epTitle, parts.join(' · '));
+    }
+    return (_titleText(), _subtitleText() ?? '');
   }
 
   static bool _isFrameReady(PlaybackSnapshot s) =>
@@ -495,8 +1129,26 @@ class _PhonePlayerPageState extends State<PhonePlayerPage> {
       if (genChanged || itemChanged || next.phase == PlaybackPhase.failed) {
         _cancelScrub(notify: false);
       }
+      if (next.phase == PlaybackPhase.failed) {
+        PhoneMobilePlaybackPermit.clearPendingLaunchGrant();
+      }
+      if (_cellPillText != null && _cellPillBitrateUnknown) {
+        final bitrate = _resolveCurrentBitrateBps();
+        if (bitrate != null && bitrate > 0) {
+          _cellPillBitrateUnknown = false;
+          _cellPillText = formatMobileNetworkPillText(
+            policy: _mobilePolicy,
+            bitrateBps: bitrate,
+          );
+        }
+      }
     });
     _syncSubtitleCapture(forceReassert: becameReady || genChanged);
+    _syncBackgroundIdleTimer();
+    _syncSystemPlaybackState(forceMetadata: genChanged);
+    if (genChanged && _lastNetwork == PhoneNetworkKind.cellular) {
+      _showCellPill();
+    }
     if (prevPhase != next.phase || becameReady || genChanged) {
       _scheduleAutoHideIfNeeded();
     }
@@ -512,6 +1164,13 @@ class _PhonePlayerPageState extends State<PhonePlayerPage> {
     if (!mounted) return;
     final replacement = _flow.takeReplacementTarget();
     if (replacement != null) {
+      if (!_ensureMobilePlaybackPermitted()) return;
+      if (_permit.allowedOnceForSession) {
+        PhoneMobilePlaybackPermit.armPendingLaunchGrant(
+          replacement.itemId,
+          now: _now(),
+        );
+      }
       final replaced =
           EvPlayer.replaceActiveTarget(context, widget.session, replacement);
       if (!replaced) {
@@ -520,6 +1179,17 @@ class _PhonePlayerPageState extends State<PhonePlayerPage> {
       return;
     }
     _syncCreditsTimer();
+    _syncSystemPlaybackState();
+    if (_cellPillText != null && _cellPillBitrateUnknown) {
+      final bitrate = _resolveCurrentBitrateBps();
+      if (bitrate != null && bitrate > 0) {
+        _cellPillBitrateUnknown = false;
+        _cellPillText = formatMobileNetworkPillText(
+          policy: _mobilePolicy,
+          bitrateBps: bitrate,
+        );
+      }
+    }
     setState(() {});
   }
 
@@ -638,7 +1308,9 @@ class _PhonePlayerPageState extends State<PhonePlayerPage> {
       if (_creditsElapsed >= triggerAt) {
         timer.cancel();
         _creditsTimer = null;
-        unawaited(_flow.creditsElapsed(run, _creditsElapsed));
+        if (_ensureMobilePlaybackPermitted()) {
+          unawaited(_flow.creditsElapsed(run, _creditsElapsed));
+        }
       }
       setState(() {});
     });
@@ -738,10 +1410,28 @@ class _PhonePlayerPageState extends State<PhonePlayerPage> {
   }
 
   void _exitPlayer() {
-    Navigator.maybeOf(context)?.pop();
+    final nav = _playerNavigator ?? (mounted ? Navigator.maybeOf(context) : null);
+    final route = _playerRoute;
+    if (nav == null || !nav.mounted || route == null || !route.isActive) {
+      return;
+    }
+    var passedPlayer = false;
+    nav.popUntil((r) {
+      if (passedPlayer) return true;
+      if (identical(r, route)) {
+        passedPlayer = true;
+        return false;
+      }
+      return false;
+    });
   }
 
   bool _handleBack() {
+    if (_wifiAskOpen) {
+      setState(() => _wifiAskOpen = false);
+      _exitPlayer();
+      return true;
+    }
     if (_panel != _PhonePanelKind.none) {
       setState(() => _panel = _PhonePanelKind.none);
       _scheduleAutoHideIfNeeded();
@@ -1057,11 +1747,14 @@ class _PhonePlayerPageState extends State<PhonePlayerPage> {
     final duration = _snap.duration ?? Duration.zero;
     final title = _titleText();
     final subtitle = _subtitleText();
-    final backdrop = resolveBackdropProvider(widget.art ?? _snap.item?.art);
-    final isFailed = _snap.phase == PlaybackPhase.failed;
-    final isBuffering = _snap.phase == PlaybackPhase.preparing ||
-        _snap.phase == PlaybackPhase.opening ||
-        _snap.phase == PlaybackPhase.buffering;
+    final backdrop = resolveBackdropProvider(widget.art) ??
+        resolveBackdropProvider(_snap.item?.art) ??
+        resolveBackdropProvider(flowState.detail?.card.art);
+    final isFailed = !_sessionClosedForWifiAsk && _snap.phase == PlaybackPhase.failed;
+    final isBuffering = !_sessionClosedForWifiAsk &&
+        (_snap.phase == PlaybackPhase.preparing ||
+            _snap.phase == PlaybackPhase.opening ||
+            _snap.phase == PlaybackPhase.buffering);
     final panelOpen = _panel != _PhonePanelKind.none;
 
     final showSkipIntro = flowState.showSkipIntro(
@@ -1096,7 +1789,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage> {
         : (flowState.rememberedVersionId ?? _snap.mediaSourceId);
 
     return PopScope(
-      canPop: _panel == _PhonePanelKind.none && !_locked,
+      canPop: _panel == _PhonePanelKind.none && !_locked && !_wifiAskOpen,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _handleBack();
       },
@@ -1108,371 +1801,441 @@ class _PhonePlayerPageState extends State<PhonePlayerPage> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              // 1. Video surface
+              // 1. Video surface (unmounted when session closed for Wi-Fi ask so
+              // native Media3VideoView & MediaSession tear down immediately,
+              // replaced by the U3-loading blurred episode backdrop + dark scrim)
               Positioned.fill(
-                child: widget.session.videoSurface(
-                  key: const Key('phone_player_video_surface'),
-                ),
+                child: _sessionClosedForWifiAsk
+                    ? PhonePlayerBlurredBackdrop(
+                        key: const Key('phone_wifi_ask_backdrop'),
+                        backdrop: backdrop,
+                        dimAlpha: 0.55,
+                      )
+                    : widget.session.videoSurface(
+                        key: const Key('phone_player_video_surface'),
+                      ),
               ),
 
-              // 2. Subtitle text layer (when not failed/scrubbing)
-              if (!isFailed && !_scrubbing && _hasFirstFrame)
+              // 2. Subtitle text layer (still shown in PiP with scaled-down font)
+              if (!isFailed && !_sessionClosedForWifiAsk && !_scrubbing && _hasFirstFrame)
                 PhonePlayerSubtitleLayer(
                   primaryText: subTexts.primary,
                   secondaryText: subTexts.secondary,
-                  panelOpen: panelOpen,
-                  controlsVisible: _controlsVisible,
+                  panelOpen: !_inPip && panelOpen,
+                  controlsVisible: !_inPip && _controlsVisible,
+                  compactPip: _inPip,
                 ),
 
-              // 3. Touch gesture layer (always beneath controls & panels)
-              if (!isFailed)
-                Positioned.fill(
-                  key: const Key('phone_player_gesture_slot'),
-                  child: PhonePlayerGestureLayer(
-                    locked: _locked,
-                    scrubbing: _scrubbing,
-                    currentPosition: _snap.position,
-                    duration: duration,
-                    currentVolume: _volume,
-                    currentBrightness: _brightness,
-                    onTap: _handleScreenTap,
-                    onSeekBy: (delta) => unawaited(widget.session.seekBy(delta)),
-                    onScrubStart: (pos) => _gestureScrubSerial = _beginScrub(pos),
-                    onScrubUpdate: (pos) =>
-                        _updateScrub(pos, _gestureScrubSerial),
-                    onScrubEnd: (pos) {
-                      final id = _gestureScrubSerial;
-                      _gestureScrubSerial = null;
-                      _endScrub(pos, id);
-                    },
-                    onScrubCancel: _cancelScrub,
-                    onVolumeChanged: (v) {
-                      _volume = v;
-                      unawaited(widget.platformBridge.setVolume(v));
-                    },
-                    onBrightnessChanged: (b) {
-                      _brightness = b;
-                      unawaited(widget.platformBridge.setBrightness(b));
-                    },
-                    onHudChanged: (hud) => setState(() => _gestureHud = hud),
+              // Everything below is hidden while in PiP window.
+              if (!_inPip) ...[
+                // 3. Touch gesture layer (always beneath controls & panels)
+                if (!isFailed)
+                  Positioned.fill(
+                    key: const Key('phone_player_gesture_slot'),
+                    child: PhonePlayerGestureLayer(
+                      locked: _locked,
+                      scrubbing: _scrubbing,
+                      currentPosition: _snap.position,
+                      duration: duration,
+                      currentVolume: _volume,
+                      currentBrightness: _brightness,
+                      onTap: _handleScreenTap,
+                      onSeekBy: (delta) => unawaited(widget.session.seekBy(delta)),
+                      onScrubStart: (pos) => _gestureScrubSerial = _beginScrub(pos),
+                      onScrubUpdate: (pos) =>
+                          _updateScrub(pos, _gestureScrubSerial),
+                      onScrubEnd: (pos) {
+                        final id = _gestureScrubSerial;
+                        _gestureScrubSerial = null;
+                        _endScrub(pos, id);
+                      },
+                      onScrubCancel: _cancelScrub,
+                      onVolumeChanged: (v) {
+                        _volume = v;
+                        unawaited(widget.platformBridge.setVolume(v));
+                      },
+                      onBrightnessChanged: (b) {
+                        _brightness = b;
+                        unawaited(widget.platformBridge.setBrightness(b));
+                      },
+                      onHudChanged: (hud) => setState(() => _gestureHud = hud),
+                    ),
                   ),
-                ),
 
-              // 4. Gesture HUD (double-tap arc, volume/brightness bar)
-              if (!isFailed && !_scrubbing)
-                Positioned.fill(
-                  child: PhonePlayerGestureHud(state: _gestureHud),
-                ),
-
-              // 5. Buffering / loading overlay
-              if (isBuffering && !isFailed && !_scrubbing)
-                Positioned.fill(
-                  child: PhonePlayerLoadingOverlay(
-                    title: title,
-                    subtitle: subtitle,
-                    bufferPercent: _bufferPercent(),
-                    backdrop: backdrop,
-                    showBackdrop: !_hasFirstFrame,
-                    onBack: _exitPlayer,
+                // 4. Gesture HUD (double-tap arc, volume/brightness bar)
+                if (!isFailed && !_scrubbing)
+                  Positioned.fill(
+                    child: PhonePlayerGestureHud(state: _gestureHud),
                   ),
-                ),
 
-              // 6. Controls overlay (kept mounted during scrubbing—even if buffering starts—
-              // so progress-bar drag never cancels and always settles cleanly on pointer up)
-              if (_controlsVisible &&
-                  !_locked &&
-                  !panelOpen &&
-                  !isFailed &&
-                  (!isBuffering || _scrubbing) &&
-                  _hasFirstFrame)
-                Positioned.fill(
-                  key: const Key('phone_player_controls_slot'),
-                  child: IgnorePointer(
-                    ignoring: _scrubbing,
-                    child: Opacity(
-                      opacity: _scrubbing ? 0.0 : 1.0,
-                      child: PhonePlayerControlsOverlay(
-                        title: title,
-                        subtitle: subtitle,
-                        isPlaying: _snap.phase == PlaybackPhase.playing,
-                        position: _snap.position,
-                        duration: duration,
-                        bufferedUntil: _snap.bufferedUntil,
-                        playbackSpeed: _snap.playbackSpeed,
-                        introRange: _snap.introRange,
-                        showSkipIntro: showSkipIntro,
-                        showCreditsNext: showCreditsNext,
-                        creditsSecondsLeft: creditsSecondsLeft,
-                        creditsProgress: creditsProgress,
-                        onBack: _exitPlayer,
-                        onSubtitles: () => _openPanel(_PhonePanelKind.subtitles),
-                        onAudio: () => _openPanel(_PhonePanelKind.audio),
-                        onPip: () {
-                          _touchControls();
-                          _showToast('画中画将在下一步接入');
-                        },
-                        onLock: () => _toggleLock(true),
-                        onMore: () => _openPanel(_PhonePanelKind.more),
-                        onTogglePlayPause: () {
-                          _touchControls();
-                          if (_snap.phase == PlaybackPhase.playing) {
-                            unawaited(widget.session.pause());
-                          } else {
-                            unawaited(widget.session.resume());
-                          }
-                        },
-                        onSeekBack10: () {
-                          _touchControls();
-                          unawaited(
-                            widget.session.seekBy(const Duration(seconds: -10)),
-                          );
-                        },
-                        onSeekForward10: () {
-                          _touchControls();
-                          unawaited(
-                            widget.session.seekBy(const Duration(seconds: 10)),
-                          );
-                        },
-                        onSpeedTap: () => _openPanel(_PhonePanelKind.speed),
-                        onSkipIntro: () => unawaited(_flow.skipIntro()),
-                        onPlayNext: () => unawaited(
-                          _flow.playNext(creditsRun: flowState.creditsRun),
-                        ),
-                        onDismissCredits: () => unawaited(
-                          _flow.dismissCreditsPrompt(
-                            creditsRun: flowState.creditsRun,
+                // 5. Buffering / loading overlay
+                if (isBuffering && !isFailed && !_scrubbing)
+                  Positioned.fill(
+                    child: PhonePlayerLoadingOverlay(
+                      title: title,
+                      subtitle: subtitle,
+                      bufferPercent: _bufferPercent(),
+                      backdrop: backdrop,
+                      showBackdrop: !_hasFirstFrame,
+                      onBack: _exitPlayer,
+                    ),
+                  ),
+
+                // 6. Controls overlay (kept mounted during scrubbing—even if buffering starts—
+                // so progress-bar drag never cancels and always settles cleanly on pointer up)
+                if (_controlsVisible &&
+                    !_locked &&
+                    !panelOpen &&
+                    !_wifiAskOpen &&
+                    !isFailed &&
+                    (!isBuffering || _scrubbing) &&
+                    _hasFirstFrame)
+                  Positioned.fill(
+                    key: const Key('phone_player_controls_slot'),
+                    child: IgnorePointer(
+                      ignoring: _scrubbing,
+                      child: Opacity(
+                        opacity: _scrubbing ? 0.0 : 1.0,
+                        child: PhonePlayerControlsOverlay(
+                          title: title,
+                          subtitle: subtitle,
+                          isPlaying: _snap.phase == PlaybackPhase.playing,
+                          position: _snap.position,
+                          duration: duration,
+                          bufferedUntil: _snap.bufferedUntil,
+                          playbackSpeed: _snap.playbackSpeed,
+                          introRange: _snap.introRange,
+                          showSkipIntro: showSkipIntro,
+                          showCreditsNext: showCreditsNext,
+                          creditsSecondsLeft: creditsSecondsLeft,
+                          creditsProgress: creditsProgress,
+                          onBack: _exitPlayer,
+                          onSubtitles: () => _openPanel(_PhonePanelKind.subtitles),
+                          onAudio: () => _openPanel(_PhonePanelKind.audio),
+                          onPip: () => unawaited(_enterPipManually()),
+                          onLock: () => _toggleLock(true),
+                          onMore: () => _openPanel(_PhonePanelKind.more),
+                          onTogglePlayPause: () {
+                            _touchControls();
+                            if (_snap.phase == PlaybackPhase.playing) {
+                              unawaited(widget.session.pause());
+                            } else if (_ensureMobilePlaybackPermitted()) {
+                              unawaited(widget.session.resume());
+                            }
+                          },
+                          onSeekBack10: () {
+                            _touchControls();
+                            unawaited(
+                              widget.session.seekBy(const Duration(seconds: -10)),
+                            );
+                          },
+                          onSeekForward10: () {
+                            _touchControls();
+                            unawaited(
+                              widget.session.seekBy(const Duration(seconds: 10)),
+                            );
+                          },
+                          onSpeedTap: () => _openPanel(_PhonePanelKind.speed),
+                          onSkipIntro: () => unawaited(_flow.skipIntro()),
+                          onPlayNext: () {
+                            if (!_ensureMobilePlaybackPermitted()) return;
+                            unawaited(
+                              _flow.playNext(creditsRun: flowState.creditsRun),
+                            );
+                          },
+                          onDismissCredits: () => unawaited(
+                            _flow.dismissCreditsPrompt(
+                              creditsRun: flowState.creditsRun,
+                            ),
                           ),
+                          onTapSeek: _handleTapSeek,
+                          onScrubStart: (pos) => _barScrubSerial = _beginScrub(pos),
+                          onScrubUpdate: (pos) =>
+                              _updateScrub(pos, _barScrubSerial),
+                          onScrubEnd: (pos) {
+                            final id = _barScrubSerial;
+                            _barScrubSerial = null;
+                            _endScrub(pos, id);
+                          },
                         ),
-                        onTapSeek: _handleTapSeek,
-                        onScrubStart: (pos) => _barScrubSerial = _beginScrub(pos),
-                        onScrubUpdate: (pos) =>
-                            _updateScrub(pos, _barScrubSerial),
-                        onScrubEnd: (pos) {
-                          final id = _barScrubSerial;
-                          _barScrubSerial = null;
-                          _endScrub(pos, id);
-                        },
                       ),
                     ),
                   ),
-                ),
 
-              // 7. Floating skip-intro / next-episode pill when controls are hidden
-              if (!_controlsVisible && !isFailed && !isBuffering)
-                PhonePlayerFloatingPrompt(
-                  showSkipIntro: showSkipIntro,
-                  showCreditsNext: showCreditsNext,
-                  creditsSecondsLeft: creditsSecondsLeft,
-                  creditsProgress: creditsProgress,
-                  onSkipIntro: () => unawaited(_flow.skipIntro()),
-                  onPlayNext: () => unawaited(
-                    _flow.playNext(creditsRun: flowState.creditsRun),
-                  ),
-                  onDismissCredits: () => unawaited(
-                    _flow.dismissCreditsPrompt(
-                      creditsRun: flowState.creditsRun,
+                // 7. Floating skip-intro / next-episode pill when controls are hidden
+                if (!_controlsVisible && !_wifiAskOpen && !isFailed && !isBuffering)
+                  PhonePlayerFloatingPrompt(
+                    showSkipIntro: showSkipIntro,
+                    showCreditsNext: showCreditsNext,
+                    creditsSecondsLeft: creditsSecondsLeft,
+                    creditsProgress: creditsProgress,
+                    onSkipIntro: () => unawaited(_flow.skipIntro()),
+                    onPlayNext: () {
+                      if (!_ensureMobilePlaybackPermitted()) return;
+                      unawaited(
+                        _flow.playNext(creditsRun: flowState.creditsRun),
+                      );
+                    },
+                    onDismissCredits: () => unawaited(
+                      _flow.dismissCreditsPrompt(
+                        creditsRun: flowState.creditsRun,
+                      ),
                     ),
                   ),
-                ),
 
-              // 8. Scrubbing overlay (U3-seek)
-              if (_scrubbing && !isFailed)
-                Positioned.fill(
-                  child: PhonePlayerSeekOverlay(
-                    title: title,
-                    subtitle: subtitle,
-                    targetPosition: _scrubTarget,
-                    delta: _scrubTarget - _scrubOrigin,
-                    duration: duration,
-                    bufferedUntil: _snap.bufferedUntil,
-                    introRange: _snap.introRange,
-                    thumbnail: _scrubThumb,
-                    onBack: _exitPlayer,
-                  ),
-                ),
-
-              // 9. Lock-screen unlock button
-              if (_locked && !isFailed)
-                PhonePlayerLockOverlay(
-                  visible: _lockHintVisible,
-                  onUnlock: () => _toggleLock(false),
-                ),
-
-              // 10. Right-side panels (Tracks / More / Speed)
-              if (panelOpen && !isFailed) ...[
-                // Dim & tap-to-dismiss scrim
-                Positioned.fill(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onTap: () {
-                      setState(() => _panel = _PhonePanelKind.none);
-                      _scheduleAutoHideIfNeeded();
-                    },
-                    child: const ColoredBox(
-                      color: Color.fromRGBO(0, 0, 0, 0.35),
+                // 8. Scrubbing overlay (U3-seek)
+                if (_scrubbing && !isFailed)
+                  Positioned.fill(
+                    child: PhonePlayerSeekOverlay(
+                      title: title,
+                      subtitle: subtitle,
+                      targetPosition: _scrubTarget,
+                      delta: _scrubTarget - _scrubOrigin,
+                      duration: duration,
+                      bufferedUntil: _snap.bufferedUntil,
+                      introRange: _snap.introRange,
+                      thumbnail: _scrubThumb,
+                      onBack: _exitPlayer,
                     ),
                   ),
-                ),
-                if (_panel == _PhonePanelKind.subtitles ||
-                    _panel == _PhonePanelKind.audio)
-                  PhonePlayerTracksPanel(
-                    initialTab: _panel == _PhonePanelKind.audio
-                        ? PhoneTracksTab.audio
-                        : PhoneTracksTab.subtitles,
-                    subtitlesOff: tracksState.subtitlesOff,
-                    subtitleRows: [
-                      for (final row in tracksState.subtitleRows)
-                        PhoneTrackRowData(
-                          id: row.track.id,
-                          title: row.title.semanticLabel,
-                          meta: _subtitleSourceMeta(row),
-                          selected: row.selected,
-                          isAi: row.track.source == PlaybackTrackSource.ai,
-                          saveFailed:
-                              row.subtitleState?.save == SubtitleSaveState.failed,
-                        ),
-                    ],
-                    audioRows: [
-                      for (final row in tracksState.audioRows)
-                        PhoneTrackRowData(
-                          id: row.track.id,
-                          title: row.title.semanticLabel,
-                          meta: _audioMeta(row),
-                          selected: row.selected,
-                        ),
-                    ],
-                    aiRow: _buildAiRowData(tracksState),
-                    showOverlayToggle: tracksState.canOverlay ||
-                        !tracksState.secondaryOff,
-                    overlayEnabled: !tracksState.secondaryOff,
-                    overlayLabel: _overlayLabel(tracksState),
-                    showSearchEntry: tracksState.hasSubtitlePanel,
-                    defaultSearchQuery: tracksState.defaultQuery,
-                    searchPending:
-                        tracksState.operation(TrackAction.search).pending,
-                    searchError:
-                        tracksState.operation(TrackAction.search).error,
-                    searchGroups: tracksState.searchGroups,
-                    useCandidatePending:
-                        tracksState.operation(TrackAction.useCandidate).pending,
-                    useCandidateError:
-                        tracksState.operation(TrackAction.useCandidate).error,
-                    noticeMessage: tracksState.subtitleSelectionNotice?.message,
-                    onSelectSubtitle: (id) =>
-                        unawaited(_tracks.selectSubtitle(id)),
-                    onSelectAudio: (id) => unawaited(_tracks.selectAudio(id)),
-                    onToggleOverlay: _handleToggleOverlay,
-                    onAiTap: _handleAiRowTap,
-                    onRetrySave: (id) => unawaited(_tracks.retrySave(id)),
-                    onSearch: (q) => unawaited(_tracks.search(q)),
-                    onUseCandidate: (c) => unawaited(_tracks.useCandidate(c)),
-                  )
-                else
-                  PhonePlayerMorePanel(
-                    initialSection: _panel == _PhonePanelKind.speed
-                        ? PhoneMoreSection.speed
-                        : PhoneMoreSection.menu,
-                    currentItemId: flowState.itemId,
-                    playbackSpeed: _snap.playbackSpeed,
-                    hasEpisodes: flowState.hasEpisodes,
-                    seasons: flowState.seasons,
-                    seasonIndex: flowState.seasonIndex,
-                    episodes: flowState.episodes,
-                    loadingEpisodes: flowState.loadingEpisodes,
-                    episodesError: flowState.episodesError,
-                    chapters: flowState.chapters,
-                    activeChapterIndex: flowState.activeChapterIndex,
-                    people: flowState.people,
-                    loadingPeople: flowState.loadingPeople,
-                    peopleError: flowState.peopleError,
-                    selectedPerson: flowState.person,
-                    personDetail: flowState.personDetail,
-                    loadingPerson: flowState.loadingPerson,
-                    personError: flowState.personError,
-                    versions: versions,
-                    selectedVersionId: resolvedVersionId,
-                    onLoadEpisodes: () => unawaited(_flow.loadEpisodes()),
-                    onSelectSeason: (i) => unawaited(_flow.selectSeason(i)),
-                    onPlayEpisode: (ep) {
-                      setState(() => _panel = _PhonePanelKind.none);
-                      unawaited(_flow.playEpisode(ep));
-                    },
-                    onSeekChapter: (ch) {
-                      setState(() => _panel = _PhonePanelKind.none);
-                      unawaited(_flow.seekChapter(ch));
-                    },
-                    onLoadCast: () => unawaited(_flow.loadCast()),
-                    onLoadPerson: (p) => unawaited(_flow.loadPerson(p)),
-                    onClosePerson: _flow.closePerson,
-                    onPlayPersonWork: (w) => unawaited(_flow.playPersonWork(w)),
-                    onSelectSpeed: (s) {
-                      setState(() => _panel = _PhonePanelKind.none);
-                      unawaited(widget.session.setPlaybackSpeed(s));
-                      _scheduleAutoHideIfNeeded();
-                    },
-                    onFromBeginning: () {
-                      setState(() => _panel = _PhonePanelKind.none);
-                      unawaited(widget.session.seek(Duration.zero));
-                      _scheduleAutoHideIfNeeded();
-                    },
-                    onSelectVersion: (v) {
-                      setState(() => _panel = _PhonePanelKind.none);
-                      unawaited(_flow.rememberVersion(v));
-                      final next = PlayerFlowLogic.resumeTarget(
-                        _snap.target,
-                        mediaSourceId: v.id,
-                      );
-                      final replaced = EvPlayer.replaceActiveTarget(
-                        context,
-                        widget.session,
-                        next,
-                      );
-                      if (!replaced) {
-                        Navigator.maybeOf(context)?.pop<PlayTarget>(next);
-                      }
-                    },
-                  ),
-              ],
 
-              // 11. Error overlay (U3-error)
-              if (isFailed)
-                Positioned.fill(
-                  child: PhonePlayerErrorOverlay(
-                    title: title,
-                    subtitle: subtitle,
-                    reason: _snap.failure?.reason ?? '无法播放此视频，请稍后重试',
-                    backdrop: backdrop,
-                    onRetry: () => unawaited(widget.session.retryOpen()),
-                    onBack: _exitPlayer,
+                // 9. Lock-screen unlock button
+                if (_locked && !isFailed)
+                  PhonePlayerLockOverlay(
+                    visible: _lockHintVisible,
+                    onUnlock: () => _toggleLock(false),
                   ),
-                ),
 
-              // 12. Transient toast (PiP placeholder / action feedback)
-              if (_toastMessage != null)
-                Positioned(
-                  top: 20,
-                  left: 0,
-                  right: 0,
-                  child: Center(
-                    child: IgnorePointer(
-                      child: PhonePlayerGlass(
-                        height: 44,
-                        borderRadius: 22,
-                        color: const Color.fromRGBO(28, 28, 33, 0.76),
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                        child: Center(
-                          child: Text(
-                            _toastMessage!,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              color: Color(0xFFF5F5F7),
+                // 10. Right-side panels (Tracks / More / Speed)
+                if (panelOpen && !isFailed) ...[
+                  // Dim & tap-to-dismiss scrim
+                  Positioned.fill(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onTap: () {
+                        setState(() => _panel = _PhonePanelKind.none);
+                        _scheduleAutoHideIfNeeded();
+                      },
+                      child: const ColoredBox(
+                        color: Color.fromRGBO(0, 0, 0, 0.35),
+                      ),
+                    ),
+                  ),
+                  if (_panel == _PhonePanelKind.subtitles ||
+                      _panel == _PhonePanelKind.audio)
+                    PhonePlayerTracksPanel(
+                      initialTab: _panel == _PhonePanelKind.audio
+                          ? PhoneTracksTab.audio
+                          : PhoneTracksTab.subtitles,
+                      subtitlesOff: tracksState.subtitlesOff,
+                      subtitleRows: [
+                        for (final row in tracksState.subtitleRows)
+                          PhoneTrackRowData(
+                            id: row.track.id,
+                            title: row.title.semanticLabel,
+                            meta: _subtitleSourceMeta(row),
+                            selected: row.selected,
+                            isAi: row.track.source == PlaybackTrackSource.ai,
+                            saveFailed:
+                                row.subtitleState?.save == SubtitleSaveState.failed,
+                          ),
+                      ],
+                      audioRows: [
+                        for (final row in tracksState.audioRows)
+                          PhoneTrackRowData(
+                            id: row.track.id,
+                            title: row.title.semanticLabel,
+                            meta: _audioMeta(row),
+                            selected: row.selected,
+                          ),
+                      ],
+                      aiRow: _buildAiRowData(tracksState),
+                      showOverlayToggle: tracksState.canOverlay ||
+                          !tracksState.secondaryOff,
+                      overlayEnabled: !tracksState.secondaryOff,
+                      overlayLabel: _overlayLabel(tracksState),
+                      showSearchEntry: tracksState.hasSubtitlePanel,
+                      defaultSearchQuery: tracksState.defaultQuery,
+                      searchPending:
+                          tracksState.operation(TrackAction.search).pending,
+                      searchError:
+                          tracksState.operation(TrackAction.search).error,
+                      searchGroups: tracksState.searchGroups,
+                      useCandidatePending:
+                          tracksState.operation(TrackAction.useCandidate).pending,
+                      useCandidateError:
+                          tracksState.operation(TrackAction.useCandidate).error,
+                      noticeMessage: tracksState.subtitleSelectionNotice?.message,
+                      onSelectSubtitle: (id) =>
+                          unawaited(_tracks.selectSubtitle(id)),
+                      onSelectAudio: (id) => unawaited(_tracks.selectAudio(id)),
+                      onToggleOverlay: _handleToggleOverlay,
+                      onAiTap: _handleAiRowTap,
+                      onRetrySave: (id) => unawaited(_tracks.retrySave(id)),
+                      onSearch: (q) => unawaited(_tracks.search(q)),
+                      onUseCandidate: (c) => unawaited(_tracks.useCandidate(c)),
+                    )
+                  else
+                    PhonePlayerMorePanel(
+                      initialSection: _panel == _PhonePanelKind.speed
+                          ? PhoneMoreSection.speed
+                          : PhoneMoreSection.menu,
+                      currentItemId: flowState.itemId,
+                      playbackSpeed: _snap.playbackSpeed,
+                      hasEpisodes: flowState.hasEpisodes,
+                      seasons: flowState.seasons,
+                      seasonIndex: flowState.seasonIndex,
+                      episodes: flowState.episodes,
+                      loadingEpisodes: flowState.loadingEpisodes,
+                      episodesError: flowState.episodesError,
+                      chapters: flowState.chapters,
+                      activeChapterIndex: flowState.activeChapterIndex,
+                      people: flowState.people,
+                      loadingPeople: flowState.loadingPeople,
+                      peopleError: flowState.peopleError,
+                      selectedPerson: flowState.person,
+                      personDetail: flowState.personDetail,
+                      loadingPerson: flowState.loadingPerson,
+                      personError: flowState.personError,
+                      versions: versions,
+                      selectedVersionId: resolvedVersionId,
+                      onLoadEpisodes: () => unawaited(_flow.loadEpisodes()),
+                      onSelectSeason: (i) => unawaited(_flow.selectSeason(i)),
+                      onPlayEpisode: (ep) {
+                        setState(() => _panel = _PhonePanelKind.none);
+                        if (!_ensureMobilePlaybackPermitted()) return;
+                        unawaited(_flow.playEpisode(ep));
+                      },
+                      onSeekChapter: (ch) {
+                        setState(() => _panel = _PhonePanelKind.none);
+                        unawaited(_flow.seekChapter(ch));
+                      },
+                      onLoadCast: () => unawaited(_flow.loadCast()),
+                      onLoadPerson: (p) => unawaited(_flow.loadPerson(p)),
+                      onClosePerson: _flow.closePerson,
+                      onPlayPersonWork: (w) {
+                        if (!_ensureMobilePlaybackPermitted()) return;
+                        unawaited(_flow.playPersonWork(w));
+                      },
+                      onSelectSpeed: (s) {
+                        setState(() => _panel = _PhonePanelKind.none);
+                        unawaited(widget.session.setPlaybackSpeed(s));
+                        _scheduleAutoHideIfNeeded();
+                      },
+                      onFromBeginning: () {
+                        setState(() => _panel = _PhonePanelKind.none);
+                        unawaited(widget.session.seek(Duration.zero));
+                        _scheduleAutoHideIfNeeded();
+                      },
+                      onSelectVersion: (v) {
+                        setState(() => _panel = _PhonePanelKind.none);
+                        if (!_ensureMobilePlaybackPermitted()) return;
+                        unawaited(_flow.rememberVersion(v));
+                        final next = PlayerFlowLogic.resumeTarget(
+                          _snap.target,
+                          mediaSourceId: v.id,
+                        );
+                        if (_permit.allowedOnceForSession) {
+                          PhoneMobilePlaybackPermit.armPendingLaunchGrant(
+                            next.itemId,
+                            now: _now(),
+                          );
+                        }
+                        final replaced = EvPlayer.replaceActiveTarget(
+                          context,
+                          widget.session,
+                          next,
+                        );
+                        if (!replaced) {
+                          Navigator.maybeOf(context)?.pop<PlayTarget>(next);
+                        }
+                      },
+                    ),
+                ],
+
+                // 11. Error overlay (U3-error)
+                if (isFailed)
+                  Positioned.fill(
+                    child: PhonePlayerErrorOverlay(
+                      title: title,
+                      subtitle: subtitle,
+                      reason: _snap.failure?.reason ?? '无法播放此视频，请稍后重试',
+                      backdrop: backdrop,
+                      onRetry: () => unawaited(widget.session.retryOpen()),
+                      onBack: _exitPlayer,
+                    ),
+                  ),
+
+                // 12. Mobile-network reminder pill (U6-cell-pill)
+                // Hidden while the Wi-Fi-only ask sheet is open (the sheet itself
+                // shows the same network + traffic info and avoids overlapping).
+                if (_cellPillText != null && !isFailed && !_wifiAskOpen)
+                  Positioned(
+                    top: 20,
+                    left: 20,
+                    right: 20,
+                    child: Center(
+                      child: PhoneCellPill(
+                        text: _cellPillText!,
+                        onChangePolicy: () =>
+                            unawaited(_openMobileNetSettingsFromPlayer()),
+                      ),
+                    ),
+                  ),
+
+                // 13. Mid-playback Wi-Fi-only switch prompt (U6-wifi-only)
+                if (_wifiAskOpen && !isFailed)
+                  Positioned.fill(
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 390),
+                        child: PhonePlayerGlass(
+                          borderRadius: 24,
+                          color: const Color.fromRGBO(30, 30, 35, 0.90),
+                          padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+                          child: PhoneWifiAskSheetContent(
+                            data: PhoneWifiAskSheetData(
+                              playAnywayLabel: formatWifiOnlyPlayAnywayLabel(
+                                _resolveCurrentBitrateBps(),
+                              ),
+                            ),
+                            onPlayAnyway: _handleWifiAskPlayAnyway,
+                            onQueueDownload: () =>
+                                unawaited(_handleWifiAskQueueDownload()),
+                            onCancel: _handleWifiAskCancel,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                // 14. Transient toast (action feedback)
+                if (_toastMessage != null)
+                  Positioned(
+                    top: _cellPillText != null ? 76 : 20,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: IgnorePointer(
+                        child: PhonePlayerGlass(
+                          height: 44,
+                          borderRadius: 22,
+                          color: const Color.fromRGBO(28, 28, 33, 0.76),
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          child: Center(
+                            child: Text(
+                              _toastMessage!,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                color: Color(0xFFF5F5F7),
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
+              ],
             ],
           ),
         ),

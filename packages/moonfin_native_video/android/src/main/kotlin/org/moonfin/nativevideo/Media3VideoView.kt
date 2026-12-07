@@ -2503,7 +2503,32 @@ class Media3VideoView(
             .build()
     }
 
+    /**
+     * Called on the main thread when the phone's active default network drops
+     * off Wi-Fi/Ethernet under wifiOnly without a viewing permit while a media
+     * session is active (playing or paused and potentially still buffering).
+     */
+    fun pauseForPhoneMobileNetworkPolicy(networkKind: String) {
+        if (!TvDeviceDetector.isConfirmedPhoneOrTablet(context)) return
+        if (isDisposed || isPlayerReleased || isDisposedByFlutter) return
+        if (player.currentMediaItem == null || player.playbackState == Player.STATE_IDLE) return
+        val wasActivePlayback = player.playWhenReady || player.isPlaying
+        val reason = if (wasActivePlayback) "活跃播放因切网暂停" else "暂停中因切网停流"
+        android.util.Log.i("EmbyViewPhonePermit", "$reason | network=$networkKind")
+        requestPlayback(false)
+        player.stop()
+        Media3Bridge.emitEvent(
+            mapOf(
+                "event" to "activityAction",
+                "action" to "networkBlocked",
+            ),
+        )
+    }
+
     private fun requestPlayback(playWhenReady: Boolean) {
+        if (playWhenReady && Media3Bridge.shouldBlockPhonePlayback(context, logReason = "播放请求被拒")) {
+            return
+        }
         if (!playWhenReady) endDisplayModeSwitchRecovery()
         rateSession.requestPlayback(playWhenReady)
         if (rateSession.correctionHolding) {
@@ -3331,7 +3356,9 @@ class Media3VideoView(
                 }
 
                 "appPaused" -> {
-                    if (currentMediaType != "audio") {
+                    // Phone keeps ExoPlayer + MediaSession alive in background for lockscreen
+                    // and audio-only background playback; TV retains its original release behavior.
+                    if (currentMediaType != "audio" && !TvDeviceDetector.isConfirmedPhoneOrTablet(context)) {
                         forceReleasePlayer()
                     }
                     result.success(null)
@@ -5652,6 +5679,24 @@ class Media3VideoView(
     private fun prepareCurrentSource(startPositionMs: Long, playWhenReady: Boolean) {
         correctionProgress.reset()
         val url = currentUrl ?: return
+        if (TvDeviceDetector.isConfirmedPhoneOrTablet(context) &&
+            Media3Bridge.evaluatePhonePlaybackPermit(context) == PhonePlaybackPermitDecision.BLOCK_AND_STOP
+        ) {
+            android.util.Log.i(
+                "EmbyViewPhonePermit",
+                "新媒体准备因切网拦截 | network=${Media3Bridge.describeActiveNetwork(context)}",
+            )
+            player.playWhenReady = false
+            player.stop()
+            Media3Bridge.emitEvent(
+                mapOf(
+                    "event" to "activityAction",
+                    "action" to "networkBlocked",
+                ),
+            )
+            emitState()
+            return
+        }
         // Rebuilding may change Media3 track-group IDs. Retry the existing
         // primary choice when the replacement tracks become available.
         rememberTrackOverridesForSourceRebuild()

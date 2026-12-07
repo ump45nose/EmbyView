@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/common.dart';
+import '../network/phone_cell_pill.dart';
 import '../player/phone_player_controls.dart';
 import '../player/phone_player_gestures.dart';
 import '../player/phone_player_panels.dart';
@@ -196,6 +197,50 @@ void registerW31PlayerPreviews() {
         subtitle: _kSubtitle,
         reason: '直连地址过期 · 403 · 已重取 1 次',
         backdrop: _fixtureImage('b', '60077'),
+      ),
+    ),
+    landscape: true,
+  );
+
+  registerPhonePreview(
+    'player',
+    'cell-pill',
+    (_) => ColoredBox(
+      color: const Color(0xFF000000),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          _videoFrame(id: '60734'),
+          const IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: [0.0, 0.30, 0.58, 1.0],
+                  colors: [
+                    Color.fromRGBO(0, 0, 0, 0.31),
+                    Color.fromRGBO(0, 0, 0, 0.0),
+                    Color.fromRGBO(0, 0, 0, 0.0),
+                    Color.fromRGBO(0, 0, 0, 0.36),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const Positioned(
+            top: 20,
+            left: 20,
+            right: 20,
+            child: Center(
+              child: PhoneCellPill(text: '移动网络 · 原画 · 约 6.3 GB / 时'),
+            ),
+          ),
+          const PhonePlayerSubtitleLayer(
+            primaryText: '我们得谈谈。',
+            secondaryText: 'We need to talk.',
+          ),
+        ],
       ),
     ),
     landscape: true,

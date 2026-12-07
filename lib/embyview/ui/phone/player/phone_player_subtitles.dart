@@ -15,12 +15,14 @@ class PhonePlayerSubtitleLayer extends StatelessWidget {
     this.secondaryText,
     this.panelOpen = false,
     this.controlsVisible = false,
+    this.compactPip = false,
   });
 
   final String? primaryText;
   final String? secondaryText;
   final bool panelOpen;
   final bool controlsVisible;
+  final bool compactPip;
 
   static final RegExp _assTagRe = RegExp(r'\{[^}]*\}');
   static final RegExp _htmlTagRe = RegExp(r'<[^>]+>');
@@ -138,16 +140,16 @@ class PhonePlayerSubtitleLayer extends StatelessWidget {
       ),
     ];
 
-    final primarySize = panelOpen ? 20.0 : 22.0;
-    const secondarySize = 18.0; // >= 18px floor
+    final primarySize = compactPip ? 11.0 : (panelOpen ? 20.0 : 22.0);
+    final secondarySize = compactPip ? 9.5 : 18.0;
 
     return AnimatedPositioned(
       key: const Key('phone_player_subtitles'),
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
-      left: 20,
-      right: panelOpen ? 380 : 20,
-      bottom: controlsVisible ? 98 : 34,
+      left: compactPip ? 8 : 20,
+      right: compactPip ? 8 : (panelOpen ? 380 : 20),
+      bottom: compactPip ? 8 : (controlsVisible ? 98 : 34),
       child: IgnorePointer(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -157,7 +159,7 @@ class PhonePlayerSubtitleLayer extends StatelessWidget {
                 primaryText!,
                 key: const Key('phone_player_subtitle_primary'),
                 textAlign: TextAlign.center,
-                maxLines: 3,
+                maxLines: compactPip ? 2 : 3,
                 overflow: TextOverflow.ellipsis,
                 style: theme
                     .bodyStyle(
@@ -174,7 +176,7 @@ class PhonePlayerSubtitleLayer extends StatelessWidget {
                 secondaryText!,
                 key: const Key('phone_player_subtitle_secondary'),
                 textAlign: TextAlign.center,
-                maxLines: 2,
+                maxLines: compactPip ? 1 : 2,
                 overflow: TextOverflow.ellipsis,
                 style: theme
                     .bodyStyle(

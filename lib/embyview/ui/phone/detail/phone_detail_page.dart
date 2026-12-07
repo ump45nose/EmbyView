@@ -5,6 +5,7 @@ import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
 import '../kit/phone_widgets.dart';
+import '../network/phone_wifi_ask_sheet.dart';
 import '../shell/phone_shell.dart';
 
 enum PhoneEpisodeDownloadState { none, downloading, downloaded }
@@ -963,66 +964,16 @@ class _WifiAskSheetContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = EvTheme.of(context);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            EvIcon(
-              EvIcons.cell,
-              size: 30,
-              color: PhoneColors.warning(theme),
-              active: true,
-              accentColor: PhoneColors.warning(theme),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    ask.title,
-                    style: PhoneText.body(theme, size: 20, weight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    ask.subtitle,
-                    style: PhoneText.meta(theme, size: 15),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 22),
-        PhoneButton(
-          label: ask.playAnywayLabel,
-          icon: EvIcons.play,
-          height: PhoneMetrics.buttonLargeHeight,
-          expand: true,
-          style: PhoneButtonStyle.primary,
-          onTap: onPlayAnyway,
-        ),
-        const SizedBox(height: 10),
-        PhoneButton(
-          label: ask.queueDownloadLabel,
-          icon: EvIcons.download,
-          height: PhoneMetrics.buttonLargeHeight,
-          expand: true,
-          style: PhoneButtonStyle.secondary,
-          onTap: onQueueDownload,
-        ),
-        const SizedBox(height: 10),
-        PhoneButton(
-          label: '取消',
-          height: PhoneMetrics.buttonLargeHeight,
-          expand: true,
-          style: PhoneButtonStyle.plain,
-          onTap: onCancel,
-        ),
-      ],
+    return PhoneWifiAskSheetContent(
+      data: PhoneWifiAskSheetData(
+        title: ask.title,
+        subtitle: ask.subtitle,
+        playAnywayLabel: ask.playAnywayLabel,
+        queueDownloadLabel: ask.queueDownloadLabel,
+      ),
+      onPlayAnyway: onPlayAnyway,
+      onQueueDownload: onQueueDownload,
+      onCancel: onCancel,
     );
   }
 }

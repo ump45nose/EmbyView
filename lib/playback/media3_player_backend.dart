@@ -1816,6 +1816,21 @@ class Media3PlayerBackend extends PlayerBackend
     });
   }
 
+  /// Phone-only native playback permit state (policy + once-grant + closed).
+  /// Native Media3 checks live ConnectivityManager when play is requested.
+  /// TV never calls this method.
+  Future<void> setPhonePlaybackPermitState({
+    required bool wifiOnly,
+    required bool allowedOnce,
+    required bool sessionClosed,
+  }) async {
+    await _invoke<void>('setPhonePlaybackPermitState', {
+      'wifiOnly': wifiOnly,
+      'allowedOnce': allowedOnce,
+      'sessionClosed': sessionClosed,
+    });
+  }
+
   @override
   Future<void> setAudioTrack(int index) async {
     await _invoke<void>('setAudioTrack', {'index': index});

@@ -1066,8 +1066,10 @@ class PhonePlayerSeekOverlay extends StatelessWidget {
 }
 
 /// Blurred backdrop helper for loading and error overlays.
-class _PlayerBlurredBackdrop extends StatelessWidget {
-  const _PlayerBlurredBackdrop({
+/// Blurred backdrop + dark scrim matching `U3-loading` / `U3-error` / `U6-wifi-only`.
+class PhonePlayerBlurredBackdrop extends StatelessWidget {
+  const PhonePlayerBlurredBackdrop({
+    super.key,
     this.backdrop,
     required this.dimAlpha,
   });
@@ -1219,7 +1221,7 @@ class PhonePlayerLoadingOverlay extends StatelessWidget {
       children: [
         if (showBackdrop)
           Positioned.fill(
-            child: _PlayerBlurredBackdrop(backdrop: backdrop, dimAlpha: 0.55),
+            child: PhonePlayerBlurredBackdrop(backdrop: backdrop, dimAlpha: 0.55),
           )
         else
           const ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.35)),
@@ -1284,7 +1286,7 @@ class PhonePlayerErrorOverlay extends StatelessWidget {
       fit: StackFit.expand,
       children: [
         Positioned.fill(
-          child: _PlayerBlurredBackdrop(backdrop: backdrop, dimAlpha: 0.60),
+          child: PhonePlayerBlurredBackdrop(backdrop: backdrop, dimAlpha: 0.60),
         ),
         Positioned(
           left: 0,
@@ -1468,9 +1470,11 @@ class PhonePlayerLockOverlay extends StatelessWidget {
 }
 
 /// Resolves an [ImageProvider] from [CardArtwork] for blurred backdrops.
+/// Prefers Backdrop (`backdrops` / `stage`), then Primary (`landscape` / `poster`).
 ImageProvider<Object>? resolveBackdropProvider(CardArtwork? art) {
   if (art == null) return null;
   if (art.backdrops.isNotEmpty) return art.backdrops.first.image;
+  if (art.stage.layers.isNotEmpty) return art.stage.layers.first.source.image;
   if (art.landscape.layers.isNotEmpty) return art.landscape.layers.first.source.image;
   if (art.poster.layers.isNotEmpty) return art.poster.layers.first.source.image;
   return null;

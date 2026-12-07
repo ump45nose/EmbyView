@@ -45,8 +45,22 @@ class PlaybackLifecycleHandler with WidgetsBindingObserver {
     _screenLocked = locked;
   }
 
-  PlaybackLifecycleHandler(this._manager) {
+  PlaybackLifecycleHandler(
+    this._manager, {
+    bool Function()? isAndroidPhoneBackgroundKeepAlive,
+  }) : _isAndroidPhoneBackgroundKeepAliveOverride =
+           isAndroidPhoneBackgroundKeepAlive {
     WidgetsBinding.instance.addObserver(this);
+  }
+
+  final bool Function()? _isAndroidPhoneBackgroundKeepAliveOverride;
+
+  bool _isAndroidPhoneBackgroundKeepAlive() {
+    final override = _isAndroidPhoneBackgroundKeepAliveOverride;
+    if (override != null) return override();
+    return PlatformDetection.isAndroid &&
+        !PlatformDetection.isTV &&
+        _manager.backend is Media3PlayerBackend;
   }
 
   @override
@@ -69,6 +83,12 @@ class PlaybackLifecycleHandler with WidgetsBindingObserver {
       }
     }
     if (isAudio) {
+      return;
+    }
+    // Android phone keeps the Media3 playback session alive in background
+    // (PiP, lockscreen, notification controls). Trust the live session state on
+    // return instead of saving/restoring pre-background position or play state.
+    if (_isAndroidPhoneBackgroundKeepAlive()) {
       return;
     }
     switch (state) {

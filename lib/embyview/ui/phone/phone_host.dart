@@ -11,7 +11,12 @@ import '../theme/ev_theme.dart';
 import 'detail/phone_detail_view.dart';
 import 'downloads/phone_downloads_page.dart';
 import 'home/phone_home_view.dart';
+import 'kit/phone_metrics.dart';
+import 'kit/phone_widgets.dart';
+import 'network/phone_mobile_network.dart';
+import 'network/phone_wifi_ask_sheet.dart';
 import 'search/phone_search_page.dart';
+import 'settings/phone_settings_view.dart';
 import 'shell/phone_shell.dart';
 import 'wall/phone_wall_view.dart';
 
@@ -40,6 +45,14 @@ final class _PhoneDetailRoute extends _PhoneRoute {
   final String itemId;
 }
 
+final class _PhoneSettingsRoute extends _PhoneRoute {
+  const _PhoneSettingsRoute();
+}
+
+final class _PhoneMobileNetRoute extends _PhoneRoute {
+  const _PhoneMobileNetRoute();
+}
+
 /// Top-level phone host for EmbyView Android phone (and macOS forced phone mode).
 /// Owns a single [HomeCache], manages tab/push navigation, locks orientation to
 /// portrait while browsing (unlocking during playback and restoring on return).
@@ -49,11 +62,15 @@ class EvPhoneHost extends StatefulWidget {
     required this.services,
     this.initialRoute,
     this.child,
+    this.networkMonitor,
+    this.downloadQueue,
   });
 
   final EmbyViewServices services;
   final String? initialRoute;
   final Widget? child;
+  final PhoneNetworkMonitor? networkMonitor;
+  final PhoneDownloadQueue? downloadQueue;
 
   @override
   State<EvPhoneHost> createState() => _EvPhoneHostState();
@@ -66,6 +83,15 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   List<ZoneTile> _zones = const [];
   String? _lastZoneId;
   Object? _menuToken;
+  PlayTarget? _pendingWifiTarget;
+  CardArtwork? _pendingWifiArt;
+  String? _hostToast;
+  Timer? _hostToastTimer;
+
+  PhoneNetworkMonitor get _networkMonitor =>
+      widget.networkMonitor ?? ConnectivityPhoneNetworkMonitor.shared;
+  PhoneDownloadQueue get _downloadQueue =>
+      widget.downloadQueue ?? StubPhoneDownloadQueue.shared;
 
   @override
   void initState() {
@@ -81,6 +107,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   void didUpdateWidget(EvPhoneHost oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.services.sessionId != widget.services.sessionId) {
+      PhoneMobilePlaybackPermit.clearPendingLaunchGrant();
       _homeCache.clear();
       _stack.clear();
       _zones = const [];
@@ -91,6 +118,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
 
   @override
   void dispose() {
+    _hostToastTimer?.cancel();
     if (_menuToken != null) {
       EvMenuChannel.instance.unregisterHandler(_menuToken!);
       _menuToken = null;
@@ -136,10 +164,23 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
         _tab = PhoneTab.search;
       case 'downloads':
         _tab = PhoneTab.downloads;
+      case 'settings':
+        _stack.add(const _PhoneSettingsRoute());
+        if (uri.queryParameters['section'] == 'mobile') {
+          _stack.add(const _PhoneMobileNetRoute());
+        }
     }
   }
 
   bool _handleBack() {
+    if (_pendingWifiTarget != null) {
+      PhoneMobilePlaybackPermit.clearPendingLaunchGrant();
+      setState(() {
+        _pendingWifiTarget = null;
+        _pendingWifiArt = null;
+      });
+      return true;
+    }
     if (_stack.isNotEmpty) {
       setState(() => _stack.removeLast());
       return true;
@@ -203,10 +244,73 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     });
   }
 
-  Future<void> _openPlayer(PlayTarget target, {CardArtwork? art}) async {
+  void _openSettings() {
+    setState(() {
+      _stack.add(const _PhoneSettingsRoute());
+    });
+  }
+
+  void _openMobileNetSettings() {
+    setState(() {
+      _stack.add(const _PhoneMobileNetRoute());
+    });
+  }
+
+  Future<void> _openPlayer(
+    PlayTarget target, {
+    CardArtwork? art,
+    bool bypassWifiCheck = false,
+  }) async {
+    if (!bypassWifiCheck) {
+      final network = await _networkMonitor.currentNetwork();
+      if (!mounted) return;
+      final policy =
+          widget.services.preferences.current.mobileNetworkPlaybackPolicy;
+      if (decideMobileNetworkPlayback(network: network, policy: policy) ==
+          PhonePlaybackStartDecision.askWifiOnly) {
+        setState(() {
+          _pendingWifiTarget = target;
+          _pendingWifiArt = art;
+        });
+        return;
+      }
+    }
     final opener = widget.services.openPlayer;
     if (opener == null || !mounted) return;
     await opener(context, target, art: art);
+  }
+
+  Future<void> _confirmHostWifiPlayAnyway() async {
+    final target = _pendingWifiTarget;
+    final art = _pendingWifiArt;
+    setState(() {
+      _pendingWifiTarget = null;
+      _pendingWifiArt = null;
+    });
+    if (target != null) {
+      PhoneMobilePlaybackPermit.armPendingLaunchGrant(target.itemId);
+      try {
+        await _openPlayer(target, art: art, bypassWifiCheck: true);
+      } finally {
+        PhoneMobilePlaybackPermit.clearPendingLaunchGrant();
+      }
+    }
+  }
+
+  Future<void> _confirmHostWifiQueueDownload() async {
+    final target = _pendingWifiTarget;
+    setState(() {
+      _pendingWifiTarget = null;
+      _pendingWifiArt = null;
+    });
+    if (target == null) return;
+    final msg = await _downloadQueue.enqueueWhenWifi(target);
+    if (!mounted) return;
+    _hostToastTimer?.cancel();
+    setState(() => _hostToast = msg);
+    _hostToastTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _hostToast = null);
+    });
   }
 
   ZoneTile? _resolveLibraryRootZone() {
@@ -241,8 +345,22 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
             services: widget.services,
             itemId: itemId,
             onBack: _handleBack,
-            onPlayTarget: _openPlayer,
+            onPlayTarget: (t, {art}) =>
+                _openPlayer(t, art: art, bypassWifiCheck: true),
             onSelectTab: _selectTab,
+            networkMonitor: _networkMonitor,
+            downloadQueue: _downloadQueue,
+          ),
+        _PhoneSettingsRoute() => PhoneSettingsView(
+            key: ValueKey('settings_${_stack.length}'),
+            services: widget.services,
+            onBack: _handleBack,
+            onOpenMobileNet: _openMobileNetSettings,
+          ),
+        _PhoneMobileNetRoute() => PhoneMobileNetSettingsView(
+            key: ValueKey('settings_mobile_${_stack.length}'),
+            services: widget.services,
+            onBack: _handleBack,
           ),
       };
     }
@@ -256,6 +374,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
           onOpenWallQuery: _openWallQuery,
           onOpenDetail: _openDetail,
           onPlayTarget: _openPlayer,
+          onOpenSettings: _openSettings,
           onZonesLoaded: (zones) {
             if (!mounted) return;
             setState(() {
@@ -271,6 +390,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
         ),
       PhoneTab.downloads => PhoneDownloadsPage(
           state: const PhoneDownloadsState(limitGb: 40),
+          onOpenSettings: _openSettings,
           onGoLibrary: () => _selectTab(PhoneTab.library),
           onSelectTab: _selectTab,
         ),
@@ -288,6 +408,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
         onOpenWallQuery: _openWallQuery,
         onOpenDetail: _openDetail,
         onPlayTarget: _openPlayer,
+        onOpenSettings: _openSettings,
         onZonesLoaded: (zones) {
           if (!mounted) return;
           setState(() {
@@ -325,7 +446,46 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
         },
         child: KeyedSubtree(
           key: const Key('ev_phone_host'),
-          child: _buildActiveView(),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              _buildActiveView(),
+              if (_pendingWifiTarget != null)
+                PhoneBottomSheetOverlay(
+                  onDismiss: _handleBack,
+                  child: PhoneWifiAskSheetContent(
+                    data: PhoneWifiAskSheetData(
+                      playAnywayLabel: formatWifiOnlyPlayAnywayLabel(null),
+                    ),
+                    onPlayAnyway: () => unawaited(_confirmHostWifiPlayAnyway()),
+                    onQueueDownload: () =>
+                        unawaited(_confirmHostWifiQueueDownload()),
+                    onCancel: _handleBack,
+                  ),
+                ),
+              if (_hostToast != null)
+                Positioned(
+                  left: 20,
+                  right: 20,
+                  bottom: 96,
+                  child: Center(
+                    child: PhoneGlass(
+                      borderRadius: 22,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 10,
+                      ),
+                      child: Builder(
+                        builder: (ctx) => Text(
+                          _hostToast!,
+                          style: PhoneText.body(EvTheme.of(ctx), size: 15),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

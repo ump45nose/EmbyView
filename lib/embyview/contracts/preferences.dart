@@ -36,6 +36,9 @@ String browseBgmPresetLabel(BrowseBgmPreset preset, {String? customName}) =>
 
 enum DefaultVersionRule { bestQuality, lastSimilar, smallestSize }
 
+/// Mobile network playback policy (phone-only; Mac and TV ignore this field).
+enum MobileNetworkPlaybackPolicy { original, wifiOnly }
+
 String defaultVersionRuleLabel(DefaultVersionRule rule) => switch (rule) {
   DefaultVersionRule.bestQuality => '画质最高',
   DefaultVersionRule.lastSimilar => '上次选的同类',
@@ -199,6 +202,7 @@ class LocalPreferences {
     this.screensaverDelay = const Duration(minutes: 5),
     this.defaultVersionRule = DefaultVersionRule.bestQuality,
     this.warnHighBitrateOnExternalNetwork = true,
+    this.mobileNetworkPlaybackPolicy = MobileNetworkPlaybackPolicy.original,
     this.anime4kForAnime = true,
     this.anime4kForOther = false,
     this.audioLanguages = const [],
@@ -252,6 +256,7 @@ class LocalPreferences {
   final Duration screensaverDelay;
   final DefaultVersionRule defaultVersionRule;
   final bool warnHighBitrateOnExternalNetwork;
+  final MobileNetworkPlaybackPolicy mobileNetworkPlaybackPolicy;
   final bool anime4kForAnime;
   final bool anime4kForOther;
 
@@ -316,6 +321,7 @@ class LocalPreferences {
     Duration? screensaverDelay,
     DefaultVersionRule? defaultVersionRule,
     bool? warnHighBitrateOnExternalNetwork,
+    MobileNetworkPlaybackPolicy? mobileNetworkPlaybackPolicy,
     bool? anime4kForAnime,
     bool? anime4kForOther,
     List<String>? audioLanguages,
@@ -368,6 +374,8 @@ class LocalPreferences {
     defaultVersionRule: defaultVersionRule ?? this.defaultVersionRule,
     warnHighBitrateOnExternalNetwork:
         warnHighBitrateOnExternalNetwork ?? this.warnHighBitrateOnExternalNetwork,
+    mobileNetworkPlaybackPolicy:
+        mobileNetworkPlaybackPolicy ?? this.mobileNetworkPlaybackPolicy,
     anime4kForAnime: anime4kForAnime ?? this.anime4kForAnime,
     anime4kForOther: anime4kForOther ?? this.anime4kForOther,
     audioLanguages: audioLanguages ?? this.audioLanguages,

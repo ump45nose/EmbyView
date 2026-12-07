@@ -2,12 +2,28 @@ package org.moonfin.nativevideo
 
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import androidx.media3.common.Player
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 
 object Media3SessionController {
     private const val SESSION_ID = "moonfin_media3_session"
+    private const val ACTION_SEEK_BACK_10 = "org.moonfin.nativevideo.SEEK_BACK_10"
+    private const val ACTION_SEEK_FORWARD_10 = "org.moonfin.nativevideo.SEEK_FORWARD_10"
+    private const val ACTION_NEXT_EPISODE = "org.moonfin.nativevideo.NEXT_EPISODE"
+    private const val SEEK_STEP_MS = 10_000L
+
+    private val cmdSeekBack10 = SessionCommand(ACTION_SEEK_BACK_10, Bundle.EMPTY)
+    private val cmdSeekForward10 = SessionCommand(ACTION_SEEK_FORWARD_10, Bundle.EMPTY)
+    private val cmdNextEpisode = SessionCommand(ACTION_NEXT_EPISODE, Bundle.EMPTY)
+
+    @Volatile
+    private var isPhoneDevice: Boolean = false
 
     private val sessionCallback = object : MediaSession.Callback {
         override fun onConnect(
@@ -21,10 +37,61 @@ object Media3SessionController {
                 .add(Player.COMMAND_SEEK_TO_PREVIOUS)
                 .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
                 .build()
+            val sessionCommands = if (isPhoneDevice) {
+                MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                    .buildUpon()
+                    .add(cmdSeekBack10)
+                    .add(cmdSeekForward10)
+                    .add(cmdNextEpisode)
+                    .build()
+            } else {
+                MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+            }
             return MediaSession.ConnectionResult.accept(
-                MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS,
+                sessionCommands,
                 playerCommands,
             )
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            val player = activeSessionPlayer ?: activePlayer
+            return when (customCommand.customAction) {
+                ACTION_SEEK_BACK_10 -> {
+                    if (player != null) {
+                        val target = (player.currentPosition - SEEK_STEP_MS).coerceAtLeast(0L)
+                        player.seekTo(target)
+                    }
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+
+                ACTION_SEEK_FORWARD_10 -> {
+                    if (player != null) {
+                        val dur = player.duration
+                        val raw = player.currentPosition + SEEK_STEP_MS
+                        val target = if (dur > 0L) raw.coerceAtMost(dur) else raw
+                        player.seekTo(target)
+                    }
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+
+                ACTION_NEXT_EPISODE -> {
+                    if (!uiMetadataBoolean("hasNext")) {
+                        Futures.immediateFuture(
+                            SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED),
+                        )
+                    } else {
+                        emitActivityAction("next")
+                        Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
+                }
+
+                else -> super.onCustomCommand(session, controller, customCommand, args)
+            }
         }
 
         override fun onPlayerCommandRequest(
@@ -55,6 +122,13 @@ object Media3SessionController {
                         emitActivityAction("previous")
                         SessionResult.RESULT_SUCCESS
                     }
+                }
+
+                Player.COMMAND_STOP -> {
+                    if (isPhoneDevice) {
+                        emitActivityAction("stop")
+                    }
+                    SessionResult.RESULT_SUCCESS
                 }
 
                 else -> SessionResult.RESULT_SUCCESS
@@ -95,6 +169,7 @@ object Media3SessionController {
         val existingSession = mediaSession
         if (existingSession == null) {
             val appContext = context.applicationContext
+            isPhoneDevice = TvDeviceDetector.isConfirmedPhoneOrTablet(appContext)
             val sessionActivityIntent = appContext.packageManager.getLaunchIntentForPackage(
                 appContext.packageName,
             )?.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -112,6 +187,7 @@ object Media3SessionController {
                 sessionBuilder.setSessionActivity(sessionActivity)
             }
             mediaSession = sessionBuilder.build()
+            refreshCustomLayoutLocked()
             runCatching {
                 appContext.startService(Intent(appContext, MoonfinMediaSessionService::class.java))
             }
@@ -127,6 +203,7 @@ object Media3SessionController {
             }
             activePlayer = player
             activeSessionPlayer = sessionPlayer
+            refreshCustomLayoutLocked()
         }
     }
 
@@ -159,6 +236,44 @@ object Media3SessionController {
         activePlayer = null
         activeSessionPlayer = null
         playbackIntentPlayer = null
+    }
+
+    @Synchronized
+    fun refreshCustomLayout() {
+        refreshCustomLayoutLocked()
+    }
+
+    private fun refreshCustomLayoutLocked() {
+        if (!isPhoneDevice) return
+        val session = mediaSession ?: return
+        val buttons = buildList {
+            add(
+                CommandButton.Builder(CommandButton.ICON_SKIP_BACK_10)
+                    .setDisplayName("后退 10 秒")
+                    .setSessionCommand(cmdSeekBack10)
+                    .setSlots(CommandButton.SLOT_BACK)
+                    .build(),
+            )
+            add(
+                CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_10)
+                    .setDisplayName("前进 10 秒")
+                    .setSessionCommand(cmdSeekForward10)
+                    .setSlots(CommandButton.SLOT_FORWARD)
+                    .build(),
+            )
+            if (uiMetadataBoolean("hasNext")) {
+                add(
+                    CommandButton.Builder(CommandButton.ICON_NEXT)
+                        .setDisplayName("下一集")
+                        .setSessionCommand(cmdNextEpisode)
+                        .setSlots(CommandButton.SLOT_OVERFLOW)
+                        .build(),
+                )
+            }
+        }
+        runCatching {
+            session.setMediaButtonPreferences(buttons)
+        }
     }
 
     private fun uiMetadataBoolean(key: String): Boolean {

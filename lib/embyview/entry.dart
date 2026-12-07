@@ -63,6 +63,7 @@ import 'ui/login/ev_moonfin_login_backend.dart';
 import 'ui/palette/ev_command_palette.dart';
 import 'ui/person/ev_person_page.dart';
 import 'ui/phone/phone_host.dart';
+import 'ui/phone/network/phone_mobile_network.dart';
 import 'ui/phone/player/phone_player_page.dart';
 import 'ui/phone/preview/phone_preview.dart';
 import 'ui/player/ev_player_page.dart';
@@ -2246,15 +2247,19 @@ class EmbyViewEntry extends ChangeNotifier {
                 ? (context, target, {origin, art}) async {
                     if (_closed || revision != _revision || !identical(_session, created)) return;
                     final phoneBuilder = registration.phonePlayer;
-                    await EvPlayer.open(
-                      context,
-                      target,
-                      origin: origin,
-                      art: art,
-                      playback: created.playback,
-                      events: events,
-                      builder: phoneBuilder,
-                    );
+                    try {
+                      await EvPlayer.open(
+                        context,
+                        target,
+                        origin: origin,
+                        art: art,
+                        playback: created.playback,
+                        events: events,
+                        builder: phoneBuilder,
+                      );
+                    } finally {
+                      PhoneMobilePlaybackPermit.clearPendingLaunchGrant();
+                    }
                   }
                 : null,
           );
