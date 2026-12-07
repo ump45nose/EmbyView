@@ -23,9 +23,6 @@ const _pending = <String, String>{
   'tv/wall/ev_tv_wall_page.dart': '分区墙',
   'zone/ev_zone_page.dart': '分区',
   'tv/home/ev_tv_zone_page.dart': '分区',
-  // 搜索
-  'search/ev_search_page.dart': '搜索',
-  'tv/search/ev_tv_search_page.dart': '搜索',
   // 设置
   'settings/ev_settings_page.dart': '设置',
   'settings/ev_zone_editor.dart': '设置',
