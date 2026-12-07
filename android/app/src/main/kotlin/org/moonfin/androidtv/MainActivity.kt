@@ -448,6 +448,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        AnkiDroidChannel.register(this, flutterEngine)
         tvSurfaceHost?.close()
         tvSurfaceHost = if (layeredTvPlayback) {
             Media3TvSurfaceHost(this, flutterEngine.dartExecutor.binaryMessenger)

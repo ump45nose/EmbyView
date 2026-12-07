@@ -31,6 +31,7 @@ import 'data/build_info.dart';
 import 'data/diagnostics_exporter.dart';
 import 'data/emby_media_data.dart';
 import 'embyview.dart';
+import 'anki/anki_push_service.dart';
 import 'learning/ecdict_dictionary.dart';
 import 'learning/learning_service.dart';
 import 'logic/shell/shell_logic.dart';
@@ -1961,7 +1962,15 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         preferences: () => preferences.current,
         readTranslationKey: preferences.readTranslationKey,
       );
+      final anki = phone && PlatformDetection.isAndroid
+          ? AnkiPushService(learning: learning, profileScopeId: profileId)
+          : null;
+      anki?.start();
       Future<void>? stoppingImmersion, closingSubtitles, closingLearning;
+      Future<void> closeLearning() async {
+        if (anki != null) await anki.close();
+        await learning.close();
+      }
       return EmbyViewSessionServices(
         data: data,
         playback: playback,
@@ -1972,7 +1981,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         invalidate: () {
           unawaited(idle.close().catchError((_) {}));
           closingSubtitles ??= subtitles.close();
-          closingLearning ??= learning.close();
+          closingLearning ??= closeLearning();
           data.dispose();
           stoppingImmersion ??= immersion is AndroidImmersionPlayback ? immersion.close() : immersion.stop();
           // Observe errors immediately; dispose still awaits the original result.
@@ -1991,7 +2000,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
               await (closingSubtitles ??= subtitles.close());
             } finally {
               try {
-                await (closingLearning ??= learning.close());
+                await (closingLearning ??= closeLearning());
               } finally {
                 try {
                   await stoppingImmersion;
