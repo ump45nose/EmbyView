@@ -32,7 +32,7 @@ class EvTvScale {
   final Size viewport;
   final double devicePixelRatio;
 
-  double get factor => viewport.width / designWidth;
+  double get factor => math.min(viewport.width / designWidth, viewport.height / designHeight);
   double dp(double du) => du * factor;
   double px4k(double px) => (px * 0.5) * factor;
   double get safeHorizontal => dp(safeHorizontalDu);

@@ -59,6 +59,8 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
 
   int _lastActionIdx = 0, _backdropIdx = 0;
   int _trailerCountdown = 12;
+  _DetailBand? _lastScrolledBand;
+  Size? _lastViewportSize;
   bool _didInitialFocus = false;
   bool _wasCurrentRoute = true, _tracksExpanded = false, _trailerLive = false;
   bool _themePlaying = false;
@@ -251,6 +253,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
     _trailerLive = false;
     _tracksExpanded = false;
     _seasonAiError = null;
+    _lastScrolledBand = null;
   }
 
   void _onLogicChanged() {
@@ -559,15 +562,25 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
     ];
   }
 
-  void _scrollToBand(_DetailBand band) {
+  void _handleViewportChange(Size viewport) {
+    if (_lastViewportSize == viewport) return;
+    final hadPrev = _lastViewportSize != null;
+    _lastViewportSize = viewport;
+    if (!hadPrev) return;
+    final band = _lastScrolledBand;
+    _lastScrolledBand = null;
+    if (band != null) _scrollToBand(band, force: true);
+  }
+
+  void _scrollToBand(_DetailBand band, {bool force = false}) {
+    if (!force && _lastScrolledBand == band) return;
+    _lastScrolledBand = band;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
       if (band == _DetailBand.back ||
           band == _DetailBand.collLink ||
           band == _DetailBand.overviewMore ||
-          band == _DetailBand.actions ||
-          band == _DetailBand.seasons ||
-          band == _DetailBand.episodes) {
+          band == _DetailBand.actions) {
         if (_scroll.offset > 0.5) {
           unawaited(_scroll.animateTo(0, duration: EvDurations.medium, curve: EvCurves.out));
         }
@@ -575,7 +588,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
       }
       final ctx = _bandKeys[band]?.currentContext;
       if (ctx != null) {
-        unawaited(Scrollable.ensureVisible(ctx, alignment: 0.25, duration: EvDurations.medium, curve: EvCurves.out));
+        unawaited(Scrollable.ensureVisible(ctx, alignment: 0.5, duration: EvDurations.medium, curve: EvCurves.out));
       }
     });
   }
@@ -683,6 +696,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
         final state = logic.state;
         final theme = EvTheme.of(context);
         final scale = EvTvScale.of(context);
+        _handleViewportChange(scale.viewport);
         final d = state.detail;
         if (state.seasons.length != _seasonNodes.length) {
           _syncSeasonNodes(state.seasons.length);
@@ -759,7 +773,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
                       onExitUp: () => _moveBand(_DetailBand.facts, -1),
                       onToggleTracks: () {
                         setState(() => _tracksExpanded = !_tracksExpanded);
-                        if (_tracksExpanded) _scrollToBand(_DetailBand.facts);
+                        if (_tracksExpanded) _scrollToBand(_DetailBand.facts, force: true);
                       },
                     ),
                   ),
@@ -895,24 +909,31 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
 
     final backdrops = d.card.art.backdrops;
     final showBgCtl = backdrops.length > 1 || _hasTrailerOrClips;
+    final heroHeight = EvTvRowCardLayout.heroHeightForViewport(scale.viewport);
+    final gutter = EvTvRowCardLayout.gutterForViewport(scale.viewport);
 
-    return Padding(
+    return SizedBox(
       key: _bandKeys[_DetailBand.actions],
-      padding: EdgeInsets.fromLTRB(
-        scale.safeHorizontal,
-        scale.dp(106),
-        scale.safeHorizontal,
-        scale.dp(_isSeries ? 24 : 36),
-      ),
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: scale.dp(1060)),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+      height: heroHeight,
+      width: double.infinity,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          gutter,
+          scale.dp(106),
+          gutter,
+          scale.dp(30),
+        ),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Align(
+              alignment: Alignment.bottomLeft,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: scale.dp(1060)),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                 EvTvDetailTitleAndMeta(
                   detail: d,
                   seasonsCount: state.seasons.length,
@@ -957,6 +978,8 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
                         label: primary.label,
                         secondaryLabel: primary.secondary,
                         progress: primary.progress,
+                        heightDu: 76,
+                        useLabelSize: true,
                         onFocusChange: (f) {
                           if (f) {
                             _lastActionIdx = playIdx;
@@ -1023,14 +1046,15 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
                     ),
                   ],
                 ),
-              ],
+                  ],
+                ),
+              ),
             ),
-          ),
-          if (showBgCtl)
-            Positioned(
-              key: const Key('ev_tv_detail_bgctl'),
-              right: 0,
-              bottom: scale.dp(6),
+            if (showBgCtl)
+              Positioned(
+                key: const Key('ev_tv_detail_bgctl'),
+                right: 0,
+                bottom: scale.dp(6),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -1091,7 +1115,8 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
                 ],
               ),
             ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1124,8 +1149,8 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
         return AnimatedContainer(
           duration: EvDurations.fast,
           curve: EvCurves.out,
-          constraints: BoxConstraints(minHeight: scale.dp(60)),
-          padding: EdgeInsets.symmetric(horizontal: scale.dp(22), vertical: scale.dp(10)),
+          constraints: BoxConstraints(minHeight: scale.dp(72)),
+          padding: EdgeInsets.symmetric(horizontal: scale.dp(26), vertical: scale.dp(10)),
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(999),
@@ -1136,8 +1161,9 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              EvIcon(icon, size: scale.dp(24), color: fg),
+              EvIcon(icon, size: scale.dp(28), color: fg),
               SizedBox(width: scale.dp(10)),
               Text(
                 label,
@@ -1151,7 +1177,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
                 ),
               ),
               SizedBox(width: scale.dp(8)),
-              EvIcon(EvIcons.down, size: scale.dp(20), color: fg),
+              EvIcon(EvIcons.down, size: scale.dp(22), color: fg),
             ],
           ),
         );
@@ -1160,13 +1186,13 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
   }
 
   Widget _buildOverviewBlock(EvTheme theme, EvTheme onImage, EvTvTokens tokens, EvTvScale scale, String overview) {
-    final style = theme.bodyStyle(scale.type.body, color: onImage.ink2, height: 1.48);
-    final maxW = scale.dp(880);
+    final style = theme.bodyStyle(scale.type.label, color: onImage.ink2, height: 1.55);
+    final maxW = scale.dp(960);
     return LayoutBuilder(
       builder: (ctx, _) {
         final tp = TextPainter(
           text: TextSpan(text: overview, style: style),
-          maxLines: 2,
+          maxLines: 3,
           textDirection: TextDirection.ltr,
         )..layout(maxWidth: maxW);
         final overflows = tp.didExceedMaxLines;
@@ -1186,7 +1212,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
               Text(
                 overview,
                 key: const Key('ev_tv_detail_overview'),
-                maxLines: 2,
+                maxLines: 3,
                 overflow: TextOverflow.ellipsis,
                 style: style,
               ),
@@ -1225,7 +1251,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
                     child: Text(
                       '展开全部',
                       style: theme.bodyStyle(
-                        scale.type.aux,
+                        scale.type.body,
                         fontWeight: FontWeight.w600,
                         color: focused ? tokens.focusFg : onImage.ink,
                         height: 1.1,
@@ -1304,73 +1330,78 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
             ),
           ),
         SizedBox(height: scale.dp(18)),
-        KeyedSubtree(
-          key: _bandKeys[_DetailBand.episodes],
-          child: epErr != null
-              ? _buildSeasonErrorCard(theme, scale, logic, state, curSeason, epErr)
-              : (state.loadingEpisodes && eps.isEmpty)
-              ? _buildEpisodeSkeletonRow(theme, scale)
-              : EvTvFadeEdgeList(
-                  key: ValueKey('ev_tv_detail_eps_${curSeason?.id ?? 'none'}'),
-                  controller: curSeason != null ? _epCtrlFor(curSeason.id) : null,
-                  itemCount: eps.length,
-                  itemExtent: scale.dp(340),
-                  height: scale.dp(310),
-                  spacingDu: 24,
-                  padding: EdgeInsets.symmetric(horizontal: scale.safeHorizontal),
-                  onActivity: act,
-                  onExitUp: () => _moveBand(_DetailBand.episodes, -1),
-                  onExitDown: () => _moveBand(_DetailBand.episodes, 1),
-                  itemBuilder: (_, i, node) {
-                    final ep = eps[i];
-                    final watched = ep.played == true;
-                    final pos = ep.resumePosition ?? Duration.zero;
-                    final dur = ep.card.duration;
-                    final inProg = !watched && pos > Duration.zero && dur != null && dur > Duration.zero;
-                    final sub = watched
-                        ? '已看'
-                        : inProg
-                        ? evTvFormatRemaining(dur - pos)
-                        : (dur != null && dur > Duration.zero ? '${dur.inMinutes} 分钟' : null);
-                    final infoNode = _epInfoNode(ep.card.id);
-                    return Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        EvTvCard.episode(
-                          key: Key('ev_tv_ep_${ep.card.id}'),
-                          focusNode: node,
-                          still: ep.still.layers.isNotEmpty ? ep.still : ep.card.art.landscape,
-                          episodeNumberLabel: ep.episodeNumber != null ? '${ep.episodeNumber} ·' : null,
-                          title: ep.card.title,
-                          subtitle: sub,
-                          tag: ep.card.id == nextUpId ? '下一集' : null,
-                          watched: watched,
-                          progress: inProg ? (pos.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0) : null,
-                          designWidth: 340,
-                          designHeight: 192,
-                          onActivity: act,
-                          onKeyEvent: (_, e) {
-                            if (e is KeyDownEvent &&
-                                (e.logicalKey == LogicalKeyboardKey.info ||
-                                    e.logicalKey == LogicalKeyboardKey.contextMenu)) {
-                              _openEpisodeInfo(ep, node);
-                              return KeyEventResult.handled;
-                            }
-                            if (EvTvGamepadMapper.resolveEvent(e) == EvTvAction.down && evTvFocusUsable(infoNode)) {
-                              infoNode.requestFocus();
-                              return KeyEventResult.handled;
-                            }
-                            return KeyEventResult.ignored;
-                          },
-                          onSelect: () => unawaited(_playEpisode(ep)),
-                          onPlay: () => unawaited(_playEpisode(ep)),
-                          onFocusChange: (f) {
-                            if (f) _scrollToBand(_DetailBand.episodes);
-                          },
-                        ),
-                        Positioned(
-                          right: scale.dp(10),
-                          bottom: scale.dp(128),
+        Builder(
+          builder: (_) {
+            final epLayout = EvTvRowCardLayout.of(scale, EvTvRowCardKind.episode);
+            final epDesignW = epLayout.designWidthFor(scale);
+            final epDesignH = epLayout.designHeightFor(scale);
+            return KeyedSubtree(
+              key: _bandKeys[_DetailBand.episodes],
+              child: epErr != null
+                  ? _buildSeasonErrorCard(theme, scale, logic, state, curSeason, epErr)
+                  : (state.loadingEpisodes && eps.isEmpty)
+                  ? _buildEpisodeSkeletonRow(theme, scale)
+                  : EvTvFadeEdgeList(
+                      key: ValueKey('ev_tv_detail_eps_${curSeason?.id ?? 'none'}'),
+                      controller: curSeason != null ? _epCtrlFor(curSeason.id) : null,
+                      itemCount: eps.length,
+                      itemExtent: epLayout.cardWidth,
+                      height: epLayout.cardHeight + scale.dp(146),
+                      spacingDu: epLayout.gapDuFor(scale),
+                      padding: EdgeInsets.fromLTRB(epLayout.gutter, scale.dp(16), epLayout.gutter, 0),
+                      onActivity: act,
+                      onExitUp: () => _moveBand(_DetailBand.episodes, -1),
+                      onExitDown: () => _moveBand(_DetailBand.episodes, 1),
+                      itemBuilder: (_, i, node) {
+                        final ep = eps[i];
+                        final watched = ep.played == true;
+                        final pos = ep.resumePosition ?? Duration.zero;
+                        final dur = ep.card.duration;
+                        final inProg = !watched && pos > Duration.zero && dur != null && dur > Duration.zero;
+                        final sub = watched
+                            ? '已看'
+                            : inProg
+                            ? evTvFormatRemaining(dur - pos)
+                            : (dur != null && dur > Duration.zero ? '${dur.inMinutes} 分钟' : null);
+                        final infoNode = _epInfoNode(ep.card.id);
+                        return Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            EvTvCard.episode(
+                              key: Key('ev_tv_ep_${ep.card.id}'),
+                              focusNode: node,
+                              still: ep.still.layers.isNotEmpty ? ep.still : ep.card.art.landscape,
+                              episodeNumberLabel: ep.episodeNumber != null ? '${ep.episodeNumber} ·' : null,
+                              title: ep.card.title,
+                              subtitle: sub,
+                              tag: ep.card.id == nextUpId ? '下一集' : null,
+                              watched: watched,
+                              progress: inProg ? (pos.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0) : null,
+                              designWidth: epDesignW,
+                              designHeight: epDesignH,
+                              onActivity: act,
+                              onKeyEvent: (_, e) {
+                                if (e is KeyDownEvent &&
+                                    (e.logicalKey == LogicalKeyboardKey.info ||
+                                        e.logicalKey == LogicalKeyboardKey.contextMenu)) {
+                                  _openEpisodeInfo(ep, node);
+                                  return KeyEventResult.handled;
+                                }
+                                if (EvTvGamepadMapper.resolveEvent(e) == EvTvAction.down && evTvFocusUsable(infoNode)) {
+                                  infoNode.requestFocus();
+                                  return KeyEventResult.handled;
+                                }
+                                return KeyEventResult.ignored;
+                              },
+                              onSelect: () => unawaited(_playEpisode(ep)),
+                              onPlay: () => unawaited(_playEpisode(ep)),
+                              onFocusChange: (f) {
+                                if (f) _scrollToBand(_DetailBand.episodes);
+                              },
+                            ),
+                            Positioned(
+                              right: scale.dp(10),
+                              top: epLayout.cardHeight - scale.dp(46),
                           child: EvTvFocusable(
                             key: Key('ev_tv_ep_info_${ep.card.id}'),
                             kind: EvTvFocusKind.button,
@@ -1438,18 +1469,20 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
                                 shape: BoxShape.circle,
                                 boxShadow: focused ? tokens.focusRing(scale) : null,
                               ),
-                              child: EvIcon(
-                                EvIcons.info,
-                                size: scale.dp(focused ? 22 : 20),
-                                color: focused ? tokens.focusFg : const Color(0xFFFFFFFF),
+                                child: EvIcon(
+                                  EvIcons.info,
+                                  size: scale.dp(focused ? 22 : 20),
+                                  color: focused ? tokens.focusFg : const Color(0xFFFFFFFF),
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
+                        ],
+                      );
+                    },
+                  ),
+            );
+          },
         ),
         SizedBox(height: scale.dp(28)),
       ],
@@ -1533,21 +1566,28 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
   }
 
   Widget _buildEpisodeSkeletonRow(EvTheme theme, EvTvScale scale) {
+    final epLayout = EvTvRowCardLayout.of(scale, EvTvRowCardKind.episode);
     return SizedBox(
-      height: scale.dp(260),
+      height: epLayout.cardHeight + scale.dp(68),
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: scale.safeHorizontal),
-        child: Row(
-          children: [
-            for (var i = 0; i < 4; i++) ...[
-              if (i > 0) SizedBox(width: scale.dp(24)),
-              Container(
-                width: scale.dp(340),
-                height: scale.dp(192),
-                decoration: BoxDecoration(color: theme.fill2, borderRadius: BorderRadius.circular(scale.dp(14))),
-              ),
-            ],
-          ],
+        padding: EdgeInsets.symmetric(horizontal: epLayout.gutter),
+        child: ClipRect(
+          child: OverflowBox(
+            alignment: Alignment.topLeft,
+            maxWidth: double.infinity,
+            child: Row(
+              children: [
+                for (var i = 0; i < epLayout.fullCount + 1; i++) ...[
+                  if (i > 0) SizedBox(width: epLayout.gap),
+                  Container(
+                    width: epLayout.cardWidth,
+                    height: epLayout.cardHeight,
+                    decoration: BoxDecoration(color: theme.fill2, borderRadius: BorderRadius.circular(scale.dp(14))),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -1556,6 +1596,9 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
   Widget _buildCollectionStrip(EvTheme theme, EvTvScale scale, MediaDetail d, CollectionMembership coll) {
     final items = coll.items.isNotEmpty ? coll.items : (d.collectionItems.isNotEmpty ? d.collectionItems : [d.card]);
     final tokens = EvTvTokens.of(context);
+    final posterLayout = EvTvRowCardLayout.of(scale, EvTvRowCardKind.poster);
+    final posterDesignW = posterLayout.designWidthFor(scale);
+    final posterDesignH = posterLayout.designHeightFor(scale);
     return Padding(
       key: _bandKeys[_DetailBand.collection],
       padding: EdgeInsets.only(top: scale.dp(12), bottom: scale.dp(28)),
@@ -1590,10 +1633,10 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
           EvTvFadeEdgeList(
             controller: _collRailCtrl,
             itemCount: items.length,
-            itemExtent: scale.dp(210),
-            height: scale.dp(410),
-            spacingDu: 24,
-            padding: EdgeInsets.symmetric(horizontal: scale.safeHorizontal),
+            itemExtent: posterLayout.cardWidth,
+            height: posterLayout.cardHeight + scale.dp(146),
+            spacingDu: posterLayout.gapDuFor(scale),
+            padding: EdgeInsets.fromLTRB(posterLayout.gutter, scale.dp(16), posterLayout.gutter, 0),
             onActivity: _scope?.reportActivity,
             onExitUp: () => _moveBand(_DetailBand.collection, -1),
             onExitDown: () => _moveBand(_DetailBand.collection, 1),
@@ -1610,8 +1653,8 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
                     title: item.title,
                     subtitle: ['第 ${i + 1} 部', if (item.year != null) '${item.year}'].join(' · '),
                     watched: item.played == true,
-                    designWidth: 210,
-                    designHeight: 300,
+                    designWidth: posterDesignW,
+                    designHeight: posterDesignH,
                     onActivity: _scope?.reportActivity,
                     onFocusChange: (f) {
                       if (f) _scrollToBand(_DetailBand.collection);
@@ -1671,6 +1714,9 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
   }
 
   Widget _buildSimilarRow(EvTvScale scale, List<MediaCard> similar) {
+    final posterLayout = EvTvRowCardLayout.of(scale, EvTvRowCardKind.poster);
+    final posterDesignW = posterLayout.designWidthFor(scale);
+    final posterDesignH = posterLayout.designHeightFor(scale);
     return Padding(
       key: _bandKeys[_DetailBand.similar],
       padding: EdgeInsets.only(top: scale.dp(12), bottom: scale.dp(28)),
@@ -1681,10 +1727,10 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
           EvTvFadeEdgeList(
             controller: _simRailCtrl,
             itemCount: similar.length,
-            itemExtent: scale.dp(210),
-            height: scale.dp(400),
-            spacingDu: 24,
-            padding: EdgeInsets.symmetric(horizontal: scale.safeHorizontal),
+            itemExtent: posterLayout.cardWidth,
+            height: posterLayout.cardHeight + scale.dp(146),
+            spacingDu: posterLayout.gapDuFor(scale),
+            padding: EdgeInsets.fromLTRB(posterLayout.gutter, scale.dp(16), posterLayout.gutter, 0),
             onActivity: _scope?.reportActivity,
             onExitUp: () => _moveBand(_DetailBand.similar, -1),
             onExitDown: () => _moveBand(_DetailBand.similar, 1),
@@ -1697,8 +1743,8 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
                 title: item.title,
                 subtitle: item.year != null ? '${item.year}' : null,
                 watched: item.played == true,
-                designWidth: 210,
-                designHeight: 300,
+                designWidth: posterDesignW,
+                designHeight: posterDesignH,
                 onActivity: _scope?.reportActivity,
                 onFocusChange: (f) {
                   if (f) _scrollToBand(_DetailBand.similar);
@@ -1714,6 +1760,8 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
   }
 
   Widget _buildCastRow(EvTvScale scale, MediaDetail d, List<PersonCredit> people) {
+    final personLayout = EvTvRowCardLayout.of(scale, EvTvRowCardKind.person);
+    final personDesignD = personLayout.designWidthFor(scale);
     return Padding(
       key: _bandKeys[_DetailBand.cast],
       padding: EdgeInsets.only(top: scale.dp(12), bottom: scale.dp(28)),
@@ -1724,10 +1772,10 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
           EvTvFadeEdgeList(
             controller: _castRailCtrl,
             itemCount: people.length,
-            itemExtent: scale.dp(160),
-            height: scale.dp(260),
-            spacingDu: 32,
-            padding: EdgeInsets.symmetric(horizontal: scale.safeHorizontal),
+            itemExtent: personLayout.cardWidth,
+            height: personLayout.cardHeight + scale.dp(120),
+            spacingDu: personLayout.gapDuFor(scale),
+            padding: EdgeInsets.fromLTRB(personLayout.gutter, scale.dp(16), personLayout.gutter, 0),
             onActivity: _scope?.reportActivity,
             onExitUp: () => _moveBand(_DetailBand.cast, -1),
             onExitDown: () => _moveBand(_DetailBand.cast, 1),
@@ -1738,7 +1786,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
                 focusNode: node,
                 name: p.name,
                 avatar: p.avatar,
-                designDiameter: 148,
+                designDiameter: personDesignD,
                 role: (p.character?.trim().isNotEmpty ?? false) ? p.character!.trim() : p.role,
                 onActivity: _scope?.reportActivity,
                 onFocusChange: (f) {

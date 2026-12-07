@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
@@ -7,6 +9,105 @@ import 'package:moonfin/embyview/ui/tv/kit/ev_tv_artwork.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_scale.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_shared.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_tokens.dart';
+
+/// Horizontal row card archetypes from tv4 `proto.js` `layout()`.
+enum EvTvRowCardKind {
+  poster(baseRem: 11.0, aspectRatio: 2.0 / 3.0),
+  landscape(baseRem: 17.0, aspectRatio: 16.0 / 9.0),
+  episode(baseRem: 18.0, aspectRatio: 16.0 / 9.0),
+  person(baseRem: 7.5, aspectRatio: 1.0);
+
+  const EvTvRowCardKind({required this.baseRem, required this.aspectRatio});
+
+  final double baseRem;
+  final double aspectRatio;
+}
+
+/// Computes tv4-aligned horizontal row card metrics and hero height for any viewport size.
+///
+/// Mirrors `proto.js` `layout()` (`1rem = 24du`, `--g = 4.5rem`, `gap = 1.25rem`,
+/// `--peek = 8.5rem`): fits `n` full cards plus a 1/4 peek of card `n + 1`.
+@immutable
+class EvTvRowCardLayout {
+  const EvTvRowCardLayout._({
+    required this.kind,
+    required this.viewport,
+    required this.rem,
+    required this.gutter,
+    required this.gap,
+    required this.peek,
+    required this.fullCount,
+    required this.cardWidth,
+    required this.cardHeight,
+  });
+
+  static const double remDu = 24.0;
+  static const double gutterRem = 4.5;
+  static const double gapRem = 1.25;
+  static const double peekRem = 8.5;
+  static const double minHeroRem = 22.0;
+
+  static EvTvScale _scaleFor(Size viewport) => EvTvScale.fromViewport(viewport);
+
+  /// Scaled `1rem` in logical pixels for [viewport].
+  static double remForViewport(Size viewport) => _scaleFor(viewport).dp(remDu);
+
+  /// Left/right horizontal row gutter (`4.5rem`) in logical pixels.
+  static double gutterForViewport(Size viewport) => _scaleFor(viewport).dp(gutterRem * remDu);
+
+  /// Next-row peek height (`8.5rem = 204du` at 1920x1080) in logical pixels.
+  static double peekForViewport(Size viewport) => _scaleFor(viewport).dp(peekRem * remDu);
+
+  /// Fixed first-screen hero height (`viewport.height - dp(204)`, floored at `22rem`).
+  static double heroHeightForViewport(Size viewport) {
+    final scale = _scaleFor(viewport);
+    final h = scale.viewport.height;
+    return math.max(scale.dp(minHeroRem * remDu), h - scale.dp(peekRem * remDu));
+  }
+
+  /// Computes horizontal row card width, height, count, gutter, and gap for [viewport].
+  factory EvTvRowCardLayout.compute(Size viewport, EvTvRowCardKind kind) {
+    final scale = _scaleFor(viewport);
+    final w = scale.viewport.width;
+    final h = scale.viewport.height;
+    final rem = scale.dp(remDu);
+    final gutter = scale.dp(gutterRem * remDu);
+    final gap = scale.dp(gapRem * remDu);
+    final peek = scale.dp(peekRem * remDu);
+    final avail = math.max(1.0, w - gutter);
+    final n = math.max(1, (avail / (kind.baseRem * rem + gap) - 0.25).round());
+    final cardWidth = (avail - n * gap) / (n + 0.25);
+    final cardHeight = cardWidth / kind.aspectRatio;
+    return EvTvRowCardLayout._(
+      kind: kind,
+      viewport: Size(w, h),
+      rem: rem,
+      gutter: gutter,
+      gap: gap,
+      peek: peek,
+      fullCount: n,
+      cardWidth: cardWidth,
+      cardHeight: cardHeight,
+    );
+  }
+
+  factory EvTvRowCardLayout.of(EvTvScale scale, EvTvRowCardKind kind) =>
+      EvTvRowCardLayout.compute(scale.viewport, kind);
+
+  final EvTvRowCardKind kind;
+  final Size viewport;
+  final double rem;
+  final double gutter;
+  final double gap;
+  final double peek;
+  final int fullCount;
+  final double cardWidth;
+  final double cardHeight;
+
+  double designWidthFor(EvTvScale scale) => cardWidth / scale.factor;
+  double designHeightFor(EvTvScale scale) => cardHeight / scale.factor;
+  double gapDuFor(EvTvScale scale) => gap / scale.factor;
+}
 
 /// Unified rectangular TV media card: Thumb (`320x180`), Poster (`200x300`), Episode (`320x180`).
 class EvTvCard extends StatelessWidget {

@@ -152,7 +152,7 @@ class EvTvDetailTitleAndMeta extends StatelessWidget {
         : '';
     final rating = card.rating?.trim().replaceFirst(RegExp(r'^[A-Z]+:'), '') ?? '';
     final scoreColor = evTvScoreColor(onImage);
-    final metaStyle = theme.bodyStyle(scale.type.body, color: onImage.ink2, height: 1.15);
+    final metaStyle = theme.bodyStyle(scale.type.label, fontWeight: FontWeight.w500, color: onImage.ink2, height: 1.15);
     final chips = evTvSpecChips(card, qualityOverride: activeVersion?.toQuality() ?? quality);
     final coll = card.kind != MediaKind.series ? detail.collection : null;
 
@@ -165,41 +165,42 @@ class EvTvDetailTitleAndMeta extends StatelessWidget {
           title: card.title,
           logoKey: const Key('ev_tv_detail_logo'),
           titleKey: const Key('ev_tv_detail_title'),
-          maxWidthDu: 460,
-          maxHeightDu: 112,
+          maxWidthDu: 600,
+          maxHeightDu: 180,
           paperShadow: false,
-          titleStyle: theme.displayStyle(scale.display(54), color: onImage.ink, height: 1.08),
+          titleStyle: theme.displayStyle(scale.display(86), color: onImage.ink, height: 1.05),
         ),
         if (tagline.isNotEmpty) ...[
-          SizedBox(height: scale.dp(12)),
+          SizedBox(height: scale.dp(14)),
           Text(
             tagline,
             key: const Key('ev_tv_detail_tagline'),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w600, color: onImage.ink, height: 1.2),
+            style: theme.displayStyle(scale.dp(40), color: onImage.ink, height: 1.25).copyWith(fontWeight: FontWeight.w600),
           ),
         ],
-        SizedBox(height: scale.dp(14)),
+        SizedBox(height: scale.dp(16)),
         Wrap(
           key: const Key('ev_tv_detail_meta'),
-          spacing: scale.dp(18),
-          runSpacing: scale.dp(8),
+          spacing: scale.dp(20),
+          runSpacing: scale.dp(10),
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             if (card.score != null && card.score! > 0)
               Row(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  EvIcon(EvIcons.star, size: scale.dp(24), color: scoreColor),
+                  EvIcon(EvIcons.star, size: scale.dp(28), color: scoreColor),
                   SizedBox(width: scale.dp(6)),
                   Text(
                     card.score!.toStringAsFixed(1),
                     style: theme.bodyStyle(
-                      scale.type.body,
+                      scale.type.label,
                       fontWeight: FontWeight.w700,
                       color: scoreColor,
-                      height: 1.1,
+                      height: 1.05,
                     ),
                   ),
                 ],
@@ -331,9 +332,10 @@ class EvTvSeasonTabsBar extends StatelessWidget {
     if (seasons.isEmpty) return const SizedBox.shrink();
 
     final hasAi = aiButtonLabel != null && aiButtonLabel!.isNotEmpty;
+    final gutter = EvTvRowCardLayout.gutterForViewport(scale.viewport);
 
     return Padding(
-      padding: EdgeInsets.symmetric(horizontal: scale.safeHorizontal),
+      padding: EdgeInsets.symmetric(horizontal: gutter),
       child: Row(
         children: [
           Expanded(
@@ -437,7 +439,7 @@ class EvTvSeasonTabsBar extends StatelessWidget {
               ),
               if (allWatched) ...[
                 SizedBox(width: scale.dp(8)),
-                EvIcon(EvIcons.check, size: scale.dp(22), color: focused ? fg : evTvOkColor(theme)),
+                EvIcon(EvIcons.check, size: scale.dp(26), color: focused ? fg : evTvOkColor(theme)),
               ] else if (inProgress) ...[
                 SizedBox(width: scale.dp(8)),
                 Text(
@@ -563,8 +565,9 @@ class EvTvDetailRowHeader extends StatelessWidget {
     final theme = EvTheme.of(context);
     final tokens = EvTvTokens.of(context);
     final scale = EvTvScale.of(context);
+    final gutter = EvTvRowCardLayout.gutterForViewport(scale.viewport);
     return Padding(
-      padding: EdgeInsets.fromLTRB(scale.safeHorizontal, 0, scale.safeHorizontal, scale.dp(16)),
+      padding: EdgeInsets.fromLTRB(gutter, 0, gutter, scale.dp(16)),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -675,9 +678,10 @@ class EvTvDetailFactsSection extends StatelessWidget {
       style: theme.bodyStyle(scale.type.aux, color: tokens.ink, height: 1.35),
     );
 
+    final gutter = EvTvRowCardLayout.gutterForViewport(scale.viewport);
     return Padding(
       key: const Key('ev_tv_detail_facts'),
-      padding: EdgeInsets.fromLTRB(scale.safeHorizontal, scale.dp(24), scale.safeHorizontal, scale.dp(48)),
+      padding: EdgeInsets.fromLTRB(gutter, scale.dp(24), gutter, scale.dp(48)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

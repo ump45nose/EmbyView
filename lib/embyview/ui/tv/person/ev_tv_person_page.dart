@@ -203,18 +203,43 @@ class _EvTvPersonPageState extends State<EvTvPersonPage> {
     });
   }
 
+  int? _lastWorkRow;
+  int? _lastFocusedWorkIndex;
+  Size? _lastViewportSize;
+
+  void _handleViewportChange(Size viewport) {
+    if (_lastViewportSize == viewport) return;
+    final hadPrev = _lastViewportSize != null;
+    _lastViewportSize = viewport;
+    if (!hadPrev) return;
+    final workIdx = _lastFocusedWorkIndex;
+    _lastWorkRow = null;
+    if (workIdx != null) {
+      _scrollToWorkAt(workIdx, force: true);
+    } else {
+      _scrollToTop();
+    }
+  }
+
   void _scrollToTop() {
+    _lastWorkRow = null;
+    _lastFocusedWorkIndex = null;
     if (_scroll.hasClients && _scroll.offset > 0.5) {
       unawaited(_scroll.animateTo(0, duration: EvDurations.medium, curve: EvCurves.out));
     }
   }
 
-  void _scrollToWorks() {
+  void _scrollToWorkAt(int index, {bool force = false}) {
+    final row = index ~/ _gridCols;
+    _lastFocusedWorkIndex = index;
+    if (!force && _lastWorkRow == row) return;
+    _lastWorkRow = row;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final ctx = _worksKey.currentContext;
+      final cardCtx = index < _workNodes.length ? _workNodes[index].context : null;
+      final ctx = cardCtx ?? _worksKey.currentContext;
       if (ctx != null) {
-        unawaited(Scrollable.ensureVisible(ctx, alignment: 0.15, duration: EvDurations.medium, curve: EvCurves.out));
+        unawaited(Scrollable.ensureVisible(ctx, alignment: 0.5, duration: EvDurations.medium, curve: EvCurves.out));
       }
     });
   }
@@ -255,6 +280,7 @@ class _EvTvPersonPageState extends State<EvTvPersonPage> {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final scale = EvTvScale.of(context);
+    _handleViewportChange(scale.viewport);
     final logic = _logic!;
     return ListenableBuilder(
       listenable: logic,
@@ -451,8 +477,13 @@ class _EvTvPersonPageState extends State<EvTvPersonPage> {
               ? '${years.first}'
               : '${years.reduce(math.min)}–${years.reduce(math.max)}');
     final overview = p.overview?.trim() ?? '';
-    final portW = scale.dp(404);
-    final portH = scale.dp(596);
+    final heroHeight = EvTvRowCardLayout.heroHeightForViewport(scale.viewport);
+    final gutter = EvTvRowCardLayout.gutterForViewport(scale.viewport);
+    final topPad = scale.dp(96);
+    final bottomPad = scale.dp(36);
+    final availH = math.max(scale.dp(220), heroHeight - topPad - bottomPad);
+    final portH = math.min(scale.dp(596), availH);
+    final portW = portH * (404.0 / 596.0);
 
     Widget statBlock(String value, String label) => Column(
       mainAxisSize: MainAxisSize.min,
@@ -464,12 +495,13 @@ class _EvTvPersonPageState extends State<EvTvPersonPage> {
       ],
     );
 
-    return Padding(
-      key: const Key('ev_tv_person_header'),
-      padding: EdgeInsets.fromLTRB(scale.safeHorizontal, scale.dp(124), scale.safeHorizontal, scale.dp(44)),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+    final inner = Padding(
+      padding: EdgeInsets.fromLTRB(gutter, topPad, gutter, bottomPad),
+      child: Align(
+        alignment: Alignment.bottomLeft,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
           Container(
             key: const Key('ev_tv_person_avatar'),
             width: portW,
@@ -529,13 +561,13 @@ class _EvTvPersonPageState extends State<EvTvPersonPage> {
                     ],
                   ),
                 ),
-                SizedBox(height: scale.dp(48)),
+                SizedBox(height: scale.dp(28)),
                 Text(
                   personIdentityLabel(p),
                   key: const Key('ev_tv_person_role'),
                   style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w700, color: tokens.accent),
                 ),
-                SizedBox(height: scale.dp(10)),
+                SizedBox(height: scale.dp(8)),
                 Text(
                   name,
                   key: const Key('ev_tv_person_name'),
@@ -544,28 +576,32 @@ class _EvTvPersonPageState extends State<EvTvPersonPage> {
                   style: theme.displayStyle(scale.display(84), color: tokens.ink, height: 1.06),
                 ),
                 if (facts.isNotEmpty) ...[
-                  SizedBox(height: scale.dp(16)),
+                  SizedBox(height: scale.dp(14)),
                   Text(
                     facts.join('  |  '),
                     key: const Key('ev_tv_person_facts'),
                     style: theme.bodyStyle(scale.type.body, color: tokens.inkMuted),
                   ),
                 ],
-                SizedBox(height: scale.dp(22)),
+                SizedBox(height: scale.dp(18)),
                 if (overview.isNotEmpty)
                   _buildBioBlock(theme, tokens, scale, overview)
                 else
-                  Text('Emby 里没有这位的简介。', style: theme.bodyStyle(scale.type.body, color: tokens.inkMuted)),
+                  Text('Emby 里没有这位的简介。', style: theme.bodyStyle(scale.type.label, color: tokens.inkMuted, height: 1.7)),
               ],
             ),
           ),
         ],
       ),
+    ),
     );
+    return _bioExpanded
+        ? ConstrainedBox(key: const Key('ev_tv_person_header'), constraints: BoxConstraints(minHeight: heroHeight), child: inner)
+        : SizedBox(key: const Key('ev_tv_person_header'), height: heroHeight, width: double.infinity, child: inner);
   }
 
   Widget _buildBioBlock(EvTheme theme, EvTvTokens tokens, EvTvScale scale, String overview) {
-    final style = theme.bodyStyle(scale.type.body, color: tokens.inkMuted, height: 1.5);
+    final style = theme.bodyStyle(scale.type.label, color: tokens.inkMuted, height: 1.7);
     return LayoutBuilder(
       builder: (ctx, constraints) {
         final maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : scale.dp(1200);
@@ -629,15 +665,15 @@ class _EvTvPersonPageState extends State<EvTvPersonPage> {
                     borderRadius: BorderRadius.circular(scale.dp(10)),
                     boxShadow: focused ? tokens.focusRing(scale) : null,
                   ),
-                  child: Text(
-                    _bioExpanded ? '收起' : '展开全部',
-                    style: theme.bodyStyle(
-                      scale.type.aux,
-                      fontWeight: FontWeight.w600,
-                      color: focused ? tokens.focusFg : tokens.ink,
-                      height: 1.1,
+                    child: Text(
+                      _bioExpanded ? '收起' : '展开全部',
+                      style: theme.bodyStyle(
+                        scale.type.body,
+                        fontWeight: FontWeight.w600,
+                        color: focused ? tokens.focusFg : tokens.ink,
+                        height: 1.1,
+                      ),
                     ),
-                  ),
                 ),
               ),
             ],
@@ -660,9 +696,11 @@ class _EvTvPersonPageState extends State<EvTvPersonPage> {
     final act = _scope?.reportActivity;
     final activeRole = _activeRoleFilter(chips, state.filter);
 
+    final gutter = EvTvRowCardLayout.gutterForViewport(scale.viewport);
+
     return Padding(
       key: _worksKey,
-      padding: EdgeInsets.symmetric(horizontal: scale.safeHorizontal),
+      padding: EdgeInsets.symmetric(horizontal: gutter),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -766,7 +804,7 @@ class _EvTvPersonPageState extends State<EvTvPersonPage> {
                       onActivity: act,
                       onFocusChange: (f) {
                         if (f) {
-                          _scrollToWorks();
+                          _scrollToWorkAt(i);
                           _scheduleWorkBackdrop(w.card);
                         }
                       },

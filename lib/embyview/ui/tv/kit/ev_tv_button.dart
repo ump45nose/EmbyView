@@ -15,23 +15,28 @@ enum EvTvButtonVariant { primary, secondary, icon }
 class EvTvButton extends StatelessWidget {
   const EvTvButton.primary({
     super.key, this.icon, required String this.label, this.secondaryLabel, this.progress,
+    this.heightDu = 60.0, this.useLabelSize = false,
     this.focusNode, this.autofocus = false, this.onPressed, this.onFocusChange, this.onKeyEvent, this.onActivity,
   }) : variant = EvTvButtonVariant.primary, focusCaption = null;
 
   const EvTvButton.secondary({
     super.key, this.icon, required String this.label, this.secondaryLabel,
+    this.heightDu = 60.0, this.useLabelSize = false,
     this.focusNode, this.autofocus = false, this.onPressed, this.onFocusChange, this.onKeyEvent, this.onActivity,
   }) : variant = EvTvButtonVariant.secondary, progress = null, focusCaption = null;
 
   const EvTvButton.icon({
     super.key, required EvIconData this.icon, this.focusCaption,
+    this.heightDu = 60.0,
     this.focusNode, this.autofocus = false, this.onPressed, this.onFocusChange, this.onKeyEvent, this.onActivity,
-  }) : variant = EvTvButtonVariant.icon, label = null, secondaryLabel = null, progress = null;
+  }) : variant = EvTvButtonVariant.icon, label = null, secondaryLabel = null, progress = null, useLabelSize = false;
 
   final EvTvButtonVariant variant;
   final EvIconData? icon;
   final String? label, secondaryLabel, focusCaption;
   final double? progress;
+  final double heightDu;
+  final bool useLabelSize;
   final FocusNode? focusNode;
   final bool autofocus;
   final VoidCallback? onPressed, onActivity;
@@ -42,7 +47,10 @@ class EvTvButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), tokens = EvTvTokens.of(context), scale = EvTvScale.of(context), enabled = onPressed != null;
     final isPrimary = variant == EvTvButtonVariant.primary, isIcon = variant == EvTvButtonVariant.icon;
-    final h = scale.dp(60);
+    final h = scale.dp(heightDu);
+    final labelSize = useLabelSize ? scale.type.label : scale.type.body;
+    final secondarySize = useLabelSize ? scale.type.body : scale.type.aux;
+    final iconSize = scale.dp(useLabelSize ? 28 : 26);
 
     return EvTvFocusable(
       kind: EvTvFocusKind.button, focusNode: focusNode, autofocus: autofocus, canRequestFocus: enabled,
@@ -62,25 +70,25 @@ class EvTvButton extends StatelessWidget {
         final border = rawBorder != null && alpha < 1.0 ? rawBorder.withValues(alpha: rawBorder.a * alpha) : rawBorder;
         final pill = AnimatedContainer(
           duration: EvDurations.fast, curve: EvCurves.out, height: h, width: isIcon ? h : null,
-          padding: isIcon ? EdgeInsets.zero : EdgeInsets.symmetric(horizontal: scale.dp(18)),
+          padding: isIcon ? EdgeInsets.zero : EdgeInsets.symmetric(horizontal: scale.dp(useLabelSize ? 30 : 18)),
           decoration: BoxDecoration(
             color: bg, borderRadius: BorderRadius.circular(999),
             border: border != null ? Border.all(color: border, width: math.max(1.0, scale.dp(1))) : null,
             boxShadow: focused ? tokens.focusRing(scale) : null,
           ),
           child: Stack(alignment: Alignment.center, children: [
-            Row(mainAxisSize: MainAxisSize.min, children: [
-              if (icon != null) EvIcon(icon!, size: scale.dp(26), color: fg),
-              if (icon != null && label != null) SizedBox(width: scale.dp(9)),
+            Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.center, children: [
+              if (icon != null) EvIcon(icon!, size: iconSize, color: fg),
+              if (icon != null && label != null) SizedBox(width: scale.dp(useLabelSize ? 10 : 9)),
               if (label != null)
                 Flexible(
                   child: Text(label!, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
-                    style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w600, color: fg, height: 1.0)),
+                    style: theme.bodyStyle(labelSize, fontWeight: FontWeight.w600, color: fg, height: 1.0)),
                 ),
               if (secondaryLabel != null && secondaryLabel!.isNotEmpty) ...[
                 SizedBox(width: scale.dp(8)),
                 Text(secondaryLabel!, maxLines: 1, softWrap: false,
-                  style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w500, color: fg.withValues(alpha: fg.a * 0.66), height: 1.0)),
+                  style: theme.bodyStyle(secondarySize, fontWeight: FontWeight.w500, color: fg.withValues(alpha: fg.a * 0.66), height: 1.0)),
               ],
             ]),
             if (isPrimary && progress != null && !isIcon)
