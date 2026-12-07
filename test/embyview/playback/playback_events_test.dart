@@ -3,6 +3,11 @@ import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/playback.dart';
 import 'package:moonfin/embyview/playback/playback_events.dart';
 
+class ThrowingCache implements BrowseCacheInvalidator {
+  @override
+  void invalidateBrowseCache() => throw StateError('clear failed');
+}
+
 class Cache implements BrowseCacheInvalidator {
   int clears = 0;
   @override
@@ -42,4 +47,11 @@ void main() {
     await next.close();
   });
 
+  test('cache clear failure still delivers the event', () async {
+    final bus = PlaybackEventBus(ThrowingCache());
+    final received = bus.ended.first;
+    bus.emit(const PlaybackEnded([PlayTarget(itemId: 'item')]));
+    expect((await received).touches('item'), isTrue);
+    await bus.close();
+  });
 }

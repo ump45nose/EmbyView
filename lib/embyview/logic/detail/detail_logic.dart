@@ -12,8 +12,12 @@ import 'detail_state.dart';
 export 'detail_state.dart';
 
 final class DetailLogic extends ChangeNotifier {
-  DetailLogic({required EmbyViewServices services, required this.itemId})
-    : _services = services {
+  DetailLogic({
+    required EmbyViewServices services,
+    required this.itemId,
+    this.fetchSafeStills = true,
+    this.fetchEpisodeAvailability = true,
+  }) : _services = services {
     _events = services.playbackEvents?.ended.listen((event) {
       unawaited(_refreshPlayback(event));
     });
@@ -21,6 +25,8 @@ final class DetailLogic extends ChangeNotifier {
 
   final EmbyViewServices _services;
   final String itemId;
+  final bool fetchSafeStills;
+  final bool fetchEpisodeAvailability;
   DetailState _state = DetailState();
   DetailState get state => _state;
   EmbyViewData? get _data => _services.data;
@@ -88,7 +94,7 @@ final class DetailLogic extends ChangeNotifier {
         loadingEpisodes: series,
         favorite: detail.card.favorite == true,
         played: detail.card.played == true,
-        quality: _resolveVersion(detail)?.toQuality() ?? detail.card.quality,
+        quality: _qualityVersion(detail)?.toQuality() ?? detail.card.quality,
       ),
     );
     _prepare(activeVersion?.id);
@@ -113,7 +119,8 @@ final class DetailLogic extends ChangeNotifier {
         similar: s,
         themeMedia: t,
         quality:
-            activeVersion?.toQuality() ?? _mergeQuality(detail.card.quality, q),
+            _qualityVersion(detail)?.toQuality() ??
+            _mergeQuality(detail.card.quality, q),
       ),
     );
     if (series) await _loadSeries(data, token);
@@ -124,7 +131,9 @@ final class DetailLogic extends ChangeNotifier {
     final refresh = _refreshToken;
     final (seasons, stills) = await (
       _safe(() => data.seasons(itemId), const <SeasonSummary>[]),
-      _safe(() => data.safeEpisodeStills(itemId), const <SafeEpisodeStill>[]),
+      fetchSafeStills
+          ? _safe(() => data.safeEpisodeStills(itemId), const <SafeEpisodeStill>[])
+          : Future.value(const <SafeEpisodeStill>[]),
     ).wait;
     if (!_current(token) || refresh != _refreshToken) return;
     final target = state.detail?.resume?.target ?? state.detail?.playTarget;
@@ -343,7 +352,9 @@ final class DetailLogic extends ChangeNotifier {
     if (data == null) return;
     final (seasons, stills) = await (
       _safe(() => data.seasons(itemId), state.seasons),
-      _safe(() => data.safeEpisodeStills(itemId), state.safeStills),
+      fetchSafeStills
+          ? _safe(() => data.safeEpisodeStills(itemId), state.safeStills)
+          : Future.value(state.safeStills),
     ).wait;
     if (!_current(token) || refresh != _refreshToken) return;
     final selected = state.currentSeason?.id;
@@ -373,7 +384,13 @@ final class DetailLogic extends ChangeNotifier {
       ),
     );
     await Future.wait([
-      for (final id in ids) _fetchSeason(id, token, refresh: refresh),
+      for (final id in ids)
+        _fetchSeason(
+          id,
+          token,
+          refresh: refresh,
+          silent: !invalidate && cached.containsKey(id),
+        ),
     ]);
     if (!_current(token) ||
         refresh != _refreshToken ||
@@ -530,6 +547,13 @@ final class DetailLogic extends ChangeNotifier {
 
   MediaVersion? get activeVersion => _resolveVersion(state.detail);
 
+  /// The version whose labels the header shows. A single version is not
+  /// selectable, but its file-level labels (e.g. "DTS 5.1") are richer than
+  /// the item-level quality.
+  MediaVersion? _qualityVersion(MediaDetail detail) =>
+      _resolveVersion(detail) ??
+      (detail.versions.length == 1 ? detail.versions.single : null);
+
   void _prepare(String? versionId) {
     final playback = _services.playback;
     if (playback != null) {
@@ -647,6 +671,11 @@ final class DetailLogic extends ChangeNotifier {
 
   PlayTarget episodeTarget(EpisodeCard ep) => _applySubtitle(_episodeBase(ep));
 
+  /// Applies the page's active subtitle preference to a raw play target
+  /// (such as collection members or similar recommendations).
+  PlayTarget applySubtitlePreference(PlayTarget target) =>
+      _applySubtitle(target);
+
   PlayTarget _applySubtitle(
     PlayTarget base, {
     String? versionId,
@@ -673,6 +702,7 @@ final class DetailLogic extends ChangeNotifier {
   }
 
   void _queryAvailability() {
+    if (!fetchEpisodeAvailability) return;
     for (final ep in state.currentEpisodes?.episodes ?? const <EpisodeCard>[]) {
       unawaited(loadEpisodeAvailability(ep.card.id));
     }
@@ -684,6 +714,7 @@ final class DetailLogic extends ChangeNotifier {
   }) async {
     final subs = _services.subtitles, token = _loadToken;
     if (_disposed ||
+        !fetchEpisodeAvailability ||
         subs == null ||
         (!force &&
             (state.episodeAvailability.containsKey(episodeId) ||

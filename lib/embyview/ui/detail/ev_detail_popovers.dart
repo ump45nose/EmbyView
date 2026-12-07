@@ -4,36 +4,15 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/detail/detail_state.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_media_info.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
+export 'package:moonfin/embyview/logic/detail/detail_state.dart'
+    show DetailSubtitleMode, DetailSubtitleSelection;
+
 const _kEaseOut = Cubic(0.2, 0.8, 0.2, 1.0);
 const _kTabular = [FontFeature.tabularFigures()];
-
-/// Represents a pre-play subtitle selection on the Detail page.
-@immutable
-class DetailSubtitleSelection {
-  const DetailSubtitleSelection.auto()
-      : mode = DetailSubtitleMode.auto,
-        streamIndex = null,
-        chipLabel = '中文';
-
-  const DetailSubtitleSelection.off()
-      : mode = DetailSubtitleMode.off,
-        streamIndex = null,
-        chipLabel = '关闭';
-
-  const DetailSubtitleSelection.track({
-    required this.streamIndex,
-    required this.chipLabel,
-  }) : mode = DetailSubtitleMode.track;
-
-  final DetailSubtitleMode mode;
-  final int? streamIndex;
-  final String chipLabel;
-}
-
-enum DetailSubtitleMode { auto, track, off }
 
 /// One subtitle option shown inside [EvDetailSubtitlePopover].
 @immutable

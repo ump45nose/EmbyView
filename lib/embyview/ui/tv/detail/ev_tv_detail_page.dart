@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/detail/detail_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
@@ -50,37 +51,22 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
   final _bandKeys = {for (final b in _DetailBand.values) b: GlobalKey(debugLabel: 'ev_tv_detail_band_${b.name}')};
 
   EvTvScope? _scope;
-  EmbyViewData? _attachedData;
-  EmbyViewSubtitles? _attachedSubtitles;
-  String? _attachedSessionId, _selectedVersionId;
+  EmbyViewServices? _attachedServices;
+  DetailLogic? _logic;
   StreamSubscription<LocalPreferences>? _prefsSub;
   StreamSubscription<List<SeasonJob>>? _jobsSub;
   LocalPreferences _prefs = const LocalPreferences();
 
-  int _loadToken = 0, _seasonIdx = 0, _lastActionIdx = 0, _backdropIdx = 0;
+  int _lastActionIdx = 0, _backdropIdx = 0;
   int _trailerCountdown = 12;
-  bool _loading = true, _loadingEps = false, _didInitialFocus = false;
+  bool _didInitialFocus = false;
   bool _wasCurrentRoute = true, _tracksExpanded = false, _trailerLive = false;
-  bool _favorite = false, _played = false;
-  bool _savingFavorite = false, _savingPlayed = false, _themePlaying = false;
+  bool _themePlaying = false;
   bool _quotingSeason = false, _submittingSeasonAi = false;
   bool _overviewOverflows = false;
 
-  Object? _error;
-  MediaDetail? _detail, _sampleEpDetail;
-  MediaQuality? _quality;
-  SubtitleAvailability? _subtitleAvail;
-  ThemeMedia _themeMedia = const ThemeMedia();
-  List<PersonCredit> _people = const [];
-  List<MediaCard> _similar = const [];
-  List<SeasonSummary> _seasons = const [];
   List<SeasonJob> _seasonJobs = const [];
-  final Map<String, SeasonEpisodes> _epCache = {};
-  final Map<String, String> _epErrors = {};
-  final Map<String, bool> _epWatchedOverrides = {};
-  final Map<String, TvDetailSubtitleSelection> _epSubSelections = {};
 
-  TvDetailSubtitleSelection _subtitleSelection = const TvDetailSubtitleSelection.auto();
   _DetailModal? _openModal;
   Object? _modalToken;
   SeasonQuote? _activeQuote;
@@ -89,17 +75,19 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
   FocusNode? _modalEpOpener;
   Timer? _themeTimer, _backdropTimer, _trailerTimer;
 
+  DetailState get _state => _logic?.state ?? DetailState(loading: false);
+
   bool get _isCurrentRoute {
     final cur = _scope?.nav.current;
     return cur == null || (cur is EvTvDetailRoute && cur.itemId == widget.itemId);
   }
 
   bool get _canPop => _scope?.nav.canPop == true;
-  bool get _isSeries => _detail?.card.kind == MediaKind.series;
-  bool get _isMovie => !_isSeries && _detail?.card.kind != MediaKind.collection;
-  bool get _hasMultiVersion => (_detail?.versions.length ?? 0) > 1;
-  SeasonSummary? get _curSeason => _seasons.isNotEmpty ? _seasons[_seasonIdx.clamp(0, _seasons.length - 1)] : null;
-  SeasonEpisodes? get _curEps => _curSeason == null ? null : _epCache[_curSeason!.id];
+  bool get _isSeries => _state.detail?.card.kind == MediaKind.series;
+  bool get _isMovie => !_isSeries && _state.detail?.card.kind != MediaKind.collection;
+  bool get _hasMultiVersion => (_state.detail?.versions.length ?? 0) > 1;
+  SeasonSummary? get _curSeason => _state.currentSeason;
+  SeasonEpisodes? get _curEps => _state.currentEpisodes;
 
   EvTvFadeEdgeListController _epCtrlFor(String seasonId) =>
       _epRailCtrls.putIfAbsent(seasonId, EvTvFadeEdgeListController.new);
@@ -109,7 +97,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
 
   int? _seasonNumberForId(String? seasonId) {
     if (seasonId == null || seasonId.isEmpty) return null;
-    for (final s in _seasons) {
+    for (final s in _state.seasons) {
       if (s.id == seasonId) return s.number;
     }
     return null;
@@ -119,21 +107,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
   bool get _isThemeEnabled => _isThemeEnabledFor(_prefs);
   bool get _isIdle => _scope?.services.idle?.snapshot.isIdle == true;
 
-  MediaVersion? get _activeVersion {
-    final d = _detail;
-    if (d == null || d.versions.isEmpty) return null;
-    if (_selectedVersionId != null) {
-      for (final v in d.versions) {
-        if (v.id == _selectedVersionId) return v;
-      }
-    }
-    return selectDefaultMediaVersion(
-      d.versions,
-      ruleName: _prefs.defaultVersionRule.name,
-      rememberedId: d.rememberedVersionId,
-      lastTaste: d.lastVersionTaste,
-    );
-  }
+  MediaVersion? get _activeVersion => _logic?.activeVersion;
 
   SeasonJob? get _activeSeasonJob {
     final s = _curSeason;
@@ -156,8 +130,9 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
   List<MediaStreamDetail> get _effectiveStreams {
     final av = _activeVersion;
     if (av != null && av.streams.isNotEmpty) return av.streams;
-    if (_detail != null && _detail!.streams.isNotEmpty) return _detail!.streams;
-    return _sampleEpDetail?.streams ?? const [];
+    final detail = _state.detail;
+    if (detail != null && detail.streams.isNotEmpty) return detail.streams;
+    return _state.sampleEpisodeDetail?.streams ?? const [];
   }
 
   List<String> get _effectiveEmbeddedSubLangs {
@@ -165,10 +140,11 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
     if (av != null && av.embeddedSubtitleLanguages.isNotEmpty) {
       return av.embeddedSubtitleLanguages;
     }
-    if (_detail != null && _detail!.embeddedSubtitleLanguages.isNotEmpty) {
-      return _detail!.embeddedSubtitleLanguages;
+    final detail = _state.detail;
+    if (detail != null && detail.embeddedSubtitleLanguages.isNotEmpty) {
+      return detail.embeddedSubtitleLanguages;
     }
-    return _sampleEpDetail?.embeddedSubtitleLanguages ?? const [];
+    return _state.sampleEpisodeDetail?.embeddedSubtitleLanguages ?? const [];
   }
 
   List<FocusNode> _actionNodes() => [
@@ -179,24 +155,43 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
     _playedBtnNode,
   ];
 
+  TvDetailSubtitleSelection _toTvSub(DetailSubtitleSelection sel) => switch (sel.mode) {
+    DetailSubtitleMode.auto => const TvDetailSubtitleSelection.auto(),
+    DetailSubtitleMode.off => const TvDetailSubtitleSelection.off(),
+    DetailSubtitleMode.track when sel.streamIndex == null && sel.chipLabel == 'AI 中字' =>
+      const TvDetailSubtitleSelection.ai(),
+    DetailSubtitleMode.track => TvDetailSubtitleSelection.track(
+      streamIndex: sel.streamIndex,
+      chipLabel: sel.chipLabel,
+    ),
+  };
+
+  DetailSubtitleSelection _fromTvSubOption(TvDetailSubtitleOption o) {
+    if (o.isAuto) return const DetailSubtitleSelection.auto();
+    if (o.isOff) return const DetailSubtitleSelection.off();
+    if (o.isAi) return const DetailSubtitleSelection.track(streamIndex: null, chipLabel: 'AI 中字');
+    return DetailSubtitleSelection.track(streamIndex: o.streamIndex, chipLabel: o.chipLabel);
+  }
+
+  EpisodeCard _latestEpisodeCard(DetailState state, EpisodeCard card) =>
+      state.episodesBySeason.values
+          .expand((s) => s.episodes)
+          .where((e) => e.card.id == card.card.id)
+          .firstOrNull ??
+      card;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = EvTvScope.of(context);
-    final changed =
-        _scope == null ||
-        !identical(_attachedData, scope.services.data) ||
-        !identical(_attachedSubtitles, scope.services.subtitles) ||
-        _attachedSessionId != scope.services.sessionId;
+    final changed = _scope == null || !identical(_attachedServices, scope.services);
     if (!identical(_scope?.nav, scope.nav)) {
       _scope?.nav.removeListener(_onNavChanged);
       scope.nav.addListener(_onNavChanged);
     }
     _scope = scope;
     if (!changed) return;
-    _attachedData = scope.services.data;
-    _attachedSubtitles = scope.services.subtitles;
-    _attachedSessionId = scope.services.sessionId;
+    _attachedServices = scope.services;
     unawaited(_prefsSub?.cancel());
     _prefs = scope.services.preferences.current;
     _prefsSub = scope.services.preferences.changes.listen((next) {
@@ -215,18 +210,67 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
       _jobsSub = subs.jobs.listen((jobs) {
         if (mounted) setState(() => _seasonJobs = jobs);
       });
+    } else {
+      _seasonJobs = const [];
     }
-    unawaited(_loadAll());
+    _rebuildLogic(scope.services);
   }
 
   @override
   void didUpdateWidget(EvTvDetailPage old) {
     super.didUpdateWidget(old);
     if (old.itemId == widget.itemId) return;
+    _didInitialFocus = false;
+    final scope = _scope;
+    if (scope != null) _rebuildLogic(scope.services);
+  }
+
+  void _rebuildLogic(EmbyViewServices services) {
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
+    _resetUiForLoad();
+    _logic = DetailLogic(
+      services: services,
+      itemId: widget.itemId,
+      fetchSafeStills: false,
+      fetchEpisodeAvailability: false,
+    )..addListener(_onLogicChanged);
+    unawaited(_logic!.load());
+  }
+
+  void _reload() {
+    _resetUiForLoad();
+    unawaited(_logic?.load());
+  }
+
+  void _resetUiForLoad() {
     _stopTheme();
     _stopBgTimers();
-    _didInitialFocus = false;
-    unawaited(_loadAll());
+    _backdropIdx = 0;
+    _trailerCountdown = 12;
+    _trailerLive = false;
+    _tracksExpanded = false;
+    _seasonAiError = null;
+  }
+
+  void _onLogicChanged() {
+    if (!mounted) return;
+    final state = _state;
+    if (state.seasons.length != _seasonNodes.length) {
+      _syncSeasonNodes(state.seasons.length);
+    }
+    if (state.detail != null && !_didInitialFocus) {
+      _didInitialFocus = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _isCurrentRoute && evTvFocusUsable(_playBtnNode)) {
+          _playBtnNode.requestFocus();
+        }
+      });
+    }
+    if (state.themeMedia.songs.isNotEmpty && _themeTimer == null && !_themePlaying) {
+      _scheduleTheme();
+    }
+    _ensureBgTimers();
   }
 
   void _onNavChanged() {
@@ -238,14 +282,6 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
     _wasCurrentRoute = currentNow;
   }
 
-  Future<T> _safe<T>(Future<T> Function() fn, T fallback) async {
-    try {
-      return await fn();
-    } catch (_) {
-      return fallback;
-    }
-  }
-
   void _syncSeasonNodes(int n) {
     while (_seasonNodes.length < n) {
       _seasonNodes.add(FocusNode(debugLabel: 'ev_tv_season_${_seasonNodes.length}'));
@@ -255,228 +291,22 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
     }
   }
 
-  Future<void> _loadAll() async {
-    final data = _scope?.services.data;
-    final subs = _scope?.services.subtitles;
-    final id = widget.itemId;
-    final token = ++_loadToken;
-    _stopTheme();
-    _stopBgTimers();
-    if (data == null) {
-      if (mounted) setState(() => _loading = false);
-      return;
-    }
-    if (mounted) {
-      setState(() {
-        _loading = true;
-        _error = null;
-        _detail = null;
-        _sampleEpDetail = null;
-        _quality = null;
-        _subtitleAvail = null;
-        _themeMedia = const ThemeMedia();
-        _people = const [];
-        _similar = const [];
-        _seasons = const [];
-        _epCache.clear();
-        _epErrors.clear();
-        _epWatchedOverrides.clear();
-        _epSubSelections.clear();
-        _seasonIdx = 0;
-        _backdropIdx = 0;
-        _trailerCountdown = 12;
-        _trailerLive = false;
-        _tracksExpanded = false;
-        _selectedVersionId = null;
-        _seasonAiError = null;
-        _subtitleSelection = const TvDetailSubtitleSelection.auto();
-      });
-    }
-
-    final detailF = data.detail(id);
-    final peopleF = _safe(() => data.people(id), const <PersonCredit>[]);
-    final simF = _safe(() => data.similar(id, limit: 16), const <MediaCard>[]);
-    final themeF = _safe(() => data.themeMedia(id), const ThemeMedia());
-    final qualF = _safe<MediaQuality?>(() => data.quality(id), null);
-    final availF = subs != null
-        ? _safe<SubtitleAvailability?>(() => subs.availability(id), null)
-        : Future<SubtitleAvailability?>.value(null);
-
-    late final MediaDetail detail;
-    try {
-      detail = await detailF;
-    } catch (e) {
-      if (mounted && token == _loadToken) {
-        setState(() {
-          _error = e;
-          _loading = false;
-        });
-      }
-      return;
-    }
-    if (!mounted || token != _loadToken) return;
-
-    final isSeries = detail.card.kind == MediaKind.series;
-    setState(() {
-      _detail = detail;
-      _favorite = detail.card.favorite == true;
-      _played = detail.card.played == true;
-      _quality = detail.card.quality;
-      _loading = false;
-      _loadingEps = isSeries;
-    });
-    if (!_didInitialFocus) {
-      _didInitialFocus = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _isCurrentRoute && evTvFocusUsable(_playBtnNode)) {
-          _playBtnNode.requestFocus();
-        }
-      });
-    }
-
-    final (people, sim, tm, qual, avail) = await (peopleF, simF, themeF, qualF, availF).wait;
-    if (!mounted || token != _loadToken) return;
-    setState(() {
-      _people = people;
-      _similar = sim;
-      _themeMedia = tm;
-      if (qual != null) _quality = qual;
-      _subtitleAvail = avail;
-    });
-    _scheduleTheme();
-    _startBgTimers();
-    if (isSeries) await _loadSeries(data, id, token);
-  }
-
-  Future<void> _loadSeries(EmbyViewData data, String seriesId, int token) async {
-    final seasons = await _safe(() => data.seasons(seriesId), const <SeasonSummary>[]);
-    if (!mounted || token != _loadToken) return;
-    _syncSeasonNodes(seasons.length);
-    setState(() => _seasons = seasons);
-    if (seasons.isEmpty) {
-      setState(() => _loadingEps = false);
-      return;
-    }
-
-    final targetSeasonId = _detail?.resume?.target.seasonId ?? _detail?.playTarget?.seasonId;
-    var chosen = targetSeasonId != null ? seasons.indexWhere((s) => s.id == targetSeasonId) : -1;
-    if (chosen >= 0) {
-      await _fetchSeason(data, seriesId, seasons[chosen].id, token);
-      if (!mounted || token != _loadToken) return;
-      for (var i = 0; i < chosen; i++) {
-        unawaited(_fetchSeason(data, seriesId, seasons[i].id, token, silent: true));
-      }
-    } else {
-      chosen = 0;
-      for (var i = 0; i < seasons.length; i++) {
-        final se = await _fetchSeason(data, seriesId, seasons[i].id, token);
-        if (!mounted || token != _loadToken) return;
-        if (se != null && se.episodes.any((e) => e.played != true)) {
-          chosen = i;
-          break;
-        }
-      }
-    }
-    if (!mounted || token != _loadToken) return;
-    setState(() {
-      _seasonIdx = chosen;
-      _loadingEps = false;
-    });
-    final sampleEpId = _resolveNextUpEpisode()?.card.id ?? _epCache[seasons[chosen].id]?.episodes.firstOrNull?.card.id;
-    if (sampleEpId != null && sampleEpId.isNotEmpty && (_detail?.streams.isEmpty ?? true)) {
-      final epDetail = await _safe<MediaDetail?>(() => data.detail(sampleEpId), null);
-      if (mounted && token == _loadToken && epDetail != null) {
-        setState(() => _sampleEpDetail = epDetail);
-      }
-    }
-  }
-
-  Future<SeasonEpisodes?> _fetchSeason(
-    EmbyViewData data,
-    String seriesId,
-    String seasonId,
-    int token, {
-    bool silent = false,
-  }) async {
-    try {
-      final se = await data.episodes(seriesId, seasonId);
-      if (!mounted || token != _loadToken) return null;
-      _epCache[seasonId] = se;
-      _epErrors.remove(seasonId);
-      if (silent && mounted) setState(() {});
-      return se;
-    } catch (e) {
-      if (mounted && token == _loadToken && !silent) {
-        _epErrors[seasonId] = e is EmbyViewFailure ? e.reason : '$e';
-      }
-      return null;
-    }
-  }
-
   Future<void> _selectSeason(int index) async {
-    if (index < 0 || index >= _seasons.length) return;
-    final s = _seasons[index];
-    if (index == _seasonIdx && _epCache.containsKey(s.id)) return;
-    setState(() {
-      _seasonIdx = index;
-      _seasonAiError = null;
-    });
-    if (_epCache.containsKey(s.id)) return;
-    final data = _scope?.services.data;
-    if (data == null) return;
-    final token = _loadToken;
-    setState(() {
-      _loadingEps = true;
-      _epErrors.remove(s.id);
-    });
-    await _fetchSeason(data, widget.itemId, s.id, token);
-    if (mounted && token == _loadToken) {
-      setState(() => _loadingEps = false);
-    }
+    if (index < 0 || index >= _state.seasons.length) return;
+    setState(() => _seasonAiError = null);
+    await _logic?.selectSeason(index);
   }
 
-  Future<void> _refreshAfterPlayback() async {
-    final data = _scope?.services.data;
-    final token = _loadToken;
-    if (data == null) return;
-    final updated = await _safe<MediaDetail?>(() => data.detail(widget.itemId), null);
-    if (!mounted || token != _loadToken) return;
-    if (updated != null) {
-      setState(() {
-        _detail = updated;
-        if (!_savingPlayed) _played = updated.card.played == true;
-        if (!_savingFavorite) _favorite = updated.card.favorite == true;
-      });
-    }
-    if (!_isSeries) return;
-    final seasons = await _safe(() => data.seasons(widget.itemId), _seasons);
-    if (!mounted || token != _loadToken) return;
-    _syncSeasonNodes(seasons.length);
-    final cachedIds = {..._epCache.keys, if (_curSeason != null) _curSeason!.id};
-    final refreshed = await Future.wait([
-      for (final s in seasons.where((s) => cachedIds.contains(s.id)))
-        _safe<SeasonEpisodes?>(() => data.episodes(widget.itemId, s.id), null),
-    ]);
-    if (!mounted || token != _loadToken) return;
-    setState(() {
-      _seasons = seasons;
-      for (final se in refreshed.whereType<SeasonEpisodes>()) {
-        _epCache[se.season.id] = se;
-        _epErrors.remove(se.season.id);
-      }
-    });
-  }
-
-  void _startBgTimers() {
-    _stopBgTimers();
-    final backdrops = _detail?.card.art.backdrops ?? const <ArtworkRef>[];
-    if (backdrops.length > 1) {
+  void _ensureBgTimers() {
+    final backdrops = _state.detail?.card.art.backdrops ?? const <ArtworkRef>[];
+    if (_backdropTimer == null && backdrops.length > 1) {
       _backdropTimer = Timer.periodic(const Duration(seconds: 8), (_) {
-        if (!mounted || _trailerLive || _openModal != null) return;
-        setState(() => _backdropIdx = (_backdropIdx + 1) % backdrops.length);
+        final list = _state.detail?.card.art.backdrops ?? const <ArtworkRef>[];
+        if (!mounted || _trailerLive || _openModal != null || list.length <= 1) return;
+        setState(() => _backdropIdx = (_backdropIdx + 1) % list.length);
       });
     }
-    if (_hasTrailerOrClips) {
+    if (_trailerTimer == null && !_trailerLive && _hasTrailerOrClips) {
       _trailerTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!mounted || _trailerLive || _openModal != null) return;
         if (_scroll.hasClients && _scroll.offset > 120) return;
@@ -499,12 +329,12 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
     _trailerTimer = null;
   }
 
-  bool get _hasTrailer => _themeMedia.trailer != null || _themeMedia.backgroundVideo != null;
+  bool get _hasTrailer => _state.themeMedia.trailer != null || _state.themeMedia.backgroundVideo != null;
 
   bool get _hasTrailerOrClips {
     if (_hasTrailer) return true;
     if (!_isSeries) return false;
-    final stillsCount = _epCache.values
+    final stillsCount = _state.episodesBySeason.values
         .expand((s) => s.episodes)
         .where((e) => e.still.layers.isNotEmpty && e.played == true)
         .length;
@@ -513,15 +343,17 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
 
   void _scheduleTheme() {
     _themeTimer?.cancel();
-    if (!_isThemeEnabled || _themeMedia.songs.isEmpty || !_isCurrentRoute || _isIdle) {
+    final songs = _state.themeMedia.songs;
+    if (!_isThemeEnabled || songs.isEmpty || !_isCurrentRoute || _isIdle) {
       return;
     }
     _themeTimer = Timer(widget.themeDelay, () {
-      if (!mounted || !_isCurrentRoute || !_isThemeEnabled || _themeMedia.songs.isEmpty || _isIdle) {
+      final latestSongs = _state.themeMedia.songs;
+      if (!mounted || !_isCurrentRoute || !_isThemeEnabled || latestSongs.isEmpty || _isIdle) {
         return;
       }
       _themePlaying = true;
-      unawaited(_scope?.services.immersion?.playTheme(_themeMedia.songs.first));
+      unawaited(_scope?.services.immersion?.playTheme(latestSongs.first));
     });
   }
 
@@ -534,27 +366,9 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
     }
   }
 
-  EpisodeCard? _resolveNextUpEpisode() {
-    final d = _detail;
-    if (d == null || !_isSeries) return null;
-    final targetId = d.resume?.target.itemId ?? d.playTarget?.itemId;
-    if (targetId != null && targetId.isNotEmpty) {
-      for (final se in _epCache.values) {
-        for (final ep in se.episodes) {
-          if (ep.card.id == targetId) return ep;
-        }
-      }
-    }
-    final eps = _curEps?.episodes;
-    if (eps == null || eps.isEmpty) return null;
-    return eps.where((e) => (e.resumePosition ?? Duration.zero) > Duration.zero && e.played != true).firstOrNull ??
-        eps.where((e) => e.played != true).firstOrNull ??
-        eps.first;
-  }
-
-  ({String label, String? secondary, double? progress}) _primaryButtonInfo(MediaDetail d) {
+  ({String label, String? secondary, double? progress}) _primaryButtonInfo(DetailLogic logic, MediaDetail d) {
     final resume = d.resume;
-    final nextEp = _resolveNextUpEpisode();
+    final nextEp = logic.nextUpEpisode;
     final resuming = resume != null && resume.position > Duration.zero;
     final dur = resume?.duration ?? resume?.card.duration ?? nextEp?.card.duration ?? d.card.duration;
     double? prog;
@@ -583,56 +397,33 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
     return resuming ? (label: '播放', secondary: rem, progress: prog) : (label: '播放', secondary: null, progress: null);
   }
 
-  PlayTarget _applyPreferences(
+  PlayTarget _withPlayFlags(
     PlayTarget base, {
-    Duration? startAtOverride,
-    TvDetailSubtitleSelection? subOverride,
     bool startAiSubtitle = false,
     bool openSubtitleSearch = false,
   }) {
-    final vid = _activeVersion?.id ?? base.mediaSourceId;
-    final sub = subOverride ?? _subtitleSelection;
+    if (!startAiSubtitle && !openSubtitleSearch) return base;
     return PlayTarget(
       itemId: base.itemId,
-      startAt: startAtOverride ?? base.startAt,
+      startAt: base.startAt,
       seriesId: base.seriesId,
       seasonId: base.seasonId,
       episodeNumber: base.episodeNumber,
-      mediaSourceId: vid != null && vid.isNotEmpty ? vid : null,
+      mediaSourceId: base.mediaSourceId,
       queueItemIds: base.queueItemIds,
-      preferredSubtitleStreamIndex: sub.isTrack ? sub.streamIndex : null,
-      preferredSubtitleOff: sub.isOff,
-      startAiSubtitle: startAiSubtitle,
-      openSubtitleSearch: openSubtitleSearch,
+      preferredSubtitleStreamIndex: base.preferredSubtitleStreamIndex,
+      preferredSubtitleOff: base.preferredSubtitleOff,
+      startAiSubtitle: startAiSubtitle || base.startAiSubtitle,
+      openSubtitleSearch: openSubtitleSearch || base.openSubtitleSearch,
     );
   }
 
   Future<void> _playPrimary({bool startAiSubtitle = false, bool openSubtitleSearch = false}) async {
-    final d = _detail;
-    if (d == null) return;
-    final resume = d.resume;
-    final nextEp = _resolveNextUpEpisode();
-    final base =
-        resume?.target ??
-        d.playTarget ??
-        (nextEp != null
-            ? PlayTarget(
-                itemId: nextEp.card.id,
-                startAt: nextEp.resumePosition,
-                seriesId: d.card.id,
-                seasonId: _curSeason?.id,
-                episodeNumber: nextEp.episodeNumber,
-              )
-            : PlayTarget(itemId: d.card.id));
-    final startAt =
-        base.startAt ??
-        (resume != null && resume.target.itemId == base.itemId && resume.position > Duration.zero
-            ? resume.position
-            : null);
+    final logic = _logic, d = _state.detail;
+    if (logic == null || d == null) return;
     await _launchPlayer(
-      _applyPreferences(
-        base,
-        startAtOverride: startAt,
+      _withPlayFlags(
+        logic.primaryTarget(),
         startAiSubtitle: startAiSubtitle,
         openSubtitleSearch: openSubtitleSearch,
       ),
@@ -641,25 +432,10 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
   }
 
   Future<void> _playEpisode(EpisodeCard ep, {bool openSubtitleSearch = false}) async {
-    final d = _detail;
-    if (d == null) return;
-    final resume = d.resume;
-    final isResumeEp = resume != null && resume.target.itemId == ep.card.id;
-    final startAt = isResumeEp
-        ? (resume.target.startAt ?? (resume.position > Duration.zero ? resume.position : null))
-        : ((ep.resumePosition ?? Duration.zero) > Duration.zero && !_isEpisodeWatched(ep) ? ep.resumePosition : null);
+    final logic = _logic;
+    if (logic == null) return;
     await _launchPlayer(
-      _applyPreferences(
-        PlayTarget(
-          itemId: ep.card.id,
-          startAt: startAt,
-          seriesId: d.card.id,
-          seasonId: _curSeason?.id ?? ep.card.seasonId,
-          episodeNumber: ep.episodeNumber,
-        ),
-        subOverride: _epSubSelections[ep.card.id],
-        openSubtitleSearch: openSubtitleSearch,
-      ),
+      _withPlayFlags(logic.episodeTarget(ep), openSubtitleSearch: openSubtitleSearch),
       ep.card.art,
     );
   }
@@ -669,60 +445,6 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
     final opener = _scope?.services.openPlayer;
     if (opener == null || !mounted) return;
     await opener(context, target, art: art);
-    if (mounted) await _refreshAfterPlayback();
-  }
-
-  bool _isEpisodeWatched(EpisodeCard ep) => _epWatchedOverrides[ep.card.id] ?? (ep.played == true);
-
-  Future<void> _toggleEpisodeWatched(EpisodeCard ep) async {
-    final data = _scope?.services.data;
-    if (data == null) return;
-    final next = !_isEpisodeWatched(ep);
-    setState(() => _epWatchedOverrides[ep.card.id] = next);
-    try {
-      await data.setPlayed(ep.card.id, next);
-    } catch (_) {
-      if (mounted) setState(() => _epWatchedOverrides[ep.card.id] = !next);
-    }
-  }
-
-  Future<void> _toggleFlag({required bool isFavorite}) async {
-    final data = _scope?.services.data;
-    if (data == null || (isFavorite ? _savingFavorite : _savingPlayed)) return;
-    final next = !(isFavorite ? _favorite : _played);
-    setState(() {
-      if (isFavorite) {
-        _favorite = next;
-        _savingFavorite = true;
-      } else {
-        _played = next;
-        _savingPlayed = true;
-      }
-    });
-    try {
-      isFavorite ? await data.setFavorite(widget.itemId, next) : await data.setPlayed(widget.itemId, next);
-      if (mounted) {
-        setState(() {
-          if (isFavorite) {
-            _savingFavorite = false;
-          } else {
-            _savingPlayed = false;
-          }
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          if (isFavorite) {
-            _favorite = !next;
-            _savingFavorite = false;
-          } else {
-            _played = !next;
-            _savingPlayed = false;
-          }
-        });
-      }
-    }
   }
 
   Future<void> _handleSeasonAiButton() async {
@@ -819,19 +541,20 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
   }
 
   List<_DetailBand> _availableBands() {
-    final d = _detail;
+    final state = _state;
+    final d = state.detail;
     if (d == null) return const [];
     return [
       if (_canPop) _DetailBand.back,
       if (_isMovie && d.collection != null) _DetailBand.collLink,
       if (_overviewOverflows) _DetailBand.overviewMore,
       _DetailBand.actions,
-      if (_isSeries && _seasons.isNotEmpty) _DetailBand.seasons,
-      if (_isSeries && (_curEps?.episodes.isNotEmpty == true || _epErrors[_curSeason?.id] != null))
+      if (_isSeries && state.seasons.isNotEmpty) _DetailBand.seasons,
+      if (_isSeries && (state.currentEpisodes?.episodes.isNotEmpty == true || state.seasonErrors[state.currentSeason?.id] != null))
         _DetailBand.episodes,
       if (_isMovie && d.collection != null) _DetailBand.collection,
-      if (_similar.isNotEmpty) _DetailBand.similar,
-      if (_people.isNotEmpty) _DetailBand.cast,
+      if (state.similar.isNotEmpty) _DetailBand.similar,
+      if (state.people.isNotEmpty) _DetailBand.cast,
       _DetailBand.facts,
     ];
   }
@@ -879,7 +602,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
         if (evTvFocusUsable(n)) n.requestFocus();
       case _DetailBand.seasons:
         if (_seasonNodes.isNotEmpty) {
-          final n = _seasonNodes[_seasonIdx.clamp(0, _seasonNodes.length - 1)];
+          final n = _seasonNodes[_state.seasonIndex.clamp(0, _seasonNodes.length - 1)];
           if (evTvFocusUsable(n)) n.requestFocus();
         }
       case _DetailBand.episodes:
@@ -915,6 +638,9 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
 
   @override
   void dispose() {
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
+    _logic = null;
     _stopTheme();
     _stopBgTimers();
     if (_modalToken != null) {
@@ -949,91 +675,102 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = EvTheme.of(context);
-    final scale = EvTvScale.of(context);
-    final d = _detail;
+    final logic = _logic;
+    if (logic == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: logic,
+      builder: (context, _) {
+        final state = logic.state;
+        final theme = EvTheme.of(context);
+        final scale = EvTvScale.of(context);
+        final d = state.detail;
+        if (state.seasons.length != _seasonNodes.length) {
+          _syncSeasonNodes(state.seasons.length);
+        }
 
-    if (_error != null && d == null) {
-      final failure = _error is EmbyViewFailure ? _error as EmbyViewFailure : EmbyViewFailure('$_error');
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          ColoredBox(
-            color: theme.bg,
-            child: Focus(
-              canRequestFocus: false,
-              onKeyEvent: (_, e) {
-                if (_canPop && EvTvGamepadMapper.resolveEvent(e) == EvTvAction.up && evTvFocusUsable(_backNode)) {
-                  _backNode.requestFocus();
-                  return KeyEventResult.handled;
-                }
-                return KeyEventResult.ignored;
-              },
-              child: EvTvStateBlock.error(title: '无法加载详情', failure: failure, onRetry: () => unawaited(_loadAll())),
-            ),
-          ),
-          if (_canPop) _buildTopLeftBackButton(scale, onImage: false),
-        ],
-      );
-    }
-
-    if (_loading && d == null) {
-      return _buildLoadingSkeleton(theme, scale);
-    }
-
-    if (d == null) {
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          ColoredBox(
-            color: theme.bg,
-            child: const EvTvStateBlock.empty(title: '未找到影片信息', description: '当前条目不可用或已被移除。'),
-          ),
-          if (_canPop) _buildTopLeftBackButton(scale, onImage: false),
-        ],
-      );
-    }
-
-    return Stack(
-      key: const Key('ev_tv_detail_page'),
-      fit: StackFit.expand,
-      children: [
-        EvTvDetailBackdrop(plan: _currentBackdropPlan(d)),
-        SingleChildScrollView(
-          controller: _scroll,
-          physics: const NeverScrollableScrollPhysics(),
-          padding: EdgeInsets.only(bottom: scale.dp(120)),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+        if (state.error != null && d == null) {
+          final failure = state.error is EmbyViewFailure ? state.error as EmbyViewFailure : EmbyViewFailure('${state.error}');
+          return Stack(
+            fit: StackFit.expand,
             children: [
-              _buildHeroBlock(theme, scale, d),
-              if (_isSeries) _buildSeriesBlock(theme, scale, d),
-              if (_isMovie && d.collection != null) _buildCollectionStrip(theme, scale, d, d.collection!),
-              if (_similar.isNotEmpty) _buildSimilarRow(scale),
-              if (_people.isNotEmpty) _buildCastRow(scale, d),
-              KeyedSubtree(
-                key: _bandKeys[_DetailBand.facts],
-                child: EvTvDetailFactsSection(
-                  detail: d,
-                  streams: _effectiveStreams,
-                  activeVersion: _activeVersion,
-                  quality: _quality,
-                  expanded: _tracksExpanded,
-                  toggleFocusNode: _tracksToggleNode,
-                  onActivity: _scope?.reportActivity,
-                  onExitUp: () => _moveBand(_DetailBand.facts, -1),
-                  onToggleTracks: () {
-                    setState(() => _tracksExpanded = !_tracksExpanded);
-                    if (_tracksExpanded) _scrollToBand(_DetailBand.facts);
+              ColoredBox(
+                color: theme.bg,
+                child: Focus(
+                  canRequestFocus: false,
+                  onKeyEvent: (_, e) {
+                    if (_canPop && EvTvGamepadMapper.resolveEvent(e) == EvTvAction.up && evTvFocusUsable(_backNode)) {
+                      _backNode.requestFocus();
+                      return KeyEventResult.handled;
+                    }
+                    return KeyEventResult.ignored;
                   },
+                  child: EvTvStateBlock.error(title: '无法加载详情', failure: failure, onRetry: _reload),
                 ),
               ),
+              if (_canPop) _buildTopLeftBackButton(scale, onImage: false),
             ],
-          ),
-        ),
-        if (_canPop) _buildTopLeftBackButton(scale, onImage: true),
-        if (_openModal != null) _buildModalOverlay(scale, d),
-      ],
+          );
+        }
+
+        if (state.loading && d == null) {
+          return _buildLoadingSkeleton(theme, scale);
+        }
+
+        if (d == null) {
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              ColoredBox(
+                color: theme.bg,
+                child: const EvTvStateBlock.empty(title: '未找到影片信息', description: '当前条目不可用或已被移除。'),
+              ),
+              if (_canPop) _buildTopLeftBackButton(scale, onImage: false),
+            ],
+          );
+        }
+
+        return Stack(
+          key: const Key('ev_tv_detail_page'),
+          fit: StackFit.expand,
+          children: [
+            EvTvDetailBackdrop(plan: _currentBackdropPlan(d)),
+            SingleChildScrollView(
+              controller: _scroll,
+              physics: const NeverScrollableScrollPhysics(),
+              padding: EdgeInsets.only(bottom: scale.dp(120)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildHeroBlock(theme, scale, logic, state, d),
+                  if (_isSeries) _buildSeriesBlock(theme, scale, logic, state, d),
+                  if (_isMovie && d.collection != null) _buildCollectionStrip(theme, scale, d, d.collection!),
+                  if (state.similar.isNotEmpty) _buildSimilarRow(scale, state.similar),
+                  if (state.people.isNotEmpty) _buildCastRow(scale, d, state.people),
+                  KeyedSubtree(
+                    key: _bandKeys[_DetailBand.facts],
+                    child: EvTvDetailFactsSection(
+                      detail: d,
+                      streams: _effectiveStreams,
+                      activeVersion: logic.activeVersion,
+                      quality: state.quality,
+                      expanded: _tracksExpanded,
+                      toggleFocusNode: _tracksToggleNode,
+                      onActivity: _scope?.reportActivity,
+                      onExitUp: () => _moveBand(_DetailBand.facts, -1),
+                      onToggleTracks: () {
+                        setState(() => _tracksExpanded = !_tracksExpanded);
+                        if (_tracksExpanded) _scrollToBand(_DetailBand.facts);
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (_canPop) _buildTopLeftBackButton(scale, onImage: true),
+            if (_openModal != null) _buildModalOverlay(scale, logic, state, d),
+          ],
+        );
+      },
     );
   }
 
@@ -1052,7 +789,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
           if (f) _scrollToBand(_DetailBand.back);
         },
         onKeyEvent: (_, e) {
-          if (EvTvGamepadMapper.resolveEvent(e) == EvTvAction.down && _detail != null) {
+          if (EvTvGamepadMapper.resolveEvent(e) == EvTvAction.down && _state.detail != null) {
             _moveBand(_DetailBand.back, 1);
             return KeyEventResult.handled;
           }
@@ -1112,16 +849,16 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
     );
   }
 
-  Widget _buildHeroBlock(EvTheme theme, EvTvScale scale, MediaDetail d) {
+  Widget _buildHeroBlock(EvTheme theme, EvTvScale scale, DetailLogic logic, DetailState state, MediaDetail d) {
     final onImage = theme.toOnImage();
     final tokens = EvTvTokens.of(context);
     final overview = d.card.overview?.trim() ?? '';
-    final primary = _primaryButtonInfo(d);
+    final primary = _primaryButtonInfo(logic, d);
     final act = _scope?.reportActivity;
-    final totalEps = _seasons.isNotEmpty
-        ? _seasons.fold<int>(0, (s, x) => s + (_epCache[x.id]?.episodes.length ?? x.total))
+    final totalEps = state.seasons.isNotEmpty
+        ? state.seasons.fold<int>(0, (s, x) => s + (state.episodesBySeason[x.id]?.episodes.length ?? x.total))
         : d.episodeCount;
-    final activeVer = _activeVersion;
+    final activeVer = logic.activeVersion;
     final actionNodes = _actionNodes();
 
     KeyEventResult actionKey(int idx, KeyEvent e) {
@@ -1178,9 +915,9 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
               children: [
                 EvTvDetailTitleAndMeta(
                   detail: d,
-                  seasonsCount: _seasons.length,
+                  seasonsCount: state.seasons.length,
                   totalEpisodes: totalEps != null && totalEps > 0 ? totalEps : null,
-                  quality: _quality,
+                  quality: state.quality,
                   activeVersion: activeVer,
                   collectionLinkFocusNode: _collLinkNode,
                   onActivity: act,
@@ -1247,8 +984,8 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
                     _buildHeroPill(
                       key: const Key('ev_tv_detail_sub_btn'),
                       focusNode: _subBtnNode,
-                      icon: _subtitleSelection.isOff ? EvIcons.ccOff : EvIcons.cc,
-                      label: _subtitleSelection.chipLabel,
+                      icon: state.subtitleSelection.mode == DetailSubtitleMode.off ? EvIcons.ccOff : EvIcons.cc,
+                      label: state.subtitleSelection.chipLabel,
                       onFocusChange: (f) {
                         if (f) _lastActionIdx = subIdx;
                       },
@@ -1259,30 +996,30 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
                     EvTvActionIconButton(
                       key: const Key('ev_tv_detail_fav_btn'),
                       focusNode: _favBtnNode,
-                      icon: _favorite ? EvIcons.star : EvIcons.plus,
-                      active: _favorite,
+                      icon: state.favorite ? EvIcons.star : EvIcons.plus,
+                      active: state.favorite,
                       onImage: true,
-                      semanticLabel: _favorite ? '已加入片单' : '加入片单',
+                      semanticLabel: state.favorite ? '已加入片单' : '加入片单',
                       onFocusChange: (f) {
                         if (f) _lastActionIdx = favIdx;
                       },
                       onKeyEvent: (_, e) => actionKey(favIdx, e),
                       onActivity: act,
-                      onPressed: _savingFavorite ? null : () => unawaited(_toggleFlag(isFavorite: true)),
+                      onPressed: state.savingFavorite ? null : () => unawaited(logic.toggleFavorite()),
                     ),
                     EvTvActionIconButton(
                       key: const Key('ev_tv_detail_played_btn'),
                       focusNode: _playedBtnNode,
-                      icon: _played ? EvIcons.ok : EvIcons.check,
-                      active: _played,
+                      icon: state.played ? EvIcons.ok : EvIcons.check,
+                      active: state.played,
                       onImage: true,
-                      semanticLabel: _played ? '已看' : '标为已看',
+                      semanticLabel: state.played ? '已看' : '标为已看',
                       onFocusChange: (f) {
                         if (f) _lastActionIdx = playedIdx;
                       },
                       onKeyEvent: (_, e) => actionKey(playedIdx, e),
                       onActivity: act,
-                      onPressed: _savingPlayed ? null : () => unawaited(_toggleFlag(isFavorite: false)),
+                      onPressed: state.savingPlayed ? null : () => unawaited(logic.togglePlayed()),
                     ),
                   ],
                 ),
@@ -1504,12 +1241,12 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
     );
   }
 
-  Widget _buildSeriesBlock(EvTheme theme, EvTvScale scale, MediaDetail d) {
+  Widget _buildSeriesBlock(EvTheme theme, EvTvScale scale, DetailLogic logic, DetailState state, MediaDetail d) {
     final tokens = EvTvTokens.of(context);
-    final curSeason = _curSeason;
-    final eps = _curEps?.episodes ?? const <EpisodeCard>[];
-    final epErr = curSeason != null ? _epErrors[curSeason.id] : null;
-    final nextUpId = d.resume?.target.itemId ?? d.playTarget?.itemId ?? _resolveNextUpEpisode()?.card.id;
+    final curSeason = state.currentSeason;
+    final eps = state.currentEpisodes?.episodes ?? const <EpisodeCard>[];
+    final epErr = curSeason != null ? state.seasonErrors[curSeason.id] : null;
+    final nextUpId = d.resume?.target.itemId ?? d.playTarget?.itemId ?? logic.nextUpEpisode?.card.id;
     final act = _scope?.reportActivity;
     final hasSubService = _scope?.services.subtitles != null;
     final activeJob = _activeSeasonJob;
@@ -1530,13 +1267,13 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_seasons.isNotEmpty)
+        if (state.seasons.isNotEmpty)
           KeyedSubtree(
             key: _bandKeys[_DetailBand.seasons],
             child: EvTvSeasonTabsBar(
-              seasons: _seasons,
-              selectedIndex: _seasonIdx,
-              episodesBySeason: _epCache,
+              seasons: state.seasons,
+              selectedIndex: state.seasonIndex,
+              episodesBySeason: state.episodesBySeason,
               nodes: _seasonNodes,
               aiButtonLabel: aiLabel,
               aiButtonProgress: aiProg,
@@ -1550,7 +1287,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
               },
               onExitUp: () => _moveBand(_DetailBand.seasons, -1),
               onExitDown: (focusedIdx) {
-                if (focusedIdx != _seasonIdx) {
+                if (focusedIdx != state.seasonIndex) {
                   unawaited(_selectSeason(focusedIdx));
                 }
                 _moveBand(_DetailBand.seasons, 1);
@@ -1570,8 +1307,8 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
         KeyedSubtree(
           key: _bandKeys[_DetailBand.episodes],
           child: epErr != null
-              ? _buildSeasonErrorCard(theme, scale, curSeason, epErr)
-              : (_loadingEps && eps.isEmpty)
+              ? _buildSeasonErrorCard(theme, scale, logic, state, curSeason, epErr)
+              : (state.loadingEpisodes && eps.isEmpty)
               ? _buildEpisodeSkeletonRow(theme, scale)
               : EvTvFadeEdgeList(
                   key: ValueKey('ev_tv_detail_eps_${curSeason?.id ?? 'none'}'),
@@ -1586,7 +1323,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
                   onExitDown: () => _moveBand(_DetailBand.episodes, 1),
                   itemBuilder: (_, i, node) {
                     final ep = eps[i];
-                    final watched = _isEpisodeWatched(ep);
+                    final watched = ep.played == true;
                     final pos = ep.resumePosition ?? Duration.zero;
                     final dur = ep.card.duration;
                     final inProg = !watched && pos > Duration.zero && dur != null && dur > Duration.zero;
@@ -1725,9 +1462,16 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
     _showModal(_DetailModal.epInfo, opener);
   }
 
-  Widget _buildSeasonErrorCard(EvTheme theme, EvTvScale scale, SeasonSummary? season, String err) {
+  Widget _buildSeasonErrorCard(
+    EvTheme theme,
+    EvTvScale scale,
+    DetailLogic logic,
+    DetailState state,
+    SeasonSummary? season,
+    String err,
+  ) {
     final tokens = EvTvTokens.of(context);
-    final label = season != null ? formatTvSeasonLabel(season, _seasonIdx) : '本季';
+    final label = season != null ? formatTvSeasonLabel(season, state.seasonIndex) : '本季';
     return Padding(
       key: const Key('ev_tv_detail_season_error'),
       padding: EdgeInsets.symmetric(horizontal: scale.safeHorizontal),
@@ -1780,7 +1524,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
                 }
                 return KeyEventResult.ignored;
               },
-              onPressed: season != null ? () => unawaited(_selectSeason(_seasonIdx)) : null,
+              onPressed: season != null ? () => unawaited(logic.retrySeason()) : null,
             ),
           ],
         ),
@@ -1926,17 +1670,17 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
     );
   }
 
-  Widget _buildSimilarRow(EvTvScale scale) {
+  Widget _buildSimilarRow(EvTvScale scale, List<MediaCard> similar) {
     return Padding(
       key: _bandKeys[_DetailBand.similar],
       padding: EdgeInsets.only(top: scale.dp(12), bottom: scale.dp(28)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          EvTvDetailRowHeader(title: '相似推荐', subtitle: '${_similar.length} 部'),
+          EvTvDetailRowHeader(title: '相似推荐', subtitle: '${similar.length} 部'),
           EvTvFadeEdgeList(
             controller: _simRailCtrl,
-            itemCount: _similar.length,
+            itemCount: similar.length,
             itemExtent: scale.dp(210),
             height: scale.dp(400),
             spacingDu: 24,
@@ -1945,7 +1689,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
             onExitUp: () => _moveBand(_DetailBand.similar, -1),
             onExitDown: () => _moveBand(_DetailBand.similar, 1),
             itemBuilder: (_, i, node) {
-              final item = _similar[i];
+              final item = similar[i];
               return EvTvCard.poster(
                 key: Key('ev_tv_similar_${item.id}'),
                 focusNode: node,
@@ -1969,17 +1713,17 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
     );
   }
 
-  Widget _buildCastRow(EvTvScale scale, MediaDetail d) {
+  Widget _buildCastRow(EvTvScale scale, MediaDetail d, List<PersonCredit> people) {
     return Padding(
       key: _bandKeys[_DetailBand.cast],
       padding: EdgeInsets.only(top: scale.dp(12), bottom: scale.dp(28)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          EvTvDetailRowHeader(title: '演职员', subtitle: '${_people.length} 位'),
+          EvTvDetailRowHeader(title: '演职员', subtitle: '${people.length} 位'),
           EvTvFadeEdgeList(
             controller: _castRailCtrl,
-            itemCount: _people.length,
+            itemCount: people.length,
             itemExtent: scale.dp(160),
             height: scale.dp(260),
             spacingDu: 32,
@@ -1988,7 +1732,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
             onExitUp: () => _moveBand(_DetailBand.cast, -1),
             onExitDown: () => _moveBand(_DetailBand.cast, 1),
             itemBuilder: (_, i, node) {
-              final p = _people[i];
+              final p = people[i];
               return EvTvPersonCard(
                 key: Key('ev_tv_cast_${p.id}'),
                 focusNode: node,
@@ -2010,7 +1754,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
     );
   }
 
-  Widget _buildModalOverlay(EvTvScale scale, MediaDetail d) {
+  Widget _buildModalOverlay(EvTvScale scale, DetailLogic logic, DetailState state, MediaDetail d) {
     final kind = _openModal!;
     final act = _scope?.reportActivity;
     final Widget panel;
@@ -2026,18 +1770,11 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
       case _DetailModal.version:
         panel = EvTvVersionPickerModal(
           versions: d.versions,
-          activeVersionId: _activeVersion?.id,
+          activeVersionId: logic.activeVersion?.id,
           defaultRule: _prefs.defaultVersionRule,
           onActivity: act,
           onPick: (v) {
-            setState(() {
-              _selectedVersionId = v.id;
-              _quality = v.toQuality();
-            });
-            final data = _scope?.services.data;
-            if (data != null) {
-              unawaited(data.rememberMediaVersion(widget.itemId, v));
-            }
+            logic.selectVersion(v);
             _closeModal();
           },
           onOpenRuleSettings: () {
@@ -2051,21 +1788,13 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
           options: buildTvDetailSubtitleOptions(
             streams: _effectiveStreams,
             embeddedLanguages: _effectiveEmbeddedSubLangs,
-            hasAiReady: _subtitleAvail?.hasAiChinese == true,
+            hasAiReady: state.itemAvailability?.hasAiChinese == true,
           ),
-          selection: _subtitleSelection,
+          selection: _toTvSub(state.subtitleSelection),
           isMovie: _isMovie,
           onActivity: act,
           onPick: (o) {
-            setState(() {
-              _subtitleSelection = o.isAuto
-                  ? const TvDetailSubtitleSelection.auto()
-                  : o.isAi
-                  ? const TvDetailSubtitleSelection.ai()
-                  : o.isOff
-                  ? const TvDetailSubtitleSelection.off()
-                  : TvDetailSubtitleSelection.track(streamIndex: o.streamIndex, chipLabel: o.chipLabel);
-            });
+            logic.selectSubtitle(_fromTvSubOption(o));
             _closeModal();
           },
           onStartAi: _isMovie
@@ -2110,43 +1839,37 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
           onDismiss: _closeModal,
         );
       case _DetailModal.epInfo:
-        final ep = _modalEpisode!;
-        final epSub = _epSubSelections[ep.card.id] ?? const TvDetailSubtitleSelection.auto();
+        final ep = _latestEpisodeCard(state, _modalEpisode!);
+        final epSub = state.subtitleSelectionByEpisode[ep.card.id] ?? const DetailSubtitleSelection.auto();
         panel = EvTvEpisodeInfoModal(
           episode: ep,
-          seasonLabel: _curSeason != null ? formatTvSeasonLabel(_curSeason!, _seasonIdx) : '',
-          watched: _isEpisodeWatched(ep),
+          seasonLabel: state.currentSeason != null ? formatTvSeasonLabel(state.currentSeason!, state.seasonIndex) : '',
+          watched: ep.played == true,
           subtitleLabel: epSub.chipLabel,
           onActivity: act,
           onPlay: () {
             _closeModal(restoreFocus: false);
             unawaited(_playEpisode(ep));
           },
-          onToggleWatched: () => unawaited(_toggleEpisodeWatched(ep)),
+          onToggleWatched: () => unawaited(logic.toggleEpisodePlayed(ep)),
           onOpenSubtitles: () => setState(() => _openModal = _DetailModal.epSubtitle),
           onDismiss: _closeModal,
         );
       case _DetailModal.epSubtitle:
-        final ep = _modalEpisode!;
-        final epSub = _epSubSelections[ep.card.id] ?? const TvDetailSubtitleSelection.auto();
+        final ep = _latestEpisodeCard(state, _modalEpisode!);
+        final epSub = state.subtitleSelectionByEpisode[ep.card.id] ?? const DetailSubtitleSelection.auto();
         panel = EvTvSubtitlePickerModal(
           options: buildTvDetailSubtitleOptions(
             streams: _effectiveStreams,
             embeddedLanguages: _effectiveEmbeddedSubLangs,
           ),
-          selection: epSub,
+          selection: _toTvSub(epSub),
           isMovie: false,
           isEpisodeScoped: true,
           onActivity: act,
           onPick: (o) {
-            setState(() {
-              _epSubSelections[ep.card.id] = o.isAuto
-                  ? const TvDetailSubtitleSelection.auto()
-                  : o.isOff
-                  ? const TvDetailSubtitleSelection.off()
-                  : TvDetailSubtitleSelection.track(streamIndex: o.streamIndex, chipLabel: o.chipLabel);
-              _openModal = _DetailModal.epInfo;
-            });
+            logic.selectSubtitle(_fromTvSubOption(o), episodeId: ep.card.id);
+            setState(() => _openModal = _DetailModal.epInfo);
           },
           onSearchOnline: () {
             _closeModal(restoreFocus: false);
