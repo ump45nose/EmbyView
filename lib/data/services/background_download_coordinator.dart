@@ -232,6 +232,28 @@ class BackgroundDownloadCoordinator {
     } catch (_) {}
   }
 
+  // EmbyView: the phone owns segment retries, not the plugin's global
+  // rescheduler. Preserve ordinary Moonfin downloads without reviving parts.
+  Future<void> rescheduleKilledMediaTasks() async {
+    if (!isSupported) return;
+    try {
+      final downloader = FileDownloader();
+      final records = await downloader.database.allRecords(group: mediaGroup);
+      final live = (await downloader.allTasks(group: mediaGroup))
+          .map((t) => t.taskId).toSet();
+      for (final record in records) {
+        try {
+          if ((jsonDecode(record.task.metaData) as Map)['EmbyViewJobGeneration'] != null) continue;
+        } catch (_) {}
+        if (live.contains(record.task.taskId) ||
+            !const {TaskStatus.enqueued, TaskStatus.running, TaskStatus.waitingToRetry}
+                .contains(record.status)) continue;
+        await downloader.database.deleteRecordWithId(record.task.taskId);
+        await downloader.enqueue(record.task);
+      }
+    } catch (_) {}
+  }
+
   void _route(TaskUpdate update) {
     if (update.task.group != mediaGroup) return;
     switch (update) {

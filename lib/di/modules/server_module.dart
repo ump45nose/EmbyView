@@ -19,7 +19,12 @@ import '../../data/services/saved_media_presence.dart';
 import '../../data/services/seerr_notification_service.dart';
 import '../../data/services/socket_handler.dart';
 import '../../data/services/storage_path_service.dart';
+import '../../data/services/sync_service.dart';
 import '../../platform/auto_download_background_binding.dart';
+import '../../embyview/entry.dart' show isEmbyViewPhone;
+import '../../embyview/downloads/scoped_offline_repository.dart';
+import '../../data/database/offline_database.dart';
+import '../../util/platform_detection.dart';
 import '../../playback/current_playing_item.dart';
 import '../../playback/server_transcode_capabilities.dart';
 import '../../util/download_grouping.dart' show downloadNotificationLabel;
@@ -76,29 +81,54 @@ void registerServerModule() {
 
 /// [background] marks a headless engine (the Android auto-download worker):
 /// it runs one check and never schedules, so it gets no scheduling binding.
-void setActiveServerClient(
+Future<void> setActiveServerClient(
   MediaServerClient client, {
   bool background = false,
-}) {
+}) async {
   // The raw client keeps serving downloads, playback, and sockets, while the
   // registered singleton is a wrapper that answers browse and read calls from
   // the downloads catalog whenever the server is unreachable.
   final rawClient = client is ConnectivityAwareMediaServerClient
       ? client.onlineClient
       : client;
+  final phoneRecovery =
+      !background && PlatformDetection.isAndroid && isEmbyViewPhone;
+  final factory = _getIt<MediaServerClientFactory>();
+  final serverId = factory.serverIdOf(rawClient);
+  // EmbyView: downloads belong to the device, but offline browse state
+  // (including resume and played) belongs to this server/user session.
+  final phoneRepo = phoneRecovery && rawClient.userId != null
+      ? PhoneOfflineRepository(
+          _getIt<OfflineDatabase>(),
+          serverId,
+          userId: rawClient.userId!,
+        )
+      : null;
+  if (phoneRepo != null) {
+    await _replacePhoneCatalog(phoneRepo, warm: true);
+  }
   final wrapped = ConnectivityAwareMediaServerClient(
     rawClient,
     useOffline: shouldUseOfflineCatalog,
     catalog: _getIt<OfflineCatalog>(),
     storagePath: _getIt<StoragePathService>(),
     pendingRatings: _getIt<PendingRatingStore>(),
-    offlineRepo: _getIt<OfflineRepository>(),
+    offlineRepo: phoneRepo ?? _getIt<OfflineRepository>(),
+    offlineUserId: phoneRepo?.userId,
   );
 
   if (_getIt.isRegistered<MediaServerClient>()) {
     _getIt.unregister<MediaServerClient>();
   }
   _getIt.registerSingleton<MediaServerClient>(wrapped);
+  if (phoneRecovery) {
+    factory.bindPhoneSessionClient(serverId, wrapped);
+    SyncService.openPhoneWrites(
+      rawClient,
+      wrapper: wrapped,
+      repository: phoneRepo,
+    );
+  }
 
   if (_getIt.isRegistered<SavedMediaPresence>()) {
     // Listens to the download service, so it goes before the one it watches.
@@ -114,6 +144,7 @@ void setActiveServerClient(
   final downloadService = DownloadService(
     rawClient,
     _getIt<DownloadNotificationService>(),
+    deferPhoneRecovery: phoneRecovery,
   );
   _getIt.registerSingleton<DownloadService>(downloadService);
 
@@ -147,6 +178,27 @@ void setActiveServerClient(
         _getIt<MediaServerClientFactory>().serverIdOf(rawClient),
       ),
     );
+  }
+}
+
+// EmbyView: retiring a session clears its snapshot immediately, including
+// wrappers still held by a page, and stops its user-table subscription.
+Future<void> _replacePhoneCatalog(
+  OfflineRepository repo, {
+  required bool warm,
+}) async {
+  _getIt<OfflineCatalog>().dispose();
+  await _getIt.unregister<OfflineCatalog>();
+  final catalog = OfflineCatalog(repo);
+  _getIt.registerSingleton<OfflineCatalog>(catalog);
+  if (warm) await catalog.warm();
+}
+
+Future<void> clearPhoneOfflineCatalogForSignOut() async {
+  if (PlatformDetection.isAndroid &&
+      isEmbyViewPhone &&
+      _getIt.isRegistered<OfflineCatalog>()) {
+    await _replacePhoneCatalog(_getIt<OfflineRepository>(), warm: false);
   }
 }
 

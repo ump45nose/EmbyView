@@ -22,9 +22,19 @@ import '../auth/store/credential_store.dart';
 import '../data/offline/connectivity_aware_media_server_client.dart';
 import '../data/services/media_server_client_factory.dart';
 import '../data/services/theme_music_service.dart';
+import '../data/database/offline_database.dart';
+import '../data/services/download_service.dart';
+import '../data/services/sync_service.dart';
+import '../data/services/remove_watched_service.dart';
+import 'downloads/download_source.dart';
+import 'downloads/phone_transfer_hook.dart';
+import 'downloads/scoped_offline_repository.dart';
+import 'logic/downloads/downloads_logic.dart';
+import 'playback/phone_local_playback.dart';
 import '../playback/aether_backend.dart';
 import '../playback/media3_player_backend.dart';
 import '../util/platform_detection.dart';
+import '../util/download_utils.dart' show userCanDownload;
 import '../preference/user_preferences.dart';
 import 'data/accounts.dart';
 import 'data/build_info.dart';
@@ -212,7 +222,7 @@ final embyViewPhoneRegistration = _registerPhone(
 );
 
 EmbyViewRegistration _registerPhone(EmbyViewRegistration registration) {
-  registration.phoneHome = (context, services) => EvPhoneHost(services: services);
+  registration.phoneHome = (context, services) => EvPhoneHost(services: services, downloadQueue: DownloadsLogic.current);
   registration.phonePlayer = (context, session, {origin, art}) {
     final services = installedEmbyViewEntry?.services;
     if (services == null) {
@@ -222,6 +232,7 @@ EmbyViewRegistration _registerPhone(EmbyViewRegistration registration) {
       session: session,
       services: services,
       art: art,
+      downloadQueue: DownloadsLogic.current,
     );
   };
   Widget phoneHost(String route) => _EmbyViewHome(
@@ -1923,6 +1934,10 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
       );
       final settings = preferences.current;
       final subtitleMemory = SubtitleSelectionMemory(profileScopeId: profileId);
+      final phoneRepo = phone && PlatformDetection.isAndroid
+          ? (SyncService.phoneRepositoryFor(client) ?? PhoneOfflineRepository(dependencies<OfflineDatabase>(), sessions.activeServerId!, userId: sessions.activeUserId!))
+          : null;
+      DownloadsLogic? downloads;
       final playback = MoonfinPlaybackAdapter(
         manager: manager,
         client: client,
@@ -1949,6 +1964,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
           other: preferences.current.anime4kForOther,
         ),
         isAnimeItem: data.isAnimePlaybackItem,
+        phoneLocalPlayback: phoneRepo == null ? null : PhoneLocalPlayback(phoneRepo, onStopped: () async { await downloads?.localPlaybackStopped(); }),
       );
       final subtitles = subtitleRuntime.bind(
         profileId,
@@ -1956,6 +1972,26 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         client,
         subtitleMemory: subtitleMemory,
       );
+      if (phoneRepo != null && dependencies.isRegistered<DownloadService>()) {
+        final service = dependencies<DownloadService>();
+        final transfer = PhoneTransferHook(
+          resolver: PhoneDownloadSourceResolver(client),
+          subtitles: subtitles,
+          isAnime: data.isAnimePlaybackItem,
+        );
+        service.installPhoneTransfer(phoneRepo, transfer);
+        downloads = DownloadsLogic(
+          client: client, repository: phoneRepo, service: service, transfer: transfer,
+          prefs: dependencies<UserPreferences>(), sync: dependencies<SyncService>(),
+          isAnime: data.isAnimePlaybackItem, canDownload: userCanDownload,
+          removeWatched: dependencies<RemoveWatchedService>(),
+        );
+        SyncService.openPhoneWrites(client, repository: phoneRepo);
+        SyncService.bindPhoneDelete(client, (item, generation) => service.deletePhoneJob(item.id, expectedGeneration: generation, requireSession: true));
+        DownloadsLogic.current = downloads;
+        unawaited(data.defaultZonePreferences().catchError((_) => <ZonePreference>[]));
+        unawaited(downloads.start());
+      }
       final learning = EmbyViewLearningService(
         profileScopeId: profileId,
         mediaDirectory: preferences.mediaDirectory,
@@ -1979,6 +2015,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         learning: learning,
         idle: idle,
         invalidate: () {
+          downloads?.beginClose();
           unawaited(idle.close().catchError((_) {}));
           closingSubtitles ??= subtitles.close();
           closingLearning ??= closeLearning();
@@ -1995,6 +2032,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
             await playback.dispose();
             // The stage-one fallback page still opens the shared legacy player.
             await manager.stopAndDrainReports();
+            await downloads?.close();
           } finally {
             try {
               await (closingSubtitles ??= subtitles.close());
@@ -2736,7 +2774,7 @@ class _EmbyViewHome extends StatelessWidget {
               return const Center(child: Text('正在连接…', textDirection: TextDirection.ltr));
             }
             if (registration.isPhoneRegistered && initialPhoneRoute != null) {
-              return EvPhoneHost(services: services, initialRoute: initialPhoneRoute);
+              return EvPhoneHost(services: services, initialRoute: initialPhoneRoute, downloadQueue: DownloadsLogic.current);
             }
             if (registration.isTvRegistered && !services.signedIn) {
               final login = registration.tvLogin;

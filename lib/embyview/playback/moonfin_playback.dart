@@ -20,6 +20,7 @@ import '../subtitles/store/subtitle_selection_store.dart';
 import '../contracts/internal/playback_kernel.dart';
 import 'native_playback.dart' show AetherNativePlayback, NativePlaybackAudioInput;
 import 'media3_native_playback.dart';
+import 'phone_local_playback.dart';
 import 'playback_diagnostics.dart';
 import 'playback_subtitle_input.dart';
 import 'playback_thumbnails.dart';
@@ -57,6 +58,8 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
     PlaybackRedirectCache? redirectCache,
     NativePlaybackAudioInput? audioInput,
     this.supportsLocalAsr = true,
+    // EmbyView: optional phone-local source, absent on Mac/TV.
+    this.phoneLocalPlayback,
   }) : _serverId = serverId,
        _activeServerId = activeServerId,
        anime4kForAnime = anime4kForAnime ?? anime4k,
@@ -68,7 +71,8 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
     _user = client.userId ?? '';
     _token = client.accessToken ?? '';
     _resolver = EmbyViewStreamResolver(
-      delegate: EmbyMediaStreamResolver(client),
+      // EmbyView: source selection must be bound before manager resolves.
+      delegate: phoneLocalPlayback == null ? EmbyMediaStreamResolver(client) : PhoneLocalStreamResolver(client, phoneLocalPlayback!),
       cache: _cache,
       serverUrl: () => client.baseUrl,
       user: _user,
@@ -116,6 +120,8 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
       preferences?.call().readAheadBytes;
   final NativePlaybackAudioInput audioInput;
   final bool supportsLocalAsr;
+  // EmbyView: session-scoped local source capability.
+  final PhoneLocalPlayback? phoneLocalPlayback;
   final PlaybackRedirectCache _cache;
   final diagnostics = PlaybackDiagnostics();
   late String _lastBaseUrl;
@@ -262,7 +268,8 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
   void Function() _bindManager() {
     final restoreSource = manager.bindPlaybackSource(
       _resolver,
-      EmbyPlaySessionService(client),
+      // EmbyView: local sessions record progress instead of online reports.
+      phoneLocalPlayback == null ? EmbyPlaySessionService(client) : PhoneLocalPlayerService(client, phoneLocalPlayback!),
       backend: native.backend,
       verifyExternalSubtitles: true,
       restoreSecondarySubtitles: false,
@@ -644,14 +651,21 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
     _bind();
     try {
       await _owner.subtitleMemory?.ensureLoaded();
-      final raw = await _owner.client.itemsApi.getItem(_target.itemId);
+      // EmbyView: choose local metadata before any online item/queue fetch.
+      final local = await _owner.phoneLocalPlayback?.row(_target.itemId, mediaSourceId: _target.mediaSourceId);
+      final raw = local == null
+          ? await _owner.client.itemsApi.getItem(_target.itemId)
+          : _owner.phoneLocalPlayback!.repository.rowToRawData(local);
       if (!_current) return;
       _raw = raw;
       _item = _owner._mapper.card(raw);
       final series = _target.seriesId ?? raw['SeriesId'] as String?;
       var queue = <dynamic>[raw];
       var index = 0;
-      if (_target.queueItemIds.length > 1) {
+      if (local != null) {
+        // EmbyView: a downloaded item is independently playable without the network.
+        // Keep the queue local instead of asking Emby for its series.
+      } else if (_target.queueItemIds.length > 1) {
         try {
           final response = await _owner.client.itemsApi.getItems(
             ids: _target.queueItemIds,
@@ -702,7 +716,9 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
       await _manager.playItems(
         queue,
         startIndex: index,
-        startPosition: startPosition ?? _target.startAt ?? Duration.zero,
+        // EmbyView: local row supplies resume position if no explicit seek.
+        startPosition: startPosition ?? _target.startAt ??
+            (local == null ? Duration.zero : Duration(microseconds: local.playbackPositionTicks ~/ 10)),
         mediaSourceId: _target.mediaSourceId,
       );
       if (_current) _emit();
@@ -2461,6 +2477,8 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
       }
       try {
         await _manager.stopAndDrainReports();
+        // EmbyView: recheck deletion after the manager releases the file.
+        await _owner.phoneLocalPlayback?.afterSessionClosed();
       } finally {
         await _owner.native.restoreDisplayMode();
       }

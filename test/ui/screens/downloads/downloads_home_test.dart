@@ -27,6 +27,8 @@ DownloadedItem _saved(
   String metadata = '{}',
   String? localFilePath = '/tmp/saved.mkv',
 }) => DownloadedItem(
+  jobGeneration: 0,
+  phoneProgressMigrated: false,
   itemId: id,
   serverId: 's1',
   type: type,

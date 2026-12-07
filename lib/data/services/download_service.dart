@@ -16,6 +16,12 @@ import 'package:server_core/server_core.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../l10n/current_app_localizations.dart';
+// EmbyView: optional Android phone transfer adapter.
+import '../../embyview/downloads/phone_recovery.dart';
+import '../../embyview/downloads/phone_transfer_hook.dart';
+import '../../embyview/contracts/common.dart' show EmbyViewFailure;
+import '../../embyview/downloads/scoped_offline_repository.dart';
+import '../../embyview/downloads/segmented_transfer.dart';
 import '../../platform/device_storage.dart';
 import '../../platform/ios_storage.dart';
 import '../../playback/subtitle_formats.dart';
@@ -42,6 +48,7 @@ import 'media3_transmux_downloader.dart';
 import 'media_server_client_factory.dart';
 import 'media_store_service.dart';
 import 'storage_path_service.dart';
+import 'sync_service.dart';
 import 'web_download_helper.dart';
 
 class DownloadProgress {
@@ -298,10 +305,65 @@ class _QueuedDownload {
   final String? mediaSourceId;
   final int? audioStreamIndex;
   final Completer<void> completer = Completer<void>();
+  Future<PhoneDownloadJob?>? phoneLease;
+  bool abandoned = false;
 }
 
 class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   final MediaServerClient _client;
+  // EmbyView: unset on every other platform/flavor.
+  PhoneTransferHook? phoneTransferHook;
+  PhoneOfflineRepository? phoneRepository;
+  final bool deferPhoneRecovery;
+  final _phoneRecovery = PhoneRecoveryBarrier();
+  bool _phoneRecoveryFinished = false;
+
+  void installPhoneTransfer(PhoneOfflineRepository repository, PhoneTransferHook hook) {
+    phoneRepository = repository;
+    phoneTransferHook = hook;
+    _phoneRecovery.install();
+  }
+  final phoneStorageShortfalls = <String, int>{};
+  final phoneWifiRequired = <String>{};
+  static const _phoneSuspendReason = 'EmbyView: session changed';
+
+  // EmbyView: leave device-owned checkpoints intact across account changes.
+  void suspendPhoneDownloads() {
+    if (phoneTransferHook == null) return;
+    for (final id in _pendingDownloadByItemId.keys.toList()) {
+      cancelDownload(id);
+    }
+    for (final token in _cancelTokens.values.toList()) {
+      token.cancel(_phoneSuspendReason);
+    }
+  }
+
+  // EmbyView: ordinary phone downloads still use Moonfin's native task;
+  // the same controls work for both transfer paths.
+  Future<void> setPhonePaused(String itemId, bool paused) async {
+    final hook = phoneTransferHook;
+    if (hook == null) return;
+    if (paused) {
+      hook.pause(itemId);
+    } else {
+      hook.resume(itemId);
+    }
+    final id = _pluginContexts[itemId]?.currentTaskId;
+    if (id != null && id.isNotEmpty) {
+      final downloader = bgd.FileDownloader();
+      final task = await downloader.taskForId(id) ??
+          (await downloader.database.recordForId(id))?.task;
+      if (task is bgd.DownloadTask) {
+        if (paused) {
+          await downloader.pause(task);
+        } else {
+          await downloader.resume(task);
+        }
+      }
+    }
+    notifyListeners();
+  }
+
   final DownloadNotificationService _notificationService;
   late final Dio _downloadDio;
   final LegacyDownloadEngine _legacyEngine = LegacyDownloadEngine();
@@ -460,7 +522,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     }
   }
 
-  DownloadService(this._client, this._notificationService) {
+  DownloadService(this._client, this._notificationService, {this.deferPhoneRecovery = false}) {
     _downloadDio = Dio(
       BaseOptions(
         connectTimeout: const Duration(seconds: 30),
@@ -575,8 +637,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
 
   UserPreferences get _prefs => GetIt.instance<UserPreferences>();
 
+  // EmbyView: one assembly reservation at a time on the phone.
   int get _maximumConcurrentDownloads =>
-      _prefs.effectiveDownloadConcurrentCount;
+      phoneTransferHook == null ? _prefs.effectiveDownloadConcurrentCount : 1;
 
   void _onPreferencesChanged() {
     _drainDownloadQueue();
@@ -610,15 +673,40 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     // the transfer starts, so cancelDownload works throughout the
     // preparation window (metadata fetch, limit checks, path setup). A
     // cancelled leftover token from a previous attempt is replaced.
-    _cancelTokens[queued.item.id] = CancelToken();
+    final token = CancelToken();
+    _cancelTokens[queued.item.id] = token;
+    unawaited(token.whenCancel.then((_) => queued.abandoned = true));
+    final repo = phoneRepository;
+    Future<void> run() async {
+      if (repo == null) {
+        await _downloadItemNow(queued.item, quality: queued.quality,
+            source: queued.source, mediaSourceId: queued.mediaSourceId,
+            audioStreamIndex: queued.audioStreamIndex);
+        return;
+      }
+      final lease = await queued.phoneLease;
+      if (lease == null || token.isCancelled || !await repo.isCurrent(lease)) return;
+      await repo.inJob(lease, () async {
+        try {
+          if (!token.isCancelled) {
+            await _downloadItemNow(queued.item, quality: queued.quality,
+                source: queued.source, mediaSourceId: queued.mediaSourceId,
+                audioStreamIndex: queued.audioStreamIndex, phoneToken: token);
+          }
+        } finally {
+          if (!await repo.isCurrent(lease)) await _cleanupPhoneGeneration(lease);
+        }
+      });
+    }
     try {
-      await _downloadItemNow(
-        queued.item,
-        quality: queued.quality,
-        source: queued.source,
-        mediaSourceId: queued.mediaSourceId,
-        audioStreamIndex: queued.audioStreamIndex,
-      );
+      // Canceled Dart owners cannot hold a scheduler slot. Every publication
+      // is fenced by the epoch, including unresponsive preparation.
+      if (repo == null) {
+        await run();
+      } else {
+        try { await SegmentedTransfer.cancellable(run(), token); }
+        on DioException { if (!token.isCancelled) rethrow; }
+      }
       if (!queued.completer.isCompleted) queued.completer.complete();
     } catch (error, stackTrace) {
       // If the attempt escaped before creating its real progress entry, the
@@ -646,7 +734,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         }
       }
     } finally {
-      _reservedStorageBytes.remove(queued.item.id);
+      if (repo == null || identical(_cancelTokens[queued.item.id], token) || _cancelTokens[queued.item.id] == null) {
+        _reservedStorageBytes.remove(queued.item.id);
+        if (repo != null && identical(_cancelTokens[queued.item.id], token)) _cancelTokens.remove(queued.item.id);
+      }
       _runningDownloadCount--;
       _drainDownloadQueue();
     }
@@ -726,6 +817,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   int get _reservedBytes =>
       _reservedStorageBytes.values.fold<int>(0, (sum, bytes) => sum + bytes);
 
+  // EmbyView: expose the same physical device reading to the phone logic.
+  Future<int?> deviceFreeBytes() => _deviceFreeBytes();
+
   Future<int?> _deviceFreeBytes() async {
     try {
       final root = await _storagePath.getOfflineRoot();
@@ -768,7 +862,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       return l10n.downloadStorageLimitReached;
     }
     final free = await _deviceFreeBytes();
-    debugPrint('[DownloadService] admit ${formatBytes(estimatedBytes)}? free=$free');
+    debugPrint(
+      '[DownloadService] admit ${formatBytes(estimatedBytes)}? free=$free',
+    );
     if (free != null &&
         estimatedBytes + _reservedBytes + _freeSpaceMargin > free) {
       return l10n.downloadNotEnoughStorage(
@@ -794,7 +890,11 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   }
 
   StoragePathService get _storagePath => GetIt.instance<StoragePathService>();
-  OfflineRepository get _offlineRepo => GetIt.instance<OfflineRepository>();
+  // EmbyView: scope the original pipeline's item-id-only writes to this server.
+  PhoneOfflineRepository? get _phoneRepo =>
+      PhoneOfflineRepository.activeJobRepository ?? phoneRepository;
+  OfflineRepository get _offlineRepo =>
+      _phoneRepo ?? GetIt.instance<OfflineRepository>();
 
   String _fileNameBaseFromPath(String savePath) {
     return p.basenameWithoutExtension(savePath);
@@ -1237,6 +1337,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     required String fileName,
     ServerDownloadTicket? serverTicket,
   }) async {
+    final job = _phoneRepo?.job;
+    if (job != null && !await _phoneRepo!.isCurrent(job)) return;
     // Both engines finish here, so this is the one place a batch can be counted.
     _completedCount++;
     _completedSeries.add(item.type == 'Episode' ? item.seriesName : null);
@@ -1261,11 +1363,19 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       const Duration(seconds: 30),
     );
 
+    if (job != null && !await _phoneRepo!.isCurrent(job)) {
+      await _cleanupPhoneGeneration(job);
+      return;
+    }
     await runBestEffort(
       _populateOfflineAssets(item, serverTicket: serverTicket),
       const Duration(seconds: 30),
     );
 
+    if (job != null && !await _phoneRepo!.isCurrent(job)) {
+      await _cleanupPhoneGeneration(job);
+      return;
+    }
     if (PlatformDetection.isIOS) {
       await runBestEffort(
         IosStorage.excludeFromBackup(savePath),
@@ -1329,8 +1439,14 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       'itemId': ctx.itemId,
       'quality': ctx.quality.name,
       'savePath': ctx.savePath,
+      if (_phoneRepo?.job case final job?) ...{
+        'EmbyViewJobGeneration': job.generation,
+        'EmbyViewJobServerId': job.serverId,
+      },
     });
-    final requiresWiFi = _prefs.get(UserPreferences.downloadWifiOnly);
+    // EmbyView: the playback prompt may request Wi-Fi for this item alone.
+    final requiresWiFi = _prefs.get(UserPreferences.downloadWifiOnly) ||
+        (phoneTransferHook != null && phoneWifiRequired.contains(ctx.itemId));
 
     // Always a plain single-connection DownloadTask, which issues a direct
     // GET. ParallelDownloadTask first sends a HEAD request to size the file,
@@ -1379,6 +1495,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     );
     final task = await _buildMediaTask(url: url, ctx: ctx, headers: headers);
     ctx.currentTaskId = task.taskId;
+    if (cancelToken.isCancelled) throw cancelToken.cancelError!;
     _pluginContexts[item.id] = ctx;
     cancelToken.whenCancel
         .then((_) => bgd.FileDownloader().cancelTaskWithId(ctx.currentTaskId))
@@ -1629,6 +1746,38 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   /// a task from a previous app run (finished while the app was dead, or
   /// rescheduled by the plugin at startup) or from before a server switch.
   void _handleUnattendedTaskUpdate(String itemId, bgd.TaskStatusUpdate update) {
+    final repo = phoneRepository;
+    if (repo != null) {
+      unawaited(() async {
+        // Generation-owned tasks are recovered by the phone bridge, never
+        // by an unbound plugin callback. A pre-upgrade task is epoch zero.
+        final row = await repo.getItem(itemId);
+        if (row == null || row.jobGeneration != 0 || _phoneTaskGeneration(update.task) != null) {
+          if (update.status.isFinalState) {
+            await bgd.FileDownloader().database.deleteRecordWithId(update.task.taskId);
+            final generation = _phoneTaskGeneration(update.task);
+            if (generation != null && (jsonDecode(update.task.metaData) as Map)['EmbyViewJobServerId'] == repo.serverId &&
+                await repo.generation(itemId) != generation) {
+              await _cleanupPhoneGeneration(PhoneDownloadJob(repo.serverId,itemId,generation,null));
+            }
+          }
+          return;
+        }
+        await repo.inJob(PhoneDownloadJob(repo.serverId,itemId,0,row), () async {
+          _handleLegacyUnattendedTaskUpdate(itemId,update);
+        });
+      }());
+      return;
+    }
+    _handleLegacyUnattendedTaskUpdate(itemId,update);
+  }
+
+  int? _phoneTaskGeneration(bgd.Task task) {
+    try { return (jsonDecode(task.metaData) as Map)['EmbyViewJobGeneration'] as int?; }
+    catch (_) { return null; }
+  }
+
+  void _handleLegacyUnattendedTaskUpdate(String itemId,bgd.TaskStatusUpdate update) {
     switch (update.status) {
       case bgd.TaskStatus.complete:
         unawaited(_finalizeUnattendedDownload(itemId, update.task));
@@ -2307,7 +2456,13 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     String? mediaSourceId,
     int? audioStreamIndex,
   }) {
-    if (!canDownloadTranscoded) quality = DownloadQuality.original;
+    if (deferPhoneRecovery && _phoneRecovery.abandoned) return Future.value();
+    if (deferPhoneRecovery && !_phoneRecoveryFinished) {
+      return recoverIncompleteDownloads().then((_) => downloadItem(item,
+        quality: quality, source: source, mediaSourceId: mediaSourceId,
+        audioStreamIndex: audioStreamIndex));
+    }
+    if (!canDownloadTranscoded || phoneTransferHook != null) quality = DownloadQuality.original;
     // Browser downloads are delegated to the platform and do not have a
     // process-owned transfer to schedule.
     if (PlatformDetection.isWeb) {
@@ -2341,6 +2496,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       mediaSourceId,
       audioStreamIndex,
     );
+    final repo = phoneRepository;
+    if (repo != null) queued.phoneLease = repo.beginJob(item.id, allowed: () => !queued.abandoned);
     _sources[item.id] = source;
     _pendingDownloadByItemId[item.id] = queued;
     _pendingDownloads.addLast(queued);
@@ -2364,7 +2521,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     DownloadSource source = DownloadSource.manual,
     String? mediaSourceId,
     int? audioStreamIndex,
+    CancelToken? phoneToken,
   }) async {
+    final transferHook = phoneTransferHook;
     // Plex items don't name their server, and a row without one never syncs
     // its offline progress back.
     if (item.serverId.isEmpty) {
@@ -2442,19 +2601,26 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     // Reuses the token registered when the item left the scheduler queue (see
     // [_runQueuedDownload]) so cancellation also works before the transfer
     // starts, then hands the same token to whichever engine runs.
-    final cancelToken = _cancelTokens[item.id] ??= CancelToken();
+    final cancelToken = phoneToken ?? (_cancelTokens[item.id] ??= CancelToken());
+    final job = _phoneRepo?.job;
+    bool ownsMemory() => phoneToken == null || identical(_cancelTokens[item.id], cancelToken);
 
     // Cancellation during preparation: no file or DB row exists yet, so
     // dropping the queued placeholder is the entire cleanup.
     bool preparationCancelled() {
       if (!cancelToken.isCancelled) return false;
-      _activeDownloads.remove(item.id);
-      _cancelTokens.remove(item.id);
-      notifyListeners();
+      if (ownsMemory()) {
+        _activeDownloads.remove(item.id);
+        _cancelTokens.remove(item.id);
+        notifyListeners();
+      }
       return true;
     }
 
     String? savePath;
+    // EmbyView: a plan owns only the original 115 media transfer.
+    PhoneTransferPlan? phonePlan;
+    var phoneAlreadyAssembled = false;
     ServerDownloadTicket? serverTicket;
     // What the transfer engines see. A server-prepared file (Silo) is a whole
     // file with a known size that resumes like an original, whatever quality
@@ -2469,7 +2635,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     // has to stay on regardless of what the plugin engine would have done.
     var useTransmuxEngine = false;
     bool pluginOwnsNotifications() =>
-        !useTransmuxEngine &&
+        phonePlan == null && !useTransmuxEngine &&
         _pluginNotificationsFor(
           transferQuality,
           destinationOnRemovableStorage: destinationOnRemovableStorage,
@@ -2496,13 +2662,57 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
 
     try {
       final fullItem = withPreferredMediaSource(
-        await _ensureFullItem(item),
+        await (transferHook == null ? _ensureFullItem(item) :
+            SegmentedTransfer.cancellable(_ensureFullItem(item), cancelToken)),
         mediaSourceId,
       );
       if (preparationCancelled()) return;
-      final estimatedSize = estimateDownloadSizeBytes(fullItem, quality);
-      final refusal = await _storageRefusal(estimatedSize);
+      // EmbyView: exact original size and NAS subtitle bytes before admission.
+      phoneStorageShortfalls.remove(item.id);
+      if (transferHook != null && item.rawData['EmbyViewDownloadCategory'] == 'anime') {
+        fullItem.rawData['EmbyViewDownloadCategory'] = 'anime';
+      }
+      if (transferHook case final hook?) {
+        phonePlan = await SegmentedTransfer.cancellable(hook.prepare(fullItem, mediaSourceId), cancelToken);
+      }
+      if (preparationCancelled()) return;
+      // EmbyView: a process may die between validated file persistence and
+      // publishing completion. Reuse that fully validated file rather than
+      // redownloading after the part directory was already cleared.
+      final previousPhone = phonePlan == null ? null : job?.previous ?? await _ownRow(item.id);
+      if (previousPhone?.localFilePath case final path?) {
+        phoneAlreadyAssembled =
+            previousPhone!.fileSizeBytes == phonePlan!.total &&
+            _offlineRepo.rowToRawData(
+                  previousPhone,
+                )[evDownloadMediaSourceKey] ==
+                phonePlan.mediaSourceId &&
+            await File(path).exists() &&
+            await File(path).length() == phonePlan.total;
+        // EmbyView: free an interrupted assembly before capacity admission.
+        if (preparationCancelled()) return;
+        if (job == null) await SegmentedTransfer.cleanupUncommittedAssembly(path, validated: phoneAlreadyAssembled);
+      }
+      if (preparationCancelled()) return;
+      final estimatedSize =
+          phonePlan?.sizeBytes ?? estimateDownloadSizeBytes(fullItem, quality);
+      final headroom = transferHook == null
+          ? null
+          : await storageHeadroomBytes();
+      if (preparationCancelled()) return;
+      final shortfall = headroom == null ? 0 : estimatedSize - headroom;
+      if (shortfall > 0) {
+        phoneStorageShortfalls[item.id] = shortfall;
+        debugPrint(
+          '[EmbyView:download] capacity refused shortfallBytes=$shortfall',
+        );
+      }
+      final refusal = shortfall > 0
+          ? '空间不足 · 差 ${(shortfall / 1000000000).toStringAsFixed(2)} GB'
+          : await _storageRefusal(estimatedSize);
       if (refusal != null) {
+        await _phoneRepo?.recordJobFailure(item.id, refusal, phoneStorageShortfalls[item.id]);
+        if (preparationCancelled()) return;
         _activeDownloads[item.id] = DownloadProgress(
           itemId: item.id,
           fileName: item.name,
@@ -2519,13 +2729,35 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       final downloadsDir = await _storagePath.getOfflineRoot();
       if (PlatformDetection.isDesktop || PlatformDetection.isAndroid) {
         final free = await availableDiskSpaceBytes(downloadsDir.path);
+        if (preparationCancelled()) return;
         // Staging and destination share the root's volume, so one check
         // covers both. An unknown size still requires the headroom.
-        if (free != null && free < estimatedSize + _freeSpaceHeadroomBytes) {
-          final message =
-              'Not enough free space in ${downloadsDir.path}. '
-              'Needs about ${formatBytes(estimatedSize + _freeSpaceHeadroomBytes)}, '
-              '${formatBytes(free)} available.';
+        // EmbyView: assembly needs a second media-sized file temporarily.
+        final checkpointBytes = previousPhone?.localFilePath == null
+            ? 0
+            : await SegmentedTransfer.committedBytes(
+                previousPhone!.localFilePath!,
+              );
+        final physicalNeeded = phoneAlreadyAssembled
+            ? (phonePlan?.subtitles.sizeBytes ?? 0)
+            : estimatedSize +
+                  (phonePlan == null
+                      ? 0
+                      : (phonePlan.total - checkpointBytes).clamp(
+                          0,
+                          phonePlan.total,
+                        ));
+        if (free != null && free < physicalNeeded + _freeSpaceHeadroomBytes) {
+          // EmbyView: show difference without leaking the storage path.
+          final delta = physicalNeeded + _freeSpaceHeadroomBytes - free;
+          if (phonePlan != null) phoneStorageShortfalls[item.id] = delta;
+          final message = phonePlan != null
+              ? '空间不足 · 差 ${(delta / 1000000000).toStringAsFixed(2)} GB'
+              : 'Not enough free space in ${downloadsDir.path}. '
+                'Needs about ${formatBytes(estimatedSize + _freeSpaceHeadroomBytes)}, '
+                '${formatBytes(free)} available.';
+          await _phoneRepo?.recordJobFailure(item.id, message, phoneStorageShortfalls[item.id]);
+          if (preparationCancelled()) return;
           _activeDownloads[item.id] = DownloadProgress(
             itemId: item.id,
             fileName: item.name,
@@ -2538,10 +2770,14 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         }
       }
       _reservedStorageBytes[item.id] = estimatedSize;
-      final subFolder = _buildSubFolder(fullItem);
-      final fileName = _buildFileName(fullItem, quality);
+      // EmbyView: stable server/item directory independent of renamed titles.
+      final subFolder = job != null ? p.relative(job.directory(downloadsDir).path, from: downloadsDir.path)
+          : phonePlan == null ? _buildSubFolder(fullItem)
+          : 'EmbyViewPhone/${Uri.encodeComponent(_serverId)}/${Uri.encodeComponent(item.id)}';
+      final fileName = phonePlan == null ? _buildFileName(fullItem, quality)
+          : 'media.${phonePlan.container}';
       late final Directory dir;
-      if (PlatformDetection.isAndroid && _storagePath.isUsingMediaStore) {
+      if (job == null && phonePlan == null && PlatformDetection.isAndroid && _storagePath.isUsingMediaStore) {
         savePath = await MediaStoreService.getDownloadPath(
           fileName: fileName,
           relativePath: subFolder,
@@ -2551,8 +2787,24 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         dir = Directory('${downloadsDir.path}/$subFolder');
         if (!await dir.exists()) await dir.create(recursive: true);
         savePath = '${dir.path}/$fileName';
+        if (job != null && phonePlan != null && previousPhone?.localFilePath != null) {
+          final adopted = await _phoneRepo!.mutateJob(() async {
+            if (cancelToken.isCancelled) return false;
+            await SegmentedTransfer.adoptCommitted(previousPhone!.localFilePath!, savePath!,
+                total: phonePlan!.total, mediaSourceId: phonePlan!.mediaSourceId,
+                partBytes: phonePlan!.segmentedTransfer.partBytes,
+                validated: phoneAlreadyAssembled);
+            await _offlineRepo.setLocalFilePath(item.id, savePath!, fileSize: phoneAlreadyAssembled ? phonePlan!.total : 0);
+            return true;
+          });
+          if (adopted != true) return;
+          phoneAlreadyAssembled = phoneAlreadyAssembled && await File(savePath).exists();
+        }
         final stale = File(savePath);
-        if (await stale.exists()) await stale.delete();
+        if (job == null && phoneAlreadyAssembled && previousPhone?.localFilePath != savePath) {
+          phoneAlreadyAssembled = false;
+        }
+        if (!phoneAlreadyAssembled && await stale.exists()) await stale.delete();
       }
       if (preparationCancelled()) return;
       destinationOnRemovableStorage = await _storagePath.isOnRemovableStorage(
@@ -2603,15 +2855,37 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         transferQuality = DownloadQuality.original;
       }
 
+      if (preparationCancelled() || (job != null && !await _phoneRepo!.isCurrent(job))) return;
       await _offlineRepo.upsertItem(
         DownloadedItemsCompanion(
           itemId: Value(item.id),
           serverId: Value(item.serverId),
           type: Value(item.type ?? 'Unknown'),
           name: Value(item.name),
-          metadataJson: Value(jsonEncode(metadata)),
+          // EmbyView: persist per-item queue policy independently of the
+          // device-wide preference even for a normal server-hosted original.
+          metadataJson: Value(
+            jsonEncode(
+              transferHook == null
+                  ? metadata
+                  : {
+                      ...?phonePlan?.metadata(metadata),
+                      if (phonePlan == null) ...metadata,
+                      'EmbyViewDownloadQueued': true,
+                      if (phoneWifiRequired.contains(item.id))
+                        'EmbyViewDownloadWifi': true,
+                      if (transferHook!.isPaused(item.id))
+                        'EmbyViewDownloadPaused': true,
+                    },
+            ),
+          ),
           downloadStatus: const Value(1),
           qualityPreset: Value(quality.name),
+          // EmbyView: checkpoint path for interrupted transfers.
+          localFilePath: Value(phonePlan == null ? null : savePath),
+          fileSizeBytes: phoneAlreadyAssembled
+              ? Value(phonePlan!.total)
+              : const Value.absent(),
           downloadSource: Value(source.name),
           seriesId: Value(item.seriesId),
           seasonId: Value(item.seasonId),
@@ -2622,6 +2896,11 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           playbackPositionTicks: Value(fullItem.playbackPositionTicks ?? 0),
         ),
       );
+      if (job?.previous case final previous?) {
+        await _cleanupPhoneGeneration(PhoneDownloadJob(job!.serverId, job.itemId,
+            previous.jobGeneration, previous));
+      }
+
 
       _downloadStartTimes[item.id] = DateTime.now();
 
@@ -2712,12 +2991,21 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         });
       }
 
+      final progressRepo = _phoneRepo;
       void onReceiveProgress(
         int received,
         int total, {
         int? bytesPerSecond,
         int? etaSeconds,
       }) {
+        if (phoneToken != null && (!ownsMemory() || cancelToken.isCancelled)) return;
+        // EmbyView: a failed segment discards its uncommitted bytes.
+        // Publish the rollback immediately and reset the rate sample.
+        if (phonePlan != null &&
+            received < (_activeDownloads[item.id]?.bytesReceived ?? 0)) {
+          _lastPublished.remove(item.id);
+          _transferRates.remove(item.id);
+        }
         var rawProgress = _calculateProgress(
           received: received,
           total: total,
@@ -2743,13 +3031,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         final progress = update.progress;
         _activeDownloads[item.id] = update;
         if (_shouldPersistProgress(item.id, progress)) {
-          unawaited(
-            _offlineRepo.updateDownloadStatus(
-              item.id,
-              1,
-              progress: _storedProgress(progress),
-            ),
-          );
+          Future<void> persist() => _offlineRepo.updateDownloadStatus(
+              item.id, 1, progress: _storedProgress(progress));
+          unawaited(job == null ? persist() : progressRepo!.inJob(job, persist));
         }
         if (!pluginOwnsNotifications() &&
             _shouldUpdateSystemNotification(item.id, progress)) {
@@ -2847,11 +3131,33 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
 
       Response? downloadResponse;
       try {
-        downloadResponse = await engineDownload(url);
+        // EmbyView: return the assembled file to the original completion flow.
+        final plan = phonePlan;
+        downloadResponse = plan == null
+            ? await engineDownload(url)
+            : phoneAlreadyAssembled
+            ? Response(
+                requestOptions: RequestOptions(path: ''),
+                statusCode: 200,
+              )
+            : await plan.transfer(
+                savePath,
+                cancelToken,
+                () =>
+                    _prefs.get(UserPreferences.downloadWifiOnly) ||
+                    phoneWifiRequired.contains(item.id),
+                (received, total, {bytesPerSecond}) => onReceiveProgress(
+                  received,
+                  total,
+                  bytesPerSecond: bytesPerSecond,
+                ),
+                publish: job == null ? null : _phoneRepo!.publishJobFile,
+              );
       } on DioException catch (e) {
         // The fallbacks are Jellyfin's own URLs. A server-prepared file has
         // no other address.
-        if (serverTicket != null ||
+        if (phonePlan != null ||
+            serverTicket != null ||
             !_shouldRetryWithFallback(fullItem, quality, e)) {
           rethrow;
         }
@@ -2862,7 +3168,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         }
         downloadResponse = fallbackResponse;
       } on TimeoutException {
-        if (serverTicket != null) rethrow;
+        if (phonePlan != null || serverTicket != null) rethrow;
         final fallbackResponse = await tryFallbackDownload();
         if (fallbackResponse == null) {
           rethrow;
@@ -2870,6 +3176,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         downloadResponse = fallbackResponse;
       }
 
+      if (transferHook != null && cancelToken.isCancelled) throw cancelToken.cancelError!;
       final savedFile = File(savePath);
 
       final currentProgress = _activeDownloads[item.id];
@@ -2891,6 +3198,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         response: downloadResponse,
       );
 
+      if (transferHook != null && cancelToken.isCancelled) throw cancelToken.cancelError!;
       if (fullItem.type == 'Book') {
         final corrected = await _correctBookExtension(
           savedFile,
@@ -2901,12 +3209,23 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         }
       }
 
+      // EmbyView: persist sidecars before exposing the completed row.
+      if (phonePlan case final plan?) {
+        await plan.copySubtitles(savePath, publish: job == null ? null : _phoneRepo!.publishJobFile);
+        if (cancelToken.isCancelled) throw cancelToken.cancelError!;
+        await _offlineRepo.addMediaStreams(item.id, plan.subtitles.streams);
+      }
       final finalSize = await File(savePath).length();
+      if (transferHook != null && cancelToken.isCancelled) throw cancelToken.cancelError!;
       await _offlineRepo.setLocalFilePath(
         item.id,
         savePath,
         fileSize: finalSize,
       );
+      // EmbyView: after fileSizeBytes is durable, drop the checkpoints before
+      // publishing complete. Recovery can recognize a validated assembled file.
+      if (phonePlan != null) await SegmentedTransfer.discard(savePath);
+      if (transferHook != null && cancelToken.isCancelled) throw cancelToken.cancelError!;
       await _offlineRepo.updateDownloadStatus(item.id, 2);
       if (serverTicket != null) {
         final ticket = serverTicket;
@@ -2937,10 +3256,16 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       );
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel && !_isGuardTimeoutCancel(e)) {
+        // EmbyView: account switching suspends, rather than deletes, a job.
+        if (job != null) {
+          if (ownsMemory()) _activeDownloads.remove(item.id);
+          return;
+        }
         _activeDownloads.remove(item.id);
         final imageDir = await _storagePath.getImageCacheDir();
         if (savePath != null) {
           await _deleteFileArtifacts(savePath);
+          if (phonePlan != null) await SegmentedTransfer.discard(savePath);
         }
         await _deleteItemImages(item.id, imageDir);
         await _offlineRepo.deleteItem(item.id);
@@ -2949,7 +3274,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         if (serverTicket != null) _forgetOnServer([item.id]);
       } else {
         final friendlyError = _friendlyDioError(e);
-        if (savePath != null) {
+        if (savePath != null && phonePlan == null) {
           await _deleteFileArtifacts(savePath);
         }
         _activeDownloads[item.id] = DownloadProgress(
@@ -2969,8 +3294,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         _emitError('${item.name}: $friendlyError');
       }
     } on TimeoutException catch (e) {
+      if (phoneToken != null && (cancelToken.isCancelled || !ownsMemory())) return;
       final friendlyError = _friendlyGenericError(e);
-      if (savePath != null) {
+      if (savePath != null && phonePlan == null) {
         await _deleteFileArtifacts(savePath);
       }
       _activeDownloads[item.id] = DownloadProgress(
@@ -2985,12 +3311,17 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       }
       _emitError('${item.name}: $friendlyError');
     } catch (e) {
-      final friendlyError = e is PathAccessException
+      if (phoneToken != null && (cancelToken.isCancelled || !ownsMemory() || (job != null && !await _phoneRepo!.isCurrent(job)))) return;
+      final friendlyError = transferHook != null
+          ? (e is EmbyViewFailure ? e.reason :
+              e is StateError && e.message.toString().startsWith('下载片段失败')
+              ? e.message.toString() : '下载失败，请重试')
+          : e is PathAccessException
           ? 'Cannot write to download folder. '
                 'Please reset the download location in Settings → Downloads, '
                 'or grant storage permissions.'
           : e.toString();
-      if (savePath != null) {
+      if (savePath != null && phonePlan == null) {
         await _deleteFileArtifacts(savePath);
       }
       _activeDownloads[item.id] = DownloadProgress(
@@ -3015,6 +3346,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           positionTicks: activityResumeTicks,
         );
       }
+      if (ownsMemory()) {
       _downloadStartTimes.remove(item.id);
       _cancelTokens.remove(item.id);
       _lastPersistedProgress.remove(item.id);
@@ -3025,6 +3357,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       _serverTranscodeProgress.remove(item.id);
       _transcodeEtaSeconds.remove(item.id);
       notifyListeners();
+      }
     }
   }
 
@@ -3295,6 +3628,17 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
 
   @override
   Future<bool> deleteDownloadedFiles(AggregatedItem item) async {
+    final phoneRepo = phoneRepository;
+    if (phoneRepo != null) {
+      if (item.type == 'Series' || item.type == 'Season') {
+        final rows = item.type == 'Series' ? await phoneRepo.getSeriesEpisodes(item.id) :
+            await phoneRepo.getSeasonEpisodes(item.id);
+        for (final row in rows) {
+          await deletePhoneJob(row.itemId, expectedGeneration: row.jobGeneration);
+        }
+      }
+      return deletePhoneJob(item.id);
+    }
     // Read before the rows go: a season or series takes its episodes along.
     final removedIds = await _relatedImageIds(item);
     final deleted = await _deleteDownloadedFiles(item);
@@ -3337,6 +3681,17 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       final targetDir = Directory('${downloadsDir.path}/$subFolder');
       final imageDir = await _storagePath.getImageCacheDir();
       final ownRow = await _ownRow(item.id);
+      // EmbyView: delete only this phone item's stable directory artifacts.
+      if (phoneTransferHook != null && ownRow != null &&
+          _offlineRepo.rowToRawData(ownRow)[evSegmentedDownloadKey] == true) {
+        final path = ownRow.localFilePath;
+        if (path != null) {
+          await SegmentedTransfer.discard(path);
+          await _deleteFileArtifacts(path);
+        }
+        await _offlineRepo.deleteItem(item.id);
+        return true;
+      }
       if (item.type != 'Season' && item.type != 'Series') {
         await _deleteStoredFile(ownRow);
       }
@@ -3486,16 +3841,41 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       final lyrics = data['Lyrics'] as List?;
       if (lyrics == null || lyrics.isEmpty) return;
       final imageDir = await _storagePath.getImageCacheDir();
-      final itemDir = Directory('${imageDir.path}/${item.id}');
+      final job = _phoneRepo?.job;
+      final itemDir = job == null ? Directory('${imageDir.path}/${item.id}') :
+          Directory(p.join(job.directory(await _storagePath.getOfflineRoot()).path, 'artwork', Uri.encodeComponent(item.id)));
       if (!await itemDir.exists()) await itemDir.create(recursive: true);
-      await File('${itemDir.path}/lyrics.json').writeAsString(jsonEncode(data));
+      final target = File('${itemDir.path}/lyrics.json');
+      if (job == null) { await target.writeAsString(jsonEncode(data)); } else {
+        final draft = File('${target.path}.evasset-${const Uuid().v4()}.tmp');
+        await draft.writeAsString(jsonEncode(data));
+        await _phoneRepo!.publishJobFile(draft, target);
+      }
     } catch (_) {}
+  }
+
+  Future<void> _downloadJobAsset(String url, String path, Options options) async {
+    final repo = _phoneRepo;
+    if (repo?.job == null) {
+      await _downloadDio.download(url, path, options: options);
+      return;
+    }
+    if (!await repo!.isCurrent(repo.job!)) throw const StaleDownloadJob();
+    final draft = File('$path.evasset-${const Uuid().v4()}.tmp');
+    try {
+      await _downloadDio.download(url, draft.path, options: options);
+      if (!await repo.publishJobFile(draft, File(path))) throw const StaleDownloadJob();
+    } finally {
+      try { if (await draft.exists()) await draft.delete(); } catch (_) {}
+    }
   }
 
   Future<void> _downloadImages(AggregatedItem item) async {
     try {
       final imageDir = await _storagePath.getImageCacheDir();
-      final itemDir = Directory('${imageDir.path}/${item.id}');
+      final job = _phoneRepo?.job;
+      final itemDir = job == null ? Directory('${imageDir.path}/${item.id}') :
+          Directory(p.join(job.directory(await _storagePath.getOfflineRoot()).path, 'artwork', Uri.encodeComponent(item.id)));
       if (!await itemDir.exists()) await itemDir.create(recursive: true);
 
       final authOptions = Options(headers: _buildAuthHeaders());
@@ -3526,7 +3906,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         );
         posterPath = '${itemDir.path}/poster.jpg';
         try {
-          await _downloadDio.download(url, posterPath, options: authOptions);
+          await _downloadJobAsset(url, posterPath, authOptions);
         } catch (_) {
           posterPath = null;
         }
@@ -3540,7 +3920,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         );
         backdropPath = '${itemDir.path}/backdrop.jpg';
         try {
-          await _downloadDio.download(url, backdropPath, options: authOptions);
+          await _downloadJobAsset(url, backdropPath, authOptions);
         } catch (_) {
           backdropPath = null;
         }
@@ -3553,7 +3933,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         );
         backdropPath = '${itemDir.path}/backdrop.jpg';
         try {
-          await _downloadDio.download(url, backdropPath, options: authOptions);
+          await _downloadJobAsset(url, backdropPath, authOptions);
         } catch (_) {
           backdropPath = null;
         }
@@ -3578,7 +3958,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         );
         logoPath = '${itemDir.path}/logo.png';
         try {
-          await _downloadDio.download(url, logoPath, options: authOptions);
+          await _downloadJobAsset(url, logoPath, authOptions);
         } catch (_) {
           logoPath = null;
         }
@@ -3601,7 +3981,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         );
         thumbPath = '${itemDir.path}/thumb.jpg';
         try {
-          await _downloadDio.download(url, thumbPath, options: authOptions);
+          await _downloadJobAsset(url, thumbPath, authOptions);
         } catch (_) {
           thumbPath = null;
         }
@@ -3840,7 +4220,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       final subPath = '${dir.path}/${fileNameBase}_sub_$index.$ext';
       if (await File(subPath).exists()) continue;
       try {
-        await _downloadDio.download(subUrl, subPath, options: authOptions);
+        await _downloadJobAsset(subUrl, subPath, authOptions);
       } catch (_) {}
     }
   }
@@ -3902,20 +4282,95 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     if (!_subtitleRepairsTried.add(itemId)) return;
     final file = File(path);
     if (!await file.exists()) return;
-    await _downloadExternalSubtitles(
-      AggregatedItem(
-        id: itemId,
-        serverId: row.serverId,
-        rawData: _offlineRepo.rowToRawData(row),
-      ),
-      file.parent,
-      _fileNameBaseFromPath(path),
+    Future<void> repair() => _downloadExternalSubtitles(
+      AggregatedItem(id: itemId, serverId: row.serverId, rawData: _offlineRepo.rowToRawData(row)),
+      file.parent, _fileNameBaseFromPath(path),
     );
+    final repo = phoneRepository;
+    if (repo != null) {
+      final lease = PhoneDownloadJob(repo.serverId, itemId, row.jobGeneration, row);
+      await repo.inJob(lease, repair);
+    } else {
+      await repair();
+    }
+  }
+
+  // EmbyView: invalidate before deletion. There is no wait on old Dart
+  // preparation, native transfer, or post-completion tasks.
+  Future<bool> deletePhoneJob(String itemId, {int? expectedGeneration, bool requireSession = false}) async {
+    final repo = phoneRepository;
+    if (repo == null) return false;
+    final oldToken = _cancelTokens[itemId];
+    final oldPending = _pendingDownloadByItemId[itemId];
+    if (expectedGeneration == null && !requireSession) {
+      oldPending?.abandoned = true;
+      if (oldPending != null) cancelDownload(itemId);
+      oldToken?.cancel();
+      _activeDownloads.remove(itemId);
+      notifyListeners();
+    }
+    final result = await repo.invalidateAndDelete(itemId,
+      expectedGeneration: expectedGeneration,
+      allowed: () => !requireSession || (!SyncService.phoneOperationCancelled &&
+          (repo.userId == null || repo.userId == _client.userId)));
+    if (!result.removed) return false;
+    if (identical(_cancelTokens[itemId], oldToken) &&
+        identical(_pendingDownloadByItemId[itemId], oldPending)) {
+      cancelDownload(itemId);
+      _activeDownloads.remove(itemId);
+      notifyListeners();
+    }
+    final row = result.row;
+    for (final parent in result.containers) {
+      for (final path in [parent.posterPath,parent.backdropPath,parent.logoPath,parent.thumbPath]) {
+        if (path != null) await _deletePhoneFileIfUnreferenced(repo,path);
+      }
+    }
+    if (row != null) {
+      final path = row.localFilePath;
+      if (path != null) {
+        await SegmentedTransfer.discard(path);
+        await _deleteFileArtifacts(path);
+      }
+      for (final path in [row.posterPath, row.backdropPath, row.logoPath, row.thumbPath]) {
+        if (path != null) await _deletePhoneFileIfUnreferenced(repo, path);
+      }
+      await _cleanupPhoneGeneration(PhoneDownloadJob(repo.serverId, itemId,
+          row.jobGeneration, row));
+    }
+    return true;
+  }
+
+  Future<void> _deletePhoneFileIfUnreferenced(PhoneOfflineRepository repo, String path) async {
+    try {
+      if ((await repo.allDeviceRows()).any((r) =>
+        [r.localFilePath, r.posterPath, r.backdropPath, r.logoPath, r.thumbPath].contains(path))) return;
+      final file = File(path);
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
+  }
+
+  Future<void> _cleanupPhoneGeneration(PhoneDownloadJob job) async {
+    final repo = _phoneRepo;
+    if (repo == null || await repo.isCurrent(job)) return;
+    try {
+      final dir = job.directory(await _storagePath.getOfflineRoot());
+      if (!await dir.exists()) return;
+      final referenced = (await repo.allDeviceRows()).expand((r) =>
+        [r.localFilePath, r.posterPath, r.backdropPath, r.logoPath, r.thumbPath])
+        .whereType<String>().toSet();
+      await for (final entry in dir.list(recursive: true, followLinks: false)) {
+        if (entry is File && !referenced.contains(entry.path)) {
+          try { await entry.delete(); } catch (_) {}
+        }
+      }
+    } catch (_) {}
   }
 
   void cancelDownload(String itemId) {
     final pending = _pendingDownloadByItemId.remove(itemId);
     if (pending != null) {
+      pending.abandoned = true;
       _pendingDownloads.remove(pending);
       final progress = _activeDownloads[itemId];
       if (progress != null && progress.isQueued) {
@@ -3951,6 +4406,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   void cancelAll() {
     _cancelAllRequested = true;
     for (final pending in _pendingDownloads) {
+      pending.abandoned = true;
       if (!pending.completer.isCompleted) pending.completer.complete();
       final progress = _activeDownloads[pending.item.id];
       if (progress != null && progress.isQueued) {
@@ -3984,6 +4440,11 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   }
 
   Future<void> clearAllDownloads() async {
+    if (phoneRepository case final repo?) {
+      final rows = await repo.getItems();
+      for (final row in rows) { await deletePhoneJob(row.itemId, expectedGeneration: row.jobGeneration); }
+      return;
+    }
     cancelAll();
 
     final allItems = await _offlineRepo.getItems();
@@ -4031,7 +4492,17 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     notifyListeners();
   }
 
-  Future<void> recoverIncompleteDownloads() async {
+  Future<void> recoverIncompleteDownloads() {
+    if (deferPhoneRecovery) {
+      return _phoneRecovery.run(() async {
+        await _recoverIncompleteDownloads();
+        _phoneRecoveryFinished = true;
+      });
+    }
+    return _recoverIncompleteDownloads();
+  }
+
+  Future<void> _recoverIncompleteDownloads() async {
     // Reconcile with the native engine's task database first: tasks may have
     // finished while the app was dead, still be running natively, or have
     // been rescheduled by the plugin at startup.
@@ -4045,7 +4516,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         );
         pluginRecords = {
           for (final record in records)
-            if (_itemIdForTask(record.task) != null)
+            if (_itemIdForTask(record.task) != null &&
+                (phoneTransferHook == null || _phoneTaskGeneration(record.task) == null))
               _itemIdForTask(record.task)!: record,
         };
         refused.addAll(await _refuseKilledTasksThatCannotFit(pluginRecords));
@@ -4055,6 +4527,11 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     final allItems = await _offlineRepo.getItems();
 
     for (final item in allItems) {
+      // EmbyView: the installed segment coordinator recovers its own rows.
+      // Without the hook, the legacy recovery must be completely unchanged.
+      if (phoneTransferHook != null &&
+          (item.metadataJson.contains('"$evSegmentedDownloadKey":true') || (item.jobGeneration > 0 && item.downloadStatus != 2)))
+        continue;
       if (refused.contains(item.itemId)) continue;
       if (item.downloadStatus == 1) {
         final record = pluginRecords[item.itemId];
@@ -4102,9 +4579,58 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     // Killed transfers that still fit come back now; the plugin no longer
     // revives them on its own (see BackgroundDownloadCoordinator).
     if (_pluginEngineSupported) {
-      unawaited(_coordinator!.rescheduleKilledTasks());
+      await _recoverPhoneSegments();
+      if (phoneTransferHook == null) {
+        unawaited(_coordinator!.rescheduleKilledTasks());
+      } else {
+        // EmbyView: never revive isolated phone attempts; only legacy media.
+        await _coordinator!.rescheduleKilledMediaTasks();
+      }
     }
     unawaited(sweepStagingDir());
+  }
+
+  // EmbyView: both the server-module recovery and phone startup join one
+  // barrier. Do not cancel a segment after the phone queue has started.
+  Future<void> recoverPhoneSegmentTasks() => deferPhoneRecovery
+      ? recoverIncompleteDownloads()
+      : _recoverPhoneSegments();
+
+  Future<void> _recoverPhoneSegments() async {
+    if (phoneTransferHook == null || !_pluginEngineSupported) return;
+    try {
+      await _coordinator!.ensureInitialized();
+      final downloader = bgd.FileDownloader();
+      final parts = [
+        ...await downloader.database.allRecords(group: SegmentedTransfer.group),
+        ...(await downloader.database.allRecords(group: BackgroundDownloadCoordinator.mediaGroup))
+          .where((r) => _phoneTaskGeneration(r.task) != null),
+      ];
+      final live = [
+        ...await downloader.allTasks(group: SegmentedTransfer.group),
+        ...(await downloader.allTasks(group: BackgroundDownloadCoordinator.mediaGroup))
+          .where((t) => _phoneTaskGeneration(t) != null),
+      ];
+      final ids = {
+        for (final part in parts) part.task.taskId,
+        for (final task in live) task.taskId,
+      };
+      final refs = <String>{};
+      for (final task in [...parts.map((r) => r.task), ...live]) {
+        refs.add(await task.filePath());
+      }
+      for (final id in ids) {
+        // Cancellation is only a resource-saving hint, never a prerequisite.
+        // Old native writers have unique paths and can never publish a part.
+        unawaited(downloader.cancelTaskWithId(id).catchError((_) => false));
+        await downloader.database.deleteRecordWithId(id);
+      }
+      final root = await _storagePath.getOfflineRoot();
+      await SegmentedTransfer.sweepOrphanTemps(
+        Directory(p.join(root.path, 'EmbyViewPhone')), refs);
+    } catch (_) {
+      // If task records cannot be read, do not sweep referenced files.
+    }
   }
 
   /// Deletes staging leftovers the engine will never finish: everything once
@@ -4367,6 +4893,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   /// server switch. Unlike [dispose], in-flight downloads are meant to keep
   /// running, so nothing is cancelled and the HTTP client stays open.
   void detachFromGlobalState() {
+    if (deferPhoneRecovery) _phoneRecovery.abandonBeforeInstall();
     _prefs.removeListener(_onPreferencesChanged);
     _coordinator?.detach(statusHandler: _onTaskStatus);
   }

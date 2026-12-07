@@ -151,6 +151,9 @@ class _SlotLimitedAdapter implements HttpClientAdapter {
   ) async {
     await _acquire();
     try {
+      // A canceled queued request must never reach the transport later.
+      final token = options.cancelToken;
+      if (token?.isCancelled == true) throw token!.cancelError!;
       return await _inner.fetch(options, requestStream, cancelFuture);
     } finally {
       _release();

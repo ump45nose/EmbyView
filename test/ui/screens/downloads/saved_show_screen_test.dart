@@ -21,6 +21,8 @@ DownloadedItem _episode(
   String name = '',
   int bytes = 1000,
 }) => DownloadedItem(
+  jobGeneration: 0,
+  phoneProgressMigrated: false,
   itemId: id,
   serverId: 's1',
   type: 'Episode',

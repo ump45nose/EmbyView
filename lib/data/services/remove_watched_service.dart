@@ -112,6 +112,13 @@ class RemoveWatchedService {
   /// and returns how many went. Asked for while a pass runs, it waits for
   /// that one; asks made meanwhile share the waiting pass.
   Future<int> run(MediaServerClient client, {required String serverId}) {
+    if (SyncService.hasPhoneWrites(client)) {
+      return SyncService.runPhoneOperation(client, 0, () => _run(client, serverId));
+    }
+    return _run(client, serverId);
+  }
+
+  Future<int> _run(MediaServerClient client, String serverId) {
     final running = _pass;
     if (running == null) return _track(_runPass(client, serverId));
     if (_passQueued) return running;
@@ -156,12 +163,16 @@ class RemoveWatchedService {
   }
 
   Future<int> _runPass(MediaServerClient client, String serverId) async {
-    if (!isEnabled) return 0;
+    if (!isEnabled || SyncService.phoneOperationCancelled) return 0;
     final hours = _prefs.get(UserPreferences.downloadRemoveWatchedAfterHours);
 
+    final phoneRepo = SyncService.phoneRepositoryFor(client);
+    final repo = phoneRepo ?? _repository;
+    final phoneDelete = SyncService.phoneDeleteFor(client);
+    final generations = <String,int>{};
     final downloadedAt = <String, DateTime?>{};
     final candidates = <RemoveWatchedCandidate>[];
-    for (final row in await _repository.getItems(onlyCompleted: true)) {
+    for (final row in await repo.getItems(onlyCompleted: true)) {
       if (!removeWatchedTypes.contains(row.type) ||
           !_isOn(row, client, serverId)) {
         continue;
@@ -174,6 +185,7 @@ class RemoveWatchedService {
         continue;
       }
       downloadedAt[row.itemId] = row.downloadedAt;
+      generations[row.itemId] = row.jobGeneration;
       candidates.add((
         item: item,
         downloadedAt: row.downloadedAt,
@@ -198,6 +210,7 @@ class RemoveWatchedService {
       // Deletes take a while: the rule, a Keep or playback may have changed
       // since the plan.
       if (!isEnabled ||
+          SyncService.phoneOperationCancelled ||
           isKeptDownload(item, _prefs.downloadKeptIdsFor(serverId)) ||
           item.id == _playingItemId?.call()) {
         continue;
@@ -205,12 +218,16 @@ class RemoveWatchedService {
       // Re-queued at another quality since the snapshot: that row is not
       // the one judged watched.
       final current = await _rowOn(item.id, client, serverId);
-      if (current == null ||
+      if (SyncService.phoneOperationCancelled ||
+          current == null ||
           current.downloadStatus != 2 ||
-          current.downloadedAt != downloadedAt[item.id]) {
+          current.downloadedAt != downloadedAt[item.id] ||
+          current.jobGeneration != generations[item.id]) {
         continue;
       }
-      if (await _deleteDownload(item, serverId: serverId)) deleted++;
+      if (phoneRepo != null) {
+        if (phoneDelete != null && await phoneDelete(item, generations[item.id]!)) deleted++;
+      } else if (await _deleteDownload(item, serverId: serverId)) deleted++;
     }
     if (toDelete.isNotEmpty) {
       debugPrint(
@@ -240,6 +257,17 @@ class RemoveWatchedService {
     _stoppedIds.clear();
     final server = _signedInServer?.call();
     if (server == null) return;
+    if (SyncService.hasPhoneWrites(server.client)) {
+      await SyncService.runPhoneOperation(server.client, false, () async {
+        await _adoptStops(itemIds, server);
+        return true;
+      });
+    } else {
+      await _adoptStops(itemIds, server);
+    }
+  }
+
+  Future<void> _adoptStops(List<String> itemIds, SignedInServer server) async {
     var completed = false;
     for (final itemId in itemIds) {
       if (await _adoptServerCompletion(itemId, server)) completed = true;
@@ -257,6 +285,7 @@ class RemoveWatchedService {
     String itemId,
     SignedInServer server,
   ) async {
+    final repo = SyncService.phoneRepositoryFor(server.client) ?? _repository;
     final row = await _rowOn(itemId, server.client, server.serverId);
     if (row == null ||
         row.downloadStatus != 2 ||
@@ -264,10 +293,28 @@ class RemoveWatchedService {
       return false;
     }
     try {
-      final serverItem = await server.client.itemsApi.getItem(itemId);
-      final userData = (serverItem['UserData'] as Map?)
-          ?.cast<String, dynamic>();
-      if (userData == null || userData['Played'] != true) return false;
+      // EmbyView: fetch, push and readback share the account drain gate.
+      if (!row.progressSynced && SyncService.phoneRecordedAt(row) != null) {
+        if (!await SyncService.syncPhoneRecordFromServer(repo, server.client, row)) {
+          return false;
+        }
+        final current = await _rowOn(itemId, server.client, server.serverId);
+        return current != null &&
+            current.progressSynced &&
+            AggregatedItem.fromOffline(current).isPlayed;
+      }
+      if (SyncService.phoneRecordedAt(row) != null) return AggregatedItem.fromOffline(row).isPlayed;
+      final serverItem = SyncService.hasPhoneWrites(server.client)
+          ? await SyncService.readPhoneItem(server.client, itemId)
+          : await server.client.itemsApi.getItem(itemId);
+      final userData = (serverItem['UserData'] as Map?)?.cast<String, dynamic>();
+      if (SyncService.phoneOperationCancelled || userData == null || userData['Played'] != true) return false;
+      if (SyncService.hasPhoneWrites(server.client)) {
+        final metadata = SyncService.mergeServerUserData(row.metadataJson, userData);
+        return row.progressSynced
+            ? repo.refreshPhoneMetadata(row, metadata, 0)
+            : repo.commitPhoneProgress(row, 0, metadata);
+      }
       await _repository.setSyncedPlaybackPosition(
         itemId,
         0,
@@ -312,9 +359,16 @@ class RemoveWatchedService {
       while (_finished.isNotEmpty) {
         final item = _finished.remove(_finished.keys.first)!;
         if (!await _shouldAsk(item, server)) continue;
+        final row = await _rowOn(item.id, server.client, server.serverId);
+        final scoped = SyncService.phoneRepositoryFor(server.client);
+        final phoneDelete = SyncService.phoneDeleteFor(server.client);
         switch (await ask(item)) {
           case FinishedDownloadChoice.delete:
-            await _deleteDownload(item, serverId: server.serverId);
+            if (scoped != null) {
+              if (row != null && phoneDelete != null) await phoneDelete(item, row.jobGeneration);
+            } else {
+              await _deleteDownload(item, serverId: server.serverId);
+            }
           case FinishedDownloadChoice.keep:
             await _prefs.setDownloadKept(server.serverId, item.id, keep: true);
           case null:
@@ -348,7 +402,7 @@ class RemoveWatchedService {
     MediaServerClient client,
     String serverId,
   ) async {
-    for (final row in await _repository.getItemsWithId(itemId)) {
+    for (final row in await (SyncService.phoneRepositoryFor(client) ?? _repository).getItemsWithId(itemId)) {
       if (_isOn(row, client, serverId)) return row;
     }
     return null;

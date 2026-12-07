@@ -41,7 +41,7 @@ Future<void> autoDownloadBackgroundMain() async {
     }
     permanent = client == null;
     if (client != null) {
-      setActiveServerClient(client, background: true);
+      await setActiveServerClient(client, background: true);
       // Storage and failure notices come from Dart here; the plugin only
       // posts for transfers it runs.
       try {

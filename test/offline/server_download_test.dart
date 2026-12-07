@@ -242,6 +242,8 @@ Future<void> _waitFor(bool Function() condition) async {
 }
 
 DownloadedItem _row(String id, {String type = 'Episode'}) => DownloadedItem(
+  jobGeneration: 0,
+  phoneProgressMigrated: false,
   itemId: id,
   serverId: 's1',
   type: type,

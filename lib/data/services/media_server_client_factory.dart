@@ -7,6 +7,7 @@ import 'package:server_plex/server_plex.dart';
 import 'package:server_silo/server_silo.dart';
 
 import '../../util/platform_detection.dart';
+import '../../embyview/entry.dart' show isEmbyViewPhone;
 import '../../util/server_url.dart';
 import '../offline/connectivity_aware_media_server_client.dart';
 import '../offline/offline_catalog.dart';
@@ -58,10 +59,7 @@ class MediaServerClientFactory {
       removeClient(serverId);
     }
     return _clients.putIfAbsent(serverId, () {
-      return _createClient(
-        serverType: serverType,
-        baseUrl: normalizedBaseUrl,
-      );
+      return _createClient(serverType: serverType, baseUrl: normalizedBaseUrl);
     });
   }
 
@@ -95,12 +93,20 @@ class MediaServerClientFactory {
     return _clients.values.last;
   }
 
+  // EmbyView: factory lookups and DI must return the same scoped offline
+  // wrapper for the authenticated phone session, not a startup catalog.
+  void bindPhoneSessionClient(String serverId, MediaServerClient client) {
+    if (_clients.containsKey(serverId)) _clients[serverId] = client;
+  }
+
   MediaServerClient _createClient({
     required ServerType serverType,
     required String baseUrl,
   }) {
     final raw = _createRawClient(serverType: serverType, baseUrl: baseUrl);
     final getIt = GetIt.instance;
+    // EmbyView: wait until authentication establishes the catalog owner.
+    if (PlatformDetection.isAndroid && isEmbyViewPhone) return raw;
     // Background isolates skip the offline stack, so there's nothing to route
     // to and the raw client is all they need.
     if (!getIt.isRegistered<OfflineCatalog>() ||
@@ -138,10 +144,7 @@ class MediaServerClientFactory {
           ],
         );
       case ServerType.emby:
-        return EmbyMediaServerClient(
-          baseUrl: baseUrl,
-          deviceInfo: deviceInfo,
-        );
+        return EmbyMediaServerClient(baseUrl: baseUrl, deviceInfo: deviceInfo);
       case ServerType.plex:
         return PlexMediaServerClient(
           baseUrl: baseUrl,

@@ -372,7 +372,7 @@ class SessionRepository {
       } catch (_) {}
     }
 
-    setActiveServerClient(client);
+    await setActiveServerClient(client); // EmbyView: warm the session catalog.
     if (GetIt.instance.isRegistered<RemoteMediaNotificationService>()) {
       GetIt.instance<RemoteMediaNotificationService>().clearSessions();
     }
@@ -1025,6 +1025,7 @@ class SessionRepository {
       _clientFactory.removeClient(serverId);
       resetActiveStreamResolver();
       clearAutoDownloadForSignOut();
+      await clearPhoneOfflineCatalogForSignOut(); // EmbyView
     }
 
     await _authPrefs.setLastServerId('');

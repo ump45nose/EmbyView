@@ -51,6 +51,9 @@ class OfflineCatalog {
   Timer? _debounce;
   final _changes = StreamController<void>.broadcast();
 
+  // EmbyView: a phone catalog is tied to one signed-in session.
+  bool _disposed = false;
+
   OfflineCatalog(this._repo);
 
   List<OfflineEntry> get entries => _entries;
@@ -60,13 +63,16 @@ class OfflineCatalog {
   OfflineEntry? byId(String itemId) => _byId[itemId];
 
   Future<void> warm() async {
+    if (_disposed) return;
     // Subscribed first, so a write that lands during the first rebuild still
     // schedules another one. Only the signal is needed, since the rebuild
     // reads the rows itself.
     _sub ??= _repo.watchItemChanges().listen((_) {
       _debounce?.cancel();
       _debounce = Timer(const Duration(milliseconds: 400), () {
-        _rebuild().then((_) => _changes.add(null));
+        _rebuild().then((_) {
+          if (!_disposed) _changes.add(null);
+        });
       });
     });
     await _rebuild();
@@ -74,6 +80,7 @@ class OfflineCatalog {
 
   Future<void> _rebuild() async {
     final rows = await _repo.getItems(onlyCompleted: true);
+    if (_disposed) return;
     final previous = <(String, String), OfflineEntry>{
       for (final entry in _entries)
         (entry.row.serverId, entry.row.itemId): entry,
@@ -138,6 +145,10 @@ class OfflineCatalog {
   }
 
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _entries = const [];
+    _byId = const {};
     _debounce?.cancel();
     _sub?.cancel();
     _changes.close();

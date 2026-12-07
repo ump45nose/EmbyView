@@ -50,6 +50,8 @@ class _FakeOfflineRepository extends Fake implements OfflineRepository {
 
   @override
   Future<DownloadedItem?> getItem(String itemId) async => DownloadedItem(
+    jobGeneration: 0,
+    phoneProgressMigrated: false,
     itemId: itemId,
     serverId: 'http://server',
     type: 'Book',

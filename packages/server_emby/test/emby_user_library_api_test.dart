@@ -43,6 +43,26 @@ Future<RequestOptions?> record(
 }
 
 void main() {
+  test(
+    'phone playback writes original completion and timestamp directly',
+    () async {
+      final request = await record(
+        (api) => api.writePhonePlaybackPosition(
+          'episode-1',
+          positionTicks: 0,
+          played: true,
+          recordedAt: DateTime.utc(2026, 12, 7),
+        ),
+      );
+      expect(request?.path, '/Users/user-1/Items/episode-1/UserData');
+      expect(request?.data, {
+        'PlaybackPositionTicks': 0,
+        'Played': true,
+        'LastPlayedDate': '2026-12-07T00:00:00.000Z',
+      });
+    },
+  );
+
   test('a numeric rating goes to Moonbase', () async {
     final request = await record(
       (api) => api.updateNumericUserRating('movie-1', rating: 8.5),

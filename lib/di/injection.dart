@@ -20,6 +20,7 @@ import '../data/services/media_server_client_factory.dart';
 import '../data/services/recent_searches_store.dart';
 import '../data/services/pending_rating_store.dart';
 import '../data/services/storage_path_service.dart';
+import '../embyview/entry.dart' show isEmbyViewPhone;
 import '../platform/web_runtime_config.dart';
 import '../preference/preference_constants.dart';
 import '../preference/user_preferences.dart';
@@ -482,7 +483,10 @@ Future<void> configureDependencies() async {
 
   registerOfflineStorage();
   await _migrateIosPaths(getIt<OfflineRepository>());
-  await getIt<OfflineCatalog>().warm();
+  // EmbyView: the phone warms its server/user catalog after authentication.
+  if (!(PlatformDetection.isAndroid && isEmbyViewPhone)) {
+    await getIt<OfflineCatalog>().warm();
+  }
 
   final connectivityService = ConnectivityService();
   connectivityService.initialize();

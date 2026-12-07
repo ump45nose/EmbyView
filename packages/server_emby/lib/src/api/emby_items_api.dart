@@ -231,10 +231,12 @@ class EmbyItemsApi implements ItemsApi {
     String itemId, {
     String? mediaSourceId,
     String? fields,
+    CancelToken? cancelToken,
   }) async {
     final userId = _getUserId();
     final response = await _dio.get(
       '/Users/$userId/Items/$itemId',
+      cancelToken: cancelToken,
       queryParameters: {
         if (mediaSourceId != null) 'mediaSourceId': mediaSourceId,
         'Fields': ?_knownFields(fields),

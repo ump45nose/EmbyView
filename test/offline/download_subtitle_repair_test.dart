@@ -72,6 +72,8 @@ void main() {
     await File('${tempDir.path}/Movie_sub_4.srt').writeAsString('kept');
 
     final row = DownloadedItem(
+      jobGeneration: 0,
+      phoneProgressMigrated: false,
       itemId: 'movie-1',
       serverId: 'server-1',
       type: 'Movie',
