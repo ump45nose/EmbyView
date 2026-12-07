@@ -152,6 +152,7 @@ private class MoonfinRenderersFactory(
     private val evAudioRoute: EmbyViewAudioRoute?,
     private val onPacedReleaseForAdapter: (() -> ((Long, Long) -> Unit))? = null,
     private val isStartupCodecBlocked: () -> Boolean = { false },
+    private val originalAudioTap: OriginalAudioPcmTap? = null,
 ) : DefaultRenderersFactory(context) {
     override fun buildVideoRenderers(
         context: Context,
@@ -292,6 +293,7 @@ private class MoonfinRenderersFactory(
             recovery = PassthroughSilenceRecovery(),
             flap = RouteFlapHold(),
             onRecoveryNeeded = onPassthroughRecoveryNeeded,
+            originalAudioTap = originalAudioTap,
         )
         // Auto skips the policy veto so the platform's own format probe
         // stays authoritative. The recovery wrapper forwards every probe
@@ -1007,6 +1009,7 @@ class Media3VideoView(
     // Last audio track mapping reported, so an unchanged one stays quiet.
     private var lastAudioTrackMapping: List<Map<String, Any?>>? = null
 
+    private val originalAudioClip = OriginalAudioClipCapture(context.cacheDir)
     private var player: ExoPlayer
 
     // Observation only. Each source/adapter captures its own generation token.
@@ -1220,6 +1223,7 @@ class Media3VideoView(
     }
 
     private fun resetEmbyViewCapture() {
+        originalAudioClip.resetSource(embyViewSourceToken)
         evCapture = false
         evPrimaryText = null
         evSecondaryText = null
@@ -1687,6 +1691,7 @@ class Media3VideoView(
             if (reason == Player.DISCONTINUITY_REASON_SEEK ||
                 reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
             ) {
+                originalAudioClip.invalidateTimeline()
                 correctionProgress.reset()
                 frameTiming.resetForDiscontinuity()
                 if (subtitlePositionChanged(oldPosition, newPosition)) {
@@ -2039,6 +2044,7 @@ class Media3VideoView(
     fun isAudioPlayback(): Boolean = currentMediaType == "audio"
 
     fun forceReleasePlayer() {
+        originalAudioClip.releaseTap()
         if (isPlayerReleased) return
         evAudioRoute?.end()
         cancelRateStartup()
@@ -3020,6 +3026,7 @@ class Media3VideoView(
                 }
             } else null,
             isStartupCodecBlocked = { startupCodecGate.isBlocked },
+            originalAudioTap = if (role == "main" && !isHeadlessHost) originalAudioClip.newTap() else null,
         ).apply {
             setEnableDecoderFallback(true)
             setExtensionRendererMode(extensionRendererModeFor(passthroughPolicy))
@@ -3463,6 +3470,12 @@ class Media3VideoView(
                     supersedeEmbyViewExternalSubtitle(call.arguments as? Map<*, *>)
                     result.success(null)
                 }
+                "setEmbyViewClipCapture", "captureEmbyViewClip" -> originalAudioClip.handle(call, result) {
+                    role == "main" && !isHeadlessHost && !isDisposed && !isPlayerReleased &&
+                        Media3Bridge.isActive(this) && embyViewSourceToken != null &&
+                        call.argument<Number>("evSourceToken")?.toInt() == embyViewSourceToken
+                }
+
                 "setEmbyViewLearningCapture" -> {
                     setEmbyViewLearningCapture(call.arguments as? Map<*, *>)
                     result.success(null)
