@@ -81,7 +81,10 @@ final class CollectionLogic extends ChangeNotifier {
       _emit(state.copyWith(loading: false, error: null));
       return;
     }
-    if (!silent) {
+    // A background refresh with nothing on screen yet must still surface
+    // its failure, or the page would sit on the placeholder forever.
+    final quiet = silent && state.detail != null;
+    if (!quiet) {
       _emit(state.copyWith(detail: null, loading: true, error: null));
     }
     try {
@@ -94,7 +97,7 @@ final class CollectionLogic extends ChangeNotifier {
       );
       _emit(state.copyWith(detail: snapshot, loading: false, error: null));
     } catch (e) {
-      if (!_disposed && token == _generation && !silent) {
+      if (!_disposed && token == _generation && !quiet) {
         _emit(state.copyWith(loading: false, error: e));
       }
     }

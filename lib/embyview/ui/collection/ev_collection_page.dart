@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart' show Colors, Tooltip;
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/collection/collection_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/quicklook/ev_quicklook.dart';
 
@@ -29,19 +30,12 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
   final _scroll = ScrollController();
   final _trackScroll = ScrollController();
   EvScope? _scope;
-  EmbyViewData? _attachedData;
-  String? _attachedSessionId;
-  StreamSubscription<EvPlaybackEnded>? _playbackEndedSub;
-  int _loadToken = 0;
-  bool _loading = true;
-  bool _savingAllPlayed = false;
+  EmbyViewServices? _attachedServices;
+  CollectionLogic? _logic;
+  CollectionDetail? _lastAppliedBackdropDetail;
   bool _trackHovered = false;
-  Object? _error;
-  String? _actionError;
-  CollectionDetail? _detail;
   String? _failedLogoKey;
   Timer? _previewTimer;
-  Timer? _actionErrTimer;
 
   @override
   void initState() {
@@ -49,30 +43,34 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
     _scroll.addListener(_onScroll);
   }
 
+  void _attachLogic(EmbyViewServices services) {
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
+    _lastAppliedBackdropDetail = null;
+    _previewTimer?.cancel();
+    final logic = CollectionLogic(services: services, collectionId: widget.collectionId);
+    logic.addListener(_onLogicChanged);
+    _logic = logic;
+    unawaited(logic.load());
+  }
+
+  void _onLogicChanged() {
+    final detail = _logic?.state.detail;
+    if (detail != null && !identical(_lastAppliedBackdropDetail, detail)) {
+      _lastAppliedBackdropDetail = detail;
+      _previewTimer?.cancel();
+      _applyBaseBackdrop(detail);
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = EvScope.of(context);
-    final changed =
-        _scope == null ||
-        !identical(_attachedData, scope.services.data) ||
-        _attachedSessionId != scope.services.sessionId;
-    if (!identical(_scope?.shell, scope.shell)) {
-      unawaited(_playbackEndedSub?.cancel());
-      _playbackEndedSub = scope.shell.playbackEnded.listen((event) {
-        final services = _scope?.services;
-        if (!mounted || services == null || !event.matches(services)) return;
-        final current = _detail;
-        if (current == null ||
-            event.targets.any((t) => current.items.any((x) => x.card.id == t.itemId))) {
-          unawaited(_load(silent: true));
-        }
-      });
-    }
+    final changed = _scope == null || !identical(_attachedServices, scope.services);
     _scope = scope;
     if (!changed) return;
-    _attachedData = scope.services.data;
-    _attachedSessionId = scope.services.sessionId;
+    _attachedServices = scope.services;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       scope.shell.updateChrome(
@@ -90,47 +88,17 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
         ..setVeilLifted(false)
         ..clearPreviewBackdrop();
     });
-    unawaited(_load());
+    _attachLogic(scope.services);
   }
 
   @override
   void didUpdateWidget(EvCollectionPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.collectionId == widget.collectionId) return;
-    _previewTimer?.cancel();
     _failedLogoKey = null;
     if (_scroll.hasClients && _scroll.offset != 0) _scroll.jumpTo(0);
-    unawaited(_load());
-  }
-
-  Future<void> _load({bool silent = false}) async {
-    final scope = _scope, data = scope?.services.data, id = widget.collectionId, token = ++_loadToken;
-    _previewTimer?.cancel();
-    if (scope == null || data == null) {
-      if (mounted) setState(() { _loading = false; _error = null; });
-      return;
-    }
-    if (!silent && mounted) {
-      setState(() { _loading = true; _error = null; _detail = null; });
-    }
-    try {
-      final loaded = await data.collection(id);
-      if (!mounted || token != _loadToken) return;
-      setState(() {
-        _detail = loaded;
-        _loading = false;
-        _error = null;
-      });
-      _applyBaseBackdrop(loaded);
-    } catch (e) {
-      if (!mounted || token != _loadToken) return;
-      if (!silent) {
-        setState(() {
-          _error = e;
-          _loading = false;
-        });
-      }
-    }
+    final services = _attachedServices;
+    if (services != null) _attachLogic(services);
   }
 
   void _applyBaseBackdrop(CollectionDetail detail) {
@@ -206,48 +174,11 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
   }
 
   void _playPrimary(BuildContext btnCtx, CollectionNextTarget next, {bool sequential = false}) {
-    final d = _detail;
-    if (d == null) return;
+    final target = _logic?.primaryTarget(sequential: sequential);
+    if (target == null) return;
     final box = btnCtx.findRenderObject() as RenderBox?;
     final origin = box != null && box.hasSize ? (box.localToGlobal(Offset.zero) & box.size) : null;
-    final queueIds = sequential
-        ? [for (var i = next.index; i < d.items.length; i++) d.items[i].card.id]
-        : const <String>[];
-    final target = PlayTarget(
-      itemId: next.item.card.id,
-      startAt: next.item.isInProgress ? next.item.resume?.position : null,
-      queueItemIds: queueIds,
-    );
     _play(target, next.item.card.art, origin);
-  }
-
-  Future<void> _toggleAllPlayed() async {
-    final d = _detail, data = _scope?.services.data;
-    if (d == null || data == null || _savingAllPlayed || d.items.isEmpty) return;
-    final allDone = d.items.every((x) => x.isDone);
-    final nextPlayed = !allDone;
-    setState(() { _savingAllPlayed = true; _actionError = null; });
-    try {
-      for (final item in d.items) {
-        if (item.isDone != nextPlayed) {
-          await data.setPlayed(item.card.id, nextPlayed);
-        }
-      }
-      if (!mounted) return;
-      setState(() => _savingAllPlayed = false);
-      await _load(silent: true);
-    } catch (e) {
-      if (!mounted) return;
-      final reason = e is EmbyViewFailure ? e.reason : '请稍后重试';
-      _actionErrTimer?.cancel();
-      setState(() {
-        _savingAllPlayed = false;
-        _actionError = nextPlayed ? '全部标为已看失败：$reason' : '取消全部已看失败：$reason';
-      });
-      _actionErrTimer = Timer(const Duration(seconds: 5), () {
-        if (mounted) setState(() => _actionError = null);
-      });
-    }
   }
 
   static String formatHoursMinutes(int totalMinutes) {
@@ -260,9 +191,9 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
 
   @override
   void dispose() {
-    unawaited(_playbackEndedSub?.cancel());
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
     _previewTimer?.cancel();
-    _actionErrTimer?.cancel();
     _scroll
       ..removeListener(_onScroll)
       ..dispose();
@@ -273,20 +204,25 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context);
+    final logic = _logic!;
     return ScrollConfiguration(
       key: const Key('ev_collection_page'),
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
       child: SingleChildScrollView(
         key: const Key('ev_collection_scroller'),
         controller: _scroll,
-        child: _buildBody(t, s),
+        child: ListenableBuilder(
+          listenable: logic,
+          builder: (_, _) => _buildBody(t, s, logic.state),
+        ),
       ),
     );
   }
 
-  Widget _buildBody(EvTheme t, EvScale s) {
-    final d = _detail;
-    if (_error != null && d == null) {
+  Widget _buildBody(EvTheme t, EvScale s, CollectionState state) {
+    final d = state.detail;
+    final error = state.error;
+    if (error != null && d == null) {
       return SizedBox(
         height: math.max(0.0, s.vh(100)),
         child: Center(
@@ -299,7 +235,7 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
                 Text('无法加载系列', style: t.shelfStyle(s.font(1.5))),
                 SizedBox(height: s.rem(0.75)),
                 Text(
-                  _error is EmbyViewFailure ? (_error as EmbyViewFailure).reason : '$_error',
+                  error is EmbyViewFailure ? error.reason : '$error',
                   style: t.bodyStyle(s.font(0.9375), color: t.ink3),
                   textAlign: TextAlign.center,
                 ),
@@ -308,7 +244,7 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
                   key: const Key('ev_collection_retry_btn'),
                   label: '重试',
                   small: true,
-                  onPressed: () => unawaited(_load()),
+                  onPressed: () => unawaited(_logic?.load()),
                 ),
               ],
             ),
@@ -316,7 +252,7 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
         ),
       );
     }
-    if (_loading && d == null) {
+    if (state.loading && d == null) {
       return Column(
         key: const Key('ev_collection_loading'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -337,17 +273,17 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildHero(t, s, d),
+        _buildHero(t, s, state, d),
         _buildOrderedSection(t, s, d, openItem),
         _buildFactsSection(t, s, d),
       ],
     );
   }
 
-  Widget _buildHero(EvTheme hostTheme, EvScale s, CollectionDetail d) {
+  Widget _buildHero(EvTheme hostTheme, EvScale s, CollectionState state, CollectionDetail d) {
     final items = d.items;
     final seen = items.where((x) => x.isDone).length;
-    final next = selectCollectionNextTarget(items);
+    final next = state.next;
     final years = [for (final x in items) if (x.card.year != null) x.card.year!];
     final yearSpan = years.isEmpty
         ? ''
@@ -593,14 +529,14 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
                             icon: EvIcons.check,
                             round: true,
                             tooltip: allDone ? '全部标为未看' : '全部标为已看',
-                            onPressed: _savingAllPlayed || items.isEmpty ? null : () => unawaited(_toggleAllPlayed()),
+                            onPressed: state.saving || items.isEmpty ? null : () => unawaited(_logic?.toggleAllPlayed()),
                           ),
                         ],
                       ),
-                      if (_actionError != null) ...[
+                      if (state.actionError != null) ...[
                         SizedBox(height: s.rem(0.75)),
                         Text(
-                          _actionError!,
+                          state.actionError!,
                           style: t.bodyStyle(s.font(0.875), color: const Color(0xFFFF6B5A)),
                         ),
                       ],
