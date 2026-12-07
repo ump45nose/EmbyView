@@ -199,4 +199,14 @@ void main() {
     await first;
     expect(logic.state.detail!.items.first.card.id, 'new');
   });
+  test('playback refresh during first load still shows its failure', () async {
+    data.delayed = true;
+    unawaited(logic.load());
+    events.controller.add(const PlaybackEnded([PlayTarget(itemId: 'a')]));
+    expect(data.pending, hasLength(2));
+    data.pending[1].completeError(const EmbyViewFailure('离线'));
+    await Future<void>.delayed(Duration.zero);
+    expect(logic.state.loading, isFalse);
+    expect(logic.state.error, isNotNull);
+  });
 }
