@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_widgets.dart';
 
@@ -13,17 +14,14 @@ enum _ZoneRuleKind { genre, technology, library }
 /// `.spec/mockups/proto.css` and `proto.js`. Reusable by settings & ⌘K palette.
 class EvZoneEditorOverlay extends StatefulWidget {
   const EvZoneEditorOverlay({
-    super.key, this.initialZone, this.facets, this.loadFacets,
-    this.zoneTotal, this.zoneUnit = '部', this.onSave, this.onDelete, required this.onClose,
+    super.key, required this.logic, this.initialZone,
+    this.zoneTotal, this.zoneUnit = '部', required this.onClose,
   });
 
+  final SettingsLogic logic;
   final ZonePreference? initialZone;
-  final ZoneFacets? facets;
-  final Future<ZoneFacets> Function()? loadFacets;
   final int? zoneTotal;
   final String zoneUnit;
-  final FutureOr<void> Function(ZonePreference zone)? onSave;
-  final FutureOr<void> Function(String zoneId)? onDelete;
   final VoidCallback onClose;
 
   @override State<EvZoneEditorOverlay> createState() => _EvZoneEditorOverlayState();
@@ -40,9 +38,8 @@ class _EvZoneEditorOverlayState extends State<EvZoneEditorOverlay> {
     LibraryZoneRule() => _ZoneRuleKind.library,
     _ => _ZoneRuleKind.genre,
   };
-  ZoneFacets? _facets;
-  bool _loadingFacets = false, _submitting = false, _facetsRequested = false;
-  String? _facetsError, _submitError;
+  bool _submitting = false;
+  String? _submitError;
   EvShellController? _modalShell;
   Object? _modalToken;
 
@@ -52,8 +49,31 @@ class _EvZoneEditorOverlayState extends State<EvZoneEditorOverlay> {
   @override
   void initState() {
     super.initState();
-    if (widget.facets != null) { _facets = widget.facets; _facetsRequested = true; _ensureRuleFromFacets(widget.facets!); }
+    widget.logic.addListener(_onLogicChanged);
+    final initialFacets = widget.logic.state.facets;
+    if (initialFacets != null) {
+      _ensureRuleFromFacets(initialFacets);
+    } else if (!_isBuiltInLibrary && !widget.logic.state.loadingFacets) {
+      unawaited(widget.logic.refreshFacets());
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && !_scopeNode.hasFocus) _scopeNode.requestFocus(); });
+  }
+
+  void _onLogicChanged() {
+    final f = widget.logic.state.facets;
+    if (f != null) _ensureRuleFromFacets(f);
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(EvZoneEditorOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.logic, widget.logic)) {
+      oldWidget.logic.removeListener(_onLogicChanged);
+      widget.logic.addListener(_onLogicChanged);
+      final f = widget.logic.state.facets;
+      if (f != null) _ensureRuleFromFacets(f);
+    }
   }
 
   @override
@@ -61,22 +81,12 @@ class _EvZoneEditorOverlayState extends State<EvZoneEditorOverlay> {
     super.didChangeDependencies();
     final nextShell = EvScope.maybeOf(context)?.shell;
     if (!identical(nextShell, _modalShell)) { _modalShell?.releaseModalBlock(_modalToken); _modalShell = nextShell; _modalToken = nextShell?.acquireModalBlock(); }
-    if (!_facetsRequested) { _facetsRequested = true; unawaited(_fetchFacets()); }
   }
 
   @override
-  void dispose() { _modalShell?.releaseModalBlock(_modalToken); _modalToken = null; _modalShell = null; _nameController.dispose(); _scopeNode.dispose(); super.dispose(); }
-
-  Future<void> _fetchFacets() async {
-    final loader = widget.loadFacets ?? EvScope.maybeOf(context)?.services.data?.customZoneFacets;
-    if (loader == null) { setState(() { _facets = const ZoneFacets(); _loadingFacets = false; }); return; }
-    setState(() { _loadingFacets = true; _facetsError = null; });
-    try {
-      final loaded = await loader();
-      if (mounted) setState(() { _facets = loaded; _loadingFacets = false; _ensureRuleFromFacets(loaded); });
-    } catch (e) {
-      if (mounted) setState(() { _loadingFacets = false; _facetsError = e is EmbyViewFailure ? e.reason : '无法读取筛选条件，请重试。'; });
-    }
+  void dispose() {
+    widget.logic.removeListener(_onLogicChanged);
+    _modalShell?.releaseModalBlock(_modalToken); _modalToken = null; _modalShell = null; _nameController.dispose(); _scopeNode.dispose(); super.dispose();
   }
 
   List<_ZoneRuleKind> _availableKinds(ZoneFacets f) => [
@@ -99,39 +109,38 @@ class _EvZoneEditorOverlayState extends State<EvZoneEditorOverlay> {
     _ZoneRuleKind.library => f.libraries.isEmpty ? null : ZoneRule.library(f.libraries.first.value),
   };
 
-  String _defaultNameFor(ZoneRule rule) => switch (rule) {
-    GenreZoneRule(:final genreId) => _facets?.genres.where((o) => o.value == genreId).firstOrNull?.label ?? genreId,
-    TechnologyZoneRule(:final technology) => _facets?.technologies.where((o) => o.value == technology).firstOrNull?.label ?? evTechFilterLabel(technology),
-    LibraryZoneRule(:final libraryId) => _facets?.libraries.where((o) => o.value == libraryId).firstOrNull?.label ?? libraryId,
-  };
-
-  Future<void> _submit(FutureOr<void> Function() fn, String fallback) async {
+  Future<void> _submitLogic(Future<bool> Function() fn, String fallback) async {
     setState(() { _submitting = true; _submitError = null; });
-    try { await fn(); if (mounted) widget.onClose(); } catch (e) {
-      if (mounted) setState(() { _submitting = false; _submitError = e is EmbyViewFailure ? e.reason : fallback; });
+    final ok = await fn();
+    if (!mounted) return;
+    if (ok) {
+      widget.onClose();
+    } else {
+      final err = widget.logic.state.error ?? fallback;
+      widget.logic.clearNotice();
+      setState(() { _submitting = false; _submitError = err; });
     }
   }
 
   void _save() {
     final rule = _rule;
     if (rule == null || _submitting) return;
-    final saver = widget.onSave ?? EvScope.maybeOf(context)?.services.preferences.saveZone;
-    if (saver == null) { widget.onClose(); return; }
-    final trimmed = _nameController.text.trim();
-    final zone = ZonePreference(
-      id: widget.initialZone?.id ?? 'z_${DateTime.now().microsecondsSinceEpoch}',
-      name: trimmed.isNotEmpty ? trimmed : _defaultNameFor(rule),
-      iconKey: _iconKey, colorSlot: _colorSlot, rule: rule, custom: widget.initialZone?.custom ?? true,
-    );
-    unawaited(_submit(() => saver(zone), '保存分区失败，请重试。'));
+    unawaited(_submitLogic(
+      () => widget.logic.saveZone(
+        initial: widget.initialZone,
+        name: _nameController.text.trim(),
+        iconKey: _iconKey,
+        colorSlot: _colorSlot,
+        rule: rule,
+      ),
+      '保存分区失败，请重试。',
+    ));
   }
 
   void _delete() {
     final init = widget.initialZone;
     if (init == null || !init.custom || _submitting) return;
-    final deleter = widget.onDelete ?? EvScope.maybeOf(context)?.services.preferences.removeCustomZone;
-    if (deleter == null) { widget.onClose(); return; }
-    unawaited(_submit(() => deleter(init.id), '删除分区失败，请重试。'));
+    unawaited(_submitLogic(() => widget.logic.removeZone(init), '删除分区失败，请重试。'));
   }
 
   @override
@@ -229,18 +238,20 @@ class _EvZoneEditorOverlayState extends State<EvZoneEditorOverlay> {
   }
 
   Widget _ruleSection(EvTheme t, EvScale s) {
+    final state = widget.logic.state;
+    final curFacets = state.facets;
     if (_isBuiltInLibrary) {
-      final base = evZoneRuleDescription(widget.initialZone!, facets: _facets);
+      final base = evZoneRuleDescription(widget.initialZone!, facets: curFacets);
       return Wrap(children: [EvSettingsChip(label: widget.zoneTotal != null ? '$base · ${evFormatCount(widget.zoneTotal!)} ${widget.zoneUnit}' : base, selected: true)]);
     }
-    if (_loadingFacets) return Text('正在读取可用筛选条件…', style: t.bodyStyle(s.font(0.875), color: t.ink3));
-    if (_facetsError != null) {
+    if (state.loadingFacets) return Text('正在读取可用筛选条件…', style: t.bodyStyle(s.font(0.875), color: t.ink3));
+    if (state.facetsError != null) {
       return Row(children: [
-        Expanded(child: Text(_facetsError!, style: t.bodyStyle(s.font(0.875), color: evDangerColor))),
-        SizedBox(width: s.rem(0.75)), EvButton.ghost(small: true, label: '重试', onPressed: _fetchFacets),
+        Expanded(child: Text(state.facetsError!, style: t.bodyStyle(s.font(0.875), color: evDangerColor))),
+        SizedBox(width: s.rem(0.75)), EvButton.ghost(small: true, label: '重试', onPressed: () => unawaited(widget.logic.refreshFacets())),
       ]);
     }
-    final f = _facets ?? const ZoneFacets(), kinds = _availableKinds(f);
+    final f = curFacets ?? const ZoneFacets(), kinds = _availableKinds(f);
     if (kinds.isEmpty) return Text('当前服务器没有可用于自定义分区的筛选条件', style: t.bodyStyle(s.font(0.875), color: t.ink3));
 
     final chips = switch (_ruleKind) {

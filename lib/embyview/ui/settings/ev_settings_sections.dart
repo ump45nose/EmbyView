@@ -1,10 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
-import 'package:moonfin/embyview/data/build_info.dart';
-import 'package:moonfin/embyview/data/diagnostics_exporter.dart';
 import 'package:moonfin/embyview/embyview.dart';
-import 'package:moonfin/embyview/subtitles/ai/subtitle_ai.dart' show AsrModelState, AsrModelStatus, LocalSubtitleAsr, isSubtitleTranslationMetered;
+import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
+import 'package:moonfin/embyview/subtitles/ai/subtitle_ai.dart' show isSubtitleTranslationMetered;
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_widgets.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -188,36 +187,38 @@ class EvAccountSettingsPane extends StatefulWidget {
     required this.snapshot,
     required this.prefs,
     required this.visibleZoneCount,
+    this.addresses,
     required this.onSwitchProfile,
     required this.onOpenUsers,
     required this.onUpdatePrefs,
+    this.onSaveServerAlias,
     this.onSignOut,
     this.onRemoveAccount,
     this.onAddAccount,
     this.onSwitchServer,
     this.onRemoveServer,
-    this.onAddAddress,
-    this.onUpdateAddress,
+    this.onSaveAddress,
     this.onRemoveAddress,
-    this.onReorderAddresses,
+    this.onMoveAddress,
     this.onActivateAddress,
   });
 
   final AccountSnapshot snapshot;
   final LocalPreferences prefs;
   final int visibleZoneCount;
+  final List<ServerAddressEntry>? addresses;
   final ValueChanged<String> onSwitchProfile;
   final VoidCallback? onOpenUsers;
   final ValueChanged<LocalPreferences> onUpdatePrefs;
+  final ValueChanged<String>? onSaveServerAlias;
   final Future<void> Function()? onSignOut;
   final Future<void> Function(String profileId)? onRemoveAccount;
   final VoidCallback? onAddAccount;
   final VoidCallback? onSwitchServer;
   final Future<void> Function()? onRemoveServer;
-  final Future<void> Function(ServerAddressEntry entry)? onAddAddress;
-  final Future<void> Function(ServerAddressEntry entry)? onUpdateAddress;
+  final Future<String?> Function({String? id, required String url, required String label, required String subtitle})? onSaveAddress;
   final Future<void> Function(String addressId)? onRemoveAddress;
-  final Future<void> Function(List<String> addressIds)? onReorderAddresses;
+  final Future<void> Function(int index, int delta)? onMoveAddress;
   final Future<void> Function(String addressId)? onActivateAddress;
 
   @override
@@ -251,13 +252,6 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
     }
   }
 
-  String _currentAliasKey() {
-    final snap = widget.snapshot;
-    final serverId = snap.current?.serverId ?? snap.profiles.firstOrNull?.serverId;
-    final addr = snap.activeAddress?.url ?? snap.serverAddress;
-    return serverAliasKey(serverId: serverId, serverName: snap.serverName, serverAddress: addr);
-  }
-
   void _startEditServerAlias(String currentDisplay) {
     setState(() {
       _editingAlias = true;
@@ -272,15 +266,8 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
   void _commitServerAlias() {
     if (!_editingAlias) return;
     final trimmed = _aliasCtrl.text.trim();
-    final key = _currentAliasKey();
-    final nextMap = Map<String, String>.from(widget.prefs.serverAliases);
-    if (trimmed.isEmpty) {
-      nextMap.remove(key);
-    } else {
-      nextMap[key] = trimmed;
-    }
     setState(() => _editingAlias = false);
-    widget.onUpdatePrefs(widget.prefs.copyWith(serverAliases: Map.unmodifiable(nextMap)));
+    widget.onSaveServerAlias?.call(trimmed);
   }
 
   @override
@@ -295,19 +282,7 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
     super.dispose();
   }
 
-  List<ServerAddressEntry> get _addresses {
-    if (widget.snapshot.addresses.isNotEmpty) return widget.snapshot.addresses;
-    final raw = widget.snapshot.serverAddress?.trim() ?? '';
-    if (raw.isEmpty) return const [];
-    return [
-      ServerAddressEntry(
-        id: 'primary',
-        url: raw,
-        label: inferServerAddressLabel(raw),
-        subtitle: inferServerAddressSubtitle(raw),
-      ),
-    ];
-  }
+  List<ServerAddressEntry> get _addresses => widget.addresses ?? const [];
 
   String? _formatLastUsed(AccountProfile p) {
     if (p.lastUsedLabel != null && p.lastUsedLabel!.trim().isNotEmpty) {
@@ -354,33 +329,19 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
 
   Future<void> _saveAddressForm() async {
     if (_busy) return;
-    final rawUrl = _urlCtrl.text.trim();
-    final parsed = parseEmbyServerAddress(rawUrl);
-    if (parsed == null) {
-      setState(() => _addressFormError = '请填写有效的服务器地址（如 http://nas.local:8096 或 https://emby.example.com）。');
-      return;
-    }
-    final normalizedUrl = parsed.toString();
-    final label = _labelCtrl.text.trim().isEmpty ? inferServerAddressLabel(normalizedUrl) : _labelCtrl.text.trim();
-    final subtitle = _subCtrl.text.trim().isEmpty ? inferServerAddressSubtitle(normalizedUrl) : _subCtrl.text.trim();
     final isAdd = _addingAddress;
-    final id = isAdd ? 'addr_${DateTime.now().microsecondsSinceEpoch}' : _editingAddressId!;
-    final entry = ServerAddressEntry(id: id, url: normalizedUrl, label: label, subtitle: subtitle);
-
     setState(() { _busy = true; _addressFormError = null; });
-    try {
-      if (isAdd) {
-        await widget.onAddAddress?.call(entry);
-      } else {
-        await widget.onUpdateAddress?.call(entry);
-      }
-      if (mounted) {
-        setState(() { _busy = false; _addingAddress = false; _editingAddressId = null; });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() { _busy = false; _addressFormError = e is EmbyViewFailure ? e.reason : '保存地址失败，请重试。'; });
-      }
+    final err = await widget.onSaveAddress?.call(
+      id: isAdd ? null : _editingAddressId,
+      url: _urlCtrl.text,
+      label: _labelCtrl.text,
+      subtitle: _subCtrl.text,
+    );
+    if (!mounted) return;
+    if (err == null) {
+      setState(() { _busy = false; _addingAddress = false; _editingAddressId = null; });
+    } else {
+      setState(() { _busy = false; _addressFormError = err; });
     }
   }
 
@@ -388,9 +349,7 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
     final addrs = _addresses;
     if (_busy || oldIndex < 0 || oldIndex >= addrs.length) return;
     if (newIndex < 0 || newIndex >= addrs.length || newIndex == oldIndex) return;
-    final ids = [for (final a in addrs) a.id];
-    ids.insert(newIndex, ids.removeAt(oldIndex));
-    await widget.onReorderAddresses?.call(ids);
+    await widget.onMoveAddress?.call(oldIndex, newIndex - oldIndex);
   }
 
   Widget _dangerBtn(EvTheme t, EvScale s, {Key? key, required String label, required bool primary, required VoidCallback? onPressed}) {
@@ -1314,9 +1273,10 @@ class EvImmerseSettingsPane extends StatelessWidget {
 /// 6. Subtitles & NAS folder mapping pane (`subs`).
 class EvSubtitlesSettingsPane extends StatefulWidget {
   const EvSubtitlesSettingsPane({
-    super.key, required this.prefs, required this.onUpdatePrefs, required this.onAuthorizeFolder, required this.onRecheckFolder,
+    super.key, required this.prefs, this.mediaStatus, required this.onUpdatePrefs, required this.onAuthorizeFolder, required this.onRecheckFolder,
   });
   final LocalPreferences prefs;
+  final MediaFolderStatus? mediaStatus;
   final ValueChanged<LocalPreferences> onUpdatePrefs;
   final Future<void> Function(String embyRoot) onAuthorizeFolder;
   final Future<void> Function() onRecheckFolder;
@@ -1324,12 +1284,14 @@ class EvSubtitlesSettingsPane extends StatefulWidget {
 }
 
 class _EvSubtitlesSettingsPaneState extends State<EvSubtitlesSettingsPane> {
-  late final _rootCtrl = TextEditingController(text: widget.prefs.mediaFolder.embyRoot);
+  MediaFolderStatus get _folder => widget.mediaStatus ?? widget.prefs.mediaFolder;
+  late final _rootCtrl = TextEditingController(text: _folder.embyRoot);
   bool _busy = false;
   @override void didUpdateWidget(EvSubtitlesSettingsPane old) {
     super.didUpdateWidget(old);
-    final next = widget.prefs.mediaFolder.embyRoot;
-    if (old.prefs.mediaFolder.embyRoot != next && _rootCtrl.text != next) _rootCtrl.text = next;
+    final oldRoot = (old.mediaStatus ?? old.prefs.mediaFolder).embyRoot;
+    final next = _folder.embyRoot;
+    if (oldRoot != next && _rootCtrl.text != next) _rootCtrl.text = next;
   }
   @override void dispose() { _rootCtrl.dispose(); super.dispose(); }
   Future<void> _runBusy(Future<void> Function() fn) async {
@@ -1340,7 +1302,7 @@ class _EvSubtitlesSettingsPaneState extends State<EvSubtitlesSettingsPane> {
 
   @override
   Widget build(BuildContext context) {
-    final t = EvTheme.of(context), s = EvScale.of(context), prefs = widget.prefs, folder = prefs.mediaFolder;
+    final t = EvTheme.of(context), s = EvScale.of(context), prefs = widget.prefs, folder = _folder;
     final (fLabel, fTone) = switch (folder.state) {
       MediaFolderState.authorized => folder.writable == false ? ('已挂载 · 只读', EvStatusTone.warn)
           : folder.writable == true ? ('已挂载 · 可写', EvStatusTone.ok) : ('已授权', EvStatusTone.ok),
@@ -1460,17 +1422,26 @@ class _EvSubtitlesSettingsPaneState extends State<EvSubtitlesSettingsPane> {
 class EvAiSettingsPane extends StatefulWidget {
   const EvAiSettingsPane({
     super.key, required this.prefs, required this.subtitlesAvailable, required this.usage,
-    required this.loadingUsage, required this.jobs, required this.onUpdatePrefs, required this.onCancelJob,
+    required this.loadingUsage, required this.jobs, required this.onUpdatePrefs,
+    required this.onSaveTranslation, required this.onSaveBudget, required this.onCancelJob,
     required this.configuredSecrets, required this.loadingSecrets, required this.savingAddress, required this.onSaveSecret,
+    required this.asrStatus, required this.asrBusy, required this.asrError,
+    required this.onRefreshAsr, required this.onDownloadAsr, required this.onCancelAsr, required this.onDeleteAsr,
   });
   final LocalPreferences prefs;
   final bool subtitlesAvailable, loadingUsage, loadingSecrets, savingAddress;
   final Set<SecretKind> configuredSecrets;
-  final Future<void> Function(SecretKind, String?) onSaveSecret;
+  final Future<String?> Function(SecretKind kind, String? value, String? editingOrigin) onSaveSecret;
   final AiUsage? usage;
   final List<SeasonJob> jobs;
   final Future<bool> Function(LocalPreferences) onUpdatePrefs;
+  final Future<bool> Function(String address, String model) onSaveTranslation;
+  final Future<bool> Function(String raw) onSaveBudget;
   final Future<void> Function(String jobId) onCancelJob;
+  final SettingsAsrStatus? asrStatus;
+  final bool asrBusy;
+  final String? asrError;
+  final VoidCallback onRefreshAsr, onDownloadAsr, onCancelAsr, onDeleteAsr;
   @override State<EvAiSettingsPane> createState() => _EvAiSettingsPaneState();
 }
 
@@ -1548,9 +1519,8 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
     if ((address != baselineAddress || model != baselineModel) &&
         parseTranslationBaseUrl(address) != null &&
         model.isNotEmpty) {
-      final onUpdatePrefs = widget.onUpdatePrefs;
-      final next = widget.prefs.copyWith(translationBaseUrl: address, translationModel: model);
-      unawaited(Future<void>.microtask(() => onUpdatePrefs(next)));
+      final onSaveTranslation = widget.onSaveTranslation;
+      unawaited(Future<void>.microtask(() => onSaveTranslation(address, model)));
     }
     _address.dispose();
     _model.dispose();
@@ -1581,9 +1551,7 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
       _savedFlashTimer?.cancel();
       setState(() => _savedFlash = false);
     }
-    final ok = await widget.onUpdatePrefs(
-      widget.prefs.copyWith(translationBaseUrl: address, translationModel: model),
-    );
+    final ok = await widget.onSaveTranslation(address, model);
     _savingTranslation = false;
     _inFlightAddress = null;
     _inFlightModel = null;
@@ -1610,11 +1578,15 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
     }
   }
 
-  void _applyBudget() {
-    final v = double.tryParse(_budgetCtrl.text.trim().replaceFirst(RegExp(r'^\$'), ''));
-    if (v == null || v < 0 || v > 1000000) { setState(() => _budgetError = '请输入有效的美元金额'); return; }
+  Future<void> _applyBudget() async {
+    final raw = _budgetCtrl.text;
+    final v = double.tryParse(raw.trim().replaceFirst(RegExp(r'^\$'), ''));
+    if (v == null || !v.isFinite || v < 0 || v > 1000000) {
+      setState(() => _budgetError = '请输入有效的美元金额');
+      return;
+    }
     setState(() => _budgetError = null);
-    unawaited(widget.onUpdatePrefs(widget.prefs.copyWith(monthlyBudgetMicros: (v * 1000000).round())));
+    await widget.onSaveBudget(raw);
   }
 
   @override
@@ -1623,7 +1595,15 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       evPaneTitle(t, s, 'AI 字幕'),
       EvSettingsGroup(title: '本机听写', children: [
-        const _AsrModelRow(),
+        _AsrModelRow(
+          status: widget.asrStatus,
+          busy: widget.asrBusy,
+          error: widget.asrError,
+          onRefresh: widget.onRefreshAsr,
+          onDownload: widget.onDownloadAsr,
+          onCancel: widget.onCancelAsr,
+          onDelete: widget.onDeleteAsr,
+        ),
         EvSettingsRow(title: '校正时间轴', subtitle: '本机音频对白匹配，计算偏移与漂移，不额外调用接口', trailing: evValueText(t, s, '本机自动')),
       ]),
       ListenableBuilder(listenable: Listenable.merge([_address, _model]), builder: (_, _) {
@@ -1743,91 +1723,62 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
   }
 }
 
-class _AsrModelRow extends StatefulWidget {
-  const _AsrModelRow();
-  @override State<_AsrModelRow> createState() => _AsrModelRowState();
-}
+class _AsrModelRow extends StatelessWidget {
+  const _AsrModelRow({
+    required this.status,
+    required this.busy,
+    required this.error,
+    required this.onRefresh,
+    required this.onDownload,
+    required this.onCancel,
+    required this.onDelete,
+  });
 
-class _AsrModelRowState extends State<_AsrModelRow> {
-  static const _asr = LocalSubtitleAsr();
-  AsrModelStatus? _status;
-  Timer? _timer;
-  bool _busy = false;
-  int _revision = 0;
-  String? _error;
-
-  @override void initState() {
-    super.initState();
-    unawaited(_refresh());
-  }
-
-  @override void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _refresh([Future<void> Function()? action]) async {
-    final revision = ++_revision;
-    _timer?.cancel();
-    if (action != null) setState(() => _busy = true);
-    try {
-      await action?.call();
-      final status = await _asr.modelStatus();
-      if (!mounted || revision != _revision) return;
-      setState(() { _status = status; _busy = false; _error = null; });
-      if (status.state == AsrModelState.downloading) {
-        _timer = Timer(const Duration(milliseconds: 500), _refresh);
-      }
-    } catch (error) {
-      if (!mounted || revision != _revision) return;
-      setState(() {
-        _error = error is EmbyViewFailure ? error.reason : '无法读取模型状态，请重试。';
-        _status = null;
-        _busy = false;
-      });
-    }
-  }
+  final SettingsAsrStatus? status;
+  final bool busy;
+  final String? error;
+  final VoidCallback onRefresh, onDownload, onCancel, onDelete;
 
   @override
   Widget build(BuildContext context) {
     final s = EvScale.of(context);
-    final status = _status, state = status?.state;
+    final phase = status?.phase;
     final received = status?.receivedBytes ?? 0, total = status?.totalBytes ?? 0;
     final progress = total > 0 ? (received / total).clamp(0.0, 1.0) : 0.0;
     const mb = 1000 * 1000;
     final size = total > 0 ? '${(total / mb).round()} MB' : '约 574 MB';
-    final downloading = state == AsrModelState.downloading;
-    final paused = state == AsrModelState.notDownloaded && received > 0;
-    final label = switch (state) {
-      AsrModelState.downloading => '下载中 ${(progress * 100).round()}%',
-      AsrModelState.ready => '已就绪',
-      AsrModelState.failed => '下载失败',
-      AsrModelState.notDownloaded => paused ? '已暂停' : '未下载',
-      null => _error == null ? '读取中' : '暂不可用',
+    final downloading = phase == SettingsAsrPhase.downloading;
+    final paused = phase == SettingsAsrPhase.notDownloaded && received > 0;
+    final label = switch (phase) {
+      SettingsAsrPhase.downloading => '下载中 ${(progress * 100).round()}%',
+      SettingsAsrPhase.ready => '已就绪',
+      SettingsAsrPhase.failed => '下载失败',
+      SettingsAsrPhase.notDownloaded => paused ? '已暂停' : '未下载',
+      null => error == null ? '读取中' : '暂不可用',
     };
-    final (actionLabel, action) = switch (state) {
-      AsrModelState.downloading => ('取消下载', _asr.cancelDownload),
-      AsrModelState.ready => ('删除模型', _asr.deleteModel),
-      AsrModelState.failed => ('重新下载', _asr.downloadModel),
-      AsrModelState.notDownloaded => (paused ? '继续下载' : '下载模型', _asr.downloadModel),
-      null => ('重试', null),
+    final (actionLabel, action) = switch (phase) {
+      SettingsAsrPhase.downloading => ('取消下载', onCancel),
+      SettingsAsrPhase.ready => ('删除模型', onDelete),
+      SettingsAsrPhase.failed => ('重新下载', onDownload),
+      SettingsAsrPhase.notDownloaded => (paused ? '继续下载' : '下载模型', onDownload),
+      null => ('重试', onRefresh),
     };
-    final detail = _error ?? status?.error;
+    final detail = error ?? status?.error;
     return EvSettingsRow(
       title: 'Whisper large-v3-turbo',
       subtitle: ['Q5_0', downloading || paused ? '${(received / mb).floor()} / $size' : size,
         '本机听写免费', ?detail].join(' · '),
       bottom: downloading ? EvMeterBar(progress: progress) : null,
       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-        EvStatusIndicator(label: label, tone: state == AsrModelState.ready ? EvStatusTone.ok
+        EvStatusIndicator(label: label, tone: phase == SettingsAsrPhase.ready ? EvStatusTone.ok
           : detail != null ? EvStatusTone.error : EvStatusTone.warn),
-        if (state != null || _error != null) ...[
+        if (phase != null || error != null) ...[
           SizedBox(width: s.rem(0.75)),
-          EvButton.ghost(small: true, label: actionLabel, onPressed: _busy ? null : () => _refresh(action)),
+          EvButton.ghost(small: true, label: actionLabel, onPressed: busy ? null : action),
         ],
-        if (paused || (state == AsrModelState.failed && received > 0)) ...[
+        if (paused || (phase == SettingsAsrPhase.failed && received > 0)) ...[
           SizedBox(width: s.rem(0.375)),
-          EvButton.ghost(small: true, label: '删除模型', onPressed: _busy ? null : () => _refresh(_asr.deleteModel)),
+          EvButton.ghost(small: true, label: '删除模型', onPressed: busy ? null : onDelete),
         ],
       ]),
     );
@@ -1869,7 +1820,7 @@ class EvKeysSettingsPane extends StatelessWidget {
   final bool savingAddress;
   final Set<SecretKind> configuredSecrets;
   final bool loadingSecrets;
-  final Future<void> Function(SecretKind kind, String? value) onSaveSecret;
+  final Future<String?> Function(SecretKind kind, String? value, String? editingOrigin) onSaveSecret;
 
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -1891,7 +1842,7 @@ class _SecretGroup extends StatefulWidget {
   final String? origin, keyNotice;
   final Set<SecretKind> configuredSecrets;
   final bool loadingSecrets;
-  final Future<void> Function(SecretKind kind, String? value) onSaveSecret;
+  final Future<String?> Function(SecretKind kind, String? value, String? editingOrigin) onSaveSecret;
   @override State<_SecretGroup> createState() => _SecretGroupState();
 }
 
@@ -1914,16 +1865,18 @@ class _SecretGroupState extends State<_SecretGroup> {
   Future<void> _commit(SecretKind kind, String? value) async {
     if (_saving || _editing != kind || (value != null && value.isEmpty)) return;
     setState(() { _saving = true; _error = null; });
-    try {
-      await widget.onSaveSecret(kind, value);
-      if (mounted) { _ctrl.clear(); setState(() => _editing = null); }
-    } catch (error) {
-      if (mounted && _editing == kind) {
-        final reason = error is EmbyViewFailure ? error.reason : '密钥保存失败。';
-        setState(() => _error = reason.contains('重试') ? reason : '$reason请重试。');
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
+    final err = await widget.onSaveSecret(kind, value, widget.origin);
+    if (!mounted) return;
+    if (err == null) {
+      _ctrl.clear();
+      setState(() { _editing = null; _saving = false; });
+    } else if (_editing == kind) {
+      setState(() {
+        _saving = false;
+        _error = err.contains('重试') ? err : '$err请重试。';
+      });
+    } else {
+      setState(() => _saving = false);
     }
   }
 
@@ -1970,23 +1923,18 @@ class _SecretGroupState extends State<_SecretGroup> {
 class EvAboutSettingsPane extends StatefulWidget {
   const EvAboutSettingsPane({
     super.key,
-    this.buildInfo = EvBuildInfo.current,
-    this.asr = const LocalSubtitleAsr(),
-    this.diagnosticsExporter = const EvDiagnosticsExporter(),
+    required this.logic,
     this.onExportDiagnostics,
     this.onOpenSourceUrl,
   });
 
-  final EvBuildInfo buildInfo;
-  final LocalSubtitleAsr asr;
-  final EvDiagnosticsExporter diagnosticsExporter;
+  final SettingsLogic logic;
 
   /// Optional override for exporting sanitized diagnostic logs (used by tests or
-  /// custom hosts). When null, prompts with a save dialog and exports via
-  /// [diagnosticsExporter].
-  final Future<EvDiagnosticsExportResult?> Function()? onExportDiagnostics;
+  /// custom hosts). When null, delegates to [SettingsLogic.exportDiagnostics].
+  final Future<String?> Function()? onExportDiagnostics;
 
-  /// Optional override for opening [EvBuildInfo.sourceRepoUrl].
+  /// Optional override for opening the source repository URL.
   final Future<void> Function(Uri uri)? onOpenSourceUrl;
 
   @override
@@ -1994,96 +1942,43 @@ class EvAboutSettingsPane extends StatefulWidget {
 }
 
 class _EvAboutSettingsPaneState extends State<EvAboutSettingsPane> {
-  AsrModelStatus? _asrStatus;
-  bool _asrLoaded = false;
-  Timer? _asrTimer;
-  int? _recentLogBytes;
-  bool _exporting = false;
-  String? _exportMessage;
-  bool _exportIsError = false;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_refreshAsrStatus());
-    unawaited(_refreshLogSize());
-  }
-
-  @override
-  void dispose() {
-    _asrTimer?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _refreshAsrStatus() async {
-    _asrTimer?.cancel();
-    try {
-      final status = await widget.asr.modelStatus();
-      if (!mounted) return;
-      setState(() {
-        _asrStatus = status;
-        _asrLoaded = true;
-      });
-      if (status.state == AsrModelState.downloading) {
-        _asrTimer = Timer(const Duration(milliseconds: 500), _refreshAsrStatus);
-      }
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _asrStatus = null;
-        _asrLoaded = true;
-      });
-    }
-  }
-
-  Future<void> _refreshLogSize() async {
-    try {
-      final bytes = await widget.diagnosticsExporter.estimateRecentLogsBytes();
-      if (!mounted) return;
-      setState(() => _recentLogBytes = bytes);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _recentLogBytes = 0);
-    }
-  }
+  bool _customExporting = false;
+  String? _localMessage;
+  bool _localIsError = false;
 
   Future<void> _handleExport() async {
-    if (_exporting) return;
+    if (widget.logic.state.exporting || _customExporting) return;
     setState(() {
-      _exporting = true;
-      _exportMessage = null;
-      _exportIsError = false;
+      _localMessage = null;
+      _localIsError = false;
     });
-    try {
-      EvDiagnosticsExportResult? result;
-      if (widget.onExportDiagnostics != null) {
-        result = await widget.onExportDiagnostics!();
-      } else {
-        result = await evExportDiagnosticsViaDialog(
-          exporter: widget.diagnosticsExporter,
-          buildInfo: widget.buildInfo,
-        );
-      }
-      if (!mounted) return;
-      if (result != null) {
+    if (widget.onExportDiagnostics != null) {
+      setState(() => _customExporting = true);
+      try {
+        final msg = await widget.onExportDiagnostics!();
+        if (!mounted) return;
+        if (msg != null) {
+          setState(() {
+            _localMessage = msg;
+            _localIsError = false;
+          });
+        }
+      } catch (e) {
+        if (!mounted) return;
         setState(() {
-          _exportMessage = '已导出脱敏日志（${EvDiagnosticsExporter.formatByteSize(result!.byteCount)}）：${result.path}';
-          _exportIsError = false;
+          _localMessage = e is EmbyViewFailure ? e.reason : '导出诊断日志失败，请重试。';
+          _localIsError = true;
         });
+      } finally {
+        if (mounted) setState(() => _customExporting = false);
       }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _exportMessage = e is EmbyViewFailure ? e.reason : '导出诊断日志失败，请重试。';
-        _exportIsError = true;
-      });
-    } finally {
-      if (mounted) setState(() => _exporting = false);
+      return;
     }
+    await widget.logic.exportDiagnostics();
   }
 
-  Future<void> _handleOpenSource() async {
-    final uri = Uri.parse(widget.buildInfo.sourceRepoUrl);
+  Future<void> _handleOpenSource(String sourceRepoUrl) async {
+    final uri = Uri.parse(sourceRepoUrl);
     if (widget.onOpenSourceUrl != null) {
       await widget.onOpenSourceUrl!(uri);
       return;
@@ -2093,8 +1988,8 @@ class _EvAboutSettingsPaneState extends State<EvAboutSettingsPane> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _exportMessage = '无法打开浏览器，请手动访问 ${widget.buildInfo.sourceRepoUrl}';
-        _exportIsError = true;
+        _localMessage = '无法打开浏览器，请手动访问 $sourceRepoUrl';
+        _localIsError = true;
       });
     }
   }
@@ -2102,112 +1997,120 @@ class _EvAboutSettingsPaneState extends State<EvAboutSettingsPane> {
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context);
-    final status = _asrStatus;
-    final state = status?.state;
-    final received = status?.receivedBytes ?? 0;
-    final total = status?.totalBytes ?? 0;
-    final pct = total > 0 ? ((received / total).clamp(0.0, 1.0) * 100).round() : 0;
-    final modelSizeLabel = total > 0 ? '${(total / 1000000).round()} MB' : '574 MB';
-    final (asrLabel, asrTone) = switch (state) {
-      AsrModelState.ready => ('已下载', EvStatusTone.ok),
-      AsrModelState.downloading => ('下载中 $pct%', EvStatusTone.warn),
-      AsrModelState.failed => ('下载失败', EvStatusTone.error),
-      AsrModelState.notDownloaded => (received > 0 ? '已暂停' : '未下载', EvStatusTone.warn),
-      null => (_asrLoaded ? '未下载' : '检测中', EvStatusTone.warn),
-    };
-    final logSizeText = _recentLogBytes == null
-        ? '计算中…'
-        : EvDiagnosticsExporter.formatByteSize(_recentLogBytes!);
+    return ListenableBuilder(
+      listenable: widget.logic,
+      builder: (_, _) {
+        final state = widget.logic.state;
+        final info = state.buildInfo;
+        final status = state.asrStatus;
+        final phase = status?.phase;
+        final received = status?.receivedBytes ?? 0;
+        final total = status?.totalBytes ?? 0;
+        final pct = total > 0 ? ((received / total).clamp(0.0, 1.0) * 100).round() : 0;
+        final modelSizeLabel = total > 0 ? '${(total / 1000000).round()} MB' : '574 MB';
+        final (asrLabel, asrTone) = switch (phase) {
+          SettingsAsrPhase.ready => ('已下载', EvStatusTone.ok),
+          SettingsAsrPhase.downloading => ('下载中 $pct%', EvStatusTone.warn),
+          SettingsAsrPhase.failed => ('下载失败', EvStatusTone.error),
+          SettingsAsrPhase.notDownloaded => (received > 0 ? '已暂停' : '未下载', EvStatusTone.warn),
+          null => (state.asrError != null ? '未下载' : '检测中', EvStatusTone.warn),
+        };
+        final exporting = state.exporting || _customExporting;
+        final exportMessage = _localMessage ??
+            (state.error ?? (state.diagnostics != null ? state.notice : null));
+        final exportIsError = _localMessage != null ? _localIsError : state.error != null;
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Padding(
-        padding: EdgeInsets.only(top: s.rem(0.5), bottom: s.rem(2.0)),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            EvAppIcon(key: const Key('ev_about_app_icon'), size: s.rem(9.0)),
-            SizedBox(height: s.rem(0.25)),
-            Text('EmbyView', style: t.displayStyle(s.font(2.25))),
-            SizedBox(height: s.rem(0.25)),
-            Text(
-              widget.buildInfo.formattedVersion,
-              key: const Key('ev_about_version'),
-              style: t.bodyStyle(s.font(1.0), color: t.ink3)
-                  .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-            ),
-            SizedBox(height: s.rem(1.25)),
-            Wrap(
-              spacing: s.rem(0.625),
-              runSpacing: s.rem(0.5),
-              alignment: WrapAlignment.center,
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: EdgeInsets.only(top: s.rem(0.5), bottom: s.rem(2.0)),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                EvButton.ghost(
-                  key: const Key('ev_about_export_logs'),
-                  small: true,
-                  icon: EvIcons.download,
-                  label: _exporting ? '正在导出…' : '导出诊断日志…',
-                  onPressed: _exporting ? null : () => unawaited(_handleExport()),
+                EvAppIcon(key: const Key('ev_about_app_icon'), size: s.rem(9.0)),
+                SizedBox(height: s.rem(0.25)),
+                Text('EmbyView', style: t.displayStyle(s.font(2.25))),
+                SizedBox(height: s.rem(0.25)),
+                Text(
+                  info.formattedVersion,
+                  key: const Key('ev_about_version'),
+                  style: t.bodyStyle(s.font(1.0), color: t.ink3)
+                      .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
                 ),
-                EvButton.ghost(
-                  key: const Key('ev_about_source_code'),
-                  small: true,
-                  icon: EvIcons.globe,
-                  label: '源代码',
-                  onPressed: () => unawaited(_handleOpenSource()),
+                SizedBox(height: s.rem(1.25)),
+                Wrap(
+                  spacing: s.rem(0.625),
+                  runSpacing: s.rem(0.5),
+                  alignment: WrapAlignment.center,
+                  children: [
+                    EvButton.ghost(
+                      key: const Key('ev_about_export_logs'),
+                      small: true,
+                      icon: EvIcons.download,
+                      label: exporting ? '正在导出…' : '导出诊断日志…',
+                      onPressed: exporting ? null : () => unawaited(_handleExport()),
+                    ),
+                    EvButton.ghost(
+                      key: const Key('ev_about_source_code'),
+                      small: true,
+                      icon: EvIcons.globe,
+                      label: '源代码',
+                      onPressed: () => unawaited(_handleOpenSource(info.sourceRepoUrl)),
+                    ),
+                  ],
                 ),
+                if (exportMessage != null) ...[
+                  SizedBox(height: s.rem(0.75)),
+                  Text(
+                    exportMessage,
+                    key: const Key('ev_about_export_feedback'),
+                    textAlign: TextAlign.center,
+                    style: t.bodyStyle(
+                      s.font(0.875),
+                      color: exportIsError ? evDangerColor : t.ink3,
+                    ),
+                  ),
+                ],
               ],
             ),
-            if (_exportMessage != null) ...[
-              SizedBox(height: s.rem(0.75)),
-              Text(
-                _exportMessage!,
-                key: const Key('ev_about_export_feedback'),
-                textAlign: TextAlign.center,
-                style: t.bodyStyle(
-                  s.font(0.875),
-                  color: _exportIsError ? evDangerColor : t.ink3,
-                ),
+          ),
+          EvSettingsGroup(children: [
+            EvSettingsRow(
+              title: '基于 ${info.upstreamBase}',
+              subtitle: '按 ${info.license} 开源，改过的源代码同样公开',
+              trailing: evValueText(t, s, info.license),
+            ),
+            const EvSettingsRow(
+              title: '播放引擎',
+              subtitle: 'AetherEngine · Anime4K',
+              trailing: EvStatusIndicator(
+                key: Key('ev_about_engine_status'),
+                label: '就绪',
+                tone: EvStatusTone.ok,
               ),
-            ],
-          ],
-        ),
-      ),
-      EvSettingsGroup(children: [
-        EvSettingsRow(
-          title: '基于 ${widget.buildInfo.upstreamBase}',
-          subtitle: '按 ${widget.buildInfo.license} 开源，改过的源代码同样公开',
-          trailing: evValueText(t, s, widget.buildInfo.license),
-        ),
-        const EvSettingsRow(
-          title: '播放引擎',
-          subtitle: 'AetherEngine · Anime4K',
-          trailing: EvStatusIndicator(
-            key: Key('ev_about_engine_status'),
-            label: '就绪',
-            tone: EvStatusTone.ok,
-          ),
-        ),
-        EvSettingsRow(
-          title: '本机听写模型',
-          subtitle: 'whisper large-v3-turbo · $modelSizeLabel',
-          trailing: EvStatusIndicator(
-            key: const Key('ev_about_asr_status'),
-            label: asrLabel,
-            tone: asrTone,
-          ),
-        ),
-        EvSettingsRow(
-          title: '诊断日志',
-          subtitle: '最近 7 天的连接、起播和字幕记录；导出时去掉密码、密钥和服务器地址',
-          trailing: Text(
-            logSizeText,
-            key: const Key('ev_about_log_size'),
-            style: t.bodyStyle(s.font(0.9375), color: t.ink3)
-                .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-          ),
-        ),
-      ]),
-    ]);
+            ),
+            EvSettingsRow(
+              title: '本机听写模型',
+              subtitle: 'whisper large-v3-turbo · $modelSizeLabel',
+              trailing: EvStatusIndicator(
+                key: const Key('ev_about_asr_status'),
+                label: asrLabel,
+                tone: asrTone,
+              ),
+            ),
+            EvSettingsRow(
+              title: '诊断日志',
+              subtitle: '最近 7 天的连接、起播和字幕记录；导出时去掉密码、密钥和服务器地址',
+              trailing: Text(
+                state.formattedLogSize,
+                key: const Key('ev_about_log_size'),
+                style: t.bodyStyle(s.font(0.9375), color: t.ink3)
+                    .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+              ),
+            ),
+          ]),
+        ]);
+      },
+    );
   }
 }
 

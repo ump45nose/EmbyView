@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
@@ -14,12 +15,12 @@ enum _TvZoneRuleKind { genre, technology, library }
 /// TV modal overlay for creating or editing a custom/built-in zone.
 class EvTvZoneEditorOverlay extends StatefulWidget {
   const EvTvZoneEditorOverlay({
-    super.key, required this.services, this.initialZone, this.initialFacets, this.zoneTotal, this.zoneUnit = '部', required this.onClose,
+    super.key, required this.logic, this.voice, this.initialZone, this.zoneTotal, this.zoneUnit = '部', required this.onClose,
   });
 
-  final EmbyViewServices services;
+  final SettingsLogic logic;
+  final VoiceInput? voice;
   final ZonePreference? initialZone;
-  final ZoneFacets? initialFacets;
   final int? zoneTotal;
   final String zoneUnit;
   final VoidCallback onClose;
@@ -39,9 +40,8 @@ class _EvTvZoneEditorOverlayState extends State<EvTvZoneEditorOverlay> {
     TechnologyZoneRule() => _TvZoneRuleKind.technology, LibraryZoneRule() => _TvZoneRuleKind.library, _ => _TvZoneRuleKind.genre,
   };
 
-  ZoneFacets? _facets;
-  bool _loadingFacets = false, _submitting = false;
-  String? _facetsError, _submitError;
+  bool _submitting = false;
+  String? _submitError;
 
   bool get _isNew => widget.initialZone == null;
   bool get _isBuiltInLibrary => !_isNew && !widget.initialZone!.custom && widget.initialZone!.rule is LibraryZoneRule;
@@ -49,40 +49,30 @@ class _EvTvZoneEditorOverlayState extends State<EvTvZoneEditorOverlay> {
   @override
   void initState() {
     super.initState();
-    if (widget.initialFacets != null) {
-      _facets = widget.initialFacets;
-      _ensureRuleFromFacets(widget.initialFacets!);
-    } else if (!_isBuiltInLibrary) { unawaited(_fetchFacets()); }
+    widget.logic.addListener(_onLogicChanged);
+    final initialFacets = widget.logic.state.facets;
+    if (initialFacets != null) {
+      _ensureRuleFromFacets(initialFacets);
+    } else if (!_isBuiltInLibrary && !widget.logic.state.loadingFacets) {
+      unawaited(widget.logic.refreshFacets());
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && _nameNode.canRequestFocus) _nameNode.requestFocus(); });
   }
 
-  Future<void> _fetchFacets() async {
-    final data = widget.services.data;
-    if (data == null) {
-      setState(() {
-        _facets = const ZoneFacets();
-        _loadingFacets = false;
-      });
-      return;
-    }
-    setState(() {
-      _loadingFacets = true;
-      _facetsError = null;
-    });
-    try {
-      final loaded = await data.customZoneFacets();
-      if (!mounted) return;
-      setState(() {
-        _facets = loaded;
-        _loadingFacets = false;
-        _ensureRuleFromFacets(loaded);
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loadingFacets = false;
-        _facetsError = e is EmbyViewFailure ? e.reason : '无法读取筛选条件，请重试。';
-      });
+  void _onLogicChanged() {
+    final f = widget.logic.state.facets;
+    if (f != null) _ensureRuleFromFacets(f);
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(EvTvZoneEditorOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.logic, widget.logic)) {
+      oldWidget.logic.removeListener(_onLogicChanged);
+      widget.logic.addListener(_onLogicChanged);
+      final f = widget.logic.state.facets;
+      if (f != null) _ensureRuleFromFacets(f);
     }
   }
 
@@ -109,25 +99,21 @@ class _EvTvZoneEditorOverlayState extends State<EvTvZoneEditorOverlay> {
     _TvZoneRuleKind.library => f.libraries.isEmpty ? null : ZoneRule.library(f.libraries.first.value),
   };
 
-  String _defaultNameFor(ZoneRule rule) => switch (rule) {
-    GenreZoneRule(:final genreId) => _facets?.genres.where((o) => o.value == genreId).firstOrNull?.label ?? genreId,
-    TechnologyZoneRule(:final technology) => _facets?.technologies.where((o) => o.value == technology).firstOrNull?.label ?? evTvSettingsTechLabel(technology),
-    LibraryZoneRule(:final libraryId) => _facets?.libraries.where((o) => o.value == libraryId).firstOrNull?.label ?? libraryId,
-  };
-
-  Future<void> _submit(Future<void> Function() fn, String fallback) async {
+  Future<void> _submit(Future<bool> Function() fn, String fallback) async {
     setState(() {
       _submitting = true;
       _submitError = null;
     });
-    try {
-      await fn();
-      if (mounted) widget.onClose();
-    } catch (e) {
-      if (!mounted) return;
+    final ok = await fn();
+    if (!mounted) return;
+    if (ok) {
+      widget.onClose();
+    } else {
+      final err = widget.logic.state.error ?? fallback;
+      widget.logic.clearNotice();
       setState(() {
         _submitting = false;
-        _submitError = e is EmbyViewFailure ? e.reason : fallback;
+        _submitError = err;
       });
     }
   }
@@ -135,22 +121,27 @@ class _EvTvZoneEditorOverlayState extends State<EvTvZoneEditorOverlay> {
   void _save() {
     final rule = _rule;
     if (rule == null || _submitting) return;
-    final trimmed = _nameCtrl.text.trim();
-    final zone = ZonePreference(
-      id: widget.initialZone?.id ?? 'z_${DateTime.now().microsecondsSinceEpoch}', name: trimmed.isNotEmpty ? trimmed : _defaultNameFor(rule),
-      iconKey: _iconKey, colorSlot: _colorSlot, rule: rule, custom: widget.initialZone?.custom ?? true,
-    );
-    unawaited(_submit(() => widget.services.preferences.saveZone(zone), '保存分区失败，请重试。'));
+    unawaited(_submit(
+      () => widget.logic.saveZone(
+        initial: widget.initialZone,
+        name: _nameCtrl.text.trim(),
+        iconKey: _iconKey,
+        colorSlot: _colorSlot,
+        rule: rule,
+      ),
+      '保存分区失败，请重试。',
+    ));
   }
 
   void _delete() {
     final init = widget.initialZone;
     if (init == null || !init.custom || _submitting) return;
-    unawaited(_submit(() => widget.services.preferences.removeCustomZone(init.id), '删除分区失败，请重试。'));
+    unawaited(_submit(() => widget.logic.removeZone(init), '删除分区失败，请重试。'));
   }
 
   @override
   void dispose() {
+    widget.logic.removeListener(_onLogicChanged);
     _nameCtrl.dispose(); _nameNode.dispose(); _scopeNode.dispose(); super.dispose();
   }
 
@@ -161,27 +152,28 @@ class _EvTvZoneEditorOverlayState extends State<EvTvZoneEditorOverlay> {
 
   Widget _ruleSection(EvTheme theme, EvTvScale scale) {
     final act = EvTvScope.maybeOf(context)?.reportActivity;
+    final state = widget.logic.state;
     if (_isBuiltInLibrary) {
-      final base = evTvSettingsZoneRuleDesc(widget.initialZone!, facets: _facets);
+      final base = evTvSettingsZoneRuleDesc(widget.initialZone!, facets: state.facets);
       final text = widget.zoneTotal != null ? '$base · ${widget.zoneTotal} ${widget.zoneUnit}' : base;
       return Text(text, key: const Key('ev_tv_zone_builtin_rule'), style: theme.bodyStyle(scale.type.body, color: theme.ink2),);
     }
-    if (_loadingFacets) {
+    if (state.loadingFacets) {
       return Text('正在读取可用筛选条件…', key: const Key('ev_tv_zone_facets_loading'), style: theme.bodyStyle(scale.type.body, color: theme.ink3),);
     }
-    if (_facetsError != null) {
+    if (state.facetsError != null) {
       return Row(
         key: const Key('ev_tv_zone_facets_error'),
         children: [
-          Expanded(child: Text(_facetsError!, style: theme.bodyStyle(scale.type.body, color: evTvErrorColor(theme))),),
+          Expanded(child: Text(state.facetsError!, style: theme.bodyStyle(scale.type.body, color: evTvErrorColor(theme))),),
           SizedBox(width: scale.dp(14)),
           EvTvButton.secondary(
-            key: const Key('ev_tv_zone_facets_retry'), label: '重试', onActivity: act, onPressed: () => unawaited(_fetchFacets()),
+            key: const Key('ev_tv_zone_facets_retry'), label: '重试', onActivity: act, onPressed: () => unawaited(widget.logic.refreshFacets()),
           ),
         ],
       );
     }
-    final f = _facets ?? const ZoneFacets(), kinds = _availableKinds(f);
+    final f = state.facets ?? const ZoneFacets(), kinds = _availableKinds(f);
     if (kinds.isEmpty) {
       return Text('当前服务器没有可用于自定义分区的筛选条件', key: const Key('ev_tv_zone_facets_empty'), style: theme.bodyStyle(scale.type.body, color: theme.ink3),);
     }
@@ -280,7 +272,7 @@ class _EvTvZoneEditorOverlayState extends State<EvTvZoneEditorOverlay> {
                         ],
                       ), _label(theme, scale, '名称'),
                       EvTvVoiceTextField(
-                        key: const Key('ev_tv_zone_name_input'), focusNode: _nameNode, voice: widget.services.voice, controller: _nameCtrl,
+                        key: const Key('ev_tv_zone_name_input'), focusNode: _nameNode, voice: widget.voice, controller: _nameCtrl,
                         hintText: '比如：科幻、杜比视界', onActivity: act,
                       ), _label(theme, scale, '图标'),
                       Wrap(

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_page.dart';
 import 'package:moonfin/embyview/ui/settings/ev_zone_editor.dart';
@@ -666,7 +667,17 @@ void main() {
     });
 
     testWidgets('EvZoneEditorOverlay can be opened standalone', (tester) async {
-      ZonePreference? saved;
+      final prefs = _FakePreferences();
+      final accounts = _FakeAccounts();
+      final data = _FakeData(prefs);
+      final logic = SettingsLogic(
+        services: EmbyViewServices(preferences: prefs, accounts: accounts, data: data),
+      );
+      addTearDown(() async {
+        logic.dispose();
+        await prefs.close();
+        await accounts.close();
+      });
       var closed = false;
       tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1.0;
@@ -685,8 +696,7 @@ void main() {
           home: EvThemeScope(
             themeMode: ThemeMode.paper,
             child: EvZoneEditorOverlay(
-              facets: _kFacets,
-              onSave: (z) => saved = z,
+              logic: logic,
               onClose: () => closed = true,
             ),
           ),
@@ -699,12 +709,31 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(closed, isTrue);
+      final saved = prefs.current.zones.lastOrNull;
       expect(saved, isNotNull);
       expect(saved!.name, '动作');
       expect(
-        saved!.rule,
+        saved.rule,
         isA<GenreZoneRule>().having((r) => r.genreId, 'genreId', 'g_action'),
       );
+    });
+
+    testWidgets('Mac zones reorder does not show ev_settings_toast', (tester) async {
+      final env = await _pumpSettings(
+        tester,
+        initialSection: EvSettingsSection.zones,
+        initialPrefs: const LocalPreferences(zones: _kDefaultZones),
+      );
+
+      await tester.tap(find.byKey(const Key('ev_zone_move_down_lib_anime')));
+      await tester.pumpAndSettle();
+
+      expect(env.prefs.current.zones.map((z) => z.id).toList(), [
+        'lib_movie',
+        'lib_anime',
+        'lib_tv',
+      ]);
+      expect(find.byKey(const Key('ev_settings_toast')), findsNothing);
     });
   });
 
@@ -1069,11 +1098,12 @@ void main() {
       expect(find.text('已挂载 · 可写'), findsOneWidget);
       expect(find.textContaining('/Volumes/Media'), findsOneWidget);
 
+      final beforeRecheck = env.prefs.mediaFolderStatusCalls;
       final recheckBtn = find.byKey(const Key('ev_subs_recheck_folder'));
       await tester.ensureVisible(recheckBtn);
       await tester.tap(recheckBtn);
       await tester.pumpAndSettle();
-      expect(env.prefs.mediaFolderStatusCalls, 1);
+      expect(env.prefs.mediaFolderStatusCalls, beforeRecheck + 1);
 
       // AI section: translation settings, budget presets + custom, usage, job cancel
       await tester.tap(find.byKey(const Key('ev_settings_nav_ai')));

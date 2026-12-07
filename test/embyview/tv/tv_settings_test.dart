@@ -241,6 +241,7 @@ class _SettingsSubtitles extends Fake implements EmbyViewSubtitles {
   _SettingsSubtitles();
 
   MediaDirectoryVerification verifyResult = const MediaDirectoryVerification(mappedDirectory: '/Media/S02', readable: true, writable: true);
+  Object? verifyError;
   AiUsage usageResult = const AiUsage(
     month: '2026-12', state: AiUsageState.available, usedMicros: 4200000, budgetMicros: 30000000, completedEpisodes: 14,
     averageEpisodeMicros: 300000,
@@ -257,6 +258,7 @@ class _SettingsSubtitles extends Fake implements EmbyViewSubtitles {
   @override
   Future<MediaDirectoryVerification> verifyMediaDirectory(String itemId, {String? mediaSourceId}) async {
     verifiedItemIds.add(itemId);
+    if (verifyError != null) throw verifyError!;
     return verifyResult;
   }
 
@@ -698,5 +700,54 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown); await tester.pumpAndSettle(); expect(focusUnder(Key(k)), isTrue);
     }
     await tester.pumpWidget(const SizedBox.shrink()); nav.dispose();
+  });
+
+  testWidgets('P7r2 TV add address shows notice and subs verify failure omits top error banner', (tester) async {
+    configureTvTestViewport(tester);
+    final prefs = _SettingsPrefs(), accounts = _SettingsAccounts(), voice = FakeTvVoice(), idle = FakeTvIdle();
+    final epCard = _card('ep_205', '绝命毒师', kind: MediaKind.episode, year: 2009);
+    final data = _SettingsData(
+      resumePage: Page(
+        items: [
+          ResumeCard(card: epCard, target: const PlayTarget(itemId: 'ep_205'), position: const Duration(minutes: 15)),
+        ],
+        total: 1,
+      ),
+    );
+    final subs = _SettingsSubtitles()..verifyError = const EmbyViewFailure('无法连接 SMB 共享。');
+    final nav = EvTvNavController(initialRoute: const EvTvSettingsRoute(initialSection: 'account'), idle: idle);
+    addTearDown(() async { await prefs.close(); await accounts.close(); await voice.close(); await idle.close(); await subs.close(); });
+
+    final services = EmbyViewServices(preferences: prefs, accounts: accounts, sessionId: 'sess_1', data: data, subtitles: subs, voice: voice, idle: idle);
+    await tester.pumpWidget(
+      _tvApp(
+        EvTvShellHost(
+          services: services, navController: nav, slots: EvTvShellSlots(settings: (_, r) => EvTvSettingsPage(route: r)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. TV add address shows '已添加服务器地址' notice
+    await tester.tap(find.byKey(const Key('ev_tv_settings_add_addr_toggle')));
+    await tester.pumpAndSettle();
+    await _voiceType(tester, voice, const Key('ev_tv_settings_addr_url'), 'https://emby.example.com');
+    await tester.ensureVisible(find.byKey(const Key('ev_tv_settings_addr_save_btn')));
+    await tester.tap(find.byKey(const Key('ev_tv_settings_addr_save_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_tv_settings_notice')), findsOneWidget);
+    expect(find.text('已添加服务器地址'), findsOneWidget);
+
+    // 2. TV subtitles verify failure shows inline error only, no top ev_tv_settings_error banner
+    await tester.tap(find.byKey(const Key('ev_tv_settings_nav_subs')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('ev_tv_nas_test_btn')));
+    await tester.tap(find.byKey(const Key('ev_tv_nas_test_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_tv_settings_error')), findsNothing);
+    expect(find.text('无法连接 SMB 共享。'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    nav.dispose();
   });
 }
