@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/zone/zone_logic.dart';
 import 'package:moonfin/embyview/ui/home/ev_hero.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/zone/ev_zone_all_section.dart';
@@ -26,14 +27,10 @@ class _EvZonePageState extends State<EvZonePage> {
   final FocusNode _heroFocusHost = FocusNode(skipTraversal: true, debugLabel: 'ev_zone_hero_host');
 
   EvScope? _scope;
-  StreamSubscription<EvPlaybackEnded>? _playbackEndedSub;
-  bool _pendingPlaybackRefresh = false;
-  EmbyViewData? _attachedData;
-  String? _attachedSessionId;
-  StreamSubscription<LocalPreferences>? _prefsSub;
-  String _zonePrefSig = '';
+  EmbyViewServices? _boundServices;
+  ZoneLogic? _logic;
+  ZoneData? _lastZone;
 
-  ZoneData? _zoneData;
   HomeRecommendation? _activeHero;
   MediaCard? _hoveredCard;
   MediaCard? _focusedCard;
@@ -41,10 +38,6 @@ class _EvZonePageState extends State<EvZonePage> {
   Timer? _clearInteractionTimer;
   bool _heroFocused = false;
   bool _wasHeroVisible = true;
-  bool _loading = true, _openingRandom = false;
-  Object? _error;
-  Object? _randomError;
-  int _loadToken = 0;
 
   List<Widget>? _appliedRightActions;
   Color? _appliedAmbientColor;
@@ -61,37 +54,67 @@ class _EvZonePageState extends State<EvZonePage> {
     _syncBrowseBgm(_scope, immediate: true);
   }
 
+  void _rebuildLogic(EmbyViewServices services) {
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
+    _lastZone = null;
+    _activeHero = null;
+    final logic = ZoneLogic(services: services, zoneId: widget.zoneId);
+    logic.addListener(_onLogicChanged);
+    _logic = logic;
+  }
+
+  void _onLogicChanged() {
+    final scope = _scope, logic = _logic;
+    if (!mounted || scope == null || logic == null) return;
+    final state = logic.state;
+    final result = state.zone;
+    if (result == null) {
+      if (!state.loading) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _logic?.state.zone == null) _clearOwnedChrome(scope);
+        });
+        _lastZone = null;
+        _activeHero = null;
+        _previewCard.value = null;
+        _syncBrowseBgm(scope);
+      }
+      return;
+    }
+    if (!identical(result, _lastZone)) {
+      _lastZone = result;
+      final recs = state.recommendations;
+      final activeId = _activeHero?.card.id;
+      final nextHero = (activeId != null
+              ? recs.where((r) => r.card.id == activeId).firstOrNull
+              : null) ??
+          recs.firstOrNull;
+      final ambient = EvTheme.of(context).zoneColor(result.zone.colorSlot);
+      final actions = List<Widget>.unmodifiable(_buildRightActions(result));
+      _appliedRightActions = actions;
+      _appliedAmbientColor = ambient;
+      _activeHero = nextHero;
+      _previewCard.value = null;
+      if (_canUpdateStage(scope)) {
+        scope.stage
+          ..setMode(nextHero != null ? EvStageMode.hero : EvStageMode.ambient)
+          ..setAmbientColor(ambient)
+          ..setBaseBackdrop(nextHero?.card.art.stage);
+        scope.shell.updateChrome(clearTitlePlate: true, rightActions: actions);
+      }
+      _syncBrowseBgm(scope);
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = EvScope.of(context), theme = EvTheme.of(context);
-    final changed = _scope == null ||
-        !identical(_attachedData, scope.services.data) ||
-        _attachedSessionId != scope.services.sessionId;
-    if (!identical(_scope?.shell, scope.shell)) {
-      unawaited(_playbackEndedSub?.cancel());
-      _playbackEndedSub = scope.shell.playbackEnded.listen((event) {
-        final services = _scope?.services;
-        if (!mounted || services == null || !event.matches(services)) return;
-        if (TickerMode.valuesOf(context).enabled) {
-          unawaited(_loadZone());
-        } else {
-          // A detail/search overlay owns the shared stage and chrome.
-          _pendingPlaybackRefresh = true;
-        }
-      });
-    }
+    final changed = _scope == null || !identical(_boundServices, scope.services);
     _scope = scope;
     final visible = TickerMode.valuesOf(context).enabled;
-    if (!changed && _pendingPlaybackRefresh && visible) {
-      _pendingPlaybackRefresh = false;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_loadZone());
-      });
-    }
 
     if (changed) {
-      _pendingPlaybackRefresh = false;
       _clearInteractionTimer?.cancel();
       _clearInteractionTimer = null;
       if (_activeInteractionCardId != null) {
@@ -104,21 +127,34 @@ class _EvZonePageState extends State<EvZonePage> {
       _wasHeroVisible = true;
       _hoverPaused.value = false;
       _previewCard.value = null;
-      _attachedData = scope.services.data;
-      _attachedSessionId = scope.services.sessionId;
+      _boundServices = scope.services;
       _ownedZoneDest = scope.shell.current == EvZoneDestination(widget.zoneId);
-      _zoneData = _activeHero = _error = _randomError = null;
-      _loading = scope.services.data != null;
-      _attachPreferences(scope.services.preferences);
+      _rebuildLogic(scope.services);
+      if (!visible) unawaited(_logic!.setPlaybackRefreshDeferred(true));
       _resetStageAndScroll(scope);
       _syncBrowseBgm(scope, visible: visible);
-      unawaited(_loadZone());
+      unawaited(_logic!.load());
       return;
+    }
+
+    final logic = _logic;
+    if (logic != null) {
+      if (!visible) {
+        unawaited(logic.setPlaybackRefreshDeferred(true));
+      } else if (logic.state.stale) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && identical(_logic, logic)) {
+            unawaited(logic.setPlaybackRefreshDeferred(false));
+          }
+        });
+      } else {
+        unawaited(logic.setPlaybackRefreshDeferred(false));
+      }
     }
 
     _syncBrowseBgm(scope, visible: visible);
 
-    final data = _zoneData;
+    final data = _logic?.state.zone;
     if (data != null) {
       final nextAmbient = theme.zoneColor(data.zone.colorSlot);
       if (nextAmbient != _appliedAmbientColor) {
@@ -146,15 +182,18 @@ class _EvZonePageState extends State<EvZonePage> {
     _wasHeroVisible = true;
     _hoverPaused.value = false;
     _previewCard.value = null;
-    _zoneData = _activeHero = _error = _randomError = null;
-    _loading = _attachedData != null;
+    if (_boundServices != null) {
+      _rebuildLogic(_boundServices!);
+      if (!TickerMode.valuesOf(context).enabled) {
+        unawaited(_logic!.setPlaybackRefreshDeferred(true));
+      }
+    }
     if (_scope != null) {
       _ownedZoneDest = _scope!.shell.current == EvZoneDestination(widget.zoneId);
-      _zonePrefSig = _prefSignature(_scope!.services.preferences.current.zones, widget.zoneId);
       _resetStageAndScroll(_scope!);
     }
     if (_scrollController.hasClients && _scrollController.offset != 0.0) _scrollController.jumpTo(0.0);
-    unawaited(_loadZone());
+    unawaited(_logic?.load());
   }
 
   bool _canUpdateStage(EvScope scope) =>
@@ -162,10 +201,11 @@ class _EvZonePageState extends State<EvZonePage> {
 
   void _syncBrowseBgm(EvScope? scope, {bool? visible, bool immediate = false}) {
     if (scope == null || !mounted) return;
+    final state = _logic?.state;
     final isVisible = visible ?? TickerMode.valuesOf(context).enabled;
     final active = isVisible &&
         (!_ownedZoneDest || scope.shell.current == EvZoneDestination(widget.zoneId)) &&
-        !(_error != null && _zoneData == null);
+        !(state != null && state.error != null && state.zone == null);
     scope.immersion.syncBrowseBgm(
       owner: this,
       active: active,
@@ -186,7 +226,7 @@ class _EvZonePageState extends State<EvZonePage> {
 
   void _resetStageAndScroll(EvScope scope) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_canUpdateStage(scope) || _zoneData != null) return;
+      if (!mounted || !_canUpdateStage(scope) || _logic?.state.zone != null) return;
       final ambient = _pendingAmbientColor(scope, EvTheme.of(context));
       _appliedAmbientColor = ambient;
       scope.stage
@@ -200,81 +240,11 @@ class _EvZonePageState extends State<EvZonePage> {
     });
   }
 
-  void _attachPreferences(EmbyViewPreferences prefs) {
-    unawaited(_prefsSub?.cancel());
-    _zonePrefSig = _prefSignature(prefs.current.zones, widget.zoneId);
-    _prefsSub = prefs.changes.listen((next) {
-      if (!mounted) return;
-      final sig = _prefSignature(next.zones, widget.zoneId);
-      if (sig == _zonePrefSig) return;
-      _zonePrefSig = sig;
-      unawaited(_loadZone());
-    });
-  }
-
-  static String _prefSignature(List<ZonePreference> zones, String zoneId) {
-    for (final z in zones) {
-      if (z.id != zoneId) continue;
-      final r = switch (z.rule) {
-        LibraryZoneRule(:final libraryId) => 'l:$libraryId',
-        GenreZoneRule(:final genreId) => 'g:$genreId',
-        TechnologyZoneRule(:final technology) => 't:${technology.name}',
-      };
-      return '${z.id}:${z.name}:${z.iconKey}:${z.colorSlot}:$r';
-    }
-    return '';
-  }
-
   void _clearOwnedChrome(EvScope scope) {
     final actions = _appliedRightActions;
     _appliedRightActions = null;
     if (actions != null && listEquals(scope.shell.rightActions, actions)) {
       scope.shell.updateChrome(clearTitlePlate: true, rightActions: const []);
-    }
-  }
-
-  Future<void> _loadZone() async {
-    final scope = _scope, dataService = scope?.services.data, expectedZoneId = widget.zoneId;
-    final token = ++_loadToken;
-    if (scope == null || dataService == null) {
-      if (scope != null) _clearOwnedChrome(scope);
-      if (mounted) {
-        _previewCard.value = null;
-        setState(() { _loading = false; _zoneData = null; _activeHero = null; _error = null; _randomError = null; });
-      }
-      return;
-    }
-    if (_zoneData == null && mounted) setState(() { _loading = true; _error = null; });
-
-    try {
-      final result = await dataService.zone(expectedZoneId);
-      if (!mounted || token != _loadToken || widget.zoneId != expectedZoneId) return;
-
-      final recs = _resolveRecommendations(result);
-      final activeId = _activeHero?.card.id;
-      final nextHero = (activeId != null
-              ? recs.where((r) => r.card.id == activeId).firstOrNull
-              : null) ??
-          recs.firstOrNull;
-      final ambient = EvTheme.of(context).zoneColor(result.zone.colorSlot);
-      final actions = List<Widget>.unmodifiable(_buildRightActions(result));
-      _appliedRightActions = actions;
-      _appliedAmbientColor = ambient;
-      _previewCard.value = null;
-
-      setState(() { _zoneData = result; _activeHero = nextHero; _loading = false; _error = null; _randomError = null; });
-      if (_canUpdateStage(scope)) {
-        scope.stage
-          ..setMode(nextHero != null ? EvStageMode.hero : EvStageMode.ambient)
-          ..setAmbientColor(ambient)
-          ..setBaseBackdrop(nextHero?.card.art.stage);
-        scope.shell.updateChrome(clearTitlePlate: true, rightActions: actions);
-      }
-      _syncBrowseBgm(scope);
-    } catch (e) {
-      if (!mounted || token != _loadToken || widget.zoneId != expectedZoneId) return;
-      if (_zoneData == null) _clearOwnedChrome(scope);
-      setState(() { _error = e; _loading = false; });
     }
   }
 
@@ -287,36 +257,16 @@ class _EvZonePageState extends State<EvZonePage> {
   void _openAll(ZoneData data) => _scope?.shell.openWall(data.all, title: data.zone.name);
 
   Future<void> _openRandom() async {
-    if (_openingRandom) return;
-    final scope = _scope, dataService = scope?.services.data;
-    final expectedZoneId = widget.zoneId, expectedSessionId = _attachedSessionId;
-    if (scope == null || dataService == null) return;
-    _openingRandom = true;
-    if (_randomError != null && mounted) setState(() => _randomError = null);
-    try {
-      final card = await dataService.randomInZone(expectedZoneId);
-      if (!mounted ||
-          widget.zoneId != expectedZoneId ||
-          !identical(_attachedData, dataService) ||
-          _attachedSessionId != expectedSessionId ||
-          card == null) {
-        return;
-      }
-      if (scope.shell.onOpenDetail != null || scope.shell.onOpenCollection != null) {
-        scope.shell.openCard(card);
-      } else {
-        unawaited(EvPlayer.open(context, PlayTarget(itemId: card.id), art: card.art));
-      }
-    } catch (e) {
-      if (!mounted ||
-          widget.zoneId != expectedZoneId ||
-          !identical(_attachedData, dataService) ||
-          _attachedSessionId != expectedSessionId) {
-        return;
-      }
-      setState(() => _randomError = e);
-    } finally {
-      _openingRandom = false;
+    final scope = _scope, logic = _logic;
+    if (scope == null || logic == null) return;
+    await logic.openRandom();
+    if (!mounted || !identical(_logic, logic)) return;
+    final card = logic.state.randomCard;
+    if (card == null) return;
+    if (scope.shell.onOpenDetail != null || scope.shell.onOpenCollection != null) {
+      scope.shell.openCard(card);
+    } else {
+      unawaited(EvPlayer.open(context, PlayTarget(itemId: card.id), art: card.art));
     }
   }
 
@@ -418,8 +368,8 @@ class _EvZonePageState extends State<EvZonePage> {
 
   @override
   void dispose() {
-    unawaited(_playbackEndedSub?.cancel());
-    unawaited(_prefsSub?.cancel());
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
     _clearInteractionTimer?.cancel();
     _clearInteractionTimer = null;
     if (_activeInteractionCardId != null) _scope?.immersion.onCardHoverEnd(cardId: _activeInteractionCardId);
@@ -438,16 +388,6 @@ class _EvZonePageState extends State<EvZonePage> {
       });
     }
     super.dispose();
-  }
-
-  static List<HomeRecommendation> _resolveRecommendations(ZoneData data) {
-    if (data.recommendations.isNotEmpty) return data.recommendations;
-    if (data.continueWatching.isNotEmpty) {
-      final r = data.continueWatching.first;
-      return [HomeRecommendation(card: r.card, reason: RecommendationReason.continueWatching, resume: r)];
-    }
-    final fallback = data.latest?.items.firstOrNull ?? data.highRated?.items.firstOrNull ?? data.genres.expand((g) => g.items).firstOrNull;
-    return fallback != null ? [HomeRecommendation(card: fallback, reason: RecommendationReason.daily)] : const [];
   }
 
   static bool _isAnimeIcon(String iconKey) => switch (iconKey.toLowerCase()) {
@@ -492,83 +432,90 @@ class _EvZonePageState extends State<EvZonePage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = EvTheme.of(context), scale = EvScale.of(context), data = _zoneData;
-    final recs = data != null ? _resolveRecommendations(data) : const <HomeRecommendation>[];
-    final showBanner = (_error != null && data != null) || _randomError != null;
+    final theme = EvTheme.of(context), scale = EvScale.of(context), logic = _logic!;
+    return ListenableBuilder(
+      listenable: logic,
+      builder: (context, _) {
+        final state = logic.state;
+        final data = state.zone;
+        final recs = state.recommendations;
+        final showBanner = (state.error != null && data != null) || state.randomError != null;
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        ScrollConfiguration(
-          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-          child: SingleChildScrollView(
-            key: const Key('ev_zone_scroller'),
-            controller: _scrollController,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (_error != null && data == null)
-                  SizedBox(height: math.max(0.0, scale.vh(100)), child: Center(child: _buildError(theme, scale)))
-                else ...[
-                  if (_loading && data == null)
-                    SizedBox(height: math.max(0.0, scale.vh(100) - scale.peek))
-                  else
-                    Focus(
-                      focusNode: _heroFocusHost,
-                      canRequestFocus: false,
-                      skipTraversal: true,
-                      onFocusChange: (focused) {
-                        _heroFocused = focused;
-                        if (focused) {
-                          _clearInteractionTimer?.cancel();
-                          _clearInteractionTimer = null;
-                        } else if (_hoveredCard == null && _focusedCard == null && _activeInteractionCardId != null) {
-                          _scheduleClearInteraction(_activeInteractionCardId!);
-                        }
-                      },
-                      child: ValueListenableBuilder<MediaCard?>(
-                        valueListenable: _previewCard,
-                        builder: (_, preview, _) => EvHero(
-                          key: ValueKey<String>('ev_zone_hero_${data?.zone.id ?? widget.zoneId}'),
-                          recommendations: recs,
-                          previewCard: preview,
-                          defaultReasonLabel: data != null ? '${data.zone.name}精选' : '分区精选',
-                          enableAutoRotate: widget.enableAnimations,
-                          pauseAutoRotate: _hoverPaused,
-                          onActiveChanged: (rec) {
-                            _activeHero = rec;
-                            final scope = _scope;
-                            if (scope != null && _canUpdateStage(scope)) {
-                              scope.stage.setBaseBackdrop(rec.card.art.stage);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            ScrollConfiguration(
+              behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+              child: SingleChildScrollView(
+                key: const Key('ev_zone_scroller'),
+                controller: _scrollController,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (state.error != null && data == null)
+                      SizedBox(height: math.max(0.0, scale.vh(100)), child: Center(child: _buildError(theme, scale, state.error!)))
+                    else ...[
+                      if (state.loading && data == null)
+                        SizedBox(height: math.max(0.0, scale.vh(100) - scale.peek))
+                      else
+                        Focus(
+                          focusNode: _heroFocusHost,
+                          canRequestFocus: false,
+                          skipTraversal: true,
+                          onFocusChange: (focused) {
+                            _heroFocused = focused;
+                            if (focused) {
+                              _clearInteractionTimer?.cancel();
+                              _clearInteractionTimer = null;
+                            } else if (_hoveredCard == null && _focusedCard == null && _activeInteractionCardId != null) {
+                              _scheduleClearInteraction(_activeInteractionCardId!);
                             }
-                            _syncBrowseBgm(scope);
                           },
-                          onDetail: () { final card = _previewCard.value ?? _activeHero?.card; if (card != null) _openDetail(card); },
-                          onPlay: (rec, origin) => _play(rec.resume?.target ?? PlayTarget(itemId: rec.card.id), rec.card.art, origin: origin),
+                          child: ValueListenableBuilder<MediaCard?>(
+                            valueListenable: _previewCard,
+                            builder: (_, preview, _) => EvHero(
+                              key: ValueKey<String>('ev_zone_hero_${data?.zone.id ?? widget.zoneId}'),
+                              recommendations: recs,
+                              previewCard: preview,
+                              defaultReasonLabel: data != null ? '${data.zone.name}精选' : '分区精选',
+                              enableAutoRotate: widget.enableAnimations,
+                              pauseAutoRotate: _hoverPaused,
+                              onActiveChanged: (rec) {
+                                _activeHero = rec;
+                                final scope = _scope;
+                                if (scope != null && _canUpdateStage(scope)) {
+                                  scope.stage.setBaseBackdrop(rec.card.art.stage);
+                                }
+                                _syncBrowseBgm(scope);
+                              },
+                              onDetail: () { final card = _previewCard.value ?? _activeHero?.card; if (card != null) _openDetail(card); },
+                              onPlay: (rec, origin) => _play(rec.resume?.target ?? PlayTarget(itemId: rec.card.id), rec.card.art, origin: origin),
+                            ),
+                          ),
                         ),
+                      Padding(
+                        padding: EdgeInsets.only(bottom: scale.rem(6.0)),
+                        child: state.loading && data == null
+                            ? _buildSkeletons()
+                            : data != null
+                            ? _buildSections(theme, scale, data)
+                            : const SizedBox.shrink(),
                       ),
-                    ),
-                  Padding(
-                    padding: EdgeInsets.only(bottom: scale.rem(6.0)),
-                    child: _loading && data == null
-                        ? _buildSkeletons()
-                        : data != null
-                        ? _buildSections(theme, scale, data)
-                        : const SizedBox.shrink(),
-                  ),
-                ],
-              ],
+                    ],
+                  ],
+                ),
+              ),
             ),
-          ),
-        ),
-        if (showBanner)
-          Positioned(
-            left: scale.gutter,
-            right: scale.gutter,
-            top: scale.rem(5.25),
-            child: _buildErrorBanner(theme, scale),
-          ),
-      ],
+            if (showBanner)
+              Positioned(
+                left: scale.gutter,
+                right: scale.gutter,
+                top: scale.rem(5.25),
+                child: _buildErrorBanner(theme, scale, state),
+              ),
+          ],
+        );
+      },
     );
   }
 
@@ -582,7 +529,7 @@ class _EvZonePageState extends State<EvZonePage> {
     );
   }
 
-  Widget _buildError(EvTheme theme, EvScale scale) => Padding(
+  Widget _buildError(EvTheme theme, EvScale scale, Object error) => Padding(
     key: const Key('ev_zone_error'),
     padding: EdgeInsets.symmetric(horizontal: scale.gutter, vertical: scale.rem(4.0)),
     child: Column(
@@ -590,17 +537,17 @@ class _EvZonePageState extends State<EvZonePage> {
       children: [
         Text('无法加载分区内容', style: theme.shelfStyle(scale.font(1.5))),
         SizedBox(height: scale.rem(0.75)),
-        Text(_error.toString(), style: theme.bodyStyle(scale.font(0.9375), color: theme.ink3), textAlign: TextAlign.center),
+        Text(error.toString(), style: theme.bodyStyle(scale.font(0.9375), color: theme.ink3), textAlign: TextAlign.center),
         SizedBox(height: scale.rem(1.5)),
-        EvButton.ghost(key: const Key('ev_zone_retry_btn'), label: '重试', small: true, onPressed: () => unawaited(_loadZone())),
+        EvButton.ghost(key: const Key('ev_zone_retry_btn'), label: '重试', small: true, onPressed: () => unawaited(_logic?.load())),
       ],
     ),
   );
 
-  Widget _buildErrorBanner(EvTheme theme, EvScale scale) {
-    final isRefreshError = _error != null && _zoneData != null;
-    final message = isRefreshError ? '刷新分区失败：$_error' : '随便看看失败：$_randomError';
-    final onRetry = isRefreshError ? () => unawaited(_loadZone()) : () => unawaited(_openRandom());
+  Widget _buildErrorBanner(EvTheme theme, EvScale scale, ZoneState state) {
+    final isRefreshError = state.error != null && state.zone != null;
+    final message = isRefreshError ? '刷新分区失败：${state.error}' : '随便看看失败：${state.randomError}';
+    final onRetry = isRefreshError ? () => unawaited(_logic?.load()) : () => unawaited(_openRandom());
     return EvGlass(
       key: const Key('ev_zone_error_banner'),
       solid: true,
@@ -708,10 +655,10 @@ class _EvZonePageState extends State<EvZonePage> {
             zone: data.zone,
             genreCounts: data.genreCounts,
             collage: data.collage,
-            onGenreTap: (o) => _scope?.shell.openWall(
-              (scope: data.all.scope, sort: data.all.sort, sortOrder: data.all.sortOrder, watched: data.all.watched, genreId: o.value, years: data.all.years, technology: data.all.technology),
-              title: '${data.zone.name} · ${o.label}',
-            ),
+            onGenreTap: (o) {
+              final q = _logic?.genreQuery(o.value);
+              if (q != null) _scope?.shell.openWall(q, title: '${data.zone.name} · ${o.label}');
+            },
             onBrowseAll: () => _openAll(data),
           ),
       ],

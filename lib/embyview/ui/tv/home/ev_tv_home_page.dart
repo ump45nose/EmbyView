@@ -60,8 +60,7 @@ class _EvTvHomePageState extends State<EvTvHomePage> {
     controller: _themeCtrl,
     isActive: () => _isHomeActive,
     scopeProvider: () => _scope,
-    resolveThemeSong: _resolveThemeSong,
-    onStop: () => _logic?.clearThemeSongs(),
+    resolveThemeSong: (itemId) => _logic?.themeSongFor(itemId) ?? Future.value(),
   );
   EvTvScope? _scope;
   EvTvRouteEntry? _homeEntry;
@@ -85,13 +84,6 @@ class _EvTvHomePageState extends State<EvTvHomePage> {
   FocusNode _bandNode(String id) => _bandNodes.putIfAbsent(id, () => FocusNode(debugLabel: 'ev_tv_home_band_$id'));
   FocusNode _moreNode(String id) => _moreNodes.putIfAbsent(id, () => FocusNode(debugLabel: 'ev_tv_home_more_$id'));
   GlobalKey _bandKey(String id) => _bandKeys.putIfAbsent(id, () => GlobalKey(debugLabel: 'ev_tv_home_band_key_$id'));
-
-  Future<PreviewRef?> _resolveThemeSong(String itemId) async {
-    final logic = _logic;
-    if (logic == null) return null;
-    await logic.loadThemeSongs(itemId);
-    return logic.state.themeItemId == itemId ? logic.state.themeSong : null;
-  }
 
   void _rebuildLogic(EmbyViewServices services) {
     _logic?.removeListener(_onLogicChanged);

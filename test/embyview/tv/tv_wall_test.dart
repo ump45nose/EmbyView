@@ -13,17 +13,23 @@ import 'package:moonfin/embyview/ui/tv/wall/wall.dart';
 import 'tv_test_helpers.dart';
 
 class _FakeWallListing implements WallListing {
-  _FakeWallListing(this._items, {Map<String, int> letterOffsets = const {}})
-      : info = WallInfo(total: _items.length, letterOffsets: letterOffsets);
+  _FakeWallListing(this._items, {Map<String, int> letterOffsets = const {}, Set<int>? failOffsetsOnce, this.failOffsetPredicate})
+      : info = WallInfo(total: _items.length, letterOffsets: letterOffsets),
+        failOffsetsOnce = failOffsetsOnce ?? <int>{};
 
   final List<MediaCard> _items;
   final List<int> requestedOffsets = [];
+  final Set<int> failOffsetsOnce;
+  bool Function(int offset)? failOffsetPredicate;
   @override
   final WallInfo info;
 
   @override
   Future<Page<MediaCard>> page({required int offset, required int limit}) async {
     requestedOffsets.add(offset);
+    if (failOffsetsOnce.remove(offset) || (failOffsetPredicate?.call(offset) ?? false)) {
+      throw const EmbyViewFailure('分页加载失败，请重试', retryable: true);
+    }
     if (offset >= _items.length) return Page(items: const [], total: _items.length);
     final end = (offset + limit).clamp(0, _items.length);
     return Page(
@@ -662,5 +668,61 @@ void main() {
       find.descendant(of: find.byKey(const Key('ev_tv_wall_fchip_genre_g_drama')), matching: find.text('剧情')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('page 0 failure shows error block with working retry, and later page failure retries on refocus', (tester) async {
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final prefs = FakeTvPreferences();
+    final accounts = FakeTvAccounts();
+    final idle = FakeTvIdle();
+    final items = [
+      for (var i = 0; i < 96; i++)
+        MediaCard(id: 'p_$i', kind: MediaKind.movie, title: '影片 $i', year: 2024, genres: const ['剧情'], art: _art('p_$i')),
+    ];
+    var failPage1 = true;
+    final listing = _FakeWallListing(items, failOffsetsOnce: {0}, failOffsetPredicate: (o) => o == 48 && failPage1);
+    final data = _MockWallData(wallFacetsValue: _sampleFacets, wallListingBuilder: (_) => listing);
+    final nav = EvTvNavController(initialRoute: EvTvWallRoute(_baseQuery(), zoneId: 'movie', title: '电影'));
+    addTearDown(() async { nav.dispose(); await prefs.close(); await accounts.close(); await idle.close(); });
+    final services = EmbyViewServices(preferences: prefs, accounts: accounts, sessionId: 'sess_1', data: data, idle: idle);
+
+    await tester.pumpWidget(_tvApp(EvTvShellHost(
+      services: services,
+      navController: nav,
+      slots: EvTvShellSlots(wall: (_, r) => EvTvWallPage(route: r, pageSize: 48)),
+    )));
+    await tester.pumpAndSettle();
+
+    // Page 0 failed once -> error block is shown instead of blank placeholder cards.
+    expect(find.byKey(const Key('ev_tv_wall_error')), findsOneWidget);
+    expect(find.byKey(const Key('ev_tv_wall_grid')), findsNothing);
+
+    // Retry page 0 -> grid appears with card 0.
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_tv_wall_error')), findsNothing);
+    expect(find.byKey(const Key('ev_tv_wall_grid')), findsOneWidget);
+    expect(find.text('影片 0'), findsOneWidget);
+
+    // Navigate down 8 rows to row 8 (index 48, page 1) while page 1 is failing -> stays placeholder.
+    for (var i = 0; i < 8; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+    }
+    final page1AttemptsBefore = listing.requestedOffsets.where((o) => o == 48).length;
+    expect(page1AttemptsBefore, greaterThanOrEqualTo(1));
+    expect(find.text('影片 48'), findsNothing);
+
+    // Once network recovers, focusing another card on page 1 retries page 1 and renders its cards.
+    failPage1 = false;
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(listing.requestedOffsets.where((o) => o == 48).length, page1AttemptsBefore + 1);
+    expect(find.text('影片 48'), findsOneWidget);
+    expect(find.text('影片 49'), findsOneWidget);
   });
 }

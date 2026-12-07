@@ -926,7 +926,159 @@ void main() {
         expect(find.text('科幻'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'fast jump cancels skipped queued pages so viewport page loads first, and cached visible page survives LRU eviction',
+      (tester) async {
+        const viewport = Size(1440, 900);
+        tester.view.physicalSize = viewport;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final data = _GatedWallData(total: 3000);
+        final prefs = _FakePreferences();
+        final accounts = _FakeAccounts();
+        final shell = EvShellController(initial: EvWallDestination(_defaultQuery('gated'), title: '可控片库'));
+        final scrollController = ScrollController();
+        addTearDown(() async {
+          scrollController.dispose();
+          shell.dispose();
+          await prefs.close();
+          await accounts.close();
+        });
+
+        await tester.pumpWidget(_hostWall(
+          data: data, shell: shell, prefs: prefs, accounts: accounts,
+          initialQuery: _defaultQuery('gated'), title: '可控片库',
+          scrollController: scrollController, size: viewport,
+        ));
+        await tester.pump();
+        data.completeAll();
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey<String>('ev_wall_card_gated_0')), findsOneWidget);
+
+        // Hold requests open while jumping across far positions: skipped pages must be dropped so the final viewport page loads next.
+        data.holdRequests = true;
+        final maxExt = scrollController.position.maxScrollExtent;
+        scrollController.jumpTo(maxExt * 0.25);
+        await tester.pump();
+        scrollController.jumpTo(maxExt * 0.50);
+        await tester.pump();
+        scrollController.jumpTo(maxExt * 0.75);
+        await tester.pump();
+        scrollController.jumpTo(maxExt);
+        await tester.pump();
+
+        // Release in-flight slots; the final viewport page (page 49, offset 2940) must be requested without requesting skipped middle pages.
+        data.holdRequests = false;
+        data.completeAll();
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey<String>('ev_wall_card_gated_2999')), findsOneWidget);
+        expect(data.requestedOffsets.contains(2940), isTrue);
+        expect(data.requestedOffsets.where((o) => o >= 1200 && o <= 2400), isEmpty);
+
+        // Cached visible page stays pinned in LRU recency when scrolling within cached range.
+        final bottomRequestsBefore = data.requestedOffsets.where((o) => o == 2940).length;
+        scrollController.jumpTo(maxExt - 10);
+        await tester.pumpAndSettle();
+        expect(data.requestedOffsets.where((o) => o == 2940).length, bottomRequestsBefore);
+        expect(find.byKey(const ValueKey<String>('ev_wall_card_gated_2999')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'normal downward scroll prefetches next page while current page is cached',
+      (tester) async {
+        const viewport = Size(1440, 900);
+        tester.view.physicalSize = viewport;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final data = _GatedWallData(total: 600);
+        final prefs = _FakePreferences();
+        final accounts = _FakeAccounts();
+        final shell = EvShellController(initial: EvWallDestination(_defaultQuery('prefetch'), title: '预取片库'));
+        final scrollController = ScrollController();
+        addTearDown(() async {
+          scrollController.dispose();
+          shell.dispose();
+          await prefs.close();
+          await accounts.close();
+        });
+
+        await tester.pumpWidget(_hostWall(
+          data: data, shell: shell, prefs: prefs, accounts: accounts,
+          initialQuery: _defaultQuery('prefetch'), title: '预取片库',
+          scrollController: scrollController, size: viewport,
+        ));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey<String>('ev_wall_card_gated_0')), findsOneWidget);
+
+        // Scroll slowly within cached page 0 (well before page 1 enters cacheExtent):
+        // page 1 (offset 60) must be prefetched ahead.
+        scrollController.jumpTo(200);
+        await tester.pumpAndSettle();
+        expect(data.requestedOffsets, contains(60));
+      },
+    );
   });
+}
+
+class _GatedWallData implements EmbyViewData {
+  _GatedWallData({required this.total});
+  final int total;
+  bool holdRequests = false;
+  final List<int> requestedOffsets = [];
+  final List<Completer<void>> _gates = [];
+
+  void completeAll() {
+    final pending = List<Completer<void>>.from(_gates);
+    _gates.clear();
+    for (final g in pending) {
+      if (!g.isCompleted) g.complete();
+    }
+  }
+
+  @override
+  Future<List<ZoneTile>> zones() async => [
+    ZoneTile(id: 'gated', name: '可控片库', iconKey: 'nav_movie', colorSlot: 1, total: total, unit: '部'),
+  ];
+
+  @override
+  Future<WallListing> openWall(WallQuery query) async => _GatedListing(this, total);
+
+  @override
+  Future<WallFacets> wallFacets(WallQuery query) async => const WallFacets(
+    sorts: [FacetOption(value: WallSort.title, label: '标题')],
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _GatedListing implements WallListing {
+  _GatedListing(this._owner, int total) : info = WallInfo(total: total, letterOffsets: const {'A': 0, 'Z': 2940});
+  final _GatedWallData _owner;
+  @override
+  final WallInfo info;
+
+  @override
+  Future<Page<MediaCard>> page({required int offset, required int limit}) async {
+    _owner.requestedOffsets.add(offset);
+    if (_owner.holdRequests) {
+      final gate = Completer<void>();
+      _owner._gates.add(gate);
+      await gate.future;
+    }
+    final end = math.min(info.total, offset + limit);
+    return Page<MediaCard>(
+      items: [for (var i = offset; i < end; i++) _movieCard(id: 'gated_$i', title: '可控影片 #$i')],
+      total: info.total,
+      nextOffset: end < info.total ? end : null,
+    );
+  }
 }
 
 class _FlakyWallData implements EmbyViewData {

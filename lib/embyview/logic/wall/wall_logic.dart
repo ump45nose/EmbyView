@@ -37,6 +37,7 @@ final class WallLogic extends ChangeNotifier {
   int _activePageRequests = 0;
   final _discard = <int>{};
   final _recent = <int>{};
+  int? _focusPage;
 
   void _emit(WallState next) {
     if (_disposed) return;
@@ -194,6 +195,21 @@ final class WallLogic extends ChangeNotifier {
     return done.future;
   }
 
+  int _nextQueuedPage() {
+    final focus = _focusPage;
+    if (focus == null || _queued.length <= 1) return _queued.keys.first;
+    var best = _queued.keys.first;
+    var bestDist = (best - focus).abs();
+    for (final p in _queued.keys) {
+      final dist = (p - focus).abs();
+      if (dist < bestDist) {
+        best = p;
+        bestDist = dist;
+      }
+    }
+    return best;
+  }
+
   void _drain() {
     final listing = _listing;
     if (_disposed || listing == null) return;
@@ -201,7 +217,7 @@ final class WallLogic extends ChangeNotifier {
     while (_current(gen) &&
         _queued.isNotEmpty &&
         _activePageRequests < maxConcurrentPages) {
-      final index = _queued.keys.first;
+      final index = _nextQueuedPage();
       final done = _queued.remove(index)!;
       _inFlight[index] = done;
       ++_activePageRequests;
@@ -265,6 +281,7 @@ final class WallLogic extends ChangeNotifier {
 
   void keepPagesNear(int pageIndex, {int radius = 3}) {
     if (_disposed || pageIndex < 0 || radius < 0) return;
+    _focusPage = pageIndex;
     bool far(int p) => (p - pageIndex).abs() > radius;
     for (final p in _queued.keys.where(far).toList()) {
       _queued.remove(p)!.complete();
@@ -330,6 +347,17 @@ final class WallLogic extends ChangeNotifier {
     ));
   }
 
+  /// Fetches the zone catalog on demand (e.g. TV QA preset zone resolution).
+  Future<List<ZoneTile>> loadZones() async {
+    final data = _data;
+    if (_disposed || data == null) return const [];
+    try {
+      return await data.zones();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   void _clearRequests() {
     for (final done in [..._queued.values, ..._inFlight.values]) {
       if (!done.isCompleted) done.complete();
@@ -338,6 +366,7 @@ final class WallLogic extends ChangeNotifier {
     _inFlight.clear();
     _discard.clear();
     _recent.clear();
+    _focusPage = null;
   }
 
   @override

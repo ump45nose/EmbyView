@@ -403,53 +403,40 @@ void main() {
   );
 
   test(
-    'theme selection without a focused card uses preset immediately',
+    'themeSongFor returns first song in movieTheme mode, null in preset/off/error/disposed, without notifying',
     () async {
       final f = _Fixture(), logic = f.logic();
-      final pending = logic.loadThemeSongs(null);
-      expect(logic.state.themeLoading, isFalse);
-      expect(logic.state.themeItemId, isNull);
-      expect(logic.state.themeSongs, isEmpty);
-      expect(logic.state.usePresetBgm, isTrue);
-      await pending;
-      expect(f.calls, isEmpty);
-    },
-  );
+      var notifications = 0;
+      logic.addListener(() => notifications++);
+      f.data.themeRequest = (_) => Future.value(
+        const ThemeMedia(songs: [_Song('first'), _Song('second')]),
+      );
+      expect((await logic.themeSongFor('m1'))?.id, 'first');
+      expect(notifications, 0);
 
-  test(
-    'theme songs choose first, use preset on absence, discard stale lookup',
-    () async {
-      final f = _Fixture(), logic = f.logic();
-      final pending = Completer<ThemeMedia>();
-      f.data.themeRequest = (id) => id == 'old'
-          ? pending.future
-          : Future.value(
-              const ThemeMedia(songs: [_Song('first'), _Song('second')]),
-            );
-      final old = logic.loadThemeSongs('old');
-      await logic.loadThemeSongs('new');
-      pending.complete(const ThemeMedia(songs: [_Song('stale')]));
-      await old;
-      expect(logic.state.themeItemId, 'new');
-      expect(logic.state.themeSong?.id, 'first');
-      expect(logic.state.usePresetBgm, isFalse);
-      expect(() => logic.state.themeSongs.clear(), throwsUnsupportedError);
       f.data.themeRequest = (_) async => throw _network;
-      await logic.loadThemeSongs('unavailable');
-      expect(logic.state.themeSong, isNull);
-      expect(logic.state.usePresetBgm, isTrue);
+      expect(await logic.themeSongFor('unavailable'), isNull);
+
       f.prefs.change(
         f.prefs.current.copyWith(browseBgmMode: BrowseBgmMode.preset),
       );
-      await logic.loadThemeSongs('preset');
-      expect(logic.state.usePresetBgm, isTrue);
-      expect(f.calls, ['theme:old', 'theme:new', 'theme:unavailable']);
+      expect(await logic.themeSongFor('preset'), isNull);
+      expect(f.calls, ['theme:m1', 'theme:unavailable']);
+
       f.prefs.change(
         f.prefs.current.copyWith(browseBgmMode: BrowseBgmMode.off),
       );
-      await logic.loadThemeSongs('off');
-      expect(logic.state.usePresetBgm, isFalse);
-      expect(logic.state.themeSongs, isEmpty);
+      expect(await logic.themeSongFor('off'), isNull);
+      expect(notifications, 0);
+
+      f.prefs.change(
+        f.prefs.current.copyWith(browseBgmMode: BrowseBgmMode.movieTheme),
+      );
+      final disposedLogic = HomeLogic(
+        services: f.services(),
+        enableAutoRetry: false,
+      )..dispose();
+      expect(await disposedLogic.themeSongFor('disposed'), isNull);
     },
   );
 

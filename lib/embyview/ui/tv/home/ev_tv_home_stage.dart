@@ -42,7 +42,7 @@ class EvTvHomeStage extends StatefulWidget {
   final ValueChanged<HomeRecommendation>? onActiveChanged;
   final ValueChanged<HomeRecommendation>? onPlay;
   final ValueChanged<MediaCard>? onDetail;
-  final Future<dynamic> Function(MediaCard card, bool nextFavorite)? onToggleFavorite;
+  final Future<bool> Function(MediaCard card, bool nextFavorite)? onToggleFavorite;
   final VoidCallback? onToggleMute;
   final VoidCallback? onExitUp, onExitDown, onActivity;
   final ValueChanged<bool>? onHeroFocusChange;
@@ -207,13 +207,9 @@ class EvTvHomeStageState extends State<EvTvHomeStage> {
     final prev = _isFavorite(card);
     final next = !prev;
     setState(() => _favoriteOverrides[card.id] = next);
-    try {
-      final result = await widget.onToggleFavorite?.call(card, next);
-      if (result == false && mounted) {
-        setState(() => _favoriteOverrides[card.id] = prev);
-      }
-    } catch (_) {
-      if (mounted) setState(() => _favoriteOverrides[card.id] = prev);
+    final ok = await widget.onToggleFavorite?.call(card, next);
+    if (ok == false && mounted) {
+      setState(() => _favoriteOverrides[card.id] = prev);
     }
   }
 

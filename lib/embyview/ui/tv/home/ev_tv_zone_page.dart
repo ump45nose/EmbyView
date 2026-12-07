@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/zone/zone_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
@@ -59,23 +60,25 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
 
   EvTvHomeThemeController? _ownedThemeCtrl;
   late final EvTvBrowseThemeDriver _themeDriver = EvTvBrowseThemeDriver(
-    controller: _themeCtrl, isActive: () => _isZoneActive, scopeProvider: () => _scope,
+    controller: _themeCtrl,
+    isActive: () => _isZoneActive,
+    scopeProvider: () => _scope,
+    resolveThemeSong: (itemId) => _logic?.themeSongFor(itemId) ?? Future.value(),
   );
   EvTvScope? _scope;
   EvTvRouteEntry? _zoneEntry;
+  EmbyViewServices? _boundServices;
+  ZoneLogic? _logic;
+  ZoneData? _lastZone;
   int? _registeredLayerId;
-  String? _boundSessionId;
-  EmbyViewData? _boundData;
   StreamSubscription<LocalPreferences>? _prefSub;
   StreamSubscription<ImmersionSnapshot>? _immSub;
 
-  ZoneData? _zoneData;
   List<HomeRecommendation> _recommendations = const [];
   List<_ZoneBand> _bands = const [];
-  bool _loading = true, _openingRandom = false, _wasActive = true;
-  Object? _error;
+  bool _wasActive = true;
   String? _bannerError;
-  int _loadToken = 0, _activeBand = 0;
+  int _activeBand = 0;
 
   EvTvHomeThemeController get _themeCtrl => widget.themeController ?? (_ownedThemeCtrl ??= EvTvHomeThemeController());
   bool get _isZoneActive =>
@@ -85,6 +88,58 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
   FocusNode _moreNode(String id) => _moreNodes.putIfAbsent(id, () => FocusNode(debugLabel: 'ev_tv_zone_more_$id'));
   FocusNode _chipNode(int i) => _chipNodes.putIfAbsent(i, () => FocusNode(debugLabel: 'ev_tv_zone_chip_$i'));
   GlobalKey _bandKey(String id) => _bandKeys.putIfAbsent(id, () => GlobalKey(debugLabel: 'ev_tv_zone_band_key_$id'));
+
+  void _rebuildLogic(EmbyViewServices services) {
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
+    _lastZone = null;
+    _recommendations = const [];
+    _bands = const [];
+    final logic = ZoneLogic(services: services, zoneId: widget.route.zoneId);
+    logic.addListener(_onLogicChanged);
+    _logic = logic;
+  }
+
+  void _onLogicChanged() {
+    final scope = _scope, logic = _logic;
+    if (!mounted || scope == null || logic == null) return;
+    final state = logic.state;
+    final result = state.zone;
+    if (result == null) {
+      if (!state.loading) {
+        _clearTopBarActions();
+        _lastZone = null;
+        _recommendations = const [];
+        _bands = const [];
+        _syncTopBarHidden();
+      }
+      return;
+    }
+    if (!identical(result, _lastZone)) {
+      final isInitial = _lastZone == null;
+      _lastZone = result;
+      final recs = evTvResolveZoneRecommendations(result);
+      final bands = _buildBands(result, scope);
+      _recommendations = recs;
+      _bands = bands;
+      _activeBand = isInitial ? 0 : _activeBand.clamp(0, bands.length);
+      _registerTopBarActions(result);
+      _syncTopBarHidden();
+      if (isInitial) {
+        final initialCard = recs.firstOrNull?.card;
+        if (initialCard != null) _themeDriver.arm(initialCard, delay: widget.themeDelay);
+        if (recs.isNotEmpty) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || _recommendations.isEmpty || !_isZoneActive || scope.nav.hasOpenModal) return;
+            final lbl = FocusManager.instance.primaryFocus?.debugLabel ?? '';
+            if (!lbl.startsWith('ev_tv_tab_') && !lbl.startsWith('ev_tv_topbar_') && !lbl.startsWith('ev_tv_zone_action_') && lbl != 'ev_tv_shell_avatar') {
+              _heroKey.currentState?.focusPrimaryAction();
+            }
+          });
+        }
+      }
+    }
+  }
 
   static bool _isAnimeIcon(String key) => key.toLowerCase() == 'nav_anime' || key.toLowerCase() == 'anime';
   static bool _isDocIcon(String key) => const {'nav_doc', 'doc', 'documentary', 'documentaries'}.contains(key.toLowerCase());
@@ -102,15 +157,16 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
     super.didChangeDependencies();
     final scope = EvTvScope.of(context);
     final first = _scope == null;
-    final changed = _boundSessionId != scope.services.sessionId || !identical(_boundData, scope.services.data);
+    final changed = !identical(_boundServices, scope.services);
     if (!identical(_scope?.nav, scope.nav)) { _scope?.nav.removeListener(_onNavChanged); scope.nav.addListener(_onNavChanged); }
     _scope = scope;
     _bindZoneEntry(scope.nav);
     if (first || changed) {
-      _boundSessionId = scope.services.sessionId;
-      _boundData = scope.services.data;
+      _boundServices = scope.services;
+      _rebuildLogic(scope.services);
       _attachStreams(scope.services);
-      unawaited(_load());
+      if (!_isZoneActive) unawaited(_logic!.setPlaybackRefreshDeferred(true));
+      unawaited(_logic!.load());
     }
   }
 
@@ -118,7 +174,14 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
   void didUpdateWidget(EvTvZonePage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.route.zoneId != widget.route.zoneId) {
-      _clearTopBarActions(); _bannerError = null; _activeBand = 0; unawaited(_load());
+      _clearTopBarActions();
+      _bannerError = null;
+      _activeBand = 0;
+      if (_boundServices != null) {
+        _rebuildLogic(_boundServices!);
+        if (!_isZoneActive) unawaited(_logic!.setPlaybackRefreshDeferred(true));
+        unawaited(_logic!.load());
+      }
     }
   }
 
@@ -141,9 +204,9 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
   }
 
   void _syncTopBarHidden() {
-    final nav = _scope?.nav;
-    if (nav == null || !mounted || !_isZoneActive) return;
-    nav.setTopBarHidden(!_loading && _error == null && _recommendations.isNotEmpty && _activeBand > 0);
+    final nav = _scope?.nav, state = _logic?.state;
+    if (nav == null || state == null || !mounted || !_isZoneActive) return;
+    nav.setTopBarHidden(!state.loading && !(state.error != null && state.zone == null) && _recommendations.isNotEmpty && _activeBand > 0);
   }
 
   void _registerTopBarActions(ZoneData data) {
@@ -189,46 +252,15 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
     final nav = _scope?.nav;
     if (nav != null) _bindZoneEntry(nav);
     final activeNow = _isZoneActive;
-    if (_wasActive && !activeNow) { _themeDriver.stop(); }
-    else if (!_wasActive && activeNow) {
+    if (_wasActive && !activeNow) {
+      _themeDriver.stop();
+      unawaited(_logic?.setPlaybackRefreshDeferred(true));
+    } else if (!_wasActive && activeNow) {
       if (_themeDriver.activeCard != null) _themeDriver.arm(_themeDriver.activeCard!, delay: widget.themeDelay);
+      unawaited(_logic?.setPlaybackRefreshDeferred(false));
       WidgetsBinding.instance.addPostFrameCallback((_) => _syncTopBarHidden());
     }
     _wasActive = activeNow;
-  }
-
-  Future<void> _load() async {
-    final scope = _scope, dataService = scope?.services.data, zoneId = widget.route.zoneId;
-    if (scope == null || dataService == null) {
-      if (mounted) setState(() { _loading = false; _zoneData = null; _recommendations = const []; _bands = const []; _error = null; });
-      return;
-    }
-    final token = ++_loadToken;
-    setState(() { _loading = true; _error = null; _bannerError = null; });
-    try {
-      final result = await dataService.zone(zoneId);
-      if (!mounted || token != _loadToken || widget.route.zoneId != zoneId) return;
-      final recs = evTvResolveZoneRecommendations(result), bands = _buildBands(result, scope);
-      setState(() { _zoneData = result; _recommendations = recs; _bands = bands; _activeBand = 0; _loading = false; _error = null; });
-      _registerTopBarActions(result);
-      _syncTopBarHidden();
-      final initialCard = recs.firstOrNull?.card;
-      if (initialCard != null) _themeDriver.arm(initialCard, delay: widget.themeDelay);
-      if (recs.isNotEmpty) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || _recommendations.isEmpty || !_isZoneActive || scope.nav.hasOpenModal) return;
-          final lbl = FocusManager.instance.primaryFocus?.debugLabel ?? '';
-          if (!lbl.startsWith('ev_tv_tab_') && !lbl.startsWith('ev_tv_topbar_') && !lbl.startsWith('ev_tv_zone_action_') && lbl != 'ev_tv_shell_avatar') {
-            _heroKey.currentState?.focusPrimaryAction();
-          }
-        });
-      }
-    } catch (e) {
-      if (!mounted || token != _loadToken || widget.route.zoneId != zoneId) return;
-      _clearTopBarActions();
-      setState(() { _loading = false; _error = e; _zoneData = null; _recommendations = const []; _bands = const []; });
-      _syncTopBarHidden();
-    }
   }
 
   List<_ZoneBand> _buildBands(ZoneData data, EvTvScope scope) {
@@ -263,34 +295,31 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
       _scope?.nav.push(EvTvWallRoute(data.all, zoneId: data.zone.id, title: data.zone.name), preferContentFocus: true);
 
   void _openGenreWall(ZoneData data, FacetOption<String> genre) {
-    final q = (scope: data.all.scope, sort: data.all.sort, sortOrder: data.all.sortOrder, watched: data.all.watched,
-      genreId: genre.value, years: data.all.years, technology: data.all.technology);
+    final q = _logic?.genreQuery(genre.value);
+    if (q == null) return;
     _scope?.nav.push(EvTvWallRoute(q, zoneId: data.zone.id, title: '${data.zone.name} · ${genre.label}'), preferContentFocus: true);
   }
 
   Future<void> _openRandom() async {
-    if (_openingRandom) return;
-    final scope = _scope, dataService = scope?.services.data, zoneId = widget.route.zoneId;
-    if (scope == null || dataService == null) return;
-    _openingRandom = true;
+    final scope = _scope, logic = _logic;
+    if (scope == null || logic == null || logic.state.openingRandom) return;
     if (_bannerError != null && mounted) setState(() => _bannerError = null);
-    try {
-      final card = await dataService.randomInZone(zoneId);
-      if (!mounted || widget.route.zoneId != zoneId) return;
-      if (card == null) {
-        setState(() => _bannerError = '随便看看失败：分区里没有可播放的条目');
-        WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && evTvFocusUsable(_bannerRetryNode)) _bannerRetryNode.requestFocus(); });
-        return;
-      }
-      _themeDriver.stop();
-      scope.nav.openCard(card);
-    } catch (e) {
-      if (!mounted || widget.route.zoneId != zoneId) return;
-      setState(() => _bannerError = '随便看看失败：${e is EmbyViewFailure ? e.reason : '$e'}');
+    await logic.openRandom();
+    if (!mounted || !identical(_logic, logic)) return;
+    final err = logic.state.randomError;
+    if (err != null) {
+      setState(() => _bannerError = '随便看看失败：${err is EmbyViewFailure ? err.reason : '$err'}');
       WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && evTvFocusUsable(_bannerRetryNode)) _bannerRetryNode.requestFocus(); });
-    } finally {
-      _openingRandom = false;
+      return;
     }
+    final card = logic.state.randomCard;
+    if (card == null) {
+      setState(() => _bannerError = '随便看看失败：分区里没有可播放的条目');
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && evTvFocusUsable(_bannerRetryNode)) _bannerRetryNode.requestFocus(); });
+      return;
+    }
+    _themeDriver.stop();
+    scope.nav.openCard(card);
   }
 
   void _setActiveBand(int band) {
@@ -316,7 +345,7 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (b.kind == _ZoneBandKind.allSection) {
-        final data = _zoneData;
+        final data = _logic?.state.zone;
         if (data != null && data.genreCounts.isNotEmpty && evTvFocusUsable(_chipNode(0))) { _chipNode(0).requestFocus(); }
         else if (evTvFocusUsable(_browseAllCardNode)) { _browseAllCardNode.requestFocus(); }
       } else {
@@ -328,6 +357,8 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
   @override
   void dispose() {
     _themeDriver.stop();
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
     _clearTopBarActions();
     if (_zoneEntry?.onLocalBack == _handleLocalBack) _zoneEntry!.onLocalBack = null;
     _scope?.nav.removeListener(_onNavChanged);
@@ -352,70 +383,78 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = EvTheme.of(context), scale = EvTvScale.of(context), scope = EvTvScope.of(context);
-    if (_loading) return const EvTvBrowseSkeleton(key: Key('ev_tv_zone_loading'), landscapeFirst: false);
-    if (_error != null) {
-      final msg = _error is EmbyViewFailure ? (_error! as EmbyViewFailure).reason : '$_error';
-      return ColoredBox(color: theme.bg, child: _upToTopBar(scope, EvTvErrorCard(
-        title: '无法加载分区内容', description: msg, primaryActionLabel: '重试', onPrimaryAction: () => unawaited(_load()),
-      )));
-    }
-    final data = _zoneData;
-    if (data == null || (_recommendations.isEmpty && _bands.isEmpty)) {
-      final zName = data?.zone.name ?? widget.route.title ?? widget.route.zoneId;
-      return ColoredBox(color: theme.bg, child: _upToTopBar(scope, EvTvEmptyState(
-        title: '$zName还没有内容', description: '向片库添加影片后会在这里展示',
-        actionLabel: '重新加载', actionIcon: EvIcons.refresh, onAction: () => unawaited(_load()),
-      )));
-    }
+    final theme = EvTheme.of(context), scale = EvTvScale.of(context), scope = EvTvScope.of(context), logic = _logic!;
+    return ListenableBuilder(
+      listenable: logic,
+      builder: (context, _) {
+        final state = logic.state;
+        if (state.loading && state.zone == null) {
+          return const EvTvBrowseSkeleton(key: Key('ev_tv_zone_loading'), landscapeFirst: false);
+        }
+        if (state.error != null && state.zone == null) {
+          final msg = state.error is EmbyViewFailure ? (state.error! as EmbyViewFailure).reason : '${state.error}';
+          return ColoredBox(color: theme.bg, child: _upToTopBar(scope, EvTvErrorCard(
+            title: '无法加载分区内容', description: msg, primaryActionLabel: '重试', onPrimaryAction: () => unawaited(logic.load()),
+          )));
+        }
+        final data = state.zone;
+        if (data == null || (_recommendations.isEmpty && _bands.isEmpty)) {
+          final zName = data?.zone.name ?? widget.route.title ?? widget.route.zoneId;
+          return ColoredBox(color: theme.bg, child: _upToTopBar(scope, EvTvEmptyState(
+            title: '$zName还没有内容', description: '向片库添加影片后会在这里展示',
+            actionLabel: '重新加载', actionIcon: EvIcons.refresh, onAction: () => unawaited(logic.load()),
+          )));
+        }
 
-    return ColoredBox(
-      key: const Key('ev_tv_zone_page'), color: theme.bg,
-      child: Stack(fit: StackFit.expand, children: [
-        ScrollConfiguration(
-          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-          child: SingleChildScrollView(
-            key: const Key('ev_tv_zone_scroller'), controller: _scroll, physics: const NeverScrollableScrollPhysics(),
-            padding: EdgeInsets.only(bottom: scale.dp(140)),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              EvTvHomeStage(
-                key: _heroKey, recommendations: _recommendations, preferences: scope.services.preferences.current,
-                themeController: _themeCtrl, pauseAutoRotate: _pauseRotate, enableAutoRotate: widget.enableAutoRotate,
-                onActiveChanged: (rec) => _themeDriver.arm(rec.card, delay: widget.themeDelay),
-                onPlay: (rec) => evTvOpenBrowseRecPlay(context, _scope, rec, _themeDriver.stop),
-                onDetail: (c) => evTvOpenBrowseDetail(_scope, c, _themeDriver.stop),
-                onToggleFavorite: (card, next) async => await scope.services.data?.setFavorite(card.id, next),
-                onToggleMute: () => unawaited(_themeCtrl.toggleMute(scope.services)),
-                onExitUp: scope.requestTopBarFocus, onExitDown: _bands.isNotEmpty ? () => _focusBand(1) : null,
-                onHeroFocusChange: (f) { if (f) _setActiveBand(0); }, onActivity: scope.reportActivity,
+        return ColoredBox(
+          key: const Key('ev_tv_zone_page'), color: theme.bg,
+          child: Stack(fit: StackFit.expand, children: [
+            ScrollConfiguration(
+              behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+              child: SingleChildScrollView(
+                key: const Key('ev_tv_zone_scroller'), controller: _scroll, physics: const NeverScrollableScrollPhysics(),
+                padding: EdgeInsets.only(bottom: scale.dp(140)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  EvTvHomeStage(
+                    key: _heroKey, recommendations: _recommendations, preferences: scope.services.preferences.current,
+                    themeController: _themeCtrl, pauseAutoRotate: _pauseRotate, enableAutoRotate: widget.enableAutoRotate,
+                    onActiveChanged: (rec) => _themeDriver.arm(rec.card, delay: widget.themeDelay),
+                    onPlay: (rec) => evTvOpenBrowseRecPlay(context, _scope, rec, _themeDriver.stop),
+                    onDetail: (c) => evTvOpenBrowseDetail(_scope, c, _themeDriver.stop),
+                    onToggleFavorite: (card, next) => logic.setFavorite(card.id, next),
+                    onToggleMute: () => unawaited(_themeCtrl.toggleMute(scope.services)),
+                    onExitUp: scope.requestTopBarFocus, onExitDown: _bands.isNotEmpty ? () => _focusBand(1) : null,
+                    onHeroFocusChange: (f) { if (f) _setActiveBand(0); }, onActivity: scope.reportActivity,
+                  ),
+                  for (var i = 0; i < _bands.length; i++)
+                    Padding(key: _bandKey(_bands[i].id), padding: EdgeInsets.only(top: scale.dp(i == 0 ? 4 : 36)),
+                      child: _buildBand(theme, scale, scope, data, i + 1, _bands[i])),
+                ]),
               ),
-              for (var i = 0; i < _bands.length; i++)
-                Padding(key: _bandKey(_bands[i].id), padding: EdgeInsets.only(top: scale.dp(i == 0 ? 4 : 36)),
-                  child: _buildBand(theme, scale, scope, data, i + 1, _bands[i])),
-            ]),
-          ),
-        ),
-        if (_bannerError != null)
-          Positioned(left: scale.safeHorizontal, right: scale.safeHorizontal, top: scale.dp(122), child: EvTvGlass(
-            key: const Key('ev_tv_zone_banner'), solid: true, borderRadius: BorderRadius.circular(scale.dp(16)),
-            padding: EdgeInsets.symmetric(horizontal: scale.dp(24), vertical: scale.dp(14)),
-            child: Row(children: [
-              Expanded(child: Text(_bannerError!, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w500, color: theme.ink))),
-              SizedBox(width: scale.dp(18)),
-              EvTvButton.secondary(
-                key: const Key('ev_tv_zone_banner_retry'), focusNode: _bannerRetryNode, label: '重试',
-                onPressed: () => unawaited(_openRandom()), onActivity: scope.reportActivity,
-                onKeyEvent: (_, e) {
-                  final a = EvTvGamepadMapper.resolveEvent(e);
-                  if (a == EvTvAction.up) { scope.requestTopBarFocus(); return KeyEventResult.handled; }
-                  if (a == EvTvAction.down) { _focusBand(_activeBand); return KeyEventResult.handled; }
-                  return KeyEventResult.ignored;
-                },
-              ),
-            ]),
-          )),
-      ]),
+            ),
+            if (_bannerError != null)
+              Positioned(left: scale.safeHorizontal, right: scale.safeHorizontal, top: scale.dp(122), child: EvTvGlass(
+                key: const Key('ev_tv_zone_banner'), solid: true, borderRadius: BorderRadius.circular(scale.dp(16)),
+                padding: EdgeInsets.symmetric(horizontal: scale.dp(24), vertical: scale.dp(14)),
+                child: Row(children: [
+                  Expanded(child: Text(_bannerError!, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w500, color: theme.ink))),
+                  SizedBox(width: scale.dp(18)),
+                  EvTvButton.secondary(
+                    key: const Key('ev_tv_zone_banner_retry'), focusNode: _bannerRetryNode, label: '重试',
+                    onPressed: () => unawaited(_openRandom()), onActivity: scope.reportActivity,
+                    onKeyEvent: (_, e) {
+                      final a = EvTvGamepadMapper.resolveEvent(e);
+                      if (a == EvTvAction.up) { scope.requestTopBarFocus(); return KeyEventResult.handled; }
+                      if (a == EvTvAction.down) { _focusBand(_activeBand); return KeyEventResult.handled; }
+                      return KeyEventResult.ignored;
+                    },
+                  ),
+                ]),
+              )),
+          ]),
+        );
+      },
     );
   }
 

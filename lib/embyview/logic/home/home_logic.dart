@@ -117,7 +117,7 @@ final class HomeLogic extends ChangeNotifier {
   bool _disposed = false;
   bool _visible = true;
   bool _deferredAllowFailover = true;
-  int _loadToken = 0, _themeToken = 0, _connectionProbes = 0;
+  int _loadToken = 0, _connectionProbes = 0;
 
   bool _current(int token) => !_disposed && token == _loadToken;
 
@@ -140,10 +140,8 @@ final class HomeLogic extends ChangeNotifier {
     if (_disposed) return;
     final sig = _zonesSignature(next.zones);
     final reload = next.seriesSort != state.seriesSort || sig != _zonesSig;
-    final musicChanged = next.browseBgmMode != _prefs.browseBgmMode;
     _prefs = next;
     _zonesSig = sig;
-    if (musicChanged) clearThemeSongs();
     if (reload) {
       if (!_visible) {
         _deferRefresh(allowFailover: true, seriesSort: next.seriesSort);
@@ -353,49 +351,15 @@ final class HomeLogic extends ChangeNotifier {
     });
   }
 
-  /// The page supplies the hero/focused card at its own dwell time.
-  /// Selection is first theme song, or the configured preset when unavailable.
-  /// Preset file resolution and all audio playback remain with the host.
-  Future<void> loadThemeSongs(String? itemId) async {
-    if (_disposed) return;
-    final token = ++_themeToken;
-    final query = BrowseMusicQuery(
+  /// Resolves the theme song for a focused hero card without mutating home state.
+  Future<PreviewRef?> themeSongFor(String itemId) async {
+    if (_disposed) return null;
+    final selection = await BrowseMusicQuery(
       data: _services.data,
       mode: _prefs.browseBgmMode,
       itemId: itemId,
-    );
-    final initial = query.initial;
-    _emit(
-      state.copyWith(
-        themeItemId: itemId,
-        themeSongs: initial.songs,
-        themeLoading: query.needsLookup,
-        usePresetBgm: initial.usePresetBgm,
-      ),
-    );
-    if (!query.needsLookup || _disposed || token != _themeToken) return;
-    final selection = await query.resolve();
-    if (_disposed || token != _themeToken) return;
-    _emit(
-      state.copyWith(
-        themeSongs: selection.songs,
-        themeLoading: false,
-        usePresetBgm: selection.usePresetBgm,
-      ),
-    );
-  }
-
-  void clearThemeSongs() {
-    if (_disposed) return;
-    ++_themeToken;
-    _emit(
-      state.copyWith(
-        themeItemId: null,
-        themeSongs: const [],
-        themeLoading: false,
-        usePresetBgm: false,
-      ),
-    );
+    ).resolve();
+    return _disposed ? null : selection.themeSong;
   }
 
   /// Toggles favorite status for a hero item (used by TV home hero action).
