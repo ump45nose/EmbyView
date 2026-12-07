@@ -18,10 +18,6 @@ const _wiring = <String, String>{
 
 /// 待迁移：按页面逻辑分组，迁完一组就删掉对应条目。
 const _pending = <String, String>{
-  // 首页
-  'home/ev_home_page.dart': '首页',
-  'tv/home/ev_tv_home_page.dart': '首页',
-  'tv/home/ev_tv_home_support.dart': '首页',
   // 分区墙与分区
   'wall/ev_wall_page.dart': '分区墙',
   'tv/wall/ev_tv_wall_page.dart': '分区墙',

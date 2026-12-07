@@ -21,9 +21,10 @@ final class HomeCache {
   StreamSubscription<PlaybackEnded>? _events;
 
   HomeData? cachedHomeFor(EmbyViewServices services) =>
-      _sessionId == services.sessionId && identical(_owner, services.data)
-      ? _home
-      : null;
+      cachedHomeForOwner(services.sessionId, services.data);
+
+  HomeData? cachedHomeForOwner(String? sessionId, Object? dataOwner) =>
+      _sessionId == sessionId && identical(_owner, dataOwner) ? _home : null;
 
   void cacheHome(EmbyViewServices services, HomeData home) {
     clear();
@@ -33,6 +34,10 @@ final class HomeCache {
     // The host may keep the cache when the HomeLogic itself is off-screen
     // and disposed. As with the Mac shell cache, playback invalidates it.
     _events = services.playbackEvents?.ended.listen((_) => clear());
+  }
+
+  void invalidateForOwner(String? sessionId, Object? dataOwner) {
+    if (_sessionId == sessionId && identical(_owner, dataOwner)) clear();
   }
 
   void clear() {
@@ -73,15 +78,23 @@ final class HomeLogic extends ChangeNotifier {
       _emit(state.copyWith(account: account));
     });
     _notices = services.accounts.connectionNotices.listen((event) {
-      if (_disposed || _connectionProbes != 0 || state.stale) return;
+      if (_disposed || _connectionProbes != 0) return;
       if (event.kind != ConnectionNoticeKind.offline &&
           (state.error != null || state.home == null)) {
-        unawaited(_load(allowFailover: false));
+        if (!_visible) {
+          _deferRefresh(allowFailover: false);
+          return;
+        }
+        if (!state.stale) unawaited(_load(allowFailover: false));
       }
     });
     _preferences = services.preferences.changes.listen(_onPreferences);
     _events = services.playbackEvents?.ended.listen((_) {
       if (_disposed) return;
+      if (!_visible) {
+        _deferRefresh(allowFailover: true);
+        return;
+      }
       _cache._invalidate(_services);
       if (!state.stale) unawaited(load());
     });
@@ -102,6 +115,8 @@ final class HomeLogic extends ChangeNotifier {
   StreamSubscription<PlaybackEnded>? _events;
   Timer? _retryTimer;
   bool _disposed = false;
+  bool _visible = true;
+  bool _deferredAllowFailover = true;
   int _loadToken = 0, _themeToken = 0, _connectionProbes = 0;
 
   bool _current(int token) => !_disposed && token == _loadToken;
@@ -130,9 +145,47 @@ final class HomeLogic extends ChangeNotifier {
     _zonesSig = sig;
     if (musicChanged) clearThemeSongs();
     if (reload) {
+      if (!_visible) {
+        _deferRefresh(allowFailover: true, seriesSort: next.seriesSort);
+        return;
+      }
       _cache._invalidate(_services);
       _emit(state.copyWith(seriesSort: next.seriesSort));
       if (!state.stale) unawaited(load());
+    }
+  }
+
+  void _deferRefresh({required bool allowFailover, ShelfSort? seriesSort}) {
+    if (_disposed) return;
+    _cache._invalidate(_services);
+    ++_loadToken;
+    _cancelRetryTimer();
+    if (!state.stale) {
+      _deferredAllowFailover = allowFailover;
+    } else if (allowFailover) {
+      _deferredAllowFailover = true;
+    }
+    _emit(state.copyWith(stale: true, loading: false, seriesSort: seriesSort));
+  }
+
+  /// Tells the logic whether the home page is currently visible.
+  /// Hiding does not clear cached data or mark stale; instead, playback,
+  /// preference, or connection-recovery refreshes that arrive while hidden
+  /// invalidate in-flight requests, mark [HomeState.stale], and wait until
+  /// visible again.
+  void setVisible(bool visible) {
+    if (_disposed || _visible == visible) return;
+    _visible = visible;
+    if (!visible) {
+      _cancelRetryTimer();
+      return;
+    }
+    if (state.stale) {
+      final allowFailover = _deferredAllowFailover;
+      _deferredAllowFailover = true;
+      unawaited(load(allowFailover: allowFailover));
+    } else if (state.showingError) {
+      _restartRetryTimer();
     }
   }
 
@@ -143,6 +196,7 @@ final class HomeLogic extends ChangeNotifier {
     _cache._invalidate(_services);
     ++_loadToken;
     _cancelRetryTimer();
+    _deferredAllowFailover = true;
     _emit(state.copyWith(stale: true, loading: false));
   }
 
@@ -162,8 +216,8 @@ final class HomeLogic extends ChangeNotifier {
       !_hasHomeContent(home) ||
       (state.account.current?.visibleLibraryCount == 0 && home.zones.isEmpty);
 
-  Future<void> load({bool refreshZones = false}) =>
-      _load(refreshZones: refreshZones);
+  Future<void> load({bool refreshZones = false, bool allowFailover = true}) =>
+      _load(refreshZones: refreshZones, allowFailover: allowFailover);
 
   Future<void> _load({
     bool refreshZones = false,
@@ -171,6 +225,7 @@ final class HomeLogic extends ChangeNotifier {
   }) async {
     if (_disposed) return;
     final token = ++_loadToken;
+    _deferredAllowFailover = true;
     _cancelRetryTimer();
     final data = _services.data;
     if (data == null) {
@@ -241,6 +296,10 @@ final class HomeLogic extends ChangeNotifier {
         }
         if (!_current(token)) return;
         if (address != null) {
+          if (!_visible) {
+            _deferRefresh(allowFailover: false);
+            return;
+          }
           await _load(refreshZones: refreshZones, allowFailover: false);
           return;
         }
@@ -252,6 +311,10 @@ final class HomeLogic extends ChangeNotifier {
 
   Future<void> retry() async {
     if (_disposed || _connectionProbes != 0) return;
+    if (!_visible) {
+      _deferRefresh(allowFailover: false);
+      return;
+    }
     final token = ++_loadToken;
     _cancelRetryTimer();
     _connectionProbes++;
@@ -262,7 +325,12 @@ final class HomeLogic extends ChangeNotifier {
     } finally {
       _connectionProbes--;
     }
-    if (_current(token)) await _load(allowFailover: false);
+    if (!_current(token)) return;
+    if (!_visible) {
+      _deferRefresh(allowFailover: false);
+      return;
+    }
+    await _load(allowFailover: false);
   }
 
   void _cancelRetryTimer() {
@@ -272,12 +340,12 @@ final class HomeLogic extends ChangeNotifier {
 
   void _restartRetryTimer() {
     _cancelRetryTimer();
-    if (!enableAutoRetry || _disposed) return;
+    if (!enableAutoRetry || _disposed || !_visible) return;
     final interval = autoRetryInterval > Duration.zero
         ? autoRetryInterval
         : const Duration(seconds: 10);
     _retryTimer = Timer.periodic(interval, (_) {
-      if (_disposed || !state.showingError || state.stale) {
+      if (_disposed || !_visible || !state.showingError || state.stale) {
         _cancelRetryTimer();
         return;
       }
@@ -328,6 +396,20 @@ final class HomeLogic extends ChangeNotifier {
         usePresetBgm: false,
       ),
     );
+  }
+
+  /// Toggles favorite status for a hero item (used by TV home hero action).
+  /// Catches failures internally and returns whether the update succeeded.
+  Future<bool> setFavorite(String itemId, bool favorite) async {
+    final data = _services.data;
+    if (_disposed || data == null) return false;
+    try {
+      await data.setFavorite(itemId, favorite);
+      _cache._invalidate(_services);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   @override
