@@ -396,6 +396,20 @@ void main() {
   );
 
   test(
+    'theme selection without a focused card uses preset immediately',
+    () async {
+      final f = _Fixture(), logic = f.logic();
+      final pending = logic.loadThemeSongs(null);
+      expect(logic.state.themeLoading, isFalse);
+      expect(logic.state.themeItemId, isNull);
+      expect(logic.state.themeSongs, isEmpty);
+      expect(logic.state.usePresetBgm, isTrue);
+      await pending;
+      expect(f.calls, isEmpty);
+    },
+  );
+
+  test(
     'theme songs choose first, use preset on absence, discard stale lookup',
     () async {
       final f = _Fixture(), logic = f.logic();
