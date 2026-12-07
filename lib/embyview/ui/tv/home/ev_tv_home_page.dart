@@ -76,6 +76,8 @@ class _EvTvHomePageState extends State<EvTvHomePage> {
   List<_HomeBand> _bands = const [];
   bool _wasHomeActive = true;
   int _activeBand = 0;
+  int? _lastScrolledBand;
+  Size? _lastViewportSize;
 
   EvTvHomeThemeController get _themeCtrl => widget.themeController ?? (_ownedThemeCtrl ??= EvTvHomeThemeController());
   bool get _isHomeActive => mounted && (_scope?.nav.current is EvTvHomeRoute);
@@ -195,6 +197,7 @@ class _EvTvHomePageState extends State<EvTvHomePage> {
       _recommendations = recs;
       _bands = bands;
       _activeBand = isInitial ? 0 : _activeBand.clamp(0, bands.length);
+      _lastScrolledBand = null;
       _syncTopBarHidden();
       if (isInitial) {
         final initialCard = recs.firstOrNull?.card;
@@ -250,17 +253,30 @@ class _EvTvHomePageState extends State<EvTvHomePage> {
     return bands;
   }
 
-  void _setActiveBand(int band) {
+  void _handleViewportChange(Size viewport) {
+    if (_lastViewportSize == viewport) return;
+    final hadPrev = _lastViewportSize != null;
+    _lastViewportSize = viewport;
+    if (!hadPrev) return;
+    _lastScrolledBand = null;
+    _setActiveBand(_activeBand, forceScroll: true);
+  }
+
+  void _setActiveBand(int band, {bool scroll = true, bool forceScroll = false}) {
     final next = band.clamp(0, _bands.length);
-    if (_activeBand != next) { setState(() => _activeBand = next); _pauseRotate.value = next > 0; _syncTopBarHidden(); }
-    if (!_scroll.hasClients) return;
+    final changed = _activeBand != next;
+    if (changed) { setState(() => _activeBand = next); _pauseRotate.value = next > 0; _syncTopBarHidden(); }
+    if (!scroll || !_scroll.hasClients) return;
+    if (!forceScroll && _lastScrolledBand == next) return;
+    _lastScrolledBand = next;
     if (next == 0) {
       if (_scroll.offset > 0.5) unawaited(_scroll.animateTo(0.0, duration: EvDurations.medium, curve: EvCurves.out));
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final ctx = mounted ? _bandKey(_bands[next - 1].id).currentContext : null;
-      if (ctx != null) unawaited(Scrollable.ensureVisible(ctx, alignment: 0.12, duration: EvDurations.medium, curve: EvCurves.out));
+      if (!mounted || next <= 0 || next > _bands.length) return;
+      final ctx = _bandKey(_bands[next - 1].id).currentContext;
+      if (ctx != null) unawaited(Scrollable.ensureVisible(ctx, alignment: 0.5, duration: EvDurations.medium, curve: EvCurves.out));
     });
   }
 
@@ -304,6 +320,7 @@ class _EvTvHomePageState extends State<EvTvHomePage> {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvTvScale.of(context), scope = EvTvScope.of(context), logic = _logic!;
+    _handleViewportChange(scale.viewport);
     return ListenableBuilder(
       listenable: logic,
       builder: (context, _) {
@@ -388,12 +405,14 @@ class _EvTvHomePageState extends State<EvTvHomePage> {
       );
     }
     final hasMore = band.moreLabel != null && band.onMore != null, moreNode = hasMore ? _moreNode(band.id) : null, ctrl = _railFor(band.id);
-    final (extentDu, heightDu, count) = switch (band.kind) {
-      _HomeBandKind.continueWatching => (320.0, 310.0, band.resumeItems.length),
-      _HomeBandKind.zones => (330.0, 236.0, band.zones.length),
-      _HomeBandKind.landscapeShelf => (320.0, 310.0, band.cards.length),
-      _HomeBandKind.posterShelf || _HomeBandKind.collectionShelf => (200.0, 432.0, band.cards.length),
-      _HomeBandKind.feature => (0.0, 0.0, 0),
+    final landLayout = EvTvRowCardLayout.of(scale, EvTvRowCardKind.landscape);
+    final posterLayout = EvTvRowCardLayout.of(scale, EvTvRowCardKind.poster);
+    final (itemExtent, itemSpacing, railHeight, gutter, count, cardLayout) = switch (band.kind) {
+      _HomeBandKind.continueWatching => (landLayout.cardWidth, landLayout.gap, landLayout.cardHeight + scale.dp(156), landLayout.gutter, band.resumeItems.length, landLayout),
+      _HomeBandKind.zones => (scale.dp(330), landLayout.gap, scale.dp(236), landLayout.gutter, band.zones.length, null),
+      _HomeBandKind.landscapeShelf => (landLayout.cardWidth, landLayout.gap, landLayout.cardHeight + scale.dp(156), landLayout.gutter, band.cards.length, landLayout),
+      _HomeBandKind.posterShelf || _HomeBandKind.collectionShelf => (posterLayout.cardWidth, posterLayout.gap, posterLayout.cardHeight + scale.dp(156), posterLayout.gutter, band.cards.length, posterLayout),
+      _HomeBandKind.feature => (0.0, 0.0, 0.0, 0.0, 0, null),
     };
     return Column(key: Key('ev_tv_home_row_${band.id}'), mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
       EvTvBrowseShelfHeader(
@@ -410,22 +429,24 @@ class _EvTvHomePageState extends State<EvTvHomePage> {
       ),
       EvTvHorizontalRail(
         key: ValueKey('ev_tv_home_rail_${band.id}'), controller: ctrl, initialFocusedIndex: ctrl.focusedIndex,
-        itemCount: count, itemExtent: scale.dp(extentDu), itemSpacing: scale.dp(28), height: scale.dp(heightDu),
-        padding: EdgeInsets.fromLTRB(scale.safeHorizontal, scale.dp(26), scale.safeHorizontal, scale.dp(20)),
+        itemCount: count, itemExtent: itemExtent, itemSpacing: itemSpacing, height: railHeight,
+        padding: EdgeInsets.fromLTRB(gutter, scale.dp(26), gutter, scale.dp(20)),
         onFocusedIndexChanged: (_) => _setActiveBand(bandIdx),
         onExitUp: () => _focusBand(bandIdx - 1), onExitDown: () => _focusBand(bandIdx + 1),
         onExitRight: moreNode != null ? () { if (evTvFocusUsable(moreNode)) moreNode.requestFocus(); } : null,
-        itemBuilder: (_, i, node, _) => _buildItem(band, i, node, scope),
+        itemBuilder: (_, i, node, _) => _buildItem(scale, band, i, node, scope, cardLayout),
       ),
     ]);
   }
 
-  Widget _buildItem(_HomeBand band, int index, FocusNode node, EvTvScope scope) {
+  Widget _buildItem(EvTvScale scale, _HomeBand band, int index, FocusNode node, EvTvScope scope, EvTvRowCardLayout? layout) {
+    final designW = layout?.designWidthFor(scale);
+    final designH = layout?.designHeightFor(scale);
     if (band.kind == _HomeBandKind.continueWatching) {
       final r = band.resumeItems[index], t = r.card.seriesName?.trim().isNotEmpty == true ? r.card.seriesName!.trim() : r.card.title;
       return EvTvCard.thumb(
         key: Key('ev_tv_home_resume_${r.card.id}'), artwork: r.card.art.landscape, title: t, subtitle: evTvFormatResumeSubtitle(r),
-        progress: evTvResumeProgress(r), focusNode: node, onActivity: scope.reportActivity,
+        progress: evTvResumeProgress(r), designWidth: designW ?? 320, designHeight: designH ?? 180, focusNode: node, onActivity: scope.reportActivity,
         onSelect: () => evTvOpenBrowseDetail(_scope, r.card, _themeDriver.stop),
         onPlay: () => evTvOpenBrowseResume(context, _scope, r, _themeDriver.stop),
       );
@@ -442,6 +463,7 @@ class _EvTvHomePageState extends State<EvTvHomePage> {
     if (band.kind == _HomeBandKind.collectionShelf) {
       return EvTvCollectionStackCard(
         key: Key('ev_tv_home_card_${band.id}_${card.id}'), card: card, subtitle: card.childCount != null ? '${card.childCount} 部' : null,
+        designWidth: designW ?? 200, designHeight: designH ?? 300,
         focusNode: node, onActivity: scope.reportActivity,
         onSelect: () => evTvOpenBrowseDetail(_scope, card, _themeDriver.stop),
         onPlay: () => evTvOpenBrowseCardPlay(context, _scope, card, _themeDriver.stop),
@@ -450,12 +472,14 @@ class _EvTvHomePageState extends State<EvTvHomePage> {
     return band.kind == _HomeBandKind.landscapeShelf
         ? EvTvCard.thumb(
             key: Key('ev_tv_home_card_${band.id}_${card.id}'), artwork: card.art.landscape, title: card.title, subtitle: sub.isNotEmpty ? sub : null,
+            designWidth: designW ?? 320, designHeight: designH ?? 180,
             watched: card.played == true, focusNode: node, onActivity: scope.reportActivity,
             onSelect: () => evTvOpenBrowseDetail(_scope, card, _themeDriver.stop),
             onPlay: () => evTvOpenBrowseCardPlay(context, _scope, card, _themeDriver.stop),
           )
         : EvTvCard.poster(
             key: Key('ev_tv_home_card_${band.id}_${card.id}'), artwork: card.art.poster, title: card.title, subtitle: sub.isNotEmpty ? sub : null,
+            designWidth: designW ?? 200, designHeight: designH ?? 300,
             watched: card.played == true, focusNode: node, onActivity: scope.reportActivity,
             onSelect: () => evTvOpenBrowseDetail(_scope, card, _themeDriver.stop),
             onPlay: () => evTvOpenBrowseCardPlay(context, _scope, card, _themeDriver.stop),

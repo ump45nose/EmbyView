@@ -411,8 +411,9 @@ class EvTvBrowseShelfHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), tokens = EvTvTokens.of(context), scale = EvTvScale.of(context);
+    final gutter = EvTvRowCardLayout.gutterForViewport(scale.viewport);
     return Padding(
-      padding: EdgeInsets.symmetric(horizontal: scale.safeHorizontal),
+      padding: EdgeInsets.symmetric(horizontal: gutter),
       child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
         Text(title, style: theme.shelfStyle(scale.type.title, color: theme.ink)),
         if (subtitle != null && subtitle!.isNotEmpty) ...[
@@ -536,9 +537,10 @@ class EvTvFeatureSpreadCard extends StatelessWidget {
     final theme = EvTheme.of(context), tokens = EvTvTokens.of(context), scale = EvTvScale.of(context);
     final radius = BorderRadius.circular(scale.dp(20)), posters = spread.posters.take(10).toList();
     final baseBg = theme.isPaper ? const Color(0xFFF3EFE6) : const Color(0xFF141418);
+    final gutter = EvTvRowCardLayout.gutterForViewport(scale.viewport);
 
     return Padding(
-      padding: EdgeInsets.symmetric(horizontal: scale.safeHorizontal),
+      padding: EdgeInsets.symmetric(horizontal: gutter),
       child: EvTvFocusable(
         kind: EvTvFocusKind.button, focusNode: focusNode, enableScale: false,
         onSelect: onSelect, onFocusChange: onFocusChange, onKeyEvent: onKeyEvent, onActivity: onActivity, semanticLabel: title,
@@ -587,12 +589,13 @@ class EvTvFeatureSpreadCard extends StatelessWidget {
 /// Stacked poster card for `BoxSet` / `合集` shelves, showing two offset back layers.
 class EvTvCollectionStackCard extends StatelessWidget {
   const EvTvCollectionStackCard({
-    super.key, required this.card, this.subtitle, this.focusNode,
+    super.key, required this.card, this.subtitle, this.designWidth = 200, this.designHeight = 300, this.focusNode,
     this.onSelect, this.onPlay, this.onFocusChange, this.onKeyEvent, this.onActivity,
   });
 
   final MediaCard card;
   final String? subtitle;
+  final double designWidth, designHeight;
   final FocusNode? focusNode;
   final VoidCallback? onSelect, onPlay, onActivity;
   final ValueChanged<bool>? onFocusChange;
@@ -601,7 +604,7 @@ class EvTvCollectionStackCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvTvScale.of(context);
-    final h = scale.dp(300), r = BorderRadius.circular(scale.dp(14));
+    final w = scale.dp(designWidth), h = scale.dp(designHeight), r = BorderRadius.circular(scale.dp(14));
     final back1 = theme.isPaper ? const Color(0xFFDAD6C8) : const Color(0xFF26262E);
     final back2 = theme.isPaper ? const Color(0xFFE5E2D6) : const Color(0xFF1D1D24);
     return Stack(clipBehavior: Clip.none, children: [
@@ -610,9 +613,10 @@ class EvTvCollectionStackCard extends StatelessWidget {
       Positioned(left: scale.dp(8), right: scale.dp(8), top: -scale.dp(7), height: h * 0.96,
         child: IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(color: back1, borderRadius: r, border: Border.all(color: theme.line))))),
       SizedBox(
-        width: scale.dp(200),
+        width: w,
         child: EvTvCard.poster(
           artwork: card.art.poster, title: card.title, subtitle: subtitle ?? (card.childCount != null ? '${card.childCount} 部' : null),
+          designWidth: designWidth, designHeight: designHeight,
           watched: card.played == true, focusNode: focusNode, onSelect: onSelect, onPlay: onPlay,
           onFocusChange: onFocusChange, onKeyEvent: onKeyEvent, onActivity: onActivity,
         ),
@@ -629,11 +633,12 @@ class EvTvBrowseSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvTvScale.of(context), block = theme.fill2;
-    final w = scale.dp(landscapeFirst ? 320 : 200), h = scale.dp(landscapeFirst ? 180 : 300), count = landscapeFirst ? 4 : 6;
+    final rowLayout = EvTvRowCardLayout.of(scale, landscapeFirst ? EvTvRowCardKind.landscape : EvTvRowCardKind.poster);
+    final w = rowLayout.cardWidth, h = rowLayout.cardHeight, count = rowLayout.fullCount + 1;
     return ColoredBox(
       color: theme.bg,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(scale.safeHorizontal, scale.dp(240), scale.safeHorizontal, 0),
+        padding: EdgeInsets.fromLTRB(rowLayout.gutter, scale.dp(240), rowLayout.gutter, 0),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Container(width: scale.dp(460), height: scale.dp(88), decoration: BoxDecoration(color: block, borderRadius: BorderRadius.circular(scale.dp(12)))),
           SizedBox(height: scale.dp(24)),
@@ -649,9 +654,9 @@ class EvTvBrowseSkeleton extends StatelessWidget {
           SizedBox(height: scale.dp(100)),
           Container(width: scale.dp(220), height: scale.dp(34), decoration: BoxDecoration(color: block, borderRadius: BorderRadius.circular(scale.dp(8)))),
           SizedBox(height: scale.dp(20)),
-          Expanded(child: ClipRect(child: OverflowBox(alignment: Alignment.topLeft, maxHeight: double.infinity, child: Row(children: [
+          Expanded(child: ClipRect(child: OverflowBox(alignment: Alignment.topLeft, maxWidth: double.infinity, maxHeight: double.infinity, child: Row(children: [
             for (var i = 0; i < count; i++) ...[
-              if (i > 0) SizedBox(width: scale.dp(28)),
+              if (i > 0) SizedBox(width: rowLayout.gap),
               Container(width: w, height: h, decoration: BoxDecoration(color: block, borderRadius: BorderRadius.circular(scale.dp(14)))),
             ],
           ])))),

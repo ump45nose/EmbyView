@@ -354,6 +354,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(env.subs.cancelCalls, ['real_job_99']);
 
+    await tester.ensureVisible(find.byKey(const Key('ev_tv_ep_info_ep_s2e5')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ev_tv_ep_info_ep_s2e5')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_tv_detail_modal_epInfo')), findsOneWidget);

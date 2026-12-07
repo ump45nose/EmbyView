@@ -79,6 +79,8 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
   bool _wasActive = true;
   String? _bannerError;
   int _activeBand = 0;
+  int? _lastScrolledBand;
+  Size? _lastViewportSize;
 
   EvTvHomeThemeController get _themeCtrl => widget.themeController ?? (_ownedThemeCtrl ??= EvTvHomeThemeController());
   bool get _isZoneActive =>
@@ -123,6 +125,7 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
       _recommendations = recs;
       _bands = bands;
       _activeBand = isInitial ? 0 : _activeBand.clamp(0, bands.length);
+      _lastScrolledBand = null;
       _registerTopBarActions(result);
       _syncTopBarHidden();
       if (isInitial) {
@@ -322,17 +325,30 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
     scope.nav.openCard(card);
   }
 
-  void _setActiveBand(int band) {
+  void _handleViewportChange(Size viewport) {
+    if (_lastViewportSize == viewport) return;
+    final hadPrev = _lastViewportSize != null;
+    _lastViewportSize = viewport;
+    if (!hadPrev) return;
+    _lastScrolledBand = null;
+    _setActiveBand(_activeBand, forceScroll: true);
+  }
+
+  void _setActiveBand(int band, {bool scroll = true, bool forceScroll = false}) {
     final next = band.clamp(0, _bands.length);
-    if (_activeBand != next) { setState(() => _activeBand = next); _pauseRotate.value = next > 0; _syncTopBarHidden(); }
-    if (!_scroll.hasClients) return;
+    final changed = _activeBand != next;
+    if (changed) { setState(() => _activeBand = next); _pauseRotate.value = next > 0; _syncTopBarHidden(); }
+    if (!scroll || !_scroll.hasClients) return;
+    if (!forceScroll && _lastScrolledBand == next) return;
+    _lastScrolledBand = next;
     if (next == 0) {
       if (_scroll.offset > 0.5) unawaited(_scroll.animateTo(0.0, duration: EvDurations.medium, curve: EvCurves.out));
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final ctx = mounted ? _bandKey(_bands[next - 1].id).currentContext : null;
-      if (ctx != null) unawaited(Scrollable.ensureVisible(ctx, alignment: 0.12, duration: EvDurations.medium, curve: EvCurves.out));
+      if (!mounted || next <= 0 || next > _bands.length) return;
+      final ctx = _bandKey(_bands[next - 1].id).currentContext;
+      if (ctx != null) unawaited(Scrollable.ensureVisible(ctx, alignment: 0.5, duration: EvDurations.medium, curve: EvCurves.out));
     });
   }
 
@@ -384,6 +400,7 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvTvScale.of(context), scope = EvTvScope.of(context), logic = _logic!;
+    _handleViewportChange(scale.viewport);
     return ListenableBuilder(
       listenable: logic,
       builder: (context, _) {
@@ -462,6 +479,7 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
     if (band.kind == _ZoneBandKind.allSection) return _buildAllSection(theme, scale, scope, data, bandIdx, band);
     final hasMore = band.moreLabel != null && band.onMore != null, moreNode = hasMore ? _moreNode(band.id) : null, ctrl = _railFor(band.id);
     final isLand = band.kind == _ZoneBandKind.continueWatching || band.kind == _ZoneBandKind.landscapeShelf;
+    final layout = EvTvRowCardLayout.of(scale, isLand ? EvTvRowCardKind.landscape : EvTvRowCardKind.poster);
     final count = band.kind == _ZoneBandKind.continueWatching ? band.resumeItems.length : band.cards.length;
     return Column(key: Key('ev_tv_zone_row_${band.id}'), mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
       EvTvBrowseShelfHeader(
@@ -478,22 +496,24 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
       ),
       EvTvHorizontalRail(
         key: ValueKey('ev_tv_zone_rail_${band.id}'), controller: ctrl, initialFocusedIndex: ctrl.focusedIndex,
-        itemCount: count, itemExtent: scale.dp(isLand ? 320 : 200), itemSpacing: scale.dp(28), height: scale.dp(isLand ? 310 : 432),
-        padding: EdgeInsets.fromLTRB(scale.safeHorizontal, scale.dp(26), scale.safeHorizontal, scale.dp(20)),
+        itemCount: count, itemExtent: layout.cardWidth, itemSpacing: layout.gap, height: layout.cardHeight + scale.dp(156),
+        padding: EdgeInsets.fromLTRB(layout.gutter, scale.dp(26), layout.gutter, scale.dp(20)),
         onFocusedIndexChanged: (_) => _setActiveBand(bandIdx),
         onExitUp: () => _focusBand(bandIdx - 1), onExitDown: () => _focusBand(bandIdx + 1),
         onExitRight: moreNode != null ? () { if (evTvFocusUsable(moreNode)) moreNode.requestFocus(); } : null,
-        itemBuilder: (_, i, node, _) => _buildItem(band, i, node, scope),
+        itemBuilder: (_, i, node, _) => _buildItem(scale, band, i, node, scope, layout),
       ),
     ]);
   }
 
-  Widget _buildItem(_ZoneBand band, int index, FocusNode node, EvTvScope scope) {
+  Widget _buildItem(EvTvScale scale, _ZoneBand band, int index, FocusNode node, EvTvScope scope, EvTvRowCardLayout layout) {
+    final designW = layout.designWidthFor(scale);
+    final designH = layout.designHeightFor(scale);
     if (band.kind == _ZoneBandKind.continueWatching) {
       final r = band.resumeItems[index], t = r.card.seriesName?.trim().isNotEmpty == true ? r.card.seriesName!.trim() : r.card.title;
       return EvTvCard.thumb(
         key: Key('ev_tv_zone_resume_${r.card.id}'), artwork: r.card.art.landscape, title: t, subtitle: evTvFormatResumeSubtitle(r),
-        progress: evTvResumeProgress(r), focusNode: node, onActivity: scope.reportActivity,
+        progress: evTvResumeProgress(r), designWidth: designW, designHeight: designH, focusNode: node, onActivity: scope.reportActivity,
         onSelect: () => evTvOpenBrowseDetail(_scope, r.card, _themeDriver.stop),
         onPlay: () => evTvOpenBrowseResume(context, _scope, r, _themeDriver.stop),
       );
@@ -503,6 +523,7 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
     if (band.kind == _ZoneBandKind.collectionShelf) {
       return EvTvCollectionStackCard(
         key: Key('ev_tv_zone_card_${band.id}_${card.id}'), card: card, subtitle: card.childCount != null ? '${card.childCount} 部' : null,
+        designWidth: designW, designHeight: designH,
         focusNode: node, onActivity: scope.reportActivity,
         onSelect: () => evTvOpenBrowseDetail(_scope, card, _themeDriver.stop),
         onPlay: () => evTvOpenBrowseCardPlay(context, _scope, card, _themeDriver.stop),
@@ -511,12 +532,14 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
     return band.kind == _ZoneBandKind.landscapeShelf
         ? EvTvCard.thumb(
             key: Key('ev_tv_zone_card_${band.id}_${card.id}'), artwork: card.art.landscape, title: card.title, subtitle: sub.isNotEmpty ? sub : null,
+            designWidth: designW, designHeight: designH,
             watched: card.played == true, focusNode: node, onActivity: scope.reportActivity,
             onSelect: () => evTvOpenBrowseDetail(_scope, card, _themeDriver.stop),
             onPlay: () => evTvOpenBrowseCardPlay(context, _scope, card, _themeDriver.stop),
           )
         : EvTvCard.poster(
             key: Key('ev_tv_zone_card_${band.id}_${card.id}'), artwork: card.art.poster, title: card.title, subtitle: sub.isNotEmpty ? sub : null,
+            designWidth: designW, designHeight: designH,
             watched: card.played == true, focusNode: node, onActivity: scope.reportActivity,
             onSelect: () => evTvOpenBrowseDetail(_scope, card, _themeDriver.stop),
             onPlay: () => evTvOpenBrowseCardPlay(context, _scope, card, _themeDriver.stop),
@@ -534,11 +557,12 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
           if (c.art.poster.layers.isNotEmpty) c.art.poster.layers.first.source,
     ].take(9).toList();
 
+    final gutter = EvTvRowCardLayout.gutterForViewport(scale.viewport);
     return Column(key: const Key('ev_tv_zone_all_section'), mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
       EvTvBrowseShelfHeader(title: band.title),
       if (chips.isNotEmpty)
         Padding(
-          padding: EdgeInsets.fromLTRB(scale.safeHorizontal, scale.dp(22), scale.safeHorizontal, scale.dp(24)),
+          padding: EdgeInsets.fromLTRB(gutter, scale.dp(22), gutter, scale.dp(24)),
           child: Wrap(key: const Key('ev_tv_zone_genre_chips'), spacing: scale.dp(14), runSpacing: scale.dp(14), children: [
             for (var i = 0; i < chips.length; i++)
               EvTvPill(
@@ -559,7 +583,7 @@ class _EvTvZonePageState extends State<EvTvZonePage> {
       else
         SizedBox(height: scale.dp(24)),
       Padding(
-        padding: EdgeInsets.symmetric(horizontal: scale.safeHorizontal),
+        padding: EdgeInsets.symmetric(horizontal: gutter),
         child: EvTvFocusable(
           key: const Key('ev_tv_zone_browse_all_card'), kind: EvTvFocusKind.card, focusNode: _browseAllCardNode,
           onActivity: scope.reportActivity, onFocusChange: (f) { if (f) _setActiveBand(bandIdx); },
