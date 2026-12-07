@@ -22,6 +22,7 @@
 
 /* Begin PBXBuildFile section */
 		E5B1A0D10000000000000001 /* EmbyViewAudioChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5B1A0D10000000000000002 /* EmbyViewAudioChannel.swift */; };
+		E5B1A0D80000000000000001 /* EmbyViewClipAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5B1A0D80000000000000002 /* EmbyViewClipAudio.swift */; };
 		E5B1A0D20000000000000001 /* EmbyViewAsrChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5B1A0D20000000000000002 /* EmbyViewAsrChannel.swift */; };
 		E5B1A0D30000000000000001 /* EmbyViewBackdropTextChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5B1A0D30000000000000002 /* EmbyViewBackdropTextChannel.swift */; };
 		73CC3B0EE504471A95C6C9E1 /* embedded-ass.mkv in Resources */ = {isa = PBXBuildFile; fileRef = 10F56E72F11141E59C1B2A30 /* embedded-ass.mkv */; };
@@ -85,6 +86,7 @@
 
 /* Begin PBXFileReference section */
 		E5B1A0D10000000000000002 /* EmbyViewAudioChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbyViewAudioChannel.swift; sourceTree = "<group>"; };
+		E5B1A0D80000000000000002 /* EmbyViewClipAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbyViewClipAudio.swift; sourceTree = "<group>"; };
 		E5B1A0D20000000000000002 /* EmbyViewAsrChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbyViewAsrChannel.swift; sourceTree = "<group>"; };
 		E5B1A0D30000000000000002 /* EmbyViewBackdropTextChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbyViewBackdropTextChannel.swift; sourceTree = "<group>"; };
 		10F56E72F11141E59C1B2A30 /* embedded-ass.mkv */ = {isa = PBXFileReference; lastKnownFileType = file; name = "embedded-ass.mkv"; path = "Fixtures/embedded-ass.mkv"; sourceTree = "<group>"; };
@@ -252,6 +254,7 @@
 			children = (
 				66D508874A22AB77D25AF7E0 /* MacosAetherVideoPlatformView.swift */,
 				E5B1A0D10000000000000002 /* EmbyViewAudioChannel.swift */,
+				E5B1A0D80000000000000002 /* EmbyViewClipAudio.swift */,
 				E5B1A0D20000000000000002 /* EmbyViewAsrChannel.swift */,
 				3C7FAD2039BD3D141A17F53F /* AetherPlayerWrapper.swift */,
 				10C04BD1A91A9A76BD9478F8 /* AetherVideoChannel.swift */,
@@ -527,6 +530,7 @@
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 				671644C63A7634853A2706E9 /* MacosAetherVideoPlatformView.swift in Sources */,
 				E5B1A0D10000000000000001 /* EmbyViewAudioChannel.swift in Sources */,
+				E5B1A0D80000000000000001 /* EmbyViewClipAudio.swift in Sources */,
 				E5B1A0D20000000000000001 /* EmbyViewAsrChannel.swift in Sources */,
 				E5B1A0D30000000000000001 /* EmbyViewBackdropTextChannel.swift in Sources */,
 				6C864DCF0EB7873D0D9E562A /* AetherPlayerWrapper.swift in Sources */,
