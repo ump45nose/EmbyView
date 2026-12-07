@@ -280,10 +280,16 @@ class _MoonfinAppState extends State<MoonfinApp> {
                   path = GoRouterState.of(context).uri.path;
                 } catch (_) {}
 
+                final inEmbyViewMode = isEmbyViewAppMode(
+                  path: path,
+                  isMacOS: PlatformDetection.isMacOS,
+                  isEmbyTV: isEmbyViewTv,
+                );
                 final hidePlayer =
                     path.startsWith('/player/') ||
                     path == '/live-tv/player' ||
-                    Destinations.isSignedOutRoute(path);
+                    Destinations.isSignedOutRoute(path) ||
+                    isEmbyViewRoutePath(path);
 
                 final overlay = Overlay(
                   initialEntries: [
@@ -343,7 +349,7 @@ class _MoonfinAppState extends State<MoonfinApp> {
                           children: [
                             Positioned.fill(
                               child: VideoMiniPlayerHoleClip(
-                                child: glass
+                                child: (glass && !inEmbyViewMode)
                                     ? GlassBackdrop(
                                         animated:
                                             GlassSettings.animatedBackdrop,
@@ -650,6 +656,14 @@ class _GlobalShortcutScopeState extends State<_GlobalShortcutScope>
     }
 
     if (_leaveAdminArea()) return true;
+
+    if (_isEmbyViewMode()) {
+      EvMenuChannel.instance.dispatchAction(
+        EvMenuAction.back,
+        source: EvMenuActionSource.keyboard,
+      );
+      return true;
+    }
 
     if (!_exitDialogShowing) {
       _exitDialogShowing = true;

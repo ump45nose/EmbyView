@@ -116,6 +116,9 @@ void main() {
       expect(nav.topBarHidden, isFalse);
       expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_tab_home');
       expect(find.byKey(const Key('ev_tv_back_confirm_capsule')), findsOneWidget);
+      final capsuleRect = tester.getRect(find.byKey(const Key('ev_tv_back_confirm_capsule')));
+      expect(capsuleRect.top, closeTo(135.0, 0.5));
+      expect(capsuleRect.height, closeTo(64.0, 0.5));
       expect(find.text('再按'), findsOneWidget);
       expect(find.text('返回 SOFALUD'), findsOneWidget);
       final dim = tester.widget<AnimatedOpacity>(
@@ -297,6 +300,23 @@ void main() {
       expect(find.text('知道了'), findsOneWidget);
       expect(idle.snapshot.blockers, contains(IdleBlock.modal));
 
+      // Verify E2 pill keycap height (40du = 80px@4K), row 5/6 minWidthDu alignment (58+7+58 == 123), and dismiss button height (60du = 120px@4K).
+      final l1Finder = find.ancestor(of: find.text('L1'), matching: find.byType(EvTvGamepadPillKeycap));
+      final r1Finder = find.ancestor(of: find.text('R1'), matching: find.byType(EvTvGamepadPillKeycap));
+      final stickFinder = find.ancestor(of: find.text('左摇杆'), matching: find.byType(EvTvGamepadPillKeycap));
+      expect(tester.getRect(l1Finder).height, closeTo(40.0, 0.5));
+      expect(tester.getRect(stickFinder).height, closeTo(40.0, 0.5));
+      expect(tester.widget<EvTvGamepadPillKeycap>(l1Finder).minWidthDu, 58);
+      expect(tester.widget<EvTvGamepadPillKeycap>(r1Finder).minWidthDu, 58);
+      expect(tester.widget<EvTvGamepadPillKeycap>(stickFinder).minWidthDu, 123);
+      final dismissBtnContainer = tester.widget<AnimatedContainer>(
+        find.descendant(
+          of: find.byKey(const Key('ev_tv_gamepad_guide_dismiss_btn')),
+          matching: find.byType(AnimatedContainer),
+        ),
+      );
+      expect(dismissBtnContainer.constraints?.maxHeight, closeTo(60.0, 0.5));
+
       // Switch host profile to Xbox -> dynamically updates to A/B/X/Y and LB/RB.
       host.emit(host.snapshot.copyWith(gamepadProfile: EvGamepadProfile.xbox));
       await tester.pumpAndSettle();
@@ -440,6 +460,9 @@ void main() {
       expect(session.resumeCalls, 0);
       expect(find.text('手柄已断开'), findsOneWidget);
       expect(find.text('已暂停 · 连上后继续'), findsOneWidget);
+      final playerToastRect = tester.getRect(find.byKey(const Key('ev_tv_gamepad_disconnect_toast_pill')));
+      expect(playerToastRect.top, closeTo(165.0, 0.5));
+      expect(playerToastRect.height, closeTo(62.0, 0.5));
 
       // Stays visible even after 10 seconds.
       await tester.pump(const Duration(seconds: 10));
@@ -495,6 +518,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('手柄已断开'), findsOneWidget);
       expect(find.text('键盘也能操作'), findsOneWidget);
+      final shellToastRect = tester.getRect(find.byKey(const Key('ev_tv_gamepad_disconnect_toast_pill')));
+      expect(shellToastRect.top, closeTo(135.0, 0.5));
+      expect(shellToastRect.height, closeTo(62.0, 0.5));
 
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
@@ -601,6 +627,9 @@ void main() {
 
       expect(find.text('手柄已断开'), findsOneWidget);
       expect(find.text('已暂停 · 连上后继续'), findsOneWidget);
+      final playerToastRect = tester.getRect(find.byKey(const Key('ev_tv_gamepad_disconnect_toast_pill')));
+      expect(playerToastRect.top, closeTo(165.0, 0.5));
+      expect(playerToastRect.height, closeTo(62.0, 0.5));
 
       run.end(EvTvQaEndReason.playerExit);
       await tester.pumpAndSettle();

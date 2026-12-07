@@ -878,7 +878,7 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
                               Positioned(
                                 left: scale.safeHorizontal,
                                 right: scale.safeHorizontal,
-                                top: scale.dp(88),
+                                top: scale.px4k(330),
                                 child: IgnorePointer(
                                   child: Center(
                                     child: EvTvGamepadDisconnectToast(

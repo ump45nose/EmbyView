@@ -634,7 +634,7 @@ class _EmbyViewTvLoginHostState extends State<EmbyViewTvLoginHost> {
                     Positioned(
                       left: scale.safeHorizontal,
                       right: scale.safeHorizontal,
-                      top: scale.dp(88),
+                      top: scale.px4k(270),
                       child: IgnorePointer(
                         child: Center(
                           child: EvTvBackConfirmCapsule(
@@ -2488,8 +2488,7 @@ bool isEmbyViewAppMode({
   ServerType? activeServerType,
 }) {
   if (isEmbyViewRoutePath(path)) return true;
-  if (isEmbyTV) return false; // TV stage one keeps legacy auth screens.
-  if (!isMacOS) return false;
+  if (!isMacOS && !isEmbyTV) return false;
   if (activeServerType != null) return activeServerType == ServerType.emby;
   if (embyServersOnly != null) return embyServersOnly;
   try {

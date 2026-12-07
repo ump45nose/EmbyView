@@ -14,6 +14,18 @@ import 'package:moonfin/embyview/ui/tv/kit/ev_tv_tokens.dart';
 /// Semantic face button on a living-room gamepad.
 enum EvTvGamepadFaceButton { confirm, back, playPause, menu }
 
+const TextHeightBehavior _kEvenSingleLineTextHeightBehavior = TextHeightBehavior(
+  applyHeightToFirstAscent: true,
+  applyHeightToLastDescent: true,
+  leadingDistribution: TextLeadingDistribution.even,
+);
+
+StrutStyle _evenStrut(double fontSize) => StrutStyle(
+  fontSize: fontSize,
+  height: 1.0,
+  forceStrutHeight: true,
+);
+
 /// Circular face-button keycap: draws DS5 geometric glyphs (`×○□△`) or
 /// displays Xbox letter badges (`A B X Y`) at `>= 28du` effective font size.
 class EvTvGamepadFaceKeycap extends StatelessWidget {
@@ -68,6 +80,8 @@ class EvTvGamepadFaceKeycap extends StatelessWidget {
               _xboxLetter,
               maxLines: 1,
               softWrap: false,
+              strutStyle: _evenStrut(scale.type.aux),
+              textHeightBehavior: _kEvenSingleLineTextHeightBehavior,
               style: theme.bodyStyle(
                 scale.type.aux,
                 fontWeight: FontWeight.w700,
@@ -97,14 +111,11 @@ class EvTvGamepadPillKeycap extends StatelessWidget {
     final scale = EvTvScale.of(context);
     final stroke = math.max(1.5, scale.px4k(4));
     return Container(
+      height: scale.dp(40),
       constraints: BoxConstraints(
         minWidth: scale.dp(minWidthDu),
-        minHeight: scale.dp(42),
       ),
-      padding: EdgeInsets.symmetric(
-        horizontal: scale.dp(14),
-        vertical: scale.dp(4),
-      ),
+      padding: EdgeInsets.symmetric(horizontal: scale.dp(12)),
       alignment: Alignment.center,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
@@ -117,6 +128,8 @@ class EvTvGamepadPillKeycap extends StatelessWidget {
         label,
         maxLines: 1,
         softWrap: false,
+        strutStyle: _evenStrut(scale.type.aux),
+        textHeightBehavior: _kEvenSingleLineTextHeightBehavior,
         style: theme.bodyStyle(
           scale.type.aux,
           fontWeight: FontWeight.w700,
@@ -191,6 +204,8 @@ class EvTvBackConfirmCapsule extends StatelessWidget {
               '再按',
               maxLines: 1,
               softWrap: false,
+              strutStyle: _evenStrut(scale.type.aux),
+              textHeightBehavior: _kEvenSingleLineTextHeightBehavior,
               style: theme.bodyStyle(
                 scale.type.aux,
                 fontWeight: FontWeight.w500,
@@ -212,6 +227,8 @@ class EvTvBackConfirmCapsule extends StatelessWidget {
               key: const Key('ev_tv_back_confirm_label'),
               maxLines: 1,
               softWrap: false,
+              strutStyle: _evenStrut(scale.type.aux),
+              textHeightBehavior: _kEvenSingleLineTextHeightBehavior,
               style: theme.bodyStyle(
                 scale.type.aux,
                 fontWeight: FontWeight.w600,
@@ -309,6 +326,8 @@ class _EvTvGamepadGuideModalState extends State<EvTvGamepadGuideModal> {
             label,
             maxLines: 1,
             softWrap: false,
+            strutStyle: _evenStrut(scale.type.body),
+            textHeightBehavior: _kEvenSingleLineTextHeightBehavior,
             style: theme.bodyStyle(
               scale.type.body,
               fontWeight: FontWeight.w500,
@@ -417,23 +436,23 @@ class _EvTvGamepadGuideModalState extends State<EvTvGamepadGuideModal> {
                                 children: [
                                   EvTvGamepadPillKeycap(
                                     label: isDs5 ? 'L1' : 'LB',
-                                    minWidthDu: 56,
+                                    minWidthDu: 58,
                                   ),
-                                  SizedBox(width: scale.px4k(14)),
+                                  SizedBox(width: scale.dp(7)),
                                   EvTvGamepadPillKeycap(
                                     label: isDs5 ? 'R1' : 'RB',
-                                    minWidthDu: 56,
+                                    minWidthDu: 58,
                                   ),
                                 ],
                               ),
                               label: '翻页',
                             ),
-                            SizedBox(height: scale.px4k(6)),
+                            SizedBox(height: scale.px4k(16)),
                             bindingRow(
                               key: const Key('ev_tv_gamepad_guide_row_stick'),
                               badge: const EvTvGamepadPillKeycap(
                                 label: '左摇杆',
-                                minWidthDu: 112,
+                                minWidthDu: 123,
                               ),
                               label: '移动焦点',
                             ),
@@ -462,8 +481,8 @@ class _EvTvGamepadGuideModalState extends State<EvTvGamepadGuideModal> {
                         return AnimatedContainer(
                           duration: EvDurations.fast,
                           curve: EvCurves.out,
-                          height: scale.dp(66),
-                          padding: EdgeInsets.symmetric(horizontal: scale.dp(30)),
+                          height: scale.px4k(120),
+                          padding: EdgeInsets.symmetric(horizontal: scale.px4k(52)),
                           decoration: BoxDecoration(
                             color: bg,
                             borderRadius: BorderRadius.circular(999),
@@ -484,6 +503,8 @@ class _EvTvGamepadGuideModalState extends State<EvTvGamepadGuideModal> {
                                 '知道了',
                                 maxLines: 1,
                                 softWrap: false,
+                                strutStyle: _evenStrut(scale.type.body),
+                                textHeightBehavior: _kEvenSingleLineTextHeightBehavior,
                                 style: theme.bodyStyle(
                                   scale.type.body,
                                   fontWeight: FontWeight.w600,
@@ -552,9 +573,20 @@ class _EvTvGamepadDisconnectToastState extends State<EvTvGamepadDisconnectToast>
         : const Color.fromRGBO(0, 0, 0, 0.42);
     final subtitle = widget.visible ? widget.subtitle : _lastSubtitle;
 
+    final subtitleColor = tokens.isPaper
+        ? tokens.inkMuted
+        : const Color.fromRGBO(255, 255, 255, 0.65);
+
     final pill = RepaintBoundary(
-      child: DecoratedBox(
+      child: Container(
         key: const Key('ev_tv_gamepad_disconnect_toast_pill'),
+        height: scale.px4k(124),
+        padding: EdgeInsets.fromLTRB(
+          scale.px4k(40),
+          0,
+          scale.px4k(52),
+          0,
+        ),
         decoration: BoxDecoration(
           color: tokens.solid,
           borderRadius: BorderRadius.circular(999),
@@ -570,49 +602,50 @@ class _EvTvGamepadDisconnectToastState extends State<EvTvGamepadDisconnectToast>
             ),
           ],
         ),
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: scale.dp(26),
-            vertical: scale.dp(14),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              CustomPaint(
-                key: const Key('ev_tv_gamepad_disconnect_icon'),
-                size: Size.square(scale.px4k(60)),
-                painter: _GamepadDisconnectedIconPainter(color: tokens.ink),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            CustomPaint(
+              key: const Key('ev_tv_gamepad_disconnect_icon'),
+              size: Size.square(scale.px4k(60)),
+              painter: _GamepadDisconnectedIconPainter(
+                color: tokens.ink,
+                backgroundColor: tokens.solid,
               ),
-              SizedBox(width: scale.dp(14)),
+            ),
+            SizedBox(width: scale.px4k(26)),
+            Text(
+              '手柄已断开',
+              key: const Key('ev_tv_gamepad_disconnect_title'),
+              maxLines: 1,
+              softWrap: false,
+              strutStyle: _evenStrut(scale.type.body),
+              textHeightBehavior: _kEvenSingleLineTextHeightBehavior,
+              style: theme.bodyStyle(
+                scale.type.body,
+                fontWeight: FontWeight.w600,
+                color: tokens.ink,
+                height: 1.0,
+              ),
+            ),
+            if (subtitle.isNotEmpty) ...[
+              SizedBox(width: scale.px4k(36)),
               Text(
-                '手柄已断开',
-                key: const Key('ev_tv_gamepad_disconnect_title'),
+                subtitle,
+                key: const Key('ev_tv_gamepad_disconnect_subtitle'),
                 maxLines: 1,
                 softWrap: false,
+                strutStyle: _evenStrut(scale.type.aux),
+                textHeightBehavior: _kEvenSingleLineTextHeightBehavior,
                 style: theme.bodyStyle(
-                  scale.type.body,
-                  fontWeight: FontWeight.w600,
-                  color: tokens.ink,
-                  height: 1.1,
+                  scale.type.aux,
+                  color: subtitleColor,
+                  height: 1.0,
                 ),
               ),
-              if (subtitle.isNotEmpty) ...[
-                SizedBox(width: scale.dp(14)),
-                Text(
-                  subtitle,
-                  key: const Key('ev_tv_gamepad_disconnect_subtitle'),
-                  maxLines: 1,
-                  softWrap: false,
-                  style: theme.bodyStyle(
-                    scale.type.aux,
-                    color: tokens.inkMuted,
-                    height: 1.1,
-                  ),
-                ),
-              ],
             ],
-          ),
+          ],
         ),
       ),
     );
@@ -769,9 +802,13 @@ class _GamepadWireframePainter extends CustomPainter {
 }
 
 class _GamepadDisconnectedIconPainter extends CustomPainter {
-  const _GamepadDisconnectedIconPainter({required this.color});
+  const _GamepadDisconnectedIconPainter({
+    required this.color,
+    required this.backgroundColor,
+  });
 
   final Color color;
+  final Color backgroundColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -816,11 +853,18 @@ class _GamepadDisconnectedIconPainter extends CustomPainter {
       ..close();
     canvas.drawPath(body, paint);
 
-    // Diagonal disconnect slash
+    // Diagonal disconnect slash with background knockout gap
+    final gapPaint = Paint()
+      ..color = backgroundColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4.2 * s
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(Offset(3 * sx, 3 * sy), Offset(21 * sx, 21 * sy), gapPaint);
     canvas.drawLine(Offset(3 * sx, 3 * sy), Offset(21 * sx, 21 * sy), paint);
   }
 
   @override
   bool shouldRepaint(_GamepadDisconnectedIconPainter oldDelegate) =>
-      oldDelegate.color != color;
+      oldDelegate.color != color ||
+      oldDelegate.backgroundColor != backgroundColor;
 }

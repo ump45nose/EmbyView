@@ -606,7 +606,7 @@ class EvTvShellHostState extends State<EvTvShellHost> {
         child: Center(child: EvTvConnectionBanner(event: _notice!, onDismiss: () { if (mounted) setState(() => _notice = null); })),
       ),
       Positioned(
-        left: scale.safeHorizontal, right: scale.safeHorizontal, top: scale.dp(88),
+        left: scale.safeHorizontal, right: scale.safeHorizontal, top: scale.px4k(270),
         child: IgnorePointer(
           child: Center(
             child: EvTvGamepadDisconnectToast(

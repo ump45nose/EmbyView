@@ -112,11 +112,27 @@ class EvTheme extends ThemeExtension<EvTheme> {
   String get displayName => isPaper ? '纸面' : '影院';
 
   List<String> get sansFallback => isPaper
-      ? const ['PingFang SC', 'Hiragino Sans GB', 'SF Pro Text', 'Roboto']
-      : const ['SF Pro Text', 'PingFang SC', 'Helvetica Neue', 'Roboto'];
+      ? const [
+          'PingFang SC',
+          'Hiragino Sans GB',
+          'SF Pro Text',
+          'Segoe UI',
+          'Microsoft YaHei UI',
+          'Microsoft YaHei',
+          'Roboto',
+        ]
+      : const [
+          'SF Pro Text',
+          'PingFang SC',
+          'Helvetica Neue',
+          'Segoe UI',
+          'Microsoft YaHei UI',
+          'Microsoft YaHei',
+          'Roboto',
+        ];
   List<String> get serifFallback => isPaper
-      ? const ['Songti SC', 'Noto Serif CJK SC', 'Georgia']
-      : const ['Iowan Old Style', 'Songti SC', 'Noto Serif SC', 'Georgia'];
+      ? const ['Songti SC', 'Noto Serif CJK SC', 'Georgia', 'Microsoft YaHei UI', 'SimSun']
+      : const ['Iowan Old Style', 'Songti SC', 'Noto Serif SC', 'Georgia', 'Microsoft YaHei UI', 'SimSun'];
   List<String> get displayFallback => isPaper ? serifFallback : sansFallback;
 
   Color get anime => zoneColor(0);
@@ -141,9 +157,12 @@ class EvTheme extends ThemeExtension<EvTheme> {
     _ => accent,
   };
 
+  static const Locale _kZhCnLocale = Locale('zh', 'CN');
+
   TextStyle displayStyle(double fontSize, {Color? color, double? height}) =>
       TextStyle(
         fontFamily: displayFamily, fontFamilyFallback: displayFallback,
+        locale: _kZhCnLocale,
         fontSize: fontSize, fontWeight: displayWeight,
         letterSpacing: fontSize * displayLetterSpacingEm,
         color: color ?? ink, height: height,
@@ -152,6 +171,7 @@ class EvTheme extends ThemeExtension<EvTheme> {
 
   TextStyle shelfStyle(double fontSize, {Color? color}) => TextStyle(
     fontFamily: shelfFamily, fontFamilyFallback: sansFallback,
+    locale: _kZhCnLocale,
     fontSize: fontSize, fontWeight: shelfWeight,
     letterSpacing: fontSize * -0.01, color: color ?? ink,
     decoration: TextDecoration.none,
@@ -164,6 +184,7 @@ class EvTheme extends ThemeExtension<EvTheme> {
     double? height,
   }) => TextStyle(
     fontFamily: sansFamily, fontFamilyFallback: sansFallback,
+    locale: _kZhCnLocale,
     fontSize: fontSize, fontWeight: fontWeight,
     color: color ?? ink, height: height,
     decoration: TextDecoration.none,
@@ -177,6 +198,7 @@ class EvTheme extends ThemeExtension<EvTheme> {
     double? height,
   }) => TextStyle(
     fontFamily: serifFamily, fontFamilyFallback: serifFallback,
+    locale: _kZhCnLocale,
     fontSize: fontSize, fontWeight: fontWeight, fontStyle: fontStyle,
     color: color ?? ink, height: height,
     decoration: TextDecoration.none,

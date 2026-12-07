@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
@@ -41,7 +43,7 @@ class _StartupScreenState extends State<StartupScreen>
   String? _embyServerName;
 
   bool get _useEmbyViewSplash {
-    if (!PlatformDetection.isMacOS) return false;
+    if (!isEmbyViewPlatform) return false;
     try {
       final servers = GetIt.instance<ServerRepository>().servers;
       return servers.every((s) => s.serverType == ServerType.emby);
@@ -111,7 +113,13 @@ class _StartupScreenState extends State<StartupScreen>
 
     await serverRepo.loadStoredServers();
 
-    if (PlatformDetection.isMacOS && mounted) {
+    Future<EmbyViewEntry>? prewarmEntry;
+    if (isEmbyViewPlatform) {
+      prewarmEntry = ensureMoonfinEmbyViewEntry();
+      unawaited(prewarmEntry.then<void>((_) {}, onError: (_, _) {}));
+    }
+
+    if (isEmbyViewPlatform && mounted) {
       final lastId = authPrefs.savedLastServerId;
       final candidate = (lastId.isNotEmpty ? serverRepo.getServer(lastId) : null) ??
           serverRepo.servers
@@ -132,7 +140,7 @@ class _StartupScreenState extends State<StartupScreen>
           : serverRepo.getServer(session.activeServerId!);
       if (isEmbyViewPlatform &&
           activeServer?.serverType == ServerType.emby) {
-        await ensureMoonfinEmbyViewEntry();
+        await (prewarmEntry ?? ensureMoonfinEmbyViewEntry());
         if (mounted) context.go(embyViewHomePath);
       } else if (mounted) {
         context.go(Destinations.home);
@@ -200,14 +208,16 @@ class _StartupScreenState extends State<StartupScreen>
         }
       }
 
-      await _waitForNetworkSettle();
+      if (!GetIt.instance<ConnectivityService>().canReachServer) {
+        await _waitForNetworkSettle();
+      }
       if (!mounted) return;
       final activeServer = session.activeServerId == null
           ? null
           : serverRepo.getServer(session.activeServerId!);
       if (isEmbyViewPlatform &&
           activeServer?.serverType == ServerType.emby) {
-        final entry = await ensureMoonfinEmbyViewEntry();
+        final entry = await (prewarmEntry ?? ensureMoonfinEmbyViewEntry());
         if (!mounted) return;
         final chooseUser =
             entry.services.preferences.current.chooseUserOnStartup;
