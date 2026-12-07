@@ -1,9 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
-import 'package:moonfin/embyview/data/build_info.dart';
-import 'package:moonfin/embyview/data/diagnostics_exporter.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
 import 'package:moonfin/embyview/subtitles/ai/subtitle_ai.dart' show isSubtitleTranslationMetered;
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
@@ -13,14 +12,13 @@ import 'package:moonfin/embyview/ui/tv/settings/ev_tv_settings_widgets.dart';
 /// 6. Subtitles & SMB/NAS directory pane (`subs`).
 class EvTvSubtitlesSettingsPane extends StatefulWidget {
   const EvTvSubtitlesSettingsPane({
-    super.key, required this.services, required this.prefs, required this.mediaStatus, required this.onGuard, required this.onStatusChanged,
+    super.key, required this.logic, this.voice, required this.prefs, required this.mediaStatus,
   });
 
-  final EmbyViewServices services;
+  final SettingsLogic logic;
+  final VoiceInput? voice;
   final LocalPreferences prefs;
   final MediaFolderStatus mediaStatus;
-  final EvTvSettingsGuard onGuard;
-  final ValueChanged<MediaFolderStatus> onStatusChanged;
 
   @override
   State<EvTvSubtitlesSettingsPane> createState() => _EvTvSubtitlesSettingsPaneState();
@@ -34,8 +32,7 @@ class _EvTvSubtitlesSettingsPaneState extends State<EvTvSubtitlesSettingsPane> {
   late final _nasDirCtrl = TextEditingController(text: widget.mediaStatus.smb?.directory ?? '');
   final _verifyItemCtrl = TextEditingController();
   bool _busy = false;
-  MediaDirectoryVerification? _verify;
-  String? _verifiedItemTitle, _verifyNote;
+  String? _verifyNote;
 
   String _initialHost() {
     final s = widget.mediaStatus.smb;
@@ -54,128 +51,77 @@ class _EvTvSubtitlesSettingsPaneState extends State<EvTvSubtitlesSettingsPane> {
     }
   }
 
-  (String, int) _parseHostPort(String raw) {
-    final t = raw.trim().replaceFirst(RegExp(r'^smb://', caseSensitive: false), ''), parts = t.split(':');
-    final p = parts.length == 2 ? int.tryParse(parts[1]) : null;
-    return (p != null && p > 0 && p <= 65535) ? (parts[0].trim(), p) : (t, 445);
-  }
-
-  void _update(LocalPreferences next) => unawaited(widget.onGuard(() => widget.services.preferences.update(next)));
+  void _update(LocalPreferences Function(LocalPreferences) patch) => unawaited(widget.logic.update(patch));
 
   Future<void> _saveSmb() async {
-    final (host, port) = _parseHostPort(_hostCtrl.text);
-    final share = _shareCtrl.text.trim(), embyRoot = _embyRootCtrl.text.trim();
-    if (host.isEmpty || share.isEmpty || embyRoot.isEmpty) {
-      setState(() => _verifyNote = '请填写 NAS 地址、共享文件夹和 Emby 媒体路径。');
-      return;
-    }
     setState(() {
       _busy = true;
       _verifyNote = null;
     });
-    final cfg = SmbMediaFolderConfig(host: host, port: port, share: share, embyRoot: embyRoot, directory: _nasDirCtrl.text.trim());
-    await widget.onGuard(() async {
-      final st = await widget.services.preferences.configureSmbMediaFolder(cfg, username: _userCtrl.text.trim(), password: _passCtrl.text);
-      widget.onStatusChanged(st);
-      if (mounted) {
-        setState(() {
-          _verify = null;
-          _verifiedItemTitle = null;
-          _passCtrl.clear();
-        });
+    final ok = await widget.logic.configureSmb(
+      host: _hostCtrl.text,
+      share: _shareCtrl.text,
+      embyRoot: _embyRootCtrl.text,
+      directory: _nasDirCtrl.text,
+      username: _userCtrl.text,
+      password: _passCtrl.text,
+    );
+    if (!mounted) return;
+    final err = ok ? null : widget.logic.state.error;
+    if (!ok) widget.logic.clearNotice();
+    setState(() {
+      _busy = false;
+      if (ok) {
+        _passCtrl.clear();
+      } else {
+        _verifyNote = err;
       }
-    }, successNotice: 'NAS 字幕配置已保存');
-    if (mounted) setState(() => _busy = false);
+    });
   }
 
   Future<void> _verifySmb() async {
-    final subs = widget.services.subtitles, data = widget.services.data;
-    if (subs == null) {
-      setState(() => _verifyNote = '字幕服务暂不可用，无法验证目录。');
-      return;
-    }
     setState(() {
       _busy = true;
       _verifyNote = '正在验证 NAS 字幕目录读写…';
     });
-    try {
-      String? itemId = _verifyItemCtrl.text.trim();
-      String? title;
-      if (itemId.isEmpty) {
-        if (data == null) {
-          setState(() {
-            _busy = false;
-            _verifyNote = '片库服务暂不可用，请手动输入影片 ID。';
-          });
-          return;
-        }
-        final home = await data.home(seriesSort: widget.prefs.seriesSort);
-        if (home.continueWatching.isNotEmpty) {
-          itemId = home.continueWatching.first.target.itemId;
-          title = home.continueWatching.first.card.title;
-        } else {
-          final first = [
-            for (final r in home.recommendations) r.card, ...?home.recentMovies?.items, ...?home.series?.items, ...?home.anime?.items,
-            ...?home.documentaries?.items,
-          ].firstOrNull;
-          itemId = first?.id;
-          title = first?.title;
-        }
-      }
-      if (!mounted) return;
-      if (itemId == null || itemId.isEmpty) {
-        setState(() {
-          _busy = false;
-          _verifyNote = '片库里暂时没有可用于验证的影片。';
-        });
-        return;
-      }
-      final res = await subs.verifyMediaDirectory(itemId);
-      if (!mounted) return;
-      setState(() {
-        _verify = res;
-        _verifiedItemTitle = title;
-        _verifyNote = null;
-        _busy = false;
-      });
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _verifyNote = e is EmbyViewFailure ? e.reason : '验证 NAS 媒体目录失败。';
-        });
-      }
-    }
+    await widget.logic.verifyMediaFolder(itemId: _verifyItemCtrl.text);
+    if (!mounted) return;
+    final err = widget.logic.state.error;
+    if (err != null) widget.logic.clearNotice();
+    setState(() {
+      _busy = false;
+      _verifyNote = err;
+    });
   }
 
   Future<void> _clearSmb() async {
     setState(() => _busy = true);
-    final ok = await widget.onGuard(() => widget.services.preferences.clearSmbMediaFolder(), successNotice: '已清除 NAS 字幕配置');
+    final ok = await widget.logic.clearSmb();
     if (ok && mounted) {
       _hostCtrl.clear();
       _shareCtrl.clear();
       _userCtrl.clear();
       _passCtrl.clear();
       _nasDirCtrl.clear();
-      setState(() {
-        _verify = null;
-        _verifiedItemTitle = null;
-        _verifyNote = null;
-      });
+      setState(() => _verifyNote = null);
     }
     if (mounted) setState(() => _busy = false);
   }
 
   void _toggleExamTag(ExamTag tag) {
-    final next = Set<ExamTag>.from(widget.prefs.learningFocusTags);
-    next.contains(tag) ? next.remove(tag) : next.add(tag);
-    _update(widget.prefs.copyWith(learningFocusTags: next));
+    _update((p) {
+      final next = Set<ExamTag>.from(p.learningFocusTags);
+      next.contains(tag) ? next.remove(tag) : next.add(tag);
+      return p.copyWith(learningFocusTags: next);
+    });
   }
 
   void _toggleSource(SubtitleSource src) {
-    final next = Set<SubtitleSource>.from(widget.prefs.subtitleSources);
-    next.contains(src) ? next.remove(src) : next.add(src);
-    _update(widget.prefs.copyWith(subtitleSources: next));
+    _update((p) {
+      final next = Set<SubtitleSource>.from(p.subtitleSources);
+      next.contains(src) ? next.remove(src) : next.add(src);
+      return p.copyWith(subtitleSources: next);
+    });
   }
 
   @override
@@ -187,7 +133,9 @@ class _EvTvSubtitlesSettingsPaneState extends State<EvTvSubtitlesSettingsPane> {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvTvScale.of(context), act = EvTvScope.maybeOf(context)?.reportActivity;
-    final voice = widget.services.voice, st = widget.mediaStatus, v = _verify;
+    final state = widget.logic.state;
+    final voice = widget.voice, st = widget.mediaStatus, v = state.verification;
+    final verifiedTitle = state.verifiedItemTitle;
     final autoDesc = switch (widget.prefs.subtitleAutoMode) {
       SubtitleAutoMode.always => '起播与读取 NAS 字幕时，按下方首选语言自动打开字幕', SubtitleAutoMode.foreignOnly => '仅当播放音轨为外语时自动打开字幕，母语音轨保持关闭',
       SubtitleAutoMode.off => '起播时不自动打开字幕，仍可在播放器内手动选择',
@@ -205,7 +153,7 @@ class _EvTvSubtitlesSettingsPaneState extends State<EvTvSubtitlesSettingsPane> {
         (v != null
             ? [
                 if (v.mappedDirectory?.isNotEmpty == true) '映射目录 ${v.mappedDirectory}', v.readable ? '可读' : '不可读', v.writable ? '可写' : '不可写',
-                if (_verifiedItemTitle?.isNotEmpty == true && v.failure == null) '用《$_verifiedItemTitle》验证通过',
+                if (verifiedTitle?.isNotEmpty == true && v.failure == null) '用《$verifiedTitle》验证通过',
                 if (v.failure != null) '失败：${v.failure!.reason}',
               ].join(' · ')
             : (st.reason?.isNotEmpty == true ? st.reason! : '电视直接连 NAS 读写片子同目录字幕（片名.zh.ass）'));
@@ -225,7 +173,7 @@ class _EvTvSubtitlesSettingsPaneState extends State<EvTvSubtitlesSettingsPane> {
             EvTvSettingsRow(
               title: '自动加载字幕', subtitle: autoDesc,
               trailing: EvTvSettingsSegmented<SubtitleAutoMode>(
-                value: widget.prefs.subtitleAutoMode, onChanged: (m) => _update(widget.prefs.copyWith(subtitleAutoMode: m)),
+                value: widget.prefs.subtitleAutoMode, onChanged: (m) => _update((p) => p.copyWith(subtitleAutoMode: m)),
                 options: const [
                   EvTvSegmentOption(key: Key('ev_tv_sub_auto_always'), value: SubtitleAutoMode.always, label: '自动匹配'),
                   EvTvSegmentOption(key: Key('ev_tv_sub_auto_foreign'), value: SubtitleAutoMode.foreignOnly, label: '仅外语'),
@@ -237,7 +185,7 @@ class _EvTvSubtitlesSettingsPaneState extends State<EvTvSubtitlesSettingsPane> {
               title: '首选语言', subtitle: '按顺序匹配内封、Emby 外挂与 NAS 字幕：${widget.prefs.subtitleLanguages.map(subtitleLanguageLabel).join(' → ')}',
               bottom: EvTvSettingsLanguageEditor(
                 keyPrefix: 'ev_tv_sub_lang', languages: widget.prefs.subtitleLanguages, options: defaultSubtitleLanguageOptions,
-                labelFor: subtitleLanguageLabel, allowEmpty: false, onChanged: (next) => _update(widget.prefs.copyWith(subtitleLanguages: next)),
+                labelFor: subtitleLanguageLabel, allowEmpty: false, onChanged: (next) => unawaited(widget.logic.setLanguages(next, subtitles: true)),
               ),
             ),
           ],
@@ -261,7 +209,7 @@ class _EvTvSubtitlesSettingsPaneState extends State<EvTvSubtitlesSettingsPane> {
             EvTvSettingsToggleRow(
               key: const Key('ev_tv_learning_auto_save'), title: '点词自动加入生词本', subtitle: '点击或确认选词查释义时自动收藏到生词本',
               value: widget.prefs.learningAutoSaveWord,
-              onToggle: () => _update(widget.prefs.copyWith(learningAutoSaveWord: !widget.prefs.learningAutoSaveWord)),
+              onToggle: () => _update((p) => p.copyWith(learningAutoSaveWord: !p.learningAutoSaveWord)),
             ),
           ],
         ),
@@ -342,18 +290,19 @@ class _EvTvSubtitlesSettingsPaneState extends State<EvTvSubtitlesSettingsPane> {
 /// 7. AI subtitles pane (`ai`) — TV omits local Whisper ASR (`supportsLocalAsr == false`).
 class EvTvAiSettingsPane extends StatefulWidget {
   const EvTvAiSettingsPane({
-    super.key, required this.services, required this.prefs, required this.configuredSecrets, required this.loadingSecrets, required this.usage,
-    required this.loadingUsage, required this.jobs, required this.onGuard, required this.onSaveSecret, required this.onCancelJob,
-    this.onFallbackFocus,
+    super.key, required this.logic, this.voice, required this.subtitlesAvailable, required this.prefs, required this.configuredSecrets,
+    required this.loadingSecrets, required this.usage, required this.loadingUsage, required this.jobs,
+    required this.onSaveSecret, required this.onCancelJob, this.onFallbackFocus,
   });
 
-  final EmbyViewServices services;
+  final SettingsLogic logic;
+  final VoiceInput? voice;
+  final bool subtitlesAvailable;
   final LocalPreferences prefs;
   final Set<SecretKind> configuredSecrets;
   final bool loadingSecrets, loadingUsage;
   final AiUsage? usage;
   final List<SeasonJob> jobs;
-  final EvTvSettingsGuard onGuard;
   final Future<bool> Function(SecretKind kind, String? value) onSaveSecret;
   final Future<void> Function(String jobId) onCancelJob;
   final VoidCallback? onFallbackFocus;
@@ -385,29 +334,25 @@ class _EvTvAiSettingsPaneState extends State<EvTvAiSettingsPane> {
 
   Future<void> _saveEndpoint() async {
     final url = _urlCtrl.text.trim(), model = _modelCtrl.text.trim();
-    if (parseTranslationBaseUrl(url) == null) {
-      setState(() => _urlError = '请输入有效的 OpenAI 兼容接口地址（http/https）。');
-      return;
-    }
     setState(() => _urlError = null);
-    await widget.onGuard(
-      () => widget.services.preferences.update(
-        widget.prefs.copyWith(translationBaseUrl: url, translationModel: model.isNotEmpty ? model : defaultTranslationModel),
-      ), successNotice: '已保存翻译服务配置',
-    );
+    final ok = await widget.logic.saveTranslation(url, model.isNotEmpty ? model : defaultTranslationModel);
+    if (!mounted) return;
+    if (!ok) {
+      final err = widget.logic.state.error ?? '请输入有效的翻译服务地址';
+      widget.logic.clearNotice();
+      setState(() => _urlError = err);
+    }
   }
 
   Future<void> _applyCustomBudget() async {
-    final raw = _budgetCtrl.text.trim().replaceFirst(RegExp(r'^\$'), '');
-    final parsed = double.tryParse(raw);
-    if (parsed == null || !parsed.isFinite || parsed < 0 || parsed > 1000000) {
-      setState(() => _budgetError = '请输入有效的美元金额');
-      return;
-    }
     setState(() => _budgetError = null);
-    await widget.onGuard(
-      () => widget.services.preferences.update(widget.prefs.copyWith(monthlyBudgetMicros: (parsed * 1000000).round())), successNotice: '已更新每月预算',
-    );
+    final ok = await widget.logic.saveBudget(_budgetCtrl.text);
+    if (!mounted) return;
+    if (!ok) {
+      final err = widget.logic.state.error ?? '请输入有效的美元金额';
+      widget.logic.clearNotice();
+      setState(() => _budgetError = err);
+    }
   }
 
   @override
@@ -418,7 +363,7 @@ class _EvTvAiSettingsPaneState extends State<EvTvAiSettingsPane> {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvTvScale.of(context), act = EvTvScope.maybeOf(context)?.reportActivity;
-    final subsAvailable = widget.services.subtitles != null;
+    final subsAvailable = widget.subtitlesAvailable;
     final u = widget.usage;
     final budget = u?.budgetMicros ?? widget.prefs.monthlyBudgetMicros;
     final used = u?.usedMicros;
@@ -449,11 +394,11 @@ class _EvTvAiSettingsPaneState extends State<EvTvAiSettingsPane> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   EvTvVoiceTextField(
-                    key: const Key('ev_tv_ai_base_url'), voice: widget.services.voice, controller: _urlCtrl, label: '接口地址',
+                    key: const Key('ev_tv_ai_base_url'), voice: widget.voice, controller: _urlCtrl, label: '接口地址',
                     hintText: defaultTranslationBaseUrl, onActivity: act,
                   ), SizedBox(height: scale.dp(14)),
                   EvTvVoiceTextField(
-                    key: const Key('ev_tv_ai_model'), voice: widget.services.voice, controller: _modelCtrl, label: '翻译模型',
+                    key: const Key('ev_tv_ai_model'), voice: widget.voice, controller: _modelCtrl, label: '翻译模型',
                     hintText: defaultTranslationModel, onActivity: act,
                   ), SizedBox(height: scale.dp(14)),
                   Align(
@@ -468,7 +413,7 @@ class _EvTvAiSettingsPaneState extends State<EvTvAiSettingsPane> {
             ),
             EvTvSettingsSecretRow(
               keyPrefix: 'ev_tv_ai_key', title: '翻译密钥', subtitle: '仅存本机钥匙串，不回显明文', kind: SecretKind.openAi,
-              configured: widget.configuredSecrets.contains(SecretKind.openAi), loading: widget.loadingSecrets, voice: widget.services.voice,
+              configured: widget.configuredSecrets.contains(SecretKind.openAi), loading: widget.loadingSecrets, voice: widget.voice,
               onSave: widget.onSaveSecret,
             ),
           ],
@@ -482,7 +427,7 @@ class _EvTvAiSettingsPaneState extends State<EvTvAiSettingsPane> {
                 value: _budgetPresets.contains(widget.prefs.monthlyBudgetMicros) ? widget.prefs.monthlyBudgetMicros : null,
                 onChanged: (v) {
                   setState(() => _budgetError = null);
-                  unawaited(widget.onGuard(() => widget.services.preferences.update(widget.prefs.copyWith(monthlyBudgetMicros: v))));
+                  unawaited(widget.logic.update((p) => p.copyWith(monthlyBudgetMicros: v)));
                 },
                 options: [
                   for (final p in _budgetPresets)
@@ -498,7 +443,7 @@ class _EvTvAiSettingsPaneState extends State<EvTvAiSettingsPane> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   EvTvVoiceTextField(
-                    key: const Key('ev_tv_ai_budget_input'), voice: widget.services.voice, controller: _budgetCtrl, hintText: '30',
+                    key: const Key('ev_tv_ai_budget_input'), voice: widget.voice, controller: _budgetCtrl, hintText: '30',
                     onActivity: act,
                   ), SizedBox(height: scale.dp(14)),
                   Align(
@@ -570,10 +515,10 @@ class _EvTvAiSettingsPaneState extends State<EvTvAiSettingsPane> {
 /// 8. Keychain secrets pane (`keys`).
 class EvTvKeysSettingsPane extends StatelessWidget {
   const EvTvKeysSettingsPane({
-    super.key, required this.services, required this.configuredSecrets, required this.loadingSecrets, required this.onSaveSecret,
+    super.key, this.voice, required this.configuredSecrets, required this.loadingSecrets, required this.onSaveSecret,
   });
 
-  final EmbyViewServices services;
+  final VoiceInput? voice;
   final Set<SecretKind> configuredSecrets;
   final bool loadingSecrets;
   final Future<bool> Function(SecretKind kind, String? value) onSaveSecret;
@@ -590,15 +535,15 @@ class EvTvKeysSettingsPane extends StatelessWidget {
           children: [
             EvTvSettingsSecretRow(
               keyPrefix: 'ev_tv_secret_openai', title: '翻译密钥（OpenAI 兼容）', subtitle: '用于 AI 字幕翻译与语境精讲，不回显明文', kind: SecretKind.openAi,
-              configured: configuredSecrets.contains(SecretKind.openAi), loading: loadingSecrets, voice: services.voice, onSave: onSaveSecret,
+              configured: configuredSecrets.contains(SecretKind.openAi), loading: loadingSecrets, voice: voice, onSave: onSaveSecret,
             ),
             EvTvSettingsSecretRow(
               keyPrefix: 'ev_tv_secret_assrt', title: '射手网 assrt', subtitle: '在线字幕检索（ASSRT Token）', kind: SecretKind.assrt,
-              configured: configuredSecrets.contains(SecretKind.assrt), loading: loadingSecrets, voice: services.voice, onSave: onSaveSecret,
+              configured: configuredSecrets.contains(SecretKind.assrt), loading: loadingSecrets, voice: voice, onSave: onSaveSecret,
             ),
             EvTvSettingsSecretRow(
               keyPrefix: 'ev_tv_secret_opensubtitles', title: 'OpenSubtitles', subtitle: '在线字幕检索（API Key）', kind: SecretKind.openSubtitles,
-              configured: configuredSecrets.contains(SecretKind.openSubtitles), loading: loadingSecrets, voice: services.voice,
+              configured: configuredSecrets.contains(SecretKind.openSubtitles), loading: loadingSecrets, voice: voice,
               onSave: onSaveSecret,
             ),
           ],
@@ -609,36 +554,15 @@ class EvTvKeysSettingsPane extends StatelessWidget {
 }
 
 /// 9. About pane (`about`).
-class EvTvAboutSettingsPane extends StatefulWidget {
-  const EvTvAboutSettingsPane({super.key, this.buildInfo = EvBuildInfo.current, this.diagnosticsExporter = const EvDiagnosticsExporter()});
+class EvTvAboutSettingsPane extends StatelessWidget {
+  const EvTvAboutSettingsPane({super.key, required this.state});
 
-  final EvBuildInfo buildInfo;
-  final EvDiagnosticsExporter diagnosticsExporter;
-
-  @override
-  State<EvTvAboutSettingsPane> createState() => _EvTvAboutSettingsPaneState();
-}
-
-class _EvTvAboutSettingsPaneState extends State<EvTvAboutSettingsPane> {
-  int? _recentLogBytes;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_loadLogSize());
-  }
-
-  Future<void> _loadLogSize() async {
-    try {
-      final bytes = await widget.diagnosticsExporter.estimateRecentLogsBytes();
-      if (mounted) setState(() => _recentLogBytes = bytes);
-    } catch (_) { if (mounted) setState(() => _recentLogBytes = 0); }
-  }
+  final SettingsState state;
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvTvScale.of(context);
-    final logText = _recentLogBytes == null ? '计算中…' : EvDiagnosticsExporter.formatByteSize(_recentLogBytes!);
+    final info = state.buildInfo;
     return Column(
       key: const Key('ev_tv_settings_pane_about'), crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -656,14 +580,14 @@ class _EvTvAboutSettingsPaneState extends State<EvTvAboutSettingsPane> {
                       children: [
                         Text('EmbyView', style: theme.displayStyle(scale.type.title, color: theme.ink)), SizedBox(height: scale.dp(8)),
                         Text(
-                          widget.buildInfo.formattedVersion, key: const Key('ev_tv_about_version'),
+                          info.formattedVersion, key: const Key('ev_tv_about_version'),
                           style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w600, color: theme.ink2),
                         ), SizedBox(height: scale.dp(6)),
                         Text(
-                          '基于 ${widget.buildInfo.upstreamBase}（${widget.buildInfo.license}）', key: const Key('ev_tv_about_upstream'),
+                          '基于 ${info.upstreamBase}（${info.license}）', key: const Key('ev_tv_about_upstream'),
                           style: theme.bodyStyle(scale.type.body, color: theme.ink2),
                         ), SizedBox(height: scale.dp(6)),
-                        Text('开源仓库：${widget.buildInfo.sourceRepoUrl}', style: theme.bodyStyle(scale.type.aux, color: theme.ink3)),
+                        Text('开源仓库：${info.sourceRepoUrl}', style: theme.bodyStyle(scale.type.aux, color: theme.ink3)),
                       ],
                     ),
                   ),
@@ -677,7 +601,7 @@ class _EvTvAboutSettingsPaneState extends State<EvTvAboutSettingsPane> {
           children: [
             EvTvSettingsRow(
               key: const Key('ev_tv_about_diag_row'), title: '最近诊断日志', subtitle: '自动脱敏记录连接切换、起播与字幕状态，不含服务器地址与密钥',
-              trailing: evTvSettingsValueText(theme, scale, logText),
+              trailing: evTvSettingsValueText(theme, scale, state.formattedLogSize),
             ),
           ],
         ),

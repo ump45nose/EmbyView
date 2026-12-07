@@ -50,6 +50,7 @@ export 'settings_state.dart';
 final class SettingsLogic extends ChangeNotifier {
   SettingsLogic({
     required EmbyViewServices services,
+    bool actionNotices = false,
     EvBuildInfo buildInfo = EvBuildInfo.current,
     EvDiagnosticsExporter diagnosticsExporter = const EvDiagnosticsExporter(),
     Future<SettingsAsrStatus> Function()? readAsrStatus,
@@ -59,6 +60,8 @@ final class SettingsLogic extends ChangeNotifier {
     Future<({String path, String name})?> Function()? importBgm,
     Future<void> Function(String? currentPath)? clearBgm,
   }) : _services = services,
+       // ignore: prefer_initializing_formals
+       _actionNotices = actionNotices,
        _exporter = diagnosticsExporter,
        _readAsr = readAsrStatus,
        // ignore: prefer_initializing_formals
@@ -106,6 +109,7 @@ final class SettingsLogic extends ChangeNotifier {
   static const themeVolumeOptions = [0.2, 0.35, 0.6];
 
   final EmbyViewServices _services;
+  final bool _actionNotices;
   final EvDiagnosticsExporter _exporter;
   final Future<SettingsAsrStatus> Function()? _readAsr;
   final Future<void> Function()? _downloadAsr, _cancelAsr, _deleteAsr;
@@ -364,7 +368,6 @@ final class SettingsLogic extends ChangeNotifier {
             ),
           );
           _acceptPrefs(_prefs.current);
-          await refreshSecrets();
         },
         notice: '已保存翻译服务配置',
         persistAfterDispose: true,
@@ -375,15 +378,19 @@ final class SettingsLogic extends ChangeNotifier {
     }
   }
 
-  Future<bool> saveBudget(String raw) => _write(() async {
-    final v = double.tryParse(raw.trim().replaceFirst(RegExp(r'^\$'), ''));
-    if (v == null || !v.isFinite || v < 0 || v > 1000000) {
-      throw const EmbyViewFailure('请输入有效的美元金额');
-    }
-    await _prefs.update(
-      _prefs.current.copyWith(monthlyBudgetMicros: (v * 1000000).round()),
-    );
-  }, persistAfterDispose: true);
+  Future<bool> saveBudget(String raw) => _write(
+    () async {
+      final v = double.tryParse(raw.trim().replaceFirst(RegExp(r'^\$'), ''));
+      if (v == null || !v.isFinite || v < 0 || v > 1000000) {
+        throw const EmbyViewFailure('请输入有效的美元金额');
+      }
+      await _prefs.update(
+        _prefs.current.copyWith(monthlyBudgetMicros: (v * 1000000).round()),
+      );
+    },
+    notice: _actionNotices ? '已更新每月预算' : null,
+    persistAfterDispose: true,
+  );
 
   Future<void> refreshSecrets() async {
     if (_disposed) return;
@@ -450,8 +457,10 @@ final class SettingsLogic extends ChangeNotifier {
     }
   }
 
-  Future<bool> cancelJob(String id) =>
-      _write(() async => _services.subtitles?.cancelJob(id));
+  Future<bool> cancelJob(String id) => _write(
+    () async => _services.subtitles?.cancelJob(id),
+    notice: _actionNotices ? '已取消批量任务' : null,
+  );
 
   Future<void> refreshMediaFolder() async {
     if (_disposed) return;
@@ -684,26 +693,32 @@ final class SettingsLogic extends ChangeNotifier {
     await refreshZones();
   }, fallback: '删除分区失败，请重试。');
 
-  Future<bool> moveZone(int index, int delta) => _write(() async {
-    final ids = _state.displayedZones.map((z) => z.id).toList();
-    final target = index + delta;
-    if (index < 0 ||
-        index >= ids.length ||
-        target < 0 ||
-        target >= ids.length) {
-      return;
-    }
-    ids.insert(target, ids.removeAt(index));
-    await _prefs.reorderZones(ids);
-    _acceptPrefs(_prefs.current);
-    await refreshZones();
-  }, notice: '已更新分区顺序');
+  Future<bool> moveZone(int index, int delta) => _write(
+    () async {
+      final ids = _state.displayedZones.map((z) => z.id).toList();
+      final target = index + delta;
+      if (index < 0 ||
+          index >= ids.length ||
+          target < 0 ||
+          target >= ids.length) {
+        return;
+      }
+      ids.insert(target, ids.removeAt(index));
+      await _prefs.reorderZones(ids);
+      _acceptPrefs(_prefs.current);
+      await refreshZones();
+    },
+    notice: _actionNotices ? '已更新分区顺序' : null,
+  );
 
-  Future<bool> resetZones() => _write(() async {
-    await _prefs.resetZones();
-    _acceptPrefs(_prefs.current);
-    await refreshZones();
-  }, notice: '已恢复默认分区');
+  Future<bool> resetZones() => _write(
+    () async {
+      await _prefs.resetZones();
+      _acceptPrefs(_prefs.current);
+      await refreshZones();
+    },
+    notice: _actionNotices ? '已恢复默认分区' : null,
+  );
 
   Future<bool> saveServerAlias(String alias) => update((p) {
     final a = _accounts.snapshot;
@@ -749,32 +764,68 @@ final class SettingsLogic extends ChangeNotifier {
     } else {
       await _accounts.updateServerAddress(entry);
     }
-  }, fallback: '保存地址失败，请重试。');
+  },
+    notice: _actionNotices
+        ? (id == null ? '已添加服务器地址' : '已更新服务器地址')
+        : null,
+    fallback: '保存地址失败，请重试。',
+  );
 
-  Future<bool> moveAddress(int index, int delta) => _write(() async {
-    final ids = _state.addresses.map((a) => a.id).toList();
-    final target = index + delta;
-    if (index < 0 ||
-        index >= ids.length ||
-        target < 0 ||
-        target >= ids.length) {
-      return;
+  Future<bool> moveAddress(int index, int delta) => _write(
+    () async {
+      final ids = _state.addresses.map((a) => a.id).toList();
+      final target = index + delta;
+      if (index < 0 ||
+          index >= ids.length ||
+          target < 0 ||
+          target >= ids.length) {
+        return;
+      }
+      ids.insert(target, ids.removeAt(index));
+      await _accounts.reorderServerAddresses(ids);
+    },
+    notice: _actionNotices ? '已更新地址优先级' : null,
+  );
+  Future<bool> activateAddress(String id) => _write(
+    () => _accounts.activateServerAddress(id),
+    notice: _actionNotices ? '已切换活跃地址' : null,
+  );
+  Future<bool> removeAddress(String id) => _write(
+    () => _accounts.removeServerAddress(id),
+    notice: _actionNotices ? '已删除地址' : null,
+  );
+  Future<bool> retryConnection({bool silent = false}) => silent
+      ? _probeConnection()
+      : _write(_accounts.retryConnection, notice: '已重新检测服务器连接');
+
+  Future<bool> _probeConnection() async {
+    if (_disposed) return false;
+    try {
+      await _accounts.retryConnection();
+      if (!_disposed) _emit(_state.copyWith(account: _accounts.snapshot));
+      return true;
+    } catch (_) {
+      return false;
     }
-    ids.insert(target, ids.removeAt(index));
-    await _accounts.reorderServerAddresses(ids);
-  });
-  Future<bool> activateAddress(String id) =>
-      _write(() => _accounts.activateServerAddress(id));
-  Future<bool> removeAddress(String id) =>
-      _write(() => _accounts.removeServerAddress(id));
-  Future<bool> retryConnection() =>
-      _write(_accounts.retryConnection, notice: '已重新检测服务器连接');
-  Future<bool> switchProfile(String id) => _write(() async {
-    if (_accounts.snapshot.current?.id != id) await _accounts.switchTo(id);
-  });
+  }
+
+  Future<bool> switchProfile(String id) {
+    final name = _accounts.snapshot.profiles
+        .where((p) => p.id == id)
+        .firstOrNull
+        ?.displayName;
+    return _write(
+      () async {
+        if (_accounts.snapshot.current?.id != id) await _accounts.switchTo(id);
+      },
+      notice: _actionNotices && name != null ? '已切换到 $name' : null,
+    );
+  }
   Future<bool> signOut() => _write(_accounts.signOut);
-  Future<bool> removeAccount(String id) =>
-      _write(() => _accounts.removeLocalAccount(id));
+  Future<bool> removeAccount(String id) => _write(
+    () => _accounts.removeLocalAccount(id),
+    notice: _actionNotices ? '已移出本机账号' : null,
+  );
   Future<bool> removeServer() => _write(_accounts.removeCurrentServer);
 
   Future<bool> importBrowseBgm() async {

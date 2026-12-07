@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/data/build_info.dart';
 import 'package:moonfin/embyview/data/diagnostics_exporter.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
 import 'package:moonfin/embyview/subtitles/ai/local_subtitle_asr.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_sections.dart';
@@ -196,6 +197,38 @@ void main() {
     const asrChannel = MethodChannel('embyview/asr');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
+    SettingsLogic makeLogic({
+      EvBuildInfo buildInfo = EvBuildInfo.current,
+      EvDiagnosticsExporter diagnosticsExporter = const EvDiagnosticsExporter(),
+    }) {
+      const asr = LocalSubtitleAsr();
+      final logic = SettingsLogic(
+        services: EmbyViewServices(
+          preferences: _FakeAboutPrefs(),
+          accounts: _FakeAboutAccounts(),
+        ),
+        buildInfo: buildInfo,
+        diagnosticsExporter: diagnosticsExporter,
+        readAsrStatus: () async {
+          final s = await asr.modelStatus();
+          return (
+            phase: switch (s.state) {
+              AsrModelState.notDownloaded => SettingsAsrPhase.notDownloaded,
+              AsrModelState.downloading => SettingsAsrPhase.downloading,
+              AsrModelState.ready => SettingsAsrPhase.ready,
+              AsrModelState.failed => SettingsAsrPhase.failed,
+            },
+            receivedBytes: s.receivedBytes,
+            totalBytes: s.totalBytes,
+            error: s.error,
+          );
+        },
+      );
+      addTearDown(logic.dispose);
+      logic.load();
+      return logic;
+    }
+
     tearDown(() => messenger.setMockMethodCallHandler(asrChannel, null));
 
     testWidgets('renders real version, ASR state, log size, export & source actions in both themes', (
@@ -225,21 +258,19 @@ void main() {
       for (final mode in [ThemeMode.cinema, ThemeMode.paper]) {
         exported = false;
         openedUri = null;
+        final logic = makeLogic(
+          buildInfo: const EvBuildInfo(version: '1.0.0', commit: '615880f'),
+          diagnosticsExporter: exporter,
+        );
         await tester.pumpWidget(
           _wrap(
             mode,
             SingleChildScrollView(
               child: EvAboutSettingsPane(
-                buildInfo: const EvBuildInfo(version: '1.0.0', commit: '615880f'),
-                diagnosticsExporter: exporter,
+                logic: logic,
                 onExportDiagnostics: () async {
                   exported = true;
-                  return const EvDiagnosticsExportResult(
-                    path: '/tmp/EmbyView-diagnostics.log',
-                    byteCount: 2560,
-                    fileCount: 1,
-                    entryCount: 1,
-                  );
+                  return '已导出脱敏日志（2.5 KB）：/tmp/EmbyView-diagnostics.log';
                 },
                 onOpenSourceUrl: (uri) async => openedUri = uri,
               ),
@@ -292,7 +323,7 @@ void main() {
         _wrap(
           ThemeMode.paper,
           SingleChildScrollView(
-            child: EvAboutSettingsPane(diagnosticsExporter: exporter),
+            child: EvAboutSettingsPane(logic: makeLogic(diagnosticsExporter: exporter)),
           ),
         ),
       );
@@ -318,7 +349,7 @@ void main() {
           SingleChildScrollView(
             child: EvAboutSettingsPane(
               key: const ValueKey('failed_about'),
-              diagnosticsExporter: exporter,
+              logic: makeLogic(diagnosticsExporter: exporter),
             ),
           ),
         ),
@@ -363,7 +394,7 @@ void main() {
         _wrap(
           ThemeMode.cinema,
           SingleChildScrollView(
-            child: EvAboutSettingsPane(diagnosticsExporter: exporter),
+            child: EvAboutSettingsPane(logic: makeLogic(diagnosticsExporter: exporter)),
           ),
         ),
       );
@@ -380,4 +411,26 @@ void main() {
       expect(sizeWidget.data, isNot('计算中…'));
     });
   });
+}
+
+class _FakeAboutPrefs extends Fake implements EmbyViewPreferences {
+  @override
+  LocalPreferences get current => const LocalPreferences();
+
+  @override
+  Stream<LocalPreferences> get changes => const Stream.empty();
+
+  @override
+  Future<Set<SecretKind>> configuredSecrets() async => const {};
+
+  @override
+  Future<MediaFolderStatus> mediaFolderStatus() async => current.mediaFolder;
+}
+
+class _FakeAboutAccounts extends Fake implements EmbyViewAccounts {
+  @override
+  AccountSnapshot get snapshot => const AccountSnapshot(phase: AccountPhase.signedOut);
+
+  @override
+  Stream<AccountSnapshot> get changes => const Stream.empty();
 }

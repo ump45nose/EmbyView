@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
@@ -11,13 +12,12 @@ import 'package:moonfin/embyview/ui/tv/settings/ev_tv_settings_widgets.dart';
 
 /// 2. Appearance & screensaver pane (`look`), aligned with `b12-settings-look-paper.png`.
 class EvTvLookSettingsPane extends StatelessWidget {
-  const EvTvLookSettingsPane({super.key, required this.services, required this.prefs, required this.onGuard});
+  const EvTvLookSettingsPane({super.key, required this.logic, required this.prefs});
 
-  final EmbyViewServices services;
+  final SettingsLogic logic;
   final LocalPreferences prefs;
-  final EvTvSettingsGuard onGuard;
 
-  void _update(LocalPreferences next) => unawaited(onGuard(() => services.preferences.update(next)));
+  void _update(LocalPreferences Function(LocalPreferences) patch) => unawaited(logic.update(patch));
 
   @override
   Widget build(BuildContext context) {
@@ -47,19 +47,19 @@ class EvTvLookSettingsPane extends StatelessWidget {
                     Expanded(
                       child: _ThemePreviewCard(
                         key: const Key('ev_tv_theme_cinema'), mode: ThemeMode.cinema, selected: prefs.theme == ThemeMode.cinema, title: '影院',
-                        subtitle: '深色舞台、毛玻璃、整幅剧照铺满', onSelect: () => _update(prefs.copyWith(theme: ThemeMode.cinema)),
+                        subtitle: '深色舞台、毛玻璃、整幅剧照铺满', onSelect: () => _update((p) => p.copyWith(theme: ThemeMode.cinema)),
                       ),
                     ), SizedBox(width: scale.dp(16)),
                     Expanded(
                       child: _ThemePreviewCard(
                         key: const Key('ev_tv_theme_paper'), mode: ThemeMode.paper, selected: prefs.theme == ThemeMode.paper, title: '纸面',
-                        subtitle: '暖白纸面、衬线标题、简笔画图标', onSelect: () => _update(prefs.copyWith(theme: ThemeMode.paper)),
+                        subtitle: '暖白纸面、衬线标题、简笔画图标', onSelect: () => _update((p) => p.copyWith(theme: ThemeMode.paper)),
                       ),
                     ), SizedBox(width: scale.dp(16)),
                     Expanded(
                       child: _ThemePreviewCard(
                         key: const Key('ev_tv_theme_auto'), mode: ThemeMode.automatic, selected: prefs.theme == ThemeMode.automatic, title: '昼夜自动',
-                        subtitle: '早 7 点到晚 7 点用纸面，其余时间用影院', onSelect: () => _update(prefs.copyWith(theme: ThemeMode.automatic)),
+                        subtitle: '早 7 点到晚 7 点用纸面，其余时间用影院', onSelect: () => _update((p) => p.copyWith(theme: ThemeMode.automatic)),
                       ),
                     ),
                   ],
@@ -74,7 +74,7 @@ class EvTvLookSettingsPane extends StatelessWidget {
             EvTvSettingsRow(
               title: '导航样式', subtitle: '图标：平时只显示图标，当前页展开名称',
               trailing: EvTvSettingsSegmented<NavigationStyle>(
-                value: prefs.navigation, onChanged: (v) => _update(prefs.copyWith(navigation: v)),
+                value: prefs.navigation, onChanged: (v) => _update((p) => p.copyWith(navigation: v)),
                 options: const [
                   EvTvSegmentOption(key: Key('ev_tv_nav_style_icon'), value: NavigationStyle.icon, label: '图标'),
                   EvTvSegmentOption(key: Key('ev_tv_nav_style_both'), value: NavigationStyle.iconAndText, label: '图标 + 文字'),
@@ -90,7 +90,7 @@ class EvTvLookSettingsPane extends StatelessWidget {
             EvTvSettingsRow(
               title: '番剧、剧集两排的顺序', subtitle: '默认最近添加，新番和新剧一入库就排在最前',
               trailing: EvTvSettingsSegmented<ShelfSort>(
-                value: prefs.seriesSort, onChanged: (v) => _update(prefs.copyWith(seriesSort: v)),
+                value: prefs.seriesSort, onChanged: (v) => _update((p) => p.copyWith(seriesSort: v)),
                 options: const [
                   EvTvSegmentOption(key: Key('ev_tv_home_sort_added'), value: ShelfSort.added, label: '最近添加'),
                   EvTvSegmentOption(key: Key('ev_tv_home_sort_score'), value: ShelfSort.score, label: '评分最高'),
@@ -105,12 +105,12 @@ class EvTvLookSettingsPane extends StatelessWidget {
           children: [
             EvTvSettingsToggleRow(
               key: const Key('ev_tv_saver_enabled_toggle'), title: '启用片库屏保', subtitle: '无操作一段时间后轮播片库剧照与时钟', value: prefs.screensaverEnabled,
-              onToggle: () => _update(prefs.copyWith(screensaverEnabled: !prefs.screensaverEnabled)),
+              onToggle: () => _update((p) => p.copyWith(screensaverEnabled: !p.screensaverEnabled)),
             ),
             EvTvSettingsRow(
               title: '屏保等待时间', subtitle: '修改后立即生效',
               trailing: EvTvSettingsSegmented<Duration>(
-                value: prefs.screensaverDelay, onChanged: (d) => _update(prefs.copyWith(screensaverDelay: d)),
+                value: prefs.screensaverDelay, onChanged: (d) => _update((p) => p.copyWith(screensaverDelay: d)),
                 options: const [
                   EvTvSegmentOption(key: Key('ev_tv_saver_delay_1m'), value: Duration(minutes: 1), label: '1 分钟'),
                   EvTvSegmentOption(key: Key('ev_tv_saver_delay_3m'), value: Duration(minutes: 3), label: '3 分钟'),

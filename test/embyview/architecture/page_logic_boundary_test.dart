@@ -23,14 +23,6 @@ const _pending = <String, String>{
   'tv/wall/ev_tv_wall_page.dart': '分区墙',
   'zone/ev_zone_page.dart': '分区',
   'tv/home/ev_tv_zone_page.dart': '分区',
-  // 设置
-  'settings/ev_settings_page.dart': '设置',
-  'settings/ev_zone_editor.dart': '设置',
-  'settings/ev_settings_sections.dart': '设置（版本信息、诊断导出）',
-  'tv/settings/ev_tv_settings_page.dart': '设置',
-  'tv/settings/ev_tv_settings_account_pane.dart': '设置',
-  'tv/settings/ev_tv_settings_sub_ai_panes.dart': '设置（版本信息、诊断导出）',
-  'tv/settings/ev_tv_settings_zone_editor.dart': '设置',
   // TV QA 验收入口
   'tv/qa/ev_tv_qa.dart': 'TV QA 验收入口',
   // 外壳：登录态路由、退出、播完刷新、背景音乐、屏保

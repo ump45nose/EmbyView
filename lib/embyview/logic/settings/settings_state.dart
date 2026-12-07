@@ -78,6 +78,9 @@ final class SettingsState {
   final String? asrError;
   String? get translationOrigin =>
       parseTranslationBaseUrl(prefs.translationBaseUrl)?.origin;
+  String get formattedLogSize => recentLogBytes == null
+      ? '计算中…'
+      : EvDiagnosticsExporter.formatByteSize(recentLogBytes!);
   bool get hasMissingSecrets =>
       secretsLoaded &&
       ((prefs.subtitleSources.contains(SubtitleSource.assrt) &&
