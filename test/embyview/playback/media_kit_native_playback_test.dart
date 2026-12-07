@@ -641,6 +641,40 @@ void main() {
       expect(cues.single.cue?.secondaryText, '首句在屏字幕');
       expect(cues.single.cue?.start, const Duration(seconds: 5));
     });
+
+    test('native subtitle suppression also hides secondary-sub-visibility across setSecondarySubtitle and restores on disable', () async {
+      final port = MediaKitNativePlayback(backend);
+      addTearDown(port.dispose);
+
+      player.native.properties['track-list'] =
+          '[{"id":1,"type":"sub","external":false,"codec":"subrip"},'
+          '{"id":2,"type":"sub","external":false,"codec":"subrip"}]';
+      port.configureNextSource(sourceGeneration: 11);
+      await backend.play('https://example.test/video.mkv');
+
+      await backend.setSecondarySubtitle(embeddedTrackId: 2);
+      expect(player.native.properties['secondary-sid'], '2');
+      expect(player.native.properties['secondary-sub-visibility'], 'yes');
+
+      await port.setLearningSubtitleCapture(enabled: true, hideNative: true);
+      expect(player.native.properties['sub-visibility'], 'no');
+      expect(player.native.properties['secondary-sub-visibility'], 'no');
+
+      // Re-selecting a secondary track while suppressed must keep native secondary hidden.
+      await backend.setSecondarySubtitle(embeddedTrackId: 1);
+      expect(player.native.properties['secondary-sid'], '1');
+      expect(player.native.properties['secondary-sub-visibility'], 'no');
+
+      // Disabling suppression restores both primary and active secondary visibility.
+      await port.setLearningSubtitleCapture(enabled: false, hideNative: false);
+      expect(player.native.properties['sub-visibility'], 'yes');
+      expect(player.native.properties['secondary-sub-visibility'], 'yes');
+
+      // Clearing secondary subtitle hides secondary-sub-visibility again.
+      await backend.setSecondarySubtitle();
+      expect(player.native.properties['secondary-sid'], 'no');
+      expect(player.native.properties['secondary-sub-visibility'], 'no');
+    });
   });
 
   group('C3.3 audio outputs, settings launch, and capability flags', () {

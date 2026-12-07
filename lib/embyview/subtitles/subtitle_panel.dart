@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import '../data/diagnostics_exporter.dart';
 import '../embyview.dart';
 import '../playback/playback_subtitle_input.dart';
+import '../playback/source_resolution.dart' show is115MediaHost;
 import '../playback/track_selection.dart';
 import 'ai/subtitle_ai.dart';
 import 'audio/subtitle_audio.dart';
@@ -76,6 +77,18 @@ class BoundSubtitlePanel implements SubtitlePanel {
   SubtitleSnapshot snapshot = const SubtitleSnapshot(generation: 0);
   @override
   Stream<SubtitleSnapshot> get changes => _changes.stream;
+
+  static bool _isRemoteOrStrmSource(PlaybackSubtitleSource source) {
+    final itemPath = (source.itemFilePath ?? '').trim().toLowerCase();
+    final mediaPath = (source.mediaSourceFilePath ?? '').trim().toLowerCase();
+    if (itemPath.endsWith('.strm') ||
+        mediaPath.endsWith('.strm') ||
+        mediaPath.startsWith('http://') ||
+        mediaPath.startsWith('https://')) {
+      return true;
+    }
+    return is115MediaHost(source.address.host);
+  }
 
   void _refresh() {
     if (_closing != null) return;
@@ -168,6 +181,8 @@ class BoundSubtitlePanel implements SubtitlePanel {
             (track.id == play.selectedSubtitleId ||
                 track.id == play.secondarySubtitleId ||
                 scope.hasNas && track.source == PlaybackTrackSource.embyExternal) &&
+            !(track.source == PlaybackTrackSource.embedded &&
+                _isRemoteOrStrmSource(scope.source)) &&
             !scope.retained.containsKey(track.id) &&
             !scope.documents.containsKey(track.id)) {
           unawaited(_document(scope, track.id));

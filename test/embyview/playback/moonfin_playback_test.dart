@@ -31,9 +31,15 @@ class _Backend extends PlayerBackend implements AetherBackend {
   final starts = <Duration>[];
   final seeks = <Duration>[];
   final positions = StreamController<Duration>.broadcast();
+  final durations = StreamController<Duration>.broadcast();
+  final completed = StreamController<bool>.broadcast();
   bool emitPositions = false;
   @override
   Stream<Duration> get positionStream => positions.stream;
+  @override
+  Stream<Duration> get durationStream => durations.stream;
+  @override
+  Stream<bool> get completedStream => completed.stream;
   final subtitlePicks = <(int, String?)>[];
   final secondaryPicks = <(int?, String?)>[];
   final secondaryOpenSelections = <Object?>[];
@@ -81,9 +87,9 @@ class _Backend extends PlayerBackend implements AetherBackend {
     #playbackSpeed => 1.0,
     #supportsRuntimeTrackSelection => runtimeTracks,
     #canRenderBitmapSubtitles => true,
-    #positionStream || #durationStream || #bufferStream => const Stream<Duration>.empty(),
+    #bufferStream => const Stream<Duration>.empty(),
     #downloadSpeedStream => const Stream<int?>.empty(),
-    #playingStream || #bufferingStream || #completedStream || #subtitleLoadingStream => const Stream<bool>.empty(),
+    #playingStream || #bufferingStream || #subtitleLoadingStream => const Stream<bool>.empty(),
     #remoteCommandStream => const Stream<Map<String, dynamic>>.empty(),
     #getDeviceProfile => <String, dynamic>{},
     #waitForTracksReady ||
@@ -2577,6 +2583,105 @@ void main() {
     await session.selectSubtitle(null);
     expect(session.snapshot.stats!.subtitleTitle, isNull);
     expect(session.snapshot.stats!.subtitleSource, isNull);
+
+    await session.close();
+  });
+
+  test('open consumes prepared 115 redirect so mid-playback starvation re-resolution fetches a fresh address', () async {
+    var now = DateTime.utc(2026, 1, 1, 0, 0, 0);
+    final backend = _Backend();
+    final manager = PlaybackManager()..setBackend(backend);
+    manager.clock = () => now;
+    final native = _Native(backend);
+    final client = _Client();
+    var redirects = 0;
+    final adapter = MoonfinPlaybackAdapter(
+      manager: manager,
+      client: client,
+      native: native,
+      audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(
+        request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.115.com/${++redirects}?t=$redirects')),
+      ),
+    );
+    addTearDown(() async {
+      await adapter.dispose();
+      await native.events.close();
+      await backend.durations.close();
+      await backend.completed.close();
+      manager.dispose();
+    });
+
+    await adapter.prepare('movie');
+    expect(redirects, 1);
+
+    final session = adapter.open(const PlayTarget(itemId: 'movie'));
+    await pumpEventQueue(times: 30);
+    expect(redirects, 1);
+    expect(backend.urls, ['https://cdn.115.com/1?t=1']);
+    final openTiming = adapter.diagnostics.records.lastWhere((t) => t.event == 'resolved');
+    expect(openTiming.cacheHit, isTrue);
+
+    backend.durations.add(const Duration(minutes: 30));
+    backend.at = const Duration(minutes: 5);
+    backend.positions.add(const Duration(minutes: 5));
+    await pumpEventQueue(times: 10);
+    now = now.add(const Duration(seconds: 10));
+    backend.completed.add(true);
+    await pumpEventQueue(times: 40);
+
+    expect(redirects, 2);
+    expect(backend.urls, ['https://cdn.115.com/1?t=1', 'https://cdn.115.com/2?t=2']);
+    final recoveredTiming = adapter.diagnostics.records.lastWhere((t) => t.event == 'resolved');
+    expect(recoveredTiming.cacheHit, isFalse);
+
+    await session.close();
+  });
+
+  test('direct-play embedded secondary subtitle ignores extraction DeliveryUrl and does not reopen', () async {
+    final backend = _Backend(), client = _Client();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend);
+    client.playbackApi.subtitles = [
+      for (final (index, language) in [(15, 'eng'), (16, 'jpn')])
+        {
+          'Type': 'Subtitle',
+          'Index': index,
+          'Language': language,
+          'Codec': 'subrip',
+          'IsExternal': false,
+          'IsTextSubtitleStream': true,
+          'SupportsExternalStream': true,
+          'DeliveryMethod': 'External',
+          'DeliveryUrl': '/Videos/movie/source/Subtitles/$index/Stream.srt',
+        },
+    ];
+    final adapter = MoonfinPlaybackAdapter(
+      manager: manager,
+      client: client,
+      native: native,
+      audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(
+        request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.115.com/file')),
+      ),
+    );
+    addTearDown(() async {
+      await adapter.dispose();
+      await native.events.close();
+      await backend.completed.close();
+      manager.dispose();
+    });
+
+    final session = adapter.open(const PlayTarget(itemId: 'movie', preferredSubtitleStreamIndex: 15));
+    await pumpEventQueue(times: 30);
+    final gen = session.snapshot.generation;
+    expect(backend.urls, hasLength(1));
+
+    await session.selectSecondarySubtitle('$gen:16');
+    expect(session.snapshot.generation, gen);
+    expect(backend.urls, hasLength(1));
+    expect(session.snapshot.secondarySubtitleId, '$gen:16');
+    expect(backend.secondaryPicks.last, (2, null));
 
     await session.close();
   });

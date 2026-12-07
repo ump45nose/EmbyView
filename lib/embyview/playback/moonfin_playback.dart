@@ -74,6 +74,7 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
       user: _user,
       userAgent: userAgent,
       prefetchEnabled: prefetch115,
+      consumeCachedRedirect: true,
       onResolved: _resolved,
       onError: _resolutionError,
     );
@@ -1758,8 +1759,9 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
     } else if (previousSecondaryIndex != null) {
       final delivery = _manager.secondarySubtitleDelivery(previousSecondaryIndex);
       if (delivery != null) {
+        final externalUrl = delivery.embeddedTrackId != null ? null : delivery.url;
         await _owner.native.backend.setSecondarySubtitle(
-          embeddedTrackId: delivery.embeddedTrackId, url: delivery.url, codec: delivery.codec, language: delivery.language);
+          embeddedTrackId: delivery.embeddedTrackId, url: externalUrl, codec: delivery.codec, language: delivery.language);
         _checkSubtitleGeneration(newGeneration);
         _secondaryStreamId = '$newGeneration:$previousSecondaryIndex';
       }
@@ -1806,13 +1808,14 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
         if (delivery == null) {
           throw const EmbyViewFailure('此字幕暂不可叠加。', retryable: true);
         }
-        if (delivery.url case final url?) {
+        final externalUrl = delivery.embeddedTrackId != null ? null : delivery.url;
+        if (externalUrl != null) {
           generation = await _ensureMountedSidecar(
-            (url: url, title: null, language: delivery.language, codec: delivery.codec),
+            (url: externalUrl, title: null, language: delivery.language, codec: delivery.codec),
             generation, () => _subtitleChoice == selectionRevision);
         }
         await _owner.native.backend.setSecondarySubtitle(
-          embeddedTrackId: delivery.embeddedTrackId, url: delivery.url,
+          embeddedTrackId: delivery.embeddedTrackId, url: externalUrl,
           codec: delivery.codec, language: delivery.language,
         );
       }

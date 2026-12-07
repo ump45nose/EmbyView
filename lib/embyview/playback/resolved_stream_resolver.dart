@@ -27,6 +27,7 @@ class EmbyViewStreamResolver extends MediaStreamResolver {
     required this.user,
     required this.userAgent,
     this.prefetchEnabled = true,
+    this.consumeCachedRedirect = false,
     this.onResolved,
     this.onError,
   }) : assert(server != null || serverUrl != null, 'Either server or serverUrl is required.'),
@@ -40,6 +41,7 @@ class EmbyViewStreamResolver extends MediaStreamResolver {
   final String user;
   final String userAgent;
   bool prefetchEnabled;
+  final bool consumeCachedRedirect;
   ResolvedSourceCallback? onResolved;
   SourceResolutionErrorCallback? onError;
   final _keys = <StreamResolutionResult, PlaybackSourceKey>{};
@@ -99,6 +101,7 @@ class EmbyViewStreamResolver extends MediaStreamResolver {
       if (prefetchEnabled || freshAddress) {
         try {
           address = await cache.resolve(key, source, headers: result.requestHeaders);
+          if (consumeCachedRedirect) cache.invalidate(key);
         } catch (error) {
           onError?.call(mediaItem, error, source, remote: true);
           rethrow;

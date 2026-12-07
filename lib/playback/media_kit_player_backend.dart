@@ -260,6 +260,11 @@ class MediaKitPlayerBackend extends PlayerBackend
   String get _effectivePrimarySubVisibility =>
       (_subtitlesDisabled || _embyViewSuppressNativeSubtitles) ? 'no' : 'yes';
 
+  String get _effectiveSecondarySubVisibility =>
+      (!_secondarySubtitleRequested || _embyViewSuppressNativeSubtitles)
+      ? 'no'
+      : 'yes';
+
   Future<void> setEmbyViewNativeSubtitlesSuppressed(bool suppressed) async {
     _embyViewSuppressNativeSubtitles = suppressed;
     if (_isDisposed) return;
@@ -270,6 +275,14 @@ class MediaKitPlayerBackend extends PlayerBackend
       'sub-visibility',
       _effectivePrimarySubVisibility,
     );
+    await _nativeSetProperty(
+      native,
+      'secondary-sub-visibility',
+      _effectiveSecondarySubVisibility,
+    );
+    if (!suppressed && _secondarySubtitleRequested) {
+      await _refreshStackedSecondaryPosition(force: true);
+    }
   }
 
   bool get _primaryUsesTopFallback =>
@@ -985,6 +998,11 @@ class MediaKitPlayerBackend extends PlayerBackend
         'sub-visibility',
         _effectivePrimarySubVisibility,
       );
+      await _nativeSetProperty(
+        native,
+        'secondary-sub-visibility',
+        _effectiveSecondarySubVisibility,
+      );
       // PlayerConfiguration(libass: false) initializes mpv with sub-ass=no,
       // which strips ASS styling on desktop, so always turn it back on.
       await _nativeSetProperty(native, 'sub-ass', 'yes');
@@ -1553,6 +1571,11 @@ class MediaKitPlayerBackend extends PlayerBackend
         native,
         'sub-visibility',
         _effectivePrimarySubVisibility,
+      );
+      await _nativeSetProperty(
+        native,
+        'secondary-sub-visibility',
+        _effectiveSecondarySubVisibility,
       );
       if (sid != null && sid != 'no') {
         await _nativeSetProperty(native, 'sid', sid);
@@ -2418,6 +2441,11 @@ class MediaKitPlayerBackend extends PlayerBackend
         'sub-visibility',
         _effectivePrimarySubVisibility,
       );
+      await _nativeSetProperty(
+        native,
+        'secondary-sub-visibility',
+        _effectiveSecondarySubVisibility,
+      );
       _didConfigureAppleMobileLibassFont = true;
     } catch (_) {}
   }
@@ -3280,6 +3308,9 @@ class MediaKitPlayerBackend extends PlayerBackend
     if (native is! NativePlayer) return;
     if (!_secondarySubtitleRequested) _lastPrimaryText = null;
     await _nativeSetProperty(native, 'secondary-sid', 'no');
+    if (!_secondarySubtitleRequested) {
+      await _nativeSetProperty(native, 'secondary-sub-visibility', 'no');
+    }
     if (!_isCurrentSecondarySubtitle(generation) ||
         _secondarySourceReadyGeneration != _playbackGeneration) {
       return;
@@ -3342,7 +3373,11 @@ class MediaKitPlayerBackend extends PlayerBackend
       return;
     }
     _pendingSecondarySubtitle = null;
-    await _nativeSetProperty(native, 'secondary-sub-visibility', 'yes');
+    await _nativeSetProperty(
+      native,
+      'secondary-sub-visibility',
+      _effectiveSecondarySubVisibility,
+    );
     await _refreshStackedSecondaryPosition(force: true);
     _subtitleDebug('secondary sid=$sid embedded=${ordinal != null}');
   }
@@ -3456,6 +3491,7 @@ class MediaKitPlayerBackend extends PlayerBackend
     }
     if (_isDisposed ||
         !_secondarySubtitleRequested ||
+        _embyViewSuppressNativeSubtitles ||
         !_secondaryPositionSupported) {
       return;
     }
