@@ -26,6 +26,16 @@ WallQuery query({
 MediaCard card(String id) =>
     MediaCard(id: id, kind: MediaKind.movie, title: id);
 
+class _Song implements PreviewRef {
+  const _Song(this.id);
+  @override
+  final String id;
+  @override
+  String get name => id;
+  @override
+  Duration? get duration => null;
+}
+
 class _Listing implements WallListing {
   _Listing(this.label);
   final String label;
@@ -53,6 +63,11 @@ class _Data implements EmbyViewData {
   final facets = <Completer<WallFacets>>[];
   final zoneRequests = <Completer<ZoneData>>[];
   final random = <Completer<MediaCard?>>[];
+  final zoneCatalogRequests = <Completer<List<ZoneTile>>>[];
+  final favoriteCalls = <(String, bool)>[];
+  final themeCalls = <String>[];
+  bool failNextFavorite = false;
+  ThemeMedia Function(String itemId)? themeBuilder;
   @override
   Future<WallListing> openWall(WallQuery q) {
     final c = Completer<WallListing>();
@@ -79,6 +94,28 @@ class _Data implements EmbyViewData {
     final c = Completer<MediaCard?>();
     random.add(c);
     return c.future;
+  }
+
+  @override
+  Future<List<ZoneTile>> zones() {
+    final c = Completer<List<ZoneTile>>();
+    zoneCatalogRequests.add(c);
+    return c.future;
+  }
+
+  @override
+  Future<void> setFavorite(String itemId, bool favorite) async {
+    favoriteCalls.add((itemId, favorite));
+    if (failNextFavorite) {
+      failNextFavorite = false;
+      throw StateError('favorite failed');
+    }
+  }
+
+  @override
+  Future<ThemeMedia> themeMedia(String itemId) async {
+    themeCalls.add(itemId);
+    return themeBuilder?.call(itemId) ?? const ThemeMedia();
   }
 
   @override
@@ -498,5 +535,83 @@ void main() {
     await retry;
     expect(logic.state.randomCard!.id, 'random');
     expect(logic.state.randomError, isNull);
+  });
+
+  test('WallLogic.loadZones returns catalog and falls back to empty on error or missing data', () async {
+    final logic = makeWall();
+    final first = logic.loadZones();
+    const tile = ZoneTile(id: 'movie', name: '电影', iconKey: 'nav_movie', colorSlot: 0, total: 10, unit: '部');
+    data.zoneCatalogRequests.single.complete(const [tile]);
+    expect(await first, const [tile]);
+
+    final failed = logic.loadZones();
+    data.zoneCatalogRequests.last.completeError(StateError('offline'));
+    expect(await failed, isEmpty);
+
+    final signedOut = WallLogic(
+      services: EmbyViewServices(preferences: prefs, accounts: _Accounts(), sessionId: 'out', data: null),
+      initialQuery: query(),
+    );
+    addTearDown(signedOut.dispose);
+    expect(await signedOut.loadZones(), isEmpty);
+  });
+
+  test('ZoneLogic.setFavorite returns true on success and false on failure without throwing', () async {
+    final logic = ZoneLogic(services: services, zoneId: 'movies');
+    addTearDown(logic.dispose);
+    expect(await logic.setFavorite('m1', true), isTrue);
+    expect(data.favoriteCalls, [('m1', true)]);
+
+    data.failNextFavorite = true;
+    expect(await logic.setFavorite('m1', false), isFalse);
+    expect(data.favoriteCalls, [('m1', true), ('m1', false)]);
+  });
+
+  test('ZoneLogic.themeSongFor resolves first song in movieTheme mode without notifying listeners', () async {
+    prefs.current = const LocalPreferences(browseBgmMode: BrowseBgmMode.movieTheme);
+    data.themeBuilder = (id) => ThemeMedia(
+      songs: [_Song('song_$id'), _Song('second_$id')],
+    );
+    final logic = ZoneLogic(services: services, zoneId: 'movies');
+    var notifications = 0;
+    logic.addListener(() => notifications++);
+
+    final song = await logic.themeSongFor('m1');
+    expect(song?.id, 'song_m1');
+    expect(data.themeCalls, ['m1']);
+    expect(notifications, 0);
+
+    prefs.current = const LocalPreferences(browseBgmMode: BrowseBgmMode.preset);
+    expect(await logic.themeSongFor('m2'), isNull);
+    expect(data.themeCalls, ['m1']);
+
+    prefs.current = const LocalPreferences(browseBgmMode: BrowseBgmMode.movieTheme);
+    data.themeBuilder = (_) => throw StateError('theme failed');
+    expect(await logic.themeSongFor('m3'), isNull);
+    expect(notifications, 0);
+
+    logic.dispose();
+    expect(await logic.themeSongFor('m4'), isNull);
+  });
+
+  test('keepPagesNear drains queued page nearest to focus center first', () async {
+    final logic = makeWall();
+    final listing = await initial(logic);
+    // Occupy all 3 concurrent slots (pages 0, 1, 2).
+    logic.requestPage(1);
+    logic.requestPage(2);
+    await tick();
+    expect(listing.calls.map((c) => c.$1).toList(), [0, 10, 20]);
+
+    // Queue pages 7, 8, 9 and focus page 9.
+    logic.requestPage(7);
+    logic.requestPage(8);
+    logic.requestPage(9);
+    logic.keepPagesNear(9, radius: 3);
+
+    // Release one in-flight slot -> page 9 (offset 90) must be dispatched first.
+    listing.finish(0);
+    await tick();
+    expect(listing.calls.map((c) => c.$1).toList(), [0, 10, 20, 90]);
   });
 }

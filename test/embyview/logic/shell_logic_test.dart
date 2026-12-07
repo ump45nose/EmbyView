@@ -682,8 +682,7 @@ void main() {
       addTearDown(music.dispose);
       f.data.themeAction = (id) async => ThemeMedia(songs: [_Song(id)]);
       await h.load();
-      await h.loadThemeSongs('home-hero');
-      expect(h.state.themeSong?.id, 'home-hero');
+      expect((await h.themeSongFor('home-hero'))?.id, 'home-hero');
       h.dispose();
       await music.select(card('zone-hero'));
       expect(music.state.song?.id, 'zone-hero');

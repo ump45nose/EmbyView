@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide ThemeMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/playback/playback_events.dart';
 import 'package:moonfin/embyview/ui/home/ev_hero.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/zone/ev_zone_page.dart';
@@ -372,6 +373,7 @@ class _ZoneHarness {
     required this.accounts,
     required this.data,
     required this.playback,
+    required this.playbackEvents,
     required this.stage,
     required this.immersion,
     required this.shell,
@@ -382,6 +384,7 @@ class _ZoneHarness {
   final _FakeAccounts accounts;
   final _FakeZoneDataService data;
   final _FakePlayback playback;
+  final PlaybackEventBus playbackEvents;
   final EvStageController stage;
   final Immersion immersion;
   final EvShellController shell;
@@ -391,6 +394,7 @@ class _ZoneHarness {
     immersion.dispose();
     stage.dispose();
     shell.dispose();
+    await playbackEvents.close();
     await prefs.close();
     await accounts.close();
   }
@@ -420,12 +424,14 @@ _ZoneHarness _createHarness({
         ),
   );
   final playback = _FakePlayback();
+  final playbackEvents = PlaybackEventBus();
   final services = EmbyViewServices(
     preferences: prefs,
     accounts: accounts,
     sessionId: sessionId,
     data: data,
     playback: playback,
+    playbackEvents: playbackEvents,
   );
   final stage = EvStageController();
   final immersion = Immersion(stage: stage, services: services);
@@ -440,6 +446,7 @@ _ZoneHarness _createHarness({
     accounts: accounts,
     data: data,
     playback: playback,
+    playbackEvents: playbackEvents,
     stage: stage,
     immersion: immersion,
     shell: shell,
@@ -511,10 +518,12 @@ void main() {
     addTearDown(h.dispose);
     await tester.pumpWidget(_wrapInScope(h, const EvZonePage(zoneId: 'movie', enableAnimations: false)));
     await tester.pumpAndSettle();
-    h.shell.notifyPlaybackEnded(EvPlaybackEnded('other-user', h.data, const [PlayTarget(itemId: 'movie')]));
+    final otherEvents = PlaybackEventBus();
+    addTearDown(otherEvents.close);
+    otherEvents.emit(const PlaybackEnded([PlayTarget(itemId: 'movie')]));
     await tester.pump();
     expect(calls, 1);
-    h.shell.notifyPlaybackEnded(EvPlaybackEnded(h.services.sessionId, h.data, const [PlayTarget(itemId: 'movie')]));
+    h.playbackEvents.emit(const PlaybackEnded([PlayTarget(itemId: 'movie')]));
     await tester.pump();
     expect(calls, 2);
     expect(find.byKey(const Key('ev_zone_skeletons')), findsNothing);

@@ -975,4 +975,60 @@ void main() {
     expect(find.byKey(const Key('ev_tv_home_row_zones')), findsOneWidget);
     expect(find.byKey(const Key('ev_tv_home_zone_movie')), findsOneWidget);
   });
+
+  testWidgets('EvTvBrowseThemeDriver.arm invalidates in-flight theme request from previous card', (tester) async {
+    final prefs = FakeTvPreferences(const LocalPreferences(browseBgmMode: BrowseBgmMode.movieTheme, themeMusic: true));
+    final accounts = FakeTvAccounts(), idle = FakeTvIdle();
+    final imm = _SpyImmersion();
+    final nav = EvTvNavController(idle: idle);
+    final themeCtrl = EvTvHomeThemeController();
+    addTearDown(() async {
+      themeCtrl.dispose();
+      nav.dispose();
+      await imm.close();
+      await prefs.close();
+      await accounts.close();
+      await idle.close();
+    });
+
+    final scope = EvTvScope(
+      services: EmbyViewServices(
+        preferences: prefs,
+        accounts: accounts,
+        sessionId: 'sess_theme_race',
+        immersion: imm,
+        idle: idle,
+      ),
+      nav: nav,
+      holdScroll: EvTvHoldScrollController(),
+      reportActivity: () {},
+      requestTopBarFocus: () {},
+      child: const SizedBox.shrink(),
+    );
+    addTearDown(scope.holdScroll.dispose);
+
+    final pendingA = Completer<PreviewRef?>();
+    final driver = EvTvBrowseThemeDriver(
+      controller: themeCtrl,
+      isActive: () => true,
+      scopeProvider: () => scope,
+      resolveThemeSong: (id) => id == 'card_a' ? pendingA.future : Future.value(const _FakePreviewRef('song_b', 'Song B')),
+    );
+    addTearDown(driver.stop);
+
+    const cardA = MediaCard(id: 'card_a', kind: MediaKind.movie, title: '电影 A');
+    const cardB = MediaCard(id: 'card_b', kind: MediaKind.movie, title: '电影 B');
+
+    // Arm A so its lookup is in flight.
+    driver.arm(cardA, delay: Duration.zero);
+    await tester.pump();
+    // Move focus to B before A's lookup resolves.
+    driver.arm(cardB, delay: const Duration(seconds: 10));
+    // A's stale lookup now resolves; it must NOT play A's song.
+    pendingA.complete(const _FakePreviewRef('song_a', 'Song A'));
+    await tester.pump();
+
+    expect(imm.playedThemes, isEmpty);
+    expect(themeCtrl.hasTheme, isFalse);
+  });
 }

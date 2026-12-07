@@ -14,12 +14,7 @@ final class HomeState {
     this.seriesSort = ShelfSort.added,
     required this.account,
     List<ZoneTile> zones = const [],
-    this.themeItemId,
-    List<PreviewRef> themeSongs = const [],
-    this.themeLoading = false,
-    this.usePresetBgm = false,
-  }) : zones = List.unmodifiable(zones),
-       themeSongs = List.unmodifiable(themeSongs);
+  }) : zones = List.unmodifiable(zones);
 
   final HomeData? home;
   final bool loading, emptyLibraries, stale;
@@ -27,11 +22,6 @@ final class HomeState {
   final ShelfSort seriesSort;
   final AccountSnapshot account;
   final List<ZoneTile> zones;
-
-  final String? themeItemId;
-  final List<PreviewRef> themeSongs;
-  final bool themeLoading, usePresetBgm;
-  PreviewRef? get themeSong => themeSongs.firstOrNull;
 
   bool get isConnectionFailure => error != null && connectionFailure(error!);
   bool get showingError => error != null && (home == null || emptyLibraries);
@@ -64,10 +54,6 @@ final class HomeState {
     ShelfSort? seriesSort,
     AccountSnapshot? account,
     List<ZoneTile>? zones,
-    Object? themeItemId = _keep,
-    List<PreviewRef>? themeSongs,
-    bool? themeLoading,
-    bool? usePresetBgm,
   }) => HomeState(
     home: identical(home, _keep) ? this.home : home as HomeData?,
     loading: loading ?? this.loading,
@@ -77,11 +63,5 @@ final class HomeState {
     seriesSort: seriesSort ?? this.seriesSort,
     account: account ?? this.account,
     zones: zones ?? this.zones,
-    themeItemId: identical(themeItemId, _keep)
-        ? this.themeItemId
-        : themeItemId as String?,
-    themeSongs: themeSongs ?? this.themeSongs,
-    themeLoading: themeLoading ?? this.themeLoading,
-    usePresetBgm: usePresetBgm ?? this.usePresetBgm,
   );
 }

@@ -1,6 +1,5 @@
 import '../../contracts/media.dart';
 import '../../contracts/preferences.dart';
-import '../../contracts/services.dart';
 
 /// The selected movie song (first in server order), or a request to resolve
 /// the configured preset. Preserve the full song list for the home snapshot.
@@ -49,13 +48,3 @@ final class BrowseMusicQuery {
     return BrowseMusicSelection(songs: songs, usePresetBgm: songs.isEmpty);
   }
 }
-
-/// Resolves browse music for [itemId] using the current services binding.
-Future<BrowseMusicSelection> resolveBrowseMusic(
-  EmbyViewServices services, {
-  required String? itemId,
-}) => BrowseMusicQuery(
-  data: services.data,
-  mode: services.preferences.current.browseBgmMode,
-  itemId: itemId,
-).resolve();

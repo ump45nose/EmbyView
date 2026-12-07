@@ -18,11 +18,6 @@ const _wiring = <String, String>{
 
 /// 待迁移：按页面逻辑分组，迁完一组就删掉对应条目。
 const _pending = <String, String>{
-  // 分区墙与分区
-  'wall/ev_wall_page.dart': '分区墙',
-  'tv/wall/ev_tv_wall_page.dart': '分区墙',
-  'zone/ev_zone_page.dart': '分区',
-  'tv/home/ev_tv_zone_page.dart': '分区',
   // 外壳：登录态路由、退出、播完刷新、背景音乐、屏保
   'shell/ev_shell.dart': '外壳',
   'shell/ev_player.dart': '外壳',
