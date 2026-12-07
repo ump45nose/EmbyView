@@ -33,6 +33,7 @@ class _Data implements EmbyViewData {
   final List<String> calls;
   Future<HomeData> Function()? request;
   Future<ThemeMedia> Function(String)? themeRequest;
+  Future<void> Function(String, bool)? favoriteRequest;
   HomeData result = _home('one');
   final sorts = <ShelfSort>[];
   @override
@@ -54,6 +55,12 @@ class _Data implements EmbyViewData {
     return themeRequest == null
         ? const ThemeMedia()
         : await themeRequest!(itemId);
+  }
+
+  @override
+  Future<void> setFavorite(String itemId, bool favorite) async {
+    calls.add('fav:$itemId:$favorite');
+    if (favoriteRequest != null) await favoriteRequest!(itemId, favorite);
   }
 
   @override
@@ -465,6 +472,171 @@ void main() {
       expect(logic.state, same(before));
       expect(cache.cachedHomeFor(f.services()), isNull);
       expect(f.calls, ['home']);
+    },
+  );
+
+  test(
+    'setVisible(false) preserves cache and skips reload on return unless invalidated while hidden',
+    () async {
+      final f = _Fixture(), cache = HomeCache(), logic = f.logic(cache: cache);
+      await logic.load();
+      expect(f.calls, ['home']);
+      expect(cache.cachedHomeFor(f.services()), isNotNull);
+
+      // Hide and return with no events: cache stays intact, zero extra loads.
+      logic.setVisible(false);
+      expect(logic.state.stale, isFalse);
+      expect(cache.cachedHomeFor(f.services()), isNotNull);
+      logic.setVisible(true);
+      await _settle();
+      expect(f.calls, ['home']);
+      expect(cache.cachedHomeFor(f.services()), isNotNull);
+
+      // Hide, receive multiple playback events, then return: exactly 1 load.
+      logic.setVisible(false);
+      f.data.result = _home('after hidden playback');
+      f.events.emit();
+      f.events.emit();
+      await _settle();
+      expect(f.calls, ['home']);
+      expect(logic.state.stale, isTrue);
+      expect(cache.cachedHomeFor(f.services()), isNull);
+      logic.setVisible(true);
+      await _settle();
+      expect(f.calls, ['home', 'home']);
+      expect(logic.state.stale, isFalse);
+      expect(logic.state.home, same(f.data.result));
+      expect(cache.cachedHomeFor(f.services()), same(f.data.result));
+    },
+  );
+
+  test(
+    'load(allowFailover: false) skips probeAndFailover on network failure',
+    () async {
+      final f = _Fixture(), logic = f.logic();
+      f.prefs.current = const LocalPreferences(autoSwitchServerAddress: true);
+      f.accounts.failover = Uri.parse('https://backup.example.test');
+      f.data.request = () async => throw _network;
+      await logic.load(allowFailover: false);
+      expect(f.calls, ['home']);
+      expect(logic.state.showingError, isTrue);
+    },
+  );
+
+  test(
+    'setFavorite returns bool without throwing and invalidates cache on success',
+    () async {
+      final f = _Fixture(), cache = HomeCache(), logic = f.logic(cache: cache);
+      await logic.load();
+      expect(cache.cachedHomeFor(f.services()), isNotNull);
+
+      final ok = await logic.setFavorite('m1', true);
+      expect(ok, isTrue);
+      expect(cache.cachedHomeFor(f.services()), isNull);
+
+      await logic.load();
+      expect(cache.cachedHomeFor(f.services()), isNotNull);
+      f.data.favoriteRequest = (_, _) async => throw _network;
+      final failed = await logic.setFavorite('m1', false);
+      expect(failed, isFalse);
+      expect(cache.cachedHomeFor(f.services()), isNotNull);
+    },
+  );
+
+  test(
+    'hidden data change invalidates in-flight home request so stale result cannot write state or cache',
+    () async {
+      final f = _Fixture(), cache = HomeCache(), logic = f.logic(cache: cache);
+      final inFlight = Completer<HomeData>();
+      f.data.request = () => inFlight.future;
+      final firstLoad = logic.load();
+
+      // Hide while load is in flight, then change seriesSort preference.
+      logic.setVisible(false);
+      f.prefs.change(f.prefs.current.copyWith(seriesSort: ShelfSort.score));
+      expect(logic.state.stale, isTrue);
+      expect(logic.state.seriesSort, ShelfSort.score);
+
+      // Late old response must not overwrite state or populate cache.
+      f.data.request = null;
+      f.data.result = _home('fresh score');
+      inFlight.complete(_home('stale added'));
+      await firstLoad;
+      await _settle();
+      expect(logic.state.home, isNull);
+      expect(cache.cachedHomeFor(f.services()), isNull);
+      expect(f.calls, ['home']);
+
+      // Returning visible triggers exactly one fresh load with score sort.
+      logic.setVisible(true);
+      await _settle();
+      expect(f.calls, ['home', 'home']);
+      expect(f.data.sorts, [ShelfSort.added, ShelfSort.score]);
+      expect(logic.state.home, same(f.data.result));
+      expect(cache.cachedHomeFor(f.services()), same(f.data.result));
+    },
+  );
+
+  test(
+    'retry triggered before hiding defers home load until visible without firing while hidden',
+    () async {
+      final f = _Fixture(), logic = f.logic();
+      f.data.request = () async => throw _network;
+      await logic.load();
+      expect(logic.state.showingError, isTrue);
+      f.calls.clear();
+
+      // Start retry while visible, suspend during retryConnection, then hide.
+      final reconnect = Completer<void>();
+      f.accounts.reconnect = () => reconnect.future;
+      final inFlightRetry = logic.retry();
+      logic.setVisible(false);
+      f.data.request = null;
+      f.data.result = _home('recovered');
+      reconnect.complete();
+      await inFlightRetry;
+      await _settle();
+
+      // No home request fired while hidden; deferred as stale.
+      expect(f.calls, ['retry']);
+      expect(logic.state.stale, isTrue);
+
+      // Calling retry directly while hidden also only marks stale.
+      await logic.retry();
+      expect(f.calls, ['retry']);
+
+      // Returning visible consumes the deferred refresh once.
+      logic.setVisible(true);
+      await _settle();
+      expect(f.calls, ['retry', 'home']);
+      expect(logic.state.stale, isFalse);
+      expect(logic.state.home, same(f.data.result));
+    },
+  );
+
+  test(
+    'deferred connection recovery preserves allowFailover: false when returning visible',
+    () async {
+      final f = _Fixture(), logic = f.logic();
+      f.prefs.current = const LocalPreferences(autoSwitchServerAddress: true);
+      f.accounts.failover = Uri.parse('https://backup.example.test');
+      f.data.request = () async => throw _network;
+      await logic.load(allowFailover: false);
+      expect(logic.state.showingError, isTrue);
+      f.calls.clear();
+
+      // Hide and receive connection recovery notice while hidden.
+      logic.setVisible(false);
+      f.accounts.notices.add(const ConnectionNoticeEvent.recovered());
+      await _settle();
+      expect(f.calls, isEmpty);
+      expect(logic.state.stale, isTrue);
+
+      // Returning visible runs recovery load with allowFailover: false (no probe).
+      logic.setVisible(true);
+      await _settle();
+      expect(f.calls, ['home']);
+      expect(logic.state.showingError, isTrue);
     },
   );
 }

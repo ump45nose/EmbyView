@@ -6,6 +6,7 @@ import 'package:flutter/material.dart' hide ThemeMode;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/playback/playback_events.dart';
 import 'package:moonfin/embyview/ui/home/ev_feature_spread.dart';
 import 'package:moonfin/embyview/ui/home/ev_hero.dart';
 import 'package:moonfin/embyview/ui/home/ev_home_page.dart';
@@ -89,8 +90,13 @@ class _FakeAccounts implements EmbyViewAccounts {
   @override
   Stream<ConnectionNoticeEvent> get connectionNotices => const Stream.empty();
 
+  int probeCalls = 0;
+
   @override
-  Future<Uri?> probeAndFailover({Duration timeout = const Duration(seconds: 5)}) async => null;
+  Future<Uri?> probeAndFailover({Duration timeout = const Duration(seconds: 5)}) async {
+    probeCalls++;
+    return null;
+  }
 
   @override
   Future<void> retryConnection() async {}
@@ -498,6 +504,7 @@ class _Harness {
     required this.accounts,
     required this.data,
     required this.playback,
+    required this.playbackEvents,
     required this.stage,
     required this.immersion,
     required this.shell,
@@ -508,6 +515,7 @@ class _Harness {
   final _FakeAccounts accounts;
   final _FakeHomeData data;
   final _FakePlayback playback;
+  final PlaybackEventBus playbackEvents;
   final EvStageController stage;
   final Immersion immersion;
   final EvShellController shell;
@@ -517,6 +525,7 @@ class _Harness {
     immersion.dispose();
     stage.dispose();
     shell.dispose();
+    await playbackEvents.close();
     await prefs.close();
     await accounts.close();
   }
@@ -534,12 +543,14 @@ _Harness _createHarness({
     builder: homeBuilder ?? (sort) async => _buildRichHomeData(sort),
   );
   final playback = _FakePlayback();
+  final playbackEvents = PlaybackEventBus();
   final services = EmbyViewServices(
     preferences: prefs,
     accounts: accounts,
     sessionId: 'home-sess-1',
     data: data,
     playback: playback,
+    playbackEvents: playbackEvents,
   );
   final stage = EvStageController();
   final immersion = Immersion(stage: stage, services: services);
@@ -552,6 +563,7 @@ _Harness _createHarness({
     accounts: accounts,
     data: data,
     playback: playback,
+    playbackEvents: playbackEvents,
     stage: stage,
     immersion: immersion,
     shell: shell,
@@ -609,21 +621,32 @@ void main() {
     await tester.pumpAndSettle();
     final offset = scroller.controller!.offset;
 
-    h.shell.notifyPlaybackEnded(EvPlaybackEnded('different-session', h.data, const [PlayTarget(itemId: 'x')]));
+    final otherEvents = PlaybackEventBus();
+    addTearDown(otherEvents.close);
+    final otherSession = EmbyViewServices(
+      preferences: h.prefs,
+      accounts: h.accounts,
+      sessionId: 'different-session',
+      data: h.data,
+      playback: h.playback,
+      playbackEvents: otherEvents,
+    );
+    otherEvents.emit(const PlaybackEnded([PlayTarget(itemId: 'x')]));
     await tester.pump();
     expect(calls, 1);
-    expect(h.shell.cachedHomeFor(h.services.sessionId, h.data), isNotNull);
+    expect(h.shell.homeCache.cachedHomeFor(otherSession), isNull);
+    expect(h.shell.homeCache.cachedHomeFor(h.services), isNotNull);
 
-    h.shell.notifyPlaybackEnded(EvPlaybackEnded(h.services.sessionId, h.data, const [PlayTarget(itemId: 'x')]));
+    h.playbackEvents.emit(const PlaybackEnded([PlayTarget(itemId: 'x')]));
     await tester.pump();
     expect(calls, 2);
-    expect(h.shell.cachedHomeFor(h.services.sessionId, h.data), isNull);
+    expect(h.shell.homeCache.cachedHomeFor(h.services), isNull);
     expect(find.byKey(const Key('ev_home_skeletons')), findsNothing);
     expect(scroller.controller!.offset, offset);
 
     refreshed.complete(_buildRichHomeData(ShelfSort.score));
     await tester.pumpAndSettle();
-    expect(h.shell.cachedHomeFor(h.services.sessionId, h.data), isNotNull);
+    expect(h.shell.homeCache.cachedHomeFor(h.services), isNotNull);
     expect(scroller.controller!.offset, offset);
     // Scroll down to the lazily-built anime shelf to verify updated data.
     await tester.scrollUntilVisible(
@@ -649,7 +672,8 @@ void main() {
     await tester.pumpWidget(_wrapHome(h, pageVisible: false));
     await tester.pumpAndSettle();
     h.stage.setMode(EvStageMode.detail);
-    h.shell.notifyPlaybackEnded(EvPlaybackEnded(h.services.sessionId, h.data, const [PlayTarget(itemId: 'x')]));
+    h.playbackEvents.emit(const PlaybackEnded([PlayTarget(itemId: 'x')]));
+    h.playbackEvents.emit(const PlaybackEnded([PlayTarget(itemId: 'y')]));
     await tester.pumpAndSettle();
     expect(h.stage.mode, EvStageMode.detail);
     expect(h.data.homeCalls, [ShelfSort.added]);
@@ -658,6 +682,85 @@ void main() {
     expect(h.data.homeCalls, [ShelfSort.added, ShelfSort.added]);
     expect(h.stage.mode, EvStageMode.hero);
     expect(find.byKey(const Key('ev_home_skeletons')), findsNothing);
+  });
+
+  testWidgets('returning to home without playback or data change does not reload or clear cache', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final h = _createHarness();
+    addTearDown(h.dispose);
+    await tester.pumpWidget(_wrapHome(h));
+    await tester.pumpAndSettle();
+    final scroller = tester.widget<ScrollView>(find.byKey(const Key('ev_home_scroller')));
+    scroller.controller!.jumpTo(240);
+    await tester.pumpAndSettle();
+    final offset = scroller.controller!.offset;
+    expect(h.data.homeCalls, [ShelfSort.added]);
+    expect(h.shell.homeCache.cachedHomeFor(h.services), isNotNull);
+
+    // Hide home (e.g. open detail) without playback, then return.
+    await tester.pumpWidget(_wrapHome(h, pageVisible: false));
+    await tester.pumpAndSettle();
+    expect(h.shell.homeCache.cachedHomeFor(h.services), isNotNull);
+
+    await tester.pumpWidget(_wrapHome(h));
+    await tester.pumpAndSettle();
+    expect(h.data.homeCalls, [ShelfSort.added]);
+    expect(h.shell.homeCache.cachedHomeFor(h.services), isNotNull);
+    expect(scroller.controller!.offset, offset);
+  });
+
+  testWidgets('shell cachedHomeFor reads the same HomeCache as HomePage and isolates by account', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final h = _createHarness();
+    addTearDown(h.dispose);
+    await tester.pumpWidget(_wrapHome(h));
+    await tester.pumpAndSettle();
+
+    final viaLogicCache = h.shell.homeCache.cachedHomeFor(h.services);
+    final viaShellRead = h.shell.cachedHomeFor(h.services.sessionId, h.data);
+    expect(viaLogicCache, isNotNull);
+    expect(viaShellRead, same(viaLogicCache));
+
+    // Different session or data owner cannot read the cached home.
+    final otherData = _FakeHomeData(builder: (sort) async => _buildRichHomeData(sort));
+    expect(h.shell.cachedHomeFor('other-session', h.data), isNull);
+    expect(h.shell.cachedHomeFor(h.services.sessionId, otherData), isNull);
+
+    h.shell.clearHomeCache();
+    expect(h.shell.cachedHomeFor(h.services.sessionId, h.data), isNull);
+    expect(h.shell.homeCache.cachedHomeFor(h.services), isNull);
+  });
+
+  testWidgets('offline notice capsule retry reloads home without secondary failover probe', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var failNext = false;
+    final h = _createHarness(
+      initialPrefs: const LocalPreferences(autoSwitchServerAddress: true),
+      homeBuilder: (sort) async {
+        if (failNext) throw const EmbyViewFailure('连不上服务器', code: 'network');
+        return _buildRichHomeData(sort);
+      },
+    );
+    addTearDown(h.dispose);
+    await tester.pumpWidget(_wrapHome(h));
+    await tester.pumpAndSettle();
+    expect(h.data.homeCalls.length, 1);
+    expect(h.accounts.probeCalls, 0);
+
+    failNext = true;
+    h.shell.onRetryHome!();
+    await tester.pumpAndSettle();
+    expect(h.data.homeCalls.length, 2);
+    expect(h.accounts.probeCalls, 0);
   });
 
   group('C3.9 & C3.10 EvHomePage, EvHero, EvZoneStrip, EvFeatureSpread', () {

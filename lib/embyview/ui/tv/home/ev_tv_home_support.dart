@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/home/browse_music_selection.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
@@ -329,10 +330,18 @@ class EvTvHomeThemeController extends ChangeNotifier {
 
 /// Shared delayed theme-song driver used by both [EvTvHomePage] and [EvTvZonePage].
 class EvTvBrowseThemeDriver {
-  EvTvBrowseThemeDriver({required this.controller, required this.isActive, required this.scopeProvider});
+  EvTvBrowseThemeDriver({
+    required this.controller,
+    required this.isActive,
+    required this.scopeProvider,
+    this.resolveThemeSong,
+    this.onStop,
+  });
   final EvTvHomeThemeController controller;
   final bool Function() isActive;
   final EvTvScope? Function() scopeProvider;
+  final Future<PreviewRef?> Function(String itemId)? resolveThemeSong;
+  final VoidCallback? onStop;
 
   Timer? _timer;
   int _reqToken = 0;
@@ -353,14 +362,16 @@ class EvTvBrowseThemeDriver {
   }
 
   Future<void> _fetch(MediaCard card) async {
-    final scope = scopeProvider(), data = scope?.services.data, imm = scope?.services.immersion;
-    if (scope == null || data == null || imm == null || !isActive() || !_enabled || activeCard?.id != card.id) return;
+    final scope = scopeProvider(), imm = scope?.services.immersion;
+    if (scope == null || imm == null || !isActive() || !_enabled || activeCard?.id != card.id) return;
     final token = ++_reqToken;
     try {
-      final media = await data.themeMedia(card.id);
+      final song = resolveThemeSong != null
+          ? await resolveThemeSong!(card.id)
+          : (await resolveBrowseMusic(scope.services, itemId: card.id)).themeSong;
       if (token != _reqToken || !isActive() || !_enabled) return;
-      if (media.songs.isEmpty) { controller.clear(); await imm.stop(); return; }
-      await imm.playTheme(media.songs.first);
+      if (song == null) { controller.clear(); await imm.stop(); return; }
+      await imm.playTheme(song);
       if (token == _reqToken && isActive()) {
         final title = card.seriesName?.isNotEmpty == true ? card.seriesName! : card.title;
         controller.setPlaying(itemId: card.id, title: title, muted: imm.snapshot.themeMuted);
@@ -372,6 +383,7 @@ class EvTvBrowseThemeDriver {
 
   void stop() {
     _timer?.cancel(); _timer = null; _reqToken++;
+    onStop?.call();
     controller.clear();
     final imm = scopeProvider()?.services.immersion;
     if (imm != null) unawaited(imm.stop());

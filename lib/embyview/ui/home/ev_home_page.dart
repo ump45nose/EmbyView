@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/home/home_logic.dart';
 import 'package:moonfin/embyview/ui/home/ev_feature_spread.dart';
 import 'package:moonfin/embyview/ui/home/ev_hero.dart';
 import 'package:moonfin/embyview/ui/home/ev_zone_strip.dart';
@@ -39,32 +40,21 @@ class _EvHomePageState extends State<EvHomePage> {
   final FocusNode _heroFocusHost = FocusNode(skipTraversal: true, debugLabel: 'ev_home_hero_host');
 
   EvScope? _scope;
-  StreamSubscription<EvPlaybackEnded>? _playbackEndedSub;
-  bool _pendingPlaybackRefresh = false;
-  EmbyViewData? _attachedData;
-  String? _attachedSessionId;
-  StreamSubscription<LocalPreferences>? _prefsSub;
-  StreamSubscription<AccountSnapshot>? _accountsSub;
-  StreamSubscription<ConnectionNoticeEvent>? _noticeSub;
-  Timer? _autoRetryTimer;
+  EmbyViewServices? _attachedServices;
+  HomeLogic? _logic;
+  HomeData? _lastHome;
+  Object? _lastError;
+  bool _wasVisible = true;
+  bool _pendingZoneSync = false;
   Timer? _clearInteractionTimer;
-  AccountSnapshot _account = const AccountSnapshot(phase: AccountPhase.signedOut);
-  ShelfSort _seriesSort = ShelfSort.added;
-  String _zonesSig = '';
 
-  HomeData? _home;
   HomeRecommendation? _activeHero;
   MediaCard? _hoveredCard;
   MediaCard? _focusedCard;
   String? _activeInteractionCardId;
   bool _heroFocused = false;
   bool _wasHeroVisible = true;
-  bool _loading = true;
-  bool _emptyLibraries = false;
-  bool _probingFailover = false;
-  Object? _error;
   EvHomeForcedState? _activeForcedState;
-  int _loadToken = 0;
 
   @override
   void initState() {
@@ -78,6 +68,24 @@ class _EvHomePageState extends State<EvHomePage> {
     _syncBrowseBgm(_scope, immediate: true);
   }
 
+  void _rebuildLogic(EvScope scope) {
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
+    final logic = HomeLogic(
+      services: scope.services,
+      cache: scope.shell.homeCache,
+      enableAutoRetry: widget.enableAutoRetry,
+      autoRetryInterval: widget.autoRetryInterval,
+    );
+    logic.addListener(_onLogicChanged);
+    if (!_wasVisible) logic.setVisible(false);
+    _logic = logic;
+    _lastHome = logic.state.home;
+    _lastError = logic.state.error;
+    _activeHero = logic.state.home?.recommendations.firstOrNull;
+    _pendingZoneSync = false;
+  }
+
   @override
   void didUpdateWidget(EvHomePage oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -86,10 +94,10 @@ class _EvHomePageState extends State<EvHomePage> {
       _applyForcedOrLoad();
     } else if (oldWidget.enableAutoRetry != widget.enableAutoRetry ||
         oldWidget.autoRetryInterval != widget.autoRetryInterval) {
-      if (_isShowingErrorCard) {
-        _restartAutoRetryTimer();
-      } else {
-        _cancelAutoRetryTimer();
+      final scope = _scope;
+      if (scope != null) {
+        _rebuildLogic(scope);
+        _applyForcedOrLoad();
       }
     }
   }
@@ -100,43 +108,31 @@ class _EvHomePageState extends State<EvHomePage> {
     final scope = EvScope.of(context);
     final changed =
         _scope == null ||
-        !identical(_attachedData, scope.services.data) ||
-        _attachedSessionId != scope.services.sessionId;
+        !identical(_attachedServices, scope.services);
     if (!identical(_scope?.shell, scope.shell)) {
       if (identical(_scope?.shell.onRetryHome, _handleNoticeRetry)) {
         _scope!.shell.onRetryHome = null;
       }
       scope.shell.onRetryHome = _handleNoticeRetry;
     }
-    if (!identical(_scope?.shell, scope.shell)) {
-      unawaited(_playbackEndedSub?.cancel());
-      _playbackEndedSub = scope.shell.playbackEnded.listen((event) {
-        final services = _scope?.services;
-        if (!mounted || services == null || !event.matches(services)) return;
-        if (_activeForcedState != null) return;
-        if (TickerMode.valuesOf(context).enabled) {
-          unawaited(_loadHome());
-        } else {
-          // A detail/search overlay owns the shared stage and chrome.
-          _pendingPlaybackRefresh = true;
-        }
-      });
-    }
     _scope = scope;
     final visible = TickerMode.valuesOf(context).enabled;
     if (!changed) {
-      _syncBrowseBgm(scope, visible: visible);
-      if (_pendingPlaybackRefresh && visible) {
-        _pendingPlaybackRefresh = false;
+      if (!visible && _wasVisible) {
+        _logic?.setVisible(false);
+      } else if (visible && !_wasVisible && _activeForcedState == null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _activeForcedState == null) unawaited(_loadHome());
+          if (mounted && TickerMode.valuesOf(context).enabled && _activeForcedState == null) {
+            _logic?.setVisible(true);
+          }
         });
       }
+      _wasVisible = visible;
+      _syncBrowseBgm(scope, visible: visible);
       return;
     }
-    _pendingPlaybackRefresh = false;
 
-    final sessionChanged = _attachedSessionId != null && _attachedSessionId != scope.services.sessionId;
+    final sessionChanged = _attachedServices != null && _attachedServices!.sessionId != scope.services.sessionId;
     if (sessionChanged) {
       scope.shell.clearHomeCache();
     }
@@ -147,24 +143,15 @@ class _EvHomePageState extends State<EvHomePage> {
       scope.immersion.onCardHoverEnd(cardId: _activeInteractionCardId);
       _activeInteractionCardId = null;
     }
-    _cancelAutoRetryTimer();
     _hoveredCard = null;
     _focusedCard = null;
     _heroFocused = false;
     _wasHeroVisible = true;
     _hoverPaused.value = false;
     _previewCard.value = null;
-    _attachedData = scope.services.data;
-    _attachedSessionId = scope.services.sessionId;
-    _attachAccounts(scope.services.accounts);
-    _attachPreferences(scope.services.preferences);
-
-    final cached = scope.shell.cachedHomeFor(scope.services.sessionId, scope.services.data);
-    _home = cached;
-    _activeHero = cached?.recommendations.firstOrNull;
-    _emptyLibraries = false;
-    _error = null;
-    _loading = _activeForcedState == null && cached == null && scope.services.data != null;
+    _attachedServices = scope.services;
+    _wasVisible = visible;
+    _rebuildLogic(scope);
 
     _applyForcedOrLoad(initial: true);
     _syncBrowseBgm(scope, visible: visible);
@@ -172,11 +159,11 @@ class _EvHomePageState extends State<EvHomePage> {
 
   void _syncBrowseBgm(EvScope? scope, {bool? visible, bool immediate = false}) {
     if (scope == null || !mounted) return;
+    final state = _logic?.state;
     final isVisible = visible ?? TickerMode.valuesOf(context).enabled;
     final active = isVisible &&
         scope.shell.current is EvHomeDestination &&
-        !_isShowingEmptyCard &&
-        !_isShowingErrorCard &&
+        (state == null || (!_isShowingEmptyCard(state) && !_isShowingErrorCard(state))) &&
         _activeForcedState == null;
     scope.immersion.syncBrowseBgm(
       owner: this,
@@ -189,29 +176,23 @@ class _EvHomePageState extends State<EvHomePage> {
   void _applyForcedOrLoad({bool initial = false}) {
     final scope = _scope;
     if (scope == null) return;
-    _cancelAutoRetryTimer();
     if (_activeForcedState == EvHomeForcedState.empty) {
-      _loading = false;
-      _error = null;
-      _emptyLibraries = true;
+      _logic?.markStale();
       _setHasVisibleLibraries(scope.shell, false);
       _enterCalmStage(scope);
       return;
     }
     if (_activeForcedState == EvHomeForcedState.error) {
-      _loading = false;
-      _emptyLibraries = false;
-      _error = const EmbyViewFailure('连不上服务器', retryable: true);
+      _logic?.markStale();
       _setHasVisibleLibraries(scope.shell, true);
       _enterCalmStage(scope);
-      _restartAutoRetryTimer();
       return;
     }
     if (initial) {
       final cachedBackdrop = _activeHero?.card.art.stage;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || scope.shell.current is! EvHomeDestination) return;
-        if (_home != null && cachedBackdrop == null) return;
+        if (_logic?.state.home != null && cachedBackdrop == null) return;
         scope.stage
           ..clearPreviewBackdrop()
           ..setAmbientColor(null)
@@ -222,11 +203,19 @@ class _EvHomePageState extends State<EvHomePage> {
         scope.shell.setScrollOffset(0.0);
       });
     }
-    unawaited(_loadHome());
+    unawaited(_logic?.load());
+  }
+
+  void _runAfterBuild(VoidCallback action) {
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => action());
+    } else {
+      action();
+    }
   }
 
   void _enterCalmStage(EvScope scope) {
-    void apply() {
+    _runAfterBuild(() {
       if (!mounted) return;
       scope.stage
         ..setMode(EvStageMode.ambient)
@@ -234,171 +223,124 @@ class _EvHomePageState extends State<EvHomePage> {
         ..setScrollProgress(0.0)
         ..setVeilLifted(false);
       scope.shell.setScrollOffset(0.0);
-    }
-    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => apply());
-    } else {
-      apply();
-    }
+    });
   }
 
   void _setHasVisibleLibraries(EvShellController shell, bool visible) {
     if (shell.hasVisibleLibraries == visible) return;
-    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) shell.hasVisibleLibraries = visible;
-      });
-    } else {
-      shell.hasVisibleLibraries = visible;
-    }
-  }
-
-  void _attachAccounts(EmbyViewAccounts accounts) {
-    unawaited(_accountsSub?.cancel());
-    unawaited(_noticeSub?.cancel());
-    _noticeSub = null;
-    _account = accounts.snapshot;
-    _accountsSub = accounts.changes.listen((next) {
-      if (!mounted) return;
-      setState(() => _account = next);
-    });
-    _noticeSub = accounts.connectionNotices.listen((event) {
-      if (!mounted || _activeForcedState != null || _probingFailover) return;
-      if ((event.kind == ConnectionNoticeKind.recovered ||
-              event.kind == ConnectionNoticeKind.switched) &&
-          (_error != null || _home == null)) {
-        unawaited(_loadHome(allowFailover: false));
-      }
+    _runAfterBuild(() {
+      if (mounted) shell.hasVisibleLibraries = visible;
     });
   }
 
-  void _attachPreferences(EmbyViewPreferences prefs) {
-    unawaited(_prefsSub?.cancel());
-    _seriesSort = prefs.current.seriesSort;
-    _zonesSig = _zonesSignature(prefs.current.zones);
-    _prefsSub = prefs.changes.listen((next) {
-      if (!mounted) return;
-      final nextSig = _zonesSignature(next.zones);
-      final reload = next.seriesSort != _seriesSort || nextSig != _zonesSig;
-      _seriesSort = next.seriesSort;
-      _zonesSig = nextSig;
-      if (reload && _activeForcedState == null) unawaited(_loadHome());
+  void _setShellZones(EvShellController shell, List<ZoneTile> zones) {
+    _runAfterBuild(() {
+      if (mounted) shell.setZones(zones);
     });
   }
 
-  static String _zonesSignature(List<ZonePreference> zones) => [
-    for (final z in zones)
-      '${z.id}:${z.name}:${z.iconKey}:${z.colorSlot}:${switch (z.rule) {
-        LibraryZoneRule(:final libraryId) => 'l:$libraryId',
-        GenreZoneRule(:final genreId) => 'g:$genreId',
-        TechnologyZoneRule(:final technology) => 't:${technology.name}',
-      }}',
-  ].join('|');
-
-  static bool _hasHomeContent(HomeData home) =>
-      home.zones.isNotEmpty ||
-      home.recommendations.isNotEmpty ||
-      home.continueWatching.isNotEmpty ||
-      (home.recentMovies?.items.isNotEmpty ?? false) ||
-      (home.anime?.items.isNotEmpty ?? false) ||
-      (home.series?.items.isNotEmpty ?? false) ||
-      (home.collections?.items.isNotEmpty ?? false) ||
-      (home.documentaries?.items.isNotEmpty ?? false) ||
-      (home.shortHighRated != null && home.shortHighRated!.total > 0) ||
-      (home.uhdDolbyVision != null && home.uhdDolbyVision!.total > 0);
-
-  bool _isEmptyLibraries(HomeData home) =>
-      !_hasHomeContent(home) ||
-      (_account.current?.visibleLibraryCount == 0 && home.zones.isEmpty);
-
-  int _triedAddressCount() {
-    if (_account.triedAddressCount > 0) return _account.triedAddressCount;
-    if (_account.addresses.isNotEmpty) return _account.addresses.length;
-    return 1;
-  }
-
-  bool get _isShowingEmptyCard =>
+  bool _isShowingEmptyCard(HomeState state) =>
       _activeForcedState == EvHomeForcedState.empty ||
       (_activeForcedState == null &&
-          !_loading &&
-          _error == null &&
-          (_emptyLibraries || _home == null));
+          !state.loading &&
+          state.error == null &&
+          (state.emptyLibraries || state.home == null));
 
-  bool get _isShowingErrorCard =>
+  bool _isShowingErrorCard(HomeState state) =>
       _activeForcedState == EvHomeForcedState.error ||
-      (_activeForcedState == null && _error != null && (_home == null || _emptyLibraries));
+      (_activeForcedState == null && state.showingError);
 
-  void _cancelAutoRetryTimer() {
-    _autoRetryTimer?.cancel();
-    _autoRetryTimer = null;
-  }
-
-  bool _isConnectionFailure(Object error) {
-    if (error is EmbyViewFailure) {
-      if (error.code == 'network') return true;
-      const nonConnectionCodes = {
-        'unauthorized',
-        'forbidden',
-        'session_changed',
-        'wall_changed',
-        'zone_missing',
-        'season_missing',
-        'invalid_page',
-        'unsupported_filter',
-      };
-      if (error.code != null && nonConnectionCodes.contains(error.code)) {
-        return false;
+  void _onLogicChanged() {
+    final scope = _scope, logic = _logic;
+    if (!mounted || scope == null || logic == null || _activeForcedState != null) return;
+    final state = logic.state;
+    final errorChanged = !identical(state.error, _lastError);
+    _lastError = state.error;
+    if (state.showingError) {
+      if (errorChanged) {
+        _enterCalmStage(scope);
+        _syncBrowseBgm(scope);
       }
-      return error.retryable;
+      return;
     }
-    return true;
-  }
-
-  Future<void> _retryConnectionAndLoadHome() async {
-    final accounts = _scope?.services.accounts;
-    if (accounts != null) {
-      _probingFailover = true;
-      try {
-        await accounts.retryConnection();
-      } catch (_) {
-      } finally {
-        _probingFailover = false;
+    if (state.error != null) {
+      if (errorChanged && scope.shell.notice?.kind != EvNoticeKind.offline) {
+        _runAfterBuild(() {
+          if (mounted && scope.shell.notice?.kind != EvNoticeKind.offline) {
+            scope.shell.showOfflineNotice(
+              serverName: state.account.serverName,
+              triedAddressCount: state.triedAddressCount,
+              autoTick: widget.enableAutoRetry,
+            );
+          }
+        });
+      }
+      return;
+    }
+    if (!state.loading && state.emptyLibraries) {
+      _lastHome = state.home;
+      _activeHero = null;
+      _previewCard.value = null;
+      _setHasVisibleLibraries(scope.shell, false);
+      _enterCalmStage(scope);
+      if (scope.shell.notice?.kind == EvNoticeKind.offline) {
+        _runAfterBuild(() {
+          if (mounted && scope.shell.notice?.kind == EvNoticeKind.offline) {
+            scope.shell.dismissNotice();
+          }
+        });
+      }
+      _syncBrowseBgm(scope);
+      return;
+    }
+    final result = state.home;
+    if (result != null && !state.emptyLibraries) {
+      if (state.zones.isNotEmpty && (_pendingZoneSync || scope.shell.zones.isEmpty)) {
+        _pendingZoneSync = false;
+        _setShellZones(scope.shell, state.zones);
+      }
+      if (!identical(result, _lastHome)) {
+        _lastHome = result;
+        final activeId = _activeHero?.card.id;
+        final nextHero = (activeId != null
+                ? result.recommendations.where((r) => r.card.id == activeId).firstOrNull
+                : null) ??
+            result.recommendations.firstOrNull;
+        _activeHero = nextHero;
+        _previewCard.value = null;
+        _setHasVisibleLibraries(scope.shell, true);
+        if (scope.shell.notice?.kind == EvNoticeKind.offline) {
+          _runAfterBuild(() {
+            if (mounted && scope.shell.notice?.kind == EvNoticeKind.offline) {
+              scope.shell.dismissNotice();
+            }
+          });
+        }
+        if (scope.shell.current is EvHomeDestination && TickerMode.valuesOf(context).enabled) {
+          scope.stage
+            ..setMode(nextHero != null ? EvStageMode.hero : EvStageMode.ambient)
+            ..setBaseBackdrop(nextHero?.card.art.stage);
+        }
+        _syncBrowseBgm(scope);
       }
     }
-    if (!mounted) return;
-    await _loadHome(allowFailover: false);
-  }
-
-  void _restartAutoRetryTimer() {
-    _cancelAutoRetryTimer();
-    if (!widget.enableAutoRetry) return;
-    final interval = widget.autoRetryInterval > Duration.zero
-        ? widget.autoRetryInterval
-        : const Duration(seconds: 10);
-    _autoRetryTimer = Timer.periodic(interval, (_) {
-      if (!mounted || !_isShowingErrorCard) {
-        _cancelAutoRetryTimer();
-        return;
-      }
-      unawaited(_retryConnectionAndLoadHome());
-    });
   }
 
   void _handleNoticeRetry() {
     if (!mounted) return;
-    _activeForcedState = null;
-    unawaited(_loadHome(allowFailover: false));
+    if (_activeForcedState != null) setState(() => _activeForcedState = null);
+    unawaited(_logic?.load(allowFailover: false));
   }
 
   void _handleRecheck() {
-    _activeForcedState = null;
-    unawaited(_loadHome(refreshZones: true));
+    if (_activeForcedState != null) setState(() => _activeForcedState = null);
+    _pendingZoneSync = true;
+    unawaited(_logic?.load(refreshZones: true));
   }
 
   void _handleRetryError() {
-    _cancelAutoRetryTimer();
-    _activeForcedState = null;
-    unawaited(_retryConnectionAndLoadHome());
+    if (_activeForcedState != null) setState(() => _activeForcedState = null);
+    unawaited(_logic?.retry());
   }
 
   void _openServerSettings() {
@@ -407,138 +349,6 @@ class _EvHomePageState extends State<EvHomePage> {
   }
 
   void _openUsers() => _scope?.shell.onOpenUsers?.call();
-
-  Future<void> _loadHome({
-    bool refreshZones = false,
-    bool allowFailover = true,
-  }) async {
-    final scope = _scope, data = scope?.services.data;
-    final token = ++_loadToken;
-    if (scope == null || data == null) {
-      _cancelAutoRetryTimer();
-      if (scope != null) {
-        _setHasVisibleLibraries(scope.shell, false);
-        _enterCalmStage(scope);
-      }
-      if (mounted) {
-        _previewCard.value = null;
-        setState(() {
-          _loading = false;
-          _home = null;
-          _activeHero = null;
-          _emptyLibraries = true;
-          _error = null;
-        });
-      }
-      return;
-    }
-    if (_home == null && mounted) {
-      setState(() {
-        _loading = true;
-        _error = null;
-      });
-    }
-    try {
-      final result = await data.home(seriesSort: _seriesSort);
-      if (!mounted || token != _loadToken) return;
-      _cancelAutoRetryTimer();
-      if (_isEmptyLibraries(result)) {
-        _previewCard.value = null;
-        scope.shell.clearHomeCache();
-        _setHasVisibleLibraries(scope.shell, false);
-        _enterCalmStage(scope);
-        if (scope.shell.notice?.kind == EvNoticeKind.offline) {
-          scope.shell.dismissNotice();
-        }
-        setState(() {
-          _home = result;
-          _activeHero = null;
-          _loading = false;
-          _emptyLibraries = true;
-          _error = null;
-        });
-        return;
-      }
-
-      final activeId = _activeHero?.card.id;
-      final nextHero = (activeId != null
-              ? result.recommendations.where((r) => r.card.id == activeId).firstOrNull
-              : null) ??
-          result.recommendations.firstOrNull;
-      _previewCard.value = null;
-      scope.shell.cacheHome(scope.services.sessionId, data, result);
-      _setHasVisibleLibraries(scope.shell, true);
-      if (refreshZones || scope.shell.zones.isEmpty) {
-        if (result.zones.isNotEmpty) {
-          scope.shell.setZones(result.zones);
-        } else if (refreshZones) {
-          unawaited(() async {
-            try {
-              final loaded = await data.zones();
-              if (mounted && loaded.isNotEmpty) scope.shell.setZones(loaded);
-            } catch (_) {}
-          }());
-        }
-      }
-      if (scope.shell.notice?.kind == EvNoticeKind.offline) {
-        scope.shell.dismissNotice();
-      }
-      setState(() {
-        _home = result;
-        _activeHero = nextHero;
-        _loading = false;
-        _emptyLibraries = false;
-        _error = null;
-      });
-      if (scope.shell.current is EvHomeDestination && TickerMode.valuesOf(context).enabled) {
-        scope.stage
-          ..setMode(nextHero != null ? EvStageMode.hero : EvStageMode.ambient)
-          ..setBaseBackdrop(nextHero?.card.art.stage);
-      }
-      _syncBrowseBgm(scope);
-    } catch (e) {
-      if (!mounted || token != _loadToken) return;
-      if (allowFailover &&
-          _isConnectionFailure(e) &&
-          scope.services.preferences.current.autoSwitchServerAddress) {
-        Uri? nextAddress;
-        _probingFailover = true;
-        try {
-          nextAddress = await scope.services.accounts.probeAndFailover();
-        } catch (_) {
-          nextAddress = null;
-        } finally {
-          _probingFailover = false;
-        }
-        if (!mounted || token != _loadToken) return;
-        if (nextAddress != null) {
-          return _loadHome(refreshZones: refreshZones, allowFailover: false);
-        }
-      }
-      final hasCachedContent = _home != null && !_emptyLibraries;
-      if (hasCachedContent) {
-        _cancelAutoRetryTimer();
-        if (scope.shell.notice?.kind != EvNoticeKind.offline) {
-          scope.shell.showOfflineNotice(
-            serverName: _account.serverName,
-            triedAddressCount: _triedAddressCount(),
-            autoTick: widget.enableAutoRetry,
-          );
-        }
-        setState(() {
-          _error = e;
-          _loading = false;
-        });
-      } else {
-        _enterCalmStage(scope);
-        setState(() {
-          _error = e;
-          _loading = false;
-        });
-        _restartAutoRetryTimer();
-      }
-    }
-  }
 
   bool get _isHeroVisible {
     if (!_scrollController.hasClients) return true;
@@ -642,16 +452,13 @@ class _EvHomePageState extends State<EvHomePage> {
 
   @override
   void dispose() {
-    unawaited(_playbackEndedSub?.cancel());
-    _cancelAutoRetryTimer();
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
     _clearInteractionTimer?.cancel();
     _clearInteractionTimer = null;
     if (identical(_scope?.shell.onRetryHome, _handleNoticeRetry)) {
       _scope!.shell.onRetryHome = null;
     }
-    unawaited(_prefsSub?.cancel());
-    unawaited(_accountsSub?.cancel());
-    unawaited(_noticeSub?.cancel());
     if (_activeInteractionCardId != null) _scope?.immersion.onCardHoverEnd(cardId: _activeInteractionCardId);
     _scope?.immersion.syncBrowseBgm(owner: this, active: false);
     _scrollController
@@ -667,111 +474,121 @@ class _EvHomePageState extends State<EvHomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = EvTheme.of(context), scale = EvScale.of(context), home = _home;
+    final theme = EvTheme.of(context), scale = EvScale.of(context), logic = _logic!;
 
-    if (_isShowingErrorCard) {
-      return EvHomeStateCard.error(
-        serverName: _account.serverName,
-        triedAddressCount: _triedAddressCount(),
-        retryIntervalSeconds: math.max(1, widget.autoRetryInterval.inSeconds),
-        onRetry: _handleRetryError,
-        onServerSettings: _openServerSettings,
-        onSwitchUser: _openUsers,
-        animate: widget.enableAnimations,
-      );
-    }
+    return ListenableBuilder(
+      listenable: logic,
+      builder: (context, _) {
+        final state = logic.state;
+        final home = state.home;
 
-    if (_isShowingEmptyCard) {
-      return EvHomeStateCard.empty(
-        username: _account.current?.displayName ?? '',
-        onRecheck: _handleRecheck,
-        onSwitchUser: _openUsers,
-        animate: widget.enableAnimations,
-      );
-    }
+        if (_isShowingErrorCard(state)) {
+          return EvHomeStateCard.error(
+            serverName: state.account.serverName,
+            triedAddressCount: state.triedAddressCount,
+            retryIntervalSeconds: math.max(1, widget.autoRetryInterval.inSeconds),
+            onRetry: _handleRetryError,
+            onServerSettings: _openServerSettings,
+            onSwitchUser: _openUsers,
+            animate: widget.enableAnimations,
+          );
+        }
 
-    final sectionBuilders = home != null ? _buildSectionBuilders(theme, home) : const <WidgetBuilder>[];
+        if (_isShowingEmptyCard(state)) {
+          return EvHomeStateCard.empty(
+            username: state.account.current?.displayName ?? '',
+            onRecheck: _handleRecheck,
+            onSwitchUser: _openUsers,
+            animate: widget.enableAnimations,
+          );
+        }
 
-    return ScrollConfiguration(
-      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-      child: CustomScrollView(
-        key: const Key('ev_home_scroller'),
-        controller: _scrollController,
-        scrollCacheExtent: const ScrollCacheExtent.pixels(300.0),
-        slivers: [
-          SliverToBoxAdapter(
-            child: _loading && home == null
-                ? SizedBox(height: math.max(0.0, scale.vh(100) - scale.peek))
-                : Focus(
-                    focusNode: _heroFocusHost,
-                    canRequestFocus: false,
-                    skipTraversal: true,
-                    onFocusChange: (focused) {
-                      _heroFocused = focused;
-                      if (focused) {
-                        _clearInteractionTimer?.cancel();
-                        _clearInteractionTimer = null;
-                      } else if (_hoveredCard == null && _focusedCard == null && _activeInteractionCardId != null) {
-                        _scheduleClearInteraction(_activeInteractionCardId!);
-                      }
-                    },
-                    child: ValueListenableBuilder<MediaCard?>(
-                      valueListenable: _previewCard,
-                      builder: (_, preview, _) => EvHero(
-                        recommendations: home?.recommendations ?? const [],
-                        previewCard: preview,
-                        defaultReasonLabel: '今日推荐',
-                        enableAutoRotate: widget.enableAnimations,
-                        pauseAutoRotate: _hoverPaused,
-                        onActiveChanged: (rec) {
-                          _activeHero = rec;
-                          final scope = _scope;
-                          if (scope != null && scope.shell.current is EvHomeDestination) {
-                            scope.stage.setBaseBackdrop(rec.card.art.stage);
+        final sectionBuilders = home != null
+            ? _buildSectionBuilders(theme, home, state.seriesSort)
+            : const <WidgetBuilder>[];
+
+        return ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+          child: CustomScrollView(
+            key: const Key('ev_home_scroller'),
+            controller: _scrollController,
+            scrollCacheExtent: const ScrollCacheExtent.pixels(300.0),
+            slivers: [
+              SliverToBoxAdapter(
+                child: state.loading && home == null
+                    ? SizedBox(height: math.max(0.0, scale.vh(100) - scale.peek))
+                    : Focus(
+                        focusNode: _heroFocusHost,
+                        canRequestFocus: false,
+                        skipTraversal: true,
+                        onFocusChange: (focused) {
+                          _heroFocused = focused;
+                          if (focused) {
+                            _clearInteractionTimer?.cancel();
+                            _clearInteractionTimer = null;
+                          } else if (_hoveredCard == null && _focusedCard == null && _activeInteractionCardId != null) {
+                            _scheduleClearInteraction(_activeInteractionCardId!);
                           }
-                          _syncBrowseBgm(scope);
                         },
-                        onDetail: () {
-                          final card = _previewCard.value ?? _activeHero?.card;
-                          if (card != null) _openDetail(card);
-                        },
-                        onPlay: (rec, origin) =>
-                            _play(rec.resume?.target ?? PlayTarget(itemId: rec.card.id), rec.card.art, origin: origin),
+                        child: ValueListenableBuilder<MediaCard?>(
+                          valueListenable: _previewCard,
+                          builder: (_, preview, _) => EvHero(
+                            recommendations: home?.recommendations ?? const [],
+                            previewCard: preview,
+                            defaultReasonLabel: '今日推荐',
+                            enableAutoRotate: widget.enableAnimations,
+                            pauseAutoRotate: _hoverPaused,
+                            onActiveChanged: (rec) {
+                              _activeHero = rec;
+                              final scope = _scope;
+                              if (scope != null && scope.shell.current is EvHomeDestination) {
+                                scope.stage.setBaseBackdrop(rec.card.art.stage);
+                              }
+                              _syncBrowseBgm(scope);
+                            },
+                            onDetail: () {
+                              final card = _previewCard.value ?? _activeHero?.card;
+                              if (card != null) _openDetail(card);
+                            },
+                            onPlay: (rec, origin) =>
+                                _play(rec.resume?.target ?? PlayTarget(itemId: rec.card.id), rec.card.art, origin: origin),
+                          ),
+                        ),
                       ),
+              ),
+              if (state.loading && home == null)
+                SliverPadding(
+                  padding: EdgeInsets.only(bottom: scale.rem(6.0)),
+                  sliver: const SliverToBoxAdapter(
+                    child: Column(
+                      key: Key('ev_home_skeletons'),
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        EvShelfSkeleton(style: EvCardStyle.landscape, count: 5),
+                        EvShelfSkeleton(style: EvCardStyle.poster, count: 9),
+                        EvShelfSkeleton(style: EvCardStyle.poster, count: 9),
+                      ],
                     ),
                   ),
-          ),
-          if (_loading && home == null)
-            SliverPadding(
-              padding: EdgeInsets.only(bottom: scale.rem(6.0)),
-              sliver: const SliverToBoxAdapter(
-                child: Column(
-                  key: Key('ev_home_skeletons'),
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    EvShelfSkeleton(style: EvCardStyle.landscape, count: 5),
-                    EvShelfSkeleton(style: EvCardStyle.poster, count: 9),
-                    EvShelfSkeleton(style: EvCardStyle.poster, count: 9),
-                  ],
+                )
+              else if (home != null)
+                SliverPadding(
+                  padding: EdgeInsets.only(bottom: scale.rem(6.0)),
+                  sliver: SliverList.builder(
+                    key: const Key('ev_home_sections'),
+                    itemCount: sectionBuilders.length,
+                    itemBuilder: (context, index) => sectionBuilders[index](context),
+                  ),
                 ),
-              ),
-            )
-          else if (home != null)
-            SliverPadding(
-              padding: EdgeInsets.only(bottom: scale.rem(6.0)),
-              sliver: SliverList.builder(
-                key: const Key('ev_home_sections'),
-                itemCount: sectionBuilders.length,
-                itemBuilder: (context, index) => sectionBuilders[index](context),
-              ),
-            ),
-        ],
-      ),
+            ],
+          ),
+        );
+      },
     );
   }
 
-  List<WidgetBuilder> _buildSectionBuilders(EvTheme theme, HomeData home) {
-    final sortLabel = switch (_seriesSort) {
+  List<WidgetBuilder> _buildSectionBuilders(EvTheme theme, HomeData home, ShelfSort seriesSort) {
+    final sortLabel = switch (seriesSort) {
       ShelfSort.added => '最近添加',
       ShelfSort.score => '评分最高',
       ShelfSort.title => '按标题',
