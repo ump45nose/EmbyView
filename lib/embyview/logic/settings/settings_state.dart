@@ -90,7 +90,7 @@ final class SettingsState {
 
   List<ZonePreference> get displayedZones => prefs.zones.isNotEmpty
       ? prefs.zones
-      : List.unmodifiable(
+      : List<ZonePreference>.unmodifiable(
           zoneTiles.map(
             (t) => ZonePreference(
               id: t.id,
@@ -103,15 +103,17 @@ final class SettingsState {
           ),
         );
   Map<String, ZoneTile> get tilesById =>
-      Map.unmodifiable({for (final tile in zoneTiles) tile.id: tile});
+      Map<String, ZoneTile>.unmodifiable({
+        for (final tile in zoneTiles) tile.id: tile,
+      });
   List<ServerAddressEntry> get addresses {
     if (account.addresses.isNotEmpty) {
-      return List.unmodifiable(account.addresses);
+      return List<ServerAddressEntry>.unmodifiable(account.addresses);
     }
     final raw = account.serverAddress?.trim() ?? '';
     return raw.isEmpty
         ? const []
-        : List.unmodifiable([
+        : List<ServerAddressEntry>.unmodifiable([
             ServerAddressEntry(
               id: 'primary',
               url: raw,

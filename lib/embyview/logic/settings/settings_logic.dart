@@ -128,15 +128,15 @@ final class SettingsLogic extends ChangeNotifier {
   Timer? _asrTimer;
 
   static LocalPreferences _freeze(LocalPreferences p) => p.copyWith(
-    audioLanguages: List.unmodifiable(p.audioLanguages),
-    subtitleLanguages: List.unmodifiable(p.subtitleLanguages),
+    audioLanguages: List<String>.unmodifiable(p.audioLanguages),
+    subtitleLanguages: List<String>.unmodifiable(p.subtitleLanguages),
     subtitleSources: Set.unmodifiable(p.subtitleSources),
-    learningFocusTags: Set.unmodifiable(p.learningFocusTags),
-    zones: List.unmodifiable(p.zones),
-    serverAliases: Map.unmodifiable(p.serverAliases),
-    serverAddresses: Map.unmodifiable({
+    learningFocusTags: Set<ExamTag>.unmodifiable(p.learningFocusTags),
+    zones: List<ZonePreference>.unmodifiable(p.zones),
+    serverAliases: Map<String, String>.unmodifiable(p.serverAliases),
+    serverAddresses: Map<String, List<ServerAddressEntry>>.unmodifiable({
       for (final e in p.serverAddresses.entries)
-        e.key: List.unmodifiable(e.value),
+        e.key: List<ServerAddressEntry>.unmodifiable(e.value),
     }),
   );
 
@@ -214,7 +214,7 @@ final class SettingsLogic extends ChangeNotifier {
         verification: mediaChanged ? null : _state.verification,
         verifiedItemTitle: mediaChanged ? null : _state.verifiedItemTitle,
         configuredSecrets: originChanged
-            ? Set.unmodifiable(
+            ? Set<SecretKind>.unmodifiable(
                 _state.configuredSecrets.where((k) => k != SecretKind.openAi),
               )
             : _state.configuredSecrets,

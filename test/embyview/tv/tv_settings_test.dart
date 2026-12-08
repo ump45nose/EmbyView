@@ -109,7 +109,9 @@ class _SettingsPrefs extends FakeTvPreferences {
 }
 
 class _SettingsAccounts extends FakeTvAccounts {
-  _SettingsAccounts() : _snap = _defaultSnap(), super(initial: _defaultSnap());
+  _SettingsAccounts({AccountSnapshot? initial})
+    : _snap = initial ?? _defaultSnap(),
+      super(initial: initial ?? _defaultSnap());
   static AccountSnapshot _defaultSnap() => const AccountSnapshot(
     phase: AccountPhase.signedIn, current: AccountProfile(id: 'sfw', displayName: 'SFW', lastUsedLabel: '今天用过', visibleLibraryCount: 4),
     profiles: [
@@ -750,4 +752,139 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     nav.dispose();
   });
+
+  testWidgets(
+    'P11 TV settings account and ai panes render when preferences carry saved serverAddresses',
+    (tester) async {
+      configureTvTestViewport(tester);
+      const savedAddresses = <String, List<ServerAddressEntry>>{
+        'srv_1': [
+          ServerAddressEntry(
+            id: 'lan',
+            url: 'http://192.0.2.10:8096',
+            label: '内网',
+            subtitle: '在家时用',
+          ),
+          ServerAddressEntry(
+            id: 'ts',
+            url: 'https://nas.example.ts.net',
+            label: 'Tailscale',
+            subtitle: '出门时用',
+          ),
+        ],
+      };
+      const profile = AccountProfile(
+        id: 'sfw',
+        serverId: 'srv_1',
+        displayName: 'SFW',
+        lastUsedLabel: '今天用过',
+        visibleLibraryCount: 4,
+      );
+      final snapshots = <(String, AccountSnapshot)>[
+        (
+          'empty_addresses',
+          const AccountSnapshot(
+            phase: AccountPhase.signedIn,
+            current: profile,
+            profiles: [profile],
+            serverName: '家里 Emby',
+            connection: ConnectionState.connected,
+            latencyMs: 10,
+            sessionId: 'sess_empty',
+          ),
+        ),
+        (
+          'server_address_only',
+          const AccountSnapshot(
+            phase: AccountPhase.signedIn,
+            current: profile,
+            profiles: [profile],
+            serverName: '家里 Emby',
+            serverAddress: 'http://192.0.2.10:8096',
+            connection: ConnectionState.connected,
+            latencyMs: 10,
+            sessionId: 'sess_single',
+          ),
+        ),
+        (
+          'multi_addresses',
+          AccountSnapshot(
+            phase: AccountPhase.signedIn,
+            current: profile,
+            profiles: const [profile],
+            serverName: '家里 Emby',
+            serverAddress: 'http://192.0.2.10:8096',
+            activeAddress: savedAddresses['srv_1']!.first,
+            addresses: savedAddresses['srv_1']!,
+            connection: ConnectionState.connected,
+            latencyMs: 10,
+            sessionId: 'sess_multi',
+          ),
+        ),
+      ];
+
+      for (final (label, snap) in snapshots) {
+        for (final section in const ['account', 'ai']) {
+          final prefs = _SettingsPrefs(
+            LocalPreferences(serverAddresses: savedAddresses),
+          );
+          final accounts = _SettingsAccounts(initial: snap);
+          final voice = FakeTvVoice(), idle = FakeTvIdle();
+          final data = _SettingsData(), subs = _SettingsSubtitles();
+          final nav = EvTvNavController(
+            initialRoute: EvTvSettingsRoute(initialSection: section),
+            idle: idle,
+          );
+          final services = EmbyViewServices(
+            preferences: prefs,
+            accounts: accounts,
+            sessionId: snap.sessionId ?? 'sess_1',
+            data: data,
+            subtitles: subs,
+            voice: voice,
+            idle: idle,
+          );
+
+          await tester.pumpWidget(
+            _tvApp(
+              EvTvShellHost(
+                services: services,
+                navController: nav,
+                slots: EvTvShellSlots(
+                  settings: (_, r) => EvTvSettingsPage(route: r),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(
+            find.byKey(Key('ev_tv_settings_pane_$section')),
+            findsOneWidget,
+            reason: 'section=$section snapshot=$label',
+          );
+          if (section == 'account') {
+            if (label == 'empty_addresses') {
+              expect(find.byKey(const Key('ev_tv_settings_addr_primary')), findsNothing);
+            } else if (label == 'server_address_only') {
+              expect(find.byKey(const Key('ev_tv_settings_addr_primary')), findsOneWidget);
+            } else {
+              expect(find.byKey(const Key('ev_tv_settings_addr_lan')), findsOneWidget);
+              expect(find.byKey(const Key('ev_tv_settings_addr_ts')), findsOneWidget);
+            }
+          } else {
+            expect(find.byKey(const Key('ev_tv_ai_base_url')), findsOneWidget);
+          }
+
+          await tester.pumpWidget(const SizedBox.shrink());
+          nav.dispose();
+          await prefs.close();
+          await accounts.close();
+          await voice.close();
+          await idle.close();
+          await subs.close();
+        }
+      }
+    },
+  );
 }
