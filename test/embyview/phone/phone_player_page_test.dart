@@ -876,6 +876,26 @@ void main() {
       isTrue,
     );
 
+    // A mislabeled ASS track can repeat the same English sentence as the
+    // selected English track. Keep only the primary text.
+    subPanel.emit(const SubtitleSnapshot(
+      generation: 1,
+      selectedTrackId: 'sub_zh',
+      secondaryTrackId: 'sub_en',
+      cues: [
+        SubtitleCue(id: 'ass', start: Duration(minutes: 9),
+            end: Duration(minutes: 11), text: r'{\an8}Hello\Nthere.'),
+      ],
+      secondaryCues: [
+        SubtitleCue(id: 'en', start: Duration(minutes: 9),
+            end: Duration(minutes: 11), text: 'Hello there.'),
+      ],
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(find.byKey(const Key('phone_player_subtitle_primary')), findsOneWidget);
+    expect(find.byKey(const Key('phone_player_subtitle_secondary')), findsNothing);
+
     await session.close();
   });
 

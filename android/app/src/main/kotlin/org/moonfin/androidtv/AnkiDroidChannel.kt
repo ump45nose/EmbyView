@@ -85,6 +85,9 @@ internal class AnkiDroidChannel : FlutterPlugin, ActivityAware,
         executor.execute {
             try {
                 result.success(work())
+            } catch (error: AnkiModelFieldsException) {
+                // Only our own schema validation messages, never provider/user data.
+                result.error("ANKI_MODEL_FIELDS", error.message, null)
             } catch (error: Exception) {
                 // Never return provider error messages containing private data.
                 result.error("ANKI_FAILED", "AnkiDroid 操作失败", null)
@@ -160,15 +163,16 @@ internal class AnkiDroidChannel : FlutterPlugin, ActivityAware,
     }
 
     private fun ensureDeckAndModel() {
+        val existing = findNamed("models", "name", "_id", MODEL)
+        // An incompatible existing model must not trigger any writes.
+        if (existing != null) readFieldLayout(existing)
         val did = findNamed("decks", "deck_name", "deck_id", DECK)
             ?: checkNotNull(resolver.insert(uri("decks"), values("deck_name" to DECK)))
                 .lastPathSegment!!.toLong()
-        val existing = findNamed("models", "name", "_id", MODEL)
         val mid = existing ?: run {
             val model = values(
                 "name" to MODEL,
-                "field_names" to listOf("Key", "Word", "Phonetic", "Meaning", "Sentence",
-                    "Translation", "Audio", "Source").joinToString(SEPARATOR),
+                "field_names" to AnkiFieldLayout.requiredNames.joinToString(SEPARATOR),
                 "css" to ".card{font-family:sans-serif;text-align:center;font-size:18px}.w{font-size:46px;font-weight:700}.m{color:#888}",
             ).apply {
                 put("num_cards", 1)
@@ -178,6 +182,7 @@ internal class AnkiDroidChannel : FlutterPlugin, ActivityAware,
             checkNotNull(resolver.insert(uri("models"), model)).lastPathSegment!!.toLong()
         }
         if (existing == null) {
+            readFieldLayout(mid)
             val template = values(
                 "name" to "识词",
                 "question_format" to "<div class=w>{{Word}}</div><div>{{Sentence}}</div>",
@@ -189,25 +194,45 @@ internal class AnkiDroidChannel : FlutterPlugin, ActivityAware,
         modelId = mid
     }
 
+    private fun readFieldLayout(mid: Long = checkNotNull(modelId)): AnkiFieldLayout {
+        val cursor = checkNotNull(resolver.query(
+            uri("models/$mid"), arrayOf("field_names"), null, null, null,
+        ))
+        return cursor.use {
+            if (!it.moveToFirst()) {
+                throw AnkiModelFieldsException("AnkiDroid 生词模板不可用，请检查模板后重试")
+            }
+            AnkiFieldLayout(it.getString(it.getColumnIndexOrThrow("field_names")).orEmpty().split(SEPARATOR))
+        }
+    }
+
     private fun findNote(key: String): Long? {
         val mid = checkNotNull(modelId)
-        // The legacy /notes search returns null both for zero hits and errors.
-        // /notes_v2 returns a real SQL cursor even for zero hits. Bind every
-        // value and match the whole Key field, not Anki browser wildcards.
+        val layout = readFieldLayout(mid)
+        // notes_v2 returns a real cursor for zero hits. Prefilter for a whole
+        // field anywhere in flds, then compare the actual named Key field.
+        // A matching value in any other field is not a matching note.
         val cursor = checkNotNull(resolver.query(
-            uri("notes_v2"), arrayOf("_id"),
-            "mid = ? AND substr(flds, 1, instr(flds, char(31)) - 1) = ?",
+            uri("notes_v2"), arrayOf("_id", "flds"),
+            "mid = ? AND instr(char(31) || flds || char(31), char(31) || ? || char(31)) > 0",
             arrayOf(mid.toString(), key), null,
         ))
         return cursor.use {
-            if (!it.moveToFirst()) null
-            else it.getLong(it.getColumnIndexOrThrow("_id")).also { _ ->
-                check(!it.moveToNext()) { "Duplicate Anki key" }
+            var found: Long? = null
+            while (it.moveToNext()) {
+                val fields = it.getString(it.getColumnIndexOrThrow("flds")).split(SEPARATOR)
+                if (layout.key(fields) == key) {
+                    check(found == null) { "Duplicate Anki key" }
+                    found = it.getLong(it.getColumnIndexOrThrow("_id"))
+                }
             }
+            found
         }
     }
 
     private fun noteExists(id: Long, key: String): Boolean {
+        val mid = checkNotNull(modelId)
+        val layout = readFieldLayout(mid)
         val cursor = checkNotNull(resolver.query(
             uri("notes/$id"), arrayOf("mid", "flds"), null, null, null,
         ))
@@ -217,8 +242,8 @@ internal class AnkiDroidChannel : FlutterPlugin, ActivityAware,
                 // An identity mismatch is not evidence of a deleted note.
                 // Refuse to update another note and leave the record retryable.
                 check(
-                    it.getLong(it.getColumnIndexOrThrow("mid")) == checkNotNull(modelId) &&
-                        it.getString(it.getColumnIndexOrThrow("flds")).substringBefore(SEPARATOR) == key
+                    it.getLong(it.getColumnIndexOrThrow("mid")) == mid &&
+                        layout.key(it.getString(it.getColumnIndexOrThrow("flds")).split(SEPARATOR)) == key
                 ) { "Recorded Anki note identity mismatch" }
                 true
             }
@@ -233,16 +258,29 @@ internal class AnkiDroidChannel : FlutterPlugin, ActivityAware,
         } ?: error("Note unavailable")
 
     private fun upsertNote(noteId: Long?, fields: List<String>, tags: List<String>): Long {
-        require(fields.size == 8 && fields.none { SEPARATOR in it })
-        val flds = fields.joinToString(SEPARATOR)
+        require(fields.size == AnkiFieldLayout.requiredNames.size && fields.none { SEPARATOR in it })
+        val mid = checkNotNull(modelId)
+        val layout = readFieldLayout(mid)
         if (noteId != null) {
-            val mergedTags = (noteTags(noteId) + tags) - "embyview-deleted"
+            // Read fields and tags immediately before updating. Refuse to
+            // overwrite a different/malformed note or write on a failed read.
+            val (mergedFields, mergedTags) = checkNotNull(resolver.query(
+                uri("notes/$noteId"), arrayOf("mid", "flds", "tags"), null, null, null,
+            )).use { cursor ->
+                check(cursor.moveToFirst())
+                check(cursor.getLong(cursor.getColumnIndexOrThrow("mid")) == mid)
+                val existing = cursor.getString(cursor.getColumnIndexOrThrow("flds")).split(SEPARATOR)
+                val existingTags = cursor.getString(cursor.getColumnIndexOrThrow("tags")).orEmpty()
+                    .split(Regex("\\s+")).filter { it.isNotBlank() }.toSet()
+                layout.update(existing, fields) to ((existingTags + tags) - "embyview-deleted")
+            }
             check(resolver.update(uri("notes/$noteId"),
-                values("flds" to flds, "tags" to mergedTags.joinToString(" ")), null, null) > 0)
+                values("flds" to mergedFields.joinToString(SEPARATOR),
+                    "tags" to mergedTags.joinToString(" ")), null, null) > 0)
             return noteId
         }
-        val note = values("flds" to flds, "tags" to tags.joinToString(" ")).apply {
-            put("mid", checkNotNull(modelId))
+        val note = values("flds" to layout.insert(fields).joinToString(SEPARATOR), "tags" to tags.joinToString(" ")).apply {
+            put("mid", mid)
         }
         val target = uri("notes").buildUpon()
             .appendQueryParameter("deckId", checkNotNull(deckId).toString()).build()
@@ -250,6 +288,7 @@ internal class AnkiDroidChannel : FlutterPlugin, ActivityAware,
     }
 
     private fun addTag(noteId: Long, tag: String) {
+        readFieldLayout()
         val tags = noteTags(noteId) + tag
         check(resolver.update(uri("notes/$noteId"),
             values("tags" to tags.joinToString(" ")), null, null) > 0)

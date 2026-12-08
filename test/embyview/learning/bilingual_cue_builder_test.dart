@@ -72,6 +72,35 @@ void main() {
       expect(aligned[1].translation, '我必须面对恐惧。');
     });
 
+    test('mislabeled Chinese track with identical English dialogue keeps one line', () {
+      final cues = buildBilingualCues(
+        primaryLanguage: 'zh-CN',
+        secondaryLanguage: 'eng',
+        primaryCues: const [
+          SubtitleCue(id: 'ass', start: Duration.zero,
+              end: Duration(seconds: 3), text: r'{\an8}Hello\Nthere.'),
+        ],
+        secondaryCues: const [
+          SubtitleCue(id: 'en', start: Duration.zero,
+              end: Duration(seconds: 3), text: 'Hello there.'),
+        ],
+      );
+      expect(cues.single.foreignText, 'Hello there.');
+      expect(cues.single.translation, isNull);
+      expect(distinctSubtitleText('Hello there.', '你好。'), '你好。');
+      expect(distinctSubtitleText('Hello there.', 'Hello again.'), 'Hello again.');
+    });
+
+    test('card translations require Chinese text, not track labels', () {
+      const primary = "We're just so thrilled you could come for a visit";
+      expect(nativeSubtitleTranslation(primary, "$primary before your big trip."), isNull);
+      expect(nativeSubtitleTranslation(primary, '很高兴你来拜访。'), '很高兴你来拜访。');
+      expect(nativeSubtitleTranslation(primary, '欢迎 Twilight Sparkle！'), '欢迎 Twilight Sparkle！');
+      expect(nativeSubtitleTranslation(primary, '<font title="中文">Hello</font>'), isNull);
+      expect(nativeSubtitleTranslation('你好。', '欢迎 Twilight Sparkle！'), isNull);
+      expect(nativeSubtitleTranslation('こんにちは', '你好。'), '你好。');
+    });
+
     test('preserves AI bilingual cue.text and cue.translation', () {
       final cues = buildBilingualCues(
         primaryCues: const [

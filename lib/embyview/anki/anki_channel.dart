@@ -15,6 +15,8 @@ abstract interface class AnkiChannel {
   /// False means a successful query confirmed the recorded note is absent.
   /// Query errors or mismatched Key/model identities throw.
   Future<bool> noteExists(int noteId, String key);
+  /// For an existing note, an empty Translation (field 5) preserves the
+  /// provider's current value. Nonempty incoming Translation replaces it.
   Future<int> upsertNote(int? noteId, List<String> fields, List<String> tags);
   Future<String> storeMedia(Uint8List bytes);
   Future<void> addTag(int noteId, String tag);

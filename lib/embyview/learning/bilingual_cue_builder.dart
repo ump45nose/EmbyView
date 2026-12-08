@@ -27,6 +27,31 @@ String cleanSubtitleCueText(String raw) {
   return lines.join('\n');
 }
 
+/// Keeps a second subtitle/translation only when it differs from the first.
+/// Ignore subtitle styling and line wrapping, not punctuation or case.
+String? distinctSubtitleText(String? primary, String? secondary) {
+  String normalized(String? text) => cleanSubtitleCueText(text ?? '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  final candidate = normalized(secondary);
+  return candidate.isEmpty || candidate == normalized(primary)
+      ? null
+      : secondary;
+}
+
+/// Card translations are Chinese glosses, independent of track labels.
+String? nativeSubtitleTranslation(String? primary, String? secondary) {
+  bool isChinese(String? text) {
+    final cleaned = cleanSubtitleCueText(text ?? '');
+    return _kCjkChar.hasMatch(cleaned) &&
+        !_kKanaChar.hasMatch(cleaned) &&
+        !_kHangulChar.hasMatch(cleaned);
+  }
+
+  final distinct = distinctSubtitleText(primary, secondary);
+  return isChinese(distinct) && !isChinese(primary) ? distinct : null;
+}
+
 /// Returns true if the language code or track title refers to Chinese.
 bool isChineseLanguageCode(String? language) {
   if (language == null || language.trim().isEmpty) return false;
@@ -154,7 +179,9 @@ List<BilingualCue> buildBilingualCues({
           start: cue.start,
           end: cue.end,
           foreignText: foreign.isNotEmpty ? foreign : translation,
-          translation: foreign.isNotEmpty ? translation : null,
+          translation: foreign.isNotEmpty
+              ? distinctSubtitleText(foreign, translation)
+              : null,
         ),
       );
       continue;
@@ -224,7 +251,7 @@ List<BilingualCue> _alignTracks(
         start: cue.start,
         end: cue.end,
         foreignText: foreign,
-        translation: translation,
+        translation: distinctSubtitleText(foreign, translation),
       ),
     );
   }

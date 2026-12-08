@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../contracts/learning.dart';
+import '../learning/bilingual_cue_builder.dart';
 import 'anki_channel.dart';
 
 export 'anki_channel.dart' show AnkiAvailability;
@@ -159,18 +161,25 @@ class AnkiPushService with WidgetsBindingObserver {
       _queued = false;
       try {
         await _round();
-      } catch (_) {
+      } catch (error) {
         if (!_closed) {
           state.value = AnkiPushState(
             availability: state.value.availability,
             pushedCount: state.value.pushedCount,
             pendingCount: state.value.pendingCount,
-            lastError: 'AnkiDroid 推送失败，稍后重试',
+            lastError: _pushError(error, 'AnkiDroid 推送失败，稍后重试'),
           );
         }
       }
     }
   }
+
+  // Only the native bridge's own schema validation messages are safe to
+  // display; all arbitrary provider errors keep the existing generic wording.
+  String _pushError(Object error, String fallback) =>
+      error is PlatformException && error.code == 'ANKI_MODEL_FIELDS'
+      ? error.message ?? 'AnkiDroid 生词模板字段不完整，请检查模板后重试'
+      : fallback;
 
   bool _needsPush(VocabEntry entry) {
     final record = _records[entry.id];
@@ -256,8 +265,8 @@ class AnkiPushService with WidgetsBindingObserver {
           final record = await _pushEntry(entry);
           if (record == null) return;
           await _saveRecord(prefs, entry.id, record);
-        } catch (_) {
-          _entryErrors[entry.id] = '部分生词推送失败，稍后重试';
+        } catch (error) {
+          _entryErrors[entry.id] = _pushError(error, '部分生词推送失败，稍后重试');
         }
       }
       for (final id in missing) {
@@ -295,12 +304,12 @@ class AnkiPushService with WidgetsBindingObserver {
             id,
             _PushRecord(previous.updatedAt, noteId, true),
           );
-        } catch (_) {
-          _entryErrors[id] = '部分生词删除标签同步失败，稍后重试';
+        } catch (error) {
+          _entryErrors[id] = _pushError(error, '部分生词删除标签同步失败，稍后重试');
         }
       }
-    } catch (_) {
-      error = 'AnkiDroid 牌组或模板不可用，稍后重试';
+    } catch (failure) {
+      error = _pushError(failure, 'AnkiDroid 牌组或模板不可用，稍后重试');
     } finally {
       publish(pushing: false);
     }
@@ -385,7 +394,7 @@ class AnkiPushService with WidgetsBindingObserver {
         ),
         field(entry.meaning),
         field(entry.sentenceForeign),
-        field(entry.sentenceTranslation ?? ''),
+        field(nativeSubtitleTranslation(entry.sentenceForeign, entry.sentenceTranslation) ?? ''),
         audio,
         field(source),
       ],

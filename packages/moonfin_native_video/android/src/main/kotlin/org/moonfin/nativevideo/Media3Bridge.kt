@@ -1,6 +1,7 @@
 package org.moonfin.nativevideo
 
 import android.content.Context
+import android.graphics.Rect
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -132,6 +133,8 @@ object Media3Bridge {
     }
 
     fun isActive(view: Media3VideoView): Boolean = activeView === view
+
+    fun pictureInPictureSourceRect(): Rect? = activeView?.pictureInPictureSourceRect()
 
     fun onPluginAttached(context: Context) {
         appContext = context.applicationContext

@@ -137,7 +137,7 @@ class _EvTvPlayerSubtitleLayerState extends State<EvTvPlayerSubtitleLayer> {
       final secText = effectiveSec.isNotEmpty
           ? effectiveSec
           : (priTrans.isNotEmpty && priRaw.isNotEmpty && priRaw != priTrans ? priRaw : null);
-      return (keyId: pri?.id, primary: priText, secondary: secText);
+      return (keyId: pri?.id, primary: priText, secondary: distinctSubtitleText(priText, secText));
     }
 
     final live = snap.liveNativeSubtitle;
@@ -149,7 +149,7 @@ class _EvTvPlayerSubtitleLayerState extends State<EvTvPlayerSubtitleLayer> {
         final secText = sec?.text.trim().isNotEmpty == true
             ? sec!.text.trim()
             : (pRaw.isNotEmpty && sRaw.isNotEmpty && sRaw != pRaw ? sRaw : null);
-        return (keyId: live.id, primary: priText, secondary: secText);
+        return (keyId: live.id, primary: priText, secondary: distinctSubtitleText(priText, secText));
       }
     }
     return (keyId: null, primary: null, secondary: null);

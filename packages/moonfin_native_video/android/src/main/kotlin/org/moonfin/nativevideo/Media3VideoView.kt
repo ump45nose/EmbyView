@@ -1176,6 +1176,9 @@ class Media3VideoView(
     private val audioClockListener: (Long) -> Unit = { maybeRecoverAudioClock(it) }
     private var isPlayerReleased = false
     private var firstFrameRendered = false
+    // firstFrameRendered above also means the startup cover was removed by
+    // STATE_READY. PiP must wait for a real decoder first-frame callback.
+    private var pipVideoFrameRendered = false
 
     private val externalSubtitleConfigurations = mutableListOf<MediaItem.SubtitleConfiguration>()
 
@@ -1660,6 +1663,8 @@ class Media3VideoView(
             videoHeightPx = videoSize.height
             videoPixelRatio = videoSize.pixelWidthHeightRatio
             applyVideoLayout()
+            // The decoded size may arrive after the first-frame callback.
+            if (pipVideoFrameRendered) containerView.requestLayout()
             layoutPaddingRowMask()
             reportPlaybackFrameRate(resolveSelectedVideoFrameRate(), "size")
             Media3Bridge.emitEvent(
@@ -1721,6 +1726,12 @@ class Media3VideoView(
         }
 
         override fun onRenderedFirstFrame() {
+            if (!pipVideoFrameRendered) {
+                pipVideoFrameRendered = true
+                // STATE_READY may already have removed the cover. Ensure the
+                // PiP global-layout observer sees the actual first frame too.
+                containerView.requestLayout()
+            }
             rateSession.sourceToken?.let(videoDecoderStartupFailure::onRenderedFirstFrame)
             Media3Bridge.emitEvent(
                 mapOf(
@@ -1984,6 +1995,18 @@ class Media3VideoView(
             context.getSystemService<DisplayManager>()
                 ?.registerDisplayListener(displayModeListener, mainHandler)
         }
+    }
+
+    // The actual visible video (including fit/fill layout and clipping), not
+    // the Flutter window or the full platform-view container.
+    internal fun pictureInPictureSourceRect(): Rect? {
+        if (role != "main" || isHeadlessHost || isDisposed || !isPlayerLive() || isAudioPlayback()) return null
+        if (!pipVideoFrameRendered || !firstFrameRendered || firstFrameCover.visibility != View.GONE) return null
+        val size = player.videoSize
+        if (size.width <= 0 || size.height <= 0) return null
+        if (!videoView.isAttachedToWindow || !videoView.isShown) return null
+        val rect = Rect()
+        return rect.takeIf { videoView.getGlobalVisibleRect(it) && !it.isEmpty }
     }
 
     override fun getView(): View = containerView
@@ -3317,6 +3340,7 @@ class Media3VideoView(
     // new Surface. Reusing the same Surface across sources hangs the decoder in
     // buffering on some Android TVs even after the ExoPlayer is recreated.
     private fun recreateVideoView() {
+        pipVideoFrameRendered = false
         val params = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -4062,6 +4086,7 @@ class Media3VideoView(
             ?.takeIf { it > 0 }
         pendingClosedCaptionId = (args["closedCaptionTrackId"] as? Number)?.toInt()
         firstFrameRendered = false
+        pipVideoFrameRendered = false
         firstFrameCover.visibility = View.VISIBLE
         if (letterboxCrop != null) {
             letterboxCrop = null

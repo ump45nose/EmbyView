@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:moonfin/embyview/anki/anki_channel.dart';
@@ -46,6 +47,8 @@ class _Channel implements AnkiChannel {
   bool keyQueryFails = false;
   bool idQueryFails = false;
   bool tagFails = false;
+  PlatformException? modelFailure;
+  PlatformException? writeFailure;
   AnkiAvailability availability = AnkiAvailability.available;
   AnkiAvailability permissionResult = AnkiAvailability.available;
   Completer<void>? gate;
@@ -58,6 +61,7 @@ class _Channel implements AnkiChannel {
   Future<void> ensureDeckAndModel() async {
     rounds++;
     await gate?.future;
+    if (modelFailure != null) throw modelFailure!;
   }
 
   @override
@@ -81,6 +85,7 @@ class _Channel implements AnkiChannel {
     List<String> tags,
   ) async {
     if (fail) throw StateError('test failure');
+    if (writeFailure != null) throw writeFailure!;
     upserts++;
     if (noteId == null) {
       inserts++;
@@ -89,7 +94,11 @@ class _Channel implements AnkiChannel {
       expect(notes[fields.first]?.$1, noteId);
     }
     final id = noteId ?? _nextId++;
-    notes[fields.first] = (id, List.of(fields));
+    final updatedFields = List<String>.of(fields);
+    if (noteId != null && updatedFields[5].isEmpty) {
+      updatedFields[5] = notes[fields.first]!.$2[5];
+    }
+    notes[fields.first] = (id, updatedFields);
     deleted.remove(id);
     return id;
   }
@@ -114,6 +123,7 @@ VocabEntry word(
   int version = 1,
   bool deleted = false,
   String? clip,
+  String? translation,
 }) {
   final time = DateTime.utc(2026, 1, version);
   return VocabEntry(
@@ -121,6 +131,7 @@ VocabEntry word(
     word: 'ridge',
     meaning: 'meaning $version',
     sentenceForeign: 'a ridge',
+    sentenceTranslation: translation,
     itemId: 'item',
     itemTitle: 'movie',
     timestamp: const Duration(seconds: 12),
@@ -180,6 +191,68 @@ void main() {
       expect(service.state.value.pendingCount, 0);
     },
   );
+
+  test('non-Chinese translations from synced entries are not exported to Anki', () async {
+    learning.vocab = [
+      word('a', translation: 'a\nridge'),
+      word('b', translation: '一座山脊'),
+      word('c', translation: 'a ridge ahead'),
+      word('d', translation: '欢迎 Twilight Sparkle！'),
+    ];
+    await service.push();
+    expect(channel.notes['a']!.$2[4], 'a ridge');
+    expect(channel.notes['a']!.$2[5], '');
+    expect(channel.notes['b']!.$2[5], '一座山脊');
+    expect(channel.notes['c']!.$2[5], '');
+    expect(channel.notes['d']!.$2[5], '欢迎 Twilight Sparkle！');
+  });
+
+  test('old note keeps manual translation unless a new translation is supplied', () async {
+    learning.vocab = [word('a')];
+    await service.push();
+    final originalId = channel.notes['a']!.$1;
+    // The user edits the existing card in AnkiDroid, not the synced vocab.
+    channel.notes['a']!.$2[5] = '手动修改的中文译文';
+    learning.vocab = [word('a', version: 2, translation: 'a ridge ahead')];
+    await service.push();
+    expect(channel.notes['a']!.$1, originalId);
+    expect(channel.notes['a']!.$2[3], 'meaning 2');
+    expect(channel.notes['a']!.$2[5], '手动修改的中文译文');
+    learning.vocab = [word('a', version: 3, translation: '新的中文译文')];
+    await service.push();
+    expect(channel.notes['a']!.$1, originalId);
+    expect(channel.notes['a']!.$2[5], '新的中文译文');
+    expect(channel.inserts, 1);
+    expect(channel.updates, 2);
+  });
+
+  test('missing model field is readable, prevents writes, and remains retryable', () async {
+    const message = 'AnkiDroid 生词模板缺少字段：Translation，请恢复字段后重试';
+    final error = PlatformException(code: 'ANKI_MODEL_FIELDS', message: message);
+    learning.vocab = [word('a')];
+    channel.modelFailure = error;
+    await service.push();
+    expect(channel.upserts, 0);
+    expect(service.state.value.pendingCount, 1);
+    expect(service.state.value.lastError, message);
+
+    channel.modelFailure = null;
+    await service.push();
+    expect(channel.inserts, 1);
+    expect(service.state.value.lastError, isNull);
+
+    // The model may be edited again after the round's initial validation.
+    channel.writeFailure = error;
+    learning.vocab = [word('a', version: 2)];
+    await service.push();
+    expect(channel.updates, 0);
+    expect(service.state.value.pendingCount, 1);
+    expect(service.state.value.lastError, message);
+    channel.writeFailure = null;
+    await service.push();
+    expect(channel.updates, 1);
+    expect(service.state.value.lastError, isNull);
+  });
 
   test(
     'local record isolated by server and user and persists across service',

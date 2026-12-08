@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import '../../../embyview.dart'
-    show normalizeLearningWord, tokenizeLearningText;
+    show distinctSubtitleText, normalizeLearningWord, tokenizeLearningText;
 import '../../../contracts/playback.dart';
 import '../../../contracts/subtitles.dart';
 import '../../player/overlays/ev_live_subtitle_layer.dart';
@@ -111,7 +111,7 @@ class PhonePlayerSubtitleLayer extends StatelessWidget {
           : (priTrans.isNotEmpty && priRaw.isNotEmpty && priRaw != priTrans
               ? priRaw
               : null);
-      return (primary: priText, secondary: secText);
+      return (primary: priText, secondary: distinctSubtitleText(priText, secText));
     }
 
     final live = playback.liveNativeSubtitle;
@@ -127,7 +127,7 @@ class PhonePlayerSubtitleLayer extends StatelessWidget {
             : (pRaw.isNotEmpty && sRaw.isNotEmpty && sRaw != pRaw
                 ? sRaw
                 : null);
-        return (primary: priText, secondary: secText);
+        return (primary: priText, secondary: distinctSubtitleText(priText, secText));
       }
     }
     return (primary: null, secondary: null);
@@ -136,7 +136,7 @@ class PhonePlayerSubtitleLayer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasPrimary = primaryText != null && primaryText!.isNotEmpty;
-    final hasSecondary = secondaryText != null && secondaryText!.isNotEmpty;
+    final hasSecondary = distinctSubtitleText(primaryText, secondaryText) != null;
     if (!hasPrimary && !hasSecondary) return const SizedBox.shrink();
 
     final theme = EvTheme.of(context);

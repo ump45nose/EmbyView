@@ -13,6 +13,7 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.content.res.Configuration
@@ -33,6 +34,7 @@ import android.util.Rational
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
+import android.view.ViewTreeObserver
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
 import com.google.android.gms.cast.CastMediaControlIntent
@@ -64,6 +66,7 @@ import kotlin.concurrent.thread
 import android.hardware.input.InputManager
 import org.flame_engine.gamepads_android.GamepadsCompatibleActivity
 import org.moonfin.nativevideo.Media3TvSurfaceHost
+import org.moonfin.nativevideo.Media3Bridge
 
 class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
 
@@ -162,6 +165,8 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     private var pipPhoneActions = false
     private var pipHasNext = false
     private var pipIsPlaying = true
+    private var phonePipSourceRect: Rect? = null
+    private var phonePipLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
     private var activityStopped = false
     private var awaitingPhonePipExitStop = false
     private val handler = Handler(Looper.getMainLooper())
@@ -655,6 +660,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
                         call.argument<Boolean>("hasNext")?.let { pipHasNext = it }
                         call.argument<Boolean>("isPlaying")?.let { pipIsPlaying = it }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            watchPhonePipLayout(pipEnabled && pipPhoneActions)
                             runCatching { setPictureInPictureParams(buildPiPParams(pipIsPlaying)) }
                         }
                     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -1325,13 +1331,50 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         }
     }
 
+    // Auto-enter is initiated by the system, so its transition hint has to be
+    // refreshed as the video surface lays out, before the home gesture.
+    private fun watchPhonePipLayout(enabled: Boolean) {
+        if (!enabled) {
+            phonePipLayoutListener?.let {
+                window.decorView.viewTreeObserver.removeOnGlobalLayoutListener(it)
+            }
+            phonePipLayoutListener = null
+            if (!isInPictureInPictureMode) phonePipSourceRect = null
+        } else if (phonePipLayoutListener == null) {
+            phonePipLayoutListener = ViewTreeObserver.OnGlobalLayoutListener {
+                if (!isInPictureInPictureMode &&
+                    Media3Bridge.pictureInPictureSourceRect() != phonePipSourceRect
+                ) {
+                    runCatching { setPictureInPictureParams(buildPiPParams(pipIsPlaying)) }
+                }
+            }.also { window.decorView.viewTreeObserver.addOnGlobalLayoutListener(it) }
+        }
+    }
+
     private fun buildPiPParams(isPlaying: Boolean): PictureInPictureParams {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             throw IllegalStateException("PiP requires API 26+")
         }
 
         val builder = PictureInPictureParams.Builder()
-            .setAspectRatio(Rational(16, 9))
+        if (isPhoneDevice && pipPhoneActions) {
+            // Before the decoded video is ready, leave the source hint and
+            // aspect ratio unset and let the system supply its default transition.
+            if (!isInPictureInPictureMode) {
+                phonePipSourceRect = Media3Bridge.pictureInPictureSourceRect()
+            }
+            phonePipSourceRect?.let { rect ->
+                builder.setSourceRectHint(rect)
+                // Match the source crop to the PiP shape to avoid stretching
+                // or Android substituting its icon for an incompatible crop.
+                val aspect = rect.width().toDouble() / rect.height()
+                if (aspect in (1.0 / 2.39)..2.39) {
+                    builder.setAspectRatio(Rational(rect.width(), rect.height()))
+                }
+            }
+        } else {
+            builder.setAspectRatio(Rational(16, 9))
+        }
 
         val actions = if (isPhoneDevice && pipPhoneActions) {
             buildList {
@@ -1405,6 +1448,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     }
 
     override fun onDestroy() {
+        if (phonePipLayoutListener != null) watchPhonePipLayout(false)
         tvSurfaceHost?.close()
         tvSurfaceHost = null
         embyLearningSpeech?.close()

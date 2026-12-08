@@ -547,6 +547,68 @@ void main() {
     expect(logic.state.activeCue?.foreignText, cue.foreignText);
     expect(logic.state.activeCue?.translation, cue.translation);
   });
+  test('mislabeled native track does not duplicate display cue or saved translation', () async {
+    panel.snapshot = const SubtitleSnapshot(generation: 2);
+    session.snapshot = const PlaybackSnapshot(
+      generation: 2,
+      target: PlayTarget(itemId: 'new'),
+      phase: PlaybackPhase.playing,
+      position: Duration(seconds: 11),
+      subtitleTracks: [
+        PlaybackTrack(id: 'zh', name: 'Chinese Simplified', language: 'zh-CN',
+            source: PlaybackTrackSource.embedded),
+        PlaybackTrack(id: 'en', name: 'English', language: 'eng',
+            source: PlaybackTrackSource.embedded),
+      ],
+      selectedSubtitleId: 'zh',
+      secondarySubtitleId: 'en',
+      liveNativeSubtitle: LiveNativeSubtitleCue(
+        id: 'n', start: Duration(seconds: 10), end: Duration(seconds: 14),
+        primaryText: r'{\an8}Cross that ridge\Nnow.',
+        secondaryText: 'Cross that ridge now.',
+      ),
+    );
+    session.events.add(session.snapshot);
+    final active = logic.state.activeCue!;
+    expect(active.foreignText, 'Cross that ridge now.');
+    expect(active.translation, isNull);
+    await logic.lookupWordInCue('ridge', active);
+    await logic.saveCurrentWord();
+    expect(logic.state.vocab.single.sentenceForeign, 'Cross that ridge now.');
+    expect(logic.state.vocab.single.sentenceTranslation, isNull);
+  });
+
+  test('mislabeled native track keeps differing display text but does not save English translation', () async {
+    panel.snapshot = const SubtitleSnapshot(generation: 2);
+    session.snapshot = const PlaybackSnapshot(
+      generation: 2,
+      target: PlayTarget(itemId: 'new'),
+      phase: PlaybackPhase.playing,
+      position: Duration(seconds: 11),
+      subtitleTracks: [
+        PlaybackTrack(id: 'zh', name: 'Chinese Simplified', language: 'zh-CN',
+            source: PlaybackTrackSource.embedded),
+        PlaybackTrack(id: 'en', name: 'English', language: 'eng',
+            source: PlaybackTrackSource.embedded),
+      ],
+      selectedSubtitleId: 'zh',
+      secondarySubtitleId: 'en',
+      liveNativeSubtitle: LiveNativeSubtitleCue(
+        id: 'n', start: Duration(seconds: 10), end: Duration(seconds: 14),
+        primaryText: r'{\an8}Cross that ridge\Nnow, please.',
+        secondaryText: 'Cross that ridge now.',
+      ),
+    );
+    session.events.add(session.snapshot);
+    final active = logic.state.activeCue!;
+    expect(active.foreignText, 'Cross that ridge now.');
+    expect(active.translation, contains('please.'));
+    await logic.lookupWordInCue('ridge', active);
+    await logic.saveCurrentWord();
+    expect(logic.state.vocab.single.sentenceForeign, 'Cross that ridge now.');
+    expect(logic.state.vocab.single.sentenceTranslation, isNull);
+  });
+
   test('C4.7.3 AI errors preserve local result; explicit speech starts device input', () async {
     service.aiFailure = const EmbyViewFailure(
       'bad AI',
