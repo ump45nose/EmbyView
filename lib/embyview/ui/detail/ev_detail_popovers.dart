@@ -379,9 +379,20 @@ class EvEpisodeInfoPopover extends StatelessWidget {
     final topSafe = s.rem(4.75);
     final popW = math.min(s.rem(30.0), math.max(s.rem(22.0), vw - s.rem(2.5)));
     final left = (anchorRect.center.dx - popW / 2).clamp(margin, math.max(margin, vw - popW - margin)).toDouble();
-    final rawBottom = (vh - anchorRect.top + s.rem(0.75)).clamp(margin, math.max(margin, vh - topSafe - s.rem(16.0))).toDouble();
-    final maxH = math.max(s.rem(16.0), vh - rawBottom - topSafe);
-    final bottom = rawBottom;
+    // Opens above the episode card; when the card sits high in a short window
+    // it opens below instead. The height never exceeds the window, and the
+    // actions stay pinned under the scrolling body so they are never cut off.
+    final gap = s.rem(0.75), minH = s.rem(16.0);
+    final spaceAbove = anchorRect.top - gap - topSafe;
+    final spaceBelow = vh - anchorRect.bottom - gap - margin;
+    final openBelow = spaceAbove < minH && spaceBelow > spaceAbove;
+    final maxH = math.min(vh - topSafe - margin, math.max(minH, openBelow ? spaceBelow : spaceAbove));
+    final double? top = openBelow
+        ? (anchorRect.bottom + gap).clamp(topSafe, math.max(topSafe, vh - margin - maxH)).toDouble()
+        : null;
+    final double? bottom = openBelow
+        ? null
+        : (vh - anchorRect.top + gap).clamp(margin, math.max(margin, vh - topSafe - maxH)).toDouble();
 
     final ep = episode;
     final card = episodeDetail?.card ?? ep.card;
@@ -425,120 +436,131 @@ class EvEpisodeInfoPopover extends StatelessWidget {
             ),
             Positioned(
               left: left,
+              top: top,
               bottom: bottom,
               width: popW,
               child: _PopInWrapper(
-                alignment: Alignment.bottomCenter,
+                alignment: openBelow ? Alignment.topCenter : Alignment.bottomCenter,
                 child: EvGlass(
                   key: const Key('ev_detail_epinfo_popover'),
                   solid: true,
                   borderRadius: BorderRadius.circular(s.rem(1.0)),
                   child: ConstrainedBox(
                     constraints: BoxConstraints(maxHeight: maxH),
-                    child: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (still != null)
-                            ClipRRect(
-                              borderRadius: BorderRadius.vertical(top: Radius.circular(s.rem(1.0))),
-                              child: AspectRatio(
-                                aspectRatio: 16 / 8,
-                                child: ClipRect(
-                                  child: unwatched
-                                      ? Transform.scale(
-                                          scale: 1.05,
-                                          child: ImageFiltered(
-                                            imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                                            child: Image(image: still.image, fit: BoxFit.cover, gaplessPlayback: true),
-                                          ),
-                                        )
-                                      : Image(image: still.image, fit: BoxFit.cover, gaplessPlayback: true),
-                                ),
-                              ),
-                            ),
-                          Padding(
-                            padding: EdgeInsets.fromLTRB(s.rem(1.25), s.rem(1.0), s.rem(1.25), s.rem(1.25)),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Flexible(
+                          child: SingleChildScrollView(
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Text(
-                                  epTitle,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: t.bodyStyle(s.rem(1.125), fontWeight: FontWeight.w700, color: t.ink),
-                                ),
-                                if (metaParts.isNotEmpty)
-                                  Padding(
-                                    padding: EdgeInsets.only(top: s.rem(0.3), bottom: s.rem(0.65)),
-                                    child: Text(
-                                      metaParts.join(' · '),
-                                      style: t.bodyStyle(s.rem(0.875), color: t.ink3),
+                                if (still != null)
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.vertical(top: Radius.circular(s.rem(1.0))),
+                                    child: AspectRatio(
+                                      aspectRatio: 16 / 8,
+                                      child: ClipRect(
+                                        child: unwatched
+                                            ? Transform.scale(
+                                                scale: 1.05,
+                                                child: ImageFiltered(
+                                                  imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                                                  child: Image(image: still.image, fit: BoxFit.cover, gaplessPlayback: true),
+                                                ),
+                                              )
+                                            : Image(image: still.image, fit: BoxFit.cover, gaplessPlayback: true),
+                                      ),
                                     ),
                                   ),
-                                if (card.overview?.trim().isNotEmpty == true)
-                                  Text(
-                                    card.overview!.trim(),
-                                    maxLines: 3,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: t.bodyStyle(s.rem(0.9375), color: t.ink2, height: 1.6),
-                                  ),
-                                if (qualityLine.isNotEmpty || subLine.isNotEmpty || sourceLine.isNotEmpty) ...[
-                                  SizedBox(height: s.rem(0.85)),
-                                  Column(
+                                Padding(
+                                  padding: EdgeInsets.fromLTRB(s.rem(1.25), s.rem(1.0), s.rem(1.25), 0),
+                                  child: Column(
                                     mainAxisSize: MainAxisSize.min,
-                                    spacing: s.rem(0.35),
+                                    crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      if (qualityLine.isNotEmpty) _kvRow(t, s, '画质', qualityLine),
-                                      if (subLine.isNotEmpty) _kvRow(t, s, '字幕', subLine),
-                                      if (sourceLine.isNotEmpty) _kvRow(t, s, '来源', sourceLine),
+                                      Text(
+                                        epTitle,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: t.bodyStyle(s.rem(1.125), fontWeight: FontWeight.w700, color: t.ink),
+                                      ),
+                                      if (metaParts.isNotEmpty)
+                                        Padding(
+                                          padding: EdgeInsets.only(top: s.rem(0.3), bottom: s.rem(0.65)),
+                                          child: Text(
+                                            metaParts.join(' · '),
+                                            style: t.bodyStyle(s.rem(0.875), color: t.ink3),
+                                          ),
+                                        ),
+                                      if (card.overview?.trim().isNotEmpty == true)
+                                        Text(
+                                          card.overview!.trim(),
+                                          maxLines: 3,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: t.bodyStyle(s.rem(0.9375), color: t.ink2, height: 1.6),
+                                        ),
+                                      if (qualityLine.isNotEmpty || subLine.isNotEmpty || sourceLine.isNotEmpty) ...[
+                                        SizedBox(height: s.rem(0.85)),
+                                        Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          spacing: s.rem(0.35),
+                                          children: [
+                                            if (qualityLine.isNotEmpty) _kvRow(t, s, '画质', qualityLine),
+                                            if (subLine.isNotEmpty) _kvRow(t, s, '字幕', subLine),
+                                            if (sourceLine.isNotEmpty) _kvRow(t, s, '来源', sourceLine),
+                                          ],
+                                        ),
+                                      ],
                                     ],
                                   ),
-                                ],
-                                SizedBox(height: s.rem(1.05)),
-                                Row(
-                                  spacing: s.rem(0.6),
-                                  children: [
-                                    EvButton.primary(
-                                      key: const Key('ev_detail_epinfo_play'),
-                                      icon: EvIcons.play,
-                                      label: '播放',
-                                      small: true,
-                                      onPressed: onPlay,
-                                    ),
-                                    EvButton.ghost(
-                                      key: const Key('ev_detail_epinfo_played'),
-                                      icon: EvIcons.check,
-                                      label: played ? '已看' : '标为已看',
-                                      small: true,
-                                      onPressed: playedBusy ? null : onTogglePlayed,
-                                    ),
-                                    if (onOpenSubtitlePicker != null)
-                                      Builder(
-                                        builder: (btnCtx) => EvButton.ghost(
-                                          key: const Key('ev_detail_epinfo_subs'),
-                                          icon: EvIcons.cc,
-                                          round: true,
-                                          small: true,
-                                          tooltip: '选择本集字幕',
-                                          onPressed: () {
-                                            final box = btnCtx.findRenderObject() as RenderBox?;
-                                            final rect = box != null && box.hasSize
-                                                ? (box.localToGlobal(Offset.zero) & box.size)
-                                                : anchorRect;
-                                            onOpenSubtitlePicker!(rect);
-                                          },
-                                        ),
-                                      ),
-                                  ],
                                 ),
                               ],
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(s.rem(1.25), s.rem(1.05), s.rem(1.25), s.rem(1.25)),
+                          child: Row(
+                            spacing: s.rem(0.6),
+                            children: [
+                              EvButton.primary(
+                                key: const Key('ev_detail_epinfo_play'),
+                                icon: EvIcons.play,
+                                label: '播放',
+                                small: true,
+                                onPressed: onPlay,
+                              ),
+                              EvButton.ghost(
+                                key: const Key('ev_detail_epinfo_played'),
+                                icon: EvIcons.check,
+                                label: played ? '已看' : '标为已看',
+                                small: true,
+                                onPressed: playedBusy ? null : onTogglePlayed,
+                              ),
+                              if (onOpenSubtitlePicker != null)
+                                Builder(
+                                  builder: (btnCtx) => EvButton.ghost(
+                                    key: const Key('ev_detail_epinfo_subs'),
+                                    icon: EvIcons.cc,
+                                    round: true,
+                                    small: true,
+                                    tooltip: '选择本集字幕',
+                                    onPressed: () {
+                                      final box = btnCtx.findRenderObject() as RenderBox?;
+                                      final rect = box != null && box.hasSize
+                                          ? (box.localToGlobal(Offset.zero) & box.size)
+                                          : anchorRect;
+                                      onOpenSubtitlePicker!(rect);
+                                    },
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
