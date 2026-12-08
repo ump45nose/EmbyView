@@ -266,7 +266,7 @@ class _EvTvZoneEditorOverlayState extends State<EvTvZoneEditorOverlay> {
                           Container(
                             width: scale.dp(56), height: scale.dp(56), alignment: Alignment.center,
                             decoration: BoxDecoration(color: zoneColor.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(scale.dp(16)),),
-                            child: EvIcon(EvIcons.byKey(_iconKey), size: scale.dp(30), color: zoneColor, accentColor: zoneColor),
+                            child: EvIcon(EvIcons.byKey(_iconKey), size: scale.type.icon(scale.type.body), color: zoneColor, accentColor: zoneColor),
                           ), SizedBox(width: scale.dp(16)),
                           Expanded(child: Text(_isNew ? '添加分区' : '编辑分区', style: theme.displayStyle(scale.type.title, color: theme.ink)),),
                         ],
@@ -291,7 +291,7 @@ class _EvTvZoneEditorOverlayState extends State<EvTvZoneEditorOverlay> {
                                     borderRadius: BorderRadius.circular(scale.dp(14)),
                                     border: sel && !focused ? Border.all(color: zoneColor, width: 2) : null,
                                     boxShadow: focused ? tokens.focusRing(scale) : null,
-                                  ), child: EvIcon(icon, size: scale.dp(28), color: focused ? tokens.focusFg : (sel ? zoneColor : theme.ink2)),
+                                  ), child: EvIcon(icon, size: scale.type.iconButton(scale.dp(58)), color: focused ? tokens.focusFg : (sel ? zoneColor : theme.ink2)),
                                 );
                               },
                             ),
@@ -311,7 +311,7 @@ class _EvTvZoneEditorOverlayState extends State<EvTvZoneEditorOverlay> {
                                   decoration: BoxDecoration(
                                     color: sc, shape: BoxShape.circle, border: sel ? Border.all(color: theme.ink, width: 3) : null,
                                     boxShadow: focused ? tokens.focusRing(scale) : null,
-                                  ), child: sel ? EvIcon(EvIcons.check, size: scale.dp(22), color: const Color(0xFFFFFFFF)) : null,
+                                  ), child: sel ? EvIcon(EvIcons.check, size: scale.type.iconButton(scale.dp(48)), color: const Color(0xFFFFFFFF)) : null,
                                 );
                               },
                             ),

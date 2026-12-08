@@ -127,7 +127,7 @@ class EvTvWallTopBarFilterButton extends StatelessWidget {
             boxShadow: focused ? tokens.focusRing(scale) : null,
           ),
           child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
-            EvIcon(EvIcons.filter, size: scale.dp(24), color: fg),
+            EvIcon(EvIcons.filter, size: scale.type.iconButton(h), color: fg),
             if (wide) ...[SizedBox(width: scale.dp(8)), _filterCountBadge(theme, tokens, scale, filterCount, const Key('ev_tv_wall_chrome_filter_badge'))],
           ]),
         );
@@ -170,20 +170,20 @@ class EvTvWallSortButton extends StatelessWidget {
             boxShadow: focused ? tokens.focusRing(scale) : null,
           ),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            EvIcon(evTvWallSortIcon(sort), size: scale.dp(24), color: fg),
+            EvIcon(evTvWallSortIcon(sort), size: scale.type.icon(scale.type.body), color: fg),
             SizedBox(width: scale.dp(10)),
             Text(label, maxLines: 1, softWrap: false, style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w600, color: fg, height: 1.0)),
             if (sort.supportsOrder) ...[
               SizedBox(width: scale.dp(8)),
               AnimatedRotation(
                 key: const Key('ev_tv_wall_sort_dir_arrow'), turns: isAsc ? 0.5 : 0.0, duration: EvDurations.medium, curve: EvCurves.spring,
-                child: EvIcon(EvIcons.arrowDown, size: scale.dp(20), color: fg.withValues(alpha: fg.a * 0.82)),
+                child: EvIcon(EvIcons.arrowDown, size: scale.type.marker(scale.type.body), color: fg.withValues(alpha: fg.a * 0.82)),
               ),
             ],
             SizedBox(width: scale.dp(6)),
             AnimatedRotation(
               turns: open ? 0.5 : 0.0, duration: EvDurations.fast, curve: EvCurves.out,
-              child: EvIcon(EvIcons.down, size: scale.dp(18), color: fg.withValues(alpha: fg.a * 0.65)),
+              child: EvIcon(EvIcons.down, size: scale.type.marker(scale.type.body), color: fg.withValues(alpha: fg.a * 0.65)),
             ),
           ]),
         );
@@ -222,7 +222,7 @@ class EvTvWallFilterButton extends StatelessWidget {
             boxShadow: focused ? tokens.focusRing(scale) : null,
           ),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            EvIcon(EvIcons.filter, size: scale.dp(24), color: fg),
+            EvIcon(EvIcons.filter, size: scale.type.icon(scale.type.body), color: fg),
             SizedBox(width: scale.dp(10)),
             Text('筛选', maxLines: 1, softWrap: false, style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w600, color: fg, height: 1.0)),
             if (filterCount > 0) ...[SizedBox(width: scale.dp(10)), _filterCountBadge(theme, tokens, scale, filterCount, const Key('ev_tv_wall_filter_badge'))],
@@ -256,11 +256,11 @@ class EvTvWallAppliedChip extends StatelessWidget {
           duration: EvDurations.fast, curve: EvCurves.out, height: scale.dp(48), padding: EdgeInsets.symmetric(horizontal: scale.dp(18)),
           decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999), boxShadow: focused ? tokens.focusRing(scale) : null),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            EvIcon(icon, size: scale.dp(22), color: fg),
+            EvIcon(icon, size: scale.type.icon(scale.type.body), color: fg),
             SizedBox(width: scale.dp(8)),
             Text(label, maxLines: 1, softWrap: false, style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w600, color: fg, height: 1.0)),
             SizedBox(width: scale.dp(8)),
-            EvIcon(EvIcons.x, size: scale.dp(18), color: fg.withValues(alpha: fg.a * 0.72)),
+            EvIcon(EvIcons.x, size: scale.type.marker(scale.type.body), color: fg.withValues(alpha: fg.a * 0.72)),
           ]),
         );
       },
@@ -344,7 +344,7 @@ class _EvTvWallSortPopoverState extends State<EvTvWallSortPopover> {
                     duration: EvDurations.fast, curve: EvCurves.out, height: scale.dp(60), padding: EdgeInsets.symmetric(horizontal: scale.dp(18)),
                     decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(scale.dp(14)), boxShadow: focused ? tokens.focusRing(scale) : null),
                     child: Row(children: [
-                      EvIcon(evTvWallSortIcon(opt.value), size: scale.dp(24), color: fg),
+                      EvIcon(evTvWallSortIcon(opt.value), size: scale.type.icon(scale.type.body), color: fg),
                       SizedBox(width: scale.dp(14)),
                       Expanded(child: Text(opt.label, maxLines: 1, overflow: TextOverflow.ellipsis,
                           style: theme.bodyStyle(scale.type.body, fontWeight: (focused || selected) ? FontWeight.w600 : FontWeight.w500, color: fg, height: 1.0))),
@@ -352,9 +352,9 @@ class _EvTvWallSortPopoverState extends State<EvTvWallSortPopover> {
                         opt.value.supportsOrder
                             ? AnimatedRotation(
                                 key: Key('ev_tv_wall_sort_opt_dir_${opt.value.name}'), turns: isAsc ? 0.5 : 0.0, duration: EvDurations.medium, curve: EvCurves.spring,
-                                child: EvIcon(EvIcons.arrowDown, size: scale.dp(22), color: fg),
+                                child: EvIcon(EvIcons.arrowDown, size: scale.type.marker(scale.type.body), color: fg),
                               )
-                            : EvIcon(EvIcons.check, size: scale.dp(22), color: fg),
+                            : EvIcon(EvIcons.check, size: scale.type.marker(scale.type.body), color: fg),
                     ]),
                   );
                 },
@@ -627,7 +627,7 @@ class _EvTvWallFilterPopoverState extends State<EvTvWallFilterPopover> {
         duration: EvDurations.fast, curve: EvCurves.out, height: scale.dp(54), padding: EdgeInsets.symmetric(horizontal: scale.dp(primary ? 24 : 20)),
         decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999), boxShadow: focused ? tokens.focusRing(scale) : null),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          EvIcon(icon, size: scale.dp(22), color: fg),
+          EvIcon(icon, size: scale.type.icon(scale.type.body), color: fg),
           SizedBox(width: scale.dp(8)),
           Text(label, maxLines: 1, softWrap: false,
               style: theme.bodyStyle(scale.type.body, fontWeight: primary ? FontWeight.w700 : FontWeight.w600, color: fg, height: 1.0)
@@ -640,7 +640,7 @@ class _EvTvWallFilterPopoverState extends State<EvTvWallFilterPopover> {
   Widget _sectionHeader(EvTheme theme, EvTvTokens tokens, EvTvScale scale, EvIconData icon, String title) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      EvIcon(icon, size: scale.dp(22), color: tokens.inkMuted),
+      EvIcon(icon, size: scale.type.icon(scale.type.aux), color: tokens.inkMuted),
       SizedBox(width: scale.dp(8)),
       Text(title, maxLines: 1, softWrap: false, style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w600, color: tokens.inkMuted, height: 1.0)),
     ],
@@ -667,8 +667,8 @@ class _EvTvWallFilterPopoverState extends State<EvTvWallFilterPopover> {
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               if (icon != null) ...[
                 iconTurns == 0.0
-                    ? EvIcon(icon, size: scale.dp(20), color: fg)
-                    : AnimatedRotation(turns: iconTurns, duration: EvDurations.fast, curve: EvCurves.out, child: EvIcon(icon, size: scale.dp(20), color: fg)),
+                    ? EvIcon(icon, size: scale.type.icon(scale.type.body), color: fg)
+                    : AnimatedRotation(turns: iconTurns, duration: EvDurations.fast, curve: EvCurves.out, child: EvIcon(icon, size: scale.type.icon(scale.type.body), color: fg)),
                 SizedBox(width: scale.dp(8)),
               ],
               Text(label, maxLines: 1, softWrap: false, style: theme.bodyStyle(scale.type.body, fontWeight: (focused || selected) ? FontWeight.w600 : FontWeight.w500, color: fg, height: 1.0)),

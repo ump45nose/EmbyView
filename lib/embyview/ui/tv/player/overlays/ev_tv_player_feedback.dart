@@ -121,7 +121,7 @@ class _EvTvPlayerToastState extends State<EvTvPlayerToast> {
             child: Padding(
               padding: EdgeInsets.symmetric(horizontal: scale.dp(24), vertical: scale.dp(12)),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
-                if (shown.icon != null) ...[EvIcon(shown.icon!, size: scale.dp(26), color: tokens.accent), SizedBox(width: scale.dp(12))],
+                if (shown.icon != null) ...[EvIcon(shown.icon!, size: scale.type.icon(scale.type.body), color: tokens.accent), SizedBox(width: scale.dp(12))],
                 Text(shown.message, key: const Key('ev_tv_player_toast_message'), maxLines: 1, softWrap: false,
                   style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w500, color: tokens.ink, height: 1.1)),
                 if (shown.subtitle != null && shown.subtitle!.isNotEmpty) ...[

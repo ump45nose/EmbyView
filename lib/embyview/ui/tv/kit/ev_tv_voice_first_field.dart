@@ -179,7 +179,7 @@ class EvTvVoiceFirstFieldState extends State<EvTvVoiceFirstField> {
                 child: EvIcon(
                   EvIcons.x,
                   key: const Key('ev_tv_voice_first_clear_icon'),
-                  size: scale.dp(24),
+                  size: scale.type.iconButton(scale.dp(56)),
                   color: fg,
                 ),
               );

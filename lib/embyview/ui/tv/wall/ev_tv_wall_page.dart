@@ -902,7 +902,7 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
     key: const Key('ev_tv_wall_facets_banner'), solid: true, borderRadius: BorderRadius.circular(scale.dp(16)),
     padding: EdgeInsets.symmetric(horizontal: scale.dp(20), vertical: scale.dp(10)),
     child: Row(children: [
-      EvIcon(EvIcons.warn, size: scale.dp(24), color: evTvWarnColor(theme)),
+      EvIcon(EvIcons.warn, size: scale.type.icon(scale.type.body), color: evTvWarnColor(theme)),
       SizedBox(width: scale.dp(12)),
       Expanded(child: Text(_facetsError!, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.bodyStyle(scale.type.body, color: tokens.ink, height: 1.1))),
       SizedBox(width: scale.dp(16)),

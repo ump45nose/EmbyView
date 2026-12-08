@@ -664,7 +664,7 @@ class _ZoneTopBarActionButton extends StatelessWidget {
             boxShadow: focused ? tokens.focusRing(scale) : null,
           ),
           child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
-            EvIcon(icon, size: scale.dp(24), color: fg),
+            EvIcon(icon, size: round ? scale.type.iconButton(h) : scale.type.icon(scale.type.body), color: fg),
             if (!round && label != null) ...[
               SizedBox(width: scale.dp(8)),
               Text(label!, maxLines: 1, softWrap: false, style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w600, color: fg, height: 1.0)),

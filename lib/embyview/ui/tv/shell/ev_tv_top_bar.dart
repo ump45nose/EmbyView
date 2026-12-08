@@ -74,7 +74,7 @@ class EvTvThemeCapsule extends StatelessWidget {
         final pill = Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            EvIcon(EvIcons.music, size: scale.dp(24), color: fg),
+            EvIcon(EvIcons.music, size: scale.type.icon(scale.type.aux), color: fg),
             SizedBox(width: scale.dp(9)),
             Text(
               label,
@@ -389,7 +389,7 @@ class EvTvTopBarState extends State<EvTvTopBar> {
                           : (useDarkChrome
                               ? const Color.fromRGBO(255, 255, 255, 0.90)
                               : theme.ink);
-                      final icon = EvIcon(EvIcons.left, size: scale.dp(24), color: fg);
+                      final icon = EvIcon(EvIcons.left, size: scale.type.iconButton(scale.dp(56)), color: fg);
                       return AnimatedContainer(
                         duration: EvDurations.fast,
                         curve: EvCurves.out,
@@ -590,7 +590,7 @@ class EvTvTopBarState extends State<EvTvTopBar> {
                 EvIcon(
                   tab.icon,
                   key: Key('ev_tv_tab_icon_${tab.id}'),
-                  size: scale.dp(26),
+                  size: scale.type.icon(labelSize),
                   color: fg,
                 ),
               ClipRect(
@@ -612,7 +612,7 @@ class EvTvTopBarState extends State<EvTvTopBar> {
                         softWrap: false,
                         style: theme.bodyStyle(
                           labelSize,
-                          fontWeight: (active || focused) ? FontWeight.w700 : FontWeight.w500,
+                          fontWeight: FontWeight.w500,
                           color: fg,
                           height: 1.0,
                         ),

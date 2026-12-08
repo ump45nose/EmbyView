@@ -1163,7 +1163,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              EvIcon(icon, size: scale.dp(28), color: fg),
+              EvIcon(icon, size: scale.type.icon(scale.type.label), color: fg),
               SizedBox(width: scale.dp(10)),
               Text(
                 label,
@@ -1177,7 +1177,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
                 ),
               ),
               SizedBox(width: scale.dp(8)),
-              EvIcon(EvIcons.down, size: scale.dp(22), color: fg),
+              EvIcon(EvIcons.down, size: scale.type.marker(scale.type.label), color: fg),
             ],
           ),
         );
@@ -1471,7 +1471,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
                               ),
                                 child: EvIcon(
                                   EvIcons.info,
-                                  size: scale.dp(focused ? 22 : 20),
+                                  size: scale.type.iconButton(scale.dp(36)),
                                   color: focused ? tokens.focusFg : const Color(0xFFFFFFFF),
                                 ),
                               ),
@@ -1517,7 +1517,7 @@ class _EvTvDetailPageState extends State<EvTvDetailPage> {
         ),
         child: Row(
           children: [
-            EvIcon(EvIcons.warn, size: scale.dp(36), color: evTvWarnColor(theme)),
+            EvIcon(EvIcons.warn, size: scale.type.icon(scale.type.body), color: evTvWarnColor(theme)),
             SizedBox(width: scale.dp(18)),
             Expanded(
               child: Column(

@@ -324,7 +324,7 @@ class EvTvRightPlayTabState extends State<EvTvRightPlayTab> {
             height: scale.dp(92), padding: EdgeInsets.symmetric(horizontal: scale.dp(24)),
             decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999), border: border, boxShadow: shadows),
             child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              EvIcon(EvIcons.lock, size: scale.dp(28), color: fg, forcePaper: false),
+              EvIcon(EvIcons.lock, size: scale.type.icon(scale.type.label), color: fg, forcePaper: false),
               SizedBox(width: scale.dp(12)),
               Flexible(child: Text.rich(TextSpan(children: [
                 TextSpan(text: '锁定画面', style: theme.bodyStyle(scale.type.label, fontWeight: FontWeight.w700, color: fg, height: 1.1)),
@@ -612,7 +612,7 @@ class EvTvRightPlayTabState extends State<EvTvRightPlayTab> {
               Container(
                 width: scale.dp(54), height: scale.dp(54), alignment: Alignment.center,
                 decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(scale.dp(14))),
-                child: EvIcon(icon, size: scale.dp(26), color: badgeFg, forcePaper: isPaper && !focused),
+                child: EvIcon(icon, size: scale.type.icon(scale.type.label), color: badgeFg, forcePaper: isPaper && !focused),
               ),
               SizedBox(width: scale.dp(16)),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -623,8 +623,8 @@ class EvTvRightPlayTabState extends State<EvTvRightPlayTab> {
                   style: theme.bodyStyle(scale.type.aux, color: subFg, height: 1.2)),
               ])),
               SizedBox(width: scale.dp(12)),
-              if (selected) EvIcon(EvIcons.check, size: scale.dp(26), color: titleFg, forcePaper: false)
-              else if (showChevron) EvIcon(EvIcons.right, size: scale.dp(24), color: subFg, forcePaper: false),
+              if (selected) EvIcon(EvIcons.check, size: scale.type.marker(scale.type.label), color: titleFg, forcePaper: false)
+              else if (showChevron) EvIcon(EvIcons.right, size: scale.type.marker(scale.type.label), color: subFg, forcePaper: false),
             ]),
           );
         },

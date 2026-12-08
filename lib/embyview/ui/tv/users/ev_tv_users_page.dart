@@ -663,7 +663,7 @@ class _EvTvUsersPageState extends State<EvTvUsersPage> {
           child: Row(
             key: const Key('ev_tv_users_server_info'),
             children: [
-              EvIcon(EvIcons.server, size: scale.dp(28), color: theme.ink3),
+              EvIcon(EvIcons.server, size: scale.type.icon(scale.type.aux), color: theme.ink3),
               SizedBox(width: scale.dp(12)),
               Flexible(
                 child: Text(

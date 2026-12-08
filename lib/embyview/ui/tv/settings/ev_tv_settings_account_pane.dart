@@ -318,7 +318,7 @@ class _EvTvAccountSettingsPaneState extends State<EvTvAccountSettingsPane> {
               leading: Container(
                 width: scale.dp(56), height: scale.dp(56), alignment: Alignment.center,
                 decoration: BoxDecoration(color: theme.fill2, borderRadius: BorderRadius.circular(scale.dp(14))),
-                child: EvIcon(EvIcons.server, size: scale.dp(28), color: theme.ink),
+                child: EvIcon(EvIcons.server, size: scale.type.icon(scale.type.body), color: theme.ink),
               ), title: serverTitle,
               subtitle: serverMeta.isNotEmpty ? serverMeta : (activeUrl ?? '尚未配置服务器'),
               trailing: Row(
@@ -348,7 +348,7 @@ class _EvTvAccountSettingsPaneState extends State<EvTvAccountSettingsPane> {
                         width: scale.dp(36), height: scale.dp(36), alignment: Alignment.center,
                         decoration: BoxDecoration(color: isActive ? evTvOkColor(theme).withValues(alpha: 0.18) : theme.fill2, shape: BoxShape.circle,),
                         child: isActive
-                            ? EvIcon(EvIcons.check, size: scale.dp(20), color: evTvOkColor(theme))
+                            ? EvIcon(EvIcons.check, size: scale.type.marker(scale.type.aux), color: evTvOkColor(theme))
                             : Text(
                                 '${i + 1}', style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w700, color: theme.ink2),
                               ),

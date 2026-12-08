@@ -501,7 +501,7 @@ class _EvTvEpisodesDrawerState extends State<EvTvEpisodesDrawer> {
                                                 ),
                                                 child: EvIcon(
                                                   EvIcons.check,
-                                                  size: scale.dp(20),
+                                                  size: scale.type.marker(scale.type.aux),
                                                   color: const Color(0xFFFFFFFF),
                                                 ),
                                               ),
@@ -527,7 +527,7 @@ class _EvTvEpisodesDrawerState extends State<EvTvEpisodesDrawer> {
                                                   children: [
                                                     EvIcon(
                                                       EvIcons.play,
-                                                      size: scale.dp(16),
+                                                      size: scale.type.icon(scale.type.aux),
                                                       color: isPaper
                                                           ? const Color(0xFFFFFFFF)
                                                           : const Color(0xFF0B0B0D),

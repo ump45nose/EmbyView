@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/shell/shell_logic.dart';
 import 'package:moonfin/embyview/logic/shell/shell_saver_logic.dart';
+import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_focus_style.dart';
@@ -343,7 +344,14 @@ class EvTvShellHostState extends State<EvTvShellHost> {
           behavior: HitTestBehavior.translucent, onPointerDown: (_) => _saverActive ? _wakeSaver() : _saverLogic.activity(),
           child: EvTvReturnArtworkGate(
             deferred: _nav.returnArtworkDeferred,
-            child: EvThemeScope(preferences: widget.services.preferences, clock: widget.themeClock, child: Builder(builder: _buildBody)),
+            child: EvThemeScope(
+              preferences: widget.services.preferences,
+              clock: widget.themeClock,
+              child: EvIconStrokeScope(
+                strokeScale: EvTvScale.iconStrokeScale,
+                child: Builder(builder: _buildBody),
+              ),
+            ),
           ),
         ),
       ),

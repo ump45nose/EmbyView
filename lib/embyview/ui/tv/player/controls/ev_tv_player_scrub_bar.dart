@@ -466,7 +466,7 @@ class _EvTvPlayerScrubBarState extends State<EvTvPlayerScrubBar> {
         child: Padding(
           padding: EdgeInsets.symmetric(horizontal: scale.dp(16), vertical: scale.dp(8)),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            EvIcon(EvIcons.aisub, size: scale.dp(22), color: fg, forcePaper: tokens.isPaper),
+            EvIcon(EvIcons.aisub, size: scale.type.icon(scale.type.aux), color: fg, forcePaper: tokens.isPaper),
             SizedBox(width: scale.dp(8)),
             Text(
               aurora.tipText,

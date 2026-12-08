@@ -130,7 +130,7 @@ class EvTvSegmented<T> extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     if (opt.icon != null) ...[
-                      EvIcon(opt.icon!, size: scale.dp(22), color: fg),
+                      EvIcon(opt.icon!, size: scale.type.icon(scale.type.body), color: fg),
                       SizedBox(width: scale.dp(8)),
                     ],
                     Text(

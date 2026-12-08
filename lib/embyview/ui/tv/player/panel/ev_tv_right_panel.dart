@@ -262,7 +262,7 @@ class _EvTvRightPanelState extends State<EvTvRightPanel>
               children: [
                 EvIcon(
                   icon,
-                  size: scale.dp(24),
+                  size: scale.type.icon(scale.type.body),
                   color: fg,
                   forcePaper: isPaper && !focused,
                 ),

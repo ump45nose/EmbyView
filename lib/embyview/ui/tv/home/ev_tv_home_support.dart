@@ -498,7 +498,7 @@ class EvTvZoneTileCard extends StatelessWidget {
                   focused ? zoneColor.withValues(alpha: 0.12) : const Color.fromRGBO(12, 12, 16, 0.34),
                 ],
               ))),
-              Positioned(right: scale.dp(18), top: scale.dp(16), child: EvIcon(EvIcons.byKey(zone.iconKey), size: scale.dp(34),
+              Positioned(right: scale.dp(18), top: scale.dp(16), child: EvIcon(EvIcons.byKey(zone.iconKey), size: scale.type.icon(scale.type.label),
                 color: focused ? const Color(0xFFFFFFFF) : const Color.fromRGBO(255, 255, 255, 0.64))),
               Positioned(left: scale.dp(20), right: scale.dp(20), bottom: scale.dp(18), child: Column(
                 mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
@@ -575,7 +575,7 @@ class EvTvFeatureSpreadCard extends StatelessWidget {
                 Row(mainAxisSize: MainAxisSize.min, children: [
                   Text('看看这 ${spread.total} 部', style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w600, color: theme.ink)),
                   SizedBox(width: scale.dp(8)),
-                  EvIcon(EvIcons.right, size: scale.dp(24), color: theme.ink),
+                  EvIcon(EvIcons.right, size: scale.type.marker(scale.type.body), color: theme.ink),
                 ]),
               ])),
             ]),

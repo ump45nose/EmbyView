@@ -111,7 +111,7 @@ class EvTvPlayerTopBar extends StatelessWidget {
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: scale.dp(18), vertical: scale.dp(10)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          EvIcon(EvIcons.download, size: scale.dp(22), color: icColor),
+          EvIcon(EvIcons.download, size: scale.type.icon(scale.type.aux), color: icColor),
           SizedBox(width: scale.dp(8)),
           Text(text, key: const Key('ev_tv_player_speed_text'), maxLines: 1, softWrap: false,
             style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w600, color: tokens.ink, height: 1.1).copyWith(fontFeatures: const [FontFeature.tabularFigures()])),

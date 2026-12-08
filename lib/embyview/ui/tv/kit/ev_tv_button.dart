@@ -50,7 +50,7 @@ class EvTvButton extends StatelessWidget {
     final h = scale.dp(heightDu);
     final labelSize = useLabelSize ? scale.type.label : scale.type.body;
     final secondarySize = useLabelSize ? scale.type.body : scale.type.aux;
-    final iconSize = scale.dp(useLabelSize ? 28 : 26);
+    final iconSize = isIcon ? scale.type.iconButton(h) : scale.type.icon(labelSize);
 
     return EvTvFocusable(
       kind: EvTvFocusKind.button, focusNode: focusNode, autofocus: autofocus, canRequestFocus: enabled,

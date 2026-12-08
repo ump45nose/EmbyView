@@ -398,7 +398,7 @@ class _EvTvSettingsPageState extends State<EvTvSettingsPage> {
                                   width: scale.dp(4), height: scale.dp(26), margin: EdgeInsets.only(right: scale.dp(12)),
                                   decoration: BoxDecoration(color: focused ? tokens.focusFg : theme.brand, borderRadius: BorderRadius.circular(999),),
                                 ),
-                              EvIcon(icon, size: scale.dp(26), color: fg), SizedBox(width: scale.dp(14)),
+                              EvIcon(icon, size: scale.type.icon(scale.type.label), color: fg), SizedBox(width: scale.dp(14)),
                               Expanded(
                                 child: Text(
                                   label, maxLines: 1, overflow: TextOverflow.ellipsis,

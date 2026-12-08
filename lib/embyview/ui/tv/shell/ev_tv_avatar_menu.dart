@@ -234,7 +234,7 @@ class _EvTvAvatarMenuState extends State<EvTvAvatarMenu> {
                 ),
                 child: Row(
                   children: [
-                    EvIcon(EvIcons.server, size: scale.dp(26), color: theme.ink2),
+                    EvIcon(EvIcons.server, size: scale.type.icon(scale.type.body), color: theme.ink2),
                     SizedBox(width: scale.dp(14)),
                     Expanded(
                       child: Column(
@@ -326,7 +326,7 @@ class _EvTvAvatarMenuState extends State<EvTvAvatarMenu> {
                       EvIcon(
                         EvIcons.check,
                         key: Key('ev_tv_menu_profile_check_${profile.id}'),
-                        size: scale.dp(22),
+                        size: scale.type.marker(scale.type.body),
                         color: fg,
                       ),
                   ],
@@ -346,7 +346,7 @@ class _EvTvAvatarMenuState extends State<EvTvAvatarMenu> {
               semanticLabel: trailing != null ? '$label $trailing' : label,
               builder: (_, focused, fg) => Row(
                 children: [
-                  EvIcon(icon, size: scale.dp(26), color: fg),
+                  EvIcon(icon, size: scale.type.icon(scale.type.body), color: fg),
                   SizedBox(width: scale.dp(14)),
                   Expanded(
                     child: Text(
