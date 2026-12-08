@@ -8,6 +8,8 @@ import 'package:playback_core/playback_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:moonfin/embyview/contracts/accounts.dart';
+import 'package:moonfin/embyview/contracts/common.dart';
+import 'package:moonfin/embyview/playback/playback_failure.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/playback.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
@@ -306,6 +308,7 @@ class _FakePlaybackSession implements PlaybackSession {
   int resumeCalls = 0;
   int playNextCalls = 0;
   int closeCalls = 0;
+  int retryCalls = 0;
   final List<Duration> seekByDeltas = [];
 
   void emit(PlaybackSnapshot next) {
@@ -364,6 +367,11 @@ class _FakePlaybackSession implements PlaybackSession {
   }) async {}
 
   @override
+  Future<void> retryOpen() async {
+    retryCalls++;
+  }
+
+  @override
   Future<void> close() async {
     closeCalls++;
   }
@@ -377,6 +385,7 @@ PlaybackSnapshot _playingEpisodeSnapshot({
   bool withNext = true,
   LiveNativeSubtitleCue? liveSub,
   PlaybackStats? stats,
+  EmbyViewFailure? failure,
 }) => PlaybackSnapshot(
   target: const PlayTarget(itemId: 'ep1', seriesId: 's1', episodeNumber: 5),
   generation: 1,
@@ -386,6 +395,7 @@ PlaybackSnapshot _playingEpisodeSnapshot({
   duration: const Duration(minutes: 45),
   bufferedUntil: const Duration(minutes: 12),
   stats: stats,
+  failure: failure,
   item: const MediaCard(
     id: 'ep1',
     kind: MediaKind.episode,
@@ -430,6 +440,43 @@ Widget _wrapLandscape(Widget child) => Directionality(
 );
 
 void main() {
+  testWidgets('W8.3 existing error page displays all startup reasons and retries', (tester) async {
+    final services = EmbyViewServices(
+      preferences: _FakePreferences(), accounts: _FakeAccounts(), sessionId: 's1',
+    );
+    final session = _FakePlaybackSession(_playingEpisodeSnapshot());
+    final systemBridge = _FakeSystemBridge();
+    final netMonitor = _FakeNetworkMonitor(PhoneNetworkKind.wifi);
+    await tester.pumpWidget(_wrapLandscape(PhonePlayerPage(
+      session: session,
+      services: services,
+      platformBridge: _FakePlatformBridge(),
+      platformCoordinator: PhonePlayerPlatformCoordinator(),
+      systemBridge: systemBridge,
+      networkMonitor: netMonitor,
+    )));
+    await tester.pump();
+    for (final (stage, reason) in [
+      (PlaybackFailureStage.playbackInfo, '播放信息解析失败 · 502'),
+      (PlaybackFailureStage.redirect, '片源地址获取失败 · 502'),
+      (PlaybackFailureStage.opening, '无法打开媒体 · 解码器不支持'),
+    ]) {
+      session.emit(_playingEpisodeSnapshot(
+        phase: PlaybackPhase.failed,
+        failure: PlaybackStartFailure(reason, stage: stage, code: 'engineFailed'),
+      ));
+      await tester.pump();
+      expect(find.text(reason), findsOneWidget);
+      expect(find.text('播放失败'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('phone_player_retry')));
+      await tester.pump();
+    }
+    expect(session.retryCalls, 3);
+    await tester.pumpWidget(const SizedBox.shrink());
+    systemBridge.dispose();
+    netMonitor.dispose();
+  });
+
   group('C4.2 Mobile network decision table & traffic calculation', () {
     test('policy x network decision table', () {
       expect(

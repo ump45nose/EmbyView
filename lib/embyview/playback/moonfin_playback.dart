@@ -22,6 +22,7 @@ import 'native_playback.dart' show AetherNativePlayback, NativePlaybackAudioInpu
 import 'media3_native_playback.dart';
 import 'phone_local_playback.dart';
 import 'playback_diagnostics.dart';
+import 'playback_failure.dart';
 import 'playback_subtitle_input.dart';
 import 'playback_thumbnails.dart';
 import 'resolved_stream_resolver.dart';
@@ -56,6 +57,7 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
     int? sessionCacheByteBudget,
     this.sessionCacheByteBudgetProvider,
     PlaybackRedirectCache? redirectCache,
+    EvDiagnosticsLog? diagnosticLog,
     NativePlaybackAudioInput? audioInput,
     this.supportsLocalAsr = true,
     // EmbyView: optional phone-local source, absent on Mac/TV.
@@ -66,6 +68,7 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
        anime4kForOther = anime4kForOther ?? anime4k,
        _fallbackSessionCacheByteBudget = sessionCacheByteBudget,
        _cache = redirectCache ?? PlaybackRedirectCache(),
+       _diagnosticLog = diagnosticLog ?? EvDiagnosticsLog.instance,
        audioInput = audioInput ?? NativePlaybackAudioInput() {
     _lastBaseUrl = client.baseUrl;
     _user = client.userId ?? '';
@@ -123,6 +126,7 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
   // EmbyView: session-scoped local source capability.
   final PhoneLocalPlayback? phoneLocalPlayback;
   final PlaybackRedirectCache _cache;
+  final EvDiagnosticsLog _diagnosticLog;
   final diagnostics = PlaybackDiagnostics();
   late String _lastBaseUrl;
   late final String _user;
@@ -181,7 +185,7 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
                 cacheHit: address?.cacheHit,
               ),
             );
-            EvDiagnosticsLog.instance.record(
+            _diagnosticLog.record(
               'playback',
               'preresolve_ok',
               details: {
@@ -212,7 +216,7 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
             failure: 'prepareUnavailable',
           ),
         );
-        EvDiagnosticsLog.instance.record(
+        _diagnosticLog.record(
           'playback',
           'preresolve_failed',
           level: 'WARN',
@@ -232,7 +236,7 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
   PlaybackSession open(PlayTarget target) {
     if (!_valid) throw const EmbyViewFailure('播放账号已变更，请重新打开。', retryable: true);
     _syncBaseUrlIfChanged();
-    EvDiagnosticsLog.instance.record(
+    _diagnosticLog.record(
       'playback',
       'open',
       details: {
@@ -260,7 +264,7 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
           }
         })
         .catchError((Object error) {
-          session._fail('播放无法打开，请重试。', 'openFailed');
+          session._fail('openFailed', error: error);
         });
     return session;
   }
@@ -458,12 +462,12 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
     session._resolved(item, result, generation, infoTime, address, subtitleSwitchFrom, disablesSubtitles);
   }
 
-  void _resolutionError(dynamic item, Object error, Uri source, {required bool remote}) {
+  void _resolutionError(dynamic item, Object error, Uri? source, {required bool remote, required PlaybackFailureStage stage}) {
     final session = _active;
     if (!_valid || session == null || session._closing || playbackItemId(item) != session._target.itemId) {
       return;
     }
-    session._recordSourceError(error, source: source, remote: remote);
+    session._recordSourceError(error, source: source, remote: remote, stage: stage);
   }
 
   static int? _matchRememberedSubtitleStream(
@@ -616,7 +620,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
   PlaybackSubtitleSource? _subtitleSource;
   NativePlaybackSnapshot _native = const NativePlaybackSnapshot();
   EmbyViewFailure? _audioControlFailure;
-  Object? _lastSourceError;
+  PlaybackFailureCause? _lastSourceFailure;
   Uri? _lastSourceUri;
   bool _lastSourceRemote = false;
   Future<void>? _openingTask;
@@ -633,8 +637,9 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
   @override
   NativePlaybackAudioInput get audioInput => _owner.audioInput;
 
-  void _recordSourceError(Object? error, {Uri? source, bool remote = false}) {
-    _lastSourceError = error;
+  void _recordSourceError(Object? error, {Uri? source, bool remote = false,
+    PlaybackFailureStage stage = PlaybackFailureStage.opening}) {
+    _lastSourceFailure = PlaybackFailureCause.fromError(stage, error);
     if (source != null) _lastSourceUri = source;
     if (remote) _lastSourceRemote = true;
   }
@@ -724,9 +729,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
       if (_current) _emit();
     } catch (error) {
       if (_current) {
-        if (!_failed || (_snapshot.failure?.httpStatus == null && extractPlaybackHttpStatus(error) != null)) {
-          _fail('播放无法打开，请重试。', 'openFailed', error: error);
-        }
+        _fail('openFailed', error: error);
       }
     }
   }
@@ -762,9 +765,10 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
         if (!_current) return;
         if (bringup.phase == PlaybackBringupPhase.resolving) _acceptNativeEvents = false;
         if (bringup.phase == PlaybackBringupPhase.failed) {
-          _fail('播放中断，请重试。', 'engineFailed', error: _lastSourceError ?? bringup.error);
+          _fail('engineFailed', error: bringup.error);
         } else if (bringup.phase == PlaybackBringupPhase.ready) {
           if (_openingAt != null) _engineOpen = _intent.elapsed - _openingAt!;
+          _lastSourceFailure = null;
           _record('ready');
           _emit();
           if (_reloadExternal) unawaited(_restoreExternalSubtitles());
@@ -841,6 +845,9 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
       _statsKey = null;
       _chapters = const [];
       _retryUsed = false;
+      _lastSourceFailure = null;
+      _lastSourceUri = null;
+      _lastSourceRemote = false;
       _animeOverride = null;
       _failed = false;
       _ended = false;
@@ -899,6 +906,9 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
     _creditsStart = null;
     _introRange = null;
     _sourceDuration = null;
+    _lastSourceFailure = null;
+    _lastSourceUri = null;
+    _lastSourceRemote = false;
     _infoTime = infoTime;
     _redirectTime = address?.elapsed;
     _cacheHit = address?.cacheHit;
@@ -1129,7 +1139,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
         failure: failure,
       ),
     );
-    EvDiagnosticsLog.instance.record(
+    _owner._diagnosticLog.record(
       'playback',
       event,
       level: failure != null ? 'WARN' : 'INFO',
@@ -1163,36 +1173,33 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
     return itemPath.endsWith('.strm');
   }
 
-  EmbyViewFailure _buildFailure(String reason, String category, {Object? error}) {
-    final effective = error ?? _lastSourceError;
-    final httpStatus = extractPlaybackHttpStatus(effective) ?? extractPlaybackHttpStatus(_lastSourceError);
-    final is115 = _isDirect115Source();
-    if (httpStatus == 403 && is115) {
-      return const EmbyViewFailure.rateLimited115();
-    }
-    return EmbyViewFailure(
-      reason,
-      retryable: true,
-      code: category,
-      httpStatus: httpStatus,
-      sourceLabel: is115 ? '115 网盘' : null,
-      isRateLimited: false,
-    );
-  }
-
-  void _fail(String reason, String category, {Object? error}) {
-    if (_closing) return;
+  void _fail(String category, {Object? error}) {
+    if (_closing || !_current || _failed) return;
     _failed = true;
-    if (_binding && _current) unawaited(_owner.native.restoreDisplayMode().catchError((Object _) {}));
-    final failure = _buildFailure(reason, category, error: error);
-    EvDiagnosticsLog.instance.record(
+    if (_binding) unawaited(_owner.native.restoreDisplayMode().catchError((Object _) {}));
+    final cause = _lastSourceFailure ??
+        PlaybackFailureCause.fromError(PlaybackFailureStage.opening, error);
+    final is115 = _isDirect115Source();
+    final rateLimited = cause.httpStatus == 403 && is115 &&
+        cause.stage != PlaybackFailureStage.playbackInfo;
+    final failure = PlaybackStartFailure(
+      rateLimited ? '115 暂时限制了播放' : cause.reason,
+      stage: cause.stage,
+      code: rateLimited ? 'rateLimited115' : category,
+      httpStatus: cause.httpStatus,
+      sourceLabel: is115 ? '115 网盘' : null,
+      isRateLimited: rateLimited,
+    );
+    _owner._diagnosticLog.record(
       'playback',
       failure.isRateLimited ? 'rate_limited_403' : 'failed',
       level: 'ERROR',
       details: {
         'itemId': _target.itemId,
         'gen': _snapshot.generation,
-        'code': failure.code ?? category,
+        'code': failure.code,
+        'stage': cause.stage.name,
+        'cause': cause.diagnostic,
         if (failure.httpStatus != null) 'httpStatus': failure.httpStatus,
         if (failure.sourceLabel != null) 'source': failure.sourceLabel,
         'rateLimited': failure.isRateLimited,
@@ -2257,7 +2264,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
     _failed = false;
     _ended = false;
     _retryUsed = false;
-    _lastSourceError = null;
+    _lastSourceFailure = null;
     _lastSourceUri = null;
     _lastSourceRemote = false;
     _firstFrame = null;

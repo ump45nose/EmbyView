@@ -113,7 +113,7 @@ void main() {
       );
       assertRedacted(
         'POST https://my-server.com/Items/abc/PlaybackInfo?maxStreamingBitrate=4000000',
-        'POST https://[REDACTED]/Items/abc/PlaybackInfo?maxStreamingBitrate=4000000',
+        'POST https://[REDACTED]/Items/abc/PlaybackInfo',
       );
     });
 
@@ -130,21 +130,23 @@ void main() {
         error,
         contains('uri = https://[REDACTED]/Items/abc/Images/Primary'),
       );
-      expect(error, contains('api_key=[REDACTED]'));
+      expect(error, isNot(contains('?')));
+      expect(error, isNot(contains('api_key')));
       expect(error, isNot(contains('my-server.com')));
       expect(error, isNot(contains('deadbeefcafe')));
     });
 
-    test('redacts a credential left in a query string', () {
+    test('removes all query and fragment parameters from URLs', () {
       assertRedacted(
         'GET https://my-server.com/Videos/abc/stream?MediaSourceId=abc'
         '&ApiKey=f3eebe84a7f443569c352dd45cf4521b',
-        'MediaSourceId=abc&ApiKey=[REDACTED]',
+        'GET https://[REDACTED]/Videos/abc/stream',
       );
       assertRedacted(
         'GET https://my-server.com/Items?api_key=deadbeefcafe&limit=10',
-        'api_key=[REDACTED]&limit=10',
+        'GET https://[REDACTED]/Items',
       );
+      expect(logs.entries.single.message, 'GET https://[REDACTED]/Items');
     });
 
     test('redacts passwords, refresh tokens, secrets and signatures', () {
@@ -191,7 +193,7 @@ void main() {
       );
       assertRedacted(
         'Authorization: MediaBrowser Client="Moonfin", Token="deadbeefcafe"',
-        'Token="[REDACTED]"',
+        'Authorization: [REDACTED]',
       );
     });
 

@@ -99,18 +99,68 @@ class LogService extends ChangeNotifier {
     caseSensitive: false,
   );
 
-  // The host redaction above stops at the path, so a URL keeps the credential
-  // in its query, and these reports get pasted into public issues. The name is
-  // kept and only the value goes, since knowing auth was present still reads.
-  // A hyphenated name like X-Emby-Token is covered by the bare token branch.
-  static final _credentialRegex = RegExp(
-    r"""\b(api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|"""
-    r"""authorization|token|password|passwd|pass|pwd|client[_-]?secret|"""
-    r"""secret|signature|sig)"""
-    r"""(\s*[:=]\s*"?)"""
-    r"""((?:(?:Bearer|Basic|MediaBrowser)\s+)?[^\s&"',;<>{}\[\]]+)""",
+  // Strip every query parameter and fragment, not just known credential
+  // names. CDN signatures can use arbitrary keys and delimiters.
+  static final _urlParametersRegex = RegExp(
+    r'''((?:https?|wss?)://[^\s<>"?#]+)[?#][^\s<>"]*''',
     caseSensitive: false,
   );
+
+  /// Also used by EmbyView's on-disk diagnostic writer and export sanitizer.
+  static String stripUrlParameters(String text) =>
+      text.replaceAllMapped(_urlParametersRegex, (match) => match.group(1)!);
+
+  // A quoted header key identifies a JSON value; allow escaped quotes within
+  // that value. An unquoted header consumes the entire rest of its line,
+  // including Digest and MediaBrowser parameters separated by commas.
+  static const _authHeaderNames =
+      'authorization|proxy-authorization|x-emby-authorization|x-emby-token|'
+      'x-mediabrowser-token|cookie|set-cookie';
+  static final _jsonAuthHeaderRegex = RegExp(
+    r'''((["'])(?:''' + _authHeaderNames +
+    r''')\2[ \t]*[:=][ \t]*)(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|[^\r\n]*)''',
+    caseSensitive: false,
+  );
+  static final _plainAuthHeaderRegex = RegExp(
+    r'(\b(?:' + _authHeaderNames + r')\b[ \t]*[:=][ \t]*)[^\r\n]*',
+    caseSensitive: false,
+  );
+
+  // Non-header credential fields (relative URLs, JSON, and key=value).
+  static final _credentialRegex = RegExp(
+    r'''(["']?\b(?:[A-Za-z0-9_-]*(?:api[_-]?key|token|password|passwd|secret|cookie)|'''
+    r'''pwd|pass|pw|signature|sig|sign)\b["']?[ \t]*[:=][ \t]*)'''
+    r'''(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|(?:Bearer[ \t]+|Basic[ \t]+)?[^\s&"',;<>{}\[\]\r\n]+)''',
+    caseSensitive: false,
+  );
+  static final _bearerRegex = RegExp(
+    r'\bBearer\s+[A-Za-z0-9\-._~+/=]{6,}',
+    caseSensitive: false,
+  );
+  static final _apiKeyLiteralRegex = RegExp(
+    r'\b(?:sk-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{16,})\b',
+  );
+
+  /// Shared credential redaction for all Dart log writers and exports.
+  /// The native Media3 relay applies the same policy before crossing into Dart.
+  static String redactCredentials(String text) {
+    var result = text;
+    result = result.replaceAllMapped(_jsonAuthHeaderRegex, (m) {
+      final quote = m.group(2)!;
+      return '${m.group(1)}${quote}[REDACTED]$quote';
+    });
+    result = result.replaceAllMapped(
+      _plainAuthHeaderRegex, (m) => '${m.group(1)}[REDACTED]');
+    result = stripUrlParameters(result);
+    result = result.replaceAllMapped(_credentialRegex, (m) {
+      final prefix = m.group(1)!;
+      final value = m.group(0)!.substring(prefix.length);
+      final quote = value.startsWith('"') ? '"' : value.startsWith("'") ? "'" : '';
+      return '$prefix${quote}[REDACTED]$quote';
+    });
+    result = result.replaceAll(_bearerRegex, 'Bearer [REDACTED]');
+    return result.replaceAll(_apiKeyLiteralRegex, '[REDACTED_KEY]');
+  }
 
   // A real address ends in a letters-only domain, so a display mode like
   // 1920x1080@23.976 stays.
@@ -190,12 +240,14 @@ class LogService extends ChangeNotifier {
     LogLevel level = LogLevel.debug,
     Object? error,
   }) {
+    final safeMessage = _redact(message);
+    final safeError = error == null ? null : _redact(error.toString());
     assert(() {
       developer.log(
-        message,
+        safeMessage,
         name: 'moonfin.${category.label}',
         level: _devLevel(level),
-        error: error,
+        error: safeError,
       );
       // developer.log only reaches the VM service, so a device investigation
       // over adb never saw any of this. debugPrint is the one sink that lands
@@ -209,8 +261,8 @@ class LogService extends ChangeNotifier {
       if (level != LogLevel.debug ||
           category == LogCategory.playback ||
           category == LogCategory.media) {
-        debugPrint('[${category.label}] ${level.label} $message');
-        if (error != null) debugPrint('    └─ $error');
+        debugPrint('[${category.label}] ${level.label} $safeMessage');
+        if (safeError != null) debugPrint('    └─ $safeError');
       }
       return true;
     }());
@@ -222,8 +274,8 @@ class LogService extends ChangeNotifier {
         time: DateTime.now(),
         level: level,
         category: category,
-        message: _redact(message),
-        error: error != null ? _redact(error.toString()) : null,
+        message: safeMessage,
+        error: safeError,
       ),
     );
   }
@@ -402,7 +454,7 @@ class LogService extends ChangeNotifier {
   };
 
   String _redact(String text) {
-    var result = text;
+    var result = redactCredentials(text);
 
     final lower = result.toLowerCase();
     if (lower.contains('host') ||
@@ -427,18 +479,6 @@ class LogService extends ChangeNotifier {
     if (lower.contains('://')) {
       result = result.replaceAllMapped(_redactRegex, (match) {
         return '${match.group(1)}[REDACTED]';
-      });
-    }
-
-    if (lower.contains('key') ||
-        lower.contains('token') ||
-        lower.contains('auth') ||
-        lower.contains('pass') ||
-        lower.contains('pwd') ||
-        lower.contains('secret') ||
-        lower.contains('sig')) {
-      result = result.replaceAllMapped(_credentialRegex, (match) {
-        return '${match.group(1)}${match.group(2)}[REDACTED]';
       });
     }
 
