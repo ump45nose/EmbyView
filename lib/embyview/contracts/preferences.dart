@@ -407,6 +407,8 @@ abstract interface class EmbyViewPreferences {
   Future<void> resetZones();
   Future<bool> authorizeMediaFolder({required String embyRoot});
   Future<MediaFolderStatus> mediaFolderStatus();
+  /// Empty username/password keep the corresponding stored SMB credential.
+  /// A complete credential pair is required when none is stored.
   Future<MediaFolderStatus> configureSmbMediaFolder(SmbMediaFolderConfig config, {
     required String username, required String password,
   });

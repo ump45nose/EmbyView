@@ -11,6 +11,7 @@ import '../downloads/phone_downloads_page.dart';
 import '../downloads/phone_downloads_view.dart';
 import '../login/phone_login_page.dart';
 import '../search/phone_search_page.dart';
+import '../settings/phone_anki_page.dart';
 import '../settings/phone_settings_page.dart';
 import '../users/phone_users_page.dart';
 import 'phone_preview.dart';
@@ -386,6 +387,11 @@ void registerW13MorePreviews() {
   );
   registerPhonePreview(
     'settings',
+    'u6',
+    (_) => PhoneSettingsPage(state: settingsPreviewState(ThemeMode.cinema)),
+  );
+  registerPhonePreview(
+    'settings',
     'paper',
     (_) => PhoneSettingsPage(state: settingsPreviewState(ThemeMode.paper)),
   );
@@ -394,6 +400,66 @@ void registerW13MorePreviews() {
     'mobile',
     (_) => const PhoneMobileNetSettingsPage(
       state: PhoneMobileNetSettingsState(policy: PhoneMobileNetPolicy.original),
+    ),
+  );
+
+  // Foreign learning / AnkiDroid (P-anki, U8-anki, U8-anki-fail, U8-anki-missing)
+  const ankiOkState = PhoneAnkiSettingsState(
+    statusKind: PhoneAnkiStatusKind.connected,
+    statusLabel: '已连接',
+    pushedCount: 128,
+    pendingCount: 2,
+    deckName: 'EmbyView 生词',
+    cardSummary: '释义 · 原句 · 原声',
+    vocabSourceLabel: 'NAS · 已同步',
+    vocabSummary: '130 词',
+  );
+  const ankiFailState = PhoneAnkiSettingsState(
+    statusKind: PhoneAnkiStatusKind.connected,
+    statusLabel: '已连接',
+    pushedCount: 127,
+    pendingCount: 3,
+    lastError: 'AnkiDroid 牌组或模板不可用，稍后重试',
+    deckName: 'EmbyView 生词',
+    cardSummary: '释义 · 原句 · 原声',
+    vocabSourceLabel: 'NAS · 已同步',
+    vocabSummary: '130 词',
+  );
+  const ankiMissingState = PhoneAnkiSettingsState(
+    statusKind: PhoneAnkiStatusKind.notInstalled,
+    statusLabel: '未安装',
+    waitingCount: 130,
+  );
+  registerPhonePreview(
+    'settings',
+    'anki',
+    (_) => PhoneAnkiSettingsPage(
+      state: ankiOkState,
+      onPushNow: () {},
+    ),
+  );
+  registerPhonePreview(
+    'anki',
+    'ok',
+    (_) => PhoneAnkiSettingsPage(
+      state: ankiOkState,
+      onPushNow: () {},
+    ),
+  );
+  registerPhonePreview(
+    'anki',
+    'fail',
+    (_) => PhoneAnkiSettingsPage(
+      state: ankiFailState,
+      onRetryPush: () {},
+    ),
+  );
+  registerPhonePreview(
+    'anki',
+    'missing',
+    (_) => PhoneAnkiSettingsPage(
+      state: ankiMissingState,
+      onInstallAnki: () {},
     ),
   );
 

@@ -492,8 +492,8 @@ final class SettingsLogic extends ChangeNotifier {
     required String share,
     required String embyRoot,
     String directory = '',
-    required String username,
-    required String password,
+    String? username,
+    String? password,
   }) => _write(() async {
     final raw = host.trim().replaceFirst(
       RegExp(r'^smb://', caseSensitive: false),
@@ -515,8 +515,8 @@ final class SettingsLogic extends ChangeNotifier {
         embyRoot: embyRoot.trim(),
         directory: directory.trim(),
       ),
-      username: username.trim(),
-      password: password,
+      username: username?.trim() ?? '',
+      password: password ?? '',
     );
     _invalidateVerification();
     _setMediaStatus(status);

@@ -368,6 +368,64 @@ void main() {
     await restored.close();
   });
 
+  test('SMB saves reuse omitted credentials individually and require a complete first configuration', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    const secure = FlutterSecureStorage();
+    const smb = MethodChannel('embyview/smb');
+    const original = SmbMediaFolderConfig(host: 'old.invalid', share: 'old', embyRoot: '/media');
+    const changed = SmbMediaFolderConfig(host: 'new.invalid', share: 'new', directory: 'subdir', embyRoot: '/changed');
+    var expectedUser = 'fixture-user';
+    var expectedPassword = 'fixture-password';
+    var opened = 0;
+    messenger.setMockMethodCallHandler(smb, (call) async {
+      if (call.method == 'close') return null;
+      if (call.method == 'type') return 'directory';
+      expect(call.method, 'open');
+      final args = (call.arguments as Map).cast<String, dynamic>();
+      expect(args['username'], expectedUser);
+      expect(args['password'], expectedPassword);
+      return {'handle': 'root-${++opened}', 'writable': true};
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(smb, null));
+    final prefs = await MachinePreferences.open(useSmb: true, secrets: secure);
+    for (final (user, password) in [('', ''), ('fixture-user', ''), ('', 'fixture-password')]) {
+      await expectLater(
+        prefs.configureSmbMediaFolder(original, username: user, password: password),
+        throwsA(isA<EmbyViewFailure>()),
+      );
+    }
+    expect(await secure.readAll(), isEmpty);
+    expect(opened, 0);
+    expect(prefs.current.mediaFolder.state, MediaFolderState.unconfigured);
+    await prefs.configureSmbMediaFolder(original, username: expectedUser, password: expectedPassword);
+    final previous = await prefs.mediaDirectory();
+    await prefs.close();
+
+    final restored = await MachinePreferences.open(useSmb: true, secrets: secure);
+    final status = await restored.configureSmbMediaFolder(changed, username: '', password: '');
+    expect(status.credentialsConfigured, true);
+    expect(status.smb?.host, changed.host);
+    expect(status.smb?.share, changed.share);
+    expect(status.smb?.directory, changed.directory);
+    expect(status.smb?.embyRoot, changed.embyRoot);
+    expect((await restored.mediaDirectory()).authorizationIdentity, isNot(previous.authorizationIdentity));
+    expect((await secure.readAll()).length, 1);
+
+    expectedUser = 'new-fixture-user';
+    await restored.configureSmbMediaFolder(changed, username: expectedUser, password: '');
+    expectedPassword = 'new-fixture-password';
+    await restored.configureSmbMediaFolder(changed, username: '', password: expectedPassword);
+    expect((await secure.readAll()).length, 1);
+    expect(opened, 4);
+    await restored.clearSmbMediaFolder();
+    await expectLater(
+      restored.configureSmbMediaFolder(changed, username: '', password: ''),
+      throwsA(isA<EmbyViewFailure>()),
+    );
+    expect(await secure.readAll(), isEmpty);
+    await restored.close();
+  });
+
   test('SMB startup reports a configured directory with missing credentials without connecting', () async {
     SharedPreferences.setMockInitialValues({
       'embyview.machine.v1': '{"smbMediaFolder":{"host":"fixture.invalid","port":445,"share":"share","directory":"","embyRoot":"/media","identity":"fixture"}}',

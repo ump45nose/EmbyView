@@ -5,6 +5,7 @@ import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
 import '../kit/phone_widgets.dart';
+import 'phone_settings_subpages.dart';
 
 enum PhoneMobileNetPolicy { original, wifiOnly }
 
@@ -27,6 +28,20 @@ class PhoneSettingsState {
     this.wifiOnlyDownload = false,
     this.ankiWordCount = 0,
     this.ankiConnected = false,
+    this.ankiSummary,
+    this.ankiTone,
+    this.learningModeSummary = '',
+    this.subtitleSourcesSummary = '',
+    this.subtitleSourcesWarning = false,
+    this.aiSummary = '',
+    this.nasSummary = '',
+    this.nasTone = PhoneSettingsStatusTone.warn,
+    this.versionLabel = '',
+    this.upstreamLabel = '',
+    this.logSizeLabel = '',
+    this.exportingLogs = false,
+    this.notice,
+    this.error,
   });
 
   final String profileId;
@@ -41,6 +56,20 @@ class PhoneSettingsState {
   final bool wifiOnlyDownload;
   final int ankiWordCount;
   final bool ankiConnected;
+  final String? ankiSummary;
+  final PhoneSettingsStatusTone? ankiTone;
+  final String learningModeSummary;
+  final String subtitleSourcesSummary;
+  final bool subtitleSourcesWarning;
+  final String aiSummary;
+  final String nasSummary;
+  final PhoneSettingsStatusTone nasTone;
+  final String versionLabel;
+  final String upstreamLabel;
+  final String logSizeLabel;
+  final bool exportingLogs;
+  final String? notice;
+  final String? error;
 }
 
 /// Phone main settings page (both cinema and paper themes).
@@ -59,6 +88,11 @@ class PhoneSettingsPage extends StatefulWidget {
     this.onOpenStorageLimit,
     this.onToggleWifiOnlyDownload,
     this.onOpenAnki,
+    this.onOpenLearningMode,
+    this.onOpenSubtitleSources,
+    this.onOpenAi,
+    this.onOpenNas,
+    this.onExportLogs,
   });
 
   final PhoneSettingsState state;
@@ -73,6 +107,11 @@ class PhoneSettingsPage extends StatefulWidget {
   final VoidCallback? onOpenStorageLimit;
   final ValueChanged<bool>? onToggleWifiOnlyDownload;
   final VoidCallback? onOpenAnki;
+  final VoidCallback? onOpenLearningMode;
+  final VoidCallback? onOpenSubtitleSources;
+  final VoidCallback? onOpenAi;
+  final VoidCallback? onOpenNas;
+  final VoidCallback? onExportLogs;
 
   @override
   State<PhoneSettingsPage> createState() => _PhoneSettingsPageState();
@@ -217,12 +256,14 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
                 PhoneListCard(
                   children: [
                     _SettingsRow(
+                      key: const Key('ev_phone_settings_mobile_net'),
                       icon: EvIcons.cell,
                       label: '移动网络播放',
                       value: state.mobileNetSummary,
                       onTap: widget.onOpenMobileNet,
                     ),
                     _SettingsRow(
+                      key: const Key('ev_phone_settings_skip_intro'),
                       icon: EvIcons.next,
                       label: '跳过片头',
                       trailing: PhoneSwitch(
@@ -231,6 +272,7 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
                       ),
                     ),
                     _SettingsRow(
+                      key: const Key('ev_phone_settings_default_subtitle'),
                       icon: EvIcons.cc,
                       label: '默认字幕',
                       value: state.defaultSubtitle,
@@ -278,6 +320,7 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
                 PhoneListCard(
                   children: [
                     _SettingsRow(
+                      key: const Key('ev_phone_settings_anki'),
                       icon: EvIcons.push,
                       label: 'AnkiDroid',
                       valueWidget: Row(
@@ -287,23 +330,171 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
                             width: 8,
                             height: 8,
                             decoration: BoxDecoration(
-                              color: state.ankiConnected
-                                  ? PhoneColors.success(theme)
-                                  : PhoneColors.mutedFg(theme),
+                              color: state.ankiTone != null
+                                  ? phoneStatusToneColor(theme, state.ankiTone!)
+                                  : (state.ankiConnected
+                                        ? PhoneColors.success(theme)
+                                        : PhoneColors.mutedFg(theme)),
                               shape: BoxShape.circle,
                             ),
                           ),
                           const SizedBox(width: 6),
-                          Text(
-                            '${state.ankiWordCount} 词',
-                            style: PhoneText.meta(theme, size: 15),
+                          Flexible(
+                            child: Text(
+                              state.ankiSummary ?? '${state.ankiWordCount} 词',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: PhoneText.meta(theme, size: 15),
+                            ),
                           ),
                         ],
                       ),
                       onTap: widget.onOpenAnki,
                     ),
+                    if (state.learningModeSummary.isNotEmpty)
+                      _SettingsRow(
+                        key: const Key('ev_phone_settings_learning_mode'),
+                        icon: EvIcons.book,
+                        label: '学习模式',
+                        value: state.learningModeSummary,
+                        onTap: widget.onOpenLearningMode,
+                      ),
                   ],
                 ),
+                // Subtitles & AI translation
+                if (state.subtitleSourcesSummary.isNotEmpty ||
+                    state.aiSummary.isNotEmpty) ...[
+                  const PhoneListHeader(title: '字幕与翻译', icon: EvIcons.aisub),
+                  PhoneListCard(
+                    children: [
+                      if (state.subtitleSourcesSummary.isNotEmpty)
+                        _SettingsRow(
+                          key: const Key('ev_phone_settings_subtitle_sources'),
+                          icon: EvIcons.globe,
+                          label: '字幕来源',
+                          valueWidget: Text(
+                            state.subtitleSourcesSummary,
+                            style: PhoneText.meta(
+                              theme,
+                              size: 15,
+                              color: state.subtitleSourcesWarning
+                                  ? PhoneColors.warning(theme)
+                                  : PhoneColors.mutedFg(theme),
+                            ),
+                          ),
+                          onTap: widget.onOpenSubtitleSources,
+                        ),
+                      if (state.aiSummary.isNotEmpty)
+                        _SettingsRow(
+                          key: const Key('ev_phone_settings_ai'),
+                          icon: EvIcons.spark,
+                          label: 'AI 翻译',
+                          value: state.aiSummary,
+                          onTap: widget.onOpenAi,
+                        ),
+                    ],
+                  ),
+                ],
+                // NAS connection
+                if (state.nasSummary.isNotEmpty) ...[
+                  const PhoneListHeader(title: 'NAS 连接', icon: EvIcons.server),
+                  PhoneListCard(
+                    children: [
+                      _SettingsRow(
+                        key: const Key('ev_phone_settings_nas'),
+                        icon: EvIcons.folder,
+                        label: 'NAS 字幕目录',
+                        valueWidget: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                color: phoneStatusToneColor(theme, state.nasTone),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                state.nasSummary,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: PhoneText.meta(theme, size: 15),
+                              ),
+                            ),
+                          ],
+                        ),
+                        onTap: widget.onOpenNas,
+                      ),
+                    ],
+                  ),
+                ],
+                // About
+                if (state.versionLabel.isNotEmpty ||
+                    state.upstreamLabel.isNotEmpty ||
+                    state.logSizeLabel.isNotEmpty) ...[
+                  const PhoneListHeader(title: '关于', icon: EvIcons.info),
+                  PhoneListCard(
+                    children: [
+                      if (state.versionLabel.isNotEmpty)
+                        _SettingsRow(
+                          key: const Key('ev_phone_settings_version'),
+                          icon: EvIcons.info,
+                          label: '版本',
+                          value: state.versionLabel,
+                          showChevron: false,
+                        ),
+                      if (state.upstreamLabel.isNotEmpty)
+                        _SettingsRow(
+                          key: const Key('ev_phone_settings_upstream'),
+                          icon: EvIcons.card,
+                          label: '开源基础',
+                          value: state.upstreamLabel,
+                          showChevron: false,
+                        ),
+                      if (state.logSizeLabel.isNotEmpty)
+                        _SettingsRow(
+                          key: const Key('ev_phone_settings_export_logs'),
+                          icon: EvIcons.download,
+                          label: '导出诊断日志',
+                          value: state.exportingLogs
+                              ? '导出中…'
+                              : state.logSizeLabel,
+                          onTap: state.exportingLogs
+                              ? null
+                              : widget.onExportLogs,
+                        ),
+                    ],
+                  ),
+                ],
+                if (state.error != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+                    child: Text(
+                      state.error!,
+                      key: const Key('ev_phone_settings_error'),
+                      style: PhoneText.body(
+                        theme,
+                        size: 14,
+                        color: PhoneColors.destructive(theme),
+                      ),
+                    ),
+                  )
+                else if (state.notice != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+                    child: Text(
+                      state.notice!,
+                      key: const Key('ev_phone_settings_notice'),
+                      style: PhoneText.meta(
+                        theme,
+                        size: 14,
+                        color: PhoneColors.success(theme),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -322,6 +513,7 @@ class _SettingsRow extends StatelessWidget {
     this.value,
     this.valueWidget,
     this.trailing,
+    this.showChevron = true,
     this.onTap,
   });
 
@@ -330,6 +522,7 @@ class _SettingsRow extends StatelessWidget {
   final String? value;
   final Widget? valueWidget;
   final Widget? trailing;
+  final bool showChevron;
   final VoidCallback? onTap;
 
   @override
@@ -361,24 +554,35 @@ class _SettingsRow extends StatelessWidget {
               ),
               if (valueWidget != null) ...[
                 const SizedBox(width: 8),
-                valueWidget!,
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 180),
+                  child: valueWidget!,
+                ),
               ] else if (value != null) ...[
                 const SizedBox(width: 8),
-                Text(
-                  value!,
-                  style: PhoneText.meta(theme, size: 15),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 180),
+                  child: Text(
+                    value!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: PhoneText.meta(theme, size: 15),
+                  ),
                 ),
               ],
-              const SizedBox(width: 8),
-              if (trailing != null)
-                trailing!
-              else
+              if (trailing != null) ...[
+                const SizedBox(width: 8),
+                trailing!,
+              ] else if (showChevron) ...[
+                const SizedBox(width: 8),
                 EvIcon(
                   EvIcons.right,
                   size: 18,
                   color: PhoneColors.faint(theme),
                   active: false,
                 ),
+              ],
             ],
           ),
         ),

@@ -542,6 +542,15 @@ void main() {
       expect(subs.verified, 'episode');
       expect(logic.state.verifiedItemTitle, '影片');
       expect(logic.state.verification!.writable, true);
+      expect(await logic.configureSmb(
+        host: 'other.test',
+        share: 'new-share',
+        embyRoot: '/new-root',
+      ), isTrue);
+      expect(prefs.user, '');
+      expect(prefs.password, '');
+      expect(prefs.smb!.host, 'other.test');
+      expect(logic.state.verification, isNull);
       await logic.verifyMediaFolder(itemId: 'explicit');
       expect(subs.verified, 'explicit');
       await logic.clearSmb();

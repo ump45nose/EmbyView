@@ -1470,7 +1470,7 @@ void main() {
     });
 
     testWidgets(
-      'P2.8: PhoneSettingsView does not write theme preference in stage 4',
+      'P2.8: PhoneSettingsView writes theme preference via SettingsLogic (wired in stage 7 W7.3)',
       (tester) async {
         final prefs = _FakePreferences(
           const LocalPreferences(theme: ThemeMode.cinema),
@@ -1494,11 +1494,10 @@ void main() {
         );
         await tester.pump();
         final paperText = find.text('纸面');
-        if (paperText.evaluate().isNotEmpty) {
-          await tester.tap(paperText);
-          await tester.pump();
-        }
-        expect(prefs.current.theme, ThemeMode.cinema);
+        expect(paperText, findsOneWidget);
+        await tester.tap(paperText);
+        await tester.pump();
+        expect(prefs.current.theme, ThemeMode.paper);
       },
     );
 
