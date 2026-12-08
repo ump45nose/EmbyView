@@ -14,12 +14,16 @@ class PhoneCollectionEntry {
     required this.displayTitle,
     required this.metaLine,
     this.played = false,
+    this.progress,
+    this.posterImage,
   });
 
   final MediaCard card;
   final String displayTitle;
   final String metaLine;
   final bool played;
+  final double? progress;
+  final ImageProvider<Object>? posterImage;
 }
 
 /// Immutable state for [PhoneCollectionPage].
@@ -27,21 +31,37 @@ class PhoneCollectionEntry {
 class PhoneCollectionState {
   const PhoneCollectionState({
     this.loading = false,
+    this.errorTitle,
+    this.errorDetails,
     this.title = '',
     this.metaLine = '',
     this.backdrop,
     this.logo,
     this.entries = const [],
+    this.nextActionLabel,
+    this.allPlayedLabel,
+    this.allPlayed = false,
+    this.saving = false,
+    this.actionError,
     this.downloadBadge = 2,
   });
 
   final bool loading;
+  final String? errorTitle;
+  final String? errorDetails;
   final String title;
   final String metaLine;
   final ImageProvider<Object>? backdrop;
   final ImageProvider<Object>? logo;
   final List<PhoneCollectionEntry> entries;
+  final String? nextActionLabel;
+  final String? allPlayedLabel;
+  final bool allPlayed;
+  final bool saving;
+  final String? actionError;
   final int downloadBadge;
+
+  bool get showingError => !loading && errorTitle != null;
 }
 
 /// Phone collection detail page. Uses the collection Logo for the title when
@@ -52,31 +72,76 @@ class PhoneCollectionPage extends StatelessWidget {
     required this.state,
     this.onBack,
     this.onShuffle,
+    this.onPlayNext,
+    this.onToggleAllPlayed,
     this.onTapEntry,
+    this.onPlayEntry,
+    this.onRetry,
     this.onSelectTab,
   });
 
   final PhoneCollectionState state;
   final VoidCallback? onBack;
   final VoidCallback? onShuffle;
+  final VoidCallback? onPlayNext;
+  final VoidCallback? onToggleAllPlayed;
   final ValueChanged<MediaCard>? onTapEntry;
+  final ValueChanged<MediaCard>? onPlayEntry;
+  final VoidCallback? onRetry;
   final ValueChanged<PhoneTab>? onSelectTab;
 
   @override
   Widget build(BuildContext context) {
+    final Widget body;
+    if (state.loading) {
+      body = _CollectionLoadingBody(onBack: onBack);
+    } else if (state.showingError) {
+      body = _CollectionErrorBody(
+        title: state.errorTitle!,
+        details: state.errorDetails,
+        onBack: onBack,
+        onRetry: onRetry,
+      );
+    } else {
+      body = _CollectionContentBody(
+        state: state,
+        onBack: onBack,
+        onShuffle: onShuffle,
+        onPlayNext: onPlayNext,
+        onToggleAllPlayed: onToggleAllPlayed,
+        onTapEntry: onTapEntry,
+        onPlayEntry: onPlayEntry,
+      );
+    }
+
     return PhoneShellScaffold(
       currentTab: PhoneTab.library,
       onSelectTab: onSelectTab,
       downloadBadge: state.downloadBadge,
-      bottomFadeHeight: state.loading ? 0 : 80,
-      body: state.loading
-          ? _CollectionLoadingBody(onBack: onBack)
-          : _CollectionContentBody(
-              state: state,
-              onBack: onBack,
-              onShuffle: onShuffle,
-              onTapEntry: onTapEntry,
-            ),
+      bottomFadeHeight: (state.loading || state.showingError) ? 0 : 80,
+      overlay: state.actionError != null
+          ? Positioned(
+              left: 20,
+              right: 20,
+              bottom: 92,
+              child: Center(
+                child: PhoneGlass(
+                  borderRadius: 20,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  child: Builder(
+                    builder: (ctx) => Text(
+                      state.actionError!,
+                      style: PhoneText.body(EvTheme.of(ctx), size: 14),
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : null,
+      body: body,
     );
   }
 }
@@ -86,17 +151,25 @@ class _CollectionContentBody extends StatelessWidget {
     required this.state,
     this.onBack,
     this.onShuffle,
+    this.onPlayNext,
+    this.onToggleAllPlayed,
     this.onTapEntry,
+    this.onPlayEntry,
   });
 
   final PhoneCollectionState state;
   final VoidCallback? onBack;
   final VoidCallback? onShuffle;
+  final VoidCallback? onPlayNext;
+  final VoidCallback? onToggleAllPlayed;
   final ValueChanged<MediaCard>? onTapEntry;
+  final ValueChanged<MediaCard>? onPlayEntry;
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
+    final hasActions =
+        state.nextActionLabel != null || state.allPlayedLabel != null;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -144,9 +217,20 @@ class _CollectionContentBody extends StatelessWidget {
                       top: PhoneMetrics.topBarPaddingTop,
                       child: Row(
                         children: [
-                          PhoneIconButton(icon: EvIcons.left, semanticLabel: '返回', onTap: onBack),
+                          PhoneIconButton(
+                            key: const Key('ev_phone_collection_back'),
+                            icon: EvIcons.left,
+                            semanticLabel: '返回',
+                            onTap: onBack,
+                          ),
                           const Spacer(),
-                          PhoneIconButton(icon: EvIcons.shuffle, semanticLabel: '随机播放', onTap: onShuffle),
+                          if (state.entries.isNotEmpty)
+                            PhoneIconButton(
+                              key: const Key('ev_phone_collection_shuffle'),
+                              icon: EvIcons.shuffle,
+                              semanticLabel: '随机播放',
+                              onTap: onShuffle,
+                            ),
                         ],
                       ),
                     ),
@@ -163,7 +247,8 @@ class _CollectionContentBody extends StatelessWidget {
                                 height: 62,
                                 fit: BoxFit.contain,
                                 alignment: Alignment.bottomLeft,
-                                errorBuilder: (_, _, _) => _CollectionTitleFallback(title: state.title),
+                                errorBuilder: (_, _, _) =>
+                                    _CollectionTitleFallback(title: state.title),
                               )
                             : _CollectionTitleFallback(title: state.title),
                       ),
@@ -178,13 +263,65 @@ class _CollectionContentBody extends StatelessWidget {
                   style: PhoneText.meta(theme, size: 15),
                 ),
               ),
-              const SizedBox(height: 16),
-              for (var i = 0; i < state.entries.length; i++)
-                _CollectionRow(
-                  index: i + 1,
-                  entry: state.entries[i],
-                  onTap: () => onTapEntry?.call(state.entries[i].card),
+              if (hasActions) ...[
+                const SizedBox(height: 14),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: PhoneMetrics.pagePadding,
+                  ),
+                  child: Row(
+                    children: [
+                      if (state.nextActionLabel != null)
+                        Expanded(
+                          child: PhoneButton(
+                            key: const Key('ev_phone_collection_next'),
+                            label: state.nextActionLabel!,
+                            icon: EvIcons.play,
+                            height: 44,
+                            expand: true,
+                            style: PhoneButtonStyle.primary,
+                            onTap: onPlayNext,
+                          ),
+                        ),
+                      if (state.nextActionLabel != null &&
+                          state.allPlayedLabel != null)
+                        const SizedBox(width: 10),
+                      if (state.allPlayedLabel != null)
+                        PhoneButton(
+                          key: const Key('ev_phone_collection_all_played'),
+                          label: state.saving ? '处理中…' : state.allPlayedLabel!,
+                          icon: state.allPlayed ? EvIcons.ok : EvIcons.check,
+                          height: 44,
+                          style: PhoneButtonStyle.secondary,
+                          textColor: state.allPlayed
+                              ? PhoneColors.success(theme)
+                              : null,
+                          onTap: state.saving ? null : onToggleAllPlayed,
+                        ),
+                    ],
+                  ),
                 ),
+              ],
+              const SizedBox(height: 16),
+              if (state.entries.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(top: 64),
+                  child: PhoneEmptyState(
+                    illustration: EvIcons.illEmpty,
+                    illustrationSize: 88,
+                    title: '这个合集里还没有影片',
+                  ),
+                )
+              else
+                for (var i = 0; i < state.entries.length; i++)
+                  _CollectionRow(
+                    index: i + 1,
+                    entry: state.entries[i],
+                    onTap: () => onTapEntry?.call(state.entries[i].card),
+                    onPlay: onPlayEntry == null
+                        ? null
+                        : () => onPlayEntry!.call(state.entries[i].card),
+                  ),
             ],
           ),
         ),
@@ -224,16 +361,19 @@ class _CollectionRow extends StatelessWidget {
     required this.index,
     required this.entry,
     this.onTap,
+    this.onPlay,
   });
 
   final int index;
   final PhoneCollectionEntry entry;
   final VoidCallback? onTap;
+  final VoidCallback? onPlay;
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     return GestureDetector(
+      key: Key('ev_phone_collection_entry_${entry.card.id}'),
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Padding(
@@ -244,9 +384,11 @@ class _CollectionRow extends StatelessWidget {
         child: Row(
           children: [
             PhonePoster(
-              image: resolveArtworkImage(entry.card.art.poster),
+              image: entry.posterImage ?? resolveArtworkImage(entry.card.art.poster),
+              fallbackTitle: entry.displayTitle,
               width: 64,
               played: entry.played,
+              progress: entry.progress,
               compactBadge: true,
             ),
             const SizedBox(width: 14),
@@ -270,6 +412,18 @@ class _CollectionRow extends StatelessWidget {
                 ],
               ),
             ),
+            if (onPlay != null) ...[
+              const SizedBox(width: 8),
+              PhoneIconButton(
+                key: Key('ev_phone_collection_play_${entry.card.id}'),
+                icon: EvIcons.play,
+                size: 36,
+                iconSize: 16,
+                glass: false,
+                semanticLabel: '播放 ${entry.displayTitle}',
+                onTap: onPlay,
+              ),
+            ],
             const SizedBox(width: 10),
             Text(
               index.toString().padLeft(2, '0'),
@@ -304,7 +458,11 @@ class _CollectionLoadingBody extends StatelessWidget {
         Positioned(
           left: PhoneMetrics.topBarPaddingHorizontal,
           top: PhoneMetrics.topBarPaddingTop,
-          child: PhoneIconButton(icon: EvIcons.left, semanticLabel: '返回', onTap: onBack),
+          child: PhoneIconButton(
+            icon: EvIcons.left,
+            semanticLabel: '返回',
+            onTap: onBack,
+          ),
         ),
         const Positioned(
           left: PhoneMetrics.pagePadding,
@@ -335,6 +493,60 @@ class _CollectionLoadingBody extends StatelessWidget {
               ],
             ),
           ),
+      ],
+    );
+  }
+}
+
+class _CollectionErrorBody extends StatelessWidget {
+  const _CollectionErrorBody({
+    required this.title,
+    this.details,
+    this.onBack,
+    this.onRetry,
+  });
+
+  final String title;
+  final String? details;
+  final VoidCallback? onBack;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        const PhoneAmbient(),
+        Positioned(
+          left: PhoneMetrics.topBarPaddingHorizontal,
+          top: PhoneMetrics.topBarPaddingTop,
+          child: PhoneIconButton(
+            icon: EvIcons.left,
+            semanticLabel: '返回',
+            onTap: onBack,
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 240,
+          child: PhoneEmptyState(
+            illustration: EvIcons.illPlug,
+            illustrationSize: 96,
+            title: title,
+            message: details,
+            actions: [
+              if (onRetry != null)
+                PhoneButton(
+                  key: const Key('ev_phone_collection_retry'),
+                  label: '重试',
+                  icon: EvIcons.retry,
+                  style: PhoneButtonStyle.primary,
+                  onTap: onRetry,
+                ),
+            ],
+          ),
+        ),
       ],
     );
   }

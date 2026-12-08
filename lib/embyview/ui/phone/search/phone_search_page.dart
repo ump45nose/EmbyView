@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
@@ -13,11 +14,13 @@ class PhoneSearchGenreTile {
     required this.id,
     required this.name,
     this.thumb,
+    this.more,
   });
 
   final String id;
   final String name;
   final ImageProvider<Object>? thumb;
+  final WallQuery? more;
 }
 
 @immutable
@@ -41,11 +44,32 @@ class PhoneSearchMediaResult {
     required this.card,
     required this.zoneIcon,
     required this.metaLine,
+    this.posterImage,
   });
 
   final MediaCard card;
   final EvIconData zoneIcon;
   final String metaLine;
+  final ImageProvider<Object>? posterImage;
+}
+
+@immutable
+class PhoneSearchBestMatch {
+  const PhoneSearchBestMatch({
+    required this.card,
+    required this.zoneIcon,
+    required this.metaLine,
+    this.posterImage,
+    this.preparingPlay = false,
+    this.playError,
+  });
+
+  final MediaCard card;
+  final EvIconData zoneIcon;
+  final String metaLine;
+  final ImageProvider<Object>? posterImage;
+  final bool preparingPlay;
+  final String? playError;
 }
 
 /// Immutable state for [PhoneSearchPage].
@@ -54,78 +78,120 @@ class PhoneSearchState {
   const PhoneSearchState({
     this.query = '',
     this.loading = false,
+    this.searched = true,
+    this.errorTitle,
+    this.errorDetails,
     this.recentQueries = const [],
+    this.genresTitle = '类型',
     this.genres = const [],
+    this.bestMatch,
     this.people = const [],
     this.mediaTotalCount = 0,
     this.mediaResults = const [],
+    this.hasMore = false,
+    this.loadingMore = false,
     this.downloadBadge = 2,
   });
 
   final String query;
   final bool loading;
+  final bool searched;
+  final String? errorTitle;
+  final String? errorDetails;
   final List<String> recentQueries;
+  final String genresTitle;
   final List<PhoneSearchGenreTile> genres;
+  final PhoneSearchBestMatch? bestMatch;
   final List<PhoneSearchPersonResult> people;
   final int mediaTotalCount;
   final List<PhoneSearchMediaResult> mediaResults;
+  final bool hasMore;
+  final bool loadingMore;
   final int downloadBadge;
 
-  bool get hasQuery => query.isNotEmpty;
-  bool get showingEmpty => hasQuery && !loading && people.isEmpty && mediaResults.isEmpty;
+  bool get hasQuery => query.trim().isNotEmpty;
+  bool get showingError => !loading && errorTitle != null;
+  bool get hasAnyResults =>
+      bestMatch != null || people.isNotEmpty || mediaResults.isNotEmpty;
+  bool get showingEmpty =>
+      hasQuery && searched && !loading && !showingError && !hasAnyResults;
 }
 
-/// Phone search page (default / results / loading / none).
+/// Phone search page (default / results / loading / none / error).
 /// Genre tiles display a movie/show Thumb with no icon, per design spec.
 class PhoneSearchPage extends StatelessWidget {
   const PhoneSearchPage({
     super.key,
     required this.state,
+    this.controller,
+    this.focusNode,
+    this.onSubmitted,
     this.onClearQuery,
     this.onVoiceSearch,
     this.onTapRecent,
     this.onTapGenre,
     this.onTapPerson,
     this.onTapMedia,
+    this.onPlayBestMatch,
+    this.onLoadMore,
+    this.onRetry,
     this.onSelectTab,
   });
 
   final PhoneSearchState state;
+  final TextEditingController? controller;
+  final FocusNode? focusNode;
+  final ValueChanged<String>? onSubmitted;
   final VoidCallback? onClearQuery;
   final VoidCallback? onVoiceSearch;
   final ValueChanged<String>? onTapRecent;
   final ValueChanged<PhoneSearchGenreTile>? onTapGenre;
   final ValueChanged<PhoneSearchPersonResult>? onTapPerson;
   final ValueChanged<MediaCard>? onTapMedia;
+  final ValueChanged<MediaCard>? onPlayBestMatch;
+  final VoidCallback? onLoadMore;
+  final VoidCallback? onRetry;
   final ValueChanged<PhoneTab>? onSelectTab;
 
   @override
   Widget build(BuildContext context) {
-    final hasResults = state.hasQuery && !state.loading && !state.showingEmpty;
+    final showResults = state.hasQuery &&
+        !state.loading &&
+        !state.showingError &&
+        !state.showingEmpty &&
+        state.hasAnyResults;
     return PhoneShellScaffold(
       currentTab: PhoneTab.search,
       onSelectTab: onSelectTab,
       downloadBadge: state.downloadBadge,
-      bottomFadeHeight: hasResults ? 80 : 0,
+      bottomFadeHeight: showResults ? 80 : 0,
       body: Stack(
         fit: StackFit.expand,
         children: [
           if (!state.loading) const PhoneAmbient(),
           if (state.loading)
             _SearchLoadingBody(state: state)
-          else if (!state.hasQuery)
-            _SearchDefaultBody(
-              state: state,
-              onTapRecent: onTapRecent,
-              onTapGenre: onTapGenre,
+          else if (state.showingError)
+            _SearchErrorBody(
+              title: state.errorTitle!,
+              details: state.errorDetails,
+              onRetry: onRetry,
             )
           else if (state.showingEmpty)
-            _SearchNoneBody(query: state.query)
-          else
+            _SearchNoneBody(query: state.query.trim())
+          else if (showResults)
             _SearchResultsBody(
               state: state,
               onTapPerson: onTapPerson,
               onTapMedia: onTapMedia,
+              onPlayBestMatch: onPlayBestMatch,
+              onLoadMore: onLoadMore,
+            )
+          else
+            _SearchDefaultBody(
+              state: state,
+              onTapRecent: onTapRecent,
+              onTapGenre: onTapGenre,
             ),
           Positioned(
             left: 16,
@@ -133,6 +199,9 @@ class PhoneSearchPage extends StatelessWidget {
             top: 44,
             child: _SearchBar(
               query: state.query,
+              controller: controller,
+              focusNode: focusNode,
+              onSubmitted: onSubmitted,
               onClear: onClearQuery,
               onVoice: onVoiceSearch,
             ),
@@ -146,75 +215,117 @@ class PhoneSearchPage extends StatelessWidget {
 class _SearchBar extends StatelessWidget {
   const _SearchBar({
     required this.query,
+    this.controller,
+    this.focusNode,
+    this.onSubmitted,
     this.onClear,
     this.onVoice,
   });
 
   final String query;
+  final TextEditingController? controller;
+  final FocusNode? focusNode;
+  final ValueChanged<String>? onSubmitted;
   final VoidCallback? onClear;
   final VoidCallback? onVoice;
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
+    final isInteractive = controller != null && focusNode != null;
     return Row(
       children: [
         Expanded(
-          child: PhoneGlass(
-            height: 52,
-            borderRadius: 26,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: [
-                EvIcon(EvIcons.search, size: 22, color: theme.ink, active: false),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: query.isEmpty
-                      ? Text(
-                          '片名、演员、导演',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: PhoneText.body(
-                            theme,
-                            size: 16,
-                            color: PhoneColors.faint(theme),
-                          ),
-                        )
-                      : Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(
-                              child: Text(
-                                query,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: isInteractive ? () => focusNode!.requestFocus() : null,
+            child: PhoneGlass(
+              height: 52,
+              borderRadius: 26,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  EvIcon(EvIcons.search, size: 22, color: theme.ink, active: false),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: isInteractive
+                        ? Stack(
+                            alignment: Alignment.centerLeft,
+                            children: [
+                              if (query.isEmpty)
+                                IgnorePointer(
+                                  child: Text(
+                                    '片名、演员、导演',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: PhoneText.body(
+                                      theme,
+                                      size: 16,
+                                      color: PhoneColors.faint(theme),
+                                    ),
+                                  ),
+                                ),
+                              EditableText(
+                                key: const Key('ev_phone_search_input'),
+                                controller: controller!,
+                                focusNode: focusNode!,
                                 style: PhoneText.body(theme, size: 16),
+                                cursorColor: PhoneColors.brand(theme),
+                                backgroundCursorColor: PhoneColors.muted(theme),
+                                maxLines: 1,
+                                textInputAction: TextInputAction.search,
+                                onSubmitted: onSubmitted,
                               ),
-                            ),
-                            Container(
-                              width: 2,
-                              height: 20,
-                              margin: const EdgeInsets.only(left: 1),
-                              color: PhoneColors.brand(theme),
-                            ),
-                          ],
+                            ],
+                          )
+                        : (query.isEmpty
+                              ? Text(
+                                  '片名、演员、导演',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: PhoneText.body(
+                                    theme,
+                                    size: 16,
+                                    color: PhoneColors.faint(theme),
+                                  ),
+                                )
+                              : Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        query,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: PhoneText.body(theme, size: 16),
+                                      ),
+                                    ),
+                                    Container(
+                                      width: 2,
+                                      height: 20,
+                                      margin: const EdgeInsets.only(left: 1),
+                                      color: PhoneColors.brand(theme),
+                                    ),
+                                  ],
+                                )),
+                  ),
+                  if (query.isNotEmpty)
+                    GestureDetector(
+                      key: const Key('ev_phone_search_clear'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onClear,
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: EvIcon(
+                          EvIcons.x,
+                          size: 18,
+                          color: PhoneColors.mutedFg(theme),
+                          active: false,
                         ),
-                ),
-                if (query.isNotEmpty)
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: onClear,
-                    child: Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: EvIcon(
-                        EvIcons.x,
-                        size: 18,
-                        color: PhoneColors.mutedFg(theme),
-                        active: false,
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -266,6 +377,7 @@ class _SearchDefaultBody extends StatelessWidget {
                 children: [
                   for (final q in state.recentQueries)
                     PhoneChip(
+                      key: Key('ev_phone_search_recent_$q'),
                       label: q,
                       onTap: () => onTapRecent?.call(q),
                     ),
@@ -274,14 +386,20 @@ class _SearchDefaultBody extends StatelessWidget {
             ),
           ],
           if (state.genres.isNotEmpty) ...[
-            const PhoneListHeader(
-              title: '类型',
+            PhoneListHeader(
+              title: state.genresTitle,
               icon: EvIcons.grid,
-              margin: EdgeInsets.fromLTRB(20, 28, 20, 12),
+              margin: EdgeInsets.fromLTRB(
+                20,
+                state.recentQueries.isEmpty ? 4 : 28,
+                20,
+                12,
+              ),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: GridView.builder(
+                padding: EdgeInsets.zero,
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -360,43 +478,171 @@ class _SearchResultsBody extends StatelessWidget {
     required this.state,
     this.onTapPerson,
     this.onTapMedia,
+    this.onPlayBestMatch,
+    this.onLoadMore,
   });
 
   final PhoneSearchState state;
   final ValueChanged<PhoneSearchPersonResult>? onTapPerson;
   final ValueChanged<MediaCard>? onTapMedia;
+  final ValueChanged<MediaCard>? onPlayBestMatch;
+  final VoidCallback? onLoadMore;
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
-    return SingleChildScrollView(
-      padding: const EdgeInsets.only(top: 116, bottom: PhoneMetrics.tabBarClearance),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (state.people.isNotEmpty) ...[
-            const PhoneListHeader(
-              title: '人物',
-              margin: EdgeInsets.fromLTRB(20, 4, 20, 8),
-            ),
-            for (final person in state.people)
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => onTapPerson?.call(person),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-                  child: Row(
-                    children: [
-                      ClipOval(
-                        child: Container(
-                          width: 56,
-                          height: 56,
-                          color: PhoneColors.muted(theme),
-                          child: person.portrait != null
-                              ? Image(
-                                  image: person.portrait!,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, _, _) => Center(
+    final best = state.bestMatch;
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (state.hasMore &&
+            !state.loadingMore &&
+            onLoadMore != null &&
+            notification.metrics.pixels >=
+                notification.metrics.maxScrollExtent - 240) {
+          onLoadMore!();
+        }
+        return false;
+      },
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.only(top: 116, bottom: PhoneMetrics.tabBarClearance),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (best != null) ...[
+              const PhoneListHeader(
+                title: '最佳匹配',
+                margin: EdgeInsets.fromLTRB(20, 4, 20, 8),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: GestureDetector(
+                  key: Key('ev_phone_search_best_${best.card.id}'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => onTapMedia?.call(best.card),
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: PhoneColors.secondary(theme),
+                      borderRadius: BorderRadius.circular(
+                        PhoneMetrics.cardRadius(theme),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            PhonePoster(
+                              image: best.posterImage ??
+                                  resolveArtworkImage(best.card.art.poster),
+                              fallbackTitle: best.card.title,
+                              width: 64,
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    best.card.title,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: PhoneText.body(
+                                      theme,
+                                      size: 17,
+                                      weight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    children: [
+                                      PhoneZoneIcon(
+                                        best.zoneIcon,
+                                        size: 16,
+                                        color: PhoneColors.mutedFg(theme),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          best.metaLine,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: PhoneText.meta(theme, size: 14),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  if (best.card.kind != MediaKind.collection &&
+                                      onPlayBestMatch != null) ...[
+                                    const SizedBox(height: 10),
+                                    PhoneButton(
+                                      key: const Key('ev_phone_search_best_play'),
+                                      label: best.preparingPlay ? '准备播放…' : '立即播放',
+                                      icon: EvIcons.play,
+                                      iconSize: 16,
+                                      height: 38,
+                                      style: PhoneButtonStyle.primary,
+                                      onTap: best.preparingPlay
+                                          ? null
+                                          : () => onPlayBestMatch!(best.card),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (best.playError != null) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            best.playError!,
+                            style: PhoneText.body(
+                              theme,
+                              size: 14,
+                              color: PhoneColors.brand(theme),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (state.people.isNotEmpty) ...[
+              const PhoneListHeader(
+                title: '人物',
+                margin: EdgeInsets.fromLTRB(20, 4, 20, 8),
+              ),
+              for (final person in state.people)
+                GestureDetector(
+                  key: Key('ev_phone_search_person_${person.id}'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => onTapPerson?.call(person),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+                    child: Row(
+                      children: [
+                        ClipOval(
+                          child: Container(
+                            width: 56,
+                            height: 56,
+                            color: PhoneColors.muted(theme),
+                            child: person.portrait != null
+                                ? Image(
+                                    image: person.portrait!,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, _, _) => Center(
+                                      child: EvIcon(
+                                        EvIcons.user,
+                                        size: 28,
+                                        color: PhoneColors.mutedFg(theme),
+                                        active: false,
+                                      ),
+                                    ),
+                                  )
+                                : Center(
                                     child: EvIcon(
                                       EvIcons.user,
                                       size: 28,
@@ -404,106 +650,115 @@ class _SearchResultsBody extends StatelessWidget {
                                       active: false,
                                     ),
                                   ),
-                                )
-                              : Center(
-                                  child: EvIcon(
-                                    EvIcons.user,
-                                    size: 28,
-                                    color: PhoneColors.mutedFg(theme),
-                                    active: false,
-                                  ),
-                                ),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              person.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: PhoneText.body(theme, size: 17, weight: FontWeight.w600),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              person.subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: PhoneText.meta(theme, size: 14),
-                            ),
-                          ],
-                        ),
-                      ),
-                      EvIcon(
-                        EvIcons.right,
-                        size: 18,
-                        color: PhoneColors.mutedFg(theme),
-                        active: false,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-          ],
-          if (state.mediaResults.isNotEmpty) ...[
-            PhoneListHeader(
-              title: '影片',
-              count: '${state.mediaTotalCount > 0 ? state.mediaTotalCount : state.mediaResults.length}',
-              margin: const EdgeInsets.fromLTRB(20, 18, 20, 4),
-            ),
-            for (final item in state.mediaResults)
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => onTapMedia?.call(item.card),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7),
-                  child: Row(
-                    children: [
-                      PhonePoster(
-                        image: resolveArtworkImage(item.card.art.poster),
-                        width: 60,
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              item.card.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: PhoneText.body(theme, size: 17, weight: FontWeight.w600),
-                            ),
-                            const SizedBox(height: 3),
-                            Row(
-                              children: [
-                                PhoneZoneIcon(
-                                  item.zoneIcon,
-                                  size: 16,
-                                  color: PhoneColors.mutedFg(theme),
-                                ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    item.metaLine,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: PhoneText.meta(theme, size: 14),
-                                  ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                person.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: PhoneText.body(theme, size: 17, weight: FontWeight.w600),
+                              ),
+                              if (person.subtitle.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  person.subtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: PhoneText.meta(theme, size: 14),
                                 ),
                               ],
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
+                        EvIcon(
+                          EvIcons.right,
+                          size: 18,
+                          color: PhoneColors.mutedFg(theme),
+                          active: false,
+                        ),
+                      ],
+                    ),
                   ),
+                ),
+            ],
+            if (state.mediaResults.isNotEmpty) ...[
+              PhoneListHeader(
+                title: '影片',
+                count: '${state.mediaTotalCount > 0 ? state.mediaTotalCount : state.mediaResults.length}',
+                margin: const EdgeInsets.fromLTRB(20, 18, 20, 4),
+              ),
+              for (final item in state.mediaResults)
+                GestureDetector(
+                  key: Key('ev_phone_search_media_${item.card.id}'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => onTapMedia?.call(item.card),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7),
+                    child: Row(
+                      children: [
+                        PhonePoster(
+                          image: item.posterImage ??
+                              resolveArtworkImage(item.card.art.poster),
+                          fallbackTitle: item.card.title,
+                          width: 60,
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.card.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: PhoneText.body(theme, size: 17, weight: FontWeight.w600),
+                              ),
+                              const SizedBox(height: 3),
+                              Row(
+                                children: [
+                                  PhoneZoneIcon(
+                                    item.zoneIcon,
+                                    size: 16,
+                                    color: PhoneColors.mutedFg(theme),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      item.metaLine,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: PhoneText.meta(theme, size: 14),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+            if (state.hasMore)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                child: PhoneButton(
+                  key: const Key('ev_phone_search_load_more'),
+                  label: state.loadingMore ? '加载中…' : '加载更多',
+                  height: 44,
+                  expand: true,
+                  style: PhoneButtonStyle.secondary,
+                  onTap: state.loadingMore ? null : onLoadMore,
                 ),
               ),
           ],
-        ],
+        ),
       ),
     );
   }
@@ -560,6 +815,47 @@ class _SearchNoneBody extends StatelessWidget {
             illustrationSize: 96,
             title: '没找到「$query」',
             message: '片名 · 演员 · 导演 都没有',
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SearchErrorBody extends StatelessWidget {
+  const _SearchErrorBody({
+    required this.title,
+    this.details,
+    this.onRetry,
+  });
+
+  final String title;
+  final String? details;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 240,
+          child: PhoneEmptyState(
+            illustration: EvIcons.illPlug,
+            illustrationSize: 96,
+            title: title,
+            message: details,
+            actions: [
+              if (onRetry != null)
+                PhoneButton(
+                  key: const Key('ev_phone_search_retry'),
+                  label: '重试',
+                  icon: EvIcons.retry,
+                  style: PhoneButtonStyle.primary,
+                  onTap: onRetry,
+                ),
+            ],
           ),
         ),
       ],

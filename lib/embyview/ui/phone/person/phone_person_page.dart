@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
@@ -26,22 +28,32 @@ class PhonePersonRoleChip {
 @immutable
 class PhonePersonState {
   const PhonePersonState({
-    required this.name,
-    required this.metaLine,
+    this.loading = false,
+    this.errorTitle,
+    this.errorDetails,
+    this.name = '',
+    this.metaLine = '',
     this.portrait,
     this.roleChips = const [],
+    this.sortLabel,
     this.works = const [],
     this.singleWorkHint,
     this.downloadBadge = 2,
   });
 
+  final bool loading;
+  final String? errorTitle;
+  final String? errorDetails;
   final String name;
   final String metaLine;
   final ImageProvider<Object>? portrait;
   final List<PhonePersonRoleChip> roleChips;
+  final String? sortLabel;
   final List<MediaCard> works;
   final String? singleWorkHint;
   final int downloadBadge;
+
+  bool get showingError => !loading && errorTitle != null;
 }
 
 /// Phone person detail page (with portrait or no-photo placeholder).
@@ -51,130 +63,216 @@ class PhonePersonPage extends StatelessWidget {
     required this.state,
     this.onBack,
     this.onSelectRole,
+    this.onToggleSort,
     this.onTapWork,
+    this.onRetry,
     this.onSelectTab,
   });
 
   final PhonePersonState state;
   final VoidCallback? onBack;
   final ValueChanged<String>? onSelectRole;
+  final VoidCallback? onToggleSort;
   final ValueChanged<MediaCard>? onTapWork;
+  final VoidCallback? onRetry;
   final ValueChanged<PhoneTab>? onSelectTab;
 
   @override
   Widget build(BuildContext context) {
-    final theme = EvTheme.of(context);
-    final r = PhoneMetrics.cardRadius(theme);
+    final Widget body;
+    if (state.loading) {
+      body = _PersonLoadingBody(onBack: onBack);
+    } else if (state.showingError) {
+      body = _PersonErrorBody(
+        title: state.errorTitle!,
+        details: state.errorDetails,
+        onBack: onBack,
+        onRetry: onRetry,
+      );
+    } else {
+      body = _PersonContentBody(
+        state: state,
+        onBack: onBack,
+        onSelectRole: onSelectRole,
+        onToggleSort: onToggleSort,
+        onTapWork: onTapWork,
+      );
+    }
 
     return PhoneShellScaffold(
       currentTab: PhoneTab.library,
       onSelectTab: onSelectTab,
       downloadBadge: state.downloadBadge,
-      bottomFadeHeight: 80,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (state.portrait != null)
-            PhoneAmbientImage(image: state.portrait, top: -40, height: 560, opacity: 0.55)
-          else
-            const PhoneAmbient(),
-          SingleChildScrollView(
-            padding: const EdgeInsets.only(bottom: PhoneMetrics.tabBarClearance),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(
-                  height: 304,
-                  child: Stack(
-                    children: [
-                      Positioned(
-                        left: PhoneMetrics.topBarPaddingHorizontal,
-                        top: PhoneMetrics.topBarPaddingTop,
-                        child: PhoneIconButton(
-                          icon: EvIcons.left,
-                          semanticLabel: '返回',
-                          onTap: onBack,
-                        ),
+      bottomFadeHeight: (state.loading || state.showingError) ? 0 : 80,
+      body: body,
+    );
+  }
+}
+
+class _PersonContentBody extends StatelessWidget {
+  const _PersonContentBody({
+    required this.state,
+    this.onBack,
+    this.onSelectRole,
+    this.onToggleSort,
+    this.onTapWork,
+  });
+
+  final PhonePersonState state;
+  final VoidCallback? onBack;
+  final ValueChanged<String>? onSelectRole;
+  final VoidCallback? onToggleSort;
+  final ValueChanged<MediaCard>? onTapWork;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    final r = PhoneMetrics.cardRadius(theme);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final posterWidth = math.max(120, (112 * dpr).round());
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (state.portrait != null)
+          PhoneAmbientImage(image: state.portrait, top: -40, height: 560, opacity: 0.55)
+        else
+          const PhoneAmbient(),
+        SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: PhoneMetrics.tabBarClearance),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                height: 304,
+                child: Stack(
+                  children: [
+                    Positioned(
+                      left: PhoneMetrics.topBarPaddingHorizontal,
+                      right: PhoneMetrics.topBarPaddingHorizontal,
+                      top: PhoneMetrics.topBarPaddingTop,
+                      child: Row(
+                        children: [
+                          PhoneIconButton(
+                            key: const Key('ev_phone_person_back'),
+                            icon: EvIcons.left,
+                            semanticLabel: '返回',
+                            onTap: onBack,
+                          ),
+                          const Spacer(),
+                          if (state.sortLabel != null)
+                            PhoneChip(
+                              key: const Key('ev_phone_person_sort'),
+                              label: state.sortLabel!,
+                              leading: EvIcon(
+                                EvIcons.sort,
+                                size: 16,
+                                color: theme.ink,
+                                active: false,
+                              ),
+                              glass: true,
+                              height: 40,
+                              onTap: onToggleSort,
+                            ),
+                        ],
                       ),
-                      Positioned(
-                        left: PhoneMetrics.pagePadding,
-                        top: 100,
-                        width: 120,
-                        height: 180,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(r),
-                          child: Container(
-                            color: PhoneColors.muted(theme),
-                            alignment: Alignment.center,
-                            child: state.portrait != null
-                                ? Image(
-                                    image: state.portrait!,
-                                    width: 120,
-                                    height: 180,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, _, _) => EvIcon(
-                                      EvIcons.user,
-                                      size: 56,
-                                      color: PhoneColors.mutedFg(theme),
-                                      active: false,
-                                    ),
-                                  )
-                                : EvIcon(
+                    ),
+                    Positioned(
+                      left: PhoneMetrics.pagePadding,
+                      top: 100,
+                      width: 120,
+                      height: 180,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(r),
+                        child: Container(
+                          color: PhoneColors.muted(theme),
+                          alignment: Alignment.center,
+                          child: state.portrait != null
+                              ? Image(
+                                  image: state.portrait!,
+                                  width: 120,
+                                  height: 180,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) => EvIcon(
                                     EvIcons.user,
                                     size: 56,
                                     color: PhoneColors.mutedFg(theme),
                                     active: false,
                                   ),
-                          ),
+                                )
+                              : EvIcon(
+                                  EvIcons.user,
+                                  size: 56,
+                                  color: PhoneColors.mutedFg(theme),
+                                  active: false,
+                                ),
                         ),
                       ),
-                      Positioned(
-                        left: 156,
-                        right: PhoneMetrics.pagePadding,
-                        top: 150,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              state.name,
-                              style: PhoneText.title(theme, size: 26),
-                            ),
+                    ),
+                    Positioned(
+                      left: 156,
+                      right: PhoneMetrics.pagePadding,
+                      top: 150,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            state.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: PhoneText.title(theme, size: 26),
+                          ),
+                          if (state.metaLine.isNotEmpty) ...[
                             const SizedBox(height: 8),
                             Text(
                               state.metaLine,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                               style: PhoneText.meta(theme, size: 15),
                             ),
                           ],
-                        ),
+                        ],
                       ),
-                    ],
+                    ),
+                  ],
+                ),
+              ),
+              // Role chips
+              if (state.roleChips.isNotEmpty)
+                SizedBox(
+                  height: 36,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.only(left: PhoneMetrics.pagePadding, right: 16),
+                    itemCount: state.roleChips.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (context, index) {
+                      final chip = state.roleChips[index];
+                      return PhoneChip(
+                        key: Key('ev_phone_person_role_${chip.id}'),
+                        label: chip.label,
+                        count: chip.count,
+                        selected: chip.selected,
+                        onTap: () => onSelectRole?.call(chip.id),
+                      );
+                    },
                   ),
                 ),
-                // Role chips
-                if (state.roleChips.isNotEmpty)
-                  SizedBox(
-                    height: 36,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.only(left: PhoneMetrics.pagePadding, right: 16),
-                      itemCount: state.roleChips.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 8),
-                      itemBuilder: (context, index) {
-                        final chip = state.roleChips[index];
-                        return PhoneChip(
-                          label: chip.label,
-                          count: chip.count,
-                          selected: chip.selected,
-                          onTap: () => onSelectRole?.call(chip.id),
-                        );
-                      },
-                    ),
+              const SizedBox(height: 18),
+              if (state.works.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(top: 64),
+                  child: PhoneEmptyState(
+                    illustration: EvIcons.illEmpty,
+                    illustrationSize: 88,
+                    title: '片库里还没有相关作品',
                   ),
-                const SizedBox(height: 18),
-                // 3-column works grid
+                )
+              else
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: PhoneMetrics.pagePadding),
                   child: GridView.builder(
+                    padding: EdgeInsets.zero,
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
                     gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -187,26 +285,155 @@ class PhonePersonPage extends StatelessWidget {
                     itemBuilder: (context, index) {
                       final work = state.works[index];
                       return PhonePoster(
-                        image: resolveArtworkImage(work.art.poster),
+                        key: Key('ev_phone_person_work_${work.id}'),
+                        image: resolveArtworkImage(
+                          work.art.poster,
+                          physicalWidth: posterWidth,
+                        ),
+                        fallbackTitle: work.title,
                         onTap: () => onTapWork?.call(work),
                       );
                     },
                   ),
                 ),
-                if (state.singleWorkHint != null) ...[
-                  const SizedBox(height: 36),
-                  Center(
-                    child: Text(
-                      state.singleWorkHint!,
-                      style: PhoneText.meta(theme, size: 15),
-                    ),
+              if (state.singleWorkHint != null) ...[
+                const SizedBox(height: 36),
+                Center(
+                  child: Text(
+                    state.singleWorkHint!,
+                    style: PhoneText.meta(theme, size: 15),
                   ),
-                ],
+                ),
               ],
-            ),
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PersonLoadingBody extends StatelessWidget {
+  const _PersonLoadingBody({this.onBack});
+
+  final VoidCallback? onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        Positioned(
+          left: PhoneMetrics.topBarPaddingHorizontal,
+          top: PhoneMetrics.topBarPaddingTop,
+          child: PhoneIconButton(
+            icon: EvIcons.left,
+            semanticLabel: '返回',
+            onTap: onBack,
+          ),
+        ),
+        const Positioned(
+          left: PhoneMetrics.pagePadding,
+          top: 100,
+          child: PhoneSkeleton(width: 120, height: 180, borderRadius: 12),
+        ),
+        const Positioned(
+          left: 156,
+          top: 154,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              PhoneSkeleton(width: 160, height: 26, borderRadius: 8),
+              SizedBox(height: 12),
+              PhoneSkeleton(width: 120, height: 15, borderRadius: 6),
+            ],
+          ),
+        ),
+        const Positioned(
+          left: PhoneMetrics.pagePadding,
+          top: 304,
+          child: Row(
+            children: [
+              PhoneSkeleton(width: 72, height: 36, borderRadius: 18),
+              SizedBox(width: 8),
+              PhoneSkeleton(width: 72, height: 36, borderRadius: 18),
+              SizedBox(width: 8),
+              PhoneSkeleton(width: 72, height: 36, borderRadius: 18),
+            ],
+          ),
+        ),
+        Positioned(
+          left: PhoneMetrics.pagePadding,
+          right: PhoneMetrics.pagePadding,
+          top: 358,
+          child: GridView.builder(
+            padding: EdgeInsets.zero,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              mainAxisSpacing: 14,
+              crossAxisSpacing: 10,
+              childAspectRatio: 2 / 3,
+            ),
+            itemCount: 6,
+            itemBuilder: (_, _) => const PhoneSkeleton(height: 165, borderRadius: 8),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PersonErrorBody extends StatelessWidget {
+  const _PersonErrorBody({
+    required this.title,
+    this.details,
+    this.onBack,
+    this.onRetry,
+  });
+
+  final String title;
+  final String? details;
+  final VoidCallback? onBack;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        const PhoneAmbient(),
+        Positioned(
+          left: PhoneMetrics.topBarPaddingHorizontal,
+          top: PhoneMetrics.topBarPaddingTop,
+          child: PhoneIconButton(
+            icon: EvIcons.left,
+            semanticLabel: '返回',
+            onTap: onBack,
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 240,
+          child: PhoneEmptyState(
+            illustration: EvIcons.illPlug,
+            illustrationSize: 96,
+            title: title,
+            message: details,
+            actions: [
+              if (onRetry != null)
+                PhoneButton(
+                  key: const Key('ev_phone_person_retry'),
+                  label: '重试',
+                  icon: EvIcons.retry,
+                  style: PhoneButtonStyle.primary,
+                  onTap: onRetry,
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

@@ -7,8 +7,10 @@ import '../../contracts/media.dart';
 import '../../contracts/services.dart';
 import '../../logic/downloads/downloads_logic.dart';
 import '../../logic/home/home_logic.dart';
+import '../../logic/search/search_logic.dart';
 import '../shell/ev_menu_channel.dart';
 import '../theme/ev_theme.dart';
+import 'collection/phone_collection_view.dart';
 import 'detail/phone_detail_view.dart';
 import 'downloads/phone_downloads_view.dart';
 import 'home/phone_home_view.dart';
@@ -16,7 +18,8 @@ import 'kit/phone_metrics.dart';
 import 'kit/phone_widgets.dart';
 import 'network/phone_mobile_network.dart';
 import 'network/phone_wifi_ask_sheet.dart';
-import 'search/phone_search_page.dart';
+import 'person/phone_person_view.dart';
+import 'search/phone_search_view.dart';
 import 'settings/phone_settings_page.dart';
 import 'settings/phone_settings_view.dart';
 import 'shell/phone_shell.dart';
@@ -45,6 +48,18 @@ final class _PhoneWallRoute extends _PhoneRoute {
 final class _PhoneDetailRoute extends _PhoneRoute {
   const _PhoneDetailRoute(this.itemId);
   final String itemId;
+}
+
+final class _PhoneCollectionRoute extends _PhoneRoute {
+  const _PhoneCollectionRoute(this.collectionId);
+  final String collectionId;
+}
+
+final class _PhonePersonRoute extends _PhoneRoute {
+  const _PhonePersonRoute(this.personId, {this.name, this.roleHint});
+  final String personId;
+  final String? name;
+  final String? roleHint;
 }
 
 final class _PhoneSettingsRoute extends _PhoneRoute {
@@ -85,10 +100,13 @@ class EvPhoneHost extends StatefulWidget {
 
 class _EvPhoneHostState extends State<EvPhoneHost> {
   final HomeCache _homeCache = HomeCache();
+  SearchLogic? _searchLogic;
+  final TextEditingController _searchController = TextEditingController();
   PhoneTab _tab = PhoneTab.home;
   final List<_PhoneRoute> _stack = [];
   List<ZoneTile> _zones = const [];
   String? _lastZoneId;
+  String? _initialSearchQuery;
   Object? _menuToken;
   PlayTarget? _pendingWifiTarget;
   CardArtwork? _pendingWifiArt;
@@ -134,6 +152,9 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     if (oldWidget.services.sessionId != widget.services.sessionId) {
       PhoneMobilePlaybackPermit.clearPendingLaunchGrant();
       _homeCache.clear();
+      _searchLogic?.dispose();
+      _searchLogic = null;
+      _searchController.clear();
       _stack.clear();
       _zones = const [];
       _lastZoneId = null;
@@ -150,6 +171,9 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       _menuToken = null;
     }
     _homeCache.clear();
+    _searchLogic?.dispose();
+    _searchLogic = null;
+    _searchController.dispose();
     SystemChrome.setPreferredOrientations(const []);
     super.dispose();
   }
@@ -186,8 +210,23 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
         if (rest.length > 1 && rest[1].isNotEmpty) {
           _stack.add(_PhoneDetailRoute(rest[1]));
         }
+      case 'collection':
+        if (rest.length > 1 && rest[1].isNotEmpty) {
+          _stack.add(_PhoneCollectionRoute(rest[1]));
+        }
+      case 'person':
+        if (rest.length > 1 && rest[1].isNotEmpty) {
+          _stack.add(
+            _PhonePersonRoute(
+              rest[1],
+              name: uri.queryParameters['name'],
+              roleHint: uri.queryParameters['role'],
+            ),
+          );
+        }
       case 'search':
         _tab = PhoneTab.search;
+        _initialSearchQuery = uri.queryParameters['q'];
       case 'downloads':
         _tab = PhoneTab.downloads;
       case 'settings':
@@ -271,6 +310,20 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     });
   }
 
+  void _openCollection(String collectionId) {
+    if (collectionId.isEmpty) return;
+    setState(() {
+      _stack.add(_PhoneCollectionRoute(collectionId));
+    });
+  }
+
+  void _openPerson(String personId, {String? name, String? roleHint}) {
+    if (personId.isEmpty) return;
+    setState(() {
+      _stack.add(_PhonePersonRoute(personId, name: name, roleHint: roleHint));
+    });
+  }
+
   void _openSettings({PhoneSettingsSection? section}) {
     setState(() {
       _stack.add(_PhoneSettingsRoute(initialSection: section));
@@ -349,6 +402,11 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     });
   }
 
+  SearchLogic _ensureSearchLogic() {
+    return _searchLogic ??= SearchLogic(services: widget.services, includeGenres: true)
+      ..loadLanding();
+  }
+
   ZoneTile? _resolveLibraryRootZone() {
     if (_zones.isEmpty) return null;
     if (_lastZoneId != null) {
@@ -383,7 +441,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
             showBack: true,
             canSwitchZone: false,
             onBack: _handleBack,
-            onOpenDetail: _openDetail,
+            onOpenDetail: top.iconKey == 'nav_box' ? _openCollection : _openDetail,
             onSelectTab: _selectTab,
           ),
         _PhoneDetailRoute(:final itemId) => PhoneDetailView(
@@ -393,9 +451,31 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
             onBack: _handleBack,
             onPlayTarget: (t, {art}) =>
                 _openPlayer(t, art: art, bypassWifiCheck: true),
+            onOpenPerson: _openPerson,
             onSelectTab: _selectTab,
             networkMonitor: _networkMonitor,
             downloadQueue: _downloadQueue,
+          ),
+        _PhoneCollectionRoute(:final collectionId) => PhoneCollectionView(
+            key: ValueKey('collection_${collectionId}_${_stack.length}'),
+            services: widget.services,
+            collectionId: collectionId,
+            onBack: _handleBack,
+            onOpenDetail: _openDetail,
+            onPlayTarget: _openPlayer,
+            onSelectTab: _selectTab,
+          ),
+        _PhonePersonRoute(:final personId, :final name, :final roleHint) =>
+          PhonePersonView(
+            key: ValueKey('person_${personId}_${_stack.length}'),
+            services: widget.services,
+            personId: personId,
+            name: name,
+            roleHint: roleHint,
+            onBack: _handleBack,
+            onOpenDetail: _openDetail,
+            onOpenCollection: _openCollection,
+            onSelectTab: _selectTab,
           ),
         _PhoneSettingsRoute(:final initialSection) => PhoneSettingsView(
             key: ValueKey('settings_${_stack.length}'),
@@ -433,6 +513,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
           onOpenZone: _openZoneWall,
           onOpenWallQuery: _openWallQuery,
           onOpenDetail: _openDetail,
+          onOpenCollection: _openCollection,
           onPlayTarget: _openPlayer,
           onOpenSettings: _openSettings,
           onZonesLoaded: (zones) {
@@ -444,10 +525,29 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
           },
         ),
       PhoneTab.library => _buildLibraryRoot(),
-      PhoneTab.search => PhoneSearchPage(
-          state: const PhoneSearchState(downloadBadge: 0),
-          onSelectTab: _selectTab,
-        ),
+      PhoneTab.search => (_initialSearchQuery != null &&
+              _initialSearchQuery!.trim().isNotEmpty)
+          ? PhoneSearchView(
+              services: widget.services,
+              initialQuery: _initialSearchQuery,
+              onOpenDetail: _openDetail,
+              onOpenCollection: _openCollection,
+              onOpenPerson: _openPerson,
+              onOpenWallQuery: _openWallQuery,
+              onPlayTarget: _openPlayer,
+              onSelectTab: _selectTab,
+            )
+          : PhoneSearchView(
+              services: widget.services,
+              logic: _ensureSearchLogic(),
+              controller: _searchController,
+              onOpenDetail: _openDetail,
+              onOpenCollection: _openCollection,
+              onOpenPerson: _openPerson,
+              onOpenWallQuery: _openWallQuery,
+              onPlayTarget: _openPlayer,
+              onSelectTab: _selectTab,
+            ),
       PhoneTab.downloads => PhoneDownloadsView(
           networkMonitor: _networkMonitor,
           onOpenSettings: () =>
@@ -493,7 +593,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       availableZones: _zones,
       selectedZoneId: zone.id,
       onSelectZone: (next) => setState(() => _lastZoneId = next.id),
-      onOpenDetail: _openDetail,
+      onOpenDetail: zone.iconKey == 'nav_box' ? _openCollection : _openDetail,
       onSelectTab: _selectTab,
     );
   }

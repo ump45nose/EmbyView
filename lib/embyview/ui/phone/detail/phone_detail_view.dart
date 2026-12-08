@@ -19,6 +19,7 @@ class PhoneDetailView extends StatefulWidget {
     required this.itemId,
     this.onBack,
     this.onPlayTarget,
+    this.onOpenPerson,
     this.onSelectTab,
     this.networkMonitor,
     this.downloadQueue,
@@ -29,6 +30,8 @@ class PhoneDetailView extends StatefulWidget {
   final String itemId;
   final VoidCallback? onBack;
   final Future<void> Function(PlayTarget target, {CardArtwork? art})? onPlayTarget;
+  final void Function(String personId, {String? name, String? roleHint})?
+      onOpenPerson;
   final ValueChanged<PhoneTab>? onSelectTab;
   final PhoneNetworkMonitor? networkMonitor;
   final PhoneDownloadQueue? downloadQueue;
@@ -379,6 +382,11 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
           onSelectSeason: (index) => unawaited(_logic.selectSeason(index)),
           onTapEpisode: _onTapEpisode,
           onDownloadEpisode: _onDownloadEpisode,
+          onTapCast: (member) => widget.onOpenPerson?.call(
+            member.id,
+            name: member.name,
+            roleHint: member.role.isEmpty ? null : member.role,
+          ),
           onRetry: () => unawaited(_logic.load()),
           onSelectTab: widget.onSelectTab,
           onWifiPlayAnyway: () => unawaited(_onPlayAnyway()),

@@ -19,6 +19,7 @@ class PhoneHomeView extends StatefulWidget {
     this.onOpenZone,
     this.onOpenWallQuery,
     this.onOpenDetail,
+    this.onOpenCollection,
     this.onPlayTarget,
     this.onZonesLoaded,
     this.onOpenSettings,
@@ -30,6 +31,7 @@ class PhoneHomeView extends StatefulWidget {
   final ValueChanged<ZoneTile>? onOpenZone;
   final void Function(WallQuery query, String title, String iconKey, String unit)? onOpenWallQuery;
   final ValueChanged<String>? onOpenDetail;
+  final ValueChanged<String>? onOpenCollection;
   final Future<void> Function(PlayTarget target, {CardArtwork? art})? onPlayTarget;
   final ValueChanged<List<ZoneTile>>? onZonesLoaded;
   final VoidCallback? onOpenSettings;
@@ -183,7 +185,13 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
           onSelectHeroIndex: (i) => setState(() => _heroIndex = i),
           onTapResumeItem: (card) => widget.onOpenDetail?.call(card.seriesId ?? card.id),
           onTapShelf: (id) => _openShelf(s, id),
-          onTapCard: (card) => widget.onOpenDetail?.call(card.seriesId ?? card.id),
+          onTapCard: (card) {
+            if (card.kind == MediaKind.collection) {
+              widget.onOpenCollection?.call(card.id);
+            } else {
+              widget.onOpenDetail?.call(card.seriesId ?? card.id);
+            }
+          },
           onTapUser: widget.onOpenSettings,
           onRetry: () => unawaited(_logic.retry()),
         );
