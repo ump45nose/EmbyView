@@ -10,6 +10,7 @@ import 'package:moonfin/embyview/prefs/account_idle.dart';
 import 'package:moonfin/embyview/ui/shell/ev_player.dart';
 import 'package:moonfin/embyview/ui/tv/kit/tv_kit.dart';
 import 'package:moonfin/embyview/ui/tv/player/player.dart';
+import 'package:moonfin/embyview/ui/tv/qa/qa.dart';
 
 import 'tv_test_helpers.dart';
 
@@ -49,6 +50,7 @@ class _IntAccounts extends Fake implements EmbyViewAccounts {
   final _changes = StreamController<AccountSnapshot>.broadcast(sync: true);
   final _notices = StreamController<ConnectionNoticeEvent>.broadcast(sync: true);
   int signOutCalls = 0;
+  Completer<void>? switchGate;
 
   @override
   AccountSnapshot get snapshot => _snapshot;
@@ -81,6 +83,8 @@ class _IntAccounts extends Fake implements EmbyViewAccounts {
   Future<void> switchTo(String profileId, {String? password}) async {
     final target = _snapshot.profiles.firstWhere((p) => p.id == profileId);
     emit(AccountSnapshot(phase: AccountPhase.switching, profiles: _snapshot.profiles));
+    final gate = switchGate;
+    if (gate != null) await gate.future;
     emit(
       AccountSnapshot(
         phase: AccountPhase.signedIn,
@@ -957,6 +961,106 @@ void main() {
           .focusNode;
       expect(playBtnFocus, isNotNull);
       expect(playBtnFocus!.hasFocus, isTrue);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    },
+  );
+
+  testWidgets(
+    'P11 TV switching user from profiles ends active tv_qa run and lands on new user home',
+    (tester) async {
+      configureTvTestViewport(tester);
+      EvTvQa.resetForTest();
+      const userA = AccountProfile(id: 'u_a', displayName: 'SFW', serverId: 'srv_1');
+      const userB = AccountProfile(id: 'u_b', displayName: 'NSFW', serverId: 'srv_1');
+      const profiles = [userA, userB];
+
+      final prefs = _IntPreferences();
+      final accounts = _IntAccounts(_signedInSnap(userA, profiles));
+      final gate = Completer<void>();
+      accounts.switchGate = gate;
+      final dataA = makeData('u_a');
+      final dataB = makeData('u_b');
+      final playback = _IntPlayback();
+      final immersion = _IntImmersion();
+      final idle = _IntIdle();
+
+      final entry = (await tester.runAsync(() async {
+        final e = EmbyViewEntry(
+          preferences: prefs,
+          accounts: accounts,
+          registration: embyViewTvRegistration,
+          createSession: (acct) => EmbyViewSessionServices(
+            data: acct.current?.id == 'u_b' ? dataB : dataA,
+            playback: playback,
+            immersion: immersion,
+            idle: idle,
+            dispose: () async {},
+          ),
+        );
+        await e.ready;
+        return e;
+      }))!;
+
+      installEmbyViewEntry(entry);
+      final router = GoRouter(
+        initialLocation: embyViewHomePath,
+        routes: buildEmbyViewRoutes(
+          registration: embyViewTvRegistration,
+          legacyHome: (_) => const Text('legacy'),
+        ),
+      );
+      addTearDown(() async {
+        EvTvQa.resetForTest();
+        installEmbyViewEntry(null);
+        router.dispose();
+        await tester.runAsync(() async {
+          await entry.close();
+          entry.dispose();
+          await prefs.close();
+          await accounts.close();
+          await immersion.close();
+          await idle.close();
+        });
+      });
+
+      await tester.pumpWidget(
+        WidgetsApp.router(
+          color: const Color(0xFF000000),
+          routerConfig: router,
+          builder: (_, child) => MediaQuery(
+            data: const MediaQueryData(size: Size(1920, 1080), devicePixelRatio: 1.0),
+            child: child ?? const SizedBox.shrink(),
+          ),
+        ),
+      );
+      await pumpShort(tester);
+      expect(find.byKey(const Key('ev_tv_home_page')), findsOneWidget);
+
+      // Open "Who's watching?" via tv_qa (b13-profiles), matching TV walk-through.
+      EvTvQa.startLaunch(const EvTvQaLaunch(caseId: 'b13-profiles'));
+      await pumpShort(tester);
+      expect(find.byKey(const Key('ev_tv_users_page')), findsOneWidget);
+      expect(EvTvQa.current.value?.launch.caseId, 'b13-profiles');
+
+      // Select the second user; switch pauses at AccountPhase.switching ("正在连接…").
+      await tester.tap(find.byKey(const Key('ev_tv_users_profile_u_b')));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('正在连接…'), findsOneWidget);
+      expect(EvTvQa.current.value, isNull);
+
+      // Complete the account switch and let the new session bind and render.
+      await tester.runAsync(() async {
+        gate.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await pumpShort(tester);
+
+      expect(accounts.snapshot.current?.id, 'u_b');
+      expect(find.byKey(const Key('ev_tv_home_page')), findsOneWidget);
+      expect(find.byKey(const Key('ev_tv_users_page')), findsNothing);
 
       await tester.pumpWidget(const SizedBox());
       await tester.pump();
