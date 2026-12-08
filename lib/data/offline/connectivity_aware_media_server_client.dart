@@ -64,6 +64,7 @@ class ConnectivityAwareMediaServerClient
          catalog,
          pendingRatings: pendingRatings,
          offlineRepo: offlineRepo,
+         userId: offlineUserId,
        );
 
   /// The wrapped online client, for callers that must never be routed

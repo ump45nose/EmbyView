@@ -106,6 +106,7 @@ Future<void> setActiveServerClient(
       : null;
   if (phoneRepo != null) {
     await _replacePhoneCatalog(phoneRepo, warm: true);
+    await _getIt<PendingRatingStore>().claimLegacy(serverId, phoneRepo.userId!);
   }
   final wrapped = ConnectivityAwareMediaServerClient(
     rawClient,

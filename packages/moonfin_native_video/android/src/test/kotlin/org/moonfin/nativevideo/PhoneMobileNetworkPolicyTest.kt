@@ -87,6 +87,24 @@ class PhoneMobileNetworkPolicyTest {
     }
 
     @Test
+    fun `no network waits even for original or granted cellular playback`() {
+        for (wifiOnly in listOf(false, true)) {
+            for (grant in listOf(false, true)) {
+                assertEquals(
+                    PhonePlaybackPermitDecision.WAIT_UNKNOWN_NETWORK,
+                    PhoneMobileNetworkPolicy.evaluate(
+                        isPhoneOrTablet = true,
+                        wifiOnlyPolicy = wifiOnly,
+                        allowedOnceForSession = grant,
+                        sessionClosedForAsk = false,
+                        networkTier = PhoneNetworkTier.NONE_OR_UNKNOWN,
+                    ),
+                )
+            }
+        }
+    }
+
+    @Test
     fun `phone keeps blocking once sessionClosedForAsk is set`() {
         for (tier in PhoneNetworkTier.values()) {
             assertEquals(

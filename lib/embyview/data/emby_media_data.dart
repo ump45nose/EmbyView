@@ -2148,6 +2148,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
           played: (e['UserData'] as Map?)?['Played'] as bool?,
           resumePosition: ticks((e['UserData'] as Map?)?['PlaybackPositionTicks']),
           still: _mapper.still(e, series),
+          bitrateBps: _episodeBitrate(e),
         ),
     ];
     return SeasonEpisodes(
@@ -2155,6 +2156,13 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       episodes: cards,
       playedCount: cards.where((e) => e.played == true).length,
     );
+  }
+
+  int? _episodeBitrate(Json item) {
+    final bitrate = integer(item['Bitrate']);
+    if (bitrate != null && bitrate > 0) return bitrate;
+    final sourceBitrate = integer(records(item['MediaSources']).firstOrNull?['Bitrate']);
+    return sourceBitrate != null && sourceBitrate > 0 ? sourceBitrate : null;
   }
 
   @override

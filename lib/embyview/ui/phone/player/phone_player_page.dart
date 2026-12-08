@@ -438,6 +438,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   StreamSubscription<bool>? _pipChangedSub;
   StreamSubscription<String>? _pipActionSub;
   StreamSubscription<String>? _mediaSessionActionSub;
+  StreamSubscription<PhoneNetworkWaitingSnapshot>? _networkWaitingSub;
   StreamSubscription<PhoneNetworkKind>? _networkSub;
   StreamSubscription<LocalPreferences>? _prefsSub;
   Object? _menuToken;
@@ -461,6 +462,10 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   int _lastGeneration = -1;
   String? _lastItemId;
   PhoneNetworkKind? _lastNetwork;
+  PhoneNetworkWaitingSnapshot? _networkWaiting;
+  bool get _nativeNetworkWaiting => _networkWaiting?.waiting ?? false;
+  int _networkWaitingRead = 0;
+  bool _networkWaitingReadPending = false;
   late MobileNetworkPlaybackPolicy _mobilePolicy;
   late final PhoneMobilePlaybackPermit _permit;
   PlayTarget? _resumeTargetAfterAsk;
@@ -585,6 +590,9 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     _pipActionSub = widget.systemBridge.onPiPAction.listen(_onPipAction);
     _mediaSessionActionSub =
         widget.systemBridge.onMediaSessionAction.listen(_onMediaSessionAction);
+    _networkWaitingSub =
+        widget.systemBridge.onNetworkWaitingChanged.listen(_onNetworkWaiting);
+    unawaited(_readNetworkWaiting());
     _prefsSub = widget.services.preferences.changes.listen(_onPrefsChanged);
     _networkSub = _networkMonitor.onNetworkChanged.listen(_onNetworkChanged);
     unawaited(_initNetworkState());
@@ -651,6 +659,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     unawaited(_pipChangedSub?.cancel());
     unawaited(_pipActionSub?.cancel());
     unawaited(_mediaSessionActionSub?.cancel());
+    unawaited(_networkWaitingSub?.cancel());
     unawaited(_networkSub?.cancel());
     unawaited(_prefsSub?.cancel());
     unawaited(
@@ -743,21 +752,9 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
 
   Future<void> _refreshNetworkOnResume() async {
     if (!mounted || _exiting) return;
-    final prev = _lastNetwork;
     final live = await _networkMonitor.currentNetwork();
     if (!mounted || _exiting) return;
-    final offlineChanged =
-        (prev == PhoneNetworkKind.offline) != (live == PhoneNetworkKind.offline);
-    _lastNetwork = live;
-    if (offlineChanged) setState(() {});
-    _syncNativePlaybackPermit();
-    if (!_isLocalDownload && live == PhoneNetworkKind.cellular) {
-      if (!_permit.isPermitted(network: live, policy: _mobilePolicy)) {
-        _closeSessionForWifiAsk();
-      } else if (prev != PhoneNetworkKind.cellular && !_wifiAskOpen) {
-        _showCellPill();
-      }
-    }
+    _onNetworkChanged(live);
   }
 
   Future<bool> _checkAutoNextPermit() async {
@@ -799,6 +796,15 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       }
     }
     _exitPlayer();
+  }
+
+  void _togglePlaybackIntent() {
+    if (_sessionClosedForWifiAsk || _networkWaitingReadPending) return;
+    if (_nativeNetworkWaiting || _snap.phase == PlaybackPhase.playing) {
+      unawaited(widget.session.pause());
+    } else {
+      unawaited(widget.session.resume());
+    }
   }
 
   bool _ensureMobilePlaybackPermitted() {
@@ -904,20 +910,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   Future<void> _initNetworkState() async {
     final kind = await _networkMonitor.currentNetwork();
     if (!mounted) return;
-    final offlineChanged =
-        (_lastNetwork == PhoneNetworkKind.offline) !=
-        (kind == PhoneNetworkKind.offline);
-    _lastNetwork = kind;
-    if (offlineChanged) setState(() {});
-    _syncNativePlaybackPermit();
-    if (!_isLocalDownload && kind == PhoneNetworkKind.cellular) {
-      if (!_permit.isPermitted(network: kind, policy: _mobilePolicy)) {
-        _showCellPill();
-        _closeSessionForWifiAsk();
-      } else {
-        _showCellPill();
-      }
-    }
+    _onNetworkChanged(kind);
   }
 
   void _onPrefsChanged(LocalPreferences next) {
@@ -947,19 +940,22 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   }
 
   void _onNetworkChanged(PhoneNetworkKind next) {
-    if (!mounted) return;
+    if (!mounted || _exiting) return;
     final prev = _lastNetwork ?? PhoneNetworkKind.wifi;
     final offlineChanged =
         (prev == PhoneNetworkKind.offline) != (next == PhoneNetworkKind.offline);
     _lastNetwork = next;
     if (offlineChanged) setState(() {});
     _syncNativePlaybackPermit();
-    if (_isLocalDownload || next != PhoneNetworkKind.cellular) return;
+    if (_isLocalDownload) return;
+    if (next == PhoneNetworkKind.offline) return;
     if (!_permit.isPermitted(network: next, policy: _mobilePolicy)) {
       _showCellPill();
       _closeSessionForWifiAsk();
-    } else if (prev != PhoneNetworkKind.cellular) {
-      _showCellPill();
+    } else {
+      if (next == PhoneNetworkKind.cellular && prev != PhoneNetworkKind.cellular) {
+        _showCellPill();
+      }
     }
   }
 
@@ -1101,11 +1097,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     if (!mounted) return;
     switch (action) {
       case 'playPause':
-        if (_snap.phase == PlaybackPhase.playing) {
-          unawaited(widget.session.pause());
-        } else if (_ensureMobilePlaybackPermitted()) {
-          unawaited(widget.session.resume());
-        }
+        _togglePlaybackIntent();
       case 'seekBack10':
         if (_sessionClosedForWifiAsk) return;
         unawaited(widget.session.seekBy(const Duration(seconds: -10)));
@@ -1116,6 +1108,34 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       case 'dismissed':
         _closeSessionAndExit();
     }
+  }
+
+  Future<void> _readNetworkWaiting() async {
+    final read = ++_networkWaitingRead;
+    final generation = _snap.generation;
+    _networkWaitingReadPending = true;
+    try {
+      final state = await widget.systemBridge.readNetworkWaiting();
+      if (!mounted || read != _networkWaitingRead ||
+          generation != _snap.generation) return;
+      if (state != null) _onNetworkWaiting(state);
+    } finally {
+      if (mounted && read == _networkWaitingRead) {
+        _networkWaitingReadPending = false;
+      }
+    }
+  }
+
+  void _onNetworkWaiting(PhoneNetworkWaitingSnapshot state) {
+    if (!mounted || state.sourceGeneration != _snap.generation) return;
+    final previous = _networkWaiting;
+    if (previous != null &&
+        (state.sourceToken < previous.sourceToken ||
+         (state.sourceToken == previous.sourceToken &&
+          state.revision <= previous.revision))) return;
+    _networkWaitingReadPending = false;
+    setState(() => _networkWaiting = state);
+    _syncSystemPlaybackState();
   }
 
   void _onMediaSessionAction(String action) {
@@ -1169,7 +1189,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     unawaited(
       widget.systemBridge.configureAutoPiP(
         enabled: autoEnter,
-        isPlaying: isPlaying,
+        isPlaying: isPlaying || _nativeNetworkWaiting,
         hasNext: hasNext,
         owner: _platformToken,
       ),
@@ -1177,7 +1197,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     if (_inPip) {
       unawaited(
         widget.systemBridge.updatePiPActions(
-          isPlaying: isPlaying,
+          isPlaying: isPlaying || _nativeNetworkWaiting,
           hasNext: hasNext,
         ),
       );
@@ -1238,6 +1258,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       _snap = next;
       _lastItemId = nextItemId;
       if (genChanged) {
+        _networkWaiting = null;
         _lastGeneration = next.generation;
         _hasFirstFrame = _isFrameReady(next);
       } else if (becameReady) {
@@ -1263,6 +1284,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     if (next.phase == PlaybackPhase.ended && _learning.state.hasLookupOpen) {
       _closeLookup(resumeIfPausedByLookup: false);
     }
+    if (genChanged) unawaited(_readNetworkWaiting());
     _syncSubtitleCapture(forceReassert: becameReady || genChanged);
     _syncBackgroundIdleTimer();
     _syncSystemPlaybackState(forceMetadata: genChanged);
@@ -2484,7 +2506,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                         child: PhonePlayerControlsOverlay(
                           title: title,
                           subtitle: subtitle,
-                          isPlaying: _snap.phase == PlaybackPhase.playing,
+                          isPlaying: _nativeNetworkWaiting || _snap.phase == PlaybackPhase.playing,
                           position: _snap.position,
                           duration: duration,
                           bufferedUntil: _snap.bufferedUntil,
@@ -2502,11 +2524,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                           onMore: () => _openPanel(_PhonePanelKind.more),
                           onTogglePlayPause: () {
                             _touchControls();
-                            if (_snap.phase == PlaybackPhase.playing) {
-                              unawaited(widget.session.pause());
-                            } else if (_ensureMobilePlaybackPermitted()) {
-                              unawaited(widget.session.resume());
-                            }
+                            _togglePlaybackIntent();
                           },
                           onSeekBack10: () {
                             _touchControls();
@@ -2829,7 +2847,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                   ),
 
                 // 14. Transient toast (action feedback)
-                if (_toastMessage != null)
+                if ((_nativeNetworkWaiting && !_wifiAskOpen) || _toastMessage != null)
                   Positioned(
                     top: _cellPillText != null ? 76 : 20,
                     left: 0,
@@ -2843,7 +2861,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                           padding: const EdgeInsets.symmetric(horizontal: 18),
                           child: Center(
                             child: Text(
-                              _toastMessage!,
+                              _nativeNetworkWaiting ? '等待网络' : _toastMessage!,
                               style: const TextStyle(
                                 fontSize: 15,
                                 color: Color(0xFFF5F5F7),

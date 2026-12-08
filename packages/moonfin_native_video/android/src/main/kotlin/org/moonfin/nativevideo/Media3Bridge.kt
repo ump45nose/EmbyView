@@ -85,8 +85,6 @@ object Media3Bridge {
     private var downmixToStereo = false
 
     // Phone-only playback permit policy & session state (TV never modifies or checks these).
-    private const val PERMIT_LOG_TAG = "EmbyViewPhonePermit"
-
     @Volatile
     private var phoneWifiOnlyPolicy = false
 
@@ -344,25 +342,6 @@ object Media3Bridge {
         )
     }
 
-    /**
-     * Returns true when a new playback request (`requestPlayback(true)`) should
-     * not start under the live network permit (both confirmed cellular block and
-     * unknown/offline wait decline to start without destructively closing).
-     */
-    fun shouldBlockPhonePlayback(context: Context, logReason: String? = null): Boolean {
-        val decision = evaluatePhonePlaybackPermit(context)
-        val blocked = decision != PhonePlaybackPermitDecision.ALLOW
-        if (blocked && logReason != null) {
-            val suffix = if (decision == PhonePlaybackPermitDecision.WAIT_UNKNOWN_NETWORK) {
-                " (无网络，等待)"
-            } else {
-                ""
-            }
-            Log.i(PERMIT_LOG_TAG, "$logReason$suffix | network=${describeActiveNetwork(context)}")
-        }
-        return blocked
-    }
-
     fun setPhonePlaybackPermitState(
         wifiOnly: Boolean,
         allowedOnce: Boolean,
@@ -371,18 +350,26 @@ object Media3Bridge {
         phoneWifiOnlyPolicy = wifiOnly
         phoneSessionAllowedOnce = allowedOnce
         phoneSessionClosedForAsk = sessionClosed
-        mainHandler.post { syncPhoneNetworkCallback() }
+        mainHandler.post {
+            syncPhoneNetworkCallback()
+            checkPhoneNetwork()
+        }
     }
 
     private fun syncPhoneNetworkCallback() {
         if (!::appContext.isInitialized) return
         if (!TvDeviceDetector.isConfirmedPhoneOrTablet(appContext)) return
-        val shouldWatch = activeView != null && phoneWifiOnlyPolicy && !phoneSessionAllowedOnce && !phoneSessionClosedForAsk
+        val shouldWatch = activeView != null
         if (shouldWatch) {
             registerPhoneNetworkCallback()
         } else {
             unregisterPhoneNetworkCallback()
         }
+    }
+
+    private fun checkPhoneNetwork() {
+        if (!::appContext.isInitialized) return
+        activeView?.onPhoneNetworkChanged()
     }
 
     private fun registerPhoneNetworkCallback() {
@@ -391,16 +378,7 @@ object Media3Bridge {
         val cb = object : ConnectivityManager.NetworkCallback() {
             private fun check() {
                 mainHandler.post {
-                    val view = activeView ?: return@post
-                    when (evaluatePhonePlaybackPermit(appContext)) {
-                        PhonePlaybackPermitDecision.BLOCK_AND_STOP -> {
-                            view.pauseForPhoneMobileNetworkPolicy(describeActiveNetwork(appContext))
-                        }
-                        PhonePlaybackPermitDecision.WAIT_UNKNOWN_NETWORK -> {
-                            Log.i(PERMIT_LOG_TAG, "无网络，等待 | network=${describeActiveNetwork(appContext)}")
-                        }
-                        PhonePlaybackPermitDecision.ALLOW -> Unit
-                    }
+                    if (phoneNetworkCallback === this) checkPhoneNetwork()
                 }
             }
 
@@ -619,6 +597,7 @@ object Media3Bridge {
         }
 
         when (call.method) {
+            "getPhoneNetworkWaiting" -> result.success(null)
             "getState" -> {
                 result.success(activeState())
             }

@@ -432,9 +432,26 @@ class SyncService extends ChangeNotifier {
   }) async {
     if (serverId == null) return const SyncResult(synced: 0, failed: 0);
 
+    final phone = phoneRepositoryFor(client);
+    if (hasPhoneWrites(client)) {
+      final userId = phone?.userId;
+      if (phone == null || userId == null || phone.serverId != serverId) {
+        return const SyncResult(synced: 0, failed: 0);
+      }
+      return runPhoneOperation(client, const SyncResult(synced: 0, failed: 0),
+          () => _replayRatings(phoneOnlineClient(client), serverId, userId));
+    }
+    return _replayRatings(client, serverId, null);
+  }
+
+  Future<SyncResult> _replayRatings(
+    MediaServerClient client, String serverId, String? userId,
+  ) async {
     var synced = 0, failed = 0;
     for (final entry in _pendingRatings.all) {
-      if (entry.serverId != serverId) continue;
+      if (entry.serverId != serverId || entry.userId != userId) continue;
+      if (userId != null &&
+          (phoneOperationCancelled || client.userId != userId)) break;
       try {
         if (entry.clear) {
           await client.userLibraryApi.deleteUserRating(entry.itemId);
@@ -449,7 +466,9 @@ class SyncService extends ChangeNotifier {
             likes: entry.likes!,
           );
         }
-        await _pendingRatings.remove(entry.serverId, entry.itemId);
+        if (userId != null &&
+            (phoneOperationCancelled || client.userId != userId)) break;
+        await _pendingRatings.remove(entry.serverId, entry.itemId, userId: userId);
         synced++;
       } catch (e) {
         debugPrint('[Sync] Failed to push rating for ${entry.itemId}: $e');

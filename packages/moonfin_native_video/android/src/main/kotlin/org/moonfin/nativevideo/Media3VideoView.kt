@@ -1065,6 +1065,9 @@ class Media3VideoView(
 
     private var ticker: Runnable? = null
     private var currentUrl: String? = null
+    private val phoneNetworkPlayIntent = PhoneNetworkPlayIntent {
+        publishPhoneNetworkWaiting()
+    }
     private var currentHeaders: Map<String, String> = emptyMap()
     private lateinit var httpDataSourceFactory: DefaultHttpDataSource.Factory
     private var requestedSubtitleRendererMode: SubtitleRendererMode = SubtitleRendererMode.NATIVE
@@ -2044,6 +2047,7 @@ class Media3VideoView(
     fun isAudioPlayback(): Boolean = currentMediaType == "audio"
 
     fun forceReleasePlayer() {
+        phoneNetworkPlayIntent.clear()
         originalAudioClip.releaseTap()
         if (isPlayerReleased) return
         evAudioRoute?.end()
@@ -2509,6 +2513,42 @@ class Media3VideoView(
             .build()
     }
 
+    private fun phonePlaybackDecision(): PhonePlaybackPermitDecision {
+        // Only the EmbyView phone's remote video is governed by this permit.
+        // Bare paths, file/content URIs, previews and standard Moonfin stay
+        // independent of the phone's network.
+        val url = currentUrl ?: return PhonePlaybackPermitDecision.ALLOW
+        if (embyViewSourceToken == null || currentIsPreview || role != "main" ||
+            currentMediaType == "audio" || !TvDeviceDetector.isConfirmedPhoneOrTablet(context) ||
+            parseUri(url).scheme !in listOf("http", "https", "rtsp", "rtmp"))
+            return PhonePlaybackPermitDecision.ALLOW
+        return Media3Bridge.evaluatePhonePlaybackPermit(context)
+    }
+
+    private fun publishPhoneNetworkWaiting() {
+        val token = embyViewSourceToken ?: return
+        if (!Media3Bridge.isActive(this) ||
+            !TvDeviceDetector.isConfirmedPhoneOrTablet(context)) return
+        Media3SessionController.notifyNetworkWaitingChanged(player)
+        Media3Bridge.emitEvent(mapOf(
+            "event" to "activityAction",
+            "action" to if (phoneNetworkPlayIntent.isWaiting) "networkWaiting" else "networkWaitingCleared",
+        ) + phoneNetworkPlayIntent.snapshot(token))
+    }
+
+    fun onPhoneNetworkChanged() {
+        if (isDisposed || isPlayerReleased || isDisposedByFlutter ||
+            lastSourceArguments == null || !Media3Bridge.isActive(this)) return
+        val decision = phonePlaybackDecision()
+        val resume = phoneNetworkPlayIntent.takeOnNetworkChange(decision)
+        if (decision == PhonePlaybackPermitDecision.BLOCK_AND_STOP) {
+            pauseForPhoneMobileNetworkPolicy(Media3Bridge.describeActiveNetwork(context))
+        } else if (resume) {
+            requestPlayback(true)
+            emitState()
+        }
+    }
+
     /**
      * Called on the main thread when the phone's active default network drops
      * off Wi-Fi/Ethernet under wifiOnly without a viewing permit while a media
@@ -2532,10 +2572,28 @@ class Media3VideoView(
     }
 
     private fun requestPlayback(playWhenReady: Boolean) {
-        if (playWhenReady && Media3Bridge.shouldBlockPhonePlayback(context, logReason = "播放请求被拒")) {
-            return
+        if (playWhenReady) {
+            when (phoneNetworkPlayIntent.requestPlay(phonePlaybackDecision())) {
+                PhonePlaybackPermitDecision.WAIT_UNKNOWN_NETWORK -> {
+                    // Keep the raw player and any display-rate recovery paused;
+                    // only the network intent owns the requested future play.
+                    applyPlaybackRequest(false)
+                    return
+                }
+                PhonePlaybackPermitDecision.BLOCK_AND_STOP -> {
+                    pauseForPhoneMobileNetworkPolicy(Media3Bridge.describeActiveNetwork(context))
+                    return
+                }
+                PhonePlaybackPermitDecision.ALLOW -> Unit
+            }
+        } else {
+            phoneNetworkPlayIntent.clear()
+            endDisplayModeSwitchRecovery()
         }
-        if (!playWhenReady) endDisplayModeSwitchRecovery()
+        applyPlaybackRequest(playWhenReady)
+    }
+
+    private fun applyPlaybackRequest(playWhenReady: Boolean) {
         rateSession.requestPlayback(playWhenReady)
         if (rateSession.correctionHolding) {
             pauseForRateCorrection()
@@ -2659,7 +2717,7 @@ class Media3VideoView(
                 }
             }
         }.send()
-        requestPlayback(playWhenReady)
+        if (!phoneNetworkPlayIntent.isWaiting || playWhenReady) requestPlayback(playWhenReady)
         emitState()
         latestDemuxCadence?.let {
             considerRateCorrection(sourceToken, DisplayRateDecision.choose(sourceRateInputs(it)))
@@ -3287,6 +3345,7 @@ class Media3VideoView(
         )
 
     private fun releaseActivePlayer() {
+        phoneNetworkPlayIntent.clear()
         if (isDisposed) return
         cancelRateStartup()
         frameTiming.reset()
@@ -3582,6 +3641,16 @@ class Media3VideoView(
                     else route.select((args?.get("evSourceToken") as? Number)?.toInt(), args?.get("deviceId") as? String, player, result)
                 }
 
+                "getPhoneNetworkWaiting" -> {
+                    val token = embyViewSourceToken
+                    result.success(if (token != null &&
+                        token == call.argument<Number>("evSourceToken")?.toInt() &&
+                        !isDisposed && !isPlayerReleased && !isDisposedByFlutter &&
+                        Media3Bridge.isActive(this) &&
+                        TvDeviceDetector.isConfirmedPhoneOrTablet(context))
+                        phoneNetworkPlayIntent.snapshot(token) else null)
+                }
+
                 "getState" -> {
                     result.success(stateMap())
                 }
@@ -3769,6 +3838,7 @@ class Media3VideoView(
 
     private fun setSource(arguments: Any?) {
         val args = arguments as? Map<*, *> ?: return
+        phoneNetworkPlayIntent.clear()
         secondarySubtitleOverlay.clear()
         secondarySubtitleTrackId = null
         secondarySubtitleUrl = null
@@ -3887,6 +3957,7 @@ class Media3VideoView(
                         rateSession.isCurrent(sessionSourceToken) &&
                         player === sessionRawPlayer
                 },
+                isWaitingForNetwork = { phoneNetworkPlayIntent.isWaiting },
                 onPlaybackRequest = { playWhenReady ->
                     if (sessionSourceToken != null &&
                         rateSession.isCurrent(sessionSourceToken) &&
@@ -3935,6 +4006,9 @@ class Media3VideoView(
         subtitleEmbeddedFontSizesEnabled = args["subtitleEmbeddedFontSizesEnabled"] as? Boolean ?: true
 
         currentUrl = url
+        // The new source starts with no inherited wait, even when the previous
+        // source's clear event was discarded by Dart's source-token guard.
+        publishPhoneNetworkWaiting()
         currentHeaders = (args["headers"] as? Map<*, *>)
             ?.mapNotNull { (k, v) ->
                 if (k == null || v == null) {
@@ -4047,6 +4121,7 @@ class Media3VideoView(
         }
         if (detectedFrameRate == null) emitEmbyViewFrameRate()
         playerHasLoadedSource = true
+        publishPhoneNetworkWaiting()
         secondarySubtitleOverlay.configureAppearance(
             (args["secondarySubtitleFontSize"] as? Number)?.toFloat(),
             (args["secondarySubtitleOffset"] as? Number)?.toFloat(),
@@ -4259,6 +4334,7 @@ class Media3VideoView(
     }
 
     private fun stopPlaybackAndRestoreDisplayMode() {
+        phoneNetworkPlayIntent.clear()
         cancelRateStartup()
         frameTiming.reset()
         startupCodecGate.block(frameTiming.generationToken)
@@ -5692,9 +5768,9 @@ class Media3VideoView(
     private fun prepareCurrentSource(startPositionMs: Long, playWhenReady: Boolean) {
         correctionProgress.reset()
         val url = currentUrl ?: return
-        if (TvDeviceDetector.isConfirmedPhoneOrTablet(context) &&
-            Media3Bridge.evaluatePhonePlaybackPermit(context) == PhonePlaybackPermitDecision.BLOCK_AND_STOP
-        ) {
+        val decision = phonePlaybackDecision()
+        if (decision == PhonePlaybackPermitDecision.BLOCK_AND_STOP) {
+            phoneNetworkPlayIntent.clear()
             android.util.Log.i(
                 "EmbyViewPhonePermit",
                 "新媒体准备因切网拦截 | network=${Media3Bridge.describeActiveNetwork(context)}",
@@ -5710,6 +5786,9 @@ class Media3VideoView(
             emitState()
             return
         }
+        val permittedPlay = playWhenReady &&
+            phoneNetworkPlayIntent.requestPlay(decision) == PhonePlaybackPermitDecision.ALLOW
+        if (playWhenReady && !permittedPlay) rateSession.requestPlayback(false)
         // Rebuilding may change Media3 track-group IDs. Retry the existing
         // primary choice when the replacement tracks become available.
         rememberTrackOverridesForSourceRebuild()
@@ -5769,7 +5848,7 @@ class Media3VideoView(
             }
         }
         player.prepare()
-        if (rateSession.shouldPlayAfterPrepare(playWhenReady)) {
+        if (rateSession.shouldPlayAfterPrepare(permittedPlay)) {
             player.playWhenReady = true
             player.play()
         } else {

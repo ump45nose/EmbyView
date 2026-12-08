@@ -156,11 +156,12 @@ object Media3SessionController {
         player: Player,
         isPlaybackRequestCurrent: (() -> Boolean)? = null,
         onPlaybackRequest: ((Boolean) -> Unit)? = null,
+        isWaitingForNetwork: () -> Boolean = { false },
     ) {
         val sessionPlayer = if (isPlaybackRequestCurrent != null && onPlaybackRequest != null) {
             val wrapper = playbackIntentPlayer?.takeIf { it.rawPlayer === player }
                 ?: SessionPlaybackIntentPlayer(player).also { playbackIntentPlayer = it }
-            wrapper.updateRequestHandler(isPlaybackRequestCurrent, onPlaybackRequest)
+            wrapper.updateRequestHandler(isPlaybackRequestCurrent, onPlaybackRequest, isWaitingForNetwork)
             wrapper
         } else {
             playbackIntentPlayer = null
@@ -236,6 +237,11 @@ object Media3SessionController {
         activePlayer = null
         activeSessionPlayer = null
         playbackIntentPlayer = null
+    }
+
+    @Synchronized
+    fun notifyNetworkWaitingChanged(player: Player) {
+        playbackIntentPlayer?.takeIf { it.rawPlayer === player }?.notifyNetworkWaitingChanged()
     }
 
     @Synchronized

@@ -10,6 +10,8 @@ import '../../../contracts/media.dart';
 import '../../../../platform/pip_service.dart';
 import '../../../../playback/media3_player_backend.dart';
 
+export '../../../../playback/media3_player_backend.dart' show PhoneNetworkWaitingSnapshot;
+
 /// Bridges phone player PiP and system media session (lockscreen/notification).
 /// Injectable so widget/unit tests can drive PiP and session events directly.
 abstract class PhonePlayerSystemBridge {
@@ -19,6 +21,9 @@ abstract class PhonePlayerSystemBridge {
   Stream<bool> get onPiPChanged;
   Stream<String> get onPiPAction;
   Stream<String> get onMediaSessionAction;
+  Stream<PhoneNetworkWaitingSnapshot> get onNetworkWaitingChanged =>
+      const Stream.empty();
+  Future<PhoneNetworkWaitingSnapshot?> readNetworkWaiting() async => null;
 
   Future<void> configureAutoPiP({
     required bool enabled,
@@ -113,6 +118,16 @@ class DefaultPhonePlayerSystemBridge extends PhonePlayerSystemBridge {
     return Media3PlayerBackend.activityActionStream
         .map((event) => event['action']?.toString() ?? '')
         .where((action) => action.isNotEmpty);
+  }
+
+  @override
+  Stream<PhoneNetworkWaitingSnapshot> get onNetworkWaitingChanged =>
+      _media3?.phoneNetworkWaitingChanges ?? const Stream.empty();
+
+  @override
+  Future<PhoneNetworkWaitingSnapshot?> readNetworkWaiting() async {
+    final backend = _media3;
+    return backend == null ? null : await backend.readPhoneNetworkWaiting();
   }
 
   @override

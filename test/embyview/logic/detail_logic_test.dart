@@ -27,6 +27,7 @@ SeasonEpisodes _episodes(String id, {bool played = false}) => SeasonEpisodes(
     EpisodeCard(
       card: _card('e${id.substring(1)}', kind: MediaKind.episode),
       episodeNumber: 1,
+      bitrateBps: 8000000,
       played: played,
       resumePosition: played ? null : const Duration(minutes: 4),
     ),
@@ -496,6 +497,7 @@ void main() {
     await action;
     expect(logic.state.currentEpisodes!.playedCount, 1);
     expect(logic.state.currentEpisodes!.episodes.single.resumePosition, isNull);
+    expect(logic.state.currentEpisodes!.episodes.single.bitrateBps, 8000000);
     expect(logic.state.episodeSavingIds, isEmpty);
     await logic.loadEpisodeDetail('e1');
     expect(logic.state.episodeDetails['e1']!.card.id, 'e1');

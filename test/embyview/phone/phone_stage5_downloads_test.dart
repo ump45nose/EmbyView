@@ -700,6 +700,37 @@ void main() {
       expect(port.callLog, ['delete:m_lost', 'enqueueWhenWifi:m_lost']);
     });
 
+    testWidgets('W7.4 剧集 Wi-Fi 询问显示目标单集码率', (tester) async {
+      final services = EmbyViewServices(
+        preferences: _StubDetailPreferences(policy: MobileNetworkPlaybackPolicy.wifiOnly),
+        accounts: _StubDetailAccounts(),
+        sessionId: 'stub_series',
+        data: _StubDetailData(
+          const MediaDetail(
+            card: MediaCard(id: 'series', kind: MediaKind.series, title: '测试剧'),
+            playTarget: PlayTarget(itemId: 'episode', seriesId: 'series', seasonId: 'season'),
+          ),
+          episodeRows: const SeasonEpisodes(
+            season: SeasonSummary(id: 'season', name: 'S1', number: 1, total: 1),
+            episodes: [
+              EpisodeCard(card: MediaCard(id: 'episode', kind: MediaKind.episode, title: '测试集'),
+                  episodeNumber: 1, bitrateBps: 8000000),
+            ],
+            playedCount: 0,
+          ),
+        ),
+      );
+      await tester.pumpWidget(_wrapPhone(PhoneDetailView(
+        services: services, itemId: 'series',
+        networkMonitor: _StaticNetworkMonitor(PhoneNetworkKind.cellular),
+      )));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('第 1 季第 1 集').first);
+      await tester.pumpAndSettle();
+      expect(find.text('这次照样播 · 约 3.6 GB / 时'), findsOneWidget);
+      expect(find.textContaining('流量未知'), findsNothing);
+    });
+
     testWidgets('详情页已下载文件丢失时在线提示并照旧在线播，离线只提示不播', (tester) async {
       final logic = _StubDetailDownloadsLogic(
         offline: false,
@@ -1096,8 +1127,10 @@ class _StubDetailAccounts implements EmbyViewAccounts {
 }
 
 class _StubDetailPreferences implements EmbyViewPreferences {
+  _StubDetailPreferences({this.policy = MobileNetworkPlaybackPolicy.original});
+  final MobileNetworkPlaybackPolicy policy;
   @override
-  LocalPreferences get current => const LocalPreferences();
+  LocalPreferences get current => LocalPreferences(mobileNetworkPlaybackPolicy: policy);
 
   @override
   Stream<LocalPreferences> get changes => const Stream.empty();
@@ -1107,18 +1140,19 @@ class _StubDetailPreferences implements EmbyViewPreferences {
 }
 
 class _StubDetailData implements EmbyViewData {
-  _StubDetailData(this._detail);
+  _StubDetailData(this._detail, {this.episodeRows});
   final MediaDetail _detail;
+  final SeasonEpisodes? episodeRows;
 
   @override
   Future<MediaDetail> detail(String itemId) async => _detail;
 
   @override
-  Future<List<SeasonSummary>> seasons(String seriesId) async => const [];
+  Future<List<SeasonSummary>> seasons(String seriesId) async => [if (episodeRows != null) episodeRows!.season];
 
   @override
   Future<SeasonEpisodes> episodes(String seriesId, String seasonId) async =>
-      const SeasonEpisodes(
+      episodeRows ?? const SeasonEpisodes(
         season: SeasonSummary(id: '', name: '', number: 1, total: 0),
         episodes: [],
         playedCount: 0,

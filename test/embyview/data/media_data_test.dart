@@ -9,6 +9,7 @@ import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/data/emby_media_data.dart';
 import 'package:moonfin/embyview/data/title_index.dart';
+import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
 import 'package:moonfin/embyview/data/media_mapper.dart' show MediaMapper, embyAudioTechnicalLabel, embySubtitleQualifiers, records;
 import 'package:server_core/server_core.dart';
 import 'package:server_emby/server_emby.dart';
@@ -521,6 +522,8 @@ void main() {
                 'Id': 'e$i',
                 'Name': 'E$i',
                 'Type': 'Episode',
+                if (i == 1) 'Bitrate': 8000000,
+                if (i == 2) 'MediaSources': [{'Bitrate': 4000000}],
                 'ParentIndexNumber': i >= 3 ? 2 : 1,
                 'SeasonName': i >= 3 ? '第 2 季' : 'Season 1',
                 'IndexNumber': i,
@@ -556,6 +559,9 @@ void main() {
     };
     final episodes = await f.data.episodes('s', 'season');
     expect([episodes.season.total, episodes.playedCount, episodes.episodes.last.played], [4, 2, null]);
+    expect(episodes.episodes.map((e) => e.bitrateBps), [8000000, 4000000, null, null]);
+    expect(formatWifiOnlyPlayAnywayLabel(episodes.episodes.first.bitrateBps), '这次照样播 · 约 3.6 GB / 时');
+    expect(formatWifiOnlyPlayAnywayLabel(episodes.episodes.last.bitrateBps), '这次照样播 · 流量未知');
     expect(episodes.season.art?.id, 's:Primary:0');
     expect(episodes.episodes.last.still.layers.single.text, '第 4 集');
     final stills = await f.data.safeEpisodeStills('s');

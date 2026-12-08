@@ -18,6 +18,13 @@ import 'media3_playback_status.dart';
 import 'server_transcode_capabilities.dart';
 import 'subtitle_fonts.dart';
 
+typedef PhoneNetworkWaitingSnapshot = ({
+  int sourceGeneration,
+  int sourceToken,
+  int revision,
+  bool waiting,
+});
+
 class Media3PlayerBackend extends PlayerBackend
     with SubtitleDelayState
     implements SubtitleLoadingBackend, SecondarySubtitleBackend {
@@ -50,6 +57,41 @@ class Media3PlayerBackend extends PlayerBackend
   // belongs to a native setSource, not a view or a playback-ready event.
   final _evNativeFacts = StreamController<Map<String, dynamic>>.broadcast();
   Stream<Map<String, dynamic>> get embyViewNativeFacts => _evNativeFacts.stream;
+  PhoneNetworkWaitingSnapshot? _phoneNetworkWaitingFromWire(Map<dynamic, dynamic> wire) {
+    final generation = _evGeneration;
+    final token = _evSourceToken;
+    final revision = wire['waitingRevision'];
+    final waiting = wire['waiting'];
+    if (_disposed || generation == null || token == null ||
+        wire['evSourceToken'] != token || revision is! int || waiting is! bool) {
+      return null;
+    }
+    return (sourceGeneration: generation, sourceToken: token,
+        revision: revision, waiting: waiting);
+  }
+
+  // Validate again at delivery: the broadcast event may have been queued just
+  // before a source change. Do not use the process-wide activity action stream.
+  Stream<PhoneNetworkWaitingSnapshot> get phoneNetworkWaitingChanges =>
+      embyViewNativeFacts
+          .where((wire) => wire['event'] == 'activityAction' &&
+              wire['sourceGeneration'] == _evGeneration)
+          .map(_phoneNetworkWaitingFromWire)
+          .where((state) => state != null)
+          .cast<PhoneNetworkWaitingSnapshot>();
+
+  Future<PhoneNetworkWaitingSnapshot?> readPhoneNetworkWaiting() async {
+    final token = _evSourceToken;
+    final generation = _evGeneration;
+    if (token == null || generation == null) return null;
+    final wire = await _invoke<Map<dynamic, dynamic>>(
+      'getPhoneNetworkWaiting', {'evSourceToken': token},
+    );
+    if (wire == null || token != _evSourceToken ||
+        generation != _evGeneration) return null;
+    return _phoneNetworkWaitingFromWire(wire);
+  }
+
   int _evSourceSequence = 0;
   final _evMountedSidecars = <String>{};
   List<Map<String, dynamic>> _evAdditionalSubtitles = const [];
@@ -489,7 +531,11 @@ class Media3PlayerBackend extends PlayerBackend
         _playingStream.add(false);
         _bufferingStream.add(false);
       case 'activityAction':
-        _activityActionController.add(map.cast<String, dynamic>());
+        // Waiting events belong to the emitting source. A replaced source's
+        // late clear must not hide the current source's waiting state.
+        if (token == null || token == _evSourceToken) {
+          _activityActionController.add(map.cast<String, dynamic>());
+        }
       case 'playerError':
         _setSubtitleLoading(false);
         final cause = map['cause']?.toString();

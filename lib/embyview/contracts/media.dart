@@ -763,6 +763,7 @@ class EpisodeCard {
     required this.episodeNumber,
     this.played,
     this.resumePosition,
+    this.bitrateBps,
     this.still = const ArtworkPlan(),
   });
 
@@ -770,6 +771,7 @@ class EpisodeCard {
   final int? episodeNumber;
   final bool? played;
   final Duration? resumePosition;
+  final int? bitrateBps;
   final ArtworkPlan still;
 }
 

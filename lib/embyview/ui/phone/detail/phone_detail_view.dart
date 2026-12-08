@@ -144,6 +144,12 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
   int? _resolveBitrateBps(PlayTarget target) {
     final detail = _logic.state.detail;
     if (detail == null) return null;
+    if (detail.card.kind == MediaKind.series) {
+      return _logic.state.episodesBySeason.values
+          .expand((season) => season.episodes)
+          .where((episode) => episode.card.id == target.itemId)
+          .firstOrNull?.bitrateBps;
+    }
     if (detail.versions.isNotEmpty) {
       final byId = target.mediaSourceId == null
           ? null

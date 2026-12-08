@@ -93,6 +93,22 @@ class _FakeSystemBridge extends PhonePlayerSystemBridge {
   final _pipChanged = StreamController<bool>.broadcast(sync: true);
   final _pipAction = StreamController<String>.broadcast(sync: true);
   final _mediaAction = StreamController<String>.broadcast(sync: true);
+  final _waiting = StreamController<PhoneNetworkWaitingSnapshot>.broadcast(sync: true);
+  PhoneNetworkWaitingSnapshot? waitingSnapshot;
+  Completer<PhoneNetworkWaitingSnapshot?>? pendingWaitingRead;
+  int waitingRevision = 0;
+
+  @override
+  Stream<PhoneNetworkWaitingSnapshot> get onNetworkWaitingChanged => _waiting.stream;
+
+  @override
+  Future<PhoneNetworkWaitingSnapshot?> readNetworkWaiting() async =>
+      pendingWaitingRead == null ? waitingSnapshot : await pendingWaitingRead!.future;
+
+  void emitWaiting(PhoneNetworkWaitingSnapshot state) {
+    waitingSnapshot = state;
+    _waiting.add(state);
+  }
 
   bool? lastAutoPiPEnabled;
   bool? lastAutoPiPHasNext;
@@ -111,7 +127,7 @@ class _FakeSystemBridge extends PhonePlayerSystemBridge {
 
   /// Mirrors `Media3Bridge.shouldBlockPhonePlayback(context)` using live network.
   bool wouldBlockNativePlay(PhoneNetworkKind liveNetwork) {
-    if (nativeSessionClosed) return true;
+    if (nativeSessionClosed || liveNetwork == PhoneNetworkKind.offline) return true;
     if (!nativeWifiOnly || nativeAllowedOnce) return false;
     return liveNetwork != PhoneNetworkKind.wifi;
   }
@@ -122,7 +138,14 @@ class _FakeSystemBridge extends PhonePlayerSystemBridge {
   }
 
   void emitPipAction(String action) => _pipAction.add(action);
-  void emitMediaAction(String action) => _mediaAction.add(action);
+  void emitMediaAction(String action) {
+    if (action == 'networkWaiting' || action == 'networkWaitingCleared') {
+      emitWaiting((sourceGeneration: 1, sourceToken: 1,
+          revision: ++waitingRevision, waiting: action == 'networkWaiting'));
+    } else {
+      _mediaAction.add(action);
+    }
+  }
 
   @override
   bool get isInPiP => _inPip;
@@ -234,6 +257,7 @@ class _FakeSystemBridge extends PhonePlayerSystemBridge {
     _pipChanged.close();
     _pipAction.close();
     _mediaAction.close();
+    _waiting.close();
   }
 }
 
@@ -2192,6 +2216,162 @@ void main() {
         netMonitor.dispose();
       },
     );
+
+    testWidgets('W7.4 waiting snapshot survives late subscription and page rebuild', (tester) async {
+      final session = _FakePlaybackSession(
+        _playingEpisodeSnapshot(phase: PlaybackPhase.paused),
+      );
+      final systemBridge = _FakeSystemBridge();
+      final netMonitor = _FakeNetworkMonitor(PhoneNetworkKind.offline);
+      Widget page() => _wrapLandscape(PhonePlayerPage(
+        session: session,
+        services: EmbyViewServices(
+          preferences: _FakePreferences(const LocalPreferences(
+            mobileNetworkPlaybackPolicy: MobileNetworkPlaybackPolicy.wifiOnly,
+          )),
+          accounts: _FakeAccounts(),
+          sessionId: 's1',
+        ),
+        platformBridge: _FakePlatformBridge(),
+        platformCoordinator: PhonePlayerPlatformCoordinator(),
+        systemBridge: systemBridge,
+        networkMonitor: netMonitor,
+      ));
+
+      // Native was already waiting, and no listener saw that event.
+      systemBridge.emitMediaAction('networkWaiting');
+      await tester.pumpWidget(page());
+      await tester.pumpAndSettle();
+      expect(find.text('等待网络'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      expect(session.closeCalls, 0);
+      await tester.pumpWidget(page());
+      await tester.pumpAndSettle();
+      expect(find.text('等待网络'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('phone_player_play_pause')));
+      await tester.pump();
+      expect(session.pauseCalls, 1);
+      expect(session.resumeCalls, 0);
+      systemBridge.emitMediaAction('networkWaitingCleared');
+      await tester.pump();
+      expect(find.text('等待网络'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      systemBridge.dispose();
+      netMonitor.dispose();
+    });
+
+    testWidgets('W7.4 newer native event wins over delayed snapshot and old sources', (tester) async {
+      final session = _FakePlaybackSession(
+        _playingEpisodeSnapshot(phase: PlaybackPhase.paused),
+      );
+      final systemBridge = _FakeSystemBridge()
+        ..pendingWaitingRead = Completer<PhoneNetworkWaitingSnapshot?>();
+      final netMonitor = _FakeNetworkMonitor(PhoneNetworkKind.offline);
+      await tester.pumpWidget(_wrapLandscape(PhonePlayerPage(
+        session: session,
+        services: EmbyViewServices(
+          preferences: _FakePreferences(const LocalPreferences(
+            mobileNetworkPlaybackPolicy: MobileNetworkPlaybackPolicy.wifiOnly,
+          )),
+          accounts: _FakeAccounts(),
+          sessionId: 's1',
+        ),
+        platformBridge: _FakePlatformBridge(),
+        platformCoordinator: PhonePlayerPlatformCoordinator(),
+        systemBridge: systemBridge,
+        networkMonitor: netMonitor,
+      )));
+      await tester.pumpAndSettle();
+      systemBridge.emitWaiting((sourceGeneration: 1, sourceToken: 2,
+          revision: 3, waiting: false));
+      systemBridge.pendingWaitingRead!.complete((sourceGeneration: 1,
+          sourceToken: 2, revision: 2, waiting: true));
+      await tester.pump();
+      expect(find.text('等待网络'), findsNothing);
+      // A delayed event from the same source cannot undo the newer clear.
+      systemBridge.emitWaiting((sourceGeneration: 1, sourceToken: 2,
+          revision: 1, waiting: true));
+      await tester.pump();
+      expect(find.text('等待网络'), findsNothing);
+      systemBridge.emitWaiting((sourceGeneration: 0, sourceToken: 2,
+          revision: 4, waiting: true));
+      systemBridge.emitWaiting((sourceGeneration: 1, sourceToken: 1,
+          revision: 5, waiting: true));
+      await tester.pump();
+      expect(find.text('等待网络'), findsNothing);
+      systemBridge.emitWaiting((sourceGeneration: 1, sourceToken: 3,
+          revision: 6, waiting: true));
+      await tester.pump();
+      expect(find.text('等待网络'), findsOneWidget);
+      systemBridge.emitWaiting((sourceGeneration: 1, sourceToken: 2,
+          revision: 7, waiting: false));
+      await tester.pump();
+      expect(find.text('等待网络'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      systemBridge.dispose();
+      netMonitor.dispose();
+    });
+
+    testWidgets('W7.4 native waiting event controls display, not playback', (tester) async {
+      final session = _FakePlaybackSession(
+        _playingEpisodeSnapshot(phase: PlaybackPhase.paused),
+      );
+      final systemBridge = _FakeSystemBridge();
+      final netMonitor = _FakeNetworkMonitor(PhoneNetworkKind.wifi);
+      await tester.pumpWidget(_wrapLandscape(PhonePlayerPage(
+        session: session,
+        services: EmbyViewServices(
+          preferences: _FakePreferences(const LocalPreferences(
+            mobileNetworkPlaybackPolicy: MobileNetworkPlaybackPolicy.wifiOnly,
+          )),
+          accounts: _FakeAccounts(),
+          sessionId: 's1',
+        ),
+        platformBridge: _FakePlatformBridge(),
+        platformCoordinator: PhonePlayerPlatformCoordinator(),
+        systemBridge: systemBridge,
+        networkMonitor: netMonitor,
+      )));
+      await tester.pumpAndSettle();
+      netMonitor.emit(PhoneNetworkKind.offline);
+      await tester.pump();
+      final toggle = find.byKey(const Key('phone_player_play_pause'));
+      await tester.tap(toggle);
+      await tester.pump();
+      // The Dart button forwards the play request even offline; only the native
+      // event controls feedback. Simulate a backend that declined that request.
+      expect(session.resumeCalls, 1);
+      expect(find.text('等待网络'), findsNothing);
+      session.emit(_playingEpisodeSnapshot(phase: PlaybackPhase.paused));
+      systemBridge.emitMediaAction('networkWaiting');
+      await tester.pump();
+      expect(find.text('等待网络'), findsOneWidget);
+
+      // Network changes must NOT make Dart issue another resume.
+      netMonitor.emit(PhoneNetworkKind.wifi);
+      await tester.pump();
+      expect(session.resumeCalls, 1);
+      expect(find.text('等待网络'), findsOneWidget);
+      systemBridge.emitMediaAction('networkWaitingCleared');
+      await tester.pump();
+      expect(find.text('等待网络'), findsNothing);
+
+      // Notification-originated waiting events use the same display; tapping
+      // the UI pause button forwards pause and waits for native confirmation.
+      systemBridge.emitMediaAction('networkWaiting');
+      await tester.pump();
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(session.pauseCalls, 1);
+      expect(find.text('等待网络'), findsOneWidget);
+      systemBridge.emitMediaAction('networkWaitingCleared');
+      await tester.pump();
+      expect(find.text('等待网络'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      systemBridge.dispose();
+      netMonitor.dispose();
+    });
 
     testWidgets(
       'P2 (R7): brief Wi-Fi -> offline -> Wi-Fi drop keeps session alive without ask sheet',

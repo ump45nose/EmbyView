@@ -9,6 +9,7 @@ import 'package:jellyfin_preference/jellyfin_preference.dart';
 class PendingRating {
   final String serverId;
   final String itemId;
+  final String? userId;
   final bool? likes;
   final double? rating;
   final bool clear;
@@ -16,6 +17,7 @@ class PendingRating {
   const PendingRating({
     required this.serverId,
     required this.itemId,
+    this.userId,
     this.likes,
     this.rating,
     this.clear = false,
@@ -24,6 +26,7 @@ class PendingRating {
   Map<String, dynamic> toJson() => {
     'serverId': serverId,
     'itemId': itemId,
+    if (userId != null) 'userId': userId,
     if (likes != null) 'likes': likes,
     if (rating != null) 'rating': rating,
     if (clear) 'clear': clear,
@@ -36,6 +39,7 @@ class PendingRating {
     return PendingRating(
       serverId: serverId,
       itemId: itemId,
+      userId: json['userId'] as String?,
       likes: json['likes'] as bool?,
       rating: (json['rating'] as num?)?.toDouble(),
       clear: json['clear'] as bool? ?? false,
@@ -70,18 +74,49 @@ class PendingRatingStore {
     final next = [
       for (final existing in all)
         if (existing.serverId != entry.serverId ||
-            existing.itemId != entry.itemId)
+            existing.itemId != entry.itemId ||
+            existing.userId != entry.userId)
           existing,
       entry,
     ];
     await _save(next);
   }
 
-  Future<void> remove(String serverId, String itemId) async {
+  Future<void> remove(String serverId, String itemId, {String? userId}) async {
     final next = all
-        .where((e) => e.serverId != serverId || e.itemId != itemId)
+        .where(
+          (e) =>
+              e.serverId != serverId ||
+              e.itemId != itemId ||
+              e.userId != userId,
+        )
         .toList();
     await _save(next);
+  }
+
+  /// Claim legacy entries on phone session activation, even if still offline.
+  Future<void> claimLegacy(String serverId, String userId) async {
+    final entries = all;
+    if (!entries.any((e) => e.serverId == serverId && e.userId == null)) return;
+    await _save([
+      for (final e in entries)
+        if (e.serverId != serverId || e.userId != null)
+          e
+        else if (!entries.any(
+          (other) =>
+              other.serverId == serverId &&
+              other.itemId == e.itemId &&
+              other.userId == userId,
+        ))
+          PendingRating(
+            serverId: e.serverId,
+            itemId: e.itemId,
+            userId: userId,
+            likes: e.likes,
+            rating: e.rating,
+            clear: e.clear,
+          ),
+    ]);
   }
 
   Future<void> _save(List<PendingRating> entries) async {

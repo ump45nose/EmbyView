@@ -56,6 +56,11 @@ class _FakeSystemBridge implements PhonePlayerSystemBridge {
   @override
   Stream<String> get onMediaSessionAction => _mediaActionCtrl.stream;
   @override
+  Stream<PhoneNetworkWaitingSnapshot> get onNetworkWaitingChanged =>
+      const Stream.empty();
+  @override
+  Future<PhoneNetworkWaitingSnapshot?> readNetworkWaiting() async => null;
+  @override
   Future<void> configureAutoPiP({
     required bool enabled,
     required bool isPlaying,
