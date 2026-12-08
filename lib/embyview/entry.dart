@@ -320,7 +320,7 @@ class _EmbyViewTvAppHostState extends State<_EmbyViewTvAppHost> {
       idle: widget.services.idle,
     );
   }
-  late AccountSnapshot _lastAccount = widget.services.accounts.snapshot;
+  late AccountSnapshot _lastAccount;
   StreamSubscription<AccountSnapshot>? _accountsSub;
   Object? _menuToken;
   int? _lastQaRunId;
@@ -328,6 +328,7 @@ class _EmbyViewTvAppHostState extends State<_EmbyViewTvAppHost> {
   @override
   void initState() {
     super.initState();
+    _lastAccount = widget.services.accounts.snapshot;
     EvTvShaderWarmup.schedule();
     _menuToken = EvMenuChannel.instance.registerHandler(
       (action, _) => action == EvMenuAction.back ? _handleTvBack() : false,

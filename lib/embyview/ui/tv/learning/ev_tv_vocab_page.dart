@@ -262,7 +262,7 @@ class _EvTvVocabPageState extends State<EvTvVocabPage> {
           decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999),
             border: Border.all(color: focused ? bg : (isPaper ? _kPaperBorder : _w(0.16))), boxShadow: focused ? tokens.focusRing(scale) : null),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            EvIcon(EvIcons.left, size: scale.dp(24), color: fg, forcePaper: isPaper),
+            EvIcon(EvIcons.left, size: scale.type.icon(scale.type.aux), color: fg, forcePaper: isPaper),
             SizedBox(width: scale.dp(8)),
             Text('返回播放', maxLines: 1, softWrap: false, style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w600, color: fg, height: 1.0)),
           ]),
@@ -350,7 +350,7 @@ class _EvTvVocabPageState extends State<EvTvVocabPage> {
               builder: (_, focused) => Container(
                 width: scale.dp(48), height: scale.dp(48), alignment: Alignment.center,
                 decoration: BoxDecoration(color: focused ? tokens.focusBg : (isPaper ? _kPaperSubFill : _w(0.10)), shape: BoxShape.circle),
-                child: EvIcon(EvIcons.x, size: scale.dp(22), color: focused ? tokens.focusFg : (isPaper ? _kPaperClearMuted : _w(0.76)), forcePaper: isPaper),
+                child: EvIcon(EvIcons.x, size: scale.type.iconButton(scale.dp(48)), color: focused ? tokens.focusFg : (isPaper ? _kPaperClearMuted : _w(0.76)), forcePaper: isPaper),
               ),
             ),
           ],
@@ -594,7 +594,7 @@ class _EvTvVocabPageState extends State<EvTvVocabPage> {
         duration: EvDurations.fast, curve: EvCurves.out, width: scale.dp(48), height: scale.dp(48), alignment: Alignment.center,
         decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999),
           border: Border.all(color: focused ? bg : (isPaper ? _kPaperBorder : _w(0.14))), boxShadow: focused ? tokens.focusRing(scale) : null),
-        child: EvIcon(icon, size: scale.dp(22), color: fg, forcePaper: isPaper),
+        child: EvIcon(icon, size: scale.type.iconButton(scale.dp(48)), color: fg, forcePaper: isPaper),
       );
     },
   );
@@ -613,7 +613,7 @@ class _EvTvVocabPageState extends State<EvTvVocabPage> {
         decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999),
           border: Border.all(color: focused || active || danger ? bg : (isPaper ? _kPaperBorder : _w(0.16))), boxShadow: focused ? tokens.focusRing(scale) : null),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (icon != null) ...[EvIcon(icon, size: scale.dp(20), color: fg, forcePaper: isPaper), SizedBox(width: scale.dp(6))],
+          if (icon != null) ...[EvIcon(icon, size: scale.type.icon(scale.type.aux), color: fg, forcePaper: isPaper), SizedBox(width: scale.dp(6))],
           Text(label, maxLines: 1, softWrap: false, style: theme.bodyStyle(scale.type.aux, fontWeight: (active || focused || danger) ? FontWeight.w600 : FontWeight.w500, color: fg, height: 1.0)),
         ]),
       );

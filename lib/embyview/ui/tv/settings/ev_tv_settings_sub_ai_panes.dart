@@ -596,7 +596,7 @@ class EvTvAboutSettingsPane extends StatelessWidget {
                 ),
               ),
               SizedBox(width: scale.dp(20)),
-              EvIcon(EvIcons.right, size: scale.dp(26), color: sub),
+              EvIcon(EvIcons.right, size: scale.type.marker(scale.type.body), color: sub),
             ],
           ),
         );

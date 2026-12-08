@@ -191,7 +191,7 @@ class _EvTvVoiceTextFieldState extends State<EvTvVoiceTextField> with SingleTick
                         BoxShadow(color: theme.brand.withValues(alpha: 0.45), spreadRadius: scale.dp(6 + 6 * lv)),
                       ] : null), child: child);
                   },
-                  child: EvIcon(EvIcons.mic, size: scale.dp(22), color: listening ? const Color(0xFFFFFFFF) : theme.ink2),
+                  child: EvIcon(EvIcons.mic, size: scale.type.iconButton(scale.dp(38)), color: listening ? const Color(0xFFFFFFFF) : theme.ink2),
                 ),
                 SizedBox(width: scale.dp(14)),
                 Expanded(child: kbMode
@@ -217,7 +217,7 @@ class _EvTvVoiceTextFieldState extends State<EvTvVoiceTextField> with SingleTick
                     onTap: () { widget.onActivity?.call(); kbMode ? _exitMode(refocus: true) : _enterKeyboard(clearFailure: true); },
                     child: Container(width: scale.dp(40), height: scale.dp(40), alignment: Alignment.center,
                       decoration: BoxDecoration(color: kbMode ? tokens.focusBg : theme.fill2, borderRadius: BorderRadius.circular(scale.dp(10))),
-                      child: EvIcon(EvIcons.keyboard, size: scale.dp(22), color: kbMode ? tokens.focusFg : theme.ink2))),
+                      child: EvIcon(EvIcons.keyboard, size: scale.type.iconButton(scale.dp(40)), color: kbMode ? tokens.focusFg : theme.ink2))),
                 ],
               ]),
             ),

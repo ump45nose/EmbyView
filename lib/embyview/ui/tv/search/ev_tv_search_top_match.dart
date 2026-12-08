@@ -87,7 +87,7 @@ class EvTvSearchTopMatch extends StatelessWidget {
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            EvIcon(EvIcons.star, size: scale.dp(24), color: evTvScoreColor(theme)),
+            EvIcon(EvIcons.star, size: scale.type.star(scale.type.body), color: evTvScoreColor(theme)),
             SizedBox(width: scale.dp(6)),
             Text(
               card.score!.toStringAsFixed(1),

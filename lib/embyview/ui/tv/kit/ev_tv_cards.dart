@@ -153,14 +153,14 @@ class EvTvCard extends StatelessWidget {
         height: scale.dp(36), padding: EdgeInsets.symmetric(horizontal: scale.dp(12)),
         decoration: BoxDecoration(color: const Color(0xFFF5F5F7), borderRadius: BorderRadius.circular(999)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          EvIcon(EvIcons.play, size: scale.dp(17), color: const Color(0xFF0B0B0D)), SizedBox(width: scale.dp(5)),
+          EvIcon(EvIcons.play, size: scale.type.icon(scale.type.aux), color: const Color(0xFF0B0B0D)), SizedBox(width: scale.dp(5)),
           Text(tag!, maxLines: 1, softWrap: false, style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w700, color: const Color(0xFF0B0B0D), height: 1.0)),
         ]),
       )),
       if (watched) Positioned(right: scale.dp(11), top: scale.dp(11), child: Container(
         width: scale.dp(32), height: scale.dp(32), alignment: Alignment.center,
         decoration: const BoxDecoration(color: Color.fromRGBO(0, 0, 0, 0.55), shape: BoxShape.circle),
-        child: EvIcon(EvIcons.check, size: scale.dp(19), color: const Color(0xFFFFFFFF)),
+        child: EvIcon(EvIcons.check, size: scale.type.marker(scale.type.aux), color: const Color(0xFFFFFFFF)),
       )),
       if (progress != null) Positioned(left: scale.dp(14), right: scale.dp(14), bottom: scale.dp(13), height: scale.dp(5), child: ClipRRect(
         borderRadius: BorderRadius.circular(scale.dp(3)),

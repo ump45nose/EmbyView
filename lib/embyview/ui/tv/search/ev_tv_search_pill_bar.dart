@@ -311,7 +311,7 @@ class _EvTvSearchPillBarState extends State<EvTvSearchPillBar> with SingleTicker
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              EvIcon(EvIcons.mic, size: scale.dp(26), color: fg),
+                              EvIcon(EvIcons.mic, size: scale.type.icon(scale.type.body), color: fg),
                               SizedBox(width: scale.dp(10)),
                               Text(
                                 _listening ? '正在听…' : '语音',
@@ -523,7 +523,7 @@ class _EvTvSearchPillBarState extends State<EvTvSearchPillBar> with SingleTicker
                             border: active ? null : Border.all(color: theme.line, width: math.max(1.0, scale.dp(1))),
                             boxShadow: focused ? tokens.focusRing(scale) : null,
                           ),
-                          child: EvIcon(EvIcons.keyboard, size: scale.dp(26), color: fg),
+                          child: EvIcon(EvIcons.keyboard, size: scale.type.iconButton(scale.dp(60)), color: fg),
                         );
                       },
                     ),
@@ -574,7 +574,7 @@ class _EvTvSearchPillBarState extends State<EvTvSearchPillBar> with SingleTicker
                             child: EvIcon(
                               EvIcons.x,
                               key: const Key('ev_tv_search_clear_icon'),
-                              size: scale.dp(24),
+                              size: scale.type.iconButton(scale.dp(60)),
                               color: fg,
                             ),
                           );

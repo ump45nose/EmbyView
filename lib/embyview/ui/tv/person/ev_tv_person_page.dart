@@ -449,7 +449,7 @@ class _EvTvPersonPageState extends State<EvTvPersonPage> {
               border: focused ? null : Border.all(color: theme.line),
               boxShadow: focused ? tokens.focusRing(scale) : null,
             ),
-            child: EvIcon(EvIcons.left, size: scale.dp(26), color: fg),
+            child: EvIcon(EvIcons.left, size: scale.type.iconButton(h), color: fg),
           );
         },
       ),

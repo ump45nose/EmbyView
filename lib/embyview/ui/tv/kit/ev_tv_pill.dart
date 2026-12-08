@@ -122,7 +122,7 @@ class EvTvPill extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               if (icon != null) ...[
-                EvIcon(icon!, size: scale.dp(26), color: fg),
+                EvIcon(icon!, size: scale.type.icon(scale.type.label), color: fg),
                 SizedBox(width: scale.dp(10)),
               ],
               Text(label, maxLines: 1, softWrap: false, style: textStyle),
@@ -136,7 +136,7 @@ class EvTvPill extends StatelessWidget {
                     height: 1.0,
                   ),
                   child: IconTheme.merge(
-                    data: IconThemeData(color: fg, size: scale.dp(22)),
+                    data: IconThemeData(color: fg, size: scale.type.marker(scale.type.label)),
                     child: trailing!,
                   ),
                 ),

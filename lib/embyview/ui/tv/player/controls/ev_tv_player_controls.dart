@@ -112,7 +112,7 @@ Widget evTvPlayerPlayButton(
               child: EvIcon(
                 playing ? EvIcons.pause : EvIcons.play,
                 key: ValueKey(playing ? 'pause' : 'play'),
-                size: scale.dp(32),
+                size: scale.type.iconButton(sz),
                 color: fg,
                 forcePaper: false,
               ),
@@ -166,7 +166,12 @@ Widget evTvPlayerControlButton(
           ? tokens.focusFg
           : (active ? tokens.activeFg : (accentOn ? tokens.accent : tokens.ink));
       final subFg = focused ? tokens.focusFg.withValues(alpha: 0.72) : tokens.inkMuted;
-      Widget ic = EvIcon(icon, size: scale.dp(26), color: fg, forcePaper: tokens.isPaper);
+      Widget ic = EvIcon(
+        icon,
+        size: hasLabel ? scale.type.icon(scale.type.aux) : scale.type.iconButton(scale.dp(64)),
+        color: fg,
+        forcePaper: tokens.isPaper,
+      );
       if (spin != null) {
         ic = AnimatedBuilder(
           animation: spin,
@@ -222,7 +227,7 @@ Widget evTvPlayerControlButton(
             SizedBox(width: scale.dp(6)),
             Transform.rotate(
               angle: math.pi,
-              child: EvIcon(EvIcons.down, size: scale.dp(16), color: fg.withValues(alpha: fg.a * 0.60), forcePaper: tokens.isPaper),
+              child: EvIcon(EvIcons.down, size: scale.type.marker(scale.type.aux), color: fg.withValues(alpha: fg.a * 0.60), forcePaper: tokens.isPaper),
             ),
           ],
         ]),

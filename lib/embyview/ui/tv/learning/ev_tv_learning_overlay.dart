@@ -524,7 +524,7 @@ class _EvTvLearningOverlayState extends State<EvTvLearningOverlay> {
         padding: EdgeInsets.symmetric(horizontal: scale.dp(20)),
         decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999), border: border, boxShadow: focused ? tokens.focusRing(scale) : null),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          EvIcon(icon, size: scale.dp(24), color: fg, forcePaper: isPaper),
+          EvIcon(icon, size: scale.type.icon(scale.type.aux), color: fg, forcePaper: isPaper),
           SizedBox(width: scale.dp(8)),
           Text(label, maxLines: 1, softWrap: false, style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w600, color: fg, height: 1.0)),
         ]),

@@ -197,7 +197,7 @@ class EvTvActionIconButton extends StatelessWidget {
             border: border != null ? Border.all(color: border, width: math.max(1.0, scale.dp(1))) : null,
             boxShadow: focused ? tokens.focusRing(scale) : null,
           ),
-          child: EvIcon(icon, size: scale.dp(26), color: fg),
+          child: EvIcon(icon, size: scale.type.iconButton(h), color: fg),
         );
       },
     );

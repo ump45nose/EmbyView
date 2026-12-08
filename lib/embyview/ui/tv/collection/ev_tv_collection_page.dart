@@ -364,7 +364,7 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
                   : Border.all(color: onImage ? const Color.fromRGBO(255, 255, 255, 0.18) : theme.line),
               boxShadow: focused ? tokens.focusRing(scale) : null,
             ),
-            child: EvIcon(EvIcons.left, size: scale.dp(26), color: fg),
+            child: EvIcon(EvIcons.left, size: scale.type.iconButton(h), color: fg),
           );
         },
       ),
@@ -450,7 +450,7 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  EvIcon(EvIcons.navBox, size: scale.dp(22), color: onImage.ink),
+                  EvIcon(EvIcons.navBox, size: scale.type.icon(scale.type.aux), color: onImage.ink),
                   SizedBox(width: scale.dp(10)),
                   Text(
                     ['系列', if (items.isNotEmpty) '${items.length} 部', if (yearSpan.isNotEmpty) yearSpan].join(' · '),
@@ -485,7 +485,7 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      EvIcon(EvIcons.star, size: scale.dp(28), color: scoreColor),
+                      EvIcon(EvIcons.star, size: scale.type.star(scale.type.label), color: scoreColor),
                       SizedBox(width: scale.dp(6)),
                       Text(
                         avgScore.toStringAsFixed(1),
@@ -665,7 +665,7 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  EvIcon(EvIcons.play, size: scale.dp(28), color: fg),
+                  EvIcon(EvIcons.play, size: scale.type.icon(scale.type.label), color: fg),
                   SizedBox(width: scale.dp(10)),
                   Text(
                     next.buttonLabel,
@@ -761,7 +761,7 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
                 border: (focused || allDone) ? null : Border.all(color: const Color.fromRGBO(255, 255, 255, 0.18)),
                 boxShadow: focused ? tokens.focusRing(scale) : null,
               ),
-              child: EvIcon(allDone ? EvIcons.ok : EvIcons.check, size: scale.dp(26), color: fg),
+              child: EvIcon(allDone ? EvIcons.ok : EvIcons.check, size: scale.type.iconButton(h), color: fg),
             ),
             if (focused) ...[
               SizedBox(width: scale.dp(12)),
@@ -916,7 +916,7 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
                                                 ),
                                                 child: EvIcon(
                                                   EvIcons.check,
-                                                  size: scale.dp(20),
+                                                  size: scale.type.marker(scale.type.aux),
                                                   color: const Color(0xFFFFFFFF),
                                                 ),
                                               ),

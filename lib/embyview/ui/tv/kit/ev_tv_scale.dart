@@ -10,6 +10,7 @@ class EvTvScale {
   static const double designWidth = 1920.0, designHeight = 1080.0;
   static const double safeHorizontalDu = 96.0, safeVerticalDu = 54.0;
   static const double minFontDu = 28.0;
+  static const double iconStrokeScale = 1.25;
   static const int defaultImageCacheEntries = 320, defaultImageCacheBytes = 128 * 1024 * 1024;
 
   factory EvTvScale.fromViewport(Size viewport, {double devicePixelRatio = 1.0}) => EvTvScale._(
@@ -65,6 +66,18 @@ class EvTvType {
   final double body;
   final double label;
   final double title;
+
+  /// Icon side length paired with text at [fontSize] (1.0x).
+  double icon(double fontSize) => fontSize;
+
+  /// Small marker (dropdown caret, close ×, trailing chevron, check badge) at 0.7x [fontSize].
+  double marker(double fontSize) => fontSize * 0.7;
+
+  /// Star glyph preceding a score at 0.85x [fontSize].
+  double star(double fontSize) => fontSize * 0.85;
+
+  /// Icon side length inside an icon-only circular button of [buttonHeight] (0.5x).
+  double iconButton(double buttonHeight) => buttonHeight * 0.5;
 
   @override
   bool operator ==(Object other) =>

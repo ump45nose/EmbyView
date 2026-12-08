@@ -153,7 +153,11 @@ class EvTvDetailTitleAndMeta extends StatelessWidget {
     final rating = card.rating?.trim().replaceFirst(RegExp(r'^[A-Z]+:'), '') ?? '';
     final scoreColor = evTvScoreColor(onImage);
     final metaStyle = theme.bodyStyle(scale.type.label, fontWeight: FontWeight.w500, color: onImage.ink2, height: 1.15);
-    final chips = evTvSpecChips(card, qualityOverride: activeVersion?.toQuality() ?? quality);
+    final chips = evTvSpecChips(
+      card,
+      qualityOverride: activeVersion?.toQuality() ?? quality,
+      includeSeriesSpan: seriesSpan.isEmpty,
+    );
     final coll = card.kind != MediaKind.series ? detail.collection : null;
 
     return Column(
@@ -181,71 +185,99 @@ class EvTvDetailTitleAndMeta extends StatelessWidget {
           ),
         ],
         SizedBox(height: scale.dp(16)),
-        Wrap(
+        EvTvSingleLineRow(
           key: const Key('ev_tv_detail_meta'),
           spacing: scale.dp(20),
-          runSpacing: scale.dp(10),
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
+          items: [
             if (card.score != null && card.score! > 0)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  EvIcon(EvIcons.star, size: scale.dp(28), color: scoreColor),
-                  SizedBox(width: scale.dp(6)),
-                  Text(
-                    card.score!.toStringAsFixed(1),
-                    style: theme.bodyStyle(
-                      scale.type.label,
-                      fontWeight: FontWeight.w700,
-                      color: scoreColor,
-                      height: 1.05,
+              EvTvSingleLineItem(
+                priority: 1,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    EvIcon(EvIcons.star, size: scale.type.star(scale.type.label), color: scoreColor),
+                    SizedBox(width: scale.dp(6)),
+                    Text(
+                      card.score!.toStringAsFixed(1),
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.bodyStyle(
+                        scale.type.label,
+                        fontWeight: FontWeight.w700,
+                        color: scoreColor,
+                        height: 1.05,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            if (card.year != null) Text('${card.year}', style: metaStyle),
-            if (genreText.isNotEmpty) Text(genreText, style: metaStyle),
-            if (runtime.isNotEmpty) Text(runtime, style: metaStyle),
-            if (seriesSpan.isNotEmpty) Text(seriesSpan, style: metaStyle),
-            if (rating.isNotEmpty) Text(rating, style: metaStyle),
+            if (card.year != null)
+              EvTvSingleLineItem(
+                priority: 1,
+                child: Text('${card.year}', maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: metaStyle),
+              ),
+            if (genreText.isNotEmpty)
+              EvTvSingleLineItem(
+                priority: 0,
+                child: Text(genreText, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: metaStyle),
+              ),
+            if (runtime.isNotEmpty)
+              EvTvSingleLineItem(
+                priority: 1,
+                child: Text(runtime, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: metaStyle),
+              ),
+            if (seriesSpan.isNotEmpty)
+              EvTvSingleLineItem(
+                priority: 2,
+                child: Text(seriesSpan, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: metaStyle),
+              ),
+            if (rating.isNotEmpty)
+              EvTvSingleLineItem(
+                priority: -1,
+                child: Text(rating, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: metaStyle),
+              ),
           ],
         ),
         if (chips.isNotEmpty || coll != null) ...[
           SizedBox(height: scale.dp(12)),
-          Wrap(
+          EvTvSingleLineRow(
             key: const Key('ev_tv_detail_badges'),
             spacing: scale.dp(12),
-            runSpacing: scale.dp(8),
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              for (final chip in chips) _buildQualityBadge(theme, scale, chip),
+            items: [
+              for (final chip in chips) EvTvSingleLineItem(child: _buildQualityBadge(theme, scale, chip)),
               if (coll != null && onOpenCollection != null)
-                EvTvFocusable(
-                  key: const Key('ev_tv_detail_coll_link'),
-                  kind: EvTvFocusKind.button,
-                  focusNode: collectionLinkFocusNode,
-                  onSelect: onOpenCollection,
-                  onKeyEvent: onCollectionLinkKeyEvent,
-                  onActivity: onActivity,
-                  semanticLabel: '${coll.displayName} 第 ${coll.position} 部',
-                  builder: (_, focused) => AnimatedContainer(
-                    duration: EvDurations.fast,
-                    curve: EvCurves.out,
-                    padding: EdgeInsets.symmetric(horizontal: scale.dp(14), vertical: scale.dp(6)),
-                    decoration: BoxDecoration(
-                      color: focused ? tokens.focusBg : const Color.fromRGBO(255, 255, 255, 0.14),
-                      borderRadius: BorderRadius.circular(scale.dp(10)),
-                      boxShadow: focused ? tokens.focusRing(scale) : null,
-                    ),
-                    child: Text(
-                      '${coll.displayName} · 第 ${coll.position} 部 ›',
-                      style: theme.bodyStyle(
-                        scale.type.aux,
-                        fontWeight: FontWeight.w600,
-                        color: focused ? tokens.focusFg : onImage.ink,
-                        height: 1.1,
+                EvTvSingleLineItem(
+                  pinned: true,
+                  child: EvTvFocusable(
+                    key: const Key('ev_tv_detail_coll_link'),
+                    kind: EvTvFocusKind.button,
+                    focusNode: collectionLinkFocusNode,
+                    onSelect: onOpenCollection,
+                    onKeyEvent: onCollectionLinkKeyEvent,
+                    onActivity: onActivity,
+                    semanticLabel: '${coll.displayName} 第 ${coll.position} 部',
+                    builder: (_, focused) => AnimatedContainer(
+                      duration: EvDurations.fast,
+                      curve: EvCurves.out,
+                      padding: EdgeInsets.symmetric(horizontal: scale.dp(14), vertical: scale.dp(6)),
+                      decoration: BoxDecoration(
+                        color: focused ? tokens.focusBg : const Color.fromRGBO(255, 255, 255, 0.14),
+                        borderRadius: BorderRadius.circular(scale.dp(10)),
+                        boxShadow: focused ? tokens.focusRing(scale) : null,
+                      ),
+                      child: Text(
+                        '${coll.displayName} · 第 ${coll.position} 部 ›',
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.bodyStyle(
+                          scale.type.aux,
+                          fontWeight: FontWeight.w600,
+                          color: focused ? tokens.focusFg : onImage.ink,
+                          height: 1.1,
+                        ),
                       ),
                     ),
                   ),
@@ -275,6 +307,9 @@ class EvTvDetailTitleAndMeta extends StatelessWidget {
       ),
       child: Text(
         chip.label,
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.ellipsis,
         style: theme.bodyStyle(
           scale.type.aux,
           fontWeight: FontWeight.w700,
@@ -439,7 +474,7 @@ class EvTvSeasonTabsBar extends StatelessWidget {
               ),
               if (allWatched) ...[
                 SizedBox(width: scale.dp(8)),
-                EvIcon(EvIcons.check, size: scale.dp(26), color: focused ? fg : evTvOkColor(theme)),
+                EvIcon(EvIcons.check, size: scale.type.marker(scale.type.body), color: focused ? fg : evTvOkColor(theme)),
               ] else if (inProgress) ...[
                 SizedBox(width: scale.dp(8)),
                 Text(
@@ -514,7 +549,7 @@ class EvTvSeasonTabsBar extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  EvIcon(aiButtonIcon ?? EvIcons.aisub, size: scale.dp(24), color: fg),
+                  EvIcon(aiButtonIcon ?? EvIcons.aisub, size: scale.type.icon(scale.type.aux), color: fg),
                   SizedBox(width: scale.dp(10)),
                   Text(
                     aiButtonLabel!,
@@ -746,7 +781,7 @@ class EvTvDetailFactsSection extends StatelessWidget {
                                 ),
                               ),
                               SizedBox(width: scale.dp(8)),
-                              EvIcon(expanded ? EvIcons.arrowUp : EvIcons.down, size: scale.dp(18), color: fg),
+                              EvIcon(expanded ? EvIcons.arrowUp : EvIcons.down, size: scale.type.marker(scale.type.aux), color: fg),
                             ],
                           ),
                         );

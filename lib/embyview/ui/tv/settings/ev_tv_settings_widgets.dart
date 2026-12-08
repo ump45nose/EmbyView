@@ -237,7 +237,7 @@ class EvTvSettingsActionRow extends StatelessWidget {
           decoration: BoxDecoration(color: focused ? tokens.focusBg : const Color(0x00000000), boxShadow: focused ? tokens.focusRing(scale) : null,),
           child: Row(
             children: [
-              EvIcon(icon, size: scale.dp(26), color: fg), SizedBox(width: scale.dp(14)),
+              EvIcon(icon, size: scale.type.icon(scale.type.body), color: fg), SizedBox(width: scale.dp(14)),
               Text(title, style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w600, color: fg),),
               if (hint != null && hint!.isNotEmpty) ...[
                 SizedBox(width: scale.dp(18)),

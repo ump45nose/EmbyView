@@ -266,9 +266,12 @@ class EvTvLoginPageState extends State<EvTvLoginPage> {
   }
 
   Widget _buildRoot(BuildContext context) {
-    return ListenableBuilder(
-      listenable: _logic,
-      builder: (context, _) => _buildPage(context, _logic.state),
+    return EvIconStrokeScope(
+      strokeScale: EvTvScale.iconStrokeScale,
+      child: ListenableBuilder(
+        listenable: _logic,
+        builder: (context, _) => _buildPage(context, _logic.state),
+      ),
     );
   }
 
@@ -485,7 +488,7 @@ class EvTvLoginPageState extends State<EvTvLoginPage> {
                 color: tileBg,
                 borderRadius: BorderRadius.circular(scale.dp(14)),
               ),
-              child: EvIcon(EvIcons.server, size: scale.dp(28), color: fg),
+              child: EvIcon(EvIcons.server, size: scale.type.icon(scale.type.label), color: fg),
             ),
             SizedBox(width: scale.dp(18)),
             Expanded(
@@ -519,7 +522,7 @@ class EvTvLoginPageState extends State<EvTvLoginPage> {
               ),
             ],
             SizedBox(width: scale.dp(10)),
-            EvIcon(EvIcons.right, size: scale.dp(22), color: sub),
+            EvIcon(EvIcons.right, size: scale.type.marker(scale.type.label), color: sub),
           ],
         ),
       );
@@ -553,7 +556,7 @@ class EvTvLoginPageState extends State<EvTvLoginPage> {
         children: [
           Row(
             children: [
-              EvIcon(EvIcons.shield, size: scale.dp(32), color: warn),
+              EvIcon(EvIcons.shield, size: scale.type.icon(scale.type.label), color: warn),
               SizedBox(width: scale.dp(14)),
               Expanded(
                 child: Text(
@@ -635,7 +638,7 @@ class EvTvLoginPageState extends State<EvTvLoginPage> {
         children: [
           Row(
             children: [
-              EvIcon(EvIcons.nowifi, size: scale.dp(32), color: err),
+              EvIcon(EvIcons.nowifi, size: scale.type.icon(scale.type.label), color: err),
               SizedBox(width: scale.dp(14)),
               Expanded(
                 child: Text(
@@ -716,7 +719,7 @@ class EvTvLoginPageState extends State<EvTvLoginPage> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              EvIcon(EvIcons.server, size: scale.dp(26), color: theme.ink3),
+              EvIcon(EvIcons.server, size: scale.type.icon(scale.type.body), color: theme.ink3),
               SizedBox(width: scale.dp(10)),
               Text(
                 serverName,
@@ -973,7 +976,7 @@ class EvTvLoginPageState extends State<EvTvLoginPage> {
                             child: remember
                                 ? EvIcon(
                                     EvIcons.ok,
-                                    size: scale.dp(20),
+                                    size: scale.type.marker(scale.type.body),
                                     color: focused ? tokens.focusBg : const Color(0xFFFFFFFF),
                                   )
                                 : null,

@@ -721,19 +721,19 @@ class EvTvPlayerMenuOption extends StatelessWidget {
           child: Row(
             children: [
               SizedBox(
-                width: scale.dp(30),
+                width: scale.type.icon(scale.type.body),
                 child: Center(
                   child: icon != null
                       ? EvIcon(
                           icon!,
-                          size: scale.dp(24),
+                          size: scale.type.icon(scale.type.body),
                           color: leadColor,
                           forcePaper: isPaper,
                         )
                       : (checked
                             ? EvIcon(
                                 EvIcons.check,
-                                size: scale.dp(24),
+                                size: scale.type.marker(scale.type.body),
                                 color: leadColor,
                                 forcePaper: isPaper,
                               )
@@ -801,7 +801,7 @@ class EvTvPlayerMenuOption extends StatelessWidget {
                 SizedBox(width: scale.dp(10)),
                 EvIcon(
                   trailingIcon!,
-                  size: scale.dp(24),
+                  size: scale.type.icon(scale.type.body),
                   color: tailColor,
                   forcePaper: isPaper,
                 ),
@@ -811,7 +811,7 @@ class EvTvPlayerMenuOption extends StatelessWidget {
                 SizedBox(width: scale.dp(8)),
                 EvIcon(
                   EvIcons.right,
-                  size: scale.dp(20),
+                  size: scale.type.marker(scale.type.body),
                   color: subFg,
                   forcePaper: isPaper,
                 ),
