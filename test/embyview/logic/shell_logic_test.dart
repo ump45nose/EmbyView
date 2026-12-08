@@ -425,6 +425,46 @@ void main() {
     },
   );
 
+  test(
+    'N3 connection notices during a user switch are dropped, not carried into the next session',
+    () {
+      const offline = ConnectionNoticeEvent.offline(triedAddressCount: 2);
+      final f = _Fixture();
+      final leaving = ShellLogic(services: f.services());
+      addTearDown(leaving.dispose);
+      f.accounts.notices.add(offline);
+      expect(leaving.state.notice, offline);
+
+      // The switch starts: the leaving binding clears its notice, and the
+      // host's interim (no-session) binding takes over until it completes.
+      f.accounts.emit(_switching);
+      expect(leaving.state.notice, isNull);
+      final interim = ShellLogic(services: f.services(bound: false));
+      addTearDown(interim.dispose);
+      for (final notice in const [
+        ConnectionNoticeEvent.switched(
+          fromLabel: '内网',
+          toLabel: 'Tailscale',
+          activeAddress: 'http://example.invalid',
+        ),
+        offline,
+        ConnectionNoticeEvent.recovered(),
+      ]) {
+        f.accounts.notices.add(notice);
+        expect(leaving.state.notice, isNull, reason: '${notice.kind}');
+        expect(interim.state.notice, isNull, reason: '${notice.kind}');
+      }
+
+      // The new session starts clean; its own notices show as usual.
+      f.accounts.emit(_bound);
+      final next = ShellLogic(services: f.services());
+      addTearDown(next.dispose);
+      expect(next.state.notice, isNull);
+      f.accounts.notices.add(offline);
+      expect(next.state.notice, offline);
+    },
+  );
+
   test('zone catalog stale results discarded; forced failure clears; account isolation', () async {
     final f = _Fixture();
     final logic = ShellLogic(services: f.services());
