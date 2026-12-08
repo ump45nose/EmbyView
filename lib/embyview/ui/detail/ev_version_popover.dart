@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart' show Colors, Tooltip;
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/shared/media_spec_badges.dart';
@@ -249,94 +248,88 @@ class EvVersionPopover extends StatelessWidget {
       math.min(vh * 0.55, availVertical - s.rem(7.5)),
     );
 
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): onDismiss,
-      },
-      child: FocusScope(
-        autofocus: true,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Positioned.fill(
-              child: EvModalScrim(
-                key: const Key('ev_version_popover_scrim'),
-                onDismiss: onDismiss,
-              ),
+    return EvFocusFence(
+      onDismiss: onDismiss,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            child: EvModalScrim(
+              key: const Key('ev_version_popover_scrim'),
+              onDismiss: onDismiss,
             ),
-            Positioned(
-              left: left,
-              top: top,
-              bottom: bottom,
-              width: popW,
-              child: EvGlass(
-                key: const Key('ev_version_popover'),
-                solid: t.isPaper,
-                borderRadius: BorderRadius.circular(s.rem(1.125)),
-                padding: EdgeInsets.all(s.rem(0.5)),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxHeight: listMaxHeight),
-                      child: SingleChildScrollView(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (final v in versions)
-                              EvVersionRow(
-                                key: Key('ev_version_row_${v.id}'),
-                                version: v,
-                                selected: v.id == activeVersion.id,
-                                autofocus: v.id == activeVersion.id,
-                                warnHighBitrate: warnHighBitrate,
-                                onTap: () => onSelect(v),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    Container(
-                      margin: EdgeInsets.only(top: s.rem(0.375)),
-                      padding: EdgeInsets.fromLTRB(s.rem(0.75), s.rem(0.75), s.rem(0.75), s.rem(0.375)),
-                      decoration: BoxDecoration(border: Border(top: BorderSide(color: t.line))),
-                      child: Row(
+          ),
+          Positioned(
+            left: left,
+            top: top,
+            bottom: bottom,
+            width: popW,
+            child: EvGlass(
+              key: const Key('ev_version_popover'),
+              solid: t.isPaper,
+              borderRadius: BorderRadius.circular(s.rem(1.125)),
+              padding: EdgeInsets.all(s.rem(0.5)),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: listMaxHeight),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Expanded(
-                            child: Text.rich(
-                              TextSpan(
-                                style: t.bodyStyle(s.font(0.875), color: t.ink3),
-                                children: [
-                                  const TextSpan(text: '没选过时默认 '),
-                                  TextSpan(
-                                    text: defaultVersionRuleSentenceLabel(defaultRule),
-                                    style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w600, color: t.ink),
-                                  ),
-                                ],
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                          for (final v in versions)
+                            EvVersionRow(
+                              key: Key('ev_version_row_${v.id}'),
+                              version: v,
+                              selected: v.id == activeVersion.id,
+                              warnHighBitrate: warnHighBitrate,
+                              onTap: () => onSelect(v),
                             ),
-                          ),
-                          SizedBox(width: s.rem(1)),
-                          EvButton.ghost(
-                            key: const Key('ev_version_open_settings'),
-                            small: true,
-                            glass: false,
-                            label: '改默认规则',
-                            onPressed: onOpenPlaySettings,
-                          ),
                         ],
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                  Container(
+                    margin: EdgeInsets.only(top: s.rem(0.375)),
+                    padding: EdgeInsets.fromLTRB(s.rem(0.75), s.rem(0.75), s.rem(0.75), s.rem(0.375)),
+                    decoration: BoxDecoration(border: Border(top: BorderSide(color: t.line))),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text.rich(
+                            TextSpan(
+                              style: t.bodyStyle(s.font(0.875), color: t.ink3),
+                              children: [
+                                const TextSpan(text: '没选过时默认 '),
+                                TextSpan(
+                                  text: defaultVersionRuleSentenceLabel(defaultRule),
+                                  style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w600, color: t.ink),
+                                ),
+                              ],
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        SizedBox(width: s.rem(1)),
+                        EvButton.ghost(
+                          key: const Key('ev_version_open_settings'),
+                          small: true,
+                          glass: false,
+                          label: '改默认规则',
+                          onPressed: onOpenPlaySettings,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -411,8 +404,8 @@ class _EvVersionRowState extends State<EvVersionRow> {
       selected: widget.selected,
       label: '${v.resolution} ${v.name}',
       child: Focus(
-        autofocus: widget.autofocus,
         onFocusChange: (val) => setState(() => _focused = val),
+        autofocus: widget.autofocus,
         onKeyEvent: (_, event) {
           if (!evIsActivateKey(event)) return KeyEventResult.ignored;
           widget.onTap();

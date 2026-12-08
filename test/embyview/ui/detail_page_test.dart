@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' hide ThemeMode;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_page.dart';
@@ -987,6 +987,71 @@ void main() {
     expect(fillSize.height, greaterThan(0));
     expect(fillSize.height, tester.getSize(track).height);
     expect(fillSize.width, closeTo(tester.getSize(track).width * 12 / 25, 0.01));
+  });
+
+  testWidgets('Esc closes the version popover while the page keeps focus on play', (tester) async {
+    final h = _createHarness(initialPrefs: const LocalPreferences(detailTrailerDelay: null, themeMusic: false));
+    addTearDown(h.dispose);
+    final data = h.services.data! as _FakeDetailData;
+    data.details['m1'] = MediaDetail(
+      card: data.details['m1']!.card,
+      versions: const [
+        MediaVersion(id: 'local', name: '本地', resolution: '4K'),
+        MediaVersion(id: 'remote', name: '云盘', resolution: '1080p', origin: MediaOrigin.direct115),
+      ],
+      playTarget: const PlayTarget(itemId: 'm1'),
+    );
+    await tester.pumpWidget(_wrapDetail(h, child: const EvDetailPage(itemId: 'm1', enableAnimations: false)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ev_detail_version_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_version_row_local')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_version_row_local')), findsNothing);
+  });
+
+  testWidgets('episode info popover keeps its actions visible inside a 1440x852 window', (tester) async {
+    const window = Size(1440, 852);
+    tester.view.physicalSize = window;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final h = _createHarness(initialPrefs: const LocalPreferences(detailTrailerDelay: null, themeMusic: false));
+    addTearDown(h.dispose);
+    await tester.pumpWidget(
+      _wrapDetail(h, size: window, child: EvDetailPage(itemId: 's1', enableAnimations: false)),
+    );
+    await tester.pumpAndSettle();
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    final card = find.byKey(const Key('ev_episode_card_s2_e2'));
+
+    Future<void> expectActionsVisible() async {
+      await mouse.moveTo(tester.getCenter(card));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ev_episode_info_s2_e2')));
+      await tester.pumpAndSettle();
+      final pop = tester.getRect(find.byKey(const Key('ev_detail_epinfo_popover')));
+      expect(Offset.zero & window, _containsRect(pop));
+      for (final key in const ['ev_detail_epinfo_play', 'ev_detail_epinfo_played']) {
+        expect(pop, _containsRect(tester.getRect(find.byKey(Key(key)))), reason: key);
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_detail_epinfo_popover')), findsNothing);
+    }
+
+    // The card scrolled to the very top leaves no room above it.
+    await tester.ensureVisible(card);
+    await tester.pumpAndSettle();
+    await expectActionsVisible();
+    // The card low in the window opens the popover above it.
+    unawaited(Scrollable.ensureVisible(tester.element(card), alignment: 0.75));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(card).top, greaterThan(400));
+    await expectActionsVisible();
   });
 
   testWidgets('episode exit refreshes series detail and played state without resetting its page', (tester) async {
@@ -3729,3 +3794,12 @@ class _FlakySeasonData extends _FakeDetailData {
     return super.episodes(seriesId, seasonId);
   }
 }
+
+Matcher _containsRect(Rect inner) => predicate<Rect>(
+  (outer) =>
+      inner.left >= outer.left - 0.5 &&
+      inner.top >= outer.top - 0.5 &&
+      inner.right <= outer.right + 0.5 &&
+      inner.bottom <= outer.bottom + 0.5,
+  'contains $inner',
+);
