@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/detail/detail_state.dart';
@@ -251,94 +250,91 @@ class EvDetailSubtitlePopover extends StatelessWidget {
     final top = openDown ? (anchorRect.bottom + s.rem(0.65)).clamp(margin, vh - s.rem(8.0)).toDouble() : null;
     final bottom = openDown ? null : (vh - anchorRect.top + s.rem(0.75)).clamp(margin, vh - s.rem(8.0)).toDouble();
 
-    return CallbackShortcuts(
-      bindings: {const SingleActivator(LogicalKeyboardKey.escape): onDismiss},
-      child: FocusScope(
-        autofocus: true,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Positioned.fill(
-              child: EvModalScrim(
-                key: const Key('ev_detail_sub_popover_scrim'),
-                onDismiss: onDismiss,
-              ),
+    return EvFocusFence(
+      onDismiss: onDismiss,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            child: EvModalScrim(
+              key: const Key('ev_detail_sub_popover_scrim'),
+              onDismiss: onDismiss,
             ),
-            Positioned(
-              left: left,
-              top: top,
-              bottom: bottom,
-              width: popW,
-              child: _PopInWrapper(
-                alignment: openDown ? Alignment.topLeft : Alignment.bottomLeft,
-                child: EvGlass(
-                  key: const Key('ev_detail_sub_popover'),
-                  solid: true,
-                  borderRadius: BorderRadius.circular(s.rem(1.0)),
-                  padding: EdgeInsets.all(s.rem(0.5)),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(maxHeight: math.max(s.rem(10), vh * 0.56)),
-                    child: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Padding(
-                            padding: EdgeInsets.fromLTRB(s.rem(0.75), s.rem(0.55), s.rem(0.75), s.rem(0.45)),
-                            child: Text(
-                              '字幕',
-                              style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w600, color: t.ink3),
-                            ),
+          ),
+          Positioned(
+            left: left,
+            top: top,
+            bottom: bottom,
+            width: popW,
+            child: _PopInWrapper(
+              alignment: openDown ? Alignment.topLeft : Alignment.bottomLeft,
+              child: EvGlass(
+                key: const Key('ev_detail_sub_popover'),
+                solid: true,
+                borderRadius: BorderRadius.circular(s.rem(1.0)),
+                padding: EdgeInsets.all(s.rem(0.5)),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: math.max(s.rem(10), vh * 0.56)),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(s.rem(0.75), s.rem(0.55), s.rem(0.75), s.rem(0.45)),
+                          child: Text(
+                            '字幕',
+                            style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w600, color: t.ink3),
                           ),
-                          for (final opt in options)
+                        ),
+                        for (final opt in options)
+                          _PopOptionRow(
+                            key: Key('ev_detail_sub_opt_${opt.id}'),
+                            selected: _isSelected(opt),
+                            title: opt.title,
+                            subtitle: opt.subtitle,
+                            tag: opt.tag,
+                            onTap: () {
+                              if (opt.isAuto) {
+                                onSelect(const DetailSubtitleSelection.auto());
+                              } else if (opt.isOff) {
+                                onSelect(const DetailSubtitleSelection.off());
+                              } else {
+                                onSelect(
+                                  DetailSubtitleSelection.track(
+                                    streamIndex: opt.streamIndex,
+                                    chipLabel: opt.chipLabel,
+                                  ),
+                                );
+                              }
+                            },
+                          ),
+                        if (subtitlesEnabled && (onStartAiSubtitle != null || onOpenSubtitleSearch != null)) ...[
+                          Container(height: 1, color: t.line, margin: EdgeInsets.symmetric(horizontal: s.rem(0.5), vertical: s.rem(0.35))),
+                          if (isMovie && onStartAiSubtitle != null)
                             _PopOptionRow(
-                              key: Key('ev_detail_sub_opt_${opt.id}'),
-                              selected: _isSelected(opt),
-                              title: opt.title,
-                              subtitle: opt.subtitle,
-                              tag: opt.tag,
-                              onTap: () {
-                                if (opt.isAuto) {
-                                  onSelect(const DetailSubtitleSelection.auto());
-                                } else if (opt.isOff) {
-                                  onSelect(const DetailSubtitleSelection.off());
-                                } else {
-                                  onSelect(
-                                    DetailSubtitleSelection.track(
-                                      streamIndex: opt.streamIndex,
-                                      chipLabel: opt.chipLabel,
-                                    ),
-                                  );
-                                }
-                              },
+                              key: const Key('ev_detail_sub_ai_action'),
+                              leadingIcon: EvIcons.aisub,
+                              title: '生成 AI 中字',
+                              trailingArrow: true,
+                              onTap: onStartAiSubtitle!,
                             ),
-                          if (subtitlesEnabled && (onStartAiSubtitle != null || onOpenSubtitleSearch != null)) ...[
-                            Container(height: 1, color: t.line, margin: EdgeInsets.symmetric(horizontal: s.rem(0.5), vertical: s.rem(0.35))),
-                            if (isMovie && onStartAiSubtitle != null)
-                              _PopOptionRow(
-                                key: const Key('ev_detail_sub_ai_action'),
-                                leadingIcon: EvIcons.aisub,
-                                title: '生成 AI 中字',
-                                trailingArrow: true,
-                                onTap: onStartAiSubtitle!,
-                              ),
-                            if (onOpenSubtitleSearch != null)
-                              _PopOptionRow(
-                                key: const Key('ev_detail_sub_search_action'),
-                                leadingIcon: EvIcons.search,
-                                title: '在线搜索字幕…',
-                                onTap: onOpenSubtitleSearch!,
-                              ),
-                          ],
+                          if (onOpenSubtitleSearch != null)
+                            _PopOptionRow(
+                              key: const Key('ev_detail_sub_search_action'),
+                              leadingIcon: EvIcons.search,
+                              title: '在线搜索字幕…',
+                              onTap: onOpenSubtitleSearch!,
+                            ),
                         ],
-                      ),
+                      ],
                     ),
                   ),
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -382,9 +378,19 @@ class EvEpisodeInfoPopover extends StatelessWidget {
     final topSafe = s.rem(4.75);
     final popW = math.min(s.rem(30.0), math.max(s.rem(22.0), vw - s.rem(2.5)));
     final left = (anchorRect.center.dx - popW / 2).clamp(margin, math.max(margin, vw - popW - margin)).toDouble();
-    final rawBottom = (vh - anchorRect.top + s.rem(0.75)).clamp(margin, math.max(margin, vh - topSafe - s.rem(16.0))).toDouble();
-    final maxH = math.max(s.rem(16.0), vh - rawBottom - topSafe);
-    final bottom = rawBottom;
+    // Opens above the episode card, or below it when the card sits too high in
+    // a short window. Either way it stays inside the window.
+    final gap = s.rem(0.75), minH = s.rem(16.0);
+    final spaceAbove = anchorRect.top - gap - topSafe;
+    final spaceBelow = vh - anchorRect.bottom - gap - margin;
+    final openBelow = spaceAbove < minH && spaceBelow > spaceAbove;
+    final maxH = math.min(vh - topSafe - margin, math.max(minH, openBelow ? spaceBelow : spaceAbove));
+    final top = openBelow
+        ? (anchorRect.bottom + gap).clamp(topSafe, math.max(topSafe, vh - margin - maxH)).toDouble()
+        : null;
+    final bottom = openBelow
+        ? null
+        : (vh - anchorRect.top + gap).clamp(margin, math.max(margin, vh - topSafe - maxH)).toDouble();
 
     final ep = episode;
     final card = episodeDetail?.card ?? ep.card;
@@ -412,159 +418,168 @@ class EvEpisodeInfoPopover extends StatelessWidget {
       if (sizeStr != null) sizeStr,
     ].join(' · ');
 
-    return CallbackShortcuts(
-      bindings: {const SingleActivator(LogicalKeyboardKey.escape): onDismiss},
-      child: FocusScope(
-        autofocus: true,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Positioned.fill(
-              child: EvModalScrim(
-                key: const Key('ev_detail_epinfo_scrim'),
-                onDismiss: onDismiss,
-              ),
+    return EvFocusFence(
+      onDismiss: onDismiss,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            child: EvModalScrim(
+              key: const Key('ev_detail_epinfo_scrim'),
+              onDismiss: onDismiss,
             ),
-            Positioned(
-              left: left,
-              bottom: bottom,
-              width: popW,
-              child: _PopInWrapper(
-                alignment: Alignment.bottomCenter,
-                child: EvGlass(
-                  key: const Key('ev_detail_epinfo_popover'),
-                  solid: true,
-                  borderRadius: BorderRadius.circular(s.rem(1.0)),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(maxHeight: maxH),
-                    child: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (still != null)
-                            ClipRRect(
-                              borderRadius: BorderRadius.vertical(top: Radius.circular(s.rem(1.0))),
-                              child: AspectRatio(
-                                aspectRatio: 16 / 8,
-                                child: ClipRect(
-                                  child: unwatched
-                                      ? (t.glassBlur
-                                            ? Transform.scale(
-                                                scale: 1.05,
-                                                child: ImageFiltered(
-                                                  imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                                                  child: Image(image: still.image, fit: BoxFit.cover, gaplessPlayback: true),
-                                                ),
-                                              )
-                                            : ColoredBox(
-                                                color: t.cardBg,
-                                                child: Opacity(
-                                                  opacity: 0.14,
-                                                  child: Image(image: still.image, fit: BoxFit.cover, gaplessPlayback: true),
-                                                ),
-                                              ))
-                                      : Image(image: still.image, fit: BoxFit.cover, gaplessPlayback: true),
-                                ),
-                              ),
-                            ),
-                          Padding(
-                            padding: EdgeInsets.fromLTRB(s.rem(1.25), s.rem(1.0), s.rem(1.25), s.rem(1.25)),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  epTitle,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: t.bodyStyle(s.rem(1.125), fontWeight: FontWeight.w700, color: t.ink),
-                                ),
-                                if (metaParts.isNotEmpty)
-                                  Padding(
-                                    padding: EdgeInsets.only(top: s.rem(0.3), bottom: s.rem(0.65)),
-                                    child: Text(
-                                      metaParts.join(' · '),
-                                      style: t.bodyStyle(s.rem(0.875), color: t.ink3),
+          ),
+          Positioned(
+            left: left,
+            top: top,
+            bottom: bottom,
+            width: popW,
+            child: _PopInWrapper(
+              alignment: openBelow ? Alignment.topCenter : Alignment.bottomCenter,
+              child: EvGlass(
+                key: const Key('ev_detail_epinfo_popover'),
+                solid: true,
+                borderRadius: BorderRadius.circular(s.rem(1.0)),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: maxH),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Flexible(
+                        child: SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (still != null)
+                                ClipRRect(
+                                  borderRadius: BorderRadius.vertical(top: Radius.circular(s.rem(1.0))),
+                                  child: AspectRatio(
+                                    aspectRatio: 16 / 8,
+                                    child: ClipRect(
+                                      child: unwatched
+                                          ? (t.glassBlur
+                                                ? Transform.scale(
+                                                    scale: 1.05,
+                                                    child: ImageFiltered(
+                                                      imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                                                      child: Image(image: still.image, fit: BoxFit.cover, gaplessPlayback: true),
+                                                    ),
+                                                  )
+                                                : ColoredBox(
+                                                    color: t.cardBg,
+                                                    child: Opacity(
+                                                      opacity: 0.14,
+                                                      child: Image(image: still.image, fit: BoxFit.cover, gaplessPlayback: true),
+                                                    ),
+                                                  ))
+                                          : Image(image: still.image, fit: BoxFit.cover, gaplessPlayback: true),
                                     ),
                                   ),
-                                if (card.overview?.trim().isNotEmpty == true)
-                                  Text(
-                                    card.overview!.trim(),
-                                    maxLines: 3,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: t.bodyStyle(s.rem(0.9375), color: t.ink2, height: 1.6),
-                                  ),
-                                if (qualityLine.isNotEmpty || subLine.isNotEmpty || sourceLine.isNotEmpty) ...[
-                                  SizedBox(height: s.rem(0.85)),
-                                  Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    spacing: s.rem(0.35),
-                                    children: [
-                                      if (qualityLine.isNotEmpty) _kvRow(t, s, '画质', qualityLine),
-                                      if (subLine.isNotEmpty) _kvRow(t, s, '字幕', subLine),
-                                      if (sourceLine.isNotEmpty) _kvRow(t, s, '来源', sourceLine),
-                                    ],
-                                  ),
-                                ],
-                                SizedBox(height: s.rem(1.05)),
-                                Row(
-                                  spacing: s.rem(0.6),
+                                ),
+                              Padding(
+                                padding: EdgeInsets.fromLTRB(s.rem(1.25), s.rem(1.0), s.rem(1.25), 0),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    EvButton.primary(
-                                      key: const Key('ev_detail_epinfo_play'),
-                                      icon: EvIcons.play,
-                                      label: '播放',
-                                      small: true,
-                                      onPressed: onPlay,
+                                    Text(
+                                      epTitle,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: t.bodyStyle(s.rem(1.125), fontWeight: FontWeight.w700, color: t.ink),
                                     ),
-                                    EvButton.ghost(
-                                      key: const Key('ev_detail_epinfo_played'),
-                                      icon: EvIcons.check,
-                                      label: played ? '已看' : '标为已看',
-                                      small: true,
-                                      onPressed: playedBusy ? null : onTogglePlayed,
-                                    ),
-                                    if (onDownload != null)
-                                      EvButton.ghost(
-                                        key: const Key('ev_detail_epinfo_download'),
-                                        icon: EvIcons.download,
-                                        round: true,
-                                        small: true,
-                                        tooltip: '下载本集',
-                                        onPressed: onDownload,
-                                      ),
-                                    if (onOpenSubtitlePicker != null)
-                                      Builder(
-                                        builder: (btnCtx) => EvButton.ghost(
-                                          key: const Key('ev_detail_epinfo_subs'),
-                                          icon: EvIcons.cc,
-                                          round: true,
-                                          small: true,
-                                          tooltip: '选择本集字幕',
-                                          onPressed: () {
-                                            final box = btnCtx.findRenderObject() as RenderBox?;
-                                            final rect = box != null && box.hasSize
-                                                ? (box.localToGlobal(Offset.zero) & box.size)
-                                                : anchorRect;
-                                            onOpenSubtitlePicker!(rect);
-                                          },
+                                    if (metaParts.isNotEmpty)
+                                      Padding(
+                                        padding: EdgeInsets.only(top: s.rem(0.3), bottom: s.rem(0.65)),
+                                        child: Text(
+                                          metaParts.join(' · '),
+                                          style: t.bodyStyle(s.rem(0.875), color: t.ink3),
                                         ),
                                       ),
+                                    if (card.overview?.trim().isNotEmpty == true)
+                                      Text(
+                                        card.overview!.trim(),
+                                        maxLines: 3,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: t.bodyStyle(s.rem(0.9375), color: t.ink2, height: 1.6),
+                                      ),
+                                    if (qualityLine.isNotEmpty || subLine.isNotEmpty || sourceLine.isNotEmpty) ...[
+                                      SizedBox(height: s.rem(0.85)),
+                                      Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        spacing: s.rem(0.35),
+                                        children: [
+                                          if (qualityLine.isNotEmpty) _kvRow(t, s, '画质', qualityLine),
+                                          if (subLine.isNotEmpty) _kvRow(t, s, '字幕', subLine),
+                                          if (sourceLine.isNotEmpty) _kvRow(t, s, '来源', sourceLine),
+                                        ],
+                                      ),
+                                    ],
                                   ],
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
-                    ),
+                      // Pinned below the scrolling body so it is never cut off.
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(s.rem(1.25), s.rem(1.05), s.rem(1.25), s.rem(1.25)),
+                        child: Row(
+                          spacing: s.rem(0.6),
+                          children: [
+                            EvButton.primary(
+                              key: const Key('ev_detail_epinfo_play'),
+                              icon: EvIcons.play,
+                              label: '播放',
+                              small: true,
+                              onPressed: onPlay,
+                            ),
+                            EvButton.ghost(
+                              key: const Key('ev_detail_epinfo_played'),
+                              icon: EvIcons.check,
+                              label: played ? '已看' : '标为已看',
+                              small: true,
+                              onPressed: playedBusy ? null : onTogglePlayed,
+                            ),
+                            if (onDownload != null)
+                              EvButton.ghost(
+                                key: const Key('ev_detail_epinfo_download'),
+                                icon: EvIcons.download,
+                                round: true,
+                                small: true,
+                                tooltip: '下载本集',
+                                onPressed: onDownload,
+                              ),
+                            if (onOpenSubtitlePicker != null)
+                              Builder(
+                                builder: (btnCtx) => EvButton.ghost(
+                                  key: const Key('ev_detail_epinfo_subs'),
+                                  icon: EvIcons.cc,
+                                  round: true,
+                                  small: true,
+                                  tooltip: '选择本集字幕',
+                                  onPressed: () {
+                                    final box = btnCtx.findRenderObject() as RenderBox?;
+                                    final rect = box != null && box.hasSize
+                                        ? (box.localToGlobal(Offset.zero) & box.size)
+                                        : anchorRect;
+                                    onOpenSubtitlePicker!(rect);
+                                  },
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -668,170 +683,167 @@ class _EvAiSeasonPopoverState extends State<EvAiSeasonPopover> {
         ? (activeEp.episodeNumber != null ? '第 ${activeEp.episodeNumber} 集' : activeEp.name)
         : '正在生成的剧集';
 
-    return CallbackShortcuts(
-      bindings: {const SingleActivator(LogicalKeyboardKey.escape): widget.onDismiss},
-      child: FocusScope(
-        autofocus: true,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Positioned.fill(
-              child: EvModalScrim(
-                key: const Key('ev_detail_ai_popover_scrim'),
-                onDismiss: widget.onDismiss,
-              ),
+    return EvFocusFence(
+      onDismiss: widget.onDismiss,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            child: EvModalScrim(
+              key: const Key('ev_detail_ai_popover_scrim'),
+              onDismiss: widget.onDismiss,
             ),
-            Positioned(
-              right: right,
-              bottom: bottom,
-              width: popW,
-              child: _PopInWrapper(
-                alignment: Alignment.bottomRight,
-                child: EvGlass(
-                  key: const Key('ev_detail_ai_popover'),
-                  solid: true,
-                  borderRadius: BorderRadius.circular(s.rem(1.0)),
-                  padding: EdgeInsets.all(s.rem(0.5)),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
+          ),
+          Positioned(
+            right: right,
+            bottom: bottom,
+            width: popW,
+            child: _PopInWrapper(
+              alignment: Alignment.bottomRight,
+              child: EvGlass(
+                key: const Key('ev_detail_ai_popover'),
+                solid: true,
+                borderRadius: BorderRadius.circular(s.rem(1.0)),
+                padding: EdgeInsets.all(s.rem(0.5)),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(s.rem(0.75), s.rem(0.55), s.rem(0.75), s.rem(0.45)),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'AI 中字 · ${widget.seasonLabel}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w600, color: t.ink3),
+                            ),
+                          ),
+                          Text(
+                            '${job.completedCount} / ${job.total}',
+                            style: t
+                                .bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w600, color: t.ink3)
+                                .copyWith(fontFeatures: _kTabular),
+                          ),
+                        ],
+                      ),
+                    ),
+                    for (final ej in visible)
                       Padding(
-                        padding: EdgeInsets.fromLTRB(s.rem(0.75), s.rem(0.55), s.rem(0.75), s.rem(0.45)),
+                        padding: EdgeInsets.symmetric(horizontal: s.rem(0.75), vertical: s.rem(0.45)),
                         child: Row(
                           children: [
                             Expanded(
                               child: Text(
-                                'AI 中字 · ${widget.seasonLabel}',
+                                ej.episodeNumber != null ? '第 ${ej.episodeNumber} 集 · ${ej.name}' : ej.name,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w600, color: t.ink3),
+                                style: t.bodyStyle(s.rem(0.9), color: t.ink),
                               ),
                             ),
-                            Text(
-                              '${job.completedCount} / ${job.total}',
-                              style: t
-                                  .bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w600, color: t.ink3)
-                                  .copyWith(fontFeatures: _kTabular),
+                            SizedBox(width: s.rem(0.5)),
+                            Container(
+                              padding: EdgeInsets.symmetric(horizontal: s.rem(0.4), vertical: s.rem(0.1)),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(s.rem(0.3)),
+                                border: Border.all(color: t.line),
+                              ),
+                              child: Text(
+                                _stateTag(ej),
+                                style: t.bodyStyle(s.rem(0.75), color: t.ink3),
+                              ),
                             ),
                           ],
                         ),
                       ),
-                      for (final ej in visible)
-                        Padding(
-                          padding: EdgeInsets.symmetric(horizontal: s.rem(0.75), vertical: s.rem(0.45)),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  ej.episodeNumber != null ? '第 ${ej.episodeNumber} 集 · ${ej.name}' : ej.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: t.bodyStyle(s.rem(0.9), color: t.ink),
-                                ),
-                              ),
-                              SizedBox(width: s.rem(0.5)),
-                              Container(
-                                padding: EdgeInsets.symmetric(horizontal: s.rem(0.4), vertical: s.rem(0.1)),
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(s.rem(0.3)),
-                                  border: Border.all(color: t.line),
-                                ),
-                                child: Text(
-                                  _stateTag(ej),
-                                  style: t.bodyStyle(s.rem(0.75), color: t.ink3),
-                                ),
-                              ),
-                            ],
-                          ),
+                    if (remainingQueued > 0)
+                      Padding(
+                        padding: EdgeInsets.symmetric(horizontal: s.rem(0.75), vertical: s.rem(0.4)),
+                        child: Text(
+                          '另 $remainingQueued 集排队',
+                          style: t.bodyStyle(s.rem(0.85), color: t.ink3),
                         ),
-                      if (remainingQueued > 0)
-                        Padding(
-                          padding: EdgeInsets.symmetric(horizontal: s.rem(0.75), vertical: s.rem(0.4)),
-                          child: Text(
-                            '另 $remainingQueued 集排队',
-                            style: t.bodyStyle(s.rem(0.85), color: t.ink3),
-                          ),
+                      ),
+                    Container(height: 1, color: t.line, margin: EdgeInsets.symmetric(horizontal: s.rem(0.5), vertical: s.rem(0.35))),
+                    if (_confirming)
+                      Container(
+                        key: const Key('ev_detail_ai_confirm_box'),
+                        margin: EdgeInsets.all(s.rem(0.35)),
+                        padding: EdgeInsets.all(s.rem(0.85)),
+                        decoration: BoxDecoration(
+                          color: const Color.fromRGBO(240, 179, 92, 0.14),
+                          borderRadius: BorderRadius.circular(s.rem(0.7)),
                         ),
-                      Container(height: 1, color: t.line, margin: EdgeInsets.symmetric(horizontal: s.rem(0.5), vertical: s.rem(0.35))),
-                      if (_confirming)
-                        Container(
-                          key: const Key('ev_detail_ai_confirm_box'),
-                          margin: EdgeInsets.all(s.rem(0.35)),
-                          padding: EdgeInsets.all(s.rem(0.85)),
-                          decoration: BoxDecoration(
-                            color: const Color.fromRGBO(240, 179, 92, 0.14),
-                            borderRadius: BorderRadius.circular(s.rem(0.7)),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(
-                                '停掉$activeLabel，已完成的 ${job.completedCount} 集保留。',
-                                style: t.bodyStyle(s.rem(0.875), color: t.ink2, height: 1.5),
-                              ),
-                              SizedBox(height: s.rem(0.7)),
-                              Row(
-                                spacing: s.rem(0.5),
-                                children: [
-                                  EvInteractive(
-                                    key: const Key('ev_detail_ai_confirm_cancel_btn'),
-                                    label: '取消整季',
-                                    onTap: widget.onConfirmCancel,
-                                    builder: (_, hov, foc) => Container(
-                                      height: s.rem(2.25),
-                                      padding: EdgeInsets.symmetric(horizontal: s.rem(0.9)),
-                                      alignment: Alignment.center,
-                                      decoration: BoxDecoration(
-                                        color: hov ? const Color(0xFFD66047) : const Color(0xFFC8553D),
-                                        borderRadius: BorderRadius.circular(999),
-                                        border: foc ? Border.all(color: t.focusColor, width: 1.5) : null,
-                                      ),
-                                      child: Text(
-                                        '取消整季',
-                                        style: t.bodyStyle(s.rem(0.875), fontWeight: FontWeight.w600, color: const Color(0xFFFFFFFF)),
-                                      ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              '停掉$activeLabel，已完成的 ${job.completedCount} 集保留。',
+                              style: t.bodyStyle(s.rem(0.875), color: t.ink2, height: 1.5),
+                            ),
+                            SizedBox(height: s.rem(0.7)),
+                            Row(
+                              spacing: s.rem(0.5),
+                              children: [
+                                EvInteractive(
+                                  key: const Key('ev_detail_ai_confirm_cancel_btn'),
+                                  label: '取消整季',
+                                  onTap: widget.onConfirmCancel,
+                                  builder: (_, hov, foc) => Container(
+                                    height: s.rem(2.25),
+                                    padding: EdgeInsets.symmetric(horizontal: s.rem(0.9)),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: hov ? const Color(0xFFD66047) : const Color(0xFFC8553D),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: foc ? Border.all(color: t.focusColor, width: 1.5) : null,
+                                    ),
+                                    child: Text(
+                                      '取消整季',
+                                      style: t.bodyStyle(s.rem(0.875), fontWeight: FontWeight.w600, color: const Color(0xFFFFFFFF)),
                                     ),
                                   ),
-                                  EvInteractive(
-                                    key: const Key('ev_detail_ai_keep_btn'),
-                                    label: '继续生成',
-                                    onTap: () => setState(() => _confirming = false),
-                                    builder: (_, hov, foc) => Container(
-                                      height: s.rem(2.25),
-                                      padding: EdgeInsets.symmetric(horizontal: s.rem(0.9)),
-                                      alignment: Alignment.center,
-                                      decoration: BoxDecoration(
-                                        color: hov ? t.fill3 : t.fill2,
-                                        borderRadius: BorderRadius.circular(999),
-                                        border: foc ? Border.all(color: t.focusColor, width: 1.5) : null,
-                                      ),
-                                      child: Text(
-                                        '继续生成',
-                                        style: t.bodyStyle(s.rem(0.875), fontWeight: FontWeight.w600, color: t.ink),
-                                      ),
+                                ),
+                                EvInteractive(
+                                  key: const Key('ev_detail_ai_keep_btn'),
+                                  label: '继续生成',
+                                  onTap: () => setState(() => _confirming = false),
+                                  builder: (_, hov, foc) => Container(
+                                    height: s.rem(2.25),
+                                    padding: EdgeInsets.symmetric(horizontal: s.rem(0.9)),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: hov ? t.fill3 : t.fill2,
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: foc ? Border.all(color: t.focusColor, width: 1.5) : null,
+                                    ),
+                                    child: Text(
+                                      '继续生成',
+                                      style: t.bodyStyle(s.rem(0.875), fontWeight: FontWeight.w600, color: t.ink),
                                     ),
                                   ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        )
-                      else
-                        _PopOptionRow(
-                          key: const Key('ev_detail_ai_cancel_trigger'),
-                          leadingIcon: EvIcons.x,
-                          title: '取消整季…',
-                          titleColor: const Color(0xFFE0765C),
-                          onTap: () => setState(() => _confirming = true),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
-                    ],
-                  ),
+                      )
+                    else
+                      _PopOptionRow(
+                        key: const Key('ev_detail_ai_cancel_trigger'),
+                        leadingIcon: EvIcons.x,
+                        title: '取消整季…',
+                        titleColor: const Color(0xFFE0765C),
+                        onTap: () => setState(() => _confirming = true),
+                      ),
+                  ],
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
