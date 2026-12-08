@@ -691,7 +691,6 @@ class Media3VideoView(
         private const val TS_SEARCH_BYTES_DEFAULT = TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES
         private const val EXTERNAL_SUBTITLE_ID_BASE = 10000
         private const val RETIME_DEBOUNCE_MS = 300L
-        private const val STREAMING_MAX_BUFFER_MS = 120_000
         // See scheduleVolumeRestoreNudge.
         private const val RESUME_VOLUME_NUDGE_DELAY_MS = 250L
         private const val RESUME_VOLUME_RESTORE_DELAY_MS = 80L
@@ -733,7 +732,6 @@ class Media3VideoView(
         // broadcast or an audio focus loss. The sink coming back inside this
         // window undoes that pause, past it the pause is left as it is.
         private const val ROUTE_FLAP_RESUME_MS = 10_000L
-        private const val MAX_TARGET_BUFFER_BYTES = 384L * 1024 * 1024
         // A misread wrap jumps the head clock six hours or more, so an hour
         // of slack can never swallow one.
         private const val AUDIO_CLOCK_CORRUPTION_MARGIN_MS = 3_600_000L
@@ -1164,7 +1162,6 @@ class Media3VideoView(
     private var subtitleEmbeddedFontSizesEnabled = true
     private var subtitleEdgeSpan: SubtitleEdgeSpan? = null
     private val subtitleTypefaces = HashMap<String, Typeface?>()
-    private var assFallbackFontBytes: ByteArray? = null
     private var isDisposed = false
     internal var leaveCensus: (() -> Unit)? = null
     private var isDisposedByFlutter = false
@@ -2116,31 +2113,18 @@ class Media3VideoView(
         mainHandler.removeCallbacks(deferredDisplayModeRestore)
     }
 
-    // The default load control stops buffering at a byte budget that a
-    // high bitrate remux burns through in seconds, so bursty networks
-    // underrun and stutter long before the time target is reached. Scale
-    // the byte budget to the app heap and stretch the streaming time
-    // ceiling so direct play keeps a real runway, leaving local playback
-    // durations at their defaults.
     private fun buildLoadControl(): DefaultLoadControl {
-        // The floor is media3's small pre track selection minimum on purpose.
-        // Its stock byte targets sit near 138MB, more than the entire heap on
-        // 128MB devices like the Fire TV Stick HD, so a stock floor lets the
-        // loader fill the heap and die on a segment allocation before the
-        // byte ceiling can ever trip.
         val maxHeapBytes = Runtime.getRuntime().maxMemory()
-        val targetBufferBytes = (maxHeapBytes / 3)
-            .coerceAtMost(MAX_TARGET_BUFFER_BYTES)
-            .coerceAtLeast(DefaultLoadControl.DEFAULT_MIN_BUFFER_SIZE.toLong())
-            .toInt()
+        // is64Bit reflects the process, not the device's supported ABIs.
+        val is64BitProcess = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            android.os.Process.is64Bit()
+        val policy = LoadControlPolicy(maxHeapBytes, isLowRamDevice, is64BitProcess)
         val builder = DefaultLoadControl.Builder()
-            .setTargetBufferBytes(targetBufferBytes)
-        // Low RAM boxes cant spare the stretched runway on top of decode
-        // buffers, so they keep the stock time budgets.
-        if (!isLowRamDevice) {
+            .setTargetBufferBytes(policy.targetBufferBytes)
+        policy.streamingMaxBufferMs?.let { maxBufferMs ->
             builder.setBufferDurationsMsForStreaming(
                 DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
-                STREAMING_MAX_BUFFER_MS,
+                maxBufferMs,
                 DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
                 DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
             )
@@ -2148,9 +2132,10 @@ class Media3VideoView(
         Media3Bridge.emitEvent(
             mapOf(
                 "event" to "loadControl",
-                "targetBufferBytes" to targetBufferBytes,
+                "targetBufferBytes" to policy.targetBufferBytes,
                 "maxHeapBytes" to maxHeapBytes,
                 "lowRam" to isLowRamDevice,
+                "is64Bit" to is64BitProcess,
             ),
         )
         return builder.build()
@@ -3036,7 +3021,6 @@ class Media3VideoView(
             AssRenderType.OVERLAY_CANVAS,
             AssHandlerConfig(cacheSize = assCacheSizeMb()),
         )
-        registerAssFonts(assHandler)
         val assDialogue = AssDialogueQueue()
         // Tie extractor callbacks to this player, not a later replacement.
         val associatedAssOverlay = AtomicReference<MoonfinAssOverlayView?>()
@@ -3045,6 +3029,7 @@ class Media3VideoView(
         assParserFactory = MoonfinAssParserFactory(
             SupAwareSubtitleParserFactory(AssSubtitleParserFactory(assHandler)),
             assHandler,
+            onAssFontsNeeded = { registerAssFonts(assHandler) },
         )
         // The DoVi wrapper sits outermost so it sees the extractors every
         // inner layer ends up producing.
@@ -3117,13 +3102,10 @@ class Media3VideoView(
     }
 
     private fun registerAssFonts(assHandler: AssHandler) {
-        if (assFallbackFontBytes == null) {
-            assFallbackFontBytes = runCatching {
-                context.assets.open(ASS_FALLBACK_FONT_ASSET).use { it.readBytes() }
-            }.getOrNull()
-        }
-        assFallbackFontBytes?.let { bytes ->
-            runCatching { assHandler.addFont(ASS_FALLBACK_FONT_NAME, bytes) }
+        runCatching {
+            context.assets.open(ASS_FALLBACK_FONT_ASSET).use {
+                assHandler.addFont(ASS_FALLBACK_FONT_NAME, it.readBytes())
+            }
         }
         registerSystemFallbackFonts(assHandler)
     }

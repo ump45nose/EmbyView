@@ -54,9 +54,11 @@ class Preview implements ImmersionPlayback {
 }
 
 class Session implements PlaybackSession, PlaybackQueueControl {
-  Session(PlayTarget target) : snapshot = PlaybackSnapshot(generation: 1, target: target);
+  Session(PlayTarget target, {this.closeError})
+    : snapshot = PlaybackSnapshot(generation: 1, target: target);
   @override
   PlaybackSnapshot snapshot;
+  final Object? closeError;
   int closes = 0;
   final drain = Completer<void>();
   bool drained = false;
@@ -64,6 +66,7 @@ class Session implements PlaybackSession, PlaybackQueueControl {
   Future<void> close() async {
     closes++;
     await drain.future;
+    if (closeError != null) throw closeError!;
     drained = true;
   }
   @override
@@ -77,8 +80,13 @@ class Session implements PlaybackSession, PlaybackQueueControl {
 
 class Playback implements EmbyViewPlayback {
   Session? session;
+  Object? nextCloseError;
+  Object? nextOpenError;
   @override
-  PlaybackSession open(PlayTarget target) => session = Session(target);
+  PlaybackSession open(PlayTarget target) {
+    if (nextOpenError != null) throw nextOpenError!;
+    return session = Session(target, closeError: nextCloseError);
+  }
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -158,8 +166,6 @@ void main() {
       final immersion = Immersion();
       final nav = EvTvNavController();
       final hold = EvTvHoldScrollController();
-      final legacy = <EvPlaybackEnded>[];
-      final legacySub = shell.playbackEnded.listen(legacy.add);
       late BuildContext context;
       final body = Builder(builder: (ctx) {
         context = ctx;
@@ -196,19 +202,75 @@ void main() {
       expect(received.single.targets.last.itemId, 'final');
       expect(received.single.touches('series'), isTrue);
       expect(drainedAtDelivery, [true]);
-      expect(clearsAtDelivery, [tv ? 1 : 2]); // Mac retains the old invalidation.
-      expect(legacy, hasLength(tv ? 0 : 1));
+      expect(clearsAtDelivery, [1]);
       expect(EvPlayer.isOpening, isFalse);
       // Cancel fake-zone listeners and unmount scopes first; entry/account
       // lifecycle runs in the real async zone, including stream cancellation.
       await tester.pumpWidget(const SizedBox()); print('PROBE: unmounted');
       await sub.cancel(); print('PROBE: cancelled sub');
-      await legacySub.cancel(); print('PROBE: cancelled legacy');
       shell.dispose();
       immersion.dispose();
       nav.dispose();
       hold.dispose();
 
+    });
+
+    testWidgets('${tv ? "TV entry openPlayer" : "Mac EvScope"}: emits PlaybackEnded once even when session.close throws', (tester) async {
+      final services = entry.services;
+      final data = services.data! as Data;
+      final playback = (services.playback! as Playback)..nextCloseError = StateError('close failed');
+      final received = <PlaybackEnded>[];
+      final sub = services.playbackEvents!.ended.listen(received.add);
+      final shell = EvShellController();
+      final immersion = Immersion();
+      final nav = EvTvNavController();
+      final hold = EvTvHoldScrollController();
+      late BuildContext context;
+      final body = Builder(builder: (ctx) {
+        context = ctx;
+        return const SizedBox.expand();
+      });
+      await tester.pumpWidget(MaterialApp(home: tv
+        ? EvTvScope(services: services, nav: nav, holdScroll: hold,
+            requestTopBarFocus: () {}, reportActivity: () {}, child: body)
+        : EvScope(services: services, stage: immersion.stage,
+            immersion: immersion, shell: shell, child: body)));
+      const opening = PlayTarget(itemId: 'opening', seriesId: 'series');
+      final play = tv
+          ? services.openPlayer!(context, opening)
+          : EvPlayer.open(context, opening, builder: player);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('close-probe-player')));
+      await tester.pumpAndSettle();
+      expect(playback.session!.closes, 1);
+      expect(received, isEmpty);
+
+      playback.session!.drain.complete();
+      await tester.pumpAndSettle();
+      await play;
+
+      expect(received, hasLength(1));
+      expect(received.single.targets.first, same(opening));
+      expect(received.single.touches('series'), isTrue);
+      expect(data.clears, greaterThanOrEqualTo(1));
+      expect(EvPlayer.isOpening, isFalse);
+
+      // If opening fails before a session is created, no PlaybackEnded is emitted.
+      playback.nextCloseError = null;
+      playback.nextOpenError = StateError('open failed');
+      await expectLater(
+        tv ? services.openPlayer!(context, opening) : EvPlayer.open(context, opening, builder: player),
+        throwsStateError,
+      );
+      expect(received, hasLength(1));
+      expect(EvPlayer.isOpening, isFalse);
+
+      await tester.pumpWidget(const SizedBox());
+      await sub.cancel();
+      shell.dispose();
+      immersion.dispose();
+      nav.dispose();
+      hold.dispose();
     });
     });
   }

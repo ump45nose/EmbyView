@@ -28,7 +28,9 @@ final class EmbyViewAudioChannel: NSObject, FlutterStreamHandler {
     private var subtitleSeek: (id: UInt64, generation: Int)?
     private var lastAudioTrackID: Int?
     private var queue: [[String: Any]] = []
-    private var requested = false
+    // The existing Flutter consumer owns only its delivery/acknowledgements.
+    // Learning retains PCM natively without opening a second engine tap.
+    private var tapUse = EmbyViewAudioTapUse()
     private var dialogue = true
     private var timelineGeneration = 0
     private var inFlight: Int?
@@ -51,7 +53,7 @@ final class EmbyViewAudioChannel: NSObject, FlutterStreamHandler {
         wrapper.onAudioInputBoundary = { [weak self] reason, ready in self?.boundary(reason, ready: ready) }
         readyObserver = AetherPlayerWrapper.sharedEngine()?.$isSessionReady
             .receive(on: DispatchQueue.main).sink { [weak self] ready in
-                guard let self, self.requested else { return }
+                guard let self, self.tapUse.hasConsumers else { return }
                 if ready && !self.boundaryPending { self.installIfReady() }
                 else if !ready {
                     if self.waitingForRebuild { self.boundaryPending = false; self.waitingForRebuild = false }
@@ -76,7 +78,7 @@ final class EmbyViewAudioChannel: NSObject, FlutterStreamHandler {
                 }
             }
             seekingObserver = engine.$isSeeking.receive(on: DispatchQueue.main).sink { [weak self] seeking in
-                guard let self, self.requested else { return }
+                guard let self, self.tapUse.hasConsumers else { return }
                 if seeking { self.retire(reason: "seek") }
                 else if !self.boundaryPending { self.installIfReady() }
             }
@@ -87,7 +89,7 @@ final class EmbyViewAudioChannel: NSObject, FlutterStreamHandler {
                 if id == AetherPlayerWrapper.sharedEngine()?.activeAudioTrackIndex {
                     self.publishBoundary("audioTrack", ready: true, streamIndex: id)
                 }
-                guard self.requested, self.waitingForRebuild else { return }
+                guard self.tapUse.hasConsumers, self.waitingForRebuild else { return }
                 self.waitingForRebuild = false
                 self.boundaryPending = false
                 self.retire(reason: "audioTrackChanged")
@@ -100,14 +102,21 @@ final class EmbyViewAudioChannel: NSObject, FlutterStreamHandler {
                 let args = call.arguments as? [String: Any] ?? [:]
                 switch call.method {
                 case "start":
-                    self.requested = true
+                    self.tapUse.subtitleRequested = true
                     self.dialogue = args["dialogue"] as? Bool ?? true
                     self.retire(reason: "start")
                     result(self.installIfReady())
                 case "stop":
-                    self.requested = false
-                    self.retire(reason: "stop")
+                    self.releaseSubtitleTap(reason: "stop")
                     result(nil)
+                case "setClipCapture":
+                    guard let generation = args["sourceGeneration"] as? Int, generation > 0,
+                          generation == self.wrapperProvider().sourceGeneration,
+                          let enabled = args["enabled"] as? Bool else { result(nil); return }
+                    self.setLearningCapture(enabled: enabled)
+                    result(nil)
+                case "captureClip":
+                    self.captureClip(args, result: result)
                 case "ack":
                     if (args["sequence"] as? NSNumber)?.intValue == self.inFlight { self.inFlight = nil }
                     self.drain()
@@ -138,22 +147,48 @@ final class EmbyViewAudioChannel: NSObject, FlutterStreamHandler {
     nonisolated func onCancel(withArguments arguments: Any?) -> FlutterError? {
         MainActor.assumeIsolated {
             sink = nil
-            requested = false
             inFlight = nil
-            retire(reason: "cancel")
+            releaseSubtitleTap(reason: "cancel")
         }
         return nil
     }
+    private func releaseSubtitleTap(reason: String) {
+        tapUse.subtitleRequested = false
+        // The learning lease keeps the same tap and its buffered history.
+        if tapUse.learningEnabled {
+            queue.removeAll(keepingCapacity: true)
+            needsDiscontinuity = true
+            return
+        }
+        retire(reason: reason)
+        dialogue = true
+        installIfReady()
+    }
+
+    private func setLearningCapture(enabled: Bool) {
+        guard tapUse.setLearningEnabled(enabled) else { return }
+        if enabled {
+            // Do not reopen or alter an AI-owned tap when adding learning.
+            if !tapUse.subtitleRequested && reader == nil { dialogue = true }
+            installIfReady()
+        } else if !tapUse.hasConsumers {
+            retire(reason: "learningDisabled")
+        }
+        // If subtitles still own the tap, leave their queue, timeline and
+        // acknowledgement flow untouched.
+    }
+
     private func boundary(_ reason: String, ready: Bool) {
         if reason == "audioTrack" { publishBoundary(reason, ready: ready) }
         if !ready {
+            if reason == "source" || reason == "stop" { tapUse.setLearningEnabled(false) }
             boundaryPending = ["source", "seek", "enhancement", "audioTrack"].contains(reason)
             waitingForRebuild = reason == "audioTrack"
             retire(reason: reason)
-            if reason == "stop" { requested = false }
+            if reason == "stop" { tapUse.subtitleRequested = false }
         } else {
             boundaryPending = false
-            if requested { installIfReady() }
+            if tapUse.wantsTap { installIfReady() }
         }
     }
 
@@ -168,6 +203,7 @@ final class EmbyViewAudioChannel: NSObject, FlutterStreamHandler {
     }
     private func retire(reason: String) {
         timelineGeneration &+= 1
+        tapUse.resetTimeline()
         reader?.cancel()
         reader = nil
         lastTapPosition = nil
@@ -181,14 +217,18 @@ final class EmbyViewAudioChannel: NSObject, FlutterStreamHandler {
     }
 
     private func endTap(error code: String? = nil) {
-        requested = false
+        let notifySubtitle = tapUse.subtitleRequested
+        tapUse.subtitleRequested = false
         retire(reason: code ?? "ended")
+        // Retry only after a real timeline boundary or an explicit AI start.
+        tapUse.clipTapFailed = true
+        guard notifySubtitle else { return }
         if let code { sink?(FlutterError(code: code, message: nil, details: nil)) }
         else { sink?(FlutterEndOfEventStream) }
     }
 
     private func checkTapDelivery() {
-        guard requested, !boundaryPending, let engine = AetherPlayerWrapper.sharedEngine() else { return }
+        guard tapUse.wantsTap, !boundaryPending, let engine = AetherPlayerWrapper.sharedEngine() else { return }
         let position = engine.clock.currentTime
         guard position.isFinite else { return }
         guard engine.state == .playing, engine.isSessionReady, !engine.isSeeking, !engine.isBuffering else {
@@ -203,7 +243,7 @@ final class EmbyViewAudioChannel: NSObject, FlutterStreamHandler {
     }
 
     @discardableResult private func installIfReady() -> Bool {
-        guard requested, !boundaryPending, reader == nil, let engine = AetherPlayerWrapper.sharedEngine(),
+        guard tapUse.wantsTap, !boundaryPending, reader == nil, let engine = AetherPlayerWrapper.sharedEngine(),
               engine.isSessionReady, !engine.isSeeking else { return reader != nil }
         activeSourceGeneration = wrapperProvider().sourceGeneration
         let stream = engine.installAudioTap(channels: dialogue ? .dialogue : .downmix)
@@ -247,13 +287,19 @@ final class EmbyViewAudioChannel: NSObject, FlutterStreamHandler {
             let frames = min(8192, total - start)
             let sourceTime = packet.sourceTime + Double(start) / 48000
             let data = Data(bytes: samples.advanced(by: start), count: frames * MemoryLayout<Float>.size)
+            let playbackTimeUs = Int64(((sourceTime - offset) * 1_000_000).rounded())
+            if tapUse.learningEnabled {
+                tapUse.append(pcm: data, playbackTimeUs: playbackTimeUs,
+                                  discontinuity: packet.discontinuity && start == 0)
+            }
+            guard tapUse.subtitleRequested else { continue }
             if queue.count >= 256 { queue.removeFirst(); needsDiscontinuity = true }
             queue.append([
                 "pcm": FlutterStandardTypedData(bytes: data), "sampleRate": 48000, "channels": 1,
                 "format": "float32le", "sourceGeneration": activeSourceGeneration,
                 "timelineGeneration": timelineGeneration,
                 "sourceTimeUs": Int64((sourceTime * 1_000_000).rounded()),
-                "playbackTimeUs": Int64(((sourceTime - offset) * 1_000_000).rounded()),
+                "playbackTimeUs": playbackTimeUs,
                 "discontinuity": packet.discontinuity && start == 0,
                 "dialogue": packet.channels == .dialogue,
             ])
@@ -269,6 +315,25 @@ final class EmbyViewAudioChannel: NSObject, FlutterStreamHandler {
         sequence &+= 1
         inFlight = sequence
         sink(["event": "pcm", "sequence": sequence, "buffers": batch])
+    }
+
+    private func captureClip(_ args: [String: Any], result: @escaping FlutterResult) {
+        guard tapUse.learningEnabled, !boundaryPending, reader != nil,
+              let generation = args["sourceGeneration"] as? Int, generation > 0,
+              generation == activeSourceGeneration, generation == wrapperProvider().sourceGeneration,
+              let start = args["startUs"] as? Int64, let end = args["endUs"] as? Int64,
+              let pcm = tapUse.slice(startUs: start, endUs: end) else { result(nil); return }
+        let timeline = timelineGeneration
+        let learningRevision = tapUse.learningRevision
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let encoded = EmbyViewClipEncoder.encode(pcm)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.tapUse.acceptsCapture(revision: learningRevision), self.timelineGeneration == timeline,
+                      self.wrapperProvider().sourceGeneration == generation,
+                      let encoded else { result(nil); return }
+                result(FlutterStandardTypedData(bytes: encoded))
+            }
+        }
     }
 
     private func readIndependent(_ args: [String: Any], result: @escaping FlutterResult) {

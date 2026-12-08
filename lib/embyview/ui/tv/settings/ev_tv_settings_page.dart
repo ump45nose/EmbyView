@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
@@ -61,36 +62,11 @@ class _EvTvSettingsPageState extends State<EvTvSettingsPage> {
   final ScrollController _paneScroll = ScrollController();
 
   EmbyViewServices? _boundServices;
-  StreamSubscription<LocalPreferences>? _prefsSub;
-  StreamSubscription<AccountSnapshot>? _accountsSub;
-  StreamSubscription<List<SeasonJob>>? _jobsSub;
+  SettingsLogic? _logic;
 
-  LocalPreferences _prefs = const LocalPreferences();
-  AccountSnapshot _account = const AccountSnapshot(phase: AccountPhase.signedOut);
-  List<ZoneTile> _zoneTiles = const [];
-  Map<String, ZoneTile> _tilesById = const {};
-  ZoneFacets? _zoneFacets;
-  Set<SecretKind> _secrets = const {};
-  bool _loadingSecrets = true, _secretsLoaded = false, _loadingUsage = false;
-  MediaFolderStatus? _mediaStatus;
-  AiUsage? _aiUsage;
-  List<SeasonJob> _aiJobs = const [];
   bool _zoneEditorOpen = false;
   ZonePreference? _editingZone;
   Object? _zoneModalToken;
-  String? _notice, _error;
-
-  bool get _hasMissingSecrets =>
-      _secretsLoaded &&
-      ((_prefs.subtitleSources.contains(SubtitleSource.assrt) && !_secrets.contains(SecretKind.assrt)) ||
-          (_prefs.subtitleSources.contains(SubtitleSource.openSubtitles) && !_secrets.contains(SecretKind.openSubtitles)));
-
-  List<ZonePreference> get _displayedZones => _prefs.zones.isNotEmpty
-      ? _prefs.zones
-      : [
-          for (final t in _zoneTiles)
-            ZonePreference(id: t.id, name: t.name, iconKey: t.iconKey, colorSlot: t.colorSlot, rule: ZoneRule.library(t.id), custom: false),
-        ];
 
   @override
   void initState() {
@@ -121,131 +97,27 @@ class _EvTvSettingsPageState extends State<EvTvSettingsPage> {
 
   void _bind(EmbyViewServices services) {
     _boundServices = services;
-    unawaited(_prefsSub?.cancel());
-    unawaited(_accountsSub?.cancel());
-    unawaited(_jobsSub?.cancel());
-    _prefs = services.preferences.current;
-    _account = services.accounts.snapshot;
-    _mediaStatus = _prefs.mediaFolder;
-    _secrets = const {};
-    _loadingSecrets = true;
-    _secretsLoaded = false;
-    _aiUsage = null;
-    _aiJobs = const [];
-
-    _prefsSub = services.preferences.changes.listen((next) {
-      if (!mounted || !identical(_boundServices, services)) return;
-      final budgetChanged = _prefs.monthlyBudgetMicros != next.monthlyBudgetMicros;
-      final zonesChanged = _prefs.zones.length != next.zones.length;
-      setState(() {
-        _prefs = next;
-        _mediaStatus = next.mediaFolder;
-      });
-      if (budgetChanged) unawaited(_refreshUsage(services));
-      if (zonesChanged) unawaited(_refreshZones(services));
-    });
-    _accountsSub = services.accounts.changes.listen((next) {
-      if (mounted && identical(_boundServices, services)) setState(() => _account = next);
-    });
-    if (services.subtitles != null) {
-      _jobsSub = services.subtitles!.jobs.listen((jobs) { if (mounted && identical(_boundServices, services)) setState(() => _aiJobs = jobs); });
-    }
-    unawaited(_refreshSecrets(services));
-    unawaited(_refreshMediaFolder(services));
-    unawaited(_refreshZones(services));
-    unawaited(_refreshUsage(services));
-  }
-
-  Future<void> _refreshSecrets(EmbyViewServices services) async {
-    try {
-      final s = await services.preferences.configuredSecrets();
-      if (mounted && identical(_boundServices, services)) {
-        setState(() {
-          _secrets = s;
-          _loadingSecrets = false;
-          _secretsLoaded = true;
-        });
-      }
-    } catch (_) {
-      if (mounted && identical(_boundServices, services)) {
-        setState(() {
-          _loadingSecrets = false;
-          _secretsLoaded = true;
-        });
-      }
-    }
-  }
-
-  Future<void> _refreshMediaFolder(EmbyViewServices services) async {
-    try {
-      final st = await services.preferences.mediaFolderStatus();
-      if (mounted && identical(_boundServices, services)) setState(() => _mediaStatus = st);
-    } catch (_) {}
-  }
-
-  Future<void> _refreshZones(EmbyViewServices services) async {
-    final data = services.data;
-    if (data == null) return;
-    try {
-      final tiles = await data.zones();
-      if (mounted && identical(_boundServices, services)) {
-        setState(() {
-          _zoneTiles = tiles;
-          _tilesById = {for (final t in tiles) t.id: t};
-        });
-      }
-    } catch (_) {}
-    try {
-      final facets = await data.customZoneFacets();
-      if (mounted && identical(_boundServices, services)) setState(() => _zoneFacets = facets);
-    } catch (_) {}
-  }
-
-  Future<void> _refreshUsage(EmbyViewServices services) async {
-    final subs = services.subtitles;
-    if (subs == null) return;
-    if (mounted) setState(() => _loadingUsage = true);
-    try {
-      final u = await subs.usage();
-      if (mounted && identical(_boundServices, services)) {
-        setState(() {
-          _aiUsage = u;
-          _loadingUsage = false;
-        });
-      }
-    } catch (_) { if (mounted && identical(_boundServices, services)) setState(() => _loadingUsage = false); }
-  }
-
-  Future<bool> _guard(Future<void> Function() action, {String? successNotice}) async {
-    if (mounted) {
-      setState(() {
-        _error = null;
-        _notice = null;
-      });
-    }
-    try {
-      await action();
-      if (mounted && successNotice != null) setState(() => _notice = successNotice);
-      return true;
-    } catch (e) {
-      if (mounted) setState(() => _error = e is EmbyViewFailure ? e.reason : '操作失败，请重试。');
-      return false;
-    }
+    _logic?.dispose();
+    final logic = SettingsLogic(services: services, actionNotices: true);
+    _logic = logic;
+    unawaited(logic.load());
   }
 
   Future<bool> _saveSecret(SecretKind kind, String? value) async {
-    final services = _boundServices;
-    if (services == null) return false;
-    final clear = value == null || value.isEmpty;
-    return _guard(() async {
-      await services.preferences.setSecret(kind, clear ? null : value);
-      await _refreshSecrets(services);
-    }, successNotice: clear ? '已从本机钥匙串清除密钥' : '已保存密钥到本机钥匙串');
+    final logic = _logic;
+    if (logic == null) return false;
+    final clear = value == null || value.trim().isEmpty;
+    return logic.saveSecret(
+      kind,
+      clear ? null : value,
+      editingOrigin: logic.state.translationOrigin,
+    );
   }
 
   void _selectSection(EvTvSettingsSection next) {
     if (_section != next) {
-      setState(() { _section = next; _error = null; _notice = null; });
+      _logic?.clearNotice();
+      setState(() => _section = next);
       if (_paneScroll.hasClients) _paneScroll.jumpTo(0);
     }
   }
@@ -343,32 +215,10 @@ class _EvTvSettingsPageState extends State<EvTvSettingsPage> {
     });
   }
 
-  Future<void> _moveZone(int index, int delta) async {
-    final services = _boundServices;
-    if (services == null) return;
-    final list = _displayedZones, target = index + delta;
-    if (index < 0 || index >= list.length || target < 0 || target >= list.length) return;
-    final ids = [for (final z in list) z.id];
-    ids.insert(target, ids.removeAt(index));
-    await _guard(() async {
-      await services.preferences.reorderZones(ids);
-      await _refreshZones(services);
-    }, successNotice: '已更新分区顺序');
-  }
-
-  Future<void> _resetZones() async {
-    final services = _boundServices;
-    if (services == null) return;
-    await _guard(() async {
-      await services.preferences.resetZones();
-      await _refreshZones(services);
-    }, successNotice: '已恢复默认分区');
-  }
-
   @override
   void dispose() {
     FocusManager.instance.removeListener(_onFocusChanged);
-    unawaited(_prefsSub?.cancel()); unawaited(_accountsSub?.cancel()); unawaited(_jobsSub?.cancel());
+    _logic?.dispose();
     for (final n in _navNodes.values) { n.dispose(); }
     _paneScroll.dispose(); _paneScope.dispose(); _zoneAddNode.dispose(); super.dispose();
   }
@@ -377,94 +227,103 @@ class _EvTvSettingsPageState extends State<EvTvSettingsPage> {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvTvScale.of(context), scope = EvTvScope.of(context);
     final services = _boundServices ?? scope.services;
-    return ColoredBox(
-      key: const Key('ev_tv_settings_page'), color: theme.bg,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (!theme.isPaper)
-            const Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    center: Alignment(-0.28, -0.52),
-                    radius: 1.32,
-                    colors: [Color(0xFF26201B), Color(0xFF161313), Color(0xFF0E0E11)],
-                    stops: [0.0, 0.54, 1.0],
-                  ),
-                ),
-              ),
-            ),
-          Padding(
-            padding: EdgeInsets.fromLTRB(scale.safeHorizontal, scale.dp(132), scale.safeHorizontal, 0),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(width: scale.dp(370), child: _buildSidebar(theme, scale, scope)), SizedBox(width: scale.dp(64)),
-                Expanded(
-                  child: FocusScope(
-                    node: _paneScope,
-                    onKeyEvent: (_, e) {
-                      if (EvTvGamepadMapper.isTextInputFocused()) return KeyEventResult.ignored;
-                      final a = EvTvGamepadMapper.resolveEvent(e);
-                      if (a == EvTvAction.left) {
-                        final moved = FocusManager.instance.primaryFocus?.focusInDirection(TraversalDirection.left) ?? false;
-                        final stillInside = _paneScope.hasFocus && FocusManager.instance.primaryFocus != _paneScope;
-                        if (!moved || !stillInside) _focusActiveNav();
-                        return KeyEventResult.handled;
-                      }
-                      if (a == EvTvAction.up) {
-                        if (!_movePaneVertical(scale, down: false)) {
-                          if (_paneScroll.hasClients && _paneScroll.offset > 1) {
-                            final next = (_paneScroll.offset - scale.dp(280)).clamp(0.0, _paneScroll.position.maxScrollExtent);
-                            unawaited(_paneScroll.animateTo(next, duration: EvDurations.fast, curve: EvCurves.out));
-                          } else { scope.requestTopBarFocus(); }
-                        }
-                        return KeyEventResult.handled;
-                      }
-                      if (a == EvTvAction.down) {
-                        if (!_movePaneVertical(scale, down: true) && _paneScroll.hasClients && _paneScroll.offset < _paneScroll.position.maxScrollExtent - 1) {
-                          final next = (_paneScroll.offset + scale.dp(280)).clamp(0.0, _paneScroll.position.maxScrollExtent);
-                          unawaited(_paneScroll.animateTo(next, duration: EvDurations.fast, curve: EvCurves.out));
-                        }
-                        return KeyEventResult.handled;
-                      }
-                      return KeyEventResult.ignored;
-                    },
-                    child: SingleChildScrollView(
-                      key: ValueKey('ev_tv_settings_scroll_${_section.name}'), controller: _paneScroll, padding: EdgeInsets.only(bottom: scale.dp(96)),
-                      child: AnimatedSwitcher(
-                        duration: EvDurations.fast, switchInCurve: EvCurves.out, switchOutCurve: EvCurves.out,
-                        child: Column(
-                          key: ValueKey(_section), crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (_error != null) _banner(theme, scale, _error!, isError: true),
-                            if (_notice != null && _error == null) _banner(theme, scale, _notice!, isError: false), _buildPane(services, scope),
-                          ],
-                        ),
+    final logic = _logic!;
+    return ListenableBuilder(
+      listenable: logic,
+      builder: (context, _) {
+        final state = logic.state;
+        return ColoredBox(
+          key: const Key('ev_tv_settings_page'), color: theme.bg,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (!theme.isPaper)
+                const Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        center: Alignment(-0.28, -0.52),
+                        radius: 1.32,
+                        colors: [Color(0xFF26201B), Color(0xFF161313), Color(0xFF0E0E11)],
+                        stops: [0.0, 0.54, 1.0],
                       ),
                     ),
                   ),
                 ),
-              ],
-            ),
-          ),
-          if (_zoneEditorOpen)
-            Positioned.fill(
-              child: EvTvZoneEditorOverlay(
-                services: services, initialZone: _editingZone, initialFacets: _zoneFacets,
-                zoneTotal: _editingZone != null ? _tilesById[_editingZone!.id]?.total : null,
-                zoneUnit: _editingZone != null ? (_tilesById[_editingZone!.id]?.unit ?? '部') : '部', onClose: _closeZoneEditor,
+              Padding(
+                padding: EdgeInsets.fromLTRB(scale.safeHorizontal, scale.dp(132), scale.safeHorizontal, 0),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(width: scale.dp(370), child: _buildSidebar(theme, scale, scope, state)), SizedBox(width: scale.dp(64)),
+                    Expanded(
+                      child: FocusScope(
+                        node: _paneScope,
+                        onKeyEvent: (_, e) {
+                          if (EvTvGamepadMapper.isTextInputFocused()) return KeyEventResult.ignored;
+                          final a = EvTvGamepadMapper.resolveEvent(e);
+                          if (a == EvTvAction.left) {
+                            final moved = FocusManager.instance.primaryFocus?.focusInDirection(TraversalDirection.left) ?? false;
+                            final stillInside = _paneScope.hasFocus && FocusManager.instance.primaryFocus != _paneScope;
+                            if (!moved || !stillInside) _focusActiveNav();
+                            return KeyEventResult.handled;
+                          }
+                          if (a == EvTvAction.up) {
+                            if (!_movePaneVertical(scale, down: false)) {
+                              if (_paneScroll.hasClients && _paneScroll.offset > 1) {
+                                final next = (_paneScroll.offset - scale.dp(280)).clamp(0.0, _paneScroll.position.maxScrollExtent);
+                                unawaited(_paneScroll.animateTo(next, duration: EvDurations.fast, curve: EvCurves.out));
+                              } else { scope.requestTopBarFocus(); }
+                            }
+                            return KeyEventResult.handled;
+                          }
+                          if (a == EvTvAction.down) {
+                            if (!_movePaneVertical(scale, down: true) && _paneScroll.hasClients && _paneScroll.offset < _paneScroll.position.maxScrollExtent - 1) {
+                              final next = (_paneScroll.offset + scale.dp(280)).clamp(0.0, _paneScroll.position.maxScrollExtent);
+                              unawaited(_paneScroll.animateTo(next, duration: EvDurations.fast, curve: EvCurves.out));
+                            }
+                            return KeyEventResult.handled;
+                          }
+                          return KeyEventResult.ignored;
+                        },
+                        child: SingleChildScrollView(
+                          key: ValueKey('ev_tv_settings_scroll_${_section.name}'), controller: _paneScroll, padding: EdgeInsets.only(bottom: scale.dp(96)),
+                          child: AnimatedSwitcher(
+                            duration: EvDurations.fast, switchInCurve: EvCurves.out, switchOutCurve: EvCurves.out,
+                            child: Column(
+                              key: ValueKey(_section), crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (state.error != null) _banner(theme, scale, state.error!, isError: true),
+                                if (state.notice != null && state.error == null) _banner(theme, scale, state.notice!, isError: false),
+                                _buildPane(services, scope, logic, state),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-        ],
-      ),
+              if (_zoneEditorOpen)
+                Positioned.fill(
+                  child: EvTvZoneEditorOverlay(
+                    logic: logic, voice: services.voice, initialZone: _editingZone,
+                    zoneTotal: _editingZone != null ? state.tilesById[_editingZone!.id]?.total : null,
+                    zoneUnit: _editingZone != null ? (state.tilesById[_editingZone!.id]?.unit ?? '部') : '部',
+                    onClose: _closeZoneEditor,
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 
-  Widget _buildSidebar(EvTheme theme, EvTvScale scale, EvTvScope scope) {
+  Widget _buildSidebar(EvTheme theme, EvTvScale scale, EvTvScope scope, SettingsState state) {
     final tokens = EvTvTokens.of(context);
-    final profile = _account.current;
+    final profile = state.account.current;
     final cardBg = theme.isPaper ? const Color(0xFFFFFFFF) : theme.fill;
     return Column(
       key: const Key('ev_tv_settings_nav'), crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -555,7 +414,7 @@ class _EvTvSettingsPageState extends State<EvTvSettingsPage> {
                                   ),
                                 ),
                               ),
-                              if (sec == EvTvSettingsSection.keys && _hasMissingSecrets)
+                              if (sec == EvTvSettingsSection.keys && state.hasMissingSecrets)
                                 Container(
                                   key: const Key('ev_tv_settings_keys_warn_dot'), width: scale.dp(12), height: scale.dp(12),
                                   decoration: BoxDecoration(color: evTvErrorColor(theme), shape: BoxShape.circle),
@@ -586,42 +445,41 @@ class _EvTvSettingsPageState extends State<EvTvSettingsPage> {
     );
   }
 
-  Widget _buildPane(EmbyViewServices services, EvTvScope scope) => switch (_section) {
+  Widget _buildPane(EmbyViewServices services, EvTvScope scope, SettingsLogic logic, SettingsState state) => switch (_section) {
     EvTvSettingsSection.account => EvTvAccountSettingsPane(
-      services: services, snapshot: _account, prefs: _prefs, visibleZoneCount: _displayedZones.length, onGuard: _guard,
-      onOpenUsers: widget.onOpenUsers ?? () => scope.nav.push(const EvTvUsersRoute()), onSignOut:
-          widget.onSignOut ??
-          () => unawaited(
-            _guard(() async {
-              await services.accounts.signOut();
-              if (mounted) scope.nav.push(const EvTvLoginRoute(initialStep: 'users'));
-            }),
-          ),
+      logic: logic, voice: services.voice, snapshot: state.account, prefs: state.prefs, visibleZoneCount: state.displayedZones.length,
+      onOpenUsers: widget.onOpenUsers ?? () => scope.nav.push(const EvTvUsersRoute()),
+      onSignOut: widget.onSignOut ??
+          () => unawaited(() async {
+            if (await logic.signOut() && mounted) {
+              scope.nav.push(const EvTvLoginRoute(initialStep: 'users'));
+            }
+          }()),
       onSwitchServer: () => scope.nav.push(const EvTvLoginRoute(initialStep: 'server')), onFallbackFocus: _focusActiveNav,
-    ), EvTvSettingsSection.look => EvTvLookSettingsPane(services: services, prefs: _prefs, onGuard: _guard),
+    ),
+    EvTvSettingsSection.look => EvTvLookSettingsPane(logic: logic, prefs: state.prefs),
     EvTvSettingsSection.zones => EvTvZonesSettingsPane(
-      zones: _displayedZones, tilesById: _tilesById, facets: _zoneFacets, onMoveZone: (i, d) => unawaited(_moveZone(i, d)),
-      onEditZone: _openZoneEditor, onAddZone: () => _openZoneEditor(null), onResetZones: () => unawaited(_resetZones()),
+      zones: state.displayedZones, tilesById: state.tilesById, facets: state.facets,
+      onMoveZone: (i, d) => unawaited(logic.moveZone(i, d)),
+      onEditZone: _openZoneEditor, onAddZone: () => _openZoneEditor(null), onResetZones: () => unawaited(logic.resetZones()),
       addButtonFocusNode: _zoneAddNode,
-    ), EvTvSettingsSection.play => EvTvPlaySettingsPane(services: services, prefs: _prefs, onGuard: _guard),
-    EvTvSettingsSection.immersion => EvTvImmersionSettingsPane(services: services, prefs: _prefs, onGuard: _guard),
+    ),
+    EvTvSettingsSection.play => EvTvPlaySettingsPane(logic: logic, prefs: state.prefs),
+    EvTvSettingsSection.immersion => EvTvImmersionSettingsPane(logic: logic, prefs: state.prefs),
     EvTvSettingsSection.subs => EvTvSubtitlesSettingsPane(
-      services: services, prefs: _prefs, mediaStatus: _mediaStatus ?? _prefs.mediaFolder, onGuard: _guard,
-      onStatusChanged: (st) { if (mounted) setState(() => _mediaStatus = st); },
+      logic: logic, voice: services.voice, prefs: state.prefs, mediaStatus: state.mediaStatus,
     ),
     EvTvSettingsSection.ai => EvTvAiSettingsPane(
-      services: services, prefs: _prefs, configuredSecrets: _secrets, loadingSecrets: _loadingSecrets, usage: _aiUsage, loadingUsage: _loadingUsage,
-      jobs: _aiJobs, onGuard: _guard, onSaveSecret: _saveSecret,
-      onCancelJob: (id) async {
-        final subs = services.subtitles;
-        if (subs == null) return;
-        await _guard(() => subs.cancelJob(id), successNotice: '已取消批量任务');
-      }, onFallbackFocus: _focusActiveNav,
+      logic: logic, voice: services.voice, subtitlesAvailable: services.subtitles != null,
+      prefs: state.prefs, configuredSecrets: state.configuredSecrets, loadingSecrets: state.loadingSecrets,
+      usage: state.usage, loadingUsage: state.loadingUsage, jobs: state.jobs, onSaveSecret: _saveSecret,
+      onCancelJob: (id) async { await logic.cancelJob(id); }, onFallbackFocus: _focusActiveNav,
     ),
     EvTvSettingsSection.keys => EvTvKeysSettingsPane(
-      services: services, configuredSecrets: _secrets, loadingSecrets: _loadingSecrets, onSaveSecret: _saveSecret,
+      voice: services.voice, configuredSecrets: state.configuredSecrets, loadingSecrets: state.loadingSecrets, onSaveSecret: _saveSecret,
     ),
     EvTvSettingsSection.about => EvTvAboutSettingsPane(
+      state: state,
       showGamepadGuide: services.host?.gamepadPrimary == true,
       onOpenGamepadGuide: widget.onOpenGamepadGuide ??
           () => context.findAncestorStateOfType<EvTvShellHostState>()?.openGamepadGuide(),

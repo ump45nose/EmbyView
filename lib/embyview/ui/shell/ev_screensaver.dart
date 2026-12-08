@@ -5,6 +5,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shell/shell_saver_logic.dart';
 import 'package:moonfin/embyview/ui/shelf/ev_artwork.dart';
 import 'package:moonfin/embyview/ui/shell/ev_player.dart';
 import 'package:moonfin/embyview/ui/shell/ev_scope.dart';
@@ -12,42 +13,6 @@ import 'package:moonfin/embyview/ui/stage/immersion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
-
-/// Screensaver slide sourced from [EmbyViewData] (same priority order as TV).
-@immutable
-class EvScreensaverSlide {
-  const EvScreensaverSlide({required this.itemId, required this.title, required this.backdropPlan, this.logo});
-  final String itemId, title;
-  final ArtworkPlan backdropPlan;
-  final ArtworkRef? logo;
-}
-
-ArtworkPlan _backdropPlan(MediaCard c) {
-  List<ArtworkLayer> clean(List<ArtworkLayer> ls) => [for (final l in ls) ArtworkLayer(source: l.source, fit: ArtworkFit.cover, blurred: l.blurred)];
-  if (c.art.stage.layers.isNotEmpty) return ArtworkPlan(layers: clean(c.art.stage.layers), fallbackColor: c.art.stage.fallbackColor);
-  if (c.art.backdrops.isNotEmpty) return ArtworkPlan(layers: [for (final b in c.art.backdrops) ArtworkLayer(source: b, fit: ArtworkFit.cover)], fallbackColor: c.art.stage.fallbackColor);
-  if (c.art.landscape.layers.isNotEmpty) return ArtworkPlan(layers: clean(c.art.landscape.layers), fallbackColor: c.art.landscape.fallbackColor);
-  return ArtworkPlan(fallbackColor: c.art.stage.fallbackColor);
-}
-
-/// Builds Mac screensaver slides from [HomeData], matching TV content source.
-List<EvScreensaverSlide> evBuildScreensaverSlides(HomeData data) {
-  final seen = <String>{}, out = <EvScreensaverSlide>[];
-  void add(MediaCard c) {
-    if (out.length >= 24 || !seen.add(c.id)) return;
-    final plan = _backdropPlan(c);
-    if (plan.layers.isEmpty) return;
-    out.add(EvScreensaverSlide(itemId: c.id, title: c.seriesName?.isNotEmpty == true ? c.seriesName! : c.title, backdropPlan: plan, logo: c.art.logo));
-  }
-  for (final r in data.continueWatching) { add(r.card); }
-  for (final rec in data.recommendations) { add(rec.card); }
-  for (final s in [data.recentMovies, data.anime, data.series, data.documentaries, data.collections]) {
-    if (s == null) continue;
-    for (final c in s.items) { add(c); if (out.length >= 24) break; }
-    if (out.length >= 24) break;
-  }
-  return List<EvScreensaverSlide>.unmodifiable(out);
-}
 
 const _kWhite = Color(0xFFFFFFFF);
 const _kClockShadow = [Shadow(offset: Offset(0, 3), blurRadius: 14, color: Color.fromRGBO(0, 0, 0, 0.52))];
@@ -82,8 +47,8 @@ const _kLogoSpotShadow = IgnorePointer(
 );
 
 class _EvScreensaverView extends StatefulWidget {
-  const _EvScreensaverView({required this.slides, required this.clock, required this.cycleDuration});
-  final List<EvScreensaverSlide> slides;
+  const _EvScreensaverView({required this.logic, required this.clock, required this.cycleDuration});
+  final ShellSaverLogic logic;
   final DateTime Function() clock;
   final Duration cycleDuration;
   @override
@@ -94,7 +59,6 @@ class _EvScreensaverViewState extends State<_EvScreensaverView> with SingleTicke
   late final AnimationController _kenBurns = AnimationController(vsync: this, duration: EvDurations.kenBurns);
   late DateTime _now = widget.clock();
   Timer? _clockTimer, _cycleTimer;
-  int _index = 0;
   bool _motionDisabled = false;
 
   @override
@@ -118,13 +82,12 @@ class _EvScreensaverViewState extends State<_EvScreensaverView> with SingleTicke
   @override
   void didUpdateWidget(_EvScreensaverView old) {
     super.didUpdateWidget(old);
-    if (widget.slides.isEmpty || _index >= widget.slides.length) _index = 0;
     if (old.cycleDuration != widget.cycleDuration) _restartCycle();
   }
 
   void _restartCycle() {
     _cycleTimer?.cancel();
-    _cycleTimer = Timer.periodic(widget.cycleDuration, (_) { if (mounted && widget.slides.length > 1) setState(() => _index = (_index + 1) % widget.slides.length); });
+    _cycleTimer = Timer.periodic(widget.cycleDuration, (_) { if (mounted) widget.logic.advance(); });
   }
 
   @override
@@ -133,98 +96,103 @@ class _EvScreensaverViewState extends State<_EvScreensaverView> with SingleTicke
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvScale.of(context);
-    final slide = widget.slides.isNotEmpty ? widget.slides[_index % widget.slides.length] : null;
     final time = '${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}';
-    Widget titleOf(EvScreensaverSlide s) => Text(
+    Widget titleOf(ShellSaverSlide s) => Text(
       s.title, key: const Key('ev_screensaver_title'), maxLines: 1, overflow: TextOverflow.ellipsis,
       style: theme.displayStyle(scale.font(2.5), color: _kWhite, height: 1.12).copyWith(shadows: _kTitleShadow),
     );
-    return ColoredBox(
-      key: const Key('ev_screensaver'), color: const Color(0xFF09090B),
-      child: Stack(fit: StackFit.expand, children: [
-        if (slide != null)
-          Positioned.fill(
-            child: AnimatedSwitcher(
-              key: const Key('ev_screensaver_switcher'),
-              duration: _motionDisabled ? Duration.zero : EvDurations.crossfade,
-              switchInCurve: EvCurves.soft,
-              switchOutCurve: EvCurves.soft,
-              child: Stack(
-                key: ValueKey('ev_saver_slide_${slide.itemId}'),
-                fit: StackFit.expand,
-                children: [
-                  AnimatedBuilder(
-                    animation: _kenBurns,
-                    builder: (_, child) {
-                      final t = _motionDisabled ? 0.0 : Curves.easeInOut.transform(_kenBurns.value);
-                      return Transform.scale(scale: 1.04 + 0.08 * t, child: FractionalTranslation(translation: Offset(-0.015 + 0.03 * t, 0), child: child));
-                    },
-                    child: RepaintBoundary(child: SizedBox.expand(child: EvArtwork(plan: slide.backdropPlan, overrideFit: BoxFit.cover, animateFade: false, showFallbackTitle: false))),
-                  ),
-                  _kLogoSpotShadow,
-                  Positioned(
-                    key: const Key('ev_screensaver_caption'), left: scale.gutter, bottom: scale.rem(6.0),
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: scale.vw(58).clamp(320.0, 960.0)),
-                      child: slide.logo != null
-                          ? ConstrainedBox(
-                              constraints: BoxConstraints(maxWidth: scale.rem(23.75), maxHeight: scale.rem(6.5)),
-                              child: Stack(
-                                alignment: Alignment.bottomLeft,
-                                children: [
-                                  ExcludeSemantics(
-                                    child: IgnorePointer(
-                                      child: Transform.translate(
-                                        offset: const Offset(0, 2),
-                                        child: ImageFiltered(
-                                          imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                                          child: ColorFiltered(
-                                            colorFilter: const ColorFilter.mode(Color.fromRGBO(0, 0, 0, 0.50), BlendMode.srcIn),
-                                            child: Image(image: slide.logo!.image, fit: BoxFit.contain, alignment: Alignment.bottomLeft, filterQuality: FilterQuality.low, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+    return ListenableBuilder(
+      listenable: widget.logic,
+      builder: (context, _) {
+        final slide = widget.logic.state.current;
+        return ColoredBox(
+          key: const Key('ev_screensaver'), color: const Color(0xFF09090B),
+          child: Stack(fit: StackFit.expand, children: [
+            if (slide != null)
+              Positioned.fill(
+                child: AnimatedSwitcher(
+                  key: const Key('ev_screensaver_switcher'),
+                  duration: _motionDisabled ? Duration.zero : EvDurations.crossfade,
+                  switchInCurve: EvCurves.soft,
+                  switchOutCurve: EvCurves.soft,
+                  child: Stack(
+                    key: ValueKey('ev_saver_slide_${slide.itemId}'),
+                    fit: StackFit.expand,
+                    children: [
+                      AnimatedBuilder(
+                        animation: _kenBurns,
+                        builder: (_, child) {
+                          final t = _motionDisabled ? 0.0 : Curves.easeInOut.transform(_kenBurns.value);
+                          return Transform.scale(scale: 1.04 + 0.08 * t, child: FractionalTranslation(translation: Offset(-0.015 + 0.03 * t, 0), child: child));
+                        },
+                        child: RepaintBoundary(child: SizedBox.expand(child: EvArtwork(plan: slide.backdropPlan, overrideFit: BoxFit.cover, animateFade: false, showFallbackTitle: false))),
+                      ),
+                      _kLogoSpotShadow,
+                      Positioned(
+                        key: const Key('ev_screensaver_caption'), left: scale.gutter, bottom: scale.rem(6.0),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: scale.vw(58).clamp(320.0, 960.0)),
+                          child: slide.logo != null
+                              ? ConstrainedBox(
+                                  constraints: BoxConstraints(maxWidth: scale.rem(23.75), maxHeight: scale.rem(6.5)),
+                                  child: Stack(
+                                    alignment: Alignment.bottomLeft,
+                                    children: [
+                                      ExcludeSemantics(
+                                        child: IgnorePointer(
+                                          child: Transform.translate(
+                                            offset: const Offset(0, 2),
+                                            child: ImageFiltered(
+                                              imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                                              child: ColorFiltered(
+                                                colorFilter: const ColorFilter.mode(Color.fromRGBO(0, 0, 0, 0.50), BlendMode.srcIn),
+                                                child: Image(image: slide.logo!.image, fit: BoxFit.contain, alignment: Alignment.bottomLeft, filterQuality: FilterQuality.low, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       ),
-                                    ),
+                                      Image(key: const Key('ev_screensaver_logo'), image: slide.logo!.image, fit: BoxFit.contain, alignment: Alignment.bottomLeft, filterQuality: FilterQuality.medium, errorBuilder: (_, _, _) => titleOf(slide)),
+                                    ],
                                   ),
-                                  Image(key: const Key('ev_screensaver_logo'), image: slide.logo!.image, fit: BoxFit.contain, alignment: Alignment.bottomLeft, filterQuality: FilterQuality.medium, errorBuilder: (_, _, _) => titleOf(slide)),
-                                ],
-                              ),
-                            )
-                          : titleOf(slide),
+                                )
+                              : titleOf(slide),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            Positioned(
+              key: const Key('ev_screensaver_clock'), right: scale.gutter, top: scale.rem(3.5),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned.fill(
+                    child: ExcludeSemantics(
+                      child: IgnorePointer(
+                        child: FractionalTranslation(
+                          translation: const Offset(-0.15, 0.0),
+                          child: Transform.scale(scaleX: 1.9, scaleY: 2.2, child: _kClockVignette),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Text(
+                    time,
+                    style: theme.displayStyle(scale.font(5.5), color: _kWhite, height: 1.0).copyWith(
+                      fontWeight: FontWeight.w200,
+                      letterSpacing: -scale.rem(0.12),
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                      shadows: _kClockShadow,
                     ),
                   ),
                 ],
               ),
             ),
-          ),
-        Positioned(
-          key: const Key('ev_screensaver_clock'), right: scale.gutter, top: scale.rem(3.5),
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Positioned.fill(
-                child: ExcludeSemantics(
-                  child: IgnorePointer(
-                    child: FractionalTranslation(
-                      translation: const Offset(-0.15, 0.0),
-                      child: Transform.scale(scaleX: 1.9, scaleY: 2.2, child: _kClockVignette),
-                    ),
-                  ),
-                ),
-              ),
-              Text(
-                time,
-                style: theme.displayStyle(scale.font(5.5), color: _kWhite, height: 1.0).copyWith(
-                  fontWeight: FontWeight.w200,
-                  letterSpacing: -scale.rem(0.12),
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                  shadows: _kClockShadow,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ]),
+          ]),
+        );
+      },
     );
   }
 }
@@ -248,25 +216,32 @@ class EvScreensaverHost extends StatefulWidget {
 }
 
 class _EvScreensaverHostState extends State<EvScreensaverHost> {
-  IdleService? _boundIdle;
-  StreamSubscription<IdleSnapshot>? _idleSub;
-  StreamSubscription<AccountSnapshot>? _accountsSub;
-  bool _reportedModal = false, _isCurrentRoute = true, _saverActive = false;
+  late ShellSaverLogic _logic;
+  bool _isCurrentRoute = true, _wasActive = false;
   FocusNode? _preSaverFocus;
   LogicalKeyboardKey? _swallowKeyUp;
   Offset? _lastHoverPos;
-  List<EvScreensaverSlide> _slides = const [];
-  int _loadToken = 0;
 
   bool get _modalBlocked => widget.modalBlocked || (widget.shell?.hasModalBlock ?? false) || (widget.shell?.shortcutsOpen ?? false) || (!_isCurrentRoute && !EvPlayer.isOpening);
+  bool get _saverActive => _logic.state.active;
 
   @override
   void initState() {
     super.initState();
     widget.shell?..addListener(_syncModal)..modalBlockListenable.addListener(_syncModal);
     HardwareKeyboard.instance.addHandler(_onKey);
-    _attach(widget.services);
+    _logic = _createLogic();
+    _logic.addListener(_onLogicChanged);
+    _syncModal();
+    if (_logic.state.active) {
+      _handleActivated();
+    }
   }
+
+  ShellSaverLogic _createLogic() => ShellSaverLogic(
+    services: widget.services,
+    cache: widget.shell?.homeCache,
+  );
 
   @override
   void didChangeDependencies() {
@@ -282,40 +257,53 @@ class _EvScreensaverHostState extends State<EvScreensaverHost> {
       old.shell?..removeListener(_syncModal)..modalBlockListenable.removeListener(_syncModal)..setScreensaverActive(false);
       widget.shell?..addListener(_syncModal)..modalBlockListenable.addListener(_syncModal)..setScreensaverActive(_saverActive);
     }
-    if (old.services.sessionId != widget.services.sessionId || !identical(old.services.data, widget.services.data)) {
-      _clearAccount(); _attach(widget.services);
-    } else if (!identical(old.services, widget.services) || !identical(old.services.idle, widget.services.idle)) {
-      _attach(widget.services);
+    if (!identical(old.services, widget.services) ||
+        old.services.sessionId != widget.services.sessionId ||
+        !identical(old.shell?.homeCache, widget.shell?.homeCache)) {
+      if (old.services.sessionId != widget.services.sessionId) {
+        _preSaverFocus = null;
+        _swallowKeyUp = null;
+      }
+      _logic.removeListener(_onLogicChanged);
+      _logic.dispose();
+      _wasActive = false;
+      _logic = _createLogic();
+      _logic.addListener(_onLogicChanged);
+      _syncModal();
+      if (_logic.state.active) {
+        _handleActivated();
+      } else {
+        widget.shell?.setScreensaverActive(false);
+      }
+      return;
     }
     _syncModal();
   }
 
-  void _attach(EmbyViewServices svc) {
-    unawaited(_idleSub?.cancel()); unawaited(_accountsSub?.cancel());
-    _idleSub = _accountsSub = null;
-    if (!identical(_boundIdle, svc.idle)) {
-      if (_reportedModal) { _boundIdle?.setBlocked(IdleBlock.modal, false); _reportedModal = false; }
-      _boundIdle = svc.idle;
-    }
-    _accountsSub = svc.accounts.changes.listen((s) {
-      if (s.phase == AccountPhase.switching || s.phase == AccountPhase.signedOut || s.phase == AccountPhase.choosing ||
-          (s.sessionId != null && widget.services.sessionId != null && s.sessionId != widget.services.sessionId)) { _clearAccount(); }
-    });
-    final idle = svc.idle;
-    if (idle != null) { _idleSub = idle.changes.listen(_onIdle); _syncModal(); _onIdle(idle.snapshot); }
-    else if (_saverActive) { _wake(notifyIdle: false); }
-  }
-
   void _syncModal() {
-    final next = _modalBlocked;
-    if (next == _reportedModal) return;
-    _reportedModal = next;
-    _boundIdle?.setBlocked(IdleBlock.modal, next);
+    _logic.setModalBlocked(_modalBlocked);
   }
 
-  void _clearAccount() {
-    ++_loadToken; _slides = const []; _preSaverFocus = null; _swallowKeyUp = null;
-    if (_saverActive) { _saverActive = false; widget.shell?.setScreensaverActive(false); _rebuild(); }
+  void _handleActivated() {
+    _preSaverFocus = FocusManager.instance.primaryFocus;
+    _wasActive = true;
+    widget.shell?.setScreensaverActive(true);
+    unawaited(widget.immersion?.stopAll());
+  }
+
+  void _onLogicChanged() {
+    if (!mounted) return;
+    final active = _logic.state.active;
+    if (active && !_wasActive) {
+      _handleActivated();
+      _rebuild();
+    } else if (!active && _wasActive) {
+      _wasActive = false;
+      _preSaverFocus = null;
+      _swallowKeyUp = null;
+      widget.shell?.setScreensaverActive(false);
+      _rebuild();
+    }
   }
 
   void _rebuild() {
@@ -327,41 +315,11 @@ class _EvScreensaverHostState extends State<EvScreensaverHost> {
     }
   }
 
-  void _onIdle(IdleSnapshot snap) {
-    if (!mounted) return;
-    if (snap.isIdle && !_saverActive) {
-      _preSaverFocus = FocusManager.instance.primaryFocus;
-      _saverActive = true;
-      widget.shell?.setScreensaverActive(true);
-      unawaited(widget.immersion?.stopAll());
-      _loadSlides(); _rebuild();
-    } else if (!snap.isIdle && _saverActive) {
-      _wake(notifyIdle: false);
-    }
-  }
-
-  void _loadSlides() {
-    final data = widget.services.data, sid = widget.services.sessionId;
-    if (data == null) { _slides = const []; return; }
-    final cached = widget.shell?.cachedHomeFor(sid, data);
-    if (cached != null) { final built = evBuildScreensaverSlides(cached); if (built.isNotEmpty) { _slides = built; return; } }
-    if (_slides.isNotEmpty) return;
-    final token = ++_loadToken;
-    unawaited(() async {
-      try {
-        final home = await data.home(seriesSort: widget.services.preferences.current.seriesSort);
-        if (!mounted || token != _loadToken || widget.services.sessionId != sid || !identical(widget.services.data, data)) return;
-        final built = evBuildScreensaverSlides(home);
-        if (built.isNotEmpty) setState(() => _slides = built);
-      } catch (_) {}
-    }());
-  }
-
   void _wake({bool notifyIdle = true, bool deferShellClear = false}) {
     if (!_saverActive) return;
-    final restore = _preSaverFocus; _preSaverFocus = null; _saverActive = false;
+    final restore = _preSaverFocus; _preSaverFocus = null; _wasActive = false;
     if (!deferShellClear) widget.shell?.setScreensaverActive(false);
-    if (notifyIdle) widget.services.idle?.activity();
+    _logic.wake(notifyIdle: notifyIdle);
     _rebuild();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -374,7 +332,7 @@ class _EvScreensaverHostState extends State<EvScreensaverHost> {
     if (!mounted || !_isCurrentRoute) return false;
     if (_swallowKeyUp != null && e is KeyUpEvent && e.logicalKey == _swallowKeyUp) { _swallowKeyUp = null; return true; }
     if (_saverActive) { if (e is KeyDownEvent || e is KeyRepeatEvent) { _swallowKeyUp = e.logicalKey; _wake(deferShellClear: true); } return true; }
-    if (e is KeyDownEvent || e is KeyRepeatEvent) widget.services.idle?.activity();
+    if (e is KeyDownEvent || e is KeyRepeatEvent) _logic.activity();
     return false;
   }
 
@@ -382,12 +340,12 @@ class _EvScreensaverHostState extends State<EvScreensaverHost> {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onKey);
     widget.shell?..removeListener(_syncModal)..modalBlockListenable.removeListener(_syncModal)..setScreensaverActive(false);
-    if (_reportedModal) { _boundIdle?.setBlocked(IdleBlock.modal, false); _reportedModal = false; }
-    unawaited(_idleSub?.cancel()); unawaited(_accountsSub?.cancel());
+    _logic.removeListener(_onLogicChanged);
+    _logic.dispose();
     super.dispose();
   }
 
-  void _onPointer() => _saverActive ? _wake() : widget.services.idle?.activity();
+  void _onPointer() => _saverActive ? _wake() : _logic.activity();
 
   void _onHover(PointerHoverEvent e) {
     final prev = _lastHoverPos; _lastHoverPos = e.position;
@@ -405,7 +363,7 @@ class _EvScreensaverHostState extends State<EvScreensaverHost> {
       if (_saverActive)
         Positioned.fill(
           key: const Key('ev_screensaver_overlay'),
-          child: _EvScreensaverView(slides: _slides, clock: widget.clock, cycleDuration: widget.cycleDuration),
+          child: _EvScreensaverView(logic: _logic, clock: widget.clock, cycleDuration: widget.cycleDuration),
         ),
     ]),
   );

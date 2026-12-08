@@ -1,3 +1,4 @@
+import '../../contracts/accounts.dart';
 import '../../contracts/media.dart';
 import '../../contracts/playback.dart';
 
@@ -27,10 +28,48 @@ final class PlayerFlowState {
     this.personError,
     this.rememberedVersionId,
     this.savingVersion = false,
+    this.favoriteOverride,
+    this.playedOverride,
+    this.favoriteBusy = false,
+    this.playedBusy = false,
+    this.serverAddress,
+    this.connectionState,
   }) : seasons = List.unmodifiable(seasons),
        episodes = List.unmodifiable(episodes),
        people = List.unmodifiable(people),
        chapters = List.unmodifiable(playback.chapters);
+
+  const PlayerFlowState._({
+    required this.playback,
+    required this.creditsRun,
+    required this.creditsHandled,
+    required this.dismissedIntroStart,
+    required this.actionBusy,
+    required this.actionError,
+    required this.replacementTarget,
+    required this.seasons,
+    required this.seasonIndex,
+    required this.episodes,
+    required this.loadingEpisodes,
+    required this.episodesError,
+    required this.detail,
+    required this.people,
+    required this.loadingPeople,
+    required this.peopleError,
+    required this.person,
+    required this.personDetail,
+    required this.loadingPerson,
+    required this.personError,
+    required this.rememberedVersionId,
+    required this.savingVersion,
+    required this.favoriteOverride,
+    required this.playedOverride,
+    required this.favoriteBusy,
+    required this.playedBusy,
+    required this.serverAddress,
+    required this.connectionState,
+    required this.chapters,
+  });
 
   final PlaybackSnapshot playback;
   final int creditsRun;
@@ -54,7 +93,16 @@ final class PlayerFlowState {
   final bool loadingPerson;
   final String? personError, rememberedVersionId;
   final bool savingVersion;
+  final bool? favoriteOverride, playedOverride;
+  final bool favoriteBusy, playedBusy;
+  final String? serverAddress;
+  final ConnectionState? connectionState;
   final List<ChapterMark> chapters;
+
+  bool get isFavorite =>
+      favoriteOverride ?? detail?.card.favorite ?? playback.item?.favorite ?? false;
+  bool get isPlayed =>
+      playedOverride ?? detail?.card.played ?? playback.item?.played ?? false;
 
   String get itemId => playback.target.itemId;
   String? get seriesId =>
@@ -120,7 +168,13 @@ final class PlayerFlowState {
     Object? personError = _unchanged,
     Object? rememberedVersionId = _unchanged,
     bool? savingVersion,
-  }) => PlayerFlowState(
+    Object? favoriteOverride = _unchanged,
+    Object? playedOverride = _unchanged,
+    bool? favoriteBusy,
+    bool? playedBusy,
+    Object? serverAddress = _unchanged,
+    Object? connectionState = _unchanged,
+  }) => PlayerFlowState._(
     playback: playback ?? this.playback,
     creditsRun: creditsRun ?? this.creditsRun,
     creditsHandled: creditsHandled ?? this.creditsHandled,
@@ -134,9 +188,9 @@ final class PlayerFlowState {
     replacementTarget: identical(replacementTarget, _unchanged)
         ? this.replacementTarget
         : replacementTarget as PlayTarget?,
-    seasons: seasons ?? this.seasons,
+    seasons: seasons != null ? List.unmodifiable(seasons) : this.seasons,
     seasonIndex: seasonIndex ?? this.seasonIndex,
-    episodes: episodes ?? this.episodes,
+    episodes: episodes != null ? List.unmodifiable(episodes) : this.episodes,
     loadingEpisodes: loadingEpisodes ?? this.loadingEpisodes,
     episodesError: identical(episodesError, _unchanged)
         ? this.episodesError
@@ -144,7 +198,7 @@ final class PlayerFlowState {
     detail: identical(detail, _unchanged)
         ? this.detail
         : detail as MediaDetail?,
-    people: people ?? this.people,
+    people: people != null ? List.unmodifiable(people) : this.people,
     loadingPeople: loadingPeople ?? this.loadingPeople,
     peopleError: identical(peopleError, _unchanged)
         ? this.peopleError
@@ -163,5 +217,23 @@ final class PlayerFlowState {
         ? this.rememberedVersionId
         : rememberedVersionId as String?,
     savingVersion: savingVersion ?? this.savingVersion,
+    favoriteOverride: identical(favoriteOverride, _unchanged)
+        ? this.favoriteOverride
+        : favoriteOverride as bool?,
+    playedOverride: identical(playedOverride, _unchanged)
+        ? this.playedOverride
+        : playedOverride as bool?,
+    favoriteBusy: favoriteBusy ?? this.favoriteBusy,
+    playedBusy: playedBusy ?? this.playedBusy,
+    serverAddress: identical(serverAddress, _unchanged)
+        ? this.serverAddress
+        : serverAddress as String?,
+    connectionState: identical(connectionState, _unchanged)
+        ? this.connectionState
+        : connectionState as ConnectionState?,
+    chapters:
+        playback != null && !identical(playback.chapters, this.playback.chapters)
+        ? List.unmodifiable(playback.chapters)
+        : chapters,
   );
 }

@@ -42,7 +42,7 @@ class EvTvHomeStage extends StatefulWidget {
   final ValueChanged<HomeRecommendation>? onActiveChanged;
   final ValueChanged<HomeRecommendation>? onPlay;
   final ValueChanged<MediaCard>? onDetail;
-  final Future<void> Function(MediaCard card, bool nextFavorite)? onToggleFavorite;
+  final Future<bool> Function(MediaCard card, bool nextFavorite)? onToggleFavorite;
   final VoidCallback? onToggleMute;
   final VoidCallback? onExitUp, onExitDown, onActivity;
   final ValueChanged<bool>? onHeroFocusChange;
@@ -207,10 +207,9 @@ class EvTvHomeStageState extends State<EvTvHomeStage> {
     final prev = _isFavorite(card);
     final next = !prev;
     setState(() => _favoriteOverrides[card.id] = next);
-    try {
-      await widget.onToggleFavorite?.call(card, next);
-    } catch (_) {
-      if (mounted) setState(() => _favoriteOverrides[card.id] = prev);
+    final ok = await widget.onToggleFavorite?.call(card, next);
+    if (ok == false && mounted) {
+      setState(() => _favoriteOverrides[card.id] = prev);
     }
   }
 
@@ -292,7 +291,8 @@ class EvTvHomeStageState extends State<EvTvHomeStage> {
     final liveBgm = widget.themeController?.resolveBgm(widget.preferences);
     final bgm = _resolveEffectiveBgm(rec, liveBgm);
     final hasBgm = bgm != null;
-    final heroHeight = scale.dp(820);
+    final heroHeight = EvTvRowCardLayout.heroHeightForViewport(scale.viewport);
+    final gutter = EvTvRowCardLayout.gutterForViewport(scale.viewport);
     final stageBaseBg = theme.isPaper ? const Color(0xFF1F1E1C) : theme.bg;
     final backdropPlan = rec != null ? evTvBackdropPlan(rec.card, fallbackPoster: true) : const ArtworkPlan();
 
@@ -398,7 +398,7 @@ class EvTvHomeStageState extends State<EvTvHomeStage> {
             ),
             if (rec != null)
               Positioned(
-                left: scale.safeHorizontal,
+                left: gutter,
                 bottom: scale.dp(46),
                 width: scale.dp(960),
                 child: _buildHeroInfo(theme, onImage, tokens, scale, rec, hasBgm: hasBgm),
@@ -406,7 +406,7 @@ class EvTvHomeStageState extends State<EvTvHomeStage> {
             if (hasBgm || widget.recommendations.length > 1)
               Positioned(
                 key: const Key('ev_tv_hero_bottom_right'),
-                right: scale.safeHorizontal,
+                right: gutter,
                 bottom: scale.dp(50),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -532,7 +532,7 @@ class EvTvHomeStageState extends State<EvTvHomeStage> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            EvIcon(EvIcons.star, size: scale.dp(22), color: theme.isPaper ? const Color(0xFFD97757) : const Color(0xFFF5C451)),
+            EvIcon(EvIcons.star, size: scale.dp(25), color: theme.isPaper ? const Color(0xFFD97757) : const Color(0xFFF5C451)),
             SizedBox(width: scale.dp(6)),
             Text(
               card.score!.toStringAsFixed(1),
@@ -626,8 +626,9 @@ class EvTvHomeStageState extends State<EvTvHomeStage> {
                 children: [
                   Row(
                     mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      EvIcon(EvIcons.play, size: scale.dp(24), color: fg),
+                      EvIcon(EvIcons.play, size: scale.dp(28), color: fg),
                       SizedBox(width: scale.dp(10)),
                       Text(
                         playLabels.label,

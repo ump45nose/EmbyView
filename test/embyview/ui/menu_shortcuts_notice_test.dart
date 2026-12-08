@@ -338,6 +338,9 @@ class _FakeSubtitles implements EmbyViewSubtitles {
   final _FakeSubtitlePanel panel;
 
   @override
+  bool get supportsLocalAsr => false;
+
+  @override
   SubtitlePanel bind(PlaybackSession session) => panel;
 
   @override

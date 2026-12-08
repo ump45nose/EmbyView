@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/wall/wall_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
@@ -15,10 +15,10 @@ import 'package:moonfin/embyview/ui/tv/wall/ev_tv_wall_filter.dart';
 
 /// TV Poster Wall page aligned with tv4 (`b04-wall-movie.png`, `b05-wall-filter.png`).
 class EvTvWallPage extends StatefulWidget {
-  const EvTvWallPage({super.key, required this.route, this.pageSize = 48, this.maxCachedPages = 12});
+  const EvTvWallPage({super.key, required this.route, this.pageSize = 48});
   static const int columns = 6;
   final EvTvWallRoute route;
-  final int pageSize, maxCachedPages;
+  final int pageSize;
 
   @override
   State<EvTvWallPage> createState() => _EvTvWallPageState();
@@ -40,10 +40,9 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
   final FocusNode _facetsRetryNode = FocusNode(debugLabel: 'ev_tv_wall_facets_retry');
   final Map<String, FocusNode> _appliedNodes = {};
   final Map<int, FocusNode> _gridNodes = {};
-  final LinkedHashMap<int, List<MediaCard>> _pages = LinkedHashMap();
   final Map<int, ValueNotifier<List<MediaCard>?>> _pageNotifiers = {};
-  final Set<int> _inFlight = {};
 
+  final ValueNotifier<int> _shellVersion = ValueNotifier<int>(0);
   final ValueNotifier<MediaCard?> _backdropCard = ValueNotifier<MediaCard?>(null);
   final ValueNotifier<String> _activeLetter = ValueNotifier<String>('');
   final ValueNotifier<bool> _headerCollapsed = ValueNotifier<bool>(false);
@@ -52,26 +51,43 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
 
   EvTvScope? _scope;
   EvTvRouteEntry? _wallEntry;
+  EmbyViewServices? _boundServices;
+  WallLogic? _logic;
+  late WallQuery _initialQuery;
+  WallQuery? _lastShellQuery;
+  WallInfo? _lastInfo;
+  WallFacets? _lastShellFacets;
+  bool _lastShellFacetsLoading = false;
+  EmbyViewFailure? _lastShellFacetsError, _lastShellError, _lastBlockingError;
+  bool _wasLoading = true, _focusGridAfterLoad = true;
   int? _registeredLayerId, _appliedQaRunId;
-  int _lastSyncedFilterCount = -1, _gen = 0, _facetsGen = 0, _focusedIdx = 0, _focusedRow = 0;
-  String? _boundSessionId, _facetsError;
-  EmbyViewData? _boundData;
-  late WallQuery _query;
-  WallListing? _listing;
-  WallFacets _facets = const WallFacets();
-  bool _loading = true, _loadingFacets = false, _inHeader = false, _inAlphaBar = false, _popoverFromChrome = false, _pendingQaFilterAutoSelect = false;
-  Object? _error, _modalToken;
+  int _lastSyncedFilterCount = -1, _qaGen = 0, _focusedIdx = 0, _focusedRow = 0;
+  bool _inHeader = false, _inAlphaBar = false, _popoverFromChrome = false, _pendingQaFilterAutoSelect = false;
+  Object? _modalToken;
   _WallPopover _popover = _WallPopover.none;
   Timer? _alphaSettleTimer, _bubbleIdleTimer;
 
-  int get _total => _listing?.info.total ?? 0;
+  WallQuery get _query => _logic?.state.query ?? _initialQuery;
+  WallInfo? get _info => _logic?.state.info;
+  WallFacets get _facets => _logic?.state.facets ?? const WallFacets();
+  String? get _facetsError => _logic?.state.facetsError?.reason;
+  bool get _loading => _logic?.state.loading ?? true;
+  EmbyViewFailure? get _error => _logic?.state.error;
+  EmbyViewFailure? get _page0Error {
+    final s = _logic?.state;
+    if (s == null || s.pages.isNotEmpty) return null;
+    return s.pageErrors[0];
+  }
+  EmbyViewFailure? get _blockingError => _error ?? _page0Error;
+  int get _total => _info?.total ?? 0;
   int get _rowCount => (_total + EvTvWallPage.columns - 1) ~/ EvTvWallPage.columns;
-  Map<String, int> get _letterOffsets => _listing?.info.letterOffsets ?? const {};
-  bool get _showAlphaBar => _query.sort == WallSort.title && !_loading && _error == null && _total > 0 && _letterOffsets.isNotEmpty;
+  Map<String, int> get _letterOffsets => _info?.letterOffsets ?? const {};
+  bool get _showAlphaBar => _query.sort == WallSort.title && !_loading && _blockingError == null && _total > 0 && _letterOffsets.isNotEmpty;
 
   FocusNode _gridNode(int i) => _gridNodes.putIfAbsent(i, () => FocusNode(debugLabel: 'ev_tv_wall_item_$i'));
   FocusNode _appliedNode(String key) => _appliedNodes.putIfAbsent(key, () => FocusNode(debugLabel: 'ev_tv_wall_applied_$key'));
-  ValueNotifier<List<MediaCard>?> _pageNotifier(int pIdx) => _pageNotifiers.putIfAbsent(pIdx, () => ValueNotifier<List<MediaCard>?>(_pages[pIdx]));
+  ValueNotifier<List<MediaCard>?> _pageNotifier(int pIdx) =>
+      _pageNotifiers.putIfAbsent(pIdx, () => ValueNotifier<List<MediaCard>?>(_logic?.state.pages[pIdx]));
 
   static void _registerQaPresets() {
     EvTvQa.registerPagePreset('b04-wall-movie', (run) => _activeInstance?._applyQaPresetIfNeeded(run));
@@ -82,10 +98,113 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
   void initState() {
     super.initState();
     _activeInstance = this;
-    _query = widget.route.query;
+    _initialQuery = widget.route.query;
     _registerQaPresets();
     EvTvQa.current.addListener(_onQaRunChanged);
     _applyInitialQaQueryOverride();
+  }
+
+  void _rebuildLogic(EmbyViewServices services, {WallQuery? query}) {
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
+    _lastShellQuery = null;
+    _lastInfo = null;
+    _lastShellFacets = null;
+    _lastShellFacetsLoading = false;
+    _lastShellFacetsError = null;
+    _lastShellError = null;
+    _lastBlockingError = null;
+    _wasLoading = true;
+    for (final n in _pageNotifiers.values) { n.value = null; }
+    final logic = WallLogic(
+      services: services,
+      initialQuery: query ?? _initialQuery,
+      pageSize: widget.pageSize,
+    );
+    logic.addListener(_onLogicChanged);
+    _logic = logic;
+  }
+
+  void _onLogicChanged() {
+    final logic = _logic;
+    if (!mounted || logic == null) return;
+    final state = logic.state;
+    _syncTopBarActions();
+    if (_pendingQaFilterAutoSelect && !state.facetsLoading) {
+      _tryCompleteQaFilterPreset();
+    }
+    for (final entry in _pageNotifiers.entries) {
+      final next = state.pages[entry.key];
+      if (!identical(entry.value.value, next)) entry.value.value = next;
+    }
+    final page0Error = state.pages.isEmpty ? state.pageErrors[0] : null;
+    final blockingError = state.error ?? page0Error;
+    final shellChanged =
+        _lastShellQuery == null ||
+        !sameWallQuery(_lastShellQuery!, state.query) ||
+        !identical(_lastInfo, state.info) ||
+        !identical(_lastShellFacets, state.facets) ||
+        _lastShellFacetsLoading != state.facetsLoading ||
+        _lastShellFacetsError != state.facetsError ||
+        _wasLoading != state.loading ||
+        _lastShellError != state.error ||
+        _lastBlockingError != blockingError;
+    final becameError = blockingError != null && _lastBlockingError == null;
+    final recoveredFromPage0Error = _lastBlockingError != null && blockingError == null && state.error == null && state.info != null && identical(state.info, _lastInfo);
+    final infoChanged = state.info != null && !identical(state.info, _lastInfo);
+    _lastShellQuery = state.query;
+    _lastShellFacets = state.facets;
+    _lastShellFacetsLoading = state.facetsLoading;
+    _lastShellFacetsError = state.facetsError;
+    _wasLoading = state.loading;
+    _lastShellError = state.error;
+    _lastBlockingError = blockingError;
+    if (shellChanged) _shellVersion.value++;
+
+    if (becameError) {
+      if (_popover == _WallPopover.none) {
+        final gen = _qaGen;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && gen == _qaGen && _popover == _WallPopover.none && _bodyScope.canRequestFocus) _bodyScope.requestFocus();
+        });
+      }
+      return;
+    }
+    if (recoveredFromPage0Error && state.info!.total > 0 && _popover == _WallPopover.none && !_inAlphaBar && !_inHeader) {
+      final gen = _qaGen;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && gen == _qaGen && _popover == _WallPopover.none && !_inAlphaBar && !_inHeader) _focusGridIndex(0);
+      });
+    }
+    if (infoChanged) {
+      _lastInfo = state.info;
+      _focusedIdx = 0;
+      _focusedRow = 0;
+      _activeLetter.value = _letterForIndex(0);
+      _syncHeaderCollapsed();
+      final gen = _qaGen;
+      if (state.info!.total > 0) {
+        if (_focusGridAfterLoad && _popover == _WallPopover.none && !_inAlphaBar && !_inHeader) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && gen == _qaGen && _blockingError == null && _popover == _WallPopover.none && !_inAlphaBar && !_inHeader) _focusGridIndex(0);
+          });
+        }
+      } else if (_popover == _WallPopover.none) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && gen == _qaGen && _popover == _WallPopover.none && _bodyScope.canRequestFocus) _bodyScope.requestFocus();
+        });
+      }
+    }
+    if (state.pages.isNotEmpty) {
+      final initCard = logic.cardAt(0);
+      if (_backdropCard.value == null && initCard != null) {
+        _backdropCard.value = initCard;
+        _scope?.holdScroll.reportStageCandidate(initCard, immediate: true);
+      } else {
+        final updated = logic.cardAt(_focusedIdx);
+        if (updated != null) _scope?.holdScroll.reportStageCandidate(updated);
+      }
+    }
   }
 
   void _applyInitialQaQueryOverride() {
@@ -94,8 +213,8 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
     final id = run.launch.caseId;
     if (id != 'b04-wall-movie' && id != 'b05-wall-filter') return;
     _appliedQaRunId = run.runId;
-    _query = (scope: _query.scope, sort: WallSort.title, sortOrder: WallSortOrder.ascending,
-        watched: _query.watched, genreId: _query.genreId, years: _query.years, technology: _query.technology);
+    _initialQuery = (scope: _initialQuery.scope, sort: WallSort.title, sortOrder: WallSortOrder.ascending,
+        watched: _initialQuery.watched, genreId: _initialQuery.genreId, years: _initialQuery.years, technology: _initialQuery.technology);
     if (id == 'b05-wall-filter') _pendingQaFilterAutoSelect = true;
   }
 
@@ -110,13 +229,23 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
     final id = run.launch.caseId;
     if ((id != 'b04-wall-movie' && id != 'b05-wall-filter') || _appliedQaRunId == run.runId) return;
     _appliedQaRunId = run.runId;
-    final nextQuery = (scope: _query.scope, sort: WallSort.title, sortOrder: WallSortOrder.ascending,
-        watched: _query.watched, genreId: _query.genreId, years: _query.years, technology: _query.technology);
+    final q = _query;
+    final nextQuery = (scope: q.scope, sort: WallSort.title, sortOrder: WallSortOrder.ascending,
+        watched: q.watched, genreId: q.genreId, years: q.years, technology: q.technology);
     if (id == 'b05-wall-filter') _pendingQaFilterAutoSelect = true;
-    if (!evTvSameWallQuery(_query, nextQuery)) {
-      _query = nextQuery;
-      unawaited(_reloadAll(refreshFacets: true, focusGridAfter: id != 'b05-wall-filter'));
-    } else if (_pendingQaFilterAutoSelect && !_loadingFacets) {
+    final logic = _logic;
+    if (logic == null) {
+      _initialQuery = nextQuery;
+      return;
+    }
+    if (!sameWallQuery(q, nextQuery)) {
+      _focusGridAfterLoad = id != 'b05-wall-filter';
+      _backdropCard.value = null;
+      _focusedIdx = 0;
+      _focusedRow = 0;
+      _syncHeaderCollapsed();
+      unawaited(logic.applyQuery(nextQuery));
+    } else if (_pendingQaFilterAutoSelect && !logic.state.facetsLoading) {
       _tryCompleteQaFilterPreset();
     }
   }
@@ -126,10 +255,16 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
     final run = EvTvQa.current.value;
     _pendingQaFilterAutoSelect = false;
     if (run == null || run.ended || !run.spec.visualOnly || run.launch.caseId != 'b05-wall-filter') return;
-    if (_query.genreId == null && _facets.genres.isNotEmpty) {
-      _query = (scope: _query.scope, sort: WallSort.title, sortOrder: WallSortOrder.ascending,
-          watched: _query.watched, genreId: _facets.genres.first.value, years: _query.years, technology: _query.technology);
-      unawaited(_reloadAll(refreshFacets: false, focusGridAfter: false));
+    final logic = _logic;
+    final q = _query;
+    if (logic != null && q.genreId == null && _facets.genres.isNotEmpty) {
+      _focusGridAfterLoad = false;
+      _backdropCard.value = null;
+      _focusedIdx = 0;
+      _focusedRow = 0;
+      _syncHeaderCollapsed();
+      unawaited(logic.applyQuery((scope: q.scope, sort: WallSort.title, sortOrder: WallSortOrder.ascending,
+          watched: q.watched, genreId: _facets.genres.first.value, years: q.years, technology: q.technology)));
     }
     _syncTopBarActions(force: true);
     if (_popover != _WallPopover.filter) _openPopover(_WallPopover.filter, opener: _chromeFilterNode, fromChrome: true);
@@ -139,29 +274,42 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = EvTvScope.of(context), first = _scope == null;
-    final changed = _boundSessionId != scope.services.sessionId || !identical(_boundData, scope.services.data);
+    final changed = !identical(_boundServices, scope.services);
     if (!identical(_scope?.holdScroll, scope.holdScroll)) {
       _scope?.holdScroll.removeListener(_onHoldScroll);
       scope.holdScroll.addListener(_onHoldScroll);
     }
     _scope = scope;
     _wallEntry = scope.nav.stack.where((e) => e.route is EvTvWallRoute && e.route.routeKey == widget.route.routeKey).lastOrNull;
-    _syncTopBarActions();
     if (first || changed) {
-      _boundSessionId = scope.services.sessionId;
-      _boundData = scope.services.data;
-      unawaited(_reloadAll(refreshFacets: true, focusGridAfter: !_pendingQaFilterAutoSelect));
+      _boundServices = scope.services;
+      _rebuildLogic(scope.services, query: first ? _initialQuery : _query);
+      _syncTopBarActions(force: true);
+      unawaited(_startReload(reuseFacets: false, focusGridAfter: !_pendingQaFilterAutoSelect));
+    } else {
+      _syncTopBarActions();
     }
   }
 
   @override
   void didUpdateWidget(EvTvWallPage old) {
     super.didUpdateWidget(old);
-    if (!evTvSameWallQuery(old.route.query, widget.route.query)) {
+    if (old.pageSize != widget.pageSize && _boundServices != null) {
       _closePopover(restoreFocus: false);
-      _query = widget.route.query;
+      _initialQuery = widget.route.query;
+      _rebuildLogic(_boundServices!, query: widget.route.query);
       _syncTopBarActions(force: true);
-      unawaited(_reloadAll(refreshFacets: true));
+      unawaited(_startReload(reuseFacets: false));
+    } else if (!sameWallQuery(old.route.query, widget.route.query)) {
+      _closePopover(restoreFocus: false);
+      _initialQuery = widget.route.query;
+      _focusGridAfterLoad = true;
+      _backdropCard.value = null;
+      _focusedIdx = 0;
+      _focusedRow = 0;
+      _syncHeaderCollapsed();
+      unawaited(_logic?.applyQuery(widget.route.query));
+      _syncTopBarActions(force: true);
     }
   }
 
@@ -242,11 +390,7 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
     if (_headerCollapsed.value != next) _headerCollapsed.value = next;
   }
 
-  MediaCard? _cardAt(int index) {
-    if (index < 0 || index >= _total) return null;
-    final list = _pages[index ~/ widget.pageSize], local = index % widget.pageSize;
-    return (list == null || local >= list.length) ? null : list[local];
-  }
+  MediaCard? _cardAt(int index) => _logic?.cardAt(index);
 
   void _onHoldScroll() {
     final hold = _scope?.holdScroll;
@@ -255,26 +399,19 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
     if (settled is MediaCard && _backdropCard.value?.id != settled.id) _backdropCard.value = settled;
   }
 
-  void _clearPageCache() {
-    _pages.clear();
-    _inFlight.clear();
-    for (final n in _pageNotifiers.values) { n.value = null; }
-  }
-
-  Future<bool> _resolveQaMovieZoneIfNeeded(EmbyViewData data, int gen) async {
+  Future<bool> _resolveQaMovieZoneIfNeeded(WallLogic logic, int gen) async {
     final run = EvTvQa.current.value;
     if (run == null || run.ended || !run.spec.visualOnly) return false;
     final id = run.launch.caseId;
     if (id != 'b04-wall-movie' && id != 'b05-wall-filter') return false;
-    final scope = _query.scope;
+    final q = logic.state.query;
+    final scope = q.scope;
     if (scope is! ZoneWallScope || scope.zoneId != 'movie') return false;
     var zones = _scope?.nav.zones ?? const <ZoneTile>[];
     if (zones.isEmpty) {
-      try {
-        zones = await data.zones();
-        if (!mounted || gen != _gen) return false;
-        if (zones.isNotEmpty) _scope?.nav.setZones(zones);
-      } catch (_) {}
+      zones = await logic.loadZones();
+      if (!mounted || gen != _qaGen || !identical(_logic, logic)) return false;
+      if (zones.isNotEmpty) _scope?.nav.setZones(zones);
     }
     var resolvedId = run.launch.itemId?.trim();
     ZoneTile? target;
@@ -291,14 +428,13 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
     if (resolvedId != null && resolvedId.isNotEmpty && resolvedId != scope.zoneId) {
       final nextQuery = (
         scope: WallScope.zone(resolvedId),
-        sort: _query.sort,
-        sortOrder: _query.sortOrder,
-        watched: _query.watched,
-        genreId: _query.genreId,
-        years: _query.years,
-        technology: _query.technology,
+        sort: q.sort,
+        sortOrder: q.sortOrder,
+        watched: q.watched,
+        genreId: q.genreId,
+        years: q.years,
+        technology: q.technology,
       );
-      _query = nextQuery;
       final nav = _scope?.nav;
       if (nav != null && widget.route.zoneId != resolvedId && nav.stack.length > 1) {
         final nextRoute = EvTvWallRoute(
@@ -307,105 +443,51 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
           title: target?.name ?? widget.route.title,
         );
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || gen != _gen) return;
+          if (!mounted || gen != _qaGen) return;
           nav.selectTopTab(nextRoute);
         });
         return true;
       }
+      await logic.applyQuery(nextQuery);
+      return true;
     }
     return false;
   }
 
-  Future<void> _reloadAll({bool refreshFacets = false, bool focusGridAfter = true}) async {
-    final data = _scope?.services.data;
-    if (data == null) { if (mounted) setState(() { _loading = false; _listing = null; _error = null; }); return; }
-    final gen = ++_gen;
+  Future<void> _startReload({bool reuseFacets = false, bool focusGridAfter = true}) async {
+    final logic = _logic;
+    if (logic == null) return;
+    final gen = ++_qaGen;
     _alphaSettleTimer?.cancel();
     _alphaSettleTimer = null;
     _deferArtwork.value = false;
-    _clearPageCache();
-    setState(() { _loading = true; _error = null; _focusedIdx = 0; _focusedRow = 0; _syncHeaderCollapsed(); });
-    final replaced = await _resolveQaMovieZoneIfNeeded(data, gen);
-    if (replaced || !mounted || gen != _gen) return;
-    if (refreshFacets) unawaited(_loadFacets(data, _query, ++_facetsGen));
-    try {
-      final listing = await data.openWall(_query);
-      if (!mounted || gen != _gen) return;
-      _listing = listing;
-      if (listing.info.total > 0) {
-        final page = await listing.page(offset: 0, limit: widget.pageSize);
-        if (!mounted || gen != _gen) return;
-        _storePage(0, page.items);
-      }
-      final initCard = _cardAt(0);
-      _focusedIdx = 0; _focusedRow = 0; _backdropCard.value = initCard; _activeLetter.value = _letterForIndex(0);
-      _syncHeaderCollapsed();
-      setState(() { _loading = false; _error = null; });
-      if (initCard != null) _scope?.holdScroll.reportStageCandidate(initCard, immediate: true);
-      if (listing.info.total > 0) {
-        if (focusGridAfter && _popover == _WallPopover.none && !_inAlphaBar && !_inHeader) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && gen == _gen && _popover == _WallPopover.none && !_inAlphaBar && !_inHeader) _focusGridIndex(0);
-          });
-        }
-      } else if (_popover == _WallPopover.none) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && gen == _gen && _popover == _WallPopover.none && _bodyScope.canRequestFocus) _bodyScope.requestFocus();
-        });
-      }
-    } catch (e) {
-      if (!mounted || gen != _gen) return;
-      setState(() { _loading = false; _error = e; _listing = null; });
-      if (_popover == _WallPopover.none) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && gen == _gen && _popover == _WallPopover.none && _bodyScope.canRequestFocus) _bodyScope.requestFocus();
-        });
-      }
-    }
+    _focusGridAfterLoad = focusGridAfter;
+    _focusedIdx = 0;
+    _focusedRow = 0;
+    _backdropCard.value = null;
+    _lastInfo = null;
+    _syncHeaderCollapsed();
+    final replaced = await _resolveQaMovieZoneIfNeeded(logic, gen);
+    if (replaced || !mounted || gen != _qaGen || !identical(_logic, logic)) return;
+    await logic.reload(reuseFacets: reuseFacets);
   }
 
-  Future<void> _loadFacets(EmbyViewData data, WallQuery query, int gen) async {
-    if (mounted) setState(() { _loadingFacets = true; _facetsError = null; });
-    try {
-      final facets = await data.wallFacets(query);
-      if (!mounted || gen != _facetsGen) return;
-      setState(() { _facets = facets; _loadingFacets = false; _facetsError = null; });
-      if (_pendingQaFilterAutoSelect) _tryCompleteQaFilterPreset();
-    } catch (e) {
-      if (!mounted || gen != _facetsGen) return;
-      setState(() { _loadingFacets = false; _facetsError = e is EmbyViewFailure ? e.reason : '筛选项加载失败，请重试'; });
-    }
-  }
-
-  void _retryFacets() {
-    final data = _scope?.services.data;
-    if (data != null) unawaited(_loadFacets(data, _query, ++_facetsGen));
-  }
-
-  void _storePage(int pIdx, List<MediaCard> items) {
-    _pages..remove(pIdx)..[pIdx] = items;
-    _pageNotifiers[pIdx]?.value = items;
-    final focusP = _focusedIdx ~/ widget.pageSize;
-    while (_pages.length > widget.maxCachedPages) {
-      final evicted = _pages.keys.firstWhere((k) => k != focusP, orElse: () => _pages.keys.first);
-      _pages.remove(evicted);
-      _pageNotifiers[evicted]?.value = null;
-    }
-  }
+  void _retryFacets() => unawaited(_logic?.retryFacets());
 
   void _ensurePage(int index) {
-    if (index < 0 || index >= _total || _listing == null) return;
+    final logic = _logic;
+    if (logic == null || index < 0 || index >= _total) return;
     final pIdx = index ~/ widget.pageSize;
-    if (_pages.containsKey(pIdx) || _inFlight.contains(pIdx)) return;
-    _inFlight.add(pIdx);
-    final gen = _gen, listing = _listing!;
-    unawaited(listing.page(offset: pIdx * widget.pageSize, limit: widget.pageSize).then((page) {
-      _inFlight.remove(pIdx);
-      if (!mounted || gen != _gen) return;
-      _storePage(pIdx, page.items);
-      final updated = _cardAt(_focusedIdx);
-      if (updated != null) _scope?.holdScroll.reportStageCandidate(updated);
-    }).catchError((Object _) { _inFlight.remove(pIdx); }));
+    if (logic.state.pageErrors.containsKey(pIdx)) {
+      if (pIdx == 0 && logic.state.pages.isEmpty) return;
+      scheduleMicrotask(() {
+        if (mounted && identical(_logic, logic) && logic.state.pageErrors.containsKey(pIdx)) {
+          unawaited(logic.retryPage(pIdx));
+        }
+      });
+      return;
+    }
+    logic.requestPage(pIdx);
   }
 
   void _ensureVisibleRowPages() {
@@ -423,14 +505,10 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
   }
 
   String _letterForIndex(int index) {
-    final offsets = _letterOffsets;
     final letters = evTvWallLettersForOrder(descending: _query.effectiveSortOrder == WallSortOrder.descending);
-    if (offsets.isEmpty) return letters.first;
-    var best = '', bestOff = -1;
-    for (final e in offsets.entries) {
-      if (e.value <= index && e.value >= bestOff && letters.contains(e.key)) { best = e.key; bestOff = e.value; }
-    }
-    return best.isNotEmpty ? best : (letters.where(offsets.containsKey).firstOrNull ?? letters.first);
+    final letter = _logic?.letterForIndex(index) ?? '';
+    if (letter.isNotEmpty && letters.contains(letter)) return letter;
+    return letters.where(_letterOffsets.containsKey).firstOrNull ?? letters.first;
   }
 
   double _rowStride(EvTvScale scale) => scale.dp(_rowStrideDu);
@@ -564,7 +642,7 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
     _inAlphaBar = true;
     if (_activeLetter.value != letter) _activeLetter.value = letter;
     _pulseAlphaBubble();
-    final targetRaw = _letterOffsets[letter];
+    final targetRaw = _logic?.indexForLetter(letter);
     if (targetRaw == null) return;
     final target = math.max(0, math.min(math.max(0, _total - 1), targetRaw)), row = target ~/ EvTvWallPage.columns;
     if (!_deferArtwork.value) _deferArtwork.value = true;
@@ -587,39 +665,61 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
     final token = _modalToken, wasFilter = _popover == _WallPopover.filter;
     _modalToken = null;
     if (_popover != _WallPopover.none && mounted) setState(() { _popover = _WallPopover.none; _popoverFromChrome = false; _syncHeaderCollapsed(); });
-    final focusEmptyClear = restoreFocus && wasFilter && !_loading && _error == null && _total == 0 && evTvHasActiveWallFilters(_query);
+    final focusEmptyClear = restoreFocus && wasFilter && !_loading && _error == null && _total == 0 && hasActiveWallFilters(_query);
     if (!fromNav && token != null) _scope?.nav.closeModal(token: token, restoreFocus: restoreFocus && !focusEmptyClear);
     if (focusEmptyClear) WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && _bodyScope.canRequestFocus) _bodyScope.requestFocus(); });
   }
 
   void _applyQuery(WallQuery next, {bool keepPopoverOpen = false}) {
-    if (evTvSameWallQuery(_query, next)) return;
-    final reuseFacets = _facetsError == null && evTvSameWallQuery(_query, (
-      scope: next.scope, sort: _query.sort, sortOrder: _query.sortOrder,
-      watched: next.watched, genreId: next.genreId, years: next.years, technology: next.technology,
-    ));
+    final logic = _logic;
+    if (logic == null || sameWallQuery(_query, next)) return;
     if (!keepPopoverOpen) _closePopover(restoreFocus: false);
-    _query = next;
+    _alphaSettleTimer?.cancel();
+    _alphaSettleTimer = null;
+    _deferArtwork.value = false;
+    _focusGridAfterLoad = !keepPopoverOpen;
+    _focusedIdx = 0;
+    _focusedRow = 0;
+    _backdropCard.value = null;
+    _lastInfo = null;
+    _syncHeaderCollapsed();
+    unawaited(logic.applyQuery(next));
     _syncTopBarActions(force: true);
-    unawaited(_reloadAll(refreshFacets: !reuseFacets, focusGridAfter: !keepPopoverOpen));
   }
 
   void _selectSort(WallSort sort) {
-    final WallSortOrder? nextOrder;
-    if (sort == _query.sort) {
-      if (!sort.supportsOrder) return;
-      nextOrder = _query.effectiveSortOrder == WallSortOrder.ascending ? WallSortOrder.descending : WallSortOrder.ascending;
-    } else {
-      nextOrder = sort.defaultOrder;
-    }
-    _applyQuery((scope: _query.scope, sort: sort, sortOrder: nextOrder, watched: _query.watched,
-        genreId: _query.genreId, years: _query.years, technology: _query.technology), keepPopoverOpen: true);
+    final logic = _logic;
+    if (logic == null) return;
+    final q = _query;
+    if (sort == q.sort && !sort.supportsOrder) return;
+    _alphaSettleTimer?.cancel();
+    _alphaSettleTimer = null;
+    _deferArtwork.value = false;
+    _focusGridAfterLoad = false;
+    _focusedIdx = 0;
+    _focusedRow = 0;
+    _backdropCard.value = null;
+    _lastInfo = null;
+    _syncHeaderCollapsed();
+    unawaited(logic.selectSort(sort));
   }
 
-  void _clearAllFilters({bool keepPopoverOpen = false}) => _applyQuery((
-    scope: _query.scope, sort: _query.sort, sortOrder: _query.sortOrder,
-    watched: WatchFilter.all, genreId: null, years: null, technology: null,
-  ), keepPopoverOpen: keepPopoverOpen);
+  void _clearAllFilters({bool keepPopoverOpen = false}) {
+    final logic = _logic;
+    if (logic == null || !hasActiveWallFilters(_query)) return;
+    if (!keepPopoverOpen) _closePopover(restoreFocus: false);
+    _alphaSettleTimer?.cancel();
+    _alphaSettleTimer = null;
+    _deferArtwork.value = false;
+    _focusGridAfterLoad = !keepPopoverOpen;
+    _focusedIdx = 0;
+    _focusedRow = 0;
+    _backdropCard.value = null;
+    _lastInfo = null;
+    _syncHeaderCollapsed();
+    unawaited(logic.resetFilters());
+    _syncTopBarActions(force: true);
+  }
 
   String _cardSubtitle(MediaCard card) {
     if (card.kind == MediaKind.collection && card.childCount != null) return '${card.childCount} 部';
@@ -642,8 +742,10 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
     _popover = _WallPopover.none;
     if (token != null) _scope?.nav.closeModal(token: token, restoreFocus: false);
     _scope?.holdScroll.removeListener(_onHoldScroll);
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
     _gridScroll.dispose(); _bodyScope.dispose(); _sortButtonNode.dispose(); _filterButtonNode.dispose();
-    _chromeFilterNode.dispose(); _facetsRetryNode.dispose(); _backdropCard.dispose(); _activeLetter.dispose();
+    _chromeFilterNode.dispose(); _facetsRetryNode.dispose(); _shellVersion.dispose(); _backdropCard.dispose(); _activeLetter.dispose();
     _headerCollapsed.dispose(); _deferArtwork.dispose(); _showAlphaBubble.dispose();
     for (final n in _appliedNodes.values) { n.dispose(); }
     for (final n in _pageNotifiers.values) { n.dispose(); }
@@ -654,140 +756,145 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), tokens = EvTvTokens.of(context), scale = EvTvScale.of(context), scope = EvTvScope.of(context);
-    final applied = _appliedChips(), filterCount = evTvWallActiveFilterCount(_query), gridBleed = scale.dp(24);
-    final headerTopDu = _facetsError != null ? 182.0 : 124.0;
-    final gridTopExpandedDu = headerTopDu + (applied.isNotEmpty ? 142.0 : 84.0);
-    final gridTopCollapsedDu = _facetsError != null ? 160.0 : 100.0;
-    final countText = _loading ? '加载中…' : (_error != null ? '' : '$_total $_resolvedUnit');
-    final bodyWidget = EvTvArtworkGate(deferred: _deferArtwork, child: FocusScope(node: _bodyScope, child: _buildBody(theme, tokens, scale, scope, gridBleed)));
+    return ListenableBuilder(
+      listenable: _shellVersion,
+      builder: (context, _) {
+        final applied = _appliedChips(), filterCount = activeWallFilterCount(_query), gridBleed = scale.dp(24);
+        final headerTopDu = _facetsError != null ? 182.0 : 124.0;
+        final gridTopExpandedDu = headerTopDu + (applied.isNotEmpty ? 142.0 : 84.0);
+        final gridTopCollapsedDu = _facetsError != null ? 160.0 : 100.0;
+        final countText = _loading ? '加载中…' : (_blockingError != null ? '' : '$_total $_resolvedUnit');
+        final bodyWidget = EvTvArtworkGate(deferred: _deferArtwork, child: FocusScope(node: _bodyScope, child: _buildBody(theme, tokens, scale, scope, gridBleed)));
 
-    return ColoredBox(
-      key: const Key('ev_tv_wall_page'), color: theme.bg,
-      child: Stack(fit: StackFit.expand, children: [
-        Positioned.fill(key: const ValueKey('ev_tv_wall_backdrop_pos'), child: RepaintBoundary(child: IgnorePointer(child: ValueListenableBuilder<MediaCard?>(
-          valueListenable: _backdropCard,
-          builder: (_, bgCard, _) {
-            if (bgCard == null) return const SizedBox.shrink();
-            return Stack(fit: StackFit.expand, children: [
-              AnimatedSwitcher(
-                duration: EvDurations.crossfade, switchInCurve: EvCurves.soft, switchOutCurve: EvCurves.soft,
-                child: ClipRect(key: ValueKey('ev_tv_wall_bg_${bgCard.id}'), child: Transform.scale(scale: 1.08,
-                    child: EvTvArtwork(plan: evTvBackdropPlan(bgCard, fallbackPoster: true), physicalWidthOverride: 64, overrideFit: BoxFit.cover, showFallbackTitle: false))),
-              ),
-              ColoredBox(color: theme.bg.withValues(alpha: theme.isPaper ? 0.88 : 0.80)),
-            ]);
-          },
-        )))),
-        if (_facetsError != null)
-          Positioned(key: const ValueKey('ev_tv_wall_facets_banner_pos'), left: scale.safeHorizontal, right: scale.dp(104), top: scale.dp(112), child: _buildFacetsBanner(theme, tokens, scale, scope)),
-        ValueListenableBuilder<bool>(
-          valueListenable: _headerCollapsed,
-          builder: (_, collapsed, _) => AnimatedPositioned(
-            key: const Key('ev_tv_wall_header_pos'), duration: EvDurations.medium, curve: EvCurves.out,
-            left: scale.safeHorizontal, right: scale.dp(104), top: scale.dp(collapsed ? headerTopDu - 64 : headerTopDu),
-            child: IgnorePointer(ignoring: collapsed, child: ExcludeFocus(excluding: collapsed, child: EvTvVisibilityFade(
-              key: const Key('ev_tv_wall_header_opacity'), duration: EvDurations.medium, curve: EvCurves.out, visible: !collapsed,
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  Expanded(child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-                    Flexible(child: Text(_resolvedTitle, key: const Key('ev_tv_wall_title'), maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: theme.displayStyle(scale.display(64), color: theme.ink, height: 1.0))),
-                    if (countText.isNotEmpty) ...[
-                      SizedBox(width: scale.dp(20)),
-                      Text(countText, key: const Key('ev_tv_wall_count'), maxLines: 1, softWrap: false,
-                          style: theme.bodyStyle(scale.type.label, color: theme.ink3, height: 1.0).copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
-                    ],
-                  ])),
-                  SizedBox(width: scale.dp(20)),
-                  Row(mainAxisSize: MainAxisSize.min, children: [
-                    EvTvWallSortButton(
-                      key: const Key('ev_tv_wall_sort_button'), focusNode: _sortButtonNode, sort: _query.sort, sortOrder: _query.effectiveSortOrder,
-                      label: _sortLabel(), open: _popover == _WallPopover.sort,
-                      onPressed: () => _openPopover(_WallPopover.sort, opener: _sortButtonNode),
-                      onKeyEvent: (_, e) => _handleToolKey(isSort: true, event: e), onActivity: scope.reportActivity,
-                    ),
-                    SizedBox(width: scale.dp(12)),
-                    EvTvWallFilterButton(
-                      key: const Key('ev_tv_wall_filter_button'), focusNode: _filterButtonNode, filterCount: filterCount,
-                      open: _popover == _WallPopover.filter && !_popoverFromChrome,
-                      onPressed: () => _openPopover(_WallPopover.filter, opener: _filterButtonNode),
-                      onKeyEvent: (_, e) => _handleToolKey(isSort: false, event: e), onActivity: scope.reportActivity,
-                    ),
-                  ]),
-                ]),
-                if (applied.isNotEmpty) ...[
-                  SizedBox(height: scale.dp(16)),
-                  SingleChildScrollView(
-                    key: const Key('ev_tv_wall_applied_bar'), scrollDirection: Axis.horizontal, clipBehavior: Clip.none, physics: const NeverScrollableScrollPhysics(),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      for (var i = 0; i < applied.length; i++) ...[
-                        if (i > 0) SizedBox(width: scale.dp(10)),
-                        EvTvWallAppliedChip(
-                          key: Key('ev_tv_wall_applied_${applied[i].key}'), focusNode: _appliedNode(applied[i].key),
-                          icon: applied[i].icon, label: applied[i].label, onRemove: applied[i].remove,
-                          onKeyEvent: (_, e) => _handleAppliedChipKey(i, applied, e), onActivity: scope.reportActivity,
-                        ),
-                      ],
-                    ]),
+        return ColoredBox(
+          key: const Key('ev_tv_wall_page'), color: theme.bg,
+          child: Stack(fit: StackFit.expand, children: [
+            Positioned.fill(key: const ValueKey('ev_tv_wall_backdrop_pos'), child: RepaintBoundary(child: IgnorePointer(child: ValueListenableBuilder<MediaCard?>(
+              valueListenable: _backdropCard,
+              builder: (_, bgCard, _) {
+                if (bgCard == null) return const SizedBox.shrink();
+                return Stack(fit: StackFit.expand, children: [
+                  AnimatedSwitcher(
+                    duration: EvDurations.crossfade, switchInCurve: EvCurves.soft, switchOutCurve: EvCurves.soft,
+                    child: ClipRect(key: ValueKey('ev_tv_wall_bg_${bgCard.id}'), child: Transform.scale(scale: 1.08,
+                        child: EvTvArtwork(plan: evTvBackdropPlan(bgCard, fallbackPoster: true), physicalWidthOverride: 64, overrideFit: BoxFit.cover, showFallbackTitle: false))),
                   ),
-                ],
-              ]),
-            ))),
-          ),
-        ),
-        ValueListenableBuilder<bool>(
-          valueListenable: _headerCollapsed,
-          child: ClipRect(key: const Key('ev_tv_wall_grid_clip'), child: bodyWidget),
-          builder: (_, collapsed, gridChild) => AnimatedPositioned(
-            key: const Key('ev_tv_wall_grid_pos'), duration: EvDurations.medium, curve: EvCurves.out,
-            left: scale.safeHorizontal - gridBleed, right: scale.dp(104) - gridBleed,
-            top: scale.dp(collapsed ? gridTopCollapsedDu : gridTopExpandedDu), bottom: 0, child: gridChild!,
-          ),
-        ),
-        if (_showAlphaBar)
-          Positioned(
-            key: const ValueKey('ev_tv_wall_alpha_bar_pos'),
-            right: scale.dp(24), top: scale.dp(108), bottom: scale.dp(24),
-            child: Center(child: RepaintBoundary(child: ValueListenableBuilder<String>(
-              valueListenable: _activeLetter,
-              builder: (_, activeLetter, _) => ValueListenableBuilder<bool>(
-                valueListenable: _showAlphaBubble,
-                builder: (_, showBubble, _) => EvTvWallAlphaBar(
-                  key: _alphaKey, letterOffsets: _letterOffsets, activeLetter: activeLetter,
-                  descending: _query.effectiveSortOrder == WallSortOrder.descending, showBubble: showBubble,
-                  onActivity: scope.reportActivity, onLetterFocused: _onAlphaLetterFocused,
-                  onExitLeft: () { _inAlphaBar = false; _showAlphaBubble.value = false; _settleAlphaJump(); _focusGridIndex(_focusedIdx, jumpScroll: true); },
+                  ColoredBox(color: theme.bg.withValues(alpha: theme.isPaper ? 0.88 : 0.80)),
+                ]);
+              },
+            )))),
+            if (_facetsError != null)
+              Positioned(key: const ValueKey('ev_tv_wall_facets_banner_pos'), left: scale.safeHorizontal, right: scale.dp(104), top: scale.dp(112), child: _buildFacetsBanner(theme, tokens, scale, scope)),
+            ValueListenableBuilder<bool>(
+              valueListenable: _headerCollapsed,
+              builder: (_, collapsed, _) => AnimatedPositioned(
+                key: const Key('ev_tv_wall_header_pos'), duration: EvDurations.medium, curve: EvCurves.out,
+                left: scale.safeHorizontal, right: scale.dp(104), top: scale.dp(collapsed ? headerTopDu - 64 : headerTopDu),
+                child: IgnorePointer(ignoring: collapsed, child: ExcludeFocus(excluding: collapsed, child: EvTvVisibilityFade(
+                  key: const Key('ev_tv_wall_header_opacity'), duration: EvDurations.medium, curve: EvCurves.out, visible: !collapsed,
+                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                      Expanded(child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+                        Flexible(child: Text(_resolvedTitle, key: const Key('ev_tv_wall_title'), maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: theme.displayStyle(scale.display(64), color: theme.ink, height: 1.0))),
+                        if (countText.isNotEmpty) ...[
+                          SizedBox(width: scale.dp(20)),
+                          Text(countText, key: const Key('ev_tv_wall_count'), maxLines: 1, softWrap: false,
+                              style: theme.bodyStyle(scale.type.label, color: theme.ink3, height: 1.0).copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+                        ],
+                      ])),
+                      SizedBox(width: scale.dp(20)),
+                      Row(mainAxisSize: MainAxisSize.min, children: [
+                        EvTvWallSortButton(
+                          key: const Key('ev_tv_wall_sort_button'), focusNode: _sortButtonNode, sort: _query.sort, sortOrder: _query.effectiveSortOrder,
+                          label: _sortLabel(), open: _popover == _WallPopover.sort,
+                          onPressed: () => _openPopover(_WallPopover.sort, opener: _sortButtonNode),
+                          onKeyEvent: (_, e) => _handleToolKey(isSort: true, event: e), onActivity: scope.reportActivity,
+                        ),
+                        SizedBox(width: scale.dp(12)),
+                        EvTvWallFilterButton(
+                          key: const Key('ev_tv_wall_filter_button'), focusNode: _filterButtonNode, filterCount: filterCount,
+                          open: _popover == _WallPopover.filter && !_popoverFromChrome,
+                          onPressed: () => _openPopover(_WallPopover.filter, opener: _filterButtonNode),
+                          onKeyEvent: (_, e) => _handleToolKey(isSort: false, event: e), onActivity: scope.reportActivity,
+                        ),
+                      ]),
+                    ]),
+                    if (applied.isNotEmpty) ...[
+                      SizedBox(height: scale.dp(16)),
+                      SingleChildScrollView(
+                        key: const Key('ev_tv_wall_applied_bar'), scrollDirection: Axis.horizontal, clipBehavior: Clip.none, physics: const NeverScrollableScrollPhysics(),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          for (var i = 0; i < applied.length; i++) ...[
+                            if (i > 0) SizedBox(width: scale.dp(10)),
+                            EvTvWallAppliedChip(
+                              key: Key('ev_tv_wall_applied_${applied[i].key}'), focusNode: _appliedNode(applied[i].key),
+                              icon: applied[i].icon, label: applied[i].label, onRemove: applied[i].remove,
+                              onKeyEvent: (_, e) => _handleAppliedChipKey(i, applied, e), onActivity: scope.reportActivity,
+                            ),
+                          ],
+                        ]),
+                      ),
+                    ],
+                  ]),
+                ))),
+              ),
+            ),
+            ValueListenableBuilder<bool>(
+              valueListenable: _headerCollapsed,
+              child: ClipRect(key: const Key('ev_tv_wall_grid_clip'), child: bodyWidget),
+              builder: (_, collapsed, gridChild) => AnimatedPositioned(
+                key: const Key('ev_tv_wall_grid_pos'), duration: EvDurations.medium, curve: EvCurves.out,
+                left: scale.safeHorizontal - gridBleed, right: scale.dp(104) - gridBleed,
+                top: scale.dp(collapsed ? gridTopCollapsedDu : gridTopExpandedDu), bottom: 0, child: gridChild!,
+              ),
+            ),
+            if (_showAlphaBar)
+              Positioned(
+                key: const ValueKey('ev_tv_wall_alpha_bar_pos'),
+                right: scale.dp(24), top: scale.dp(108), bottom: scale.dp(24),
+                child: Center(child: RepaintBoundary(child: ValueListenableBuilder<String>(
+                  valueListenable: _activeLetter,
+                  builder: (_, activeLetter, _) => ValueListenableBuilder<bool>(
+                    valueListenable: _showAlphaBubble,
+                    builder: (_, showBubble, _) => EvTvWallAlphaBar(
+                      key: _alphaKey, letterOffsets: _letterOffsets, activeLetter: activeLetter,
+                      descending: _query.effectiveSortOrder == WallSortOrder.descending, showBubble: showBubble,
+                      onActivity: scope.reportActivity, onLetterFocused: _onAlphaLetterFocused,
+                      onExitLeft: () { _inAlphaBar = false; _showAlphaBubble.value = false; _settleAlphaJump(); _focusGridIndex(_focusedIdx, jumpScroll: true); },
+                    ),
+                  ),
+                ))),
+              ),
+            if (_popover != _WallPopover.none) ...[
+              Positioned.fill(
+                key: const ValueKey('ev_tv_wall_popover_scrim_pos'),
+                child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _closePopover(restoreFocus: true), child: ColoredBox(color: tokens.scrim)),
+              ),
+              if (_popover == _WallPopover.sort)
+                Positioned(
+                  key: const ValueKey('ev_tv_wall_sort_popover_pos'),
+                  right: scale.dp(104), top: scale.dp(headerTopDu + 72),
+                  child: EvTvWallSortPopover(
+                    currentSort: _query.sort, currentOrder: _query.effectiveSortOrder, options: _facets.sorts,
+                    onSelectSort: _selectSort, onDismiss: () => _closePopover(restoreFocus: true), onActivity: scope.reportActivity,
+                  ),
                 ),
-              ),
-            ))),
-          ),
-        if (_popover != _WallPopover.none) ...[
-          Positioned.fill(
-            key: const ValueKey('ev_tv_wall_popover_scrim_pos'),
-            child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _closePopover(restoreFocus: true), child: ColoredBox(color: tokens.scrim)),
-          ),
-          if (_popover == _WallPopover.sort)
-            Positioned(
-              key: const ValueKey('ev_tv_wall_sort_popover_pos'),
-              right: scale.dp(104), top: scale.dp(headerTopDu + 72),
-              child: EvTvWallSortPopover(
-                currentSort: _query.sort, currentOrder: _query.effectiveSortOrder, options: _facets.sorts,
-                onSelectSort: _selectSort, onDismiss: () => _closePopover(restoreFocus: true), onActivity: scope.reportActivity,
-              ),
-            ),
-          if (_popover == _WallPopover.filter)
-            Positioned(
-              key: const ValueKey('ev_tv_wall_filter_popover_pos'),
-              right: scale.dp(104), top: scale.dp(_popoverFromChrome ? 116 : headerTopDu + 72),
-              child: EvTvWallFilterPopover(
-                query: _query, facets: _facets, total: _total, unit: _resolvedUnit, loading: _loading,
-                onQueryChanged: (next) => _applyQuery(next, keepPopoverOpen: true),
-                onClearFilters: () => _clearAllFilters(keepPopoverOpen: true),
-                onDismiss: () => _closePopover(restoreFocus: true), onActivity: scope.reportActivity,
-              ),
-            ),
-        ],
-      ]),
+              if (_popover == _WallPopover.filter)
+                Positioned(
+                  key: const ValueKey('ev_tv_wall_filter_popover_pos'),
+                  right: scale.dp(104), top: scale.dp(_popoverFromChrome ? 116 : headerTopDu + 72),
+                  child: EvTvWallFilterPopover(
+                    query: _query, facets: _facets, total: _total, unit: _resolvedUnit, loading: _loading,
+                    onQueryChanged: (next) => _applyQuery(next, keepPopoverOpen: true),
+                    onClearFilters: () => _clearAllFilters(keepPopoverOpen: true),
+                    onDismiss: () => _closePopover(restoreFocus: true), onActivity: scope.reportActivity,
+                  ),
+                ),
+            ],
+          ]),
+        );
+      },
     );
   }
 
@@ -826,19 +933,25 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
 
   Widget _buildBody(EvTheme theme, EvTvTokens tokens, EvTvScale scale, EvTvScope scope, double bleed) {
     if (_loading) return _buildSkeletonGrid(theme, scale, bleed);
-    if (_error != null) {
-      final failure = _error is EmbyViewFailure ? _error! as EmbyViewFailure : const EmbyViewFailure('加载海报墙失败，请重试', retryable: true);
+    if (_blockingError != null) {
+      final isWallError = _error != null;
       return Padding(
         padding: EdgeInsets.symmetric(horizontal: bleed),
         child: _upToHeaderOrTopBar(
-          EvTvStateBlock.error(key: const Key('ev_tv_wall_error'), failure: failure, title: '加载海报墙失败', retryLabel: '重试',
-              autofocusPrimary: _popover == _WallPopover.none, onRetry: () => unawaited(_reloadAll(refreshFacets: true))),
+          EvTvStateBlock.error(
+            key: const Key('ev_tv_wall_error'),
+            failure: _blockingError!,
+            title: '加载海报墙失败',
+            retryLabel: '重试',
+            autofocusPrimary: _popover == _WallPopover.none,
+            onRetry: () => isWallError ? unawaited(_startReload(reuseFacets: false)) : unawaited(_logic?.retryPage(0)),
+          ),
           goDirectlyToTopBar: true,
         ),
       );
     }
     if (_total <= 0) {
-      final filtered = evTvHasActiveWallFilters(_query);
+      final filtered = hasActiveWallFilters(_query);
       return Padding(
         padding: EdgeInsets.symmetric(horizontal: bleed),
         child: _upToHeaderOrTopBar(
@@ -850,7 +963,7 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
             action: EvTvStateAction(
               key: Key(filtered ? 'ev_tv_wall_clear_all_filters' : 'ev_tv_wall_reload_empty'),
               label: filtered ? '清除全部筛选' : '重新加载', icon: filtered ? EvIcons.retry : EvIcons.refresh,
-              onPressed: filtered ? _clearAllFilters : () => unawaited(_reloadAll(refreshFacets: true)),
+              onPressed: filtered ? _clearAllFilters : () => unawaited(_startReload(reuseFacets: false)),
             ),
           ),
           goDirectlyToTopBar: false,

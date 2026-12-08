@@ -141,33 +141,32 @@ abstract final class EvPlayer {
           if (nextTarget != null) await route.completed;
         } finally {
           if (session != null) {
+            var targets = <PlayTarget>[openingTarget];
             try {
               final snapshot = session.snapshot;
               final current = snapshot.target;
-              final targets = [openingTarget, PlayTarget(
+              targets = [openingTarget, PlayTarget(
                 itemId: current.itemId,
                 seriesId: current.seriesId ?? snapshot.item?.seriesId,
                 seasonId: current.seasonId,
                 episodeNumber: current.episodeNumber,
               )];
+            } catch (e, st) {
+              debugPrint('[EvPlayer] Reading playback snapshot failed: $e\n$st');
+            }
+            try {
               await _drainActiveSession();
               if (_externalCloseRequested) nextTarget = null;
-              if (scope?.services.data case final BrowseCacheInvalidator invalidator) {
-                invalidator.invalidateBrowseCache();
-              }
-              final eventBus = events ?? scope?.services.playbackEvents;
-              if (eventBus is PlaybackEventBus) {
-                eventBus.emit(PlaybackEnded(targets));
-              }
-              scope?.shell.notifyPlaybackEnded(EvPlaybackEnded(
-                scope.services.sessionId, scope.services.data, targets,
-              ));
             } catch (e, st) {
               nextTarget = null;
               debugPrint('[EvPlayer] Closing playback session failed: $e\n$st');
             } finally {
               _activeSession = null;
               _closingSession = null;
+              final eventBus = events ?? scope?.services.playbackEvents;
+              if (eventBus is PlaybackEventBus) {
+                eventBus.emit(PlaybackEnded(targets));
+              }
             }
           }
         }

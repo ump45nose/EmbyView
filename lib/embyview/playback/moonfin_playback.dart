@@ -524,6 +524,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
     _intent.start();
   }
   final MoonfinPlaybackAdapter _owner;
+  EmbyViewNativePlayback get native => _owner.native;
   PlaybackManager get _manager => _owner.manager;
   PlayTarget _target;
   PlaybackSnapshot _snapshot;

@@ -6,6 +6,7 @@ import '../../contracts/media.dart';
 import '../../contracts/playback.dart';
 import '../../contracts/preferences.dart';
 import '../../contracts/services.dart';
+import '../home/browse_music_selection.dart';
 
 const _unchanged = Object();
 
@@ -86,7 +87,8 @@ final class ZoneState {
 /// uses [ZoneState.zone]'s all query to create a separate WallLogic.
 final class ZoneLogic extends ChangeNotifier {
   ZoneLogic({required EmbyViewServices services, required this.zoneId})
-    : _data = services.data {
+    : _data = services.data,
+      _preferences = services.preferences {
     _signature = _prefSignature(services.preferences.current.zones);
     _prefs = services.preferences.changes.listen((prefs) {
       final sig = _prefSignature(prefs.zones);
@@ -106,6 +108,7 @@ final class ZoneLogic extends ChangeNotifier {
 
   final String zoneId;
   final EmbyViewData? _data;
+  final EmbyViewPreferences _preferences;
   late final StreamSubscription<LocalPreferences> _prefs;
   StreamSubscription<PlaybackEnded>? _playback;
   late String _signature;
@@ -200,6 +203,30 @@ final class ZoneLogic extends ChangeNotifier {
       return '${z.id}:${z.name}:${z.iconKey}:${z.colorSlot}:$rule';
     }
     return '';
+  }
+
+  /// Resolves the theme song for a focused hero card without mutating zone state.
+  Future<PreviewRef?> themeSongFor(String itemId) async {
+    if (_disposed) return null;
+    final selection = await BrowseMusicQuery(
+      data: _data,
+      mode: _preferences.current.browseBgmMode,
+      itemId: itemId,
+    ).resolve();
+    return _disposed ? null : selection.themeSong;
+  }
+
+  /// Toggles favorite status for a hero item (used by TV zone hero action).
+  /// Catches failures internally and returns whether the update succeeded.
+  Future<bool> setFavorite(String itemId, bool favorite) async {
+    final data = _data;
+    if (_disposed || data == null) return false;
+    try {
+      await data.setFavorite(itemId, favorite);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   @override

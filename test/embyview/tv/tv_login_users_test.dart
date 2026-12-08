@@ -602,4 +602,55 @@ void main() {
       expectTvMinFont(tester);
     }
   });
+
+  testWidgets('regression: parent rebuild with fresh backend preserves pass step and input', (tester) async {
+    configureTvTestViewport(tester);
+    final voice = FakeTvVoice();
+    addTearDown(voice.close);
+
+    late StateSetter rebuildParent;
+    var buildCount = 0;
+
+    await tester.pumpWidget(
+      _tvApp(
+        StatefulBuilder(
+          builder: (_, setState) {
+            rebuildParent = setState;
+            buildCount++;
+            return EvTvLoginPage(
+              backend: EvDemoLoginBackend(),
+              voice: voice,
+              initialStep: EvLoginStep.users,
+              initialServer: EvLoginDemoData.server,
+              initialUsers: EvLoginDemoData.users,
+              initialDiscoveredServers: EvLoginDemoData.discoveredServers,
+            );
+          },
+        ),
+        themeMode: ThemeMode.cinema,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Enter pass step and type into the password field.
+    await tester.tap(find.byKey(const Key('ev_tv_login_user_sfw')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_tv_login_pass_card')), findsOneWidget);
+
+    final fieldBefore = tester.widget<EvTvVoiceTextField>(
+      find.byKey(const Key('ev_tv_login_password_field')),
+    );
+    fieldBefore.controller!.text = 'keep-me';
+    await tester.pump();
+
+    // Trigger an unrelated parent rebuild that constructs a fresh backend instance.
+    rebuildParent(() {});
+    await tester.pumpAndSettle();
+    expect(buildCount, greaterThanOrEqualTo(2));
+    expect(find.byKey(const Key('ev_tv_login_pass_card')), findsOneWidget);
+    final fieldAfter = tester.widget<EvTvVoiceTextField>(
+      find.byKey(const Key('ev_tv_login_password_field')),
+    );
+    expect(fieldAfter.controller!.text, 'keep-me');
+  });
 }

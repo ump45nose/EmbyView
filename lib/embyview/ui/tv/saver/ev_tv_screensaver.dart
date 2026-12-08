@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shell/shell_saver_logic.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/home/home.dart';
@@ -13,17 +14,17 @@ class EvTvScreensaver extends StatefulWidget {
   const EvTvScreensaver({
     super.key,
     required this.onWake,
-    this.feed,
-    this.data,
+    this.logic,
     this.services,
+    this.feed,
     this.clock = DateTime.now,
     this.cycleDuration = EvDurations.heroCycle,
   });
 
   final VoidCallback onWake;
-  final EvTvSaverFeed? feed;
-  final EmbyViewData? data;
+  final ShellSaverLogic? logic;
   final EmbyViewServices? services;
+  final EvTvSaverFeed? feed;
   final DateTime Function() clock;
   final Duration cycleDuration;
 
@@ -40,16 +41,27 @@ class _EvTvScreensaverState extends State<EvTvScreensaver> with SingleTickerProv
 
   late final AnimationController _kenBurns = AnimationController(vsync: this, duration: EvDurations.kenBurns);
   final FocusNode _focusNode = FocusNode(debugLabel: 'ev_tv_screensaver');
-  EvTvSaverFeed? _ownedFeed;
-  List<EvTvSaverSlide> _slides = const [];
-  int _index = 0;
+  ShellSaverLogic? _ownedLogic;
+  EmbyViewServices? _boundServices;
+  String? _boundSessionId;
+  List<ShellSaverSlide> _feedSlides = const [];
+  int _feedIndex = 0;
   late DateTime _now = widget.clock();
   Timer? _clockTimer, _cycleTimer;
-  bool _fetchedFallback = false;
   bool _motionDisabled = false;
   bool _waking = false;
 
-  EvTvSaverFeed? get _activeFeed => widget.feed ?? _ownedFeed;
+  ShellSaverLogic? get _activeLogic => widget.logic ?? _ownedLogic;
+
+  static ShellSaverSlide _fromFeedSlide(EvTvSaverSlide s) => ShellSaverSlide(
+    itemId: s.itemId,
+    title: s.title,
+    backdropPlan: s.backdropPlan,
+    logo: s.logo,
+    backdrop: s.backdrop,
+    year: s.year,
+    caption: s.caption,
+  );
 
   @override
   void initState() {
@@ -57,6 +69,9 @@ class _EvTvScreensaverState extends State<EvTvScreensaver> with SingleTickerProv
     _kenBurns.repeat(reverse: true);
     widget.feed?.addListener(_syncFromFeed);
     _syncFromFeed();
+    if (widget.logic != null && widget.logic!.state.slides.isEmpty) {
+      unawaited(widget.logic!.load());
+    }
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       final next = widget.clock();
       if (mounted && (next.minute != _now.minute || next.hour != _now.hour || next.day != _now.day)) {
@@ -71,6 +86,35 @@ class _EvTvScreensaverState extends State<EvTvScreensaver> with SingleTickerProv
     });
   }
 
+  void _syncOwnedLogic(BuildContext context) {
+    if (widget.logic != null) {
+      _ownedLogic?.dispose();
+      _ownedLogic = null;
+      _boundServices = null;
+      _boundSessionId = null;
+      return;
+    }
+    final services = widget.services ?? EvTvScope.maybeOf(context)?.services;
+    if (services == null) {
+      _ownedLogic?.dispose();
+      _ownedLogic = null;
+      _boundServices = null;
+      _boundSessionId = null;
+      return;
+    }
+    if (_ownedLogic == null ||
+        !identical(_boundServices, services) ||
+        _boundSessionId != services.sessionId) {
+      _ownedLogic?.dispose();
+      _boundServices = services;
+      _boundSessionId = services.sessionId;
+      _ownedLogic = ShellSaverLogic(services: services);
+      if (widget.feed == null || widget.feed!.slides.isEmpty) {
+        unawaited(_ownedLogic!.load());
+      }
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -79,13 +123,7 @@ class _EvTvScreensaverState extends State<EvTvScreensaver> with SingleTickerProv
       _motionDisabled = disable;
       disable ? _kenBurns.stop() : _kenBurns.repeat(reverse: true);
     }
-    if (_slides.isEmpty && !_fetchedFallback) {
-      final data = widget.data ?? widget.services?.data ?? EvTvScope.maybeOf(context)?.services.data;
-      if (data != null) {
-        _fetchedFallback = true;
-        unawaited(_loadFallbackSlides(data));
-      }
-    }
+    _syncOwnedLogic(context);
   }
 
   @override
@@ -96,35 +134,39 @@ class _EvTvScreensaverState extends State<EvTvScreensaver> with SingleTickerProv
       widget.feed?.addListener(_syncFromFeed);
       _syncFromFeed();
     }
+    if (!identical(oldWidget.logic, widget.logic) ||
+        !identical(oldWidget.services, widget.services) ||
+        oldWidget.services?.sessionId != widget.services?.sessionId) {
+      _syncOwnedLogic(context);
+      if (widget.logic != null && widget.logic!.state.slides.isEmpty) {
+        unawaited(widget.logic!.load());
+      }
+    }
     if (oldWidget.cycleDuration != widget.cycleDuration) _restartCycleTimer();
   }
 
   void _syncFromFeed() {
-    final raw = _activeFeed?.slides ?? const <EvTvSaverSlide>[];
-    final next = raw.length > _maxSlides ? raw.sublist(0, _maxSlides) : raw;
+    final raw = widget.feed?.slides ?? const <EvTvSaverSlide>[];
+    final capped = raw.length > _maxSlides ? raw.sublist(0, _maxSlides) : raw;
+    final next = [for (final s in capped) _fromFeedSlide(s)];
     if (!mounted) {
-      _slides = next;
+      _feedSlides = next;
       return;
     }
     setState(() {
-      _slides = next;
-      if (_slides.isEmpty || _index >= _slides.length) _index = 0;
+      _feedSlides = next;
+      if (_feedSlides.isEmpty || _feedIndex >= _feedSlides.length) _feedIndex = 0;
     });
-  }
-
-  Future<void> _loadFallbackSlides(EmbyViewData data) async {
-    try {
-      final home = await data.home(seriesSort: ShelfSort.added);
-      if (!mounted || (widget.feed?.slides.isNotEmpty ?? false)) return;
-      (_ownedFeed ??= EvTvSaverFeed()..addListener(_syncFromFeed)).updateFromHome(home);
-    } catch (_) {}
   }
 
   void _restartCycleTimer() {
     _cycleTimer?.cancel();
     _cycleTimer = Timer.periodic(widget.cycleDuration, (_) {
-      if (mounted && _slides.length > 1) {
-        setState(() => _index = (_index + 1) % _slides.length);
+      if (!mounted) return;
+      if (_feedSlides.length > 1) {
+        setState(() => _feedIndex = (_feedIndex + 1) % _feedSlides.length);
+      } else {
+        _activeLogic?.advance();
       }
     });
   }
@@ -139,15 +181,11 @@ class _EvTvScreensaverState extends State<EvTvScreensaver> with SingleTickerProv
 
   String _formatDate(DateTime t) => '${t.month} 月 ${t.day} 日 ${_weekdays[(t.weekday - 1).clamp(0, 6)]}';
 
-  String _captionFor(EvTvSaverSlide s) =>
-      s.caption?.trim().isNotEmpty == true ? s.caption!.trim() : (s.year != null ? '${s.title} · ${s.year}' : s.title);
-
   @override
   void dispose() {
     widget.feed?.removeListener(_syncFromFeed);
-    _ownedFeed
-      ?..removeListener(_syncFromFeed)
-      ..dispose();
+    _ownedLogic?.dispose();
+    _ownedLogic = null;
     _clockTimer?.cancel();
     _cycleTimer?.cancel();
     _kenBurns.dispose();
@@ -157,8 +195,30 @@ class _EvTvScreensaverState extends State<EvTvScreensaver> with SingleTickerProv
 
   @override
   Widget build(BuildContext context) {
+    final logic = _activeLogic;
+    if (logic != null && widget.feed == null) {
+      return ListenableBuilder(
+        listenable: logic,
+        builder: (context, _) => _buildView(context, logic.state.current),
+      );
+    }
+    if (logic != null) {
+      return ListenableBuilder(
+        listenable: logic,
+        builder: (context, _) {
+          final slide = _feedSlides.isNotEmpty
+              ? _feedSlides[_feedIndex % _feedSlides.length]
+              : logic.state.current;
+          return _buildView(context, slide);
+        },
+      );
+    }
+    final slide = _feedSlides.isNotEmpty ? _feedSlides[_feedIndex % _feedSlides.length] : null;
+    return _buildView(context, slide);
+  }
+
+  Widget _buildView(BuildContext context, ShellSaverSlide? slide) {
     final theme = EvTheme.of(context), scale = EvTvScale.of(context);
-    final slide = _slides.isNotEmpty ? _slides[_index % _slides.length] : null;
 
     return Focus(
       focusNode: _focusNode,
@@ -262,7 +322,7 @@ class _EvTvScreensaverState extends State<EvTvScreensaver> with SingleTickerProv
                                 ),
                                 SizedBox(height: scale.dp(16)),
                                 Text(
-                                  _captionFor(slide),
+                                  slide.displayCaption,
                                   key: const Key('ev_tv_screensaver_subtitle'),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,

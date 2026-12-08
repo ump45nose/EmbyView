@@ -5,10 +5,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/learning/learning_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/learning/ev_vocab_page.dart';
 import 'package:moonfin/embyview/ui/player/ev_player_page.dart';
-import 'package:moonfin/embyview/ui/player/learning/ev_learning_controller.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_sections.dart';
 
 class _FakePlaybackSession implements PlaybackSession {
@@ -413,6 +413,15 @@ class _FakeLearning implements EmbyViewLearning {
   Future<void> close() async => _changes.close();
 }
 
+class _FakePrefs implements EmbyViewPreferences {
+  @override
+  LocalPreferences get current => const LocalPreferences();
+  @override
+  Stream<LocalPreferences> get changes => const Stream.empty();
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _FakeAccounts implements EmbyViewAccounts {
   @override
   AccountSnapshot get snapshot => const AccountSnapshot(
@@ -459,13 +468,20 @@ void main() {
       ..failNextVocabWrite = true
       ..lookupLemma = 'get';
     final toasts = <String>[];
-    final controller = EvLearningController(session: session, learning: learning, onToast: toasts.add);
+    final controller = LearningLogic(session: session, learning: learning);
+    var lastNoticeRev = 0;
+    controller.addListener(() {
+      final st = controller.state;
+      if (st.notice != null && st.noticeRevision != lastNoticeRev) {
+        lastNoticeRev = st.noticeRevision;
+        toasts.add(st.notice!);
+      }
+    });
     const cue = BilingualCue(id: 'c', start: Duration(seconds: 1), end: Duration(seconds: 2), foreignText: 'Getting');
-    controller.syncPlayback(session.snapshot, null);
     await controller.lookupWordInCue('Getting', cue);
-    final result = controller.wordResult;
+    final result = controller.state.wordResult;
     expect(result, isNotNull);
-    expect(controller.lookupError, isNull);
+    expect(controller.state.lookupError, isNull);
     expect(learning.vocab, isEmpty);
     expect(controller.isWordSaved('Getting', currentItemOnly: true), isFalse);
     expect(toasts.last, contains('写入失败'));
@@ -473,7 +489,7 @@ void main() {
     learning.failNextVocabWrite = true;
     await controller.saveCurrentWord();
     expect(learning.vocab, isEmpty);
-    expect(controller.wordResult, same(result));
+    expect(controller.state.wordResult, same(result));
     expect(toasts.last, contains('写入失败'));
     await controller.saveCurrentWord();
     expect(learning.vocab, hasLength(1));
@@ -1637,7 +1653,10 @@ void main() {
     await tester.pumpWidget(
       _wrap(
         EvAvatarMenu(
-          accounts: _FakeAccounts(),
+          services: EmbyViewServices(
+            preferences: _FakePrefs(),
+            accounts: _FakeAccounts(),
+          ),
           onOpenVocab: () => opened = true,
         ),
       ),
@@ -2129,23 +2148,27 @@ void main() {
 
   test('foreign detection: Japanese audio with Chinese subtitles enters, unknown languages do not', () async {
     final session = _FakePlaybackSession(autoSnap());
-    final ctrl = EvLearningController(session: session, preferences: () => const LocalPreferences());
+    final ctrl = LearningLogic(session: session, preferences: () => const LocalPreferences());
     const ja = PlaybackTrack(id: 'ja', name: '日语', language: 'jpn', source: PlaybackTrackSource.embedded);
     const unknownSub = PlaybackTrack(id: 'u', name: '', language: 'und', source: PlaybackTrackSource.embedded);
 
     // Chinese subtitle, audio language unknown -> stays off.
-    ctrl.syncPlayback(autoSnap(itemId: 'a', tracks: const [autoZhTrack], selected: 'zh',
-        audioTracks: const [PlaybackTrack(id: 'x', name: 'AAC 5.1', source: PlaybackTrackSource.embedded)], audioId: 'x'), null);
-    expect(ctrl.enabled, isFalse);
+    session.emit(autoSnap(itemId: 'a', tracks: const [autoZhTrack], selected: 'zh',
+        audioTracks: const [PlaybackTrack(id: 'x', name: 'AAC 5.1', source: PlaybackTrackSource.embedded)], audioId: 'x'));
+    await Future<void>.delayed(Duration.zero);
+    expect(ctrl.state.enabled, isFalse);
     // Subtitle with neither language nor name -> stays off.
-    ctrl.syncPlayback(autoSnap(itemId: 'a', tracks: const [unknownSub], selected: 'u'), null);
-    expect(ctrl.enabled, isFalse);
+    session.emit(autoSnap(itemId: 'a', tracks: const [unknownSub], selected: 'u'));
+    await Future<void>.delayed(Duration.zero);
+    expect(ctrl.state.enabled, isFalse);
     // Track name decides when the language code is empty.
-    ctrl.syncPlayback(autoSnap(itemId: 'a', tracks: const [PlaybackTrack(id: 'n', name: '简体', source: PlaybackTrackSource.nas)], selected: 'n'), null);
-    expect(ctrl.enabled, isFalse);
+    session.emit(autoSnap(itemId: 'a', tracks: const [PlaybackTrack(id: 'n', name: '简体', source: PlaybackTrackSource.nas)], selected: 'n'));
+    await Future<void>.delayed(Duration.zero);
+    expect(ctrl.state.enabled, isFalse);
     // Japanese audio, Chinese subtitle -> enters.
-    ctrl.syncPlayback(autoSnap(itemId: 'a', tracks: const [autoZhTrack], selected: 'zh', audioTracks: const [ja], audioId: 'ja'), null);
-    expect(ctrl.enabled, isTrue);
+    session.emit(autoSnap(itemId: 'a', tracks: const [autoZhTrack], selected: 'zh', audioTracks: const [ja], audioId: 'ja'));
+    await Future<void>.delayed(Duration.zero);
+    expect(ctrl.state.enabled, isTrue);
     ctrl.dispose();
     await session.close();
   });
@@ -2371,4 +2394,83 @@ void main() {
     expect(wordDecoration().color, const Color(0x00000000));
   });
 
+  testWidgets('Mac player page passes ClipCapturer to LearningLogic and writes clip filename on word save', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final session = lookupSession();
+    final learning = _FakeClipLearning();
+    final capturer = _FakeClipCapturer();
+
+    await tester.pumpWidget(_wrap(EvPlayerPage(
+      session: session,
+      subtitles: _FakeSubtitles(lookupPanel()),
+      learning: learning,
+      clipCapturer: capturer,
+      preferences: () => const LocalPreferences(learningAutoSaveWord: false),
+      initialLearningEnabled: true,
+    )));
+    await tester.pumpAndSettle();
+
+    // Tap "Fear" (cue c1: 10s..14s) and save it manually.
+    await tester.tap(find.byKey(const Key('ev_learning_word_c1_0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ev_floating_save_btn')));
+    await tester.pumpAndSettle();
+
+    expect(capturer.requests, [(const Duration(seconds: 9), const Duration(seconds: 15))]);
+    expect(learning.vocab, hasLength(1));
+    final saved = learning.vocab.single;
+    expect(saved.clip, '${saved.id}.m4a');
+    expect(learning.clips[saved.clip], [7, 8, 9]);
+
+    // When capturer returns null, saving another word still succeeds with clip == null.
+    capturer.returnNull = true;
+    await tester.tap(find.byKey(const Key('ev_learning_word_c1_3')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ev_floating_save_btn')));
+    await tester.pumpAndSettle();
+    expect(learning.vocab, hasLength(2));
+    expect(learning.vocab.first.clip, isNull);
+  });
+
+}
+
+class _FakeClipCapturer implements ClipCapturer {
+  final List<(Duration, Duration)> requests = [];
+  bool returnNull = false;
+
+  @override
+  Future<Uint8List?> capture({required Duration start, required Duration end}) async {
+    requests.add((start, end));
+    return returnNull ? null : Uint8List.fromList([7, 8, 9]);
+  }
+}
+
+class _FakeClipLearning extends _FakeLearning implements VocabSyncCapability {
+  final _sync = StreamController<VocabSyncStatus>.broadcast();
+  final Map<String, Uint8List> clips = {};
+
+  @override
+  VocabSyncStatus get currentSyncStatus => const VocabSyncStatus(VocabSyncState.synced);
+
+  @override
+  Stream<VocabSyncStatus> get syncStatus => _sync.stream;
+
+  @override
+  Future<String> writeClip(String entryId, Uint8List bytes) async {
+    final name = '$entryId.m4a';
+    clips[name] = bytes;
+    return name;
+  }
+
+  @override
+  Future<Uint8List> readClip(String fileName) async => clips[fileName]!;
+
+  @override
+  Future<void> close() async {
+    await _sync.close();
+    await super.close();
+  }
 }

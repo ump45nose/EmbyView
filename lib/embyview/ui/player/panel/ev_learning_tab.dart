@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/learning/learning_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
-import 'package:moonfin/embyview/ui/player/learning/ev_learning_controller.dart';
 import 'package:moonfin/embyview/ui/player/learning/ev_word_details.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
@@ -18,13 +18,15 @@ class EvLearningTab extends StatefulWidget {
   const EvLearningTab({
     super.key,
     required this.controller,
+    this.shortcuts = const ShortcutBindings.defaults(),
     required this.onSeek,
     this.onOpenSubtitlesTab,
     this.onStartAiSubtitles,
     this.onOpenVocab,
   });
 
-  final EvLearningController controller;
+  final LearningLogic controller;
+  final ShortcutBindings shortcuts;
   final ValueChanged<Duration> onSeek;
   final VoidCallback? onOpenSubtitlesTab;
   final VoidCallback? onStartAiSubtitles;
@@ -67,8 +69,9 @@ class _EvLearningTabState extends State<EvLearningTab> {
   void _onControllerChanged() {
     if (!mounted) return;
     if (_autoFollow && _subTab == 'dialogue' && _query.isEmpty) {
-      final cues = widget.controller.cues;
-      final idx = widget.controller.activeCueIndex;
+      final st = widget.controller.state;
+      final cues = st.cues;
+      final idx = st.activeCueIndex;
       if (idx >= 0 && idx < cues.length && idx != _lastScrolledCueIndex) {
         _lastScrolledCueIndex = idx;
         final cueId = cues[idx].id;
@@ -121,6 +124,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
       listenable: widget.controller,
       builder: (context, _) {
         final ctrl = widget.controller;
+        final st = ctrl.state;
         final filmVocab = ctrl.vocabForCurrentItem();
 
         return Column(
@@ -133,7 +137,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
             SizedBox(height: s.rem(0.5)),
             _buildToggleChips(t, s, pal, ctrl),
             SizedBox(height: s.rem(0.75)),
-            _buildSubTabs(t, s, pal, ctrl.cues.length, filmVocab.length),
+            _buildSubTabs(t, s, pal, st.cues.length, filmVocab.length),
             SizedBox(height: s.rem(0.625)),
             if (_subTab == 'dialogue') ...[
               _buildSearchBox(t, s, pal),
@@ -170,7 +174,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
               ],
               Expanded(child: _buildFilmVocabList(t, s, pal, ctrl, filmVocab)),
             ],
-            if (ctrl.hasLookupOpen) ...[
+            if (st.hasLookupOpen) ...[
               SizedBox(height: s.rem(0.5)),
               Flexible(child: _EmbeddedLookupDrawer(controller: ctrl)),
             ],
@@ -184,9 +188,9 @@ class _EvLearningTabState extends State<EvLearningTab> {
     EvTheme t,
     EvScale s,
     EvPanelPalette pal,
-    EvLearningController ctrl,
+    LearningLogic ctrl,
   ) {
-    final active = ctrl.enabled;
+    final active = ctrl.state.enabled;
     return Container(
       padding: EdgeInsets.symmetric(
         horizontal: s.rem(0.75),
@@ -213,7 +217,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
             child: Text(
               active
                   ? () {
-                      final key = ctrl.shortcuts.shortLabelFor(
+                      final key = widget.shortcuts.shortLabelFor(
                         ShortcutAction.toggleLearningMode,
                       );
                       return key == null ? '学习模式已开启' : '学习模式已开启（快捷键 $key）';
@@ -260,8 +264,9 @@ class _EvLearningTabState extends State<EvLearningTab> {
     EvTheme t,
     EvScale s,
     EvPanelPalette pal,
-    EvLearningController ctrl,
+    LearningLogic ctrl,
   ) {
+    final st = ctrl.state;
     const items = [
       (LearningMaskMode.bilingual, '双语显示', Key('ev_mask_bilingual')),
       (LearningMaskMode.foreignOnly, '仅外语', Key('ev_mask_foreign')),
@@ -280,10 +285,10 @@ class _EvLearningTabState extends State<EvLearningTab> {
               child: evPanelTap(
                 key: key,
                 label: label,
-                selected: ctrl.maskMode == mode,
+                selected: st.maskMode == mode,
                 focusRadius: BorderRadius.circular(s.rem(0.5)),
                 onTap: () {
-                  if (!ctrl.enabled) ctrl.setEnabled(true);
+                  if (!st.enabled) ctrl.setEnabled(true);
                   ctrl.setMaskMode(mode);
                 },
                 child: AnimatedContainer(
@@ -291,7 +296,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
                   height: s.rem(1.9375),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: ctrl.maskMode == mode
+                    color: st.maskMode == mode
                         ? pal.segActiveBg
                         : evTransparent,
                     borderRadius: BorderRadius.circular(s.rem(0.5)),
@@ -301,7 +306,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
                     style: t.bodyStyle(
                       s.font(0.8125),
                       fontWeight: FontWeight.w600,
-                      color: ctrl.maskMode == mode
+                      color: st.maskMode == mode
                           ? pal.segActiveFg
                           : pal.segInactiveFg,
                     ),
@@ -318,8 +323,9 @@ class _EvLearningTabState extends State<EvLearningTab> {
     EvTheme t,
     EvScale s,
     EvPanelPalette pal,
-    EvLearningController ctrl,
+    LearningLogic ctrl,
   ) {
+    final st = ctrl.state;
     Widget tile(
       String keyId,
       EvIconData icon,
@@ -378,9 +384,9 @@ class _EvLearningTabState extends State<EvLearningTab> {
           'ev_learn_chip_loop',
           EvIcons.refresh,
           '单句复读',
-          ctrl.loopingCue != null,
+          st.loopingCue != null,
           () {
-            if (!ctrl.enabled) ctrl.setEnabled(true);
+            if (!st.enabled) ctrl.setEnabled(true);
             ctrl.toggleLoopCurrent();
           },
         ),
@@ -388,9 +394,9 @@ class _EvLearningTabState extends State<EvLearningTab> {
           'ev_learn_chip_autopause',
           EvIcons.pauseCue,
           '句末暂停',
-          ctrl.autoPause,
+          st.autoPause,
           () {
-            if (!ctrl.enabled) ctrl.setEnabled(true);
+            if (!st.enabled) ctrl.setEnabled(true);
             ctrl.toggleAutoPause();
           },
         ),
@@ -398,7 +404,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
           'ev_learn_chip_hoverpause',
           EvIcons.eye,
           '悬停暂停',
-          ctrl.hoverPause,
+          st.hoverPause,
           ctrl.toggleHoverPause,
         ),
       ],
@@ -501,9 +507,10 @@ class _EvLearningTabState extends State<EvLearningTab> {
     EvTheme t,
     EvScale s,
     EvPanelPalette pal,
-    EvLearningController ctrl,
+    LearningLogic ctrl,
   ) {
-    if (!ctrl.hasCues) {
+    final st = ctrl.state;
+    if (!st.hasCues) {
       return Center(
         child: SingleChildScrollView(
           child: Padding(
@@ -565,14 +572,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
       );
     }
 
-    final filtered = _query.isEmpty
-        ? ctrl.cues
-        : [
-            for (final c in ctrl.cues)
-              if (c.foreignText.toLowerCase().contains(_query) ||
-                  (c.translation?.toLowerCase().contains(_query) ?? false))
-                c,
-          ];
+    final filtered = ctrl.filteredCues(_query);
 
     if (filtered.isEmpty) {
       return Center(
@@ -594,12 +594,12 @@ class _EvLearningTabState extends State<EvLearningTab> {
       separatorBuilder: (_, _) => SizedBox(height: s.rem(0.375)),
       itemBuilder: (context, index) {
         final cue = filtered[index];
-        final isActive = ctrl.activeCue?.id == cue.id;
-        final isLoop = ctrl.loopingCue?.id == cue.id;
+        final isActive = st.activeCue?.id == cue.id;
+        final isLoop = st.loopingCue?.id == cue.id;
         final hideZh =
-            _query.isEmpty && ctrl.maskMode != LearningMaskMode.bilingual;
+            _query.isEmpty && st.maskMode != LearningMaskMode.bilingual;
         final hideForeign =
-            _query.isEmpty && ctrl.maskMode == LearningMaskMode.blind;
+            _query.isEmpty && st.maskMode == LearningMaskMode.blind;
         final foreignLines = [
           for (final raw in cue.foreignText.split('\n'))
             if (raw.trim().isNotEmpty) raw.trim(),
@@ -688,7 +688,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
                             evPanelTap(
                               tooltip: '单句复读',
                               onTap: () {
-                                if (!ctrl.enabled) ctrl.setEnabled(true);
+                                if (!st.enabled) ctrl.setEnabled(true);
                                 ctrl.toggleLoopCue(cue);
                               },
                               child: Padding(
@@ -844,7 +844,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
     EvTheme t,
     EvScale s,
     EvPanelPalette pal,
-    EvLearningController ctrl,
+    LearningLogic ctrl,
     List<VocabEntry> entries,
   ) {
     if (entries.isEmpty) {
@@ -925,7 +925,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
                   ),
                   evPanelTap(
                     tooltip: '发音',
-                    onTap: () => ctrl.speak(e.word),
+                    onTap: () => unawaited(ctrl.speak(e.word)),
                     child: Padding(
                       padding: EdgeInsets.all(s.rem(0.2)),
                       child: EvIcon(
@@ -1002,18 +1002,19 @@ class _EvLearningTabState extends State<EvLearningTab> {
 class _EmbeddedLookupDrawer extends StatelessWidget {
   const _EmbeddedLookupDrawer({required this.controller});
 
-  final EvLearningController controller;
+  final LearningLogic controller;
 
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
     final pal = EvPanelPalette.of(t);
-    final cue = controller.selectedCue;
+    final st = controller.state;
+    final cue = st.selectedCue;
     if (cue == null) return const SizedBox.shrink();
 
-    final isSentence = controller.showingSentenceAnalysis;
-    final word = controller.selectedWord;
+    final isSentence = st.showingSentenceAnalysis;
+    final word = st.selectedWord;
     final saved =
         word != null && controller.isWordSaved(word, currentItemOnly: true);
     const errColor = Color(0xFFFF8A80);
@@ -1132,8 +1133,8 @@ class _EmbeddedLookupDrawer extends StatelessWidget {
                         spacing: s.rem(0.375),
                         children: [
                           Text(
-                            controller.wordResult?.lemma.isNotEmpty == true
-                                ? controller.wordResult!.lemma
+                            st.wordResult?.lemma.isNotEmpty == true
+                                ? st.wordResult!.lemma
                                 : (word ?? ''),
                             style: t.bodyStyle(
                               s.font(1.0625),
@@ -1141,16 +1142,16 @@ class _EmbeddedLookupDrawer extends StatelessWidget {
                               color: pal.ink,
                             ),
                           ),
-                          if (controller.wordResult?.phonetic.isNotEmpty ==
+                          if (st.wordResult?.phonetic.isNotEmpty ==
                               true)
                             Text(
-                              controller.wordResult!.phonetic,
+                              st.wordResult!.phonetic,
                               style: t.bodyStyle(
                                 s.font(0.8125),
                                 color: pal.subInk,
                               ),
                             ),
-                          if (controller.wordResult?.partOfSpeech.isNotEmpty ==
+                          if (st.wordResult?.partOfSpeech.isNotEmpty ==
                               true)
                             Container(
                               padding: EdgeInsets.symmetric(
@@ -1164,7 +1165,7 @@ class _EmbeddedLookupDrawer extends StatelessWidget {
                                 ),
                               ),
                               child: Text(
-                                controller.wordResult!.partOfSpeech,
+                                st.wordResult!.partOfSpeech,
                                 style: t.bodyStyle(
                                   s.font(0.8125),
                                   fontWeight: FontWeight.w600,
@@ -1179,7 +1180,7 @@ class _EmbeddedLookupDrawer extends StatelessWidget {
                       evPanelTap(
                         key: const Key('ev_embedded_speak_btn'),
                         tooltip: '朗读发音',
-                        onTap: () => controller.speak(word),
+                        onTap: () => unawaited(controller.speak(word)),
                         child: Padding(
                           padding: EdgeInsets.all(s.rem(0.25)),
                           child: EvIcon(
@@ -1223,17 +1224,17 @@ class _EmbeddedLookupDrawer extends StatelessWidget {
                   errorColor: errColor,
                 ),
               ] else ...[
-                if (controller.sentenceLoading)
+                if (st.sentenceLoading)
                   Text(
                     '正在精讲整句结构与表达…',
                     style: t.bodyStyle(s.font(0.8125), color: pal.subInk),
                   )
-                else if (controller.sentenceError != null)
+                else if (st.sentenceError != null)
                   Text(
-                    controller.sentenceError!,
+                    st.sentenceError!,
                     style: t.bodyStyle(s.font(0.8125), color: errColor),
                   )
-                else if (controller.sentenceResult case final res?) ...[
+                else if (st.sentenceResult case final res?) ...[
                   if (res.translation.isNotEmpty)
                     Text(
                       res.translation,

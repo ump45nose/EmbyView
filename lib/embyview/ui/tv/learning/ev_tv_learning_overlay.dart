@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/learning/learning_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
@@ -49,6 +50,7 @@ class _EvTvLearningOverlayState extends State<EvTvLearningOverlay> {
 
   _DictTab _tab = _DictTab.definition;
   bool _wasDictModal = false;
+  bool _wasVoiceOpen = false;
 
   bool get _isDictModal {
     final s = widget.controller.surface.value;
@@ -60,9 +62,9 @@ class _EvTvLearningOverlayState extends State<EvTvLearningOverlay> {
     super.initState();
     _learn = EvTvLearningController.of(widget.controller)..attachHost();
     widget.controller.surface.addListener(_onSurfaceChanged);
-    _learn.displayCue.addListener(_ensureDictLookupIfReady);
-    _learn.voiceLookupOpen.addListener(_onVoiceOpenChanged);
+    _learn.addListener(_onLearnChanged);
     _wasDictModal = _isDictModal;
+    _wasVoiceOpen = _learn.voiceLookupOpen;
     if (_wasDictModal) {
       _ensureDictLookupIfReady();
       _scheduleFocusSave();
@@ -74,18 +76,26 @@ class _EvTvLearningOverlayState extends State<EvTvLearningOverlay> {
     super.didUpdateWidget(old);
     if (!identical(old.controller, widget.controller)) {
       old.controller.surface.removeListener(_onSurfaceChanged);
-      _learn.displayCue.removeListener(_ensureDictLookupIfReady);
-      _learn.voiceLookupOpen.removeListener(_onVoiceOpenChanged);
+      _learn.removeListener(_onLearnChanged);
       _learn.detachHost();
       _learn = EvTvLearningController.of(widget.controller)..attachHost();
       widget.controller.surface.addListener(_onSurfaceChanged);
-      _learn.displayCue.addListener(_ensureDictLookupIfReady);
-      _learn.voiceLookupOpen.addListener(_onVoiceOpenChanged);
+      _learn.addListener(_onLearnChanged);
       _wasDictModal = _isDictModal;
+      _wasVoiceOpen = _learn.voiceLookupOpen;
       if (_wasDictModal) {
         _ensureDictLookupIfReady();
         _scheduleFocusSave();
       }
+    }
+  }
+
+  void _onLearnChanged() {
+    _ensureDictLookupIfReady();
+    final nowVoice = _learn.voiceLookupOpen;
+    if (nowVoice != _wasVoiceOpen) {
+      _wasVoiceOpen = nowVoice;
+      _onVoiceOpenChanged();
     }
   }
 
@@ -100,15 +110,15 @@ class _EvTvLearningOverlayState extends State<EvTvLearningOverlay> {
   }
 
   void _ensureDictLookupIfReady() {
-    if (!mounted || !_isDictModal || _learn.vocabOpen.value || _learn.lookup.value != null) return;
-    if (_learn.displayCue.value == null && _learn.cues.value.isEmpty) return;
+    if (!mounted || !_isDictModal || _learn.vocabOpen || _learn.state.hasLookupOpen) return;
+    if (_learn.displayCue == null && _learn.state.cues.isEmpty) return;
     widget.controller.onPrepareDictModal?.call();
     _scheduleFocusSave();
   }
 
   void _scheduleFocusSave() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_isDictModal || _learn.vocabOpen.value) return;
+      if (!mounted || !_isDictModal || _learn.vocabOpen) return;
       if (_tab == _DictTab.definition && evTvFocusUsable(_saveBtnNode)) {
         _saveBtnNode.requestFocus();
       } else if (evTvFocusUsable(_tabDefNode)) {
@@ -118,10 +128,10 @@ class _EvTvLearningOverlayState extends State<EvTvLearningOverlay> {
   }
 
   void _onVoiceOpenChanged() {
-    if (_learn.voiceLookupOpen.value) {
+    if (_learn.voiceLookupOpen) {
       _voiceTextCtrl.clear();
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _learn.voiceLookupOpen.value && evTvFocusUsable(_voiceFieldNode)) {
+        if (mounted && _learn.voiceLookupOpen && evTvFocusUsable(_voiceFieldNode)) {
           _voiceFieldNode.requestFocus();
         }
       });
@@ -131,12 +141,7 @@ class _EvTvLearningOverlayState extends State<EvTvLearningOverlay> {
   void _selectTab(_DictTab next) {
     if (_tab == next) return;
     setState(() => _tab = next);
-    if (next == _DictTab.sentence) {
-      final st = _learn.lookup.value;
-      if (st != null && st.sentenceAnalysis == null && !st.aiLoading && st.aiError == null) {
-        unawaited(_learn.requestAiExplain());
-      }
-    }
+    _learn.logic.switchLookupTab(sentence: next == _DictTab.sentence);
   }
 
   void _focus(FocusNode node) { if (evTvFocusUsable(node)) node.requestFocus(); }
@@ -144,10 +149,7 @@ class _EvTvLearningOverlayState extends State<EvTvLearningOverlay> {
   @override
   void dispose() {
     if (!widget.controller.isDisposed) widget.controller.surface.removeListener(_onSurfaceChanged);
-    if (!_learn.isDisposed) {
-      _learn.displayCue.removeListener(_ensureDictLookupIfReady);
-      _learn.voiceLookupOpen.removeListener(_onVoiceOpenChanged);
-    }
+    if (!_learn.isDisposed) _learn.removeListener(_onLearnChanged);
     _learn.detachHost();
     for (final n in [_tabDefNode, _tabSentenceNode, _panelBtnNode, _speakBtnNode, _saveBtnNode, _aiBtnNode, _voiceFieldNode]) {
       n.dispose();
@@ -170,24 +172,30 @@ class _EvTvLearningOverlayState extends State<EvTvLearningOverlay> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([widget.controller.surface, _learn.vocabOpen, _learn.voiceLookupOpen, _learn.lookup, _learn.vocabVersion]),
+    listenable: Listenable.merge([widget.controller.surface, _learn]),
     builder: (ctx, _) {
-      if (_learn.vocabOpen.value) {
+      final st = _learn.state;
+      if (_learn.vocabOpen) {
         final tokens = EvTvTokens.of(ctx);
         return Positioned.fill(
           child: ColoredBox(
             color: tokens.isPaper ? const Color(0xFFFAF9F5) : const Color(0xFF0B0B0D),
             child: EvTvVocabPage(
               services: widget.controller.services, playerController: widget.controller, inPlayer: true,
-              onBack: () => _learn.closeVocab(resume: true),
-              onJumpToClip: (entry) { _learn.closeVocab(resume: false); evTvJumpToVocabClip(ctx, widget.controller, entry); },
+              onBack: () => unawaited(_learn.closeVocab(resume: true)),
+              onJumpToClip: (entry) {
+                final sameFilm = entry.itemId == widget.controller.snapshot.value.target.itemId;
+                unawaited(_learn.closeVocab(resume: sameFilm, clip: sameFilm ? entry : null).then((_) {
+                  if (!sameFilm && ctx.mounted) evTvJumpToVocabClip(ctx, widget.controller, entry);
+                }));
+              },
             ),
           ),
         );
       }
-      if (_learn.voiceLookupOpen.value) return _buildVoicePanel(ctx);
-      if (!_isDictModal || _learn.lookup.value == null) return const SizedBox.shrink();
-      return _buildDictModal(ctx, _learn.lookup.value!);
+      if (_learn.voiceLookupOpen) return _buildVoicePanel(ctx);
+      if (!_isDictModal || !st.hasLookupOpen) return const SizedBox.shrink();
+      return _buildDictModal(ctx, st);
     },
   );
 
@@ -219,7 +227,7 @@ class _EvTvLearningOverlayState extends State<EvTvLearningOverlay> {
                 child: EvTvVoiceTextField(
                   key: const Key('ev_tv_learn_voice_input'), voice: _learn.voice, controller: _voiceTextCtrl,
                   focusNode: _voiceFieldNode, label: '说单词查词', hintText: '说出要查的英文单词，按 ► 改用键盘',
-                  localeId: _learn.foreignLanguageHint ?? 'en-US', autoStartVoice: true, autofocus: true,
+                  localeId: _learn.state.foreignLanguageHint ?? 'en-US', autoStartVoice: true, autofocus: true,
                   onActivity: widget.controller.reportActivity, onSubmitted: (t) => unawaited(_learn.lookupSpokenWord(t)),
                 ),
               ),
@@ -230,7 +238,7 @@ class _EvTvLearningOverlayState extends State<EvTvLearningOverlay> {
     );
   }
 
-  Widget _buildDictModal(BuildContext context, EvTvLearningLookupState st) {
+  Widget _buildDictModal(BuildContext context, LearningState st) {
     final theme = EvTheme.of(context), tokens = EvTvTokens.of(context), scale = EvTvScale.of(context), isPaper = tokens.isPaper;
     return Positioned.fill(
       key: const Key('ev_tv_learn_word_overlay'),
@@ -328,38 +336,46 @@ class _EvTvLearningOverlayState extends State<EvTvLearningOverlay> {
     ]);
   }
 
-  Widget _buildDefinitionBody(EvTheme theme, EvTvTokens tokens, EvTvScale scale, bool isPaper, EvTvLearningLookupState st) {
-    final saved = _learn.isWordSaved(st.displayWord), fast = st.fastResult, ai = st.aiResult;
-    final matched = visibleExamTags(fast?.examTags ?? const [], _learn.focusTags);
+  Widget _buildDefinitionBody(EvTheme theme, EvTvTokens tokens, EvTvScale scale, bool isPaper, LearningState st) {
+    final fast = st.wordResult?.isFastLocal == true ? st.wordResult : null;
+    final ai = st.aiSupplement ?? (st.wordResult?.isFastLocal == false ? st.wordResult : null);
+    final rawWord = st.selectedWord ?? '';
+    final displayWord = fast?.lemma.isNotEmpty == true
+        ? fast!.lemma
+        : (ai?.lemma.isNotEmpty == true ? ai!.lemma : rawWord);
+    final phonetic = fast?.phonetic.isNotEmpty == true ? fast!.phonetic : (ai?.phonetic ?? '');
+    final partOfSpeech = fast?.partOfSpeech.isNotEmpty == true ? fast!.partOfSpeech : (ai?.partOfSpeech ?? '');
+    final saved = _learn.logic.isWordSaved(displayWord, currentItemOnly: true);
+    final matched = visibleExamTags(fast?.examTags ?? const [], st.focusTags);
     final examTags = matched.isNotEmpty ? matched : (fast?.examTags.take(4).toList() ?? const <ExamTag>[]);
     final dictMeaning = fast == null ? '' : <String>{fast.commonMeaning.trim(), fast.contextMeaning.trim()}.where((m) => m.isNotEmpty).join('；');
     final hasAi = ai != null && (ai.contextMeaning.trim().isNotEmpty || ai.collocations.isNotEmpty || ai.synonyms.isNotEmpty || ai.antonyms.isNotEmpty || ai.notes.trim().isNotEmpty);
-    final showAiBtn = !st.aiLoading && (st.aiError != null || !hasAi);
+    final showAiBtn = !st.aiSupplementLoading && (st.aiSupplementNote != null || !hasAi);
     final badgeBg = isPaper ? _kPaperSubFill : _w(0.08), badgeBorder = isPaper ? _kPaperBorder : _w(0.14);
 
     return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
         Expanded(child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: scale.dp(12), runSpacing: scale.dp(6), children: [
-          Text(st.displayWord, key: const Key('ev_tv_learn_card_word'), maxLines: 1, overflow: TextOverflow.ellipsis,
+          Text(displayWord, key: const Key('ev_tv_learn_card_word'), maxLines: 1, overflow: TextOverflow.ellipsis,
             style: theme.displayStyle(scale.display(48), color: tokens.ink, height: 1.1)),
-          if (st.phonetic.isNotEmpty)
-            Text(st.phonetic, key: const Key('ev_tv_learn_card_phonetic'),
+          if (phonetic.isNotEmpty)
+            Text(phonetic, key: const Key('ev_tv_learn_card_phonetic'),
               style: theme.bodyStyle(scale.type.aux, color: isPaper ? tokens.inkMuted : _w(0.62), height: 1.1)),
-          if (st.partOfSpeech.isNotEmpty)
+          if (partOfSpeech.isNotEmpty)
             Container(
               padding: EdgeInsets.symmetric(horizontal: scale.dp(10), vertical: scale.dp(4)),
               decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(scale.dp(8))),
-              child: Text(st.partOfSpeech, style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w600, color: tokens.ink, height: 1.0)),
+              child: Text(partOfSpeech, style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w600, color: tokens.ink, height: 1.0)),
             ),
         ])),
         SizedBox(width: scale.dp(12)),
         _actionPill(key: const Key('ev_tv_learn_card_btn_speak'), node: _speakBtnNode, theme: theme, tokens: tokens, scale: scale, isPaper: isPaper,
-          icon: EvIcons.vol, label: '发音', primary: false, onPressed: () => unawaited(_learn.speakWord(st.displayWord)),
+          icon: EvIcons.vol, label: '发音', primary: false, onPressed: () => unawaited(_learn.logic.speak(displayWord)),
           onKeyEvent: (_, e) => _handleDictKey(e, onLeft: () {}, onRight: () => _focus(_saveBtnNode), onUp: () => _focus(_tabDefNode), onDown: showAiBtn ? () => _focus(_aiBtnNode) : null)),
         SizedBox(width: scale.dp(10)),
         _actionPill(key: const Key('ev_tv_learn_card_btn_save'), node: _saveBtnNode, theme: theme, tokens: tokens, scale: scale, isPaper: isPaper,
           icon: saved ? EvIcons.star : EvIcons.plus, label: saved ? '移出生词本' : '加入生词本', primary: true,
-          onPressed: () => unawaited(_learn.toggleSaveCurrentWord()),
+          onPressed: () => unawaited(_learn.logic.saveCurrentWord()),
           onKeyEvent: (_, e) => _handleDictKey(e, onLeft: () => _focus(_speakBtnNode), onRight: () {}, onUp: () => _focus(_tabDefNode), onDown: showAiBtn ? () => _focus(_aiBtnNode) : null)),
       ]),
       if (examTags.isNotEmpty || (fast != null && (fast.collins > 0 || fast.oxford3000 || (fast.frequencyRank ?? 0) > 0 || fast.forms.isNotEmpty))) ...[
@@ -379,29 +395,28 @@ class _EvTvLearningOverlayState extends State<EvTvLearningOverlay> {
         ]),
       ],
       SizedBox(height: scale.dp(16)),
-      if (st.loading)
+      if (st.lookupLoading)
         Text('正在查词…', style: theme.bodyStyle(scale.type.body, color: isPaper ? tokens.inkMuted : _w(0.68)))
       else ...[
         if (dictMeaning.isNotEmpty)
           Text.rich(
             TextSpan(children: [
               TextSpan(text: '常见释义：', style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w700, color: tokens.ink, height: 1.4)),
-              TextSpan(text: st.partOfSpeech.isNotEmpty && !dictMeaning.startsWith(st.partOfSpeech) ? '${st.partOfSpeech} $dictMeaning' : dictMeaning,
+              TextSpan(text: partOfSpeech.isNotEmpty && !dictMeaning.startsWith(partOfSpeech) ? '$partOfSpeech $dictMeaning' : dictMeaning,
                 style: theme.bodyStyle(scale.type.body, color: isPaper ? tokens.inkMuted : _w(0.88), height: 1.4)),
             ]),
             key: const Key('ev_tv_learn_card_meaning'), maxLines: 3, overflow: TextOverflow.ellipsis,
           )
-        else if (st.error != null && !st.aiLoading && !hasAi && st.aiError == null)
-          Text(st.error!, key: const Key('ev_tv_learn_card_error'), maxLines: 2, overflow: TextOverflow.ellipsis,
+        else if (st.lookupError != null && !st.aiSupplementLoading && !hasAi && st.aiSupplementNote == null)
+          Text(st.lookupError!, key: const Key('ev_tv_learn_card_error'), maxLines: 2, overflow: TextOverflow.ellipsis,
             style: theme.bodyStyle(scale.type.body, color: isPaper ? tokens.inkMuted : _w(0.76))),
         SizedBox(height: scale.dp(14)),
-        _buildContextCard(theme, tokens, scale, isPaper, st, hasAi),
+        _buildContextCard(theme, tokens, scale, isPaper, st, ai, hasAi),
       ],
     ]);
   }
 
-  Widget _buildContextCard(EvTheme theme, EvTvTokens tokens, EvTvScale scale, bool isPaper, EvTvLearningLookupState st, bool hasAi) {
-    final ai = st.aiResult;
+  Widget _buildContextCard(EvTheme theme, EvTvTokens tokens, EvTvScale scale, bool isPaper, LearningState st, WordLookupResult? ai, bool hasAi) {
     Widget dlRow(String label, String text) => Padding(
       padding: EdgeInsets.only(bottom: scale.dp(8)),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -415,14 +430,14 @@ class _EvTvLearningOverlayState extends State<EvTvLearningOverlay> {
       padding: EdgeInsets.symmetric(horizontal: scale.dp(20), vertical: scale.dp(16)),
       decoration: BoxDecoration(color: isPaper ? _kPaperSubFill : _w(0.06), borderRadius: BorderRadius.circular(scale.dp(18)), border: Border.all(color: isPaper ? _kPaperBorder : _w(0.08))),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (st.aiLoading)
+        if (st.aiSupplementLoading)
           Text('AI 语境讲解中…', key: const Key('ev_tv_learn_card_ai_loading'), style: theme.bodyStyle(scale.type.aux, color: tokens.accent, fontWeight: FontWeight.w500))
-        else if (st.aiError != null) ...[
-          Text(st.aiError!, key: const Key('ev_tv_learn_card_ai_error'), maxLines: 2, overflow: TextOverflow.ellipsis,
+        else if (st.aiSupplementNote != null) ...[
+          Text(st.aiSupplementNote!, key: const Key('ev_tv_learn_card_ai_error'), maxLines: 2, overflow: TextOverflow.ellipsis,
             style: theme.bodyStyle(scale.type.aux, color: isPaper ? const Color(0xFFB53D2A) : const Color(0xFFFF9B8C), height: 1.35)),
           SizedBox(height: scale.dp(12)),
           _actionPill(key: const Key('ev_tv_learn_card_btn_ai'), node: _aiBtnNode, theme: theme, tokens: tokens, scale: scale, isPaper: isPaper,
-            icon: EvIcons.refresh, label: '重试', primary: false, onPressed: () => unawaited(_learn.requestAiExplain()),
+            icon: EvIcons.refresh, label: '重试', primary: false, onPressed: () => unawaited(_learn.logic.requestAiExplain()),
             onKeyEvent: (_, e) => _handleDictKey(e, onUp: () => _focus(_saveBtnNode))),
         ] else if (hasAi && ai != null) ...[
           if (ai.contextMeaning.trim().isNotEmpty) dlRow('本句', ai.contextMeaning.trim()),
@@ -431,21 +446,24 @@ class _EvTvLearningOverlayState extends State<EvTvLearningOverlay> {
           if (ai.antonyms.isNotEmpty) dlRow('反义', ai.antonyms.take(4).join(' · ')),
           if (ai.contextMeaning.trim().isEmpty && ai.notes.trim().isNotEmpty) dlRow('说明', ai.notes.trim()),
         ] else ...[
-          if (st.cue != null && st.cue!.foreignText.trim().isNotEmpty) ...[
-            dlRow('本句', st.cue!.foreignText.trim()),
-            if (st.cue!.translation?.trim().isNotEmpty == true) dlRow('译文', st.cue!.translation!.trim()),
+          if (st.selectedCue != null && st.selectedCue!.foreignText.trim().isNotEmpty) ...[
+            dlRow('本句', st.selectedCue!.foreignText.trim()),
+            if (st.selectedCue!.translation?.trim().isNotEmpty == true) dlRow('译文', st.selectedCue!.translation!.trim()),
           ],
           SizedBox(height: scale.dp(4)),
           _actionPill(key: const Key('ev_tv_learn_card_btn_ai'), node: _aiBtnNode, theme: theme, tokens: tokens, scale: scale, isPaper: isPaper,
-            icon: EvIcons.spark, label: 'AI 语境讲解', primary: false, onPressed: () => unawaited(_learn.requestAiExplain()),
+            icon: EvIcons.spark, label: 'AI 语境讲解', primary: false, onPressed: () => unawaited(_learn.logic.requestAiExplain()),
             onKeyEvent: (_, e) => _handleDictKey(e, onUp: () => _focus(_saveBtnNode))),
         ],
       ]),
     );
   }
 
-  Widget _buildSentenceBody(EvTheme theme, EvTvTokens tokens, EvTvScale scale, bool isPaper, EvTvLearningLookupState st) {
-    final analysis = st.sentenceAnalysis, cueForeign = st.cue?.foreignText.trim() ?? '', cueZh = st.cue?.translation?.trim() ?? '';
+  Widget _buildSentenceBody(EvTheme theme, EvTvTokens tokens, EvTvScale scale, bool isPaper, LearningState st) {
+    final analysis = st.sentenceResult, cue = st.selectedCue, cueForeign = cue?.foreignText.trim() ?? '', cueZh = cue?.translation?.trim() ?? '';
+    void triggerSentence() {
+      if (cue != null) unawaited(_learn.logic.analyzeCueSentence(cue));
+    }
     return Container(
       key: const Key('ev_tv_learn_card_sentence_box'),
       padding: EdgeInsets.symmetric(horizontal: scale.dp(22), vertical: scale.dp(18)),
@@ -456,13 +474,13 @@ class _EvTvLearningOverlayState extends State<EvTvLearningOverlay> {
           if (cueZh.isNotEmpty) ...[SizedBox(height: scale.dp(6)), Text(cueZh, style: theme.bodyStyle(scale.type.aux, color: isPaper ? tokens.inkMuted : _w(0.76), height: 1.38))],
           SizedBox(height: scale.dp(14)),
         ],
-        if (st.aiLoading)
+        if (st.sentenceLoading)
           Text('正在拆解整句语法与地道表达…', key: const Key('ev_tv_learn_card_ai_loading'), style: theme.bodyStyle(scale.type.aux, color: tokens.accent, fontWeight: FontWeight.w500))
-        else if (st.aiError != null) ...[
-          Text(st.aiError!, key: const Key('ev_tv_learn_card_ai_error'), style: theme.bodyStyle(scale.type.aux, color: isPaper ? const Color(0xFFB53D2A) : const Color(0xFFFF9B8C), height: 1.38)),
+        else if (st.sentenceError != null) ...[
+          Text(st.sentenceError!, key: const Key('ev_tv_learn_card_ai_error'), style: theme.bodyStyle(scale.type.aux, color: isPaper ? const Color(0xFFB53D2A) : const Color(0xFFFF9B8C), height: 1.38)),
           SizedBox(height: scale.dp(12)),
           _actionPill(key: const Key('ev_tv_learn_card_btn_ai'), node: _aiBtnNode, theme: theme, tokens: tokens, scale: scale, isPaper: isPaper,
-            icon: EvIcons.refresh, label: '重试', primary: false, onPressed: () => unawaited(_learn.requestAiExplain()),
+            icon: EvIcons.refresh, label: '重试', primary: false, onPressed: triggerSentence,
             onKeyEvent: (_, e) => _handleDictKey(e, onUp: () => _focus(_tabSentenceNode))),
         ] else if (analysis != null) ...[
           if (analysis.structure.trim().isNotEmpty) ...[
@@ -484,7 +502,7 @@ class _EvTvLearningOverlayState extends State<EvTvLearningOverlay> {
           ],
         ] else
           _actionPill(key: const Key('ev_tv_learn_card_btn_ai'), node: _aiBtnNode, theme: theme, tokens: tokens, scale: scale, isPaper: isPaper,
-            icon: EvIcons.spark, label: '生成整句精讲', primary: false, onPressed: () => unawaited(_learn.requestAiExplain()),
+            icon: EvIcons.spark, label: '生成整句精讲', primary: false, onPressed: triggerSentence,
             onKeyEvent: (_, e) => _handleDictKey(e, onUp: () => _focus(_tabSentenceNode))),
       ]),
     );

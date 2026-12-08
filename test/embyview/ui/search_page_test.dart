@@ -141,9 +141,11 @@ class _FakeData implements EmbyViewData {
   Future<SearchResults> Function(String text, String? zoneId, int offset, int limit)? onSearch;
   final details = <String, MediaDetail>{};
   final detailCalls = <String>[];
+  Future<MediaDetail> Function(String itemId)? onDetail;
   @override
   Future<MediaDetail> detail(String itemId) async {
     detailCalls.add(itemId);
+    if (onDetail != null) return onDetail!(itemId);
     return details[itemId]!;
   }
 
@@ -490,6 +492,35 @@ void main() {
     expect(played, hasLength(2));
     expect(find.text('没有可播放的分集。'), findsOneWidget);
     expect(data.detailCalls, ['t1', 't1', 't1']);
+  });
+
+  testWidgets('opening card cancels in-flight best-match play so late failure leaves no stale error', (tester) async {
+    await setViewport(tester, const Size(1440, 900));
+    final gate = Completer<MediaDetail>();
+    final opened = <String>[];
+    final played = <PlayTarget>[];
+    final data = _FakeData(landing: const SearchLanding(), catalog: _sampleCatalog())
+      ..onDetail = (_) => gate.future;
+    final h = _Harness(data: data);
+    addTearDown(h.dispose);
+
+    await tester.pumpWidget(h.wrap(EvSearchPage(
+      initialQuery: '绝命毒师',
+      onOpenItem: opened.add,
+      onPlayTarget: (target, _, _) => played.add(target),
+    )));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('ev_search_top_play')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('ev_search_top_detail')));
+    await tester.pump();
+    expect(opened, ['t1']);
+
+    gate.completeError(const EmbyViewFailure('网络失败'));
+    await tester.pumpAndSettle();
+    expect(played, isEmpty);
+    expect(find.text('网络失败'), findsNothing);
   });
 
   testWidgets('default play fallback invokes EvPlayer.open', (tester) async {

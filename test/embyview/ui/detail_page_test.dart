@@ -677,12 +677,24 @@ _FakeDetailData _buildFixtureData({
   );
 }
 
+class _FakePlaybackEvents implements PlaybackEvents {
+  final _ended = StreamController<PlaybackEnded>.broadcast();
+
+  @override
+  Stream<PlaybackEnded> get ended => _ended.stream;
+
+  void emit(PlaybackEnded event) => _ended.add(event);
+
+  Future<void> close() => _ended.close();
+}
+
 class _Harness {
   _Harness({
     required this.prefs,
     required this.accounts,
     required this.data,
     required this.playback,
+    required this.playbackEvents,
     required this.immersionPlayback,
     required this.subtitles,
     required this.stage,
@@ -695,6 +707,7 @@ class _Harness {
   final _FakeAccounts accounts;
   final _FakeDetailData data;
   final _FakePlayback playback;
+  final _FakePlaybackEvents playbackEvents;
   final _FakeImmersionPlayback immersionPlayback;
   final _FakeSubtitles? subtitles;
   final EvStageController stage;
@@ -708,6 +721,7 @@ class _Harness {
     shell.dispose();
     await prefs.close();
     await accounts.close();
+    await playbackEvents.close();
     await immersionPlayback.close();
     await subtitles?.close();
   }
@@ -724,6 +738,7 @@ _Harness _createHarness({
   final accounts = _FakeAccounts();
   final resolvedData = data ?? _buildFixtureData();
   final playback = _FakePlayback();
+  final playbackEvents = _FakePlaybackEvents();
   final immersionPlayback = _FakeImmersionPlayback();
   final resolvedSubs = withSubtitles ? (subtitles ?? _FakeSubtitles()) : null;
   final services = EmbyViewServices(
@@ -732,6 +747,7 @@ _Harness _createHarness({
     sessionId: 'detail-sess-1',
     data: resolvedData,
     playback: playback,
+    playbackEvents: playbackEvents,
     immersion: immersionPlayback,
     subtitles: resolvedSubs,
   );
@@ -749,6 +765,7 @@ _Harness _createHarness({
     accounts: accounts,
     data: resolvedData,
     playback: playback,
+    playbackEvents: playbackEvents,
     immersionPlayback: immersionPlayback,
     subtitles: resolvedSubs,
     stage: stage,
@@ -830,7 +847,7 @@ void main() {
     );
     final detail = h.data.details['s1']!;
     h.data.details['s1'] = MediaDetail(card: detail.card, playTarget: const PlayTarget(itemId: 's2_e3', seriesId: 's1'));
-    h.shell.notifyPlaybackEnded(EvPlaybackEnded(h.services.sessionId, h.data, const [PlayTarget(itemId: 's2_e2', seriesId: 's1')]));
+    h.playbackEvents.emit(const PlaybackEnded([PlayTarget(itemId: 's2_e2', seriesId: 's1')]));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_detail_loading')), findsNothing);
     expect(find.byKey(const Key('ev_episode_played_s2_e2')), findsOneWidget);
@@ -2991,6 +3008,117 @@ void main() {
           final deco = box.decoration as BoxDecoration;
           expect(deco.color, EvTheme.paper.glassSolid);
           expect(deco.border, Border.all(color: const Color(0xFFD1CFC5), width: 1));
+        }
+      },
+    );
+
+    testWidgets(
+      'F1 subtitle off and specific track preference apply to similar and collection card plays',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final data = _buildFixtureData();
+        final baseMovie = data.details['m1']!;
+        final collMember = _makeCard(id: 'coll_m2', title: '盗梦空间 2');
+        final collItem = _makeCard(id: 'coll_item_1', title: '合集成员 A');
+        final simItem = _makeCard(id: 'sim_m1', title: '星际穿越');
+        data.details['m1'] = MediaDetail(
+          card: baseMovie.card,
+          playTarget: baseMovie.playTarget,
+          streams: const [
+            MediaStreamDetail(
+              type: MediaStreamType.subtitle,
+              index: 3,
+              title: '简体中文',
+              language: 'chi',
+              codec: 'ass',
+            ),
+            MediaStreamDetail(
+              type: MediaStreamType.subtitle,
+              index: 4,
+              title: 'English',
+              language: 'eng',
+              codec: 'srt',
+            ),
+          ],
+          collection: CollectionMembership(
+            id: 'col_1',
+            name: '诺兰系列',
+            position: 1,
+            total: 2,
+            items: [baseMovie.card, collMember],
+          ),
+          collectionItems: [collItem],
+        );
+        data.similarByItem['m1'] = [simItem];
+
+        final h = _createHarness(
+          initialPrefs: const LocalPreferences(detailTrailerDelay: null, themeMusic: false),
+          data: data,
+        );
+        addTearDown(h.dispose);
+
+        final played = <PlayTarget>[];
+        await tester.pumpWidget(
+          _wrapDetail(
+            h,
+            size: const Size(1440, 900),
+            child: EvDetailPage(
+              itemId: 'm1',
+              enableAnimations: false,
+              onPlayTarget: (t, _, _) => played.add(t),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        void triggerCollectionAndSimilarPlays() {
+          final strip = tester.widget<EvDetailCollectionStrip>(find.byType(EvDetailCollectionStrip));
+          strip.onPlayItem!(collMember);
+          final collCard = tester.widget<EvCard>(
+            find.descendant(
+              of: find.byKey(const Key('ev_detail_collection_shelf')),
+              matching: find.byType(EvCard),
+            ).first,
+          );
+          collCard.onPlay!();
+          final simCard = tester.widget<EvCard>(
+            find.descendant(
+              of: find.byKey(const Key('ev_detail_similar_shelf')),
+              matching: find.byType(EvCard),
+            ).first,
+          );
+          simCard.onPlay!();
+        }
+
+        // 1. Subtitle off -> collection strip, collection shelf, and similar shelf inherit preferredSubtitleOff = true
+        await tester.tap(find.byKey(const Key('ev_detail_sub_btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('ev_detail_sub_opt_off')));
+        await tester.pumpAndSettle();
+
+        triggerCollectionAndSimilarPlays();
+        expect(played.map((t) => t.itemId), ['coll_m2', 'coll_item_1', 'sim_m1']);
+        for (final t in played) {
+          expect(t.preferredSubtitleOff, isTrue);
+          expect(t.preferredSubtitleStreamIndex, isNull);
+        }
+
+        // 2. Specific track (stream 4) -> all three inherit preferredSubtitleStreamIndex = 4
+        played.clear();
+        await tester.tap(find.byKey(const Key('ev_detail_sub_btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('ev_detail_sub_opt_stream_4')));
+        await tester.pumpAndSettle();
+
+        triggerCollectionAndSimilarPlays();
+        expect(played.map((t) => t.itemId), ['coll_m2', 'coll_item_1', 'sim_m1']);
+        for (final t in played) {
+          expect(t.preferredSubtitleOff, isFalse);
+          expect(t.preferredSubtitleStreamIndex, 4);
         }
       },
     );

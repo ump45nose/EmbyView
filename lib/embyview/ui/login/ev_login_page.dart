@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
-import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/login/login_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/login/ev_login_models.dart';
 import 'package:moonfin/embyview/ui/shell/ev_avatar_menu.dart';
@@ -69,19 +69,8 @@ class EvLoginPage extends StatefulWidget {
 
 class EvLoginPageState extends State<EvLoginPage>
     with TickerProviderStateMixin {
-  late EvLoginStep _step;
-  late List<EvDiscoveredServer> _discovered;
-  EvConnectedServer? _server;
-  List<EvLoginUser> _users = const [];
-  EvLoginUser? _selectedUser;
-  bool _manualUserMode = false;
-  EvCertChallenge? _cert;
-  EvConnectFailure? _failure;
-  late bool _rememberPassword;
-
-  bool _discovering = false;
-  bool _busy = false;
-  String? _authError;
+  late LoginLogic _logic;
+  LoginState? _prevState;
 
   final _addressCtrl = TextEditingController();
   final _addressFocus = FocusNode(debugLabel: 'ev_login_address');
@@ -91,48 +80,69 @@ class EvLoginPageState extends State<EvLoginPage>
   final _passwordFocus = FocusNode(debugLabel: 'ev_login_password');
   bool _collapseInitialPasswordSelection = false;
 
-  StreamSubscription<List<EvDiscoveredServer>>? _discoverySub;
   AnimationController? _scanPingCtrl;
 
   @override
   void initState() {
     super.initState();
     _passwordFocus.addListener(_handlePasswordFocusChange);
-    _initFromWidget();
+    _initLogic();
   }
 
-  void _initFromWidget() {
-    _step = widget.initialStep;
-    _rememberPassword = widget.initialRememberPassword;
-    _discovered = List<EvDiscoveredServer>.from(
-      widget.initialDiscoveredServers ?? const [],
-    );
-    _server = widget.initialServer;
-    _users = List<EvLoginUser>.from(widget.initialUsers ?? const []);
-    _selectedUser = widget.initialSelectedUser;
-    _cert = widget.initialCertChallenge;
-    _failure = widget.initialFailure;
-    _manualUserMode = false;
-    _authError = null;
-    _busy = false;
+  void _initLogic() {
+    final isPreview = widget.backend == null;
+    final initialCert =
+        widget.initialCertChallenge ??
+        (widget.initialStep == EvLoginStep.cert
+            ? EvLoginDemoData.certChallenge
+            : null);
+    final initialFailure =
+        widget.initialFailure ??
+        (widget.initialStep == EvLoginStep.fail
+            ? EvLoginDemoData.connectFailure
+            : null);
+    final initialServer =
+        widget.initialServer ??
+        (isPreview &&
+                (widget.initialStep == EvLoginStep.users ||
+                    widget.initialStep == EvLoginStep.pass)
+            ? EvLoginDemoData.server
+            : null);
+    final backend =
+        widget.backend ??
+        EvDemoLoginBackend(
+          discovered: widget.initialDiscoveredServers ?? const [],
+          defaultServer: widget.initialServer ?? EvLoginDemoData.server,
+          users: widget.initialUsers?.isNotEmpty == true
+              ? widget.initialUsers!
+              : EvLoginDemoData.users,
+        );
 
-    if (widget.initialAddress != null) {
-      _addressCtrl.text = widget.initialAddress!;
-    } else if (_step == EvLoginStep.cert) {
-      _cert ??= EvLoginDemoData.certChallenge;
-      _addressCtrl.text = _cert!.address;
-    } else if (_step == EvLoginStep.fail) {
-      _failure ??= EvLoginDemoData.connectFailure;
-      _addressCtrl.text = _failure!.address;
+    _logic = LoginLogic(
+      backend: backend,
+      initialStep: widget.initialStep,
+      initialServerId: widget.initialServerId,
+      initialAddress: widget.initialAddress,
+      initialServer: initialServer,
+      initialDiscoveredServers: widget.initialDiscoveredServers,
+      initialUsers: widget.initialUsers ?? const [],
+      initialSelectedUser: widget.initialSelectedUser,
+      initialCertChallenge: initialCert,
+      initialFailure: initialFailure,
+      initialRememberPassword: widget.initialRememberPassword,
+      onSignedIn: () => widget.onSignedIn?.call(),
+    );
+    _prevState = _logic.state;
+    _logic.addListener(_onLogicChanged);
+
+    final st = _logic.state;
+    if (st.address.isNotEmpty) {
+      _addressCtrl.text = st.address;
     } else {
       _addressCtrl.clear();
     }
 
-    if (_step == EvLoginStep.pass) {
-      if (_selectedUser == null && _users.isNotEmpty) {
-        _selectedUser =
-            _users.where((u) => u.hasPassword).firstOrNull ?? _users.first;
-      }
+    if (st.step == EvLoginStep.pass) {
       final initialPassword = widget.initialPassword ?? '';
       _collapseInitialPasswordSelection = initialPassword.isNotEmpty;
       _passwordCtrl.value = TextEditingValue(
@@ -145,13 +155,59 @@ class EvLoginPageState extends State<EvLoginPage>
       _passwordCtrl.clear();
     }
 
-    if (widget.initialDiscoveredServers == null && widget.backend != null) {
-      _startDiscovery();
+    if (widget.backend != null) {
+      unawaited(_logic.initialize());
     }
-    if ((_step == EvLoginStep.users || _step == EvLoginStep.pass) &&
-        _users.isEmpty &&
-        widget.backend != null) {
-      unawaited(_bootstrapUsersStep());
+  }
+
+  void _onLogicChanged() {
+    final prev = _prevState;
+    final next = _logic.state;
+    _prevState = next;
+    if (prev == null) return;
+
+    if (prev.address != next.address &&
+        next.address.isNotEmpty &&
+        _addressCtrl.text != next.address) {
+      _addressCtrl.text = next.address;
+    }
+
+    if (prev.step != next.step) {
+      widget.onStepChanged?.call(next.step);
+      if (next.step == EvLoginStep.pass) {
+        _passwordCtrl.clear();
+        if (next.manualUserMode) {
+          if (!prev.manualUserMode) _usernameCtrl.clear();
+          _focusUsernameLater();
+        } else {
+          _focusPasswordLater();
+        }
+      } else if (prev.step == EvLoginStep.pass || next.step == EvLoginStep.users || next.step == EvLoginStep.server) {
+        _passwordCtrl.clear();
+      }
+    } else if (next.step == EvLoginStep.pass) {
+      if (prev.manualUserMode != next.manualUserMode) {
+        _passwordCtrl.clear();
+        if (next.manualUserMode) {
+          _usernameCtrl.clear();
+          _focusUsernameLater();
+        } else {
+          _focusPasswordLater();
+        }
+      } else if (prev.selectedUser?.id != next.selectedUser?.id &&
+          !next.manualUserMode) {
+        _passwordCtrl.clear();
+        _focusPasswordLater();
+      } else if (prev.busy &&
+          !next.busy &&
+          next.authError != null &&
+          !next.manualUserMode) {
+        _focusPasswordLater();
+      }
+    }
+
+    if (prev.authError != next.authError && next.authError == '请先输入用户名。') {
+      _usernameFocus.requestFocus();
     }
   }
 
@@ -166,9 +222,9 @@ class EvLoginPageState extends State<EvLoginPage>
         oldWidget.initialFailure != widget.initialFailure ||
         oldWidget.initialAddress != widget.initialAddress ||
         oldWidget.initialPassword != widget.initialPassword) {
-      unawaited(_discoverySub?.cancel());
-      _discoverySub = null;
-      _initFromWidget();
+      _logic.removeListener(_onLogicChanged);
+      _logic.dispose();
+      _initLogic();
     }
   }
 
@@ -192,7 +248,8 @@ class EvLoginPageState extends State<EvLoginPage>
 
   @override
   void dispose() {
-    unawaited(_discoverySub?.cancel());
+    _logic.removeListener(_onLogicChanged);
+    _logic.dispose();
     _scanPingCtrl?.dispose();
     _addressCtrl.dispose();
     _addressFocus.dispose();
@@ -222,12 +279,6 @@ class EvLoginPageState extends State<EvLoginPage>
     });
   }
 
-  void _setStep(EvLoginStep next) {
-    if (_step == next) return;
-    _step = next;
-    widget.onStepChanged?.call(next);
-  }
-
   void _focusPasswordLater() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _passwordFocus.canRequestFocus) {
@@ -243,34 +294,7 @@ class EvLoginPageState extends State<EvLoginPage>
 
   /// Navigates one step back inside the login flow (used by Escape and the
   /// macOS menu bar "返回" action). Returns `true` when handled.
-  bool handleBack() {
-    if (_busy) return true;
-    switch (_step) {
-      case EvLoginStep.pass:
-        setState(() {
-          _selectedUser = null;
-          _manualUserMode = false;
-          _authError = null;
-          _passwordCtrl.clear();
-          _setStep(EvLoginStep.users);
-        });
-        return true;
-      case EvLoginStep.cert:
-        _cancelCert();
-        return true;
-      case EvLoginStep.fail:
-        setState(() {
-          _failure = null;
-          _setStep(EvLoginStep.server);
-        });
-        return true;
-      case EvLoginStep.users:
-        _switchServer();
-        return true;
-      case EvLoginStep.server:
-        return false;
-    }
-  }
+  bool handleBack() => _logic.handleBack();
 
   void _focusUsernameLater() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -280,320 +304,24 @@ class EvLoginPageState extends State<EvLoginPage>
     });
   }
 
-  void _startDiscovery() {
-    final backend = widget.backend;
-    if (backend == null) return;
-    unawaited(_discoverySub?.cancel());
-    setState(() => _discovering = true);
-    _discoverySub = backend.discoverServers().listen(
-      (servers) {
-        if (!mounted) return;
-        setState(() => _discovered = List<EvDiscoveredServer>.unmodifiable(servers));
-      },
-      onError: (_) {
-        if (mounted) setState(() => _discovering = false);
-      },
-      onDone: () {
-        if (mounted) setState(() => _discovering = false);
-      },
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _logic,
+      builder: (context, _) => _buildPage(context, _logic.state),
     );
   }
 
-  Future<void> _bootstrapUsersStep() async {
-    final backend = widget.backend;
-    if (backend == null) return;
-    setState(() => _busy = true);
-    try {
-      final server = _server ??
-          await backend.loadSavedServer(serverId: widget.initialServerId);
-      if (!mounted) return;
-      if (server == null) {
-        setState(() {
-          _busy = false;
-          _setStep(EvLoginStep.server);
-        });
-        return;
-      }
-      final users = await backend.loadUsers(server);
-      if (!mounted) return;
-      setState(() {
-        _server = server;
-        _users = users;
-        _busy = false;
-        if (_step == EvLoginStep.pass && _selectedUser == null && users.isNotEmpty) {
-          _selectedUser =
-              users.where((u) => u.hasPassword).firstOrNull ?? users.first;
-        }
-        if (users.isEmpty) {
-          _manualUserMode = true;
-          _setStep(EvLoginStep.pass);
-        }
-      });
-      if (_manualUserMode) _focusUsernameLater();
-    } catch (_) {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _connectToAddress(String rawAddress) async {
-    final trimmed = rawAddress.trim();
-    if (trimmed.isEmpty || _busy) return;
-    final backend = widget.backend;
-    if (backend == null) return;
-
-    setState(() {
-      _busy = true;
-      _authError = null;
-      _addressCtrl.text = trimmed;
-    });
-    try {
-      final result = await backend.connectServer(trimmed);
-      if (!mounted) return;
-      _applyConnectResult(result);
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _cert = null;
-        _failure = EvConnectFailure(
-          address: formatServerAddressForDisplay(trimmed),
-          reason: error is EmbyViewFailure
-              ? error.reason
-              : '无法连接服务器。请确认 NAS 已开机、地址和端口没写错（Emby 默认 8096，HTTPS 是 8920）。',
-        );
-        _setStep(EvLoginStep.fail);
-      });
-    }
-  }
-
-  Future<void> _trustCertAndContinue() async {
-    final challenge = _cert;
-    final backend = widget.backend;
-    if (challenge == null || _busy) return;
-    if (backend == null) {
-      setState(() {
-        _cert = null;
-        _server ??= EvLoginDemoData.server;
-        if (_users.isEmpty) _users = EvLoginDemoData.users;
-        _setStep(EvLoginStep.users);
-      });
-      return;
-    }
-
-    setState(() {
-      _busy = true;
-      _authError = null;
-    });
-    try {
-      final result = await backend.trustCertificateAndConnect(challenge);
-      if (!mounted) return;
-      _applyConnectResult(result);
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _cert = null;
-        _failure = EvConnectFailure(
-          address: formatServerAddressForDisplay(challenge.address),
-          reason: error is EmbyViewFailure
-              ? error.reason
-              : '信任证书后仍无法连接服务器。请检查地址和端口（Emby 默认 8096，HTTPS 是 8920）。',
-        );
-        _setStep(EvLoginStep.fail);
-      });
-    }
-  }
-
-  void _cancelCert() {
-    if (_busy) return;
-    setState(() {
-      _cert = null;
-      _failure = null;
-      _setStep(EvLoginStep.server);
-    });
-  }
-
-  void _applyConnectResult(EvServerConnectResult result) {
-    switch (result) {
-      case EvServerConnectSuccess(:final server, :final users):
-        setState(() {
-          _busy = false;
-          _server = server;
-          _users = List<EvLoginUser>.unmodifiable(users);
-          _selectedUser = null;
-          _manualUserMode = users.isEmpty;
-          _cert = null;
-          _failure = null;
-          _authError = null;
-          _passwordCtrl.clear();
-          _setStep(users.isEmpty ? EvLoginStep.pass : EvLoginStep.users);
-        });
-        if (users.isEmpty) _focusUsernameLater();
-      case EvServerConnectUntrustedCert(:final challenge):
-        setState(() {
-          _busy = false;
-          _cert = challenge;
-          _failure = null;
-          _addressCtrl.text = challenge.address;
-          _setStep(EvLoginStep.cert);
-        });
-      case EvServerConnectFailure(:final failure):
-        setState(() {
-          _busy = false;
-          _cert = null;
-          _failure = failure;
-          _setStep(EvLoginStep.fail);
-        });
-    }
-  }
-
-  void _switchServer() {
-    if (_busy) return;
-    setState(() {
-      _selectedUser = null;
-      _manualUserMode = false;
-      _authError = null;
-      _cert = null;
-      _failure = null;
-      _passwordCtrl.clear();
-      _setStep(EvLoginStep.server);
-    });
-    if (_discovered.isEmpty && widget.backend != null) {
-      _startDiscovery();
-    }
-  }
-
-  Future<void> _activateUser(EvLoginUser user) async {
-    if (_busy) return;
-    if (!user.hasPassword) {
-      await _submitUserSignIn(user, password: null);
-      return;
-    }
-    setState(() {
-      _manualUserMode = false;
-      _selectedUser = user;
-      _authError = null;
-      _passwordCtrl.clear();
-      _setStep(EvLoginStep.pass);
-    });
-    _focusPasswordLater();
-  }
-
-  void _activateOtherUser() {
-    if (_busy) return;
-    setState(() {
-      _selectedUser = null;
-      _manualUserMode = true;
-      _authError = null;
-      _usernameCtrl.clear();
-      _passwordCtrl.clear();
-      _setStep(EvLoginStep.pass);
-    });
-    _focusUsernameLater();
-  }
-
-  Future<void> _submitUserSignIn(EvLoginUser user, {String? password}) async {
-    final server = _server ?? EvLoginDemoData.server;
-    final backend = widget.backend;
-    if (backend == null) {
-      widget.onSignedIn?.call();
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _authError = null;
-    });
-    try {
-      await backend.signInWithUser(
-        server: server,
-        user: user,
-        password: password,
-        rememberPassword: _rememberPassword,
-      );
-      if (!mounted) return;
-      setState(() => _busy = false);
-      widget.onSignedIn?.call();
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _selectedUser = user;
-        _manualUserMode = false;
-        _authError = error is EmbyViewFailure
-            ? error.reason
-            : '登录失败，请检查密码后重试。';
-        _setStep(EvLoginStep.pass);
-      });
-      _focusPasswordLater();
-    }
-  }
-
-  Future<void> _submitPasswordStep() async {
-    if (_busy) return;
-    if (_manualUserMode) {
-      final username = _usernameCtrl.text.trim();
-      if (username.isEmpty) {
-        setState(() => _authError = '请先输入用户名。');
-        _usernameFocus.requestFocus();
-        return;
-      }
-      final server = _server ?? EvLoginDemoData.server;
-      final backend = widget.backend;
-      if (backend == null) {
-        widget.onSignedIn?.call();
-        return;
-      }
-      setState(() {
-        _busy = true;
-        _authError = null;
-      });
-      try {
-        await backend.signInManually(
-          server: server,
-          username: username,
-          password: _passwordCtrl.text,
-          rememberPassword: _rememberPassword,
-        );
-        if (!mounted) return;
-        setState(() => _busy = false);
-        widget.onSignedIn?.call();
-      } catch (error) {
-        if (!mounted) return;
-        setState(() {
-          _busy = false;
-          _authError = error is EmbyViewFailure
-              ? error.reason
-              : '登录失败，请检查用户名和密码。';
-        });
-      }
-      return;
-    }
-
-    final user = _selectedUser;
-    if (user == null) return;
-    await _submitUserSignIn(user, password: _passwordCtrl.text);
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildPage(BuildContext context, LoginState state) {
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
     final isUserPhase =
-        _step == EvLoginStep.users || _step == EvLoginStep.pass;
+        state.step == EvLoginStep.users || state.step == EvLoginStep.pass;
 
     return CallbackShortcuts(
       bindings: {
-        if (_step == EvLoginStep.pass)
-          const SingleActivator(LogicalKeyboardKey.escape): () {
-            if (_busy) return;
-            setState(() {
-              _selectedUser = null;
-              _manualUserMode = false;
-              _authError = null;
-              _passwordCtrl.clear();
-              _setStep(EvLoginStep.users);
-            });
-          },
+        if (state.step == EvLoginStep.pass)
+          const SingleActivator(LogicalKeyboardKey.escape): _logic.handleBack,
       },
       child: EvBrandBackground(
         child: Stack(
@@ -621,9 +349,9 @@ class EvLoginPageState extends State<EvLoginPage>
                         _buildBrandHeader(t, s),
                         SizedBox(height: s.rem(2.0)),
                         if (isUserPhase)
-                          _buildUsersPhase(t, s)
+                          _buildUsersPhase(t, s, state)
                         else
-                          _buildServerCard(t, s),
+                          _buildServerCard(t, s, state),
                       ],
                     ),
                   ),
@@ -656,11 +384,13 @@ class EvLoginPageState extends State<EvLoginPage>
     );
   }
 
-  Widget _buildServerCard(EvTheme t, EvScale s) {
-    final isBadAddr = _step == EvLoginStep.fail;
-    final scanHeading = _discovered.isNotEmpty
-        ? '在局域网里找到 ${_discovered.length} 台'
-        : _discovering
+  Widget _buildServerCard(EvTheme t, EvScale s, LoginState state) {
+    final isBadAddr = state.step == EvLoginStep.fail;
+    final discovered = state.discovered;
+    final busy = state.busy;
+    final scanHeading = discovered.isNotEmpty
+        ? '在局域网里找到 ${discovered.length} 台'
+        : state.discovering
         ? '正在扫描局域网里的 Emby…'
         : '局域网里未找到 Emby 服务器';
 
@@ -701,28 +431,28 @@ class EvLoginPageState extends State<EvLoginPage>
                       ),
                     ),
                   ),
-                  if (!_discovering && widget.backend != null)
+                  if (!state.discovering && widget.backend != null)
                     _EvLinkButton(
                       key: const Key('ev_login_rescan_btn'),
                       label: '重新扫描',
                       color: t.ink3,
-                      onPressed: _busy ? null : _startDiscovery,
+                      onPressed: busy ? null : () => unawaited(_logic.discover()),
                     ),
                 ],
               ),
               SizedBox(height: s.rem(0.75)),
-              if (_discovered.isNotEmpty) ...[
+              if (discovered.isNotEmpty) ...[
                 Column(
                   key: const Key('ev_login_discovered_list'),
                   children: [
-                    for (var i = 0; i < _discovered.length; i++) ...[
+                    for (var i = 0; i < discovered.length; i++) ...[
                       if (i > 0) SizedBox(height: s.rem(0.5)),
                       _DiscoveredServerRow(
-                        key: Key('ev_login_discovered_${_discovered[i].id}'),
-                        server: _discovered[i],
-                        enabled: !_busy,
+                        key: Key('ev_login_discovered_${discovered[i].id}'),
+                        server: discovered[i],
+                        enabled: !busy,
                         onTap: () => unawaited(
-                          _connectToAddress(_discovered[i].address),
+                          _logic.connect(discovered[i].address),
                         ),
                       ),
                     ],
@@ -748,27 +478,27 @@ class EvLoginPageState extends State<EvLoginPage>
                       controller: _addressCtrl,
                       focusNode: _addressFocus,
                       bad: isBadAddr,
-                      enabled: !_busy,
+                      enabled: !busy,
                       placeholder:
                           '192.168.1.20:8096 或 https://emby.example.com',
-                      onSubmitted: (v) => unawaited(_connectToAddress(v)),
+                      onSubmitted: (v) => unawaited(_logic.connect(v)),
                     ),
                   ),
                   SizedBox(width: s.rem(0.625)),
                   _TallPrimaryButton(
                     key: const Key('ev_login_connect_btn'),
-                    label: _busy ? '连接中…' : '连接',
+                    label: busy ? '连接中…' : '连接',
                     height: s.rem(3.0),
-                    onPressed: _busy
+                    onPressed: busy
                         ? null
-                        : () => unawaited(_connectToAddress(_addressCtrl.text)),
+                        : () => unawaited(_logic.connect(_addressCtrl.text)),
                   ),
                 ],
               ),
-              if (_step == EvLoginStep.cert && _cert != null)
-                _buildCertMessage(t, s, _cert!)
-              else if (_step == EvLoginStep.fail && _failure != null)
-                _buildFailMessage(t, s, _failure!)
+              if (state.step == EvLoginStep.cert && state.cert != null)
+                _buildCertMessage(t, s, state, state.cert!)
+              else if (state.step == EvLoginStep.fail && state.failure != null)
+                _buildFailMessage(t, s, state, state.failure!)
               else
                 Padding(
                   padding: EdgeInsets.only(top: s.rem(0.875)),
@@ -789,7 +519,8 @@ class EvLoginPageState extends State<EvLoginPage>
     );
   }
 
-  Widget _buildCertMessage(EvTheme t, EvScale s, EvCertChallenge cert) {
+  Widget _buildCertMessage(EvTheme t, EvScale s, LoginState state, EvCertChallenge cert) {
+    final busy = state.busy;
     final bg = t.isPaper
         ? const Color(0xFFFBF3E6)
         : const Color.fromRGBO(255, 181, 71, 0.10);
@@ -868,17 +599,17 @@ class EvLoginPageState extends State<EvLoginPage>
                     EvButton.primary(
                       key: const Key('ev_login_cert_trust_btn'),
                       small: true,
-                      label: _busy ? '正在连接…' : '信任并继续',
-                      onPressed: _busy
+                      label: busy ? '正在连接…' : '信任并继续',
+                      onPressed: busy
                           ? null
-                          : () => unawaited(_trustCertAndContinue()),
+                          : () => unawaited(_logic.trustCertificate()),
                     ),
                     SizedBox(width: s.rem(0.5)),
                     EvButton.ghost(
                       key: const Key('ev_login_cert_cancel_btn'),
                       small: true,
                       label: '取消',
-                      onPressed: _busy ? null : _cancelCert,
+                      onPressed: busy ? null : _logic.cancelCertificate,
                     ),
                   ],
                 ),
@@ -890,7 +621,8 @@ class EvLoginPageState extends State<EvLoginPage>
     );
   }
 
-  Widget _buildFailMessage(EvTheme t, EvScale s, EvConnectFailure failure) {
+  Widget _buildFailMessage(EvTheme t, EvScale s, LoginState state, EvConnectFailure failure) {
+    final busy = state.busy;
     final bg = t.isPaper
         ? const Color(0xFFFBECE8)
         : const Color.fromRGBO(255, 107, 90, 0.10);
@@ -943,15 +675,11 @@ class EvLoginPageState extends State<EvLoginPage>
                   key: const Key('ev_login_retry_btn'),
                   small: true,
                   icon: EvIcons.refresh,
-                  label: _busy ? '重试中…' : '重试',
-                  onPressed: _busy
+                  label: busy ? '重试中…' : '重试',
+                  onPressed: busy
                       ? null
                       : () => unawaited(
-                          _connectToAddress(
-                            _addressCtrl.text.trim().isNotEmpty
-                                ? _addressCtrl.text
-                                : failure.address,
-                          ),
+                          _logic.retryConnection(address: _addressCtrl.text),
                         ),
                 ),
               ],
@@ -962,20 +690,15 @@ class EvLoginPageState extends State<EvLoginPage>
     );
   }
 
-  Widget _buildUsersPhase(EvTheme t, EvScale s) {
+  Widget _buildUsersPhase(EvTheme t, EvScale s, LoginState state) {
     final prefs = EvScope.maybeOf(context)?.services.preferences.current;
-    final serverName = resolveServerDisplayName(
-      alias: prefs?.serverAliasFor(
-        serverId: _server?.id,
-        serverName: _server?.name,
-        serverAddress: _server?.address,
-      ),
-      reportedName: _server?.name ?? EvLoginDemoData.server.name,
-    );
+    final serverName = state.displayServerName(preferences: prefs);
     final avatarSize = s.rem(7.5);
-    final isPassStep = _step == EvLoginStep.pass;
-    final selectedId = isPassStep && !_manualUserMode ? _selectedUser?.id : null;
-    final dimOthers = isPassStep && (selectedId != null || _manualUserMode);
+    final users = state.users;
+    final busy = state.busy;
+    final isPassStep = state.step == EvLoginStep.pass;
+    final selectedId = isPassStep && !state.manualUserMode ? state.selectedUser?.id : null;
+    final dimOthers = isPassStep && (selectedId != null || state.manualUserMode);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1004,7 +727,7 @@ class EvLoginPageState extends State<EvLoginPage>
               label: '换服务器',
               color: t.ink,
               fontWeight: FontWeight.w600,
-              onPressed: _busy ? null : _switchServer,
+              onPressed: busy ? null : _logic.switchServer,
             ),
           ],
         ),
@@ -1016,18 +739,18 @@ class EvLoginPageState extends State<EvLoginPage>
           spacing: s.rem(2.5),
           runSpacing: s.rem(1.75),
           children: [
-            for (var i = 0; i < _users.length; i++)
+            for (var i = 0; i < users.length; i++)
               _LoginProfileTile(
-                key: Key('ev_login_user_${_users[i].id}'),
-                label: _users[i].name,
-                subtitle: _users[i].hasPassword ? null : '不用密码',
+                key: Key('ev_login_user_${users[i].id}'),
+                label: users[i].name,
+                subtitle: users[i].hasPassword ? null : '不用密码',
                 avatarSize: avatarSize,
-                selected: selectedId == _users[i].id,
-                dimmed: dimOthers && selectedId != _users[i].id,
-                enabled: !_busy,
-                onActivate: () => unawaited(_activateUser(_users[i])),
+                selected: selectedId == users[i].id,
+                dimmed: dimOthers && selectedId != users[i].id,
+                enabled: !busy,
+                onActivate: () => unawaited(_logic.activateUser(users[i])),
                 avatar: EvAvatarButton(
-                  profile: _users[i].toProfile(),
+                  profile: users[i].toProfile(),
                   size: avatarSize,
                   colorIndex: i,
                 ),
@@ -1037,10 +760,10 @@ class EvLoginPageState extends State<EvLoginPage>
               label: '其他用户',
               subtitle: '输入用户名',
               avatarSize: avatarSize,
-              selected: isPassStep && _manualUserMode,
-              dimmed: isPassStep && !_manualUserMode && selectedId != null,
-              enabled: !_busy,
-              onActivate: _activateOtherUser,
+              selected: isPassStep && state.manualUserMode,
+              dimmed: isPassStep && !state.manualUserMode && selectedId != null,
+              enabled: !busy,
+              onActivate: _logic.activateOtherUser,
               avatar: Container(
                 width: avatarSize,
                 height: avatarSize,
@@ -1060,18 +783,18 @@ class EvLoginPageState extends State<EvLoginPage>
         ),
         if (isPassStep) ...[
           SizedBox(height: s.rem(2.0)),
-          if (_manualUserMode)
-            _buildManualLoginForm(t, s)
-          else if (_selectedUser != null)
-            _buildPasswordBar(t, s, _selectedUser!),
+          if (state.manualUserMode)
+            _buildManualLoginForm(t, s, state)
+          else if (state.selectedUser != null)
+            _buildPasswordBar(t, s, state, state.selectedUser!),
           SizedBox(height: s.rem(0.875)),
           _RememberCheckbox(
             key: const Key('ev_login_remember_checkbox'),
-            checked: _rememberPassword,
-            enabled: !_busy,
-            onToggle: () => setState(() => _rememberPassword = !_rememberPassword),
+            checked: state.rememberPassword,
+            enabled: !busy,
+            onToggle: () => _logic.setRememberPassword(!state.rememberPassword),
           ),
-          if (_authError != null) ...[
+          if (state.authError != null) ...[
             SizedBox(height: s.rem(0.875)),
             Container(
               key: const Key('ev_login_auth_error'),
@@ -1091,7 +814,7 @@ class EvLoginPageState extends State<EvLoginPage>
                 ),
               ),
               child: Text(
-                _authError!,
+                state.authError!,
                 style: t.bodyStyle(
                   s.font(0.875),
                   color: t.isPaper ? _kPaperErr : _kCinemaErr,
@@ -1104,7 +827,8 @@ class EvLoginPageState extends State<EvLoginPage>
     );
   }
 
-  Widget _buildPasswordBar(EvTheme t, EvScale s, EvLoginUser user) {
+  Widget _buildPasswordBar(EvTheme t, EvScale s, LoginState state, EvLoginUser user) {
+    final busy = state.busy;
     return SizedBox(
       width: s.rem(27.0),
       child: EvGlass(
@@ -1147,7 +871,12 @@ class EvLoginPageState extends State<EvLoginPage>
                         focusNode: _passwordFocus,
                         obscureText: true,
                         maxLines: 1,
-                        onSubmitted: (_) => unawaited(_submitPasswordStep()),
+                        onSubmitted: (_) => unawaited(
+                          _logic.submitPassword(
+                            username: _usernameCtrl.text,
+                            password: _passwordCtrl.text,
+                          ),
+                        ),
                         style: t
                             .bodyStyle(s.font(1.0625), color: t.ink)
                             .copyWith(letterSpacing: s.font(1.0625) * 0.12),
@@ -1163,11 +892,18 @@ class EvLoginPageState extends State<EvLoginPage>
             SizedBox(width: s.rem(0.5)),
             _TallPrimaryButton(
               key: const Key('ev_login_submit_btn'),
-              label: _busy ? '登录中…' : '登录',
-              trailingIcon: _busy ? null : EvIcons.right,
+              label: busy ? '登录中…' : '登录',
+              trailingIcon: busy ? null : EvIcons.right,
               height: s.rem(2.75),
               pill: !t.isPaper,
-              onPressed: _busy ? null : () => unawaited(_submitPasswordStep()),
+              onPressed: busy
+                  ? null
+                  : () => unawaited(
+                      _logic.submitPassword(
+                        username: _usernameCtrl.text,
+                        password: _passwordCtrl.text,
+                      ),
+                    ),
             ),
           ],
         ),
@@ -1175,7 +911,8 @@ class EvLoginPageState extends State<EvLoginPage>
     );
   }
 
-  Widget _buildManualLoginForm(EvTheme t, EvScale s) {
+  Widget _buildManualLoginForm(EvTheme t, EvScale s, LoginState state) {
+    final busy = state.busy;
     return SizedBox(
       width: s.rem(27.0),
       child: EvGlass(
@@ -1191,7 +928,7 @@ class EvLoginPageState extends State<EvLoginPage>
               controller: _usernameCtrl,
               focusNode: _usernameFocus,
               icon: EvIcons.users,
-              enabled: !_busy,
+              enabled: !busy,
               placeholder: '输入用户名',
               onSubmitted: (_) => _passwordFocus.requestFocus(),
             ),
@@ -1205,20 +942,30 @@ class EvLoginPageState extends State<EvLoginPage>
                     focusNode: _passwordFocus,
                     icon: EvIcons.lock,
                     obscureText: true,
-                    enabled: !_busy,
+                    enabled: !busy,
                     placeholder: '密码（无密码可留空）',
-                    onSubmitted: (_) => unawaited(_submitPasswordStep()),
+                    onSubmitted: (_) => unawaited(
+                      _logic.submitPassword(
+                        username: _usernameCtrl.text,
+                        password: _passwordCtrl.text,
+                      ),
+                    ),
                   ),
                 ),
                 SizedBox(width: s.rem(0.5)),
                 _TallPrimaryButton(
                   key: const Key('ev_login_submit_btn'),
-                  label: _busy ? '登录中…' : '登录',
-                  trailingIcon: _busy ? null : EvIcons.right,
+                  label: busy ? '登录中…' : '登录',
+                  trailingIcon: busy ? null : EvIcons.right,
                   height: s.rem(3.0),
-                  onPressed: _busy
+                  onPressed: busy
                       ? null
-                      : () => unawaited(_submitPasswordStep()),
+                      : () => unawaited(
+                          _logic.submitPassword(
+                            username: _usernameCtrl.text,
+                            password: _passwordCtrl.text,
+                          ),
+                        ),
                 ),
               ],
             ),

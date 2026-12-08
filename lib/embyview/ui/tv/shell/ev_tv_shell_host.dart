@@ -1,9 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/shell/ev_player.dart';
+import 'package:moonfin/embyview/logic/shell/shell_logic.dart';
+import 'package:moonfin/embyview/logic/shell/shell_saver_logic.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_focus_style.dart';
@@ -49,6 +52,7 @@ class EvTvShellHost extends StatefulWidget {
   const EvTvShellHost({
     super.key, required this.services, this.slots = const EvTvShellSlots(),
     this.navController, this.holdScrollController,
+    this.shellLogic, this.saverLogic,
     this.initialRoute = const EvTvHomeRoute(), this.themeClock = DateTime.now, this.onSignOut,
   });
 
@@ -56,6 +60,8 @@ class EvTvShellHost extends StatefulWidget {
   final EvTvShellSlots slots;
   final EvTvNavController? navController;
   final EvTvHoldScrollController? holdScrollController;
+  final ShellLogic? shellLogic;
+  final ShellSaverLogic? saverLogic;
   final EvTvRoute initialRoute;
   final DateTime Function() themeClock;
   final VoidCallback? onSignOut;
@@ -70,17 +76,22 @@ class EvTvShellHostState extends State<EvTvShellHost> {
   final GlobalKey<EvTvTopBarState> _topBarKey = GlobalKey<EvTvTopBarState>();
   final FocusNode _capsuleNode = FocusNode(debugLabel: 'ev_tv_theme_capsule');
   final FocusNode _avatarNode = FocusNode(debugLabel: 'ev_tv_shell_avatar');
-  final List<StreamSubscription<Object?>> _subs = [];
 
   late final EvTvNavController _nav = widget.navController ?? EvTvNavController(initialRoute: widget.initialRoute, idle: widget.services.idle);
   late final EvTvHoldScrollController _hold = widget.holdScrollController ?? EvTvHoldScrollController();
-  late AccountSnapshot _account = widget.services.accounts.snapshot;
-  late EmbyViewHostSnapshot _hostSnapshot = widget.services.host?.snapshot ?? const EmbyViewHostSnapshot();
-  late bool _lastGamepadConnected = _hostSnapshot.gamepadConnected;
-  ConnectionNoticeEvent? _notice;
+  late ShellLogic _shellLogic;
+  late bool _ownsShellLogic;
+  late ShellSaverLogic _saverLogic;
+  late bool _ownsSaverLogic;
+  List<ZoneTile> _lastZones = const [];
+  AccountPhase? _lastAccountPhase;
   Object? _avatarToken;
+  bool _qaSaverActive = false;
+  bool _wasLogicSaverActive = false;
+  EmbyViewHostSnapshot _hostSnapshot = const EmbyViewHostSnapshot();
+  bool _lastGamepadConnected = false;
+  StreamSubscription<EmbyViewHostSnapshot>? _hostSub;
   Object? _gamepadGuideToken;
-  bool _saverActive = false;
   bool _backConfirmVisible = false;
   bool _qaBackConfirmPinned = false;
   String? _qaBackConfirmLauncher;
@@ -92,18 +103,18 @@ class EvTvShellHostState extends State<EvTvShellHost> {
   Timer? _backConfirmTimer;
   Timer? _disconnectToastTimer;
   FocusNode? _preSaverFocus;
-  int _zonesToken = 0;
   late int _lastTopId = _nav.currentEntry.id;
 
   bool get _avatarOpen => _avatarToken != null;
   bool get _gamepadGuideOpen => _gamepadGuideToken != null || _qaGamepadGuidePinned;
+  bool get _saverActive => _qaSaverActive || _saverLogic.state.active;
 
   @override
   void initState() {
     super.initState();
     EvTvScale.configureImageCache();
     _nav..attachIdle(widget.services.idle)..addListener(_onNavChanged);
-    _attachServices(widget.services);
+    _attachLogics(initial: true);
     FocusManager.instance
       ..addListener(_onFocusChanged)
       ..addLateKeyEventHandler(_onLateKey);
@@ -114,48 +125,73 @@ class EvTvShellHostState extends State<EvTvShellHost> {
   @override
   void didUpdateWidget(EvTvShellHost oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.services.sessionId != widget.services.sessionId) {
+    final sessionChanged = oldWidget.services.sessionId != widget.services.sessionId;
+    final servicesChanged = !identical(oldWidget.services, widget.services);
+    final logicChanged = !identical(oldWidget.shellLogic, widget.shellLogic) ||
+        !identical(oldWidget.saverLogic, widget.saverLogic);
+    if (sessionChanged) {
       unawaited(oldWidget.services.immersion?.stop());
       _dismissBackConfirm();
       _dismissDisconnectToast();
-      _avatarToken = null; _gamepadGuideToken = null; _saverActive = false; _preSaverFocus = null; _notice = null;
+      _avatarToken = null; _gamepadGuideToken = null; _qaSaverActive = false; _wasLogicSaverActive = false; _preSaverFocus = null;
       _autoGuideAttempted = false;
       _nav..attachIdle(widget.services.idle)..resetForAccountSwitch(initial: widget.initialRoute);
-      _attachServices(widget.services);
+      _attachLogics(initial: false);
       WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowGamepadGuide());
-    } else if (!identical(oldWidget.services, widget.services)) {
-      _nav.attachIdle(widget.services.idle); _attachServices(widget.services);
+    } else if (servicesChanged || logicChanged) {
+      _nav.attachIdle(widget.services.idle);
+      _attachLogics(initial: false);
       WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowGamepadGuide());
     }
   }
 
-  void _attachServices(EmbyViewServices svc) {
-    for (final s in _subs) { unawaited(s.cancel()); }
-    _subs.clear();
-    _account = svc.accounts.snapshot;
+  void _attachLogics({required bool initial}) {
+    if (!initial) {
+      _shellLogic.removeListener(_onShellLogicChanged);
+      if (_ownsShellLogic) _shellLogic.dispose();
+      _saverLogic.removeListener(_onSaverLogicChanged);
+      if (_ownsSaverLogic) _saverLogic.dispose();
+    }
+    _ownsShellLogic = widget.shellLogic == null;
+    _shellLogic = widget.shellLogic ?? ShellLogic(services: widget.services);
+    _ownsSaverLogic = widget.saverLogic == null;
+    _saverLogic = widget.saverLogic ?? ShellSaverLogic(services: widget.services);
+    _lastAccountPhase = _shellLogic.state.account.phase;
+    _lastZones = _shellLogic.state.zones;
+    _wasLogicSaverActive = _saverLogic.state.active;
+    if (_lastZones.isNotEmpty) {
+      _nav.setZones(_lastZones);
+    }
+    _shellLogic.addListener(_onShellLogicChanged);
+    _saverLogic.addListener(_onSaverLogicChanged);
+    _attachHost(widget.services);
+    unawaited(_shellLogic.loadZones());
+  }
+
+  void _attachHost(EmbyViewServices svc) {
+    unawaited(_hostSub?.cancel());
     _hostSnapshot = svc.host?.snapshot ?? const EmbyViewHostSnapshot();
     _lastGamepadConnected = _hostSnapshot.gamepadConnected;
-    _saverActive = svc.idle?.snapshot.isIdle ?? false;
-    _subs.addAll([
-      svc.accounts.changes.listen((s) {
-        if (s.phase == AccountPhase.switching || s.phase == AccountPhase.signedOut || s.phase == AccountPhase.choosing) {
-          unawaited(svc.immersion?.stop());
-        }
-        if (mounted) setState(() => _account = s);
-      }),
-      svc.accounts.connectionNotices.listen((e) { if (mounted && (e.kind != ConnectionNoticeKind.recovered || _notice != null)) setState(() => _notice = e); }),
-      if (svc.idle != null) svc.idle!.changes.listen((s) {
-        if (!mounted) return;
-        if (s.isIdle && !_saverActive) { _preSaverFocus = FocusManager.instance.primaryFocus; unawaited(widget.services.immersion?.stop()); setState(() => _saverActive = true); }
-        else if (!s.isIdle && _saverActive) { _wakeSaver(notifyIdle: false); }
-      }),
-      if (svc.host != null) svc.host!.changes.listen(_onHostChanged),
-      svc.preferences.changes.listen((_) {
-        if (mounted) setState(() {});
-        unawaited(_loadZones(svc));
-      }),
-    ]);
-    unawaited(_loadZones(svc));
+    _hostSub = svc.host?.changes.listen(_onHostChanged);
+  }
+
+  void _onShellLogicChanged() {
+    if (!mounted) return;
+    final state = _shellLogic.state;
+    final phase = state.account.phase;
+    if (phase != _lastAccountPhase) {
+      _lastAccountPhase = phase;
+      if (phase == AccountPhase.switching ||
+          phase == AccountPhase.signedOut ||
+          phase == AccountPhase.choosing) {
+        unawaited(widget.services.immersion?.stop());
+      }
+    }
+    if (!listEquals(_lastZones, state.zones)) {
+      _lastZones = state.zones;
+      _nav.setZones(state.zones);
+    }
+    setState(() {});
   }
 
   void _onHostChanged(EmbyViewHostSnapshot next) {
@@ -328,11 +364,28 @@ class EvTvShellHostState extends State<EvTvShellHost> {
     }
   }
 
-  Future<void> _loadZones(EmbyViewServices svc) async {
-    final data = svc.data;
-    if (data == null) return;
-    final token = ++_zonesToken;
-    try { final loaded = await data.zones(); if (mounted && token == _zonesToken) _nav.setZones(loaded); } catch (_) {}
+  void _onSaverLogicChanged() {
+    if (!mounted) return;
+    final active = _saverLogic.state.active;
+    if (active && !_wasLogicSaverActive) {
+      _wasLogicSaverActive = true;
+      if (!_qaSaverActive) {
+        _preSaverFocus = FocusManager.instance.primaryFocus;
+      }
+      setState(() {});
+    } else if (!active && _wasLogicSaverActive) {
+      _wasLogicSaverActive = false;
+      if (!_qaSaverActive) {
+        final restore = _preSaverFocus;
+        _preSaverFocus = null;
+        setState(() {});
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) evTvFocusUsable(restore) ? restore!.requestFocus() : _focusContent();
+        });
+      } else {
+        setState(() {});
+      }
+    }
   }
 
   void _onNavChanged() {
@@ -365,11 +418,15 @@ class EvTvShellHostState extends State<EvTvShellHost> {
 
   /// Activates or clears the screensaver overlay for visual-only QA presets (`b15-saver`).
   void setQaScreensaverActive(bool active) {
-    if (!mounted || _saverActive == active) return;
+    if (!mounted || _qaSaverActive == active) return;
     if (active) {
-      _preSaverFocus = FocusManager.instance.primaryFocus;
-      unawaited(widget.services.immersion?.stop());
-      setState(() => _saverActive = true);
+      if (!_saverActive) {
+        _preSaverFocus = FocusManager.instance.primaryFocus;
+        unawaited(widget.services.immersion?.stop());
+      }
+      _qaSaverActive = true;
+      unawaited(_saverLogic.load());
+      setState(() {});
     } else {
       _wakeSaver(notifyIdle: false);
     }
@@ -378,15 +435,21 @@ class EvTvShellHostState extends State<EvTvShellHost> {
   void _wakeSaver({bool notifyIdle = true}) {
     if (!_saverActive) return;
     final restore = _preSaverFocus; _preSaverFocus = null;
-    if (notifyIdle) widget.services.idle?.activity();
-    setState(() => _saverActive = false);
+    _qaSaverActive = false;
+    _wasLogicSaverActive = false;
+    if (_saverLogic.state.active) {
+      _saverLogic.wake(notifyIdle: notifyIdle);
+    } else if (notifyIdle) {
+      _saverLogic.activity();
+    }
+    setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) evTvFocusUsable(restore) ? restore!.requestFocus() : _focusContent(); });
   }
 
   bool _onHardwareKey(KeyEvent e) {
     if (!mounted || ModalRoute.of(context)?.isCurrent == false) return false;
     if (_saverActive) { if (e is KeyDownEvent || e is KeyRepeatEvent) _wakeSaver(); return true; }
-    if (e is KeyDownEvent || e is KeyRepeatEvent) widget.services.idle?.activity();
+    if (e is KeyDownEvent || e is KeyRepeatEvent) _saverLogic.activity();
     if (e is KeyDownEvent && _disconnectToastVisible) {
       _dismissDisconnectToast();
     }
@@ -415,7 +478,7 @@ class EvTvShellHostState extends State<EvTvShellHost> {
       _wakeSaver();
       return true;
     }
-    widget.services.idle?.activity();
+    _saverLogic.activity();
     if (_avatarOpen) {
       _closeAvatar(restoreFocus: true);
       return true;
@@ -443,6 +506,7 @@ class EvTvShellHostState extends State<EvTvShellHost> {
   void _closeAvatar({bool restoreFocus = true}) {
     final token = _avatarToken;
     if (token == null) return;
+    _shellLogic.cancelPassword();
     setState(() => _avatarToken = null);
     _nav.closeModal(token: token, restoreFocus: restoreFocus);
   }
@@ -476,12 +540,16 @@ class EvTvShellHostState extends State<EvTvShellHost> {
   void dispose() {
     _backConfirmTimer?.cancel();
     _disconnectToastTimer?.cancel();
+    unawaited(_hostSub?.cancel());
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     FocusManager.instance
       ..removeListener(_onFocusChanged)
       ..removeLateKeyEventHandler(_onLateKey);
     unawaited(widget.services.immersion?.stop());
-    for (final s in _subs) { unawaited(s.cancel()); }
+    _shellLogic.removeListener(_onShellLogicChanged);
+    if (_ownsShellLogic) _shellLogic.dispose();
+    _saverLogic.removeListener(_onSaverLogicChanged);
+    if (_ownsSaverLogic) _saverLogic.dispose();
     _nav.removeListener(_onNavChanged);
     if (widget.navController == null) _nav.dispose();
     if (widget.holdScrollController == null) _hold.dispose();
@@ -504,11 +572,11 @@ class EvTvShellHostState extends State<EvTvShellHost> {
           _topBarKey.currentState?.focusActiveTab();
         }
       },
-      reportActivity: () => widget.services.idle?.activity(),
+      reportActivity: () => _saverLogic.activity(),
       child: PopScope(
         canPop: false, onPopInvokedWithResult: (didPop, _) { if (!didPop) handleBack(); },
         child: Listener(
-          behavior: HitTestBehavior.translucent, onPointerDown: (_) => _saverActive ? _wakeSaver() : widget.services.idle?.activity(),
+          behavior: HitTestBehavior.translucent, onPointerDown: (_) => _saverActive ? _wakeSaver() : _saverLogic.activity(),
           child: EvTvReturnArtworkGate(
             deferred: _nav.returnArtworkDeferred,
             child: EvThemeScope(preferences: widget.services.preferences, clock: widget.themeClock, child: Builder(builder: _buildBody)),
@@ -525,7 +593,8 @@ class EvTvShellHostState extends State<EvTvShellHost> {
     final topBarActions = _nav.currentTopBarActions;
     final showBackButton = _nav.canPop && top.route.showsTopBar && top.route is! EvTvHomeRoute;
     final topBarOnImage = top.route is EvTvHomeRoute || top.route is EvTvZoneRoute;
-    final navStyle = widget.services.preferences.current.navigation;
+    final navStyle = _shellLogic.state.preferences.navigation;
+    final notice = _shellLogic.state.notice;
     return ColoredBox(color: theme.bg, child: Stack(fit: StackFit.expand, children: [
       for (var i = startIdx; i < stack.length; i++) () {
         final isTop = i == stack.length - 1, active = isTop && !_avatarOpen && !_saverActive && !_gamepadGuideOpen;
@@ -560,7 +629,7 @@ class EvTvShellHostState extends State<EvTvShellHost> {
                     key: _topBarKey,
                     zones: _nav.zones,
                     activeTabId: top.route.topTabId,
-                    profile: _account.current,
+                    profile: _shellLogic.state.account.current,
                     forceLit: _avatarOpen || _backConfirmVisible,
                     navigationStyle: navStyle,
                     showBackButton: showBackButton,
@@ -573,7 +642,7 @@ class EvTvShellHostState extends State<EvTvShellHost> {
                     avatarFocusNode: _avatarNode,
                     onTabSelected: _onTopTab,
                     onExitBottom: _focusContent,
-                    onActivity: () => widget.services.idle?.activity(),
+                    onActivity: () => _saverLogic.activity(),
                     onAvatarPressed: () {
                       if (!_avatarOpen) {
                         _dismissBackConfirm();
@@ -601,9 +670,9 @@ class EvTvShellHostState extends State<EvTvShellHost> {
           ),
         ),
       ),
-      if (_notice != null && !_saverActive) Positioned(
+      if (notice != null && !_saverActive) Positioned(
         left: scale.safeHorizontal, right: scale.safeHorizontal, top: scale.dp(120),
-        child: Center(child: EvTvConnectionBanner(event: _notice!, onDismiss: () { if (mounted) setState(() => _notice = null); })),
+        child: Center(child: EvTvConnectionBanner(event: notice, onDismiss: _shellLogic.dismissNotice)),
       ),
       Positioned(
         left: scale.safeHorizontal, right: scale.safeHorizontal, top: scale.px4k(270),
@@ -620,18 +689,17 @@ class EvTvShellHostState extends State<EvTvShellHost> {
       if (_avatarOpen && !_saverActive) ...[
         Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _closeAvatar(restoreFocus: true), child: const ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.28)))),
         Positioned(right: scale.safeHorizontal, top: scale.dp(118), child: EvTvAvatarMenu(
-          accounts: widget.services.accounts,
+          logic: _shellLogic,
           preferences: widget.services.preferences,
-          learning: widget.services.learning,
           voice: widget.services.voice,
-          onActivity: () => widget.services.idle?.activity(),
+          onActivity: () => _saverLogic.activity(),
           onDismiss: () => _closeAvatar(restoreFocus: true),
           onProfileSwitched: (_) => _closeAvatar(restoreFocus: false),
           onSwitchUser: () { _closeAvatar(restoreFocus: false); _nav.push(const EvTvUsersRoute(), preferContentFocus: true); },
           onOpenVocab: () { _closeAvatar(restoreFocus: false); _nav.push(const EvTvVocabRoute(), preferContentFocus: true); },
           onOpenZones: () { _closeAvatar(restoreFocus: false); _nav.push(const EvTvSettingsRoute(initialSection: 'zones'), preferContentFocus: true); },
           onOpenSettings: () { _closeAvatar(restoreFocus: false); _nav.push(const EvTvSettingsRoute(), preferContentFocus: true); },
-          onSignOut: () { _closeAvatar(restoreFocus: false); widget.onSignOut != null ? widget.onSignOut!() : unawaited(widget.services.accounts.signOut()); },
+          onSignOut: () { _closeAvatar(restoreFocus: false); widget.onSignOut != null ? widget.onSignOut!() : unawaited(_shellLogic.signOut()); },
         )),
       ],
       if (_gamepadGuideOpen && !_saverActive) Positioned.fill(

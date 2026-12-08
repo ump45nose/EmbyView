@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart' hide ThemeMode;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shell/shell_logic.dart';
 import 'package:moonfin/embyview/ui/shelf/ev_card.dart';
 import 'package:moonfin/embyview/ui/shell/ev_avatar_menu.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
@@ -66,15 +68,14 @@ class _EvShellState extends State<EvShell> {
   late bool _lastShortcutsOpen;
   EvNoticeState? _lastNotice;
 
-  StreamSubscription<LocalPreferences>? _prefsSub;
-  StreamSubscription<AccountSnapshot>? _accountsSub;
-  StreamSubscription<ConnectionNoticeEvent>? _noticeSub;
+  ShellLogic? _logic;
   Object? _menuToken;
-  late LocalPreferences _prefs;
-  late AccountSnapshot _account;
+  late LocalPreferences _lastPrefs;
+  List<ZoneTile> _lastLogicZones = const [];
+  ConnectionNoticeEvent? _lastLogicNotice;
+  bool _pendingForcedZonesSync = false;
   bool _avatarMenuOpen = false;
   Object? _avatarModalToken;
-  int _zonesToken = 0;
 
   late FocusScopeNode _shellScope;
   late bool _ownsShellScope;
@@ -111,9 +112,9 @@ class _EvShellState extends State<EvShell> {
     _lastShortcutsOpen = _shell.shortcutsOpen;
     _lastNotice = _shell.notice;
     _shell.onCloseAvatarMenu = _closeMenuIfOpen;
+    _attachServices(widget.services, initial: true);
     _scheduleStageSyncForDestination(_lastDestination, allowSync: _ownsStage);
     _shell.addListener(_onShellChanged);
-    _attachServices(widget.services, initial: true);
     if (widget.renderGlobalOverlays) {
       HardwareKeyboard.instance.addHandler(_onHardwareKey);
       _menuToken = EvMenuChannel.instance.registerHandler(
@@ -172,7 +173,12 @@ class _EvShellState extends State<EvShell> {
           _menuToken = null;
         }
       }
-      _attachNoticeStream(widget.services);
+      if (widget.renderGlobalOverlays) {
+        _lastLogicNotice = _logic?.state.notice;
+        if (_lastLogicNotice != null) {
+          _shell.handleConnectionNotice(_lastLogicNotice!);
+        }
+      }
     }
     if (!identical(old.services, widget.services) || old.services.sessionId != widget.services.sessionId) {
       final next = widget.services;
@@ -185,55 +191,76 @@ class _EvShellState extends State<EvShell> {
     }
   }
 
+  void _onLogicNavigate(ShellDestination dest, String? serverId) {
+    if (!mounted) return;
+    switch (dest) {
+      case ShellDestination.users:
+        _shell.onOpenUsers?.call();
+      case ShellDestination.loginUsers:
+        _shell.onSignedOutToUserPicker?.call();
+      case ShellDestination.loginServer:
+        _shell.onSwitchServer?.call();
+      case ShellDestination.accountSettings:
+        (_shell.onOpenServerSettings ?? _shell.onOpenSettings)?.call();
+      case ShellDestination.home:
+        _shell.goHome();
+    }
+  }
+
+  static bool _zonesPrefsChanged(List<ZonePreference> prev, List<ZonePreference> next) =>
+      prev.length != next.length ||
+      Iterable.generate(prev.length).any((i) =>
+          prev[i].id != next[i].id || prev[i].name != next[i].name ||
+          prev[i].iconKey != next[i].iconKey || prev[i].colorSlot != next[i].colorSlot);
+
   void _attachServices(EmbyViewServices services, {required bool initial}) {
-    unawaited(_prefsSub?.cancel());
-    unawaited(_accountsSub?.cancel());
-    _prefs = services.preferences.current;
-    _account = services.accounts.snapshot;
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
+    final logic = ShellLogic(services: services, onNavigate: _onLogicNavigate);
+    _logic = logic;
+    _lastPrefs = logic.state.preferences;
+    _lastLogicZones = logic.state.zones;
+    _lastLogicNotice = logic.state.notice;
+    _pendingForcedZonesSync = !initial;
+    logic.addListener(_onLogicChanged);
     if (widget.renderGlobalOverlays) {
-      unawaited(EvMenuChannel.instance.syncShortcuts(_prefs.shortcuts));
+      unawaited(EvMenuChannel.instance.syncShortcuts(_lastPrefs.shortcuts));
     }
+    if (_shell.zones.isEmpty || !initial) {
+      unawaited(logic.loadZones(force: !initial));
+    }
+  }
 
-    _prefsSub = services.preferences.changes.listen((next) {
-      final zc = _prefs.zones.length != next.zones.length ||
-          Iterable.generate(_prefs.zones.length).any((i) =>
-              _prefs.zones[i].id != next.zones[i].id || _prefs.zones[i].name != next.zones[i].name ||
-              _prefs.zones[i].iconKey != next.zones[i].iconKey || _prefs.zones[i].colorSlot != next.zones[i].colorSlot);
-      final sc = _prefs.shortcuts != next.shortcuts;
-      if (!mounted) return;
-      setState(() => _prefs = next);
-      if (zc) unawaited(_loadZones(services, force: true));
-      if (sc && widget.renderGlobalOverlays) {
-        unawaited(EvMenuChannel.instance.syncShortcuts(next.shortcuts));
+  void _onLogicChanged() {
+    if (!mounted) return;
+    final logic = _logic;
+    if (logic == null) return;
+    final state = logic.state;
+    final nextPrefs = state.preferences;
+    final prefsZonesChanged = _zonesPrefsChanged(_lastPrefs.zones, nextPrefs.zones);
+    final shortcutsChanged = _lastPrefs.shortcuts != nextPrefs.shortcuts;
+    if (prefsZonesChanged) {
+      _pendingForcedZonesSync = true;
+    }
+    if (!listEquals(_lastLogicZones, state.zones) ||
+        (_pendingForcedZonesSync && !prefsZonesChanged)) {
+      _lastLogicZones = state.zones;
+      _pendingForcedZonesSync = false;
+      _shell.setZones(state.zones);
+    }
+    if (widget.renderGlobalOverlays && state.notice != _lastLogicNotice) {
+      _lastLogicNotice = state.notice;
+      if (_lastLogicNotice == null) {
+        _shell.dismissNotice();
+      } else {
+        _shell.handleConnectionNotice(_lastLogicNotice!);
       }
-    });
-    _accountsSub = services.accounts.changes.listen((next) { if (mounted) setState(() => _account = next); });
-    _attachNoticeStream(services);
-    if (_shell.zones.isEmpty || !initial) unawaited(_loadZones(services, force: !initial));
-  }
-
-  void _attachNoticeStream(EmbyViewServices services) {
-    unawaited(_noticeSub?.cancel());
-    _noticeSub = null;
-    if (!widget.renderGlobalOverlays) return;
-    _noticeSub = services.accounts.connectionNotices.listen(
-      _shell.handleConnectionNotice,
-    );
-  }
-
-  Future<void> _loadZones(EmbyViewServices services, {required bool force}) async {
-    final data = services.data;
-    if (data == null) return;
-    final token = ++_zonesToken;
-    try {
-      final loaded = await data.zones();
-      if (!mounted || token != _zonesToken) return;
-      if (loaded.isNotEmpty || force) _shell.setZones(loaded);
-    } catch (error) {
-      if (!mounted || token != _zonesToken) return;
-      debugPrint('EvShell: failed to load zones: $error');
-      if (force) _shell.setZones(const []);
     }
+    _lastPrefs = nextPrefs;
+    if (shortcutsChanged && widget.renderGlobalOverlays) {
+      unawaited(EvMenuChannel.instance.syncShortcuts(nextPrefs.shortcuts));
+    }
+    setState(() {});
   }
 
   void _scheduleStageSyncForDestination(EvShellDestination dest, {required bool allowSync}) {
@@ -247,7 +274,7 @@ class _EvShellState extends State<EvShell> {
   }
 
   Color? _zoneAmbientColor(String zoneId) {
-    final prefs = widget.services.preferences.current;
+    final prefs = _logic!.state.preferences;
     int? slot;
     for (final z in _shell.zones) {
       if (z.id == zoneId) {
@@ -292,7 +319,7 @@ class _EvShellState extends State<EvShell> {
     }
     if (dest is EvHomeDestination) {
       _immersion.onCardHoverEnd();
-      final cachedHome = _shell.cachedHomeFor(widget.services.sessionId, widget.services.data);
+      final cachedHome = _shell.homeCache.cachedHomeFor(widget.services);
       final cachedBackdrop = cachedHome?.recommendations.firstOrNull?.card.art.stage;
       _stage
         ..clearPreviewBackdrop()
@@ -375,7 +402,7 @@ class _EvShellState extends State<EvShell> {
     final action = evResolveShellMenuAction(
       event,
       isEditingText: evIsTextInputFocused(),
-      shortcuts: _prefs.shortcuts,
+      shortcuts: _logic!.state.preferences.shortcuts,
     );
     if (action == null) return false;
     return EvMenuChannel.instance.dispatchAction(
@@ -426,9 +453,9 @@ class _EvShellState extends State<EvShell> {
         _menuToken = null;
       }
     }
-    unawaited(_prefsSub?.cancel());
-    unawaited(_accountsSub?.cancel());
-    unawaited(_noticeSub?.cancel());
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
+    _logic = null;
     if (identical(_shell.onCloseAvatarMenu, _closeMenuIfOpen)) {
       _shell.onCloseAvatarMenu = null;
     }
@@ -517,18 +544,19 @@ class _EvShellState extends State<EvShell> {
                           Positioned(
                             left: 0, right: 0, top: 0,
                             child: ListenableBuilder(
-                              listenable: Listenable.merge([_shell, _stage]),
+                              listenable: Listenable.merge([_shell, _stage, _logic!]),
                               builder: (context, _) {
                                 final current = _shell.current;
+                                final state = _logic!.state;
                                 return EvTopBar(
                                   zones: _shell.zones, activeTabId: _shell.activeTabId,
-                                  navigationStyle: _prefs.navigation, autoTuck: current is EvZoneDestination,
+                                  navigationStyle: state.preferences.navigation, autoTuck: current is EvZoneDestination,
                                   scrolled: _shell.scrolled, topFade: _shell.topFade,
                                   onImageBackdrop: _stage.mode != EvStageMode.ambient,
                                   showBack: _shell.showBack, titlePlate: _shell.titlePlate,
                                   rightActions: _shell.rightActions, hideTabs: _shell.hideTabs,
                                   hideAvatar: _shell.hideAvatar, showSearchTab: _shell.onOpenSearch != null,
-                                  currentProfile: _account.current, avatarMenuOpen: _avatarMenuOpen,
+                                  currentProfile: state.account.current, avatarMenuOpen: _avatarMenuOpen,
                                   enableWindowDrag: widget.configureWindow,
                                   windowDragBuilder: widget.configureWindow ? widget.windowDragBuilder : null,
                                   onSelectTab: _selectTab, onBack: () => _handleBack(context), onAvatarTap: _toggleMenu,
@@ -548,8 +576,8 @@ class _EvShellState extends State<EvShell> {
                               child: FocusScope(
                                 node: _menuScope,
                                 child: EvAvatarMenu(
-                                  accounts: widget.services.accounts,
-                                  themeMode: _prefs.theme,
+                                  logic: _logic,
+                                  themeMode: _logic!.state.preferences.theme,
                                   onSwitchUsers: _shell.onOpenUsers,
                                   onOpenVocab: _shell.onOpenVocab,
                                   onOpenLook: _shell.onOpenLook,
@@ -569,21 +597,25 @@ class _EvShellState extends State<EvShell> {
                                   if (_shell.onRetryConnection != null || _shell.onRetryHome != null) {
                                     unawaited(_shell.triggerConnectionRetry());
                                   } else {
-                                    unawaited(widget.services.accounts.retryConnection());
+                                    unawaited(_logic!.retryConnection());
                                   }
                                 },
                                 onOpenServerSettings: () {
+                                  _logic!.dismissNotice();
                                   _shell.dismissNotice();
                                   (_shell.onOpenServerSettings ?? _shell.onOpenSettings)?.call();
                                 },
-                                onDismiss: _shell.dismissNotice,
+                                onDismiss: () {
+                                  _logic!.dismissNotice();
+                                  _shell.dismissNotice();
+                                },
                               ),
                             ),
                           if (widget.renderGlobalOverlays && _shell.shortcutsOpen)
                             Positioned.fill(
                               child: EvShortcutsOverlay(
                                 onClose: _shell.closeShortcuts,
-                                shortcuts: _prefs.shortcuts,
+                                shortcuts: _logic!.state.preferences.shortcuts,
                               ),
                             ),
                         ],

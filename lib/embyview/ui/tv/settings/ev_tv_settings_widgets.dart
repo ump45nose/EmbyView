@@ -8,8 +8,6 @@ import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/kit/tv_kit.dart';
 
-typedef EvTvSettingsGuard = Future<bool> Function(Future<void> Function() action, {String? successNotice});
-
 enum EvTvStatusTone { ok, warn, error }
 
 String evTvSettingsTechLabel(TechFilter tech) => switch (tech) {

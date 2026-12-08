@@ -97,7 +97,7 @@ void main() {
       );
       final accounts = FakeTvAccounts();
       final data = _SaverData();
-      final services = EmbyViewServices(preferences: prefs, accounts: accounts, data: data);
+      final services = EmbyViewServices(preferences: prefs, accounts: accounts, data: data, sessionId: 'sess_1');
       final session = FakeTvPlaybackSession(sampleTvEpisodeSnapshot(phase: PlaybackPhase.paused));
       addTearDown(() async {
         await prefs.close();

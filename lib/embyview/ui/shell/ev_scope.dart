@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/home/home_logic.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 import 'package:moonfin/embyview/ui/shell/ev_notice_capsule.dart';
 import 'package:moonfin/embyview/ui/shell/ev_player.dart';
@@ -83,18 +84,6 @@ class EvChromeTitlePlate {
   @override int get hashCode => Object.hash(iconKey, title, colorSlot, total, unit, addedThisMonth);
 }
 
-/// Playback progress belongs to the authenticated data binding that opened it.
-class EvPlaybackEnded {
-  const EvPlaybackEnded(this.sessionId, this.dataOwner, this.targets);
-
-  final String? sessionId;
-  final EmbyViewData? dataOwner;
-  final List<PlayTarget> targets;
-
-  bool matches(EmbyViewServices services) =>
-      sessionId == services.sessionId && identical(dataOwner, services.data);
-}
-
 /// Shared navigation stack, zone catalog, top-bar chrome state, global overlays
 /// (shortcuts reference & connection notice capsule), and macOS menu bar
 /// dispatcher owned by or supplied to [EvShell].
@@ -135,9 +124,7 @@ class EvShellController extends ChangeNotifier {
   final List<EvShellDestination> _stack;
   List<ZoneTile> _zones;
   bool _hasVisibleLibraries;
-  HomeData? _cachedHome;
-  String? _cachedHomeSessionId;
-  Object? _cachedHomeDataOwner;
+  final HomeCache homeCache = HomeCache();
   bool _scrolled = false, _hideTabs = false, _hideAvatar = false;
   double _topFade = 0.0;
   EvChromeTitlePlate? _titlePlate;
@@ -265,45 +252,20 @@ class EvShellController extends ChangeNotifier {
     notifyListeners();
   }
 
-  HomeData? cachedHomeFor(String? sessionId, Object? dataOwner) {
-    if (_cachedHome == null) return null;
-    if (_cachedHomeSessionId != sessionId || !identical(_cachedHomeDataOwner, dataOwner)) {
-      return null;
-    }
-    return _cachedHome;
-  }
-
-  void cacheHome(String? sessionId, Object? dataOwner, HomeData home) {
-    _cachedHomeSessionId = sessionId;
-    _cachedHomeDataOwner = dataOwner;
-    _cachedHome = home;
-  }
-
-  final _playbackEnded = StreamController<EvPlaybackEnded>.broadcast();
-  Stream<EvPlaybackEnded> get playbackEnded => _playbackEnded.stream;
-
-  void notifyPlaybackEnded(EvPlaybackEnded event) {
-    if (_playbackEnded.isClosed) return;
-    if (_cachedHomeSessionId == event.sessionId &&
-        identical(_cachedHomeDataOwner, event.dataOwner)) {
-      clearHomeCache();
-    }
-    _playbackEnded.add(event);
-  }
+  HomeData? cachedHomeFor(String? sessionId, Object? dataOwner) =>
+      homeCache.cachedHomeForOwner(sessionId, dataOwner);
 
   @override
   void dispose() {
     _disposed = true;
+    homeCache.clear();
     _modalBlockTokens.clear();
     _modalBlocked.dispose();
-    unawaited(_playbackEnded.close());
     super.dispose();
   }
 
   void clearHomeCache() {
-    _cachedHome = null;
-    _cachedHomeSessionId = null;
-    _cachedHomeDataOwner = null;
+    homeCache.clear();
   }
 
   Future<void> triggerConnectionRetry() async {

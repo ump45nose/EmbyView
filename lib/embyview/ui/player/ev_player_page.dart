@@ -6,12 +6,15 @@ import 'package:flutter/material.dart' show Theme, Tooltip;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/learning/learning_logic.dart';
+import 'package:moonfin/embyview/logic/player/player_flow_logic.dart';
+import 'package:moonfin/embyview/logic/player/player_flow_state.dart';
+import 'package:moonfin/embyview/logic/player/player_tracks_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/learning/ev_vocab_page.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_controls.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_popovers.dart';
-import 'package:moonfin/embyview/ui/player/learning/ev_learning_controller.dart';
 import 'package:moonfin/embyview/ui/player/learning/ev_learning_subtitle_overlay.dart';
 import 'package:moonfin/embyview/ui/player/open/ev_player_opening.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_anime4k_compare.dart';
@@ -39,9 +42,10 @@ class EvPlayerPage extends StatefulWidget {
     required this.session,
     this.origin,
     this.art,
-    this.data,
+    this.services,
     this.subtitles,
     this.learning,
+    this.clipCapturer,
     this.preferences,
     this.initialLearningEnabled = false,
     this.initialPanelOpen = false,
@@ -64,9 +68,10 @@ class EvPlayerPage extends StatefulWidget {
   final PlaybackSession session;
   final Rect? origin;
   final CardArtwork? art;
-  final EmbyViewData? data;
+  final EmbyViewServices? services;
   final EmbyViewSubtitles? subtitles;
   final EmbyViewLearning? learning;
+  final ClipCapturer? clipCapturer;
   final LocalPreferences Function()? preferences;
   final bool initialLearningEnabled;
   final bool initialPanelOpen, initialSheetOpen, holdOpening, autoTickCredits, autoTickRetry;
@@ -79,17 +84,6 @@ class EvPlayerPage extends StatefulWidget {
   final VoidCallback? onClose;
 
   @override State<EvPlayerPage> createState() => _EvPlayerPageState();
-}
-
-class _NotebookVisit {
-  _NotebookVisit(this.session, this.generation, this.itemId, this.wasPlaying, this.learning);
-  final PlaybackSession session;
-  final int generation;
-  final bool wasPlaying;
-  final String itemId;
-  final EmbyViewLearning? learning;
-  late final Future<void> pause;
-  bool finishing = false;
 }
 
 class _PersonVisit {
@@ -120,11 +114,17 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   late PlaybackSnapshot _snap;
   late final ValueNotifier<PlaybackSnapshot> _snapNotifier;
   StreamSubscription<PlaybackSnapshot>? _sessionSub;
-  EmbyViewSubtitles? _resolvedSubtitles;
-  SubtitlePanel? _subtitlePanel;
-  SubtitleSnapshot? _subSnap;
-  StreamSubscription<SubtitleSnapshot>? _subSub;
-  late final EvLearningController _learningCtrl;
+  EmbyViewServices? _boundServices;
+  EmbyViewSubtitles? _boundSubtitles;
+  EmbyViewLearning? _boundLearning;
+  ClipCapturer? _boundClipCapturer;
+  LocalPreferences Function() _resolvedPreferences = () => const LocalPreferences();
+  PlayerFlowLogic? _flowLogic;
+  PlayerTracksLogic? _tracksLogic;
+  LearningLogic? _learningLogic;
+  int _lastLearningNoticeRev = 0;
+  bool _logicBound = false;
+  AiRunState? _lastAiState;
 
   late bool _panelOpen = widget.initialPanelOpen, _compareActive = widget.initialCompareSplit != null, _comparePersistent = widget.initialCompareSplit != null;
   late bool _sheetOpen = widget.initialSheetOpen && !widget.initialPanelOpen;
@@ -132,10 +132,9 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   late String _sheetTab = _normalizeSheetTab(widget.initialSheetTab);
   EvPlayerPopoverKind? _activePopover;
   int _popoverHighlightIndex = -1;
-  int _vocabCount = 0;
   String? _panelLowerTabOverride;
   late double _compareSplit = (widget.initialCompareSplit ?? 0.5).clamp(0.04, 0.96);
-  bool _subBound = false, _openingDone = false, _controlsVisible = true, _pauseCardVisible = false, _infoOverlayOpen = false;
+  bool _openingDone = false, _controlsVisible = true, _pauseCardVisible = false, _infoOverlayOpen = false;
   bool _appliedTargetSubtitleHints = false;
   bool _screenLocked = false, _lockPillVisible = false, _lockPillHovered = false, _statsOpen = false;
   bool _scrubHovering = false, _scrubbing = false, _bottomBarHover = false, _flashAuroraTip = false, _toastVisible = false;
@@ -143,30 +142,12 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   int _seekLeftNonce = 0, _seekRightNonce = 0, _compareSweepNonce = 0;
   int _retryAttempt = 1, _retryNonce = 0;
   String _toastMessage = '';
-  int _trackSelection = 0;
   KeyEvent? _lastHandledKeyEvent;
   EvIconData? _toastIcon;
   Timer? _idleTimer, _pauseTimer, _toastTimer, _auroraFlashTimer, _lockPillTimer;
   late final EvPlayerMenuDelegate _menuDelegate;
-  _NotebookVisit? _notebookVisit;
   _PersonVisit? _personVisit;
   bool _leavingPlayer = false;
-
-  EmbyViewData? _resolvedData;
-  String? _sheetCacheItemId;
-  MediaDetail? _sheetDetail;
-  List<PersonCredit> _sheetPeople = const [];
-  bool _sheetLoadingPeople = false;
-  int _sheetLoadToken = 0;
-  bool? _sheetFavoriteOverride, _sheetPlayedOverride;
-  bool _sheetFavoriteBusy = false, _sheetPlayedBusy = false;
-
-  String? _sheetSeriesId;
-  List<SeasonSummary> _sheetSeasons = const [];
-  int _sheetSelectedSeasonIdx = 0;
-  final Map<String, List<EpisodeCard>> _sheetEpisodesBySeason = {};
-  bool _sheetLoadingEpisodes = false;
-  int _sheetEpisodesToken = 0;
 
   static String _normalizeSheetTab(String tab) {
     if (tab == 'episodes') return 'episodes';
@@ -174,12 +155,18 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     return 'chapters';
   }
 
+  PlayerFlowLogic get _flow => _flowLogic!;
+  PlayerFlowState? get _flowState => _flowLogic?.state;
+  LearningState? get _learnState => _learningLogic?.state;
+  bool get _learningEnabled => _learnState?.enabled ?? false;
+  bool get _notebookOpen => !_leavingPlayer && (_learnState?.notebookOpen ?? false);
+
   bool get _hasEpisodes =>
-      (_snap.item?.seriesId ?? _snap.target.seriesId)?.isNotEmpty == true ||
-      _snap.item?.kind == MediaKind.episode ||
-      _snap.nextEpisode != null ||
-      _snap.previousEpisode != null ||
-      _sheetSeasons.isNotEmpty;
+      _flowState?.hasEpisodes ??
+      ((_snap.item?.seriesId ?? _snap.target.seriesId)?.isNotEmpty == true ||
+          _snap.item?.kind == MediaKind.episode ||
+          _snap.nextEpisode != null ||
+          _snap.previousEpisode != null);
 
   bool get _creditsActive => _snap.creditsPrompt == CreditsPromptState.countingDown && _snap.nextEpisode != null;
   bool get _failed => _snap.phase == PlaybackPhase.failed;
@@ -187,17 +174,20 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   bool get _sheetActive => _sheetOpen && !_creditsActive && !_failed && !_screenLocked;
   bool get _popoverActive => _activePopover != null && !_creditsActive && !_failed && !_screenLocked;
   bool get _showPauseInfo =>
-      ((_pauseCardVisible && !_learningCtrl.enabled) || _infoOverlayOpen) &&
+      ((_pauseCardVisible && !_learningEnabled) || _infoOverlayOpen) &&
       !_creditsActive && !_failed && !_sheetActive && !_popoverActive && !_screenLocked && _personVisit == null;
   bool get _scrubActive => _scrubHovering || _scrubbing || widget.initialScrubHoverFraction != null;
   bool get _skipIntroVisible =>
-      _snap.canSkipIntro && _isOpeningDone && !_creditsActive && !_screenLocked &&
-      !_showPauseInfo && !_sheetActive && !_popoverActive && !_scrubActive &&
-      _personVisit == null && _notebookVisit == null;
-  SubtitleSnapshot? get _activeSubSnap => _subSnap?.generation == _snap.generation ? _subSnap : null;
-  ShortcutBindings get _shortcuts => _learningCtrl.shortcuts;
-  bool get _effectiveFavorite => _sheetFavoriteOverride ?? _sheetDetail?.card.favorite ?? _snap.item?.favorite ?? false;
-  bool get _effectivePlayed => _sheetPlayedOverride ?? _sheetDetail?.card.played ?? _snap.item?.played ?? false;
+      _flowState?.showSkipIntro(
+        openingDone: _isOpeningDone,
+        blocked: _screenLocked || _showPauseInfo || _sheetActive || _popoverActive || _scrubActive ||
+            _personVisit != null || _notebookOpen,
+      ) ??
+      (_snap.canSkipIntro && _isOpeningDone && !_creditsActive && !_screenLocked &&
+          !_showPauseInfo && !_sheetActive && !_popoverActive && !_scrubActive &&
+          _personVisit == null && !_notebookOpen);
+  SubtitleSnapshot? get _activeSubSnap => _tracksLogic?.state.subtitleSnapshot;
+  ShortcutBindings get _shortcuts => _resolvedPreferences().shortcuts;
 
   @override
   void initState() {
@@ -207,18 +197,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     if (!skip) _openCtrl.forward();
     _snap = widget.session.snapshot;
     _snapNotifier = ValueNotifier<PlaybackSnapshot>(_snap);
-    _learningCtrl = EvLearningController(
-      session: widget.session,
-      learning: widget.learning,
-      preferences: widget.preferences,
-      onToast: (msg) => _showToast(msg, icon: EvIcons.book),
-      onCueJump: _onCueJump,
-    );
-    if (widget.initialLearningEnabled) {
-      _learningCtrl.setEnabled(true);
-    }
-    _learningCtrl.addListener(_onLearningChanged);
-    _learningCtrl.syncPlayback(_snap, _activeSubSnap);
     final openedAt = identical(widget.clock, DateTime.now) ? EvPlayer.lastOpenedAt : null;
     _firstFrame = EvFirstFrameTracker(clock: widget.clock, startedAt: openedAt);
     _observeFirstFrame(_snap);
@@ -230,16 +208,18 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       seekBack10: () => _seekBy(const Duration(seconds: -10)),
       seekForward10: () => _seekBy(const Duration(seconds: 10)),
       previousCue: () {
-        _learningCtrl.jumpPreviousCue();
+        final logic = _learningLogic;
+        if (logic != null) unawaited(logic.jumpPreviousCue());
         _pokeControls();
       },
       nextCue: () {
-        _learningCtrl.jumpNextCue();
+        final logic = _learningLogic;
+        if (logic != null) unawaited(logic.jumpNextCue());
         _pokeControls();
       },
       nextEpisode: () {
         if (_snap.nextEpisode != null) {
-          unawaited(widget.session.playNext(finishCurrent: true));
+          unawaited(_flow.playNext());
           _pokeControls();
         }
       },
@@ -250,13 +230,13 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         _pokeControls();
       },
       toggleFullscreen: () {
-        if (_notebookVisit != null || _personVisit != null) return;
+        if (_notebookOpen || _personVisit != null) return;
         unawaited(widget.session.setFullscreen(!_snap.fullscreen));
         _pokeControls();
       },
       handleBack: _handleEscapeOrBack,
       closePlayer: _handleClose,
-      isFailed: () => _snap.phase == PlaybackPhase.failed || _notebookVisit != null || _personVisit != null,
+      isFailed: () => _snap.phase == PlaybackPhase.failed || _notebookOpen || _personVisit != null,
     );
     EvPlayer.registerActivePlayer(_menuDelegate);
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
@@ -277,49 +257,132 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       });
     }
     _pokeControls();
-    final panel = _subtitlePanel;
-    final aiState = _activeSubSnap?.ai?.state;
-    final busy = aiState == AiRunState.preparing ||
-        aiState == AiRunState.generating ||
-        aiState == AiRunState.catchingUp;
-    if (panel != null && !busy) {
-      unawaited(
-        panel.startAi().catchError((Object err) {
-          if (mounted) {
-            _showToast(err is EmbyViewFailure ? err.reason : '启动 AI 字幕失败');
-          }
-        }),
-      );
+    final tracks = _tracksLogic;
+    if (tracks != null && tracks.state.hasSubtitlePanel && !tracks.state.aiActive) {
+      unawaited(_startAiSubtitle(tracks));
     }
   }
 
+  Future<void> _startAiSubtitle(PlayerTracksLogic tracks) async {
+    await tracks.startAi();
+    if (!mounted || !identical(_tracksLogic, tracks)) return;
+    final err = tracks.state.operation(TrackAction.startAi).error;
+    if (err != null) _showToast(err);
+  }
+
+  EmbyViewServices? _resolveServices(EmbyViewServices? scopeServices) =>
+      widget.services ?? scopeServices;
+
   LocalPreferences Function() _resolvePreferences(EmbyViewServices? scopeServices) {
     if (widget.preferences != null) return widget.preferences!;
-    if (scopeServices != null) return () => scopeServices.preferences.current;
+    final services = _resolveServices(scopeServices);
+    if (services != null) return () => services.preferences.current;
     return () => const LocalPreferences();
+  }
+
+  void _rebindLogic({
+    required EmbyViewServices? services,
+    required EmbyViewSubtitles? subtitles,
+    required EmbyViewLearning? learning,
+    required LocalPreferences Function() preferences,
+    required bool sessionChanged,
+  }) {
+    _resolvedPreferences = preferences;
+    final flowNeedsRebind = !_logicBound || sessionChanged || !identical(services, _boundServices);
+    final tracksNeedsRebind = !_logicBound || sessionChanged || !identical(subtitles, _boundSubtitles);
+    final learningNeedsRebind =
+        !_logicBound ||
+        sessionChanged ||
+        flowNeedsRebind ||
+        tracksNeedsRebind ||
+        !identical(learning, _boundLearning) ||
+        !identical(widget.clipCapturer, _boundClipCapturer);
+    if (learningNeedsRebind) {
+      _learningLogic?.removeListener(_onLearningChanged);
+      _learningLogic?.dispose();
+      _learningLogic = null;
+    }
+    if (flowNeedsRebind) {
+      _flowLogic?.dispose();
+      _boundServices = services;
+      _flowLogic = PlayerFlowLogic(services: services, session: widget.session);
+    }
+    if (tracksNeedsRebind) {
+      _tracksLogic?.removeListener(_onTracksChanged);
+      _tracksLogic?.dispose();
+      _boundSubtitles = subtitles;
+      _tracksLogic = PlayerTracksLogic(
+        services: services,
+        session: widget.session,
+        subtitles: subtitles,
+      );
+      _lastAiState = _tracksLogic!.state.ai?.state;
+      _tracksLogic!.addListener(_onTracksChanged);
+    }
+    if (learningNeedsRebind) {
+      _boundLearning = learning;
+      _boundClipCapturer = widget.clipCapturer;
+      final sc = _resolvedPreferences().shortcuts;
+      _learningLogic = LearningLogic(
+        services: services,
+        session: widget.session,
+        learning: learning,
+        preferences: () => _resolvedPreferences(),
+        subtitlePanel: _tracksLogic?.panel,
+        clipCapturer: widget.clipCapturer,
+        shortcutLabels: {
+          for (final a in ShortcutAction.values) a: ?sc.shortLabelFor(a),
+        },
+        initialEnabled: !_logicBound && widget.initialLearningEnabled,
+      );
+      if (_screenLocked) _learningLogic!.setScreenLocked(true);
+      _lastLearningNoticeRev = 0;
+      _learningLogic!.addListener(_onLearningChanged);
+      if (_learningLogic!.state.notice != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _consumeLearningNotice();
+        });
+      }
+    }
+    _logicBound = true;
+  }
+
+  void _onTracksChanged() {
+    if (!mounted) return;
+    final sub = _activeSubSnap;
+    final nextAi = sub?.ai?.state;
+    if (nextAi == AiRunState.generating && _lastAiState != AiRunState.generating) {
+      _auroraFlashTimer?.cancel();
+      _flashAuroraTip = true;
+      _showToast('AI 字幕正在生成', icon: EvIcons.ok);
+      _auroraFlashTimer = Timer(const Duration(seconds: 3), () {
+        if (mounted) setState(() => _flashAuroraTip = false);
+      });
+    }
+    _lastAiState = nextAi;
+    setState(() {});
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scopeServices = EvScope.maybeOf(context)?.services;
-    if (_notebookVisit case final visit?) {
-      if (!identical(visit.learning, widget.learning ?? scopeServices?.learning)) _discardNotebook();
-    }
-    final nextData = widget.data ?? scopeServices?.data;
-    if (!identical(nextData, _resolvedData)) {
-      _resolvedData = nextData;
-      _clearSheetCache(notify: false);
-    }
-    final nextSubs = widget.subtitles ?? scopeServices?.subtitles;
-    if (!_subBound || !identical(nextSubs, _resolvedSubtitles)) _bindSubtitles(nextSubs);
-    _learningCtrl.rebind(
-      session: widget.session,
-      learning: widget.learning ?? scopeServices?.learning,
+    final resolvedServices = _resolveServices(scopeServices);
+    final nextSubs = widget.subtitles ?? resolvedServices?.subtitles;
+    final nextLearning = widget.learning ?? resolvedServices?.learning;
+    _rebindLogic(
+      services: resolvedServices,
+      subtitles: nextSubs,
+      learning: nextLearning,
       preferences: _resolvePreferences(scopeServices),
+      sessionChanged: false,
     );
-    if (_sheetOpen && _sheetCacheItemId != _snap.target.itemId) {
-      _ensureSheetDataLoaded(notifyStart: false);
+    if (_sheetOpen) {
+      scheduleMicrotask(() {
+        if (!mounted || !_sheetOpen) return;
+        _ensureSheetDataLoaded();
+        if (_sheetTab == 'episodes') _ensureEpisodesLoaded();
+      });
     }
   }
 
@@ -327,12 +390,11 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   void didUpdateWidget(EvPlayerPage old) {
     super.didUpdateWidget(old);
     final scopeServices = EvScope.maybeOf(context)?.services;
-    final nextData = widget.data ?? scopeServices?.data;
-    if (!identical(nextData, _resolvedData)) {
-      _resolvedData = nextData;
-      _clearSheetCache(notify: false);
-    }
-    if (!identical(old.session, widget.session)) {
+    final resolvedServices = _resolveServices(scopeServices);
+    final sessionChanged = !identical(old.session, widget.session);
+    final nextSubs = widget.subtitles ?? resolvedServices?.subtitles;
+    final nextLearning = widget.learning ?? resolvedServices?.learning;
+    if (sessionChanged) {
       _discardNotebook();
       _discardPersonVisit();
       _leavingPlayer = false;
@@ -342,57 +404,45 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _retryAttempt = 1;
       _retryNonce = 0;
       _sheetOpen = false;
-      _clearSheetCache(notify: false);
       _resetForGeneration(_snap);
-      _learningCtrl.rebind(
-        session: widget.session,
-        learning: widget.learning ?? scopeServices?.learning,
-        preferences: _resolvePreferences(scopeServices),
-      );
-      _learningCtrl.resetForGeneration();
       _sessionSub = widget.session.changes.listen(_onSessionSnapshot, onDone: _discardVisitsOnDone);
-      _bindSubtitles(widget.subtitles ?? scopeServices?.subtitles);
-      _learningCtrl.syncPlayback(_snap, _activeSubSnap);
-    } else if (!identical(old.subtitles, widget.subtitles)) {
-      _bindSubtitles(widget.subtitles ?? scopeServices?.subtitles);
     }
-    if (!identical(old.learning, widget.learning)) _discardNotebook();
-    if (!identical(old.learning, widget.learning) ||
-        !identical(old.preferences, widget.preferences)) {
-      _learningCtrl.rebind(
-        learning: widget.learning ?? scopeServices?.learning,
-        preferences: _resolvePreferences(scopeServices),
-      );
-    }
-    if (_sheetOpen && _sheetCacheItemId != _snap.target.itemId) {
-      _ensureSheetDataLoaded(notifyStart: false);
+    _rebindLogic(
+      services: resolvedServices,
+      subtitles: nextSubs,
+      learning: nextLearning,
+      preferences: _resolvePreferences(scopeServices),
+      sessionChanged: sessionChanged,
+    );
+    if (_sheetOpen) {
+      scheduleMicrotask(() {
+        if (!mounted || !_sheetOpen) return;
+        _ensureSheetDataLoaded();
+        if (_sheetTab == 'episodes') _ensureEpisodesLoaded();
+      });
     }
   }
 
-  void _onCueJump(
-    CueJumpDirection direction,
-    BilingualCue cue, {
-    required bool isBoundary,
-    required bool replaying,
-  }) {
-    final ts = evFormatPlayerTime(cue.start);
-    final icon = direction == CueJumpDirection.previous
+  void _consumeLearningNotice() {
+    final logic = _learningLogic;
+    if (logic == null) return;
+    final st = logic.state;
+    final msg = st.notice;
+    if (msg == null || st.noticeRevision == _lastLearningNoticeRev) return;
+    _lastLearningNoticeRev = st.noticeRevision;
+    logic.clearNotice();
+    final icon = (msg.startsWith('上一句') || msg.startsWith('已经是第一句') || msg.startsWith('重播本句'))
         ? EvIcons.prevCue
-        : EvIcons.nextCue;
-    final msg = switch ((direction, isBoundary, replaying)) {
-      (CueJumpDirection.previous, true, _) => '已经是第一句 · $ts',
-      (CueJumpDirection.previous, false, true) => '重播本句 · $ts',
-      (CueJumpDirection.previous, false, false) => '上一句 · $ts',
-      (CueJumpDirection.next, true, _) => '已经是最后一句',
-      (CueJumpDirection.next, false, _) => '下一句 · $ts',
-    };
+        : (msg.startsWith('下一句') || msg.startsWith('已经是最后一句'))
+            ? EvIcons.nextCue
+            : EvIcons.book;
     _showToast(msg, icon: icon);
   }
 
   void _setScreenLocked(bool value) {
     if (_screenLocked == value) return;
     _screenLocked = value;
-    _learningCtrl.setScreenLocked(value);
+    _learningLogic?.setScreenLocked(value);
     if (value) {
       _idleTimer?.cancel();
       _controlsVisible = false;
@@ -429,16 +479,19 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
 
   void _onLearningChanged() {
     if (!mounted) return;
-    if (_learningCtrl.enabled && _pauseCardVisible) {
+    if (_learningEnabled && _pauseCardVisible) {
       _pauseCardVisible = false;
     }
+    _consumeLearningNotice();
     setState(() {});
   }
 
   void _toggleLearningMode() {
-    final willEnable = !_learningCtrl.enabled;
-    _learningCtrl.toggleEnabled();
-    if (willEnable && _learningCtrl.enabled) {
+    final logic = _learningLogic;
+    if (logic == null) return;
+    final willEnable = !logic.state.enabled;
+    logic.toggleEnabled();
+    if (willEnable && logic.state.enabled) {
       final closePanel = _panelOpen && _panelTab == 'subs';
       final closePopover = _activePopover == EvPlayerPopoverKind.subs;
       if (closePanel || closePopover) {
@@ -453,18 +506,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     }
     _reclaimPlayerFocus();
     _pokeControls();
-  }
-
-  void _bindSubtitles(EmbyViewSubtitles? service) {
-    unawaited(_subSub?.cancel()); _subSub = null;
-    final prev = _subtitlePanel; _subtitlePanel = null;
-    if (prev != null) unawaited(prev.close());
-    _resolvedSubtitles = service; _subBound = true;
-    if (service == null) { _subSnap = null; return; }
-    final panel = service.bind(widget.session);
-    _subtitlePanel = panel; _subSnap = panel.snapshot;
-    _subSub = panel.changes.listen(_onSubtitleSnapshot);
-    _learningCtrl.syncPlayback(_snap, _activeSubSnap);
   }
 
   void _observeFirstFrame(PlaybackSnapshot snap) => _firstFrame.observe(snap, onRecorded: () {
@@ -513,7 +554,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     _popoverHighlightIndex = -1;
     _toastVisible = _scrubHovering = _scrubbing = _autoCompareSwept = false;
     _compareSplit = 0.5;
-    _clearSheetCache(notify: false);
     _observeFirstFrame(next);
   }
 
@@ -566,7 +606,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     if (_openingDone && _isPureProgressTick(prev, next)) {
       _snap = next;
       _snapNotifier.value = next;
-      _learningCtrl.syncPlayback(next, _activeSubSnap);
       return;
     }
     if (genChanged || next.target.itemId != prev.target.itemId ||
@@ -589,7 +628,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         _activePopover = null;
         _popoverHighlightIndex = -1;
         _infoOverlayOpen = false;
-        _clearSheetCache(notify: false);
       }
       genChanged ? _resetForGeneration(next) : _observeFirstFrame(next);
       if (_openingDone && !_appliedTargetSubtitleHints) {
@@ -615,7 +653,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       }
     }
     _syncPauseState(next);
-    _learningCtrl.syncPlayback(next, _activeSubSnap);
     if ((next.phase == PlaybackPhase.playing && prev.phase != PlaybackPhase.playing) ||
         (!genChanged && wasCredits && !nowCredits)) {
       _pokeControls();
@@ -640,18 +677,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _showToast(next.reason?.trim().isNotEmpty == true ? next.reason!.trim() : EvVideoTab.stateLabel(next.state), icon: EvIcons.info);
     } else if (!next.requested && prev.requested) {
       _showToast('Anime4K 已关闭');
-    }
-  }
-
-  void _onSubtitleSnapshot(SubtitleSnapshot next) {
-    if (!mounted) return;
-    final prevAi = _activeSubSnap?.ai?.state;
-    setState(() => _subSnap = next);
-    _learningCtrl.syncPlayback(_snap, _activeSubSnap);
-    if (next.generation == _snap.generation && next.ai?.state == AiRunState.generating && prevAi != AiRunState.generating) {
-      _auroraFlashTimer?.cancel(); setState(() => _flashAuroraTip = true);
-      _showToast('AI 字幕正在生成', icon: EvIcons.ok);
-      _auroraFlashTimer = Timer(const Duration(seconds: 3), () { if (mounted) setState(() => _flashAuroraTip = false); });
     }
   }
 
@@ -726,17 +751,21 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   }
 
   Future<void> _selectTrack(String? id, {bool audio = false, bool secondary = false}) async {
-    final session = widget.session, generation = _snap.generation, selection = ++_trackSelection;
-    try {
-      await (audio ? session.selectAudio(id!) : secondary ? session.selectSecondarySubtitle(id) : session.selectSubtitle(id));
-    } catch (error) {
-      // Receipt failures are also emitted for automatic selections, so the
-      // playback snapshot owns this toast rather than each individual button.
-      if (error is EmbyViewFailure && error.code == 'subtitleLoadFailed') return;
-      if (mounted && selection == _trackSelection && identical(widget.session, session) && session.snapshot.generation == generation) {
-        _showToast(error is EmbyViewFailure ? error.reason : audio ? '无法切换音轨，请重试。' : secondary ? '无法切换副字幕，请重试。' : '无法切换字幕，请重试。');
-      }
-    }
+    final tracks = _tracksLogic;
+    if (tracks == null) return;
+    final action = audio
+        ? TrackAction.selectAudio
+        : secondary
+        ? TrackAction.selectSecondarySubtitle
+        : TrackAction.selectSubtitle;
+    await (audio
+        ? tracks.selectAudio(id!)
+        : secondary
+        ? tracks.selectSecondarySubtitle(id)
+        : tracks.selectSubtitle(id));
+    if (!mounted || !identical(_tracksLogic, tracks)) return;
+    final err = tracks.state.operation(action).error;
+    if (err != null) _showToast(err);
   }
 
   void _showToast(String message, {EvIconData? icon}) {
@@ -804,9 +833,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _controlsVisible = true;
     });
     _idleTimer?.cancel();
-    if (kind == EvPlayerPopoverKind.learn) {
-      _refreshVocabCount();
-    }
   }
 
   void _closePopover() {
@@ -860,12 +886,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     }
   }
 
-  void _refreshVocabCount() {
-    final learning = widget.learning ?? EvScope.maybeOf(context)?.services.learning;
-    if (learning == null) return;
-    setState(() => _vocabCount = learning.vocab.length);
-  }
-
   void _openPanelTab(String tab, {String? lowerTab}) {
     setState(() {
       _panelOpen = true;
@@ -881,11 +901,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   }
 
   void _playPreviousEpisode() {
-    final session = widget.session;
-    if (session case final PlaybackQueueControl queue) {
-      unawaited(queue.playPrevious());
-      _pokeControls();
-    }
+    unawaited(_flow.playPrevious());
+    _pokeControls();
   }
 
   void _toggleInfoOverlay() {
@@ -980,224 +997,58 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   }
 
   void _ensureEpisodesLoaded() {
-    final data = _resolvedData ?? widget.data;
-    final seriesId = _snap.item?.seriesId ?? _snap.target.seriesId;
-    if (data == null || seriesId == null || seriesId.isEmpty) return;
-    if (_sheetSeriesId == seriesId && _sheetSeasons.isNotEmpty) {
-      final sel = _sheetSeasons[_sheetSelectedSeasonIdx.clamp(0, _sheetSeasons.length - 1)];
-      if (!_sheetEpisodesBySeason.containsKey(sel.id)) {
-        _loadEpisodesForSeason(data, seriesId, sel.id, _sheetEpisodesToken);
-      }
-      return;
-    }
-    final token = ++_sheetEpisodesToken;
-    _sheetSeriesId = seriesId;
-    _sheetSeasons = const [];
-    _sheetSelectedSeasonIdx = 0;
-    _sheetEpisodesBySeason.clear();
-    _sheetLoadingEpisodes = true;
-    if (mounted) setState(() {});
-
-    unawaited(() async {
-      try {
-        final seasons = await data.seasons(seriesId);
-        if (!mounted || token != _sheetEpisodesToken) return;
-        final curSeasonNum = _snap.item?.seasonNumber;
-        var idx = 0;
-        if (curSeasonNum != null) {
-          final found = seasons.indexWhere((s) => s.number == curSeasonNum);
-          if (found >= 0) idx = found;
-        }
-        setState(() {
-          _sheetSeasons = seasons;
-          _sheetSelectedSeasonIdx = idx;
-          if (seasons.isEmpty) _sheetLoadingEpisodes = false;
-        });
-        if (seasons.isNotEmpty) {
-          _loadEpisodesForSeason(data, seriesId, seasons[idx].id, token);
-        }
-      } catch (_) {
-        if (!mounted || token != _sheetEpisodesToken) return;
-        setState(() => _sheetLoadingEpisodes = false);
-      }
-    }());
-  }
-
-  void _loadEpisodesForSeason(EmbyViewData data, String seriesId, String seasonId, int token) {
-    if (_sheetEpisodesBySeason.containsKey(seasonId)) {
-      if (_sheetLoadingEpisodes && mounted) setState(() => _sheetLoadingEpisodes = false);
-      return;
-    }
-    if (mounted) setState(() => _sheetLoadingEpisodes = true);
-    unawaited(() async {
-      try {
-        final se = await data.episodes(seriesId, seasonId);
-        if (!mounted || token != _sheetEpisodesToken) return;
-        setState(() {
-          _sheetEpisodesBySeason[seasonId] = se.episodes;
-          _sheetLoadingEpisodes = false;
-        });
-      } catch (_) {
-        if (!mounted || token != _sheetEpisodesToken) return;
-        setState(() => _sheetLoadingEpisodes = false);
-      }
-    }());
+    unawaited(_flowLogic?.loadEpisodes());
   }
 
   void _selectSheetSeason(int index) {
-    if (index < 0 || index >= _sheetSeasons.length) return;
-    setState(() => _sheetSelectedSeasonIdx = index);
-    final data = _resolvedData ?? widget.data;
-    final seriesId = _sheetSeriesId;
-    if (data != null && seriesId != null) {
-      _loadEpisodesForSeason(data, seriesId, _sheetSeasons[index].id, _sheetEpisodesToken);
-    }
+    unawaited(_flowLogic?.selectSeason(index));
   }
 
   Future<void> _selectSheetEpisode(EpisodeCard ep) async {
     _closeSheet();
-    if (ep.card.id == _snap.target.itemId) return;
-    final session = widget.session;
-    if (session case final PlaybackQueueControl queue) {
-      final switched = await queue.playEpisode(ep.card.id);
-      if (switched) return;
+    final flow = _flowLogic;
+    if (flow == null) return;
+    await flow.playEpisode(ep);
+    if (!mounted || !identical(_flowLogic, flow)) return;
+    final target = flow.takeReplacementTarget();
+    if (target != null) {
+      EvPlayer.replaceActiveTarget(context, widget.session, target);
     }
-    if (!mounted) return;
-    final seriesId = _snap.item?.seriesId ?? _snap.target.seriesId;
-    EvPlayer.replaceActiveTarget(
-      context,
-      session,
-      PlayTarget(
-        itemId: ep.card.id,
-        startAt: ep.resumePosition,
-        seriesId: seriesId,
-        episodeNumber: ep.episodeNumber,
-      ),
-    );
   }
 
-  void _clearSheetCache({bool notify = true}) {
-    _sheetLoadToken++;
-    _sheetCacheItemId = null;
-    _sheetDetail = null;
-    _sheetPeople = const [];
-    _sheetLoadingPeople = false;
-    _sheetFavoriteOverride = null;
-    _sheetPlayedOverride = null;
-    _sheetFavoriteBusy = false;
-    _sheetPlayedBusy = false;
-    if (notify && mounted) setState(() {});
-  }
-
-  void _ensureSheetDataLoaded({bool notifyStart = true}) {
-    final data = _resolvedData ?? widget.data;
-    final itemId = _snap.target.itemId;
-    if (data == null || itemId.isEmpty) return;
-    if (_sheetCacheItemId == itemId) return;
-
-    final token = ++_sheetLoadToken;
-    _sheetCacheItemId = itemId;
-    _sheetDetail = null;
-    _sheetPeople = const [];
-    _sheetFavoriteOverride = null;
-    _sheetPlayedOverride = null;
-    _sheetFavoriteBusy = false;
-    _sheetPlayedBusy = false;
-    _sheetLoadingPeople = true;
-    if (notifyStart && mounted) setState(() {});
-
-    final seriesId = _snap.item?.seriesId ?? _snap.target.seriesId;
-
-    unawaited(() async {
-      try {
-        final loaded = await data.detail(itemId);
-        if (!mounted || token != _sheetLoadToken || _snap.target.itemId != itemId) return;
-        setState(() {
-          _sheetDetail = loaded;
-        });
-      } catch (_) {
-        // Fallback to PlaybackSnapshot.item when detail fetch is unavailable.
-      }
-    }());
-
-    unawaited(() async {
-      try {
-        var list = await data.people(itemId);
-        if (list.isEmpty && seriesId != null && seriesId.isNotEmpty && seriesId != itemId) {
-          list = await data.people(seriesId);
-        }
-        if (!mounted || token != _sheetLoadToken || _snap.target.itemId != itemId) return;
-        setState(() {
-          _sheetPeople = list;
-          _sheetLoadingPeople = false;
-        });
-      } catch (_) {
-        if (!mounted || token != _sheetLoadToken || _snap.target.itemId != itemId) return;
-        setState(() => _sheetLoadingPeople = false);
-      }
-    }());
+  void _ensureSheetDataLoaded() {
+    unawaited(_flowLogic?.loadCast());
   }
 
   Future<void> _toggleSheetFavorite() async {
-    final data = _resolvedData ?? widget.data;
-    final itemId = _snap.target.itemId;
-    if (data == null || itemId.isEmpty || _sheetFavoriteBusy) return;
-    final prev = _effectiveFavorite;
-    final next = !prev;
-    final token = _sheetLoadToken;
-    setState(() {
-      _sheetFavoriteOverride = next;
-      _sheetFavoriteBusy = true;
-    });
-    try {
-      await data.setFavorite(itemId, next);
-      if (!mounted || token != _sheetLoadToken || _snap.target.itemId != itemId) return;
-      setState(() => _sheetFavoriteBusy = false);
-      _showToast(next ? '已加入收藏' : '已取消收藏', icon: EvIcons.heart);
-    } catch (error) {
-      if (!mounted || token != _sheetLoadToken || _snap.target.itemId != itemId) return;
-      setState(() {
-        _sheetFavoriteOverride = prev;
-        _sheetFavoriteBusy = false;
-      });
-      _showToast(
-        error is EmbyViewFailure ? error.reason : '收藏状态更新失败，请重试',
-        icon: EvIcons.info,
-      );
+    final flow = _flowLogic;
+    if (flow == null) return;
+    final res = await flow.toggleFavorite();
+    if (!mounted || !identical(_flowLogic, flow)) return;
+    if (res.ok) {
+      _showToast(res.value ? '已加入收藏' : '已取消收藏', icon: EvIcons.heart);
+    } else if (res.error != null) {
+      _showToast(res.error!, icon: EvIcons.info);
     }
   }
 
   Future<void> _toggleSheetPlayed() async {
-    final data = _resolvedData ?? widget.data;
-    final itemId = _snap.target.itemId;
-    if (data == null || itemId.isEmpty || _sheetPlayedBusy) return;
-    final prev = _effectivePlayed;
-    final next = !prev;
-    final token = _sheetLoadToken;
-    setState(() {
-      _sheetPlayedOverride = next;
-      _sheetPlayedBusy = true;
-    });
-    try {
-      await data.setPlayed(itemId, next);
-      if (!mounted || token != _sheetLoadToken || _snap.target.itemId != itemId) return;
-      setState(() => _sheetPlayedBusy = false);
-      _showToast(next ? '已标为已看' : '已取消已看', icon: EvIcons.check);
-    } catch (error) {
-      if (!mounted || token != _sheetLoadToken || _snap.target.itemId != itemId) return;
-      setState(() {
-        _sheetPlayedOverride = prev;
-        _sheetPlayedBusy = false;
-      });
-      _showToast(
-        error is EmbyViewFailure ? error.reason : '观看状态更新失败，请重试',
-        icon: EvIcons.info,
-      );
+    final flow = _flowLogic;
+    if (flow == null) return;
+    final res = await flow.togglePlayed();
+    if (!mounted || !identical(_flowLogic, flow)) return;
+    if (res.ok) {
+      _showToast(res.value ? '已标为已看' : '已取消已看', icon: EvIcons.check);
+    } else if (res.error != null) {
+      _showToast(res.error!, icon: EvIcons.info);
     }
   }
 
-  void _seekToChapter(ChapterMark chapter) {
-    unawaited(widget.session.seek(chapter.start));
+  Future<void> _seekToChapter(ChapterMark chapter) async {
+    final flow = _flowLogic;
+    if (flow == null) return;
+    final seeked = await flow.seekChapter(chapter);
+    if (!mounted || !identical(_flowLogic, flow) || !seeked) return;
     _showToast('已跳转至 ${evFormatPlayerTime(chapter.start)}', icon: EvIcons.chapters);
     _pokeControls();
   }
@@ -1212,7 +1063,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       !EvPlayer.isClosingSession(visit.session);
 
   void _openPersonOverlay(PersonCredit credit) {
-    if (_personVisit != null || _notebookVisit != null || _leavingPlayer) return;
+    if (_personVisit != null || _notebookOpen || _leavingPlayer) return;
     final session = widget.session;
     final snapshot = session.snapshot;
     if (EvPlayer.isClosingSession(session) ||
@@ -1233,6 +1084,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     );
     // Per v2 spec, opening the cast person overlay keeps playback running.
     visit.pause = Future<void>.value();
+    unawaited(_flow.loadPerson(credit));
     setState(() {
       _personVisit = visit;
       _pauseCardVisible = false;
@@ -1242,6 +1094,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   void _discardPersonVisit({bool notify = true}) {
     if (_personVisit == null) return;
     _personVisit = null;
+    _flowLogic?.closePerson();
     if (notify && mounted) {
       setState(() {});
       if (!_leavingPlayer) {
@@ -1255,21 +1108,22 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   Future<void> _closePersonOverlay({MediaCard? switchToWork}) async {
     final visit = _personVisit;
     if (visit == null || visit.finishing || !_ownsPersonVisit(visit)) return;
-    if (switchToWork != null && switchToWork.id == visit.session.snapshot.target.itemId) {
-      _showToast('当前正在播放《${switchToWork.title}》', icon: EvIcons.info);
-      return;
-    }
-    visit.finishing = true;
-    try {
-      await visit.pause;
-      if (!mounted || !_ownsPersonVisit(visit)) return;
-      final session = visit.session;
-      if (switchToWork != null) {
-        if (EvPlayer.replaceActiveTarget(
-          context,
-          session,
-          PlayTarget(itemId: switchToWork.id),
-        )) {
+    final flow = _flowLogic;
+    if (switchToWork != null && flow != null) {
+      visit.finishing = true;
+      try {
+        await visit.pause;
+        if (!mounted || !_ownsPersonVisit(visit) || !identical(_flowLogic, flow)) return;
+        await flow.playPersonWork(switchToWork);
+        if (!mounted || !_ownsPersonVisit(visit) || !identical(_flowLogic, flow)) return;
+        final target = flow.takeReplacementTarget();
+        if (target == null) {
+          visit.finishing = false;
+          final err = flow.state.actionError;
+          if (err != null) _showToast(err, icon: EvIcons.info);
+          return;
+        }
+        if (EvPlayer.replaceActiveTarget(context, visit.session, target)) {
           _leavingPlayer = true;
           _discardPersonVisit();
           return;
@@ -1277,7 +1131,18 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         visit.finishing = false;
         _showToast('当前无法切换播放《${switchToWork.title}》', icon: EvIcons.info);
         return;
+      } catch (_) {
+        if (_ownsPersonVisit(visit)) {
+          _discardPersonVisit();
+          _reclaimPlayerFocus();
+        }
+        return;
       }
+    }
+    visit.finishing = true;
+    try {
+      await visit.pause;
+      if (!mounted || !_ownsPersonVisit(visit)) return;
       _discardPersonVisit();
       _reclaimPlayerFocus();
       _pokeControls();
@@ -1300,101 +1165,46 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     unawaited(widget.session.setAnime4kComparison(null));
   }
 
-  bool _ownsNotebook(_NotebookVisit visit) =>
-      mounted && !_leavingPlayer && identical(_notebookVisit, visit) &&
-      identical(widget.session, visit.session) &&
-      visit.session.snapshot.generation == visit.generation &&
-      visit.session.snapshot.target.itemId == visit.itemId &&
-      !EvPlayer.isClosingSession(visit.session);
-
   void _openNotebook() {
-    if (_notebookVisit != null || _leavingPlayer) return;
-    final session = widget.session;
-    final snapshot = session.snapshot;
-    if (EvPlayer.isClosingSession(session) ||
-        (snapshot.phase != PlaybackPhase.playing &&
-            snapshot.phase != PlaybackPhase.paused &&
-            snapshot.phase != PlaybackPhase.buffering)) {
-      return;
-    }
-    final visit = _NotebookVisit(
-      session,
-      snapshot.generation,
-      snapshot.target.itemId,
-      snapshot.phase == PlaybackPhase.playing,
-      widget.learning ?? EvScope.maybeOf(context)?.services.learning,
-    );
-    _learningCtrl.setNotebookOpen(true);
-    setState(() => _notebookVisit = visit);
-    visit.pause = snapshot.phase != PlaybackPhase.paused ? Future<void>.sync(session.pause) : Future<void>.value();
-    unawaited(visit.pause.catchError((Object error) {
-      if (_ownsNotebook(visit)) {
-        _discardNotebook();
-        _showToast('暂时无法暂停播放，请重试。');
-      }
-    }));
+    if (_notebookOpen || _leavingPlayer) return;
+    final logic = _learningLogic;
+    if (logic == null || EvPlayer.isClosingSession(widget.session)) return;
+    unawaited(logic.openNotebook());
   }
 
   void _discardNotebook() {
-    if (_notebookVisit == null) return;
-    _notebookVisit = null;
-    _learningCtrl.setNotebookOpen(false);
-    if (mounted) {
-      setState(() {});
-      if (!_leavingPlayer) {
-        // ExcludeFocus stops the hidden player from stealing browser input.
-        // It is removed on the next frame before returning keyboard control.
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && !_leavingPlayer && _notebookVisit == null) _reclaimPlayerFocus();
-        });
-      }
+    final logic = _learningLogic;
+    if (logic != null && logic.state.notebookOpen) {
+      unawaited(logic.closeNotebook(resume: false));
     }
   }
 
   Future<void> _finishNotebook({VocabEntry? clip}) async {
-    final visit = _notebookVisit;
-    if (visit == null || visit.finishing || !_ownsNotebook(visit)) return;
-    visit.finishing = true;
-    try {
-      await visit.pause;
-      if (!mounted || !_ownsNotebook(visit)) return;
-      final session = visit.session;
-      if (clip != null && clip.itemId != session.snapshot.target.itemId) {
-        // The owning player route performs the replacement only after the old
-        // session has fully closed. Never open a second player concurrently.
-        if (EvPlayer.replaceActiveTarget(context, session, PlayTarget(
-          itemId: clip.itemId, startAt: clip.timestamp, episodeNumber: clip.episodeNumber,
-        ))) {
-          _leavingPlayer = true;
-          _discardNotebook();
-          return;
-        }
-        visit.finishing = false;
+    final logic = _learningLogic;
+    if (logic == null || !logic.state.notebookOpen || _leavingPlayer) return;
+    if (clip != null && clip.itemId != widget.session.snapshot.target.itemId) {
+      // The owning player route performs the replacement only after the old
+      // session has fully closed. Never open a second player concurrently.
+      if (EvPlayer.replaceActiveTarget(context, widget.session, logic.targetForEntry(clip))) {
+        _leavingPlayer = true;
+        unawaited(logic.closeNotebook(resume: false));
+        if (mounted) setState(() {});
         return;
       }
-      if (clip != null) {
-        _learningCtrl.setNotebookOpen(false, jumpingToClip: true);
-        await session.seek(clip.timestamp);
-        if (!_ownsNotebook(visit)) return;
-      }
-      if (clip != null || visit.wasPlaying) {
-        await session.resume();
-        if (!_ownsNotebook(visit)) return;
-      }
-      _discardNotebook();
-      _reclaimPlayerFocus();
+      return;
+    }
+    await logic.closeNotebook(resume: true, clip: clip);
+    if (!mounted || _leavingPlayer || !identical(_learningLogic, logic)) return;
+    if (!logic.state.notebookOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_leavingPlayer && !_notebookOpen) _reclaimPlayerFocus();
+      });
       _pokeControls();
-    } catch (_) {
-      if (_ownsNotebook(visit)) {
-        _discardNotebook();
-        _showToast(clip == null ? '无法恢复播放，请重试。' : '无法跳转到片段，请重试。');
-        _reclaimPlayerFocus();
-      }
     }
   }
 
   void _handleClose() {
-    final hadOverlay = _notebookVisit != null || _personVisit != null;
+    final hadOverlay = _notebookOpen || _personVisit != null;
     _leavingPlayer = true;
     _discardNotebook();
     _discardPersonVisit();
@@ -1430,7 +1240,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       unawaited(_closePersonOverlay());
       return;
     }
-    if (_notebookVisit != null) {
+    if (_notebookOpen) {
       unawaited(_finishNotebook());
       return;
     }
@@ -1439,13 +1249,14 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _reclaimPlayerFocus();
       return;
     }
-    if (_learningCtrl.hasLookupOpen) {
-      _learningCtrl.closeLookup(exitWordFocusToo: true);
+    final learn = _learningLogic;
+    if (learn != null && learn.state.hasLookupOpen) {
+      learn.closeLookup(exitWordFocusToo: true);
       _reclaimPlayerFocus();
       return;
     }
-    if (_learningCtrl.wordFocusActive) {
-      _learningCtrl.exitWordFocus();
+    if (learn != null && learn.state.wordFocusActive) {
+      learn.exitWordFocus();
       _reclaimPlayerFocus();
       return;
     }
@@ -1500,7 +1311,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       if (event is KeyDownEvent) unawaited(_closePersonOverlay());
       return true;
     }
-    if (_notebookVisit != null) {
+    if (_notebookOpen) {
       if (event.logicalKey != LogicalKeyboardKey.escape) return false;
       if (event is KeyDownEvent) unawaited(_finishNotebook());
       return true;
@@ -1529,7 +1340,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                 key == LogicalKeyboardKey.enter ||
                 key == LogicalKeyboardKey.numpadEnter)) ||
         (event is KeyUpEvent &&
-            _learningCtrl.peeking &&
+            (_learnState?.peeking ?? false) &&
             (peekBinding == null ||
                 key.keyId == peekBinding.keyId ||
                 evIsModifierKey(key))) ||
@@ -1552,16 +1363,18 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       }
       return KeyEventResult.ignored;
     }
-    if (_notebookVisit != null) return KeyEventResult.ignored;
+    if (_notebookOpen) return KeyEventResult.ignored;
     if (identical(event, _lastHandledKeyEvent)) return KeyEventResult.handled;
     final key = event.logicalKey;
     final shortcuts = _shortcuts;
+    final learn = _learningLogic;
+    final learnState = learn?.state;
     if (event is KeyUpEvent) {
       final peekBinding = shortcuts.bindingFor(ShortcutAction.learningPeek);
       if (peekBinding != null &&
           (key.keyId == peekBinding.keyId ||
-              (_learningCtrl.peeking && evIsModifierKey(key)))) {
-        if (_learningCtrl.peeking) _learningCtrl.setPeeking(false);
+              ((learnState?.peeking ?? false) && evIsModifierKey(key)))) {
+        if (learnState?.peeking == true) learn?.setPeeking(false);
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
@@ -1604,43 +1417,43 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       }
     }
 
-    if (_learningCtrl.enabled) {
+    if (learn != null && learnState != null && learnState.enabled) {
       final isConfirmKey =
           key == LogicalKeyboardKey.enter ||
           key == LogicalKeyboardKey.numpadEnter ||
           key == LogicalKeyboardKey.select;
       final isWordNavActive =
-          _learningCtrl.wordFocusActive || _learningCtrl.hasLookupOpen;
+          learnState.wordFocusActive || learnState.hasLookupOpen;
 
       if (isWordNavActive) {
         if (key == LogicalKeyboardKey.arrowLeft) {
-          _learningCtrl.stepWordFocus(-1);
+          learn.stepWordFocus(-1);
           return KeyEventResult.handled;
         }
         if (key == LogicalKeyboardKey.arrowRight) {
-          _learningCtrl.stepWordFocus(1);
+          learn.stepWordFocus(1);
           return KeyEventResult.handled;
         }
-        if (_learningCtrl.hasLookupOpen &&
+        if (learnState.hasLookupOpen &&
             (key == LogicalKeyboardKey.arrowUp ||
                 key == LogicalKeyboardKey.arrowDown)) {
           if (isDown) {
-            _learningCtrl.switchLookupTab(
-              sentence: !_learningCtrl.showingSentenceAnalysis,
+            learn.switchLookupTab(
+              sentence: !learnState.showingSentenceAnalysis,
             );
           }
           return KeyEventResult.handled;
         }
         if (isConfirmKey) {
-          if (isDown) _learningCtrl.confirmWordFocus();
+          if (isDown) learn.confirmWordFocus();
           return KeyEventResult.handled;
         }
         if (key == LogicalKeyboardKey.contextMenu) {
           if (isDown) {
-            if (_learningCtrl.hasLookupOpen) {
-              unawaited(_learningCtrl.saveCurrentWord());
+            if (learnState.hasLookupOpen) {
+              unawaited(learn.saveCurrentWord());
             } else {
-              _learningCtrl.confirmWordFocus();
+              learn.confirmWordFocus();
             }
           }
           return KeyEventResult.handled;
@@ -1648,16 +1461,16 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       } else if (!_panelOpen) {
         // Keyboard Enter / Gamepad A enters sofa word-selection directly without
         // requiring mouse movement over the subtitle.
-        if (isConfirmKey && _learningCtrl.displayCue != null) {
-          if (isDown) _learningCtrl.enterWordFocus();
+        if (isConfirmKey && learnState.displayCue != null) {
+          if (isDown) learn.enterWordFocus();
           return KeyEventResult.handled;
         }
         if (key == LogicalKeyboardKey.contextMenu) {
           if (isDown) {
-            if (_learningCtrl.maskMode != LearningMaskMode.bilingual) {
-              _learningCtrl.togglePeeking();
-            } else if (_learningCtrl.displayCue != null) {
-              _learningCtrl.enterWordFocus();
+            if (learnState.maskMode != LearningMaskMode.bilingual) {
+              learn.togglePeeking();
+            } else if (learnState.displayCue != null) {
+              learn.enterWordFocus();
             }
           }
           return KeyEventResult.handled;
@@ -1680,7 +1493,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
 
     final action = shortcuts.matchPlayerAction(
       event,
-      learningEnabled: _learningCtrl.enabled,
+      learningEnabled: _learningEnabled,
     );
     if (action == null) return KeyEventResult.ignored;
 
@@ -1695,49 +1508,51 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         if (isDown) _toggleLearningMode();
         return KeyEventResult.handled;
       case ShortcutAction.learningPeek:
-        if (isDown) _learningCtrl.handlePeekKeyDown();
+        if (isDown) learn?.beginPeek();
         return KeyEventResult.handled;
       case ShortcutAction.previousCue:
         if (isDown) {
-          _learningCtrl.jumpPreviousCue();
+          if (learn != null) unawaited(learn.jumpPreviousCue());
           _pokeControls();
         }
         return KeyEventResult.handled;
       case ShortcutAction.nextCue:
         if (isDown) {
-          _learningCtrl.jumpNextCue();
+          if (learn != null) unawaited(learn.jumpNextCue());
           _pokeControls();
         }
         return KeyEventResult.handled;
       case ShortcutAction.learningLoopCue:
         if (isDown) {
-          _learningCtrl.toggleLoopCurrent();
+          learn?.toggleLoopCurrent();
           _pokeControls();
         }
         return KeyEventResult.handled;
       case ShortcutAction.learningCycleMask:
         if (isDown) {
-          _learningCtrl.cycleMaskMode();
+          learn?.cycleMaskMode();
           _pokeControls();
         }
         return KeyEventResult.handled;
       case ShortcutAction.learningAutoPause:
         if (isDown) {
-          _learningCtrl.toggleAutoPause();
+          learn?.toggleAutoPause();
           _pokeControls();
         }
         return KeyEventResult.handled;
       case ShortcutAction.learningWordFocus:
         if (isDown) {
-          _learningCtrl.toggleWordFocus();
+          learn?.toggleWordFocus();
           _pokeControls();
         }
         return KeyEventResult.handled;
       case ShortcutAction.playPause:
         if (isDown) {
           // An open lookup stays put; Space only toggles playback.
-          if (_learningCtrl.wordFocusActive && !_learningCtrl.hasLookupOpen) {
-            _learningCtrl.exitWordFocus(resumeIfPaused: false);
+          if (learn != null &&
+              learn.state.wordFocusActive &&
+              !learn.state.hasLookupOpen) {
+            learn.exitWordFocus(resumeIfPaused: false);
           }
           _togglePlayPause();
         }
@@ -1753,7 +1568,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         return KeyEventResult.handled;
       case ShortcutAction.nextEpisode:
         if (isDown && _snap.nextEpisode != null) {
-          unawaited(widget.session.playNext(finishCurrent: true));
+          unawaited(_flow.playNext());
           _pokeControls();
         }
         return KeyEventResult.handled;
@@ -1802,15 +1617,16 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   @override
   void dispose() {
     _leavingPlayer = true;
-    _notebookVisit = null;
     _personVisit = null;
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     EvPlayer.unregisterActivePlayer(_menuDelegate);
-    _learningCtrl.removeListener(_onLearningChanged);
-    _learningCtrl.dispose();
+    _learningLogic?.removeListener(_onLearningChanged);
+    _learningLogic?.dispose();
     _idleTimer?.cancel(); _pauseTimer?.cancel(); _toastTimer?.cancel(); _auroraFlashTimer?.cancel(); _lockPillTimer?.cancel();
-    unawaited(_sessionSub?.cancel()); unawaited(_subSub?.cancel());
-    if (_subtitlePanel != null) unawaited(_subtitlePanel!.close());
+    unawaited(_sessionSub?.cancel());
+    _tracksLogic?.removeListener(_onTracksChanged);
+    _tracksLogic?.dispose();
+    _flowLogic?.dispose();
     _firstFrame.dispose(); _openCtrl.dispose(); _focusNode.dispose(); _snapNotifier.dispose();
     super.dispose();
   }
@@ -1835,13 +1651,13 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   }
 
   void _dismissCredits() {
-    unawaited(widget.session.dismissCreditsPrompt());
+    unawaited(_flow.dismissCreditsPrompt(creditsRun: _flow.state.creditsRun));
     _pokeControls();
   }
 
   void _skipIntro() {
     if (!_skipIntroVisible) return;
-    unawaited(widget.session.skipIntro());
+    unawaited(_flow.skipIntro());
   }
 
   @override
@@ -1867,10 +1683,10 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
             scale,
             _sheetTab,
             scale.size.height,
-            hasMultiSeason: _sheetSeasons.length > 1,
+            hasMultiSeason: (_flowState?.seasons.length ?? 0) > 1,
           )
         : null;
-    final pauseInfoManual = _infoOverlayOpen && !(_pauseCardVisible && !_learningCtrl.enabled);
+    final pauseInfoManual = _infoOverlayOpen && !(_pauseCardVisible && !_learningEnabled);
 
     final videoFrame = EvCreditsVideoFrame(
       key: _videoFrameKey,
@@ -1900,7 +1716,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
           child: Stack(fit: StackFit.expand, children: [
             Positioned.fill(child: EvCreditsOverlay(
               visible: creditsActive && !failed, snapshot: _snap, autoTick: widget.autoTickCredits,
-              onPlayNext: () => unawaited(widget.session.playNext(finishCurrent: true)),
+              onPlayNext: () => unawaited(_flow.playNext(creditsRun: _flow.state.creditsRun)),
               onStay: _dismissCredits,
             )),
             Positioned.fill(child: AnimatedBuilder(
@@ -1908,7 +1724,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               builder: (_, child) => EvPlayerOpeningClip(origin: widget.origin, expandProgress: EvCurves.out.transform(_openCtrl.value), cornerRadius: scale.rem(1.25), child: child!),
               child: videoFrame,
             )),
-            if (!failed && !(_learningCtrl.enabled && _learningCtrl.hasCues))
+            if (!failed && !(_learningEnabled && (_learnState?.hasCues ?? false)))
               ValueListenableBuilder<PlaybackSnapshot>(
                 valueListenable: _snapNotifier,
                 builder: (_, liveSnap, _) => EvLiveSubtitleLayer(
@@ -1941,35 +1757,59 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                     ),
             ),
             Positioned.fill(
-              child: EvPauseOverlay(
-                visible: showPauseInfo,
-                snapshot: _snap,
-                art: widget.art,
-                detail: _sheetDetail,
-                isManualInfo: pauseInfoManual,
-                includeScrim: false,
-                isFavorite: _effectiveFavorite,
-                isPlayed: _effectivePlayed,
-                favoriteBusy: _sheetFavoriteBusy,
-                playedBusy: _sheetPlayedBusy,
-                clock: widget.clock,
-                onResume: _togglePlayPause,
-                onDismiss: _closeInfoOverlay,
-                onToggleFavorite: (_resolvedData ?? widget.data) != null ? () => unawaited(_toggleSheetFavorite()) : null,
-                onTogglePlayed: (_resolvedData ?? widget.data) != null ? () => unawaited(_toggleSheetPlayed()) : null,
-              ),
+              child: showPauseInfo
+                  ? ListenableBuilder(
+                      listenable: _flow,
+                      builder: (_, _) {
+                        final st = _flow.state;
+                        return EvPauseOverlay(
+                          visible: true,
+                          snapshot: _snap,
+                          art: widget.art,
+                          detail: st.detail,
+                          isManualInfo: pauseInfoManual,
+                          includeScrim: false,
+                          isFavorite: st.isFavorite,
+                          isPlayed: st.isPlayed,
+                          favoriteBusy: st.favoriteBusy,
+                          playedBusy: st.playedBusy,
+                          clock: widget.clock,
+                          onResume: _togglePlayPause,
+                          onDismiss: _closeInfoOverlay,
+                          onToggleFavorite: _flow.hasData ? () => unawaited(_toggleSheetFavorite()) : null,
+                          onTogglePlayed: _flow.hasData ? () => unawaited(_toggleSheetPlayed()) : null,
+                        );
+                      },
+                    )
+                  : EvPauseOverlay(
+                      visible: false,
+                      snapshot: _snap,
+                      art: widget.art,
+                      detail: _flowState?.detail,
+                      isManualInfo: pauseInfoManual,
+                      includeScrim: false,
+                      isFavorite: _flowState?.isFavorite ?? (_snap.item?.favorite ?? false),
+                      isPlayed: _flowState?.isPlayed ?? (_snap.item?.played ?? false),
+                      favoriteBusy: _flowState?.favoriteBusy ?? false,
+                      playedBusy: _flowState?.playedBusy ?? false,
+                      clock: widget.clock,
+                      onResume: _togglePlayPause,
+                      onDismiss: _closeInfoOverlay,
+                      onToggleFavorite: _flow.hasData ? () => unawaited(_toggleSheetFavorite()) : null,
+                      onTogglePlayed: _flow.hasData ? () => unawaited(_toggleSheetPlayed()) : null,
+                    ),
             ),
-            if (!failed)
+            if (!failed && _learningLogic != null)
               EvLearningSubtitleOverlay(
-                controller: _learningCtrl,
+                controller: _learningLogic!,
                 controlsVisible: showControls,
                 panelOpen: _panelOpen,
                 bottomOffset: drawerSubtitleBottom,
                 scrubHovering: _scrubActive,
                 creditsActive: creditsActive,
-                hidden: showPauseInfo || _personVisit != null || _notebookVisit != null,
+                hidden: showPauseInfo || _personVisit != null || _notebookOpen,
                 onOpenSubtitlesTab: isLocked ? null : () => _togglePanelTab('subs'),
-                onStartAiSubtitles: !isLocked && _subtitlePanel != null ? _triggerAiSubtitleFromMenu : null,
+                onStartAiSubtitles: !isLocked && (_tracksLogic?.state.hasSubtitlePanel ?? false) ? _triggerAiSubtitleFromMenu : null,
                 onOpenLearningPanel: isLocked
                     ? null
                     : () => _openPanelTab('learn'),
@@ -2031,17 +1871,17 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                     onClose: _closeStats,
                   ),
             sheetActive
-                ? ValueListenableBuilder<PlaybackSnapshot>(
-                    valueListenable: _snapNotifier,
-                    builder: (_, liveSnap, _) => _buildBottomSheet(liveSnap, open: true),
+                ? ListenableBuilder(
+                    listenable: _flow,
+                    builder: (_, _) => _buildBottomSheet(_flow.state.playback, open: true),
                   )
                 : _buildBottomSheet(_snap, open: false),
             EvPlayerQuickPopover(
               kind: popoverActive && showControls ? _activePopover : null,
               snapshot: _snap,
               subtitleSnapshot: _activeSubSnap,
-              hasSubtitlePanel: _subtitlePanel != null,
-              vocabCount: _vocabCount,
+              hasSubtitlePanel: _tracksLogic?.state.hasSubtitlePanel ?? false,
+              vocabCount: _learnState?.vocab.length ?? 0,
               highlightedIndex: _popoverHighlightIndex,
               onSelectSubtitle: (id) {
                 unawaited(_selectTrack(id));
@@ -2058,7 +1898,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                 _setPlaybackSpeed(speed);
                 _closePopover();
               },
-              onStartAiSubtitle: _subtitlePanel != null
+              onStartAiSubtitle: (_tracksLogic?.state.hasSubtitlePanel ?? false)
                   ? () {
                       _closePopover();
                       _triggerAiSubtitleFromMenu();
@@ -2074,7 +1914,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               onOpenLearningSettings: () => _openPanelTab('learn'),
               onExitLearning: () {
                 _closePopover();
-                _learningCtrl.setEnabled(false);
+                _learningLogic?.setEnabled(false);
                 _reclaimPlayerFocus();
                 _pokeControls();
               },
@@ -2091,8 +1931,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                 key: ValueKey('ev_person_overlay_${visit.credit.id}'),
                 credit: visit.credit,
                 pausedAt: visit.pausedAt,
-                sourceItem: _sheetDetail?.card ?? _snap.item,
-                data: _resolvedData ?? widget.data,
+                flowLogic: _flow,
                 onClose: () => unawaited(_closePersonOverlay()),
                 onSelectWork: (workCard) => unawaited(_closePersonOverlay(switchToWork: workCard)),
               ),
@@ -2122,14 +1961,14 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         ),
       ),
     );
-    final notebookOpen = _notebookVisit != null;
+    final notebookOpen = _notebookOpen;
     final personOpen = _personVisit != null;
     return PopScope<PlayTarget>(
       canPop: !notebookOpen && !personOpen,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) {
           _leavingPlayer = true;
-          _notebookVisit = null;
+          _discardNotebook();
           _personVisit = null;
         } else if (personOpen) {
           unawaited(_closePersonOverlay());
@@ -2154,8 +1993,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         if (notebookOpen)
           EvVocabPage(
             inPlayer: true,
-            learning: _notebookVisit!.learning,
-            preferences: widget.preferences,
+            learning: _boundLearning,
+            preferences: () => _resolvedPreferences(),
             playingContextLabel: _playingContextLabel(_snap),
             onBackToPlayer: () => unawaited(_finishNotebook()),
             onJumpToClip: (entry) => unawaited(_finishNotebook(clip: entry)),
@@ -2165,23 +2004,18 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   }
 
   Widget _buildBottomSheet(PlaybackSnapshot snap, {required bool open}) {
-    final selectedSeasonId = _sheetSeasons.isNotEmpty
-        ? _sheetSeasons[_sheetSelectedSeasonIdx.clamp(0, _sheetSeasons.length - 1)].id
-        : null;
-    final episodes = selectedSeasonId != null
-        ? (_sheetEpisodesBySeason[selectedSeasonId] ?? const <EpisodeCard>[])
-        : const <EpisodeCard>[];
+    final st = _flowState;
     return EvPlayerBottomSheet(
       open: open,
       activeTab: _sheetTab,
       snapshot: snap,
       art: widget.art,
-      seasons: _sheetSeasons,
-      selectedSeasonIndex: _sheetSelectedSeasonIdx,
-      episodes: episodes,
-      loadingEpisodes: _sheetLoadingEpisodes,
-      people: _sheetPeople,
-      loadingPeople: _sheetLoadingPeople,
+      seasons: st?.seasons ?? const [],
+      selectedSeasonIndex: st?.seasonIndex ?? 0,
+      episodes: st?.episodes ?? const [],
+      loadingEpisodes: st?.loadingEpisodes ?? false,
+      people: st?.people ?? const [],
+      loadingPeople: st?.loadingPeople ?? false,
       onSelectTab: _selectSheetTab,
       onClose: _closeSheet,
       onSelectSeason: _selectSheetSeason,
@@ -2203,7 +2037,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         snapshot: snap, art: widget.art, aiRun: _activeSubSnap?.ai, flashAuroraTip: _flashAuroraTip, visible: showControls,
         panelOpen: _panelOpen, sheetOpen: sheetOpen, activePanelTab: _panelTab, activeSheetTab: _sheetTab,
         activePopover: _activePopover, hasEpisodes: _hasEpisodes,
-        pauseCardVisible: _pauseCardVisible && !_learningCtrl.enabled, infoOpen: infoOpen,
+        pauseCardVisible: _pauseCardVisible && !_learningEnabled, infoOpen: infoOpen,
         screenLocked: isLocked,
         onToggleLock: () => _setScreenLocked(!_screenLocked),
         statsOpen: _statsOpen,
@@ -2212,16 +2046,17 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         onToggleInfo: _toggleInfoOverlay,
         onToggleSheetTab: _toggleSheetTab,
         onTogglePopover: _togglePopover,
-        learningController: _learningCtrl,
+        learningController: _learningLogic,
+        shortcuts: _shortcuts,
         onToggleLearning: _toggleLearningMode,
-        vocabCount: _vocabCount,
+        vocabCount: _learnState?.vocab.length ?? 0,
         onOpenVocab: _openNotebook,
         seekLeftNonce: _seekLeftNonce, seekRightNonce: _seekRightNonce, forcedScrubHoverFraction: widget.initialScrubHoverFraction, clock: widget.clock,
         onBack: _handleClose, onTogglePlay: _togglePlayPause, onSeek: (p) { unawaited(widget.session.seek(p)); _pokeControls(); }, onSeekBy: _seekBy,
         onSetVolume: (v) { unawaited(widget.session.setVolume(v)); _pokeControls(); }, onToggleMute: () { unawaited(widget.session.setMuted(!snap.muted)); _pokeControls(); },
         onSetPlaybackSpeed: _setPlaybackSpeed,
         onPlayPrevious: _playPreviousEpisode,
-        onPlayNext: () => unawaited(widget.session.playNext(finishCurrent: true)), onOpenPanelTab: _togglePanelTab,
+        onPlayNext: () => unawaited(_flow.playNext()), onOpenPanelTab: _togglePanelTab,
         onToggleAnime4k: () { unawaited(widget.session.setAnime4k(!snap.anime4k.requested)); _pokeControls(); },
         onTogglePip: () { unawaited(widget.session.setPictureInPicture(!snap.pictureInPicture)); _pokeControls(); },
         onToggleFullscreen: () { unawaited(widget.session.setFullscreen(!snap.fullscreen)); _pokeControls(); },
@@ -2252,10 +2087,11 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   Widget _buildPlayerPanel(PlaybackSnapshot snap, {required bool creditsActive, required bool isLocked}) =>
       EvPlayerPanel(
         open: _panelOpen && !creditsActive && !isLocked, activeTab: _panelTab, snapshot: snap, subtitleSnapshot: _activeSubSnap,
-        subtitlePanel: _subtitlePanel, subtitles: _resolvedSubtitles, initialLowerTab: _panelLowerTabOverride ?? widget.initialLowerTab,
-        learningController: _learningCtrl,
+        subtitlePanel: _tracksLogic?.panel, subtitles: _boundSubtitles, initialLowerTab: _panelLowerTabOverride ?? widget.initialLowerTab,
+        learningController: _learningLogic,
+        shortcuts: _shortcuts,
         onOpenVocab: _openNotebook,
-        onStartAiSubtitles: _subtitlePanel != null ? _triggerAiSubtitleFromMenu : null,
+        onStartAiSubtitles: (_tracksLogic?.state.hasSubtitlePanel ?? false) ? _triggerAiSubtitleFromMenu : null,
         onSelectTab: (tab) => setState(() => _panelTab = tab), onClose: _closePanel,
         onSelectSubtitle: (id) => unawaited(_selectTrack(id)),
         onSelectSecondarySubtitle: (id) => unawaited(_selectTrack(id, secondary: true)), onSelectAudio: (id) => unawaited(_selectTrack(id, audio: true)),

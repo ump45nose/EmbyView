@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shell/shell_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_keys.dart';
@@ -17,9 +18,8 @@ import 'package:moonfin/embyview/ui/tv/kit/ev_tv_voice_field.dart';
 class EvTvAvatarMenu extends StatefulWidget {
   const EvTvAvatarMenu({
     super.key,
-    required this.accounts,
+    required this.logic,
     required this.preferences,
-    this.learning,
     this.voice,
     this.onSwitchUser,
     this.onOpenVocab,
@@ -27,18 +27,15 @@ class EvTvAvatarMenu extends StatefulWidget {
     this.onOpenSettings,
     this.onSignOut,
     this.onProfileSwitched,
-    this.onProfileNeedsPassword,
     this.onDismiss,
     this.onActivity,
   });
 
-  final EmbyViewAccounts accounts;
+  final ShellLogic logic;
   final EmbyViewPreferences preferences;
-  final EmbyViewLearning? learning;
   final VoiceInput? voice;
   final VoidCallback? onSwitchUser, onOpenVocab, onOpenZones, onOpenSettings, onSignOut, onDismiss, onActivity;
   final ValueChanged<AccountProfile>? onProfileSwitched;
-  final void Function(AccountProfile profile, EmbyViewFailure failure)? onProfileNeedsPassword;
 
   @override
   State<EvTvAvatarMenu> createState() => _EvTvAvatarMenuState();
@@ -51,67 +48,14 @@ class _EvTvAvatarMenuState extends State<EvTvAvatarMenu> {
     (ThemeMode.automatic, '昼夜自动'),
   ];
 
-  late ThemeMode _themeMode = widget.preferences.current.theme;
-  late int _vocabCount = widget.learning?.vocab.length ?? 0;
-  StreamSubscription<LocalPreferences>? _prefsSub;
-  StreamSubscription<List<VocabEntry>>? _vocabSub;
-
-  bool _switching = false;
-  String? _switchError;
-  AccountProfile? _passwordProfile;
   final TextEditingController _passwordCtrl = TextEditingController();
   final FocusNode _passwordFocus = FocusNode(debugLabel: 'ev_tv_menu_password_field');
 
   @override
-  void initState() {
-    super.initState();
-    _prefsSub = widget.preferences.changes.listen((n) {
-      if (mounted && n.theme != _themeMode) setState(() => _themeMode = n.theme);
-    });
-    _bindLearning(widget.learning);
-  }
-
-  @override
-  void didUpdateWidget(EvTvAvatarMenu oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.learning, widget.learning)) {
-      _bindLearning(widget.learning);
-    }
-  }
-
-  void _bindLearning(EmbyViewLearning? learning) {
-    unawaited(_vocabSub?.cancel());
-    _vocabSub = null;
-    _vocabCount = learning?.vocab.length ?? 0;
-    if (learning != null) {
-      _vocabSub = learning.vocabChanges.listen((entries) {
-        if (mounted && entries.length != _vocabCount) {
-          setState(() => _vocabCount = entries.length);
-        }
-      });
-    }
-  }
-
-  @override
   void dispose() {
-    unawaited(_prefsSub?.cancel());
-    unawaited(_vocabSub?.cancel());
     _passwordCtrl.dispose();
     _passwordFocus.dispose();
     super.dispose();
-  }
-
-  static bool _needsPassword(EmbyViewFailure f) {
-    const codes = {
-      'password_required',
-      'auth_required',
-      'unauthorized',
-      'invalid_credentials',
-      'sign_in_failed',
-    };
-    return (f.code != null && codes.contains(f.code!.toLowerCase())) ||
-        f.reason.contains('密码') ||
-        f.reason.contains('重新登录');
   }
 
   static String _connectionLabel(ConnectionState state) => switch (state) {
@@ -120,9 +64,10 @@ class _EvTvAvatarMenuState extends State<EvTvAvatarMenu> {
     ConnectionState.unknown => '未连接',
   };
 
+  ThemeMode get _themeMode => widget.logic.state.preferences.theme;
+
   void _setTheme(ThemeMode m) {
-    if (_themeMode != m) setState(() => _themeMode = m);
-    unawaited(widget.preferences.update(widget.preferences.current.copyWith(theme: m)));
+    unawaited(widget.preferences.update(widget.logic.state.preferences.copyWith(theme: m)));
   }
 
   void _stepTheme(int d) {
@@ -131,82 +76,73 @@ class _EvTvAvatarMenuState extends State<EvTvAvatarMenu> {
     _setTheme(next);
   }
 
-  String get _themeLabel =>
-      _themes.where((t) => t.$1 == _themeMode).firstOrNull?.$2 ?? '影院';
+  String _themeLabelFor(ThemeMode mode) =>
+      _themes.where((t) => t.$1 == mode).firstOrNull?.$2 ?? '影院';
 
-  Future<void> _switchProfile(AccountProfile profile, {String? password}) async {
-    if (_switching) return;
-    setState(() {
-      _switching = true;
-      _switchError = null;
-    });
-    try {
-      await widget.accounts.switchTo(profile.id, password: password);
-      if (!mounted) return;
-      setState(() {
-        _switching = false;
-        _passwordProfile = null;
-        _switchError = null;
+  Future<void> _selectProfile(AccountProfile profile) async {
+    await widget.logic.selectProfile(profile);
+    if (!mounted) return;
+    final state = widget.logic.state;
+    if (state.passwordProfile != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _passwordFocus.canRequestFocus) _passwordFocus.requestFocus();
       });
+      return;
+    }
+    if (state.errorMessage == null) {
       _passwordCtrl.clear();
       if (widget.onProfileSwitched != null) {
         widget.onProfileSwitched!(profile);
       } else {
         widget.onDismiss?.call();
       }
-    } catch (e) {
-      if (!mounted) return;
-      final failure = e is EmbyViewFailure ? e : null;
-      final askPw = password != null || (failure != null && _needsPassword(failure));
-      if (askPw && _passwordProfile == null && widget.onProfileNeedsPassword != null && failure != null) {
-        setState(() => _switching = false);
-        widget.onProfileNeedsPassword!(profile, failure);
-        return;
-      }
-      setState(() {
-        _switching = false;
-        _switchError = failure?.reason ?? '切换用户失败，请重试。';
-        if (askPw) _passwordProfile = profile;
-      });
-      if (askPw) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _passwordFocus.canRequestFocus) _passwordFocus.requestFocus();
-        });
+    }
+  }
+
+  Future<void> _submitPassword(String password) async {
+    final profile = widget.logic.state.passwordProfile;
+    if (profile == null) return;
+    await widget.logic.submitPassword(password);
+    if (!mounted) return;
+    final state = widget.logic.state;
+    if (state.passwordProfile == null && state.errorMessage == null) {
+      _passwordCtrl.clear();
+      if (widget.onProfileSwitched != null) {
+        widget.onProfileSwitched!(profile);
+      } else {
+        widget.onDismiss?.call();
       }
     }
   }
 
   void _cancelPasswordPrompt() {
     _passwordCtrl.clear();
-    setState(() {
-      _passwordProfile = null;
-      _switchError = null;
-    });
+    widget.logic.cancelPassword();
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final scale = EvTvScale.of(context);
-    if (_passwordProfile != null) {
-      return _buildPasswordPrompt(theme, scale, _passwordProfile!);
-    }
+    return ListenableBuilder(
+      listenable: widget.logic,
+      builder: (_, _) {
+        final state = widget.logic.state;
+        if (state.passwordProfile != null) {
+          return _buildPasswordPrompt(theme, scale, state.passwordProfile!, state);
+        }
 
-    return StreamBuilder<AccountSnapshot>(
-      stream: widget.accounts.changes,
-      initialData: widget.accounts.snapshot,
-      builder: (_, snap) {
-        final acct = snap.data ?? widget.accounts.snapshot;
+        final acct = state.account;
         final server = acct.serverName?.trim().isNotEmpty == true
             ? acct.serverName!.trim()
             : 'Emby 服务器';
-        final addr = formatServerAddressForDisplay(
-          acct.activeAddress?.url ?? acct.serverAddress ?? '',
-        );
+        final addr = state.serverAddress;
         final connLabel = _connectionLabel(acct.connection);
         final serverSub = addr.isNotEmpty ? '$addr · $connLabel' : connLabel;
-        final profiles = acct.profiles;
+        final profiles = state.profiles;
         final currentId = acct.current?.id;
+        final vocabCount = state.vocabCount;
+        final themeLabel = _themeLabelFor(state.preferences.theme);
 
         Widget sep() => Container(
           height: 1,
@@ -226,14 +162,14 @@ class _EvTvAvatarMenuState extends State<EvTvAvatarMenu> {
             const Key('ev_tv_menu_vocab'),
             EvIcons.book,
             '生词本',
-            _vocabCount > 0 ? '$_vocabCount 词' : null,
+            vocabCount > 0 ? '$vocabCount 词' : null,
             () => widget.onOpenVocab?.call(),
           ),
           (
             const Key('ev_tv_menu_appearance'),
             EvIcons.palette,
             '外观',
-            _themeLabel,
+            themeLabel,
             () => _stepTheme(1),
           ),
           (
@@ -260,7 +196,7 @@ class _EvTvAvatarMenuState extends State<EvTvAvatarMenu> {
                 widget.onSignOut!();
               } else {
                 widget.onDismiss?.call();
-                unawaited(widget.accounts.signOut());
+                unawaited(widget.logic.signOut());
               }
             },
           ),
@@ -333,12 +269,12 @@ class _EvTvAvatarMenuState extends State<EvTvAvatarMenu> {
                   ],
                 ),
               ),
-              if (_switchError != null)
+              if (state.errorMessage != null)
                 Padding(
                   key: const Key('ev_tv_menu_switch_error'),
                   padding: EdgeInsets.fromLTRB(scale.dp(14), 0, scale.dp(14), scale.dp(8)),
                   child: Text(
-                    _switchError!,
+                    state.errorMessage!,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: theme.bodyStyle(scale.type.aux, color: evTvErrorColor(theme)),
@@ -358,7 +294,7 @@ class _EvTvAvatarMenuState extends State<EvTvAvatarMenu> {
                   if (isCurrent) {
                     widget.onDismiss?.call();
                   } else {
-                    unawaited(_switchProfile(profile));
+                    unawaited(_selectProfile(profile));
                   }
                 },
                 onKeyEvent: onKey,
@@ -455,7 +391,7 @@ class _EvTvAvatarMenuState extends State<EvTvAvatarMenu> {
     );
   }
 
-  Widget _buildPasswordPrompt(EvTheme theme, EvTvScale scale, AccountProfile profile) {
+  Widget _buildPasswordPrompt(EvTheme theme, EvTvScale scale, AccountProfile profile, ShellState state) {
     return Focus(
       skipTraversal: true,
       onKeyEvent: (_, event) {
@@ -483,10 +419,10 @@ class _EvTvAvatarMenuState extends State<EvTvAvatarMenu> {
                 '为 ${profile.displayName} 输入密码',
                 style: theme.displayStyle(scale.type.title, color: theme.ink),
               ),
-              if (_switchError != null) ...[
+              if (state.errorMessage != null) ...[
                 SizedBox(height: scale.dp(10)),
                 Text(
-                  _switchError!,
+                  state.errorMessage!,
                   key: const Key('ev_tv_menu_password_error'),
                   style: theme.bodyStyle(scale.type.aux, color: evTvErrorColor(theme)),
                 ),
@@ -502,7 +438,7 @@ class _EvTvAvatarMenuState extends State<EvTvAvatarMenu> {
                 label: '密码',
                 hintText: '按 OK 语音输入，按 ► 切屏幕键盘',
                 onActivity: widget.onActivity,
-                onSubmitted: (v) => unawaited(_switchProfile(profile, password: v)),
+                onSubmitted: (v) => unawaited(_submitPassword(v)),
               ),
               SizedBox(height: scale.dp(22)),
               Row(
@@ -512,16 +448,16 @@ class _EvTvAvatarMenuState extends State<EvTvAvatarMenu> {
                     key: const Key('ev_tv_menu_password_cancel_btn'),
                     label: '取消',
                     onActivity: widget.onActivity,
-                    onPressed: _switching ? null : _cancelPasswordPrompt,
+                    onPressed: state.busy ? null : _cancelPasswordPrompt,
                   ),
                   SizedBox(width: scale.dp(14)),
                   EvTvButton.primary(
                     key: const Key('ev_tv_menu_password_submit_btn'),
-                    label: _switching ? '验证中…' : '验证并切换',
+                    label: state.busy ? '验证中…' : '验证并切换',
                     onActivity: widget.onActivity,
-                    onPressed: _switching
+                    onPressed: state.busy
                         ? null
-                        : () => unawaited(_switchProfile(profile, password: _passwordCtrl.text)),
+                        : () => unawaited(_submitPassword(_passwordCtrl.text)),
                   ),
                 ],
               ),

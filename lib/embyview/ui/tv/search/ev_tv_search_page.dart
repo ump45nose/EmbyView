@@ -3,22 +3,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/search/search_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/kit/tv_kit.dart';
 import 'package:moonfin/embyview/ui/tv/search/ev_tv_search_pill_bar.dart';
 import 'package:moonfin/embyview/ui/tv/search/ev_tv_search_top_match.dart';
-
-class _SearchPersonEntry {
-  const _SearchPersonEntry({required this.id, required this.name, this.role, this.character, this.avatar});
-
-  final String id, name;
-  final String? role, character;
-  final ArtworkRef? avatar;
-
-  String? get subtitle => (character?.trim().isNotEmpty == true) ? character!.trim() : role;
-}
 
 /// TV voice-first search page aligned with `tv4` (`b10-search` & `proto.js:1248-1300`).
 class EvTvSearchPage extends StatefulWidget {
@@ -33,8 +24,6 @@ class EvTvSearchPage extends StatefulWidget {
 }
 
 class _EvTvSearchPageState extends State<EvTvSearchPage> {
-  static const _debounce = Duration(milliseconds: 220);
-  static const _pageSize = 20;
   static const _gridCols = 6;
   static const _maxLandingShelves = 3;
 
@@ -56,30 +45,31 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
   final EvTvHorizontalRailController _peopleRail = EvTvHorizontalRailController();
 
   EvTvScope? _scope;
-  EmbyViewData? _boundData;
-  String? _boundSessionId, _searchError, _landingError;
+  EmbyViewServices? _boundServices;
+  String? _boundSessionId;
+  SearchLogic? _logic;
   VoiceInput? _boundVoice;
-  Timer? _debounceTimer;
-  SearchLanding? _landing;
-  SearchResults? _results;
-  List<_SearchPersonEntry> _peopleResults = const [];
+  SearchLanding? _lastSeenLanding;
+  SearchResults? _lastSeenResults;
+  bool _hadSearchError = false;
   ArtworkPlan? _backdrop;
-  String _activeQuery = '';
-  String? _loadingMoreGroupId, _playingCardId, _playError;
-  bool _searching = false, _loadingLanding = false, _searchedSinceLanding = false;
+  String? _loadingMoreGroupId, _openerPlayError;
   bool _wasSearchActive = true;
-  int _searchGen = 0, _landingGen = 0, _playRequest = 0;
+  int _playSeq = 0, _searchFocusSeq = 0;
+  late TextEditingValue _lastInput = _queryCtrl.value;
 
-  bool get _hasQuery => _activeQuery.isNotEmpty || _queryCtrl.text.trim().isNotEmpty;
+  bool get _isComposing => _queryCtrl.value.composing.isValid && !_queryCtrl.value.composing.isCollapsed;
+  SearchState get _state => _logic?.state ?? const SearchState();
+  bool get _hasQuery => _state.activeQuery.isNotEmpty || _queryCtrl.text.trim().isNotEmpty;
   bool get _isSearchRouteActive => mounted && (_scope?.nav.current is EvTvSearchRoute);
 
-  List<HomeShelf> get _landingShelves => (_landing?.shelves ?? const <HomeShelf>[])
+  List<HomeShelf> get _landingShelves => (_state.landing?.shelves ?? const <HomeShelf>[])
       .where((s) => s.items.isNotEmpty)
       .take(_maxLandingShelves)
       .toList(growable: false);
 
   List<SearchGroup> get _mediaGroups {
-    final res = _results;
+    final res = _state.results;
     if (res == null) return const [];
     final bestId = res.bestMatch?.id;
     final out = <SearchGroup>[];
@@ -102,12 +92,83 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
     _scrollController.addListener(_onScroll);
   }
 
+  void _replaceLogic(EmbyViewServices services, {required bool resetInput, bool clearBackdrop = false}) {
+    _logic
+      ?..removeListener(_onLogicChanged)
+      ..dispose();
+    _playSeq++;
+    _searchFocusSeq++;
+    _lastSeenLanding = null;
+    _lastSeenResults = null;
+    _hadSearchError = false;
+    _loadingMoreGroupId = null;
+    _openerPlayError = null;
+    if (clearBackdrop) _backdrop = null;
+    if (resetInput) {
+      _queryCtrl.clear();
+      _lastInput = _queryCtrl.value;
+    }
+    _logic = SearchLogic(services: services, zoneId: widget.route.zoneId, recordOnPause: false)
+      ..addListener(_onLogicChanged);
+  }
+
+  void _onLogicChanged() {
+    if (!mounted) return;
+    final state = _state;
+    if (!identical(state.landing, _lastSeenLanding)) {
+      _lastSeenLanding = state.landing;
+      final landing = state.landing;
+      if (landing != null) {
+        _syncRecentNodes(landing.recentTerms.length);
+        if (_backdrop == null) {
+          for (final s in landing.shelves) {
+            for (final c in s.items) {
+              final p = evTvBackdropPlan(c);
+              if (p.layers.isNotEmpty) {
+                _backdrop = p;
+                break;
+              }
+            }
+            if (_backdrop != null) break;
+          }
+        }
+      }
+    }
+    if (!identical(state.results, _lastSeenResults)) {
+      _lastSeenResults = state.results;
+      final res = state.results;
+      if (res != null) {
+        MediaCard? seed = res.bestMatch;
+        if (seed == null) {
+          for (final g in res.groups) {
+            if (_isPeopleGroup(g) || g.items.isEmpty) continue;
+            seed = g.items.first;
+            break;
+          }
+        }
+        if (seed != null) {
+          final nextBg = evTvBackdropPlan(seed);
+          if (nextBg.layers.isNotEmpty) _backdrop = nextBg;
+        }
+      }
+    }
+    final isSearchErr = state.searchError != null && state.results == null;
+    if (isSearchErr && !_hadSearchError && _isSearchRouteActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _state.searchError != null && _state.results == null && evTvFocusUsable(_retryFocus)) {
+          _retryFocus.requestFocus();
+        }
+      });
+    }
+    _hadSearchError = isSearchErr;
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = EvTvScope.of(context), first = _scope == null;
     final switched =
-        !first && (_boundSessionId != scope.services.sessionId || !identical(_boundData, scope.services.data));
+        !first && (_boundSessionId != scope.services.sessionId || !identical(_boundServices, scope.services));
     if (!identical(_scope?.nav, scope.nav)) {
       _scope?.nav.removeListener(_onNavChanged);
       scope.nav.addListener(_onNavChanged);
@@ -116,46 +177,33 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
     _bindVoice(scope.services.voice);
     if (first || switched) {
       _boundSessionId = scope.services.sessionId;
-      _boundData = scope.services.data;
-      if (switched) {
-        _debounceTimer?.cancel();
-        _searchGen++;
-        _landingGen++;
-        _playRequest++;
-        _queryCtrl.clear();
-        _activeQuery = '';
-        _results = null;
-        _peopleResults = const [];
-        _landing = null;
-        _backdrop = null;
-        _searchError = _landingError = _playError = _playingCardId = _loadingMoreGroupId = null;
-        _searchedSinceLanding = false;
-      }
+      _boundServices = scope.services;
+      _replaceLogic(scope.services, resetInput: switched, clearBackdrop: switched);
       final initial = _queryCtrl.text.trim();
       if (initial.isNotEmpty) {
-        unawaited(_executeSearch(initial, focusFirstResult: false));
+        unawaited(_submitSearch(initial, recordHistory: false, focusFirstResult: false));
       } else {
         unawaited(_loadLanding());
       }
+      if (switched) setState(() {});
     }
   }
 
   @override
   void didUpdateWidget(EvTvSearchPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.route.zoneId == widget.route.zoneId) return;
-    _debounceTimer?.cancel();
-    _playRequest++;
-    _playingCardId = _playError = _loadingMoreGroupId = null;
-    _landing = null;
-    _results = null;
-    _peopleResults = const [];
-    _searchError = _landingError = null;
+    if (oldWidget.route.zoneId == widget.route.zoneId || _boundServices == null) return;
+    _replaceLogic(_boundServices!, resetInput: false);
     final q = _queryCtrl.text.trim();
-    unawaited(q.isNotEmpty ? _executeSearch(q, focusFirstResult: false) : _loadLanding());
+    unawaited(q.isNotEmpty ? _submitSearch(q, recordHistory: false, focusFirstResult: false) : _loadLanding());
   }
 
   void _onControllerTextChanged() {
+    final previous = _lastInput;
+    _lastInput = _queryCtrl.value;
+    if (previous.text == _lastInput.text && previous.composing != _lastInput.composing) {
+      _onQueryChanged(_lastInput.text);
+    }
     if (mounted) setState(() {});
   }
 
@@ -186,54 +234,16 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
   }
 
   Future<void> _loadLanding({bool silent = false}) async {
-    final data = _boundData;
-    if (data == null) return;
-    final gen = ++_landingGen;
-    if (!silent && mounted) {
-      setState(() {
-        _loadingLanding = true;
-        _landingError = null;
-      });
-    }
-    try {
-      final landing = await data.searchLanding(zoneId: widget.route.zoneId);
-      if (!mounted || gen != _landingGen) return;
-      _syncRecentNodes(landing.recentTerms.length);
-      ArtworkPlan? bg = _backdrop;
-      if (bg == null) {
-        for (final s in landing.shelves) {
-          for (final c in s.items) {
-            final p = evTvBackdropPlan(c);
-            if (p.layers.isNotEmpty) {
-              bg = p;
-              break;
-            }
-          }
-          if (bg != null) break;
-        }
-      }
-      setState(() {
-        _landing = landing;
-        _backdrop = bg;
-        _loadingLanding = false;
-        _landingError = null;
-        _searchedSinceLanding = false;
-      });
-    } catch (e) {
-      if (!mounted || gen != _landingGen) return;
-      setState(() {
-        _loadingLanding = false;
-        if (!silent) {
-          _landingError = e is EmbyViewFailure ? e.reason : '检查服务器连接后重试';
+    final logic = _logic;
+    if (logic == null) return;
+    await logic.loadLanding(silent: silent);
+    if (!mounted || !identical(logic, _logic)) return;
+    if (!silent && !_hasQuery && logic.state.landingError != null && _isSearchRouteActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_hasQuery && _state.landingError != null && evTvFocusUsable(_retryFocus)) {
+          _retryFocus.requestFocus();
         }
       });
-      if (!silent && !_hasQuery && _isSearchRouteActive) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && !_hasQuery && _landingError != null && evTvFocusUsable(_retryFocus)) {
-            _retryFocus.requestFocus();
-          }
-        });
-      }
     }
   }
 
@@ -260,50 +270,52 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
   FocusNode _moreNodeForGroup(String libraryId) =>
       _groupMoreNodes.putIfAbsent(libraryId, () => FocusNode(debugLabel: 'ev_tv_search_more_$libraryId'));
 
-  void _returnToLanding() {
-    _searchGen++;
-    _playRequest++;
-    setState(() {
-      _activeQuery = '';
-      _results = null;
-      _peopleResults = const [];
-      _searching = false;
-      _searchError = null;
-      _loadingMoreGroupId = null;
-      _playingCardId = null;
-      _playError = null;
-    });
-    if (_landing == null && !_loadingLanding) {
-      unawaited(_loadLanding());
-    } else if (_searchedSinceLanding) {
-      unawaited(_loadLanding(silent: true));
-    }
-  }
-
   void _onQueryChanged(String value) {
-    _debounceTimer?.cancel();
-    final term = value.trim();
-    if (term.isEmpty) {
-      _returnToLanding();
-      return;
+    _searchFocusSeq++;
+    _playSeq++;
+    if (_openerPlayError != null || _loadingMoreGroupId != null) {
+      setState(() {
+        _openerPlayError = null;
+        _loadingMoreGroupId = null;
+      });
     }
-    setState(() {
-      _playRequest++;
-      _playingCardId = null;
-      _playError = null;
-    });
-    _debounceTimer = Timer(_debounce, () => unawaited(_executeSearch(term, focusFirstResult: false)));
+    _logic?.updateInput(value, composing: _isComposing);
   }
 
   void _onQuerySubmitted(String value) {
-    _debounceTimer?.cancel();
+    if (_isComposing) return;
     final term = value.trim();
     if (term.isEmpty) {
       _clearQuery();
       return;
     }
-    unawaited(_recordTerm(term));
-    unawaited(_executeSearch(term, focusFirstResult: true));
+    if (_logic?.state.composing == true) _logic?.updateInput(term, composing: false);
+    unawaited(_submitSearch(term, recordHistory: true, focusFirstResult: true));
+  }
+
+  Future<void> _submitSearch(String term, {required bool recordHistory, required bool focusFirstResult}) async {
+    final logic = _logic;
+    if (logic == null) return;
+    final seq = ++_searchFocusSeq;
+    _playSeq++;
+    if (_openerPlayError != null || _loadingMoreGroupId != null) {
+      setState(() {
+        _openerPlayError = null;
+        _loadingMoreGroupId = null;
+      });
+    }
+    if (recordHistory) {
+      await logic.submit(term);
+    } else {
+      await logic.searchNow(term);
+    }
+    if (!mounted || !identical(logic, _logic) || seq != _searchFocusSeq) return;
+    if (focusFirstResult && _isSearchRouteActive && logic.state.results != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !identical(logic, _logic) || seq != _searchFocusSeq || !_isSearchRouteActive) return;
+        _focusFirstQueryResult();
+      });
+    }
   }
 
   void _pickRecent(String term) {
@@ -312,14 +324,23 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
       text: term,
       selection: TextSelection.collapsed(offset: term.length),
     );
+    _lastInput = _queryCtrl.value;
     _onQuerySubmitted(term);
   }
 
   void _clearQuery() {
-    _debounceTimer?.cancel();
+    _searchFocusSeq++;
+    _playSeq++;
     _cancelVoiceIfActive();
     _queryCtrl.clear();
-    _returnToLanding();
+    _lastInput = _queryCtrl.value;
+    if (_openerPlayError != null || _loadingMoreGroupId != null) {
+      setState(() {
+        _openerPlayError = null;
+        _loadingMoreGroupId = null;
+      });
+    }
+    _logic?.updateInput('', composing: false);
     _focusSearchField();
   }
 
@@ -335,230 +356,47 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
         n.contains('person');
   }
 
-  List<_SearchPersonEntry> _extractPeopleFromGroups(List<SearchGroup> groups) {
-    final people = <_SearchPersonEntry>[];
-    final seen = <String>{};
-    for (final g in groups) {
-      if (!_isPeopleGroup(g)) continue;
-      for (final c in g.items) {
-        if (!seen.add(c.id)) continue;
-        final av = c.art.poster.layers.firstOrNull?.source ?? c.art.landscape.layers.firstOrNull?.source;
-        people.add(
-          _SearchPersonEntry(
-            id: c.id,
-            name: c.title,
-            role: c.rating ?? c.seriesName,
-            character: c.overview,
-            avatar: av,
-          ),
-        );
-      }
-    }
-    return people;
-  }
-
-  Future<void> _executeSearch(String term, {bool focusFirstResult = true}) async {
-    final data = _boundData;
-    if (data == null) return;
-    final gen = ++_searchGen;
-    setState(() {
-      _playRequest++;
-      _playingCardId = null;
-      _playError = null;
-      _loadingMoreGroupId = null;
-      _activeQuery = term;
-      _searching = true;
-      _searchError = null;
-    });
-    try {
-      final res = await data.search(term, zoneId: widget.route.zoneId, offset: 0, limit: _pageSize);
-      if (!mounted || gen != _searchGen) return;
-
-      final people = _extractPeopleFromGroups(res.groups);
-      final seenPeople = {for (final p in people) p.id};
-      final seedCards = <MediaCard>[
-        if (res.bestMatch != null) res.bestMatch!,
-        for (final g in res.groups)
-          if (!_isPeopleGroup(g)) ...g.items,
-      ];
-
-      if (people.isEmpty && seedCards.isNotEmpty) {
-        final needle = term.toLowerCase();
-        final matched = <_SearchPersonEntry>[];
-        final fallback = <_SearchPersonEntry>[];
-        for (final card in seedCards.take(3)) {
-          try {
-            final credits = await data.people(card.id);
-            if (!mounted || gen != _searchGen) return;
-            for (final cr in credits) {
-              final entry = _SearchPersonEntry(
-                id: cr.id,
-                name: cr.name,
-                role: cr.role,
-                character: cr.character,
-                avatar: cr.avatar,
-              );
-              if (cr.name.toLowerCase().contains(needle)) {
-                matched.add(entry);
-              } else if (fallback.length < 10) {
-                fallback.add(entry);
-              }
-            }
-          } catch (_) {}
-        }
-        for (final p in [...matched, ...fallback]) {
-          if (seenPeople.add(p.id)) people.add(p);
-          if (people.length >= 12) break;
-        }
-      }
-
-      final nextBg = seedCards.isNotEmpty ? evTvBackdropPlan(seedCards.first) : null;
-      setState(() {
-        _results = res;
-        _peopleResults = List.unmodifiable(people);
-        if (nextBg != null && nextBg.layers.isNotEmpty) _backdrop = nextBg;
-        _searching = false;
-        _searchError = null;
-        _searchedSinceLanding = true;
-      });
-      if (focusFirstResult && _isSearchRouteActive) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || gen != _searchGen || !_isSearchRouteActive) return;
-          _focusFirstQueryResult();
-        });
-      }
-    } catch (e) {
-      if (!mounted || gen != _searchGen) return;
-      setState(() {
-        _searching = false;
-        _results = null;
-        _peopleResults = const [];
-        _searchError = e is EmbyViewFailure ? e.reason : '搜索失败，请稍后重试。';
-      });
-      if (_isSearchRouteActive) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && gen == _searchGen && _searchError != null && evTvFocusUsable(_retryFocus)) {
-            _retryFocus.requestFocus();
-          }
-        });
-      }
-    }
+  static String? _personSubtitle(PersonCredit p) {
+    if (p.character?.trim().isNotEmpty == true) return p.character!.trim();
+    return p.role.isNotEmpty ? p.role : null;
   }
 
   Future<void> _loadMore(String libraryId, int nextOffset) async {
-    final data = _boundData, cur = _results;
-    if (data == null || cur == null || _loadingMoreGroupId != null || _activeQuery.isEmpty) {
-      return;
-    }
-    final gen = _searchGen;
+    final logic = _logic;
+    if (logic == null || logic.state.loadingMore) return;
+    final seq = _searchFocusSeq;
     final prevGroup = _mediaGroups.where((g) => g.libraryId == libraryId).firstOrNull;
     final prevCount = prevGroup?.items.length ?? 0;
     setState(() => _loadingMoreGroupId = libraryId);
-    try {
-      final more = await data.search(_activeQuery, zoneId: widget.route.zoneId, offset: nextOffset, limit: _pageSize);
-      if (!mounted || gen != _searchGen) return;
-
-      SearchGroup makeGroup(String id, String name, List<MediaCard> items, int total, int? next) => SearchGroup(
-        libraryId: id,
-        name: name,
-        items: items,
-        total: total,
-        nextOffset: items.length < total ? next : null,
-      );
-
-      final byLib = <String, SearchGroup>{
-        for (final g in cur.groups)
-          g.libraryId: makeGroup(
-            g.libraryId,
-            g.name,
-            g.items,
-            g.total,
-            g.libraryId == libraryId ? more.nextOffset : g.nextOffset,
-          ),
-      };
-      final order = <String>[for (final g in cur.groups) g.libraryId];
-      for (final inc in more.groups) {
-        final ex = byLib[inc.libraryId];
-        final next = inc.nextOffset ?? more.nextOffset;
-        if (ex == null) {
-          byLib[inc.libraryId] = makeGroup(inc.libraryId, inc.name, inc.items, inc.total, next);
-          order.add(inc.libraryId);
-          continue;
-        }
-        final seen = {for (final c in ex.items) c.id};
-        final merged = [
-          ...ex.items,
-          for (final c in inc.items)
-            if (seen.add(c.id)) c,
-        ];
-        byLib[inc.libraryId] = makeGroup(
-          ex.libraryId,
-          ex.name.isNotEmpty ? ex.name : inc.name,
-          merged,
-          math.max(ex.total, inc.total),
-          next,
-        );
+    await logic.loadMore(nextOffset);
+    if (!mounted || !identical(logic, _logic) || seq != _searchFocusSeq) return;
+    setState(() => _loadingMoreGroupId = null);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !identical(logic, _logic) || seq != _searchFocusSeq) return;
+      final updated = _mediaGroups.where((g) => g.libraryId == libraryId).firstOrNull;
+      if (updated == null) return;
+      final nodes = _nodesForGroup(libraryId, updated.items.length);
+      if (updated.items.length > prevCount && evTvFocusUsable(nodes[prevCount])) {
+        nodes[prevCount].requestFocus();
+        return;
       }
-
-      setState(() {
-        _results = SearchResults(
-          bestMatch: cur.bestMatch ?? more.bestMatch,
-          groups: [for (final id in order) byLib[id]!],
-          total: math.max(cur.total, more.total),
-          nextOffset: more.nextOffset,
-        );
-        _loadingMoreGroupId = null;
-      });
-
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || gen != _searchGen) return;
-        final updated = _mediaGroups.where((g) => g.libraryId == libraryId).firstOrNull;
-        if (updated == null) return;
-        final nodes = _nodesForGroup(libraryId, updated.items.length);
-        if (updated.items.length > prevCount && evTvFocusUsable(nodes[prevCount])) {
-          nodes[prevCount].requestFocus();
-          return;
-        }
-        final moreNode = _groupMoreNodes[libraryId];
-        if (moreNode != null && evTvFocusUsable(moreNode)) {
-          moreNode.requestFocus();
-          return;
-        }
-        if (nodes.isNotEmpty && evTvFocusUsable(nodes.last)) {
-          nodes.last.requestFocus();
-        }
-      });
-    } catch (_) {
-      if (!mounted || gen != _searchGen) return;
-      setState(() => _loadingMoreGroupId = null);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final moreNode = _groupMoreNodes[libraryId];
-        if (mounted && moreNode != null && evTvFocusUsable(moreNode)) {
-          moreNode.requestFocus();
-        }
-      });
-    }
-  }
-
-  Future<void> _recordTerm(String term) async {
-    final data = _boundData;
-    if (data == null || term.isEmpty) return;
-    try {
-      await data.recordSearchTerm(term);
-    } catch (_) {
-      /* History is best effort. */
-    }
+      final moreNode = _groupMoreNodes[libraryId];
+      if (moreNode != null && evTvFocusUsable(moreNode)) {
+        moreNode.requestFocus();
+        return;
+      }
+      if (nodes.isNotEmpty && evTvFocusUsable(nodes.last)) {
+        nodes.last.requestFocus();
+      }
+    });
   }
 
   void _openMedia(MediaCard card) {
-    unawaited(_recordTerm(_activeQuery));
+    unawaited(_logic?.selectResult());
     _cancelVoiceIfActive();
-    if (_playingCardId != null) {
-      setState(() {
-        _playRequest++;
-        _playingCardId = null;
-      });
-    }
+    _playSeq++;
+    _logic?.cancelPlay();
+    if (_openerPlayError != null) setState(() => _openerPlayError = null);
     if (widget.onOpenItem != null) {
       widget.onOpenItem!(card);
       return;
@@ -572,54 +410,39 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
     nav.openCard(card);
   }
 
-  void _openPerson(_SearchPersonEntry p) {
-    unawaited(_recordTerm(_activeQuery));
+  void _openPerson(PersonCredit p) {
+    unawaited(_logic?.selectResult());
     _cancelVoiceIfActive();
+    final roleHint = p.role.isNotEmpty ? p.role : null;
     if (widget.onOpenPerson != null) {
-      widget.onOpenPerson!(p.id, name: p.name, roleHint: p.role);
+      widget.onOpenPerson!(p.id, name: p.name, roleHint: roleHint);
       return;
     }
-    _scope?.nav.push(EvTvPersonRoute(p.id, name: p.name, roleHint: p.role));
+    _scope?.nav.push(EvTvPersonRoute(p.id, name: p.name, roleHint: roleHint));
   }
 
   Future<void> _playBestMatch(MediaCard card) async {
     _cancelVoiceIfActive();
-    final data = _boundData;
+    final logic = _logic;
     final opener = _scope?.services.openPlayer;
     if (opener == null) {
       _openMedia(card);
       return;
     }
-    final searchGen = _searchGen;
-    final request = ++_playRequest;
-    setState(() {
-      _playingCardId = card.kind == MediaKind.series ? card.id : null;
-      _playError = null;
-    });
-    bool current() => mounted && request == _playRequest && searchGen == _searchGen && identical(data, _boundData);
+    if (logic == null) return;
+    final seq = ++_playSeq;
+    if (_openerPlayError != null) setState(() => _openerPlayError = null);
+    await logic.prepareBestMatch(card);
+    if (!mounted || !identical(logic, _logic) || seq != _playSeq) return;
+    final target = logic.takePlayTarget();
+    if (target == null) return;
     try {
-      var target = PlayTarget(itemId: card.id);
-      if (card.kind == MediaKind.series) {
-        if (data == null) return;
-        final detail = await data.detail(card.id);
-        if (!current()) return;
-        final episode = detail.resume?.target ?? detail.playTarget;
-        if (episode == null || episode.itemId == card.id) {
-          throw const EmbyViewFailure('没有可播放的分集。');
-        }
-        target = episode;
-      }
-      if (!mounted || !current()) return;
       await opener(context, target, art: card.art);
     } catch (error) {
-      if (current()) {
+      if (mounted && identical(logic, _logic) && seq == _playSeq) {
         setState(() {
-          _playError = error is EmbyViewFailure ? error.reason : '起播失败，请稍后重试。';
+          _openerPlayError = error is EmbyViewFailure ? error.reason : '起播失败，请稍后重试。';
         });
-      }
-    } finally {
-      if (mounted && request == _playRequest) {
-        setState(() => _playingCardId = null);
       }
     }
   }
@@ -642,7 +465,7 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
         _landingRails[0].focusRemembered();
         return;
       }
-      if (_landingError != null && evTvFocusUsable(_retryFocus)) {
+      if (_state.landingError != null && evTvFocusUsable(_retryFocus)) {
         _retryFocus.requestFocus();
       }
       return;
@@ -651,11 +474,11 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
   }
 
   void _focusFirstQueryResult() {
-    if (_searchError != null && _results == null) {
+    if (_state.searchError != null && _state.results == null) {
       if (evTvFocusUsable(_retryFocus)) _retryFocus.requestFocus();
       return;
     }
-    final res = _results;
+    final res = _state.results;
     if (res == null) return;
     if (res.bestMatch != null && evTvFocusUsable(_topPlayFocus)) {
       _topPlayFocus.requestFocus();
@@ -669,7 +492,7 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
         return;
       }
     }
-    if (_peopleResults.isNotEmpty) {
+    if (_state.people.isNotEmpty) {
       _peopleRail.focusRemembered();
       return;
     }
@@ -694,7 +517,7 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
         return;
       }
     }
-    if (_results?.bestMatch != null && evTvFocusUsable(_topPlayFocus)) {
+    if (_state.results?.bestMatch != null && evTvFocusUsable(_topPlayFocus)) {
       _topPlayFocus.requestFocus();
       return;
     }
@@ -718,12 +541,12 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
         return;
       }
     }
-    if (_peopleResults.isNotEmpty) {
+    if (_state.people.isNotEmpty) {
       _peopleRail.focusRemembered();
     }
   }
 
-  bool _groupHasMore(SearchGroup g) => g.items.length < g.total && (g.nextOffset ?? _results?.nextOffset) != null;
+  bool _groupHasMore(SearchGroup g) => g.items.length < g.total && (g.nextOffset ?? _state.results?.nextOffset) != null;
 
   void _ensureVisible(FocusNode node) {
     final ctx = node.context;
@@ -746,7 +569,9 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
 
   @override
   void dispose() {
-    _debounceTimer?.cancel();
+    _logic
+      ?..removeListener(_onLogicChanged)
+      ..dispose();
     _cancelVoiceIfActive();
     _scope?.nav.removeListener(_onNavChanged);
     _queryCtrl
@@ -783,60 +608,67 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvTvScale.of(context), scope = EvTvScope.of(context);
     final bg = theme.bg;
-    return ColoredBox(
-      key: const Key('ev_tv_search_page'),
-      color: bg,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (_backdrop?.layers.isNotEmpty == true)
-            RepaintBoundary(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  ClipRect(
-                    child: Transform.scale(
-                      scale: 1.08,
-                      child: EvTvArtwork(
-                        plan: _backdrop!,
-                        physicalWidthOverride: 64,
-                        overrideFit: BoxFit.cover,
-                        showFallbackTitle: false,
-                        deferDuringFastScroll: false,
+    final logic = _logic!;
+    return ListenableBuilder(
+      listenable: logic,
+      builder: (context, _) {
+        final state = logic.state;
+        return ColoredBox(
+          key: const Key('ev_tv_search_page'),
+          color: bg,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (_backdrop?.layers.isNotEmpty == true)
+                RepaintBoundary(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ClipRect(
+                        child: Transform.scale(
+                          scale: 1.08,
+                          child: EvTvArtwork(
+                            plan: _backdrop!,
+                            physicalWidthOverride: 64,
+                            overrideFit: BoxFit.cover,
+                            showFallbackTitle: false,
+                            deferDuringFastScroll: false,
+                          ),
+                        ),
                       ),
-                    ),
+                      ColoredBox(color: bg.withValues(alpha: theme.isPaper ? 0.88 : 0.76)),
+                    ],
                   ),
-                  ColoredBox(color: bg.withValues(alpha: theme.isPaper ? 0.88 : 0.76)),
-                ],
+                ),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    stops: const [0.0, 0.38, 0.78],
+                    colors: [bg, bg.withValues(alpha: 0.92), bg.withValues(alpha: 0.0)],
+                  ),
+                ),
               ),
-            ),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.bottomCenter,
-                end: Alignment.topCenter,
-                stops: const [0.0, 0.38, 0.78],
-                colors: [bg, bg.withValues(alpha: 0.92), bg.withValues(alpha: 0.0)],
+              ScrollConfiguration(
+                behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+                child: SingleChildScrollView(
+                  key: const Key('ev_tv_search_scroller'),
+                  controller: _scrollController,
+                  padding: EdgeInsets.only(top: scale.dp(152), bottom: scale.dp(88)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _buildSearchBar(theme, scale, scope),
+                      _hasQuery ? _buildResultsArea(theme, scale, scope, state) : _buildLandingArea(theme, scale, scope, state),
+                    ],
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
-          ScrollConfiguration(
-            behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-            child: SingleChildScrollView(
-              key: const Key('ev_tv_search_scroller'),
-              controller: _scrollController,
-              padding: EdgeInsets.only(top: scale.dp(152), bottom: scale.dp(88)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _buildSearchBar(theme, scale, scope),
-                  _hasQuery ? _buildResultsArea(theme, scale, scope) : _buildLandingArea(theme, scale, scope),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -855,26 +687,27 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
     onActivity: scope.reportActivity,
   );
 
-  Widget _buildLandingArea(EvTheme theme, EvTvScale scale, EvTvScope scope) {
-    if (_loadingLanding && _landing == null) {
+  Widget _buildLandingArea(EvTheme theme, EvTvScale scale, EvTvScope scope, SearchState state) {
+    if (state.loadingLanding && state.landing == null) {
       return _buildPosterShelfSkeleton(theme, scale, key: const Key('ev_tv_search_landing_skeleton'));
     }
-    if (_landingError != null && _landing == null) {
+    if (state.landingError != null && state.landing == null) {
+      const title = '无法加载推荐内容，请重试。';
       return _buildStateMessage(
         theme,
         scale,
         scope,
         key: const Key('ev_tv_search_landing_error'),
         icon: EvIcons.nowifi,
-        title: '无法加载推荐内容，请重试。',
-        description: _landingError!,
+        title: title,
+        description: state.landingError == title ? '检查服务器连接后重试' : state.landingError!,
         actionKey: const Key('ev_tv_search_retry_btn'),
         actionLabel: '重试',
         actionFocusNode: _retryFocus,
         onAction: () => unawaited(_loadLanding()),
       );
     }
-    final landing = _landing;
+    final landing = state.landing;
     if (landing == null) return const SizedBox.shrink();
 
     final recent = landing.recentTerms;
@@ -1032,8 +865,8 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
     );
   }
 
-  Widget _buildResultsArea(EvTheme theme, EvTvScale scale, EvTvScope scope) {
-    if (_searching && _results == null) {
+  Widget _buildResultsArea(EvTheme theme, EvTvScale scale, EvTvScope scope, SearchState state) {
+    if (state.searching && state.results == null) {
       return Column(
         key: const Key('ev_tv_search_loading'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1041,40 +874,41 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
           Padding(
             padding: EdgeInsets.only(top: scale.dp(44)),
             child: Center(
-              child: Text('正在搜索“$_activeQuery”…', style: theme.bodyStyle(scale.type.body, color: theme.ink3)),
+              child: Text('正在搜索“${state.activeQuery}”…', style: theme.bodyStyle(scale.type.body, color: theme.ink3)),
             ),
           ),
           _buildPosterShelfSkeleton(theme, scale),
         ],
       );
     }
-    if (_searchError != null && _results == null) {
+    if (state.searchError != null && state.results == null) {
+      const title = '搜索失败，请重试。';
       return _buildStateMessage(
         theme,
         scale,
         scope,
         key: const Key('ev_tv_search_error'),
         icon: EvIcons.nowifi,
-        title: '搜索失败，请重试。',
-        description: _searchError!,
+        title: title,
+        description: state.searchError == title ? '检查服务器连接后重试' : state.searchError!,
         actionKey: const Key('ev_tv_search_retry_btn'),
         actionLabel: '重试',
         actionFocusNode: _retryFocus,
-        onAction: () => unawaited(_executeSearch(_activeQuery, focusFirstResult: true)),
+        onAction: () => unawaited(_submitSearch(state.activeQuery, recordHistory: false, focusFirstResult: true)),
       );
     }
-    final res = _results;
+    final res = state.results;
     if (res == null) return const SizedBox.shrink();
 
     final groups = _mediaGroups;
-    if (res.bestMatch == null && groups.isEmpty && _peopleResults.isEmpty) {
+    if (res.bestMatch == null && groups.isEmpty && state.people.isEmpty) {
       return _buildStateMessage(
         theme,
         scale,
         scope,
         key: const Key('ev_tv_empty_state'),
         icon: EvIcons.illEmpty,
-        title: '没有找到“$_activeQuery”',
+        title: '没有找到“${state.activeQuery}”',
         description: '换个片名、原名或演员试试',
         actionKey: const Key('ev_tv_search_empty_action'),
         actionLabel: '重新搜索',
@@ -1093,11 +927,11 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
             padding: EdgeInsets.symmetric(horizontal: scale.safeHorizontal),
             child: EvTvSearchTopMatch(
               card: res.bestMatch!,
-              query: _activeQuery,
+              query: state.activeQuery,
               playFocusNode: _topPlayFocus,
               detailFocusNode: _topDetailFocus,
-              playing: _playingCardId == res.bestMatch!.id,
-              playError: _playError,
+              playing: state.playingCardId == res.bestMatch!.id,
+              playError: state.playError ?? _openerPlayError,
               onPlay: () => unawaited(_playBestMatch(res.bestMatch!)),
               onOpenDetail: () => _openMedia(res.bestMatch!),
               onActivity: scope.reportActivity,
@@ -1108,7 +942,7 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
                   if (nodes.isNotEmpty && evTvFocusUsable(nodes.first)) {
                     nodes.first.requestFocus();
                   }
-                } else if (_peopleResults.isNotEmpty) {
+                } else if (state.people.isNotEmpty) {
                   _peopleRail.focusRemembered();
                 }
               },
@@ -1117,11 +951,11 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
         ],
         for (var gIdx = 0; gIdx < groups.length; gIdx++) ...[
           _buildSectionHeading(theme, scale, groups[gIdx].name, count: groups[gIdx].total),
-          _buildGroupGrid(theme, scale, scope, groups[gIdx], gIdx, groups),
+          _buildGroupGrid(theme, scale, scope, state, groups[gIdx], gIdx, groups),
         ],
-        if (_peopleResults.isNotEmpty) ...[
-          _buildSectionHeading(theme, scale, '人物', count: _peopleResults.length),
-          _buildPeopleRow(scale, scope, groups),
+        if (state.people.isNotEmpty) ...[
+          _buildSectionHeading(theme, scale, '人物', count: state.people.length),
+          _buildPeopleRow(scale, scope, state, groups),
         ],
       ],
     );
@@ -1151,6 +985,7 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
     EvTheme theme,
     EvTvScale scale,
     EvTvScope scope,
+    SearchState state,
     SearchGroup group,
     int groupIndex,
     List<SearchGroup> allGroups,
@@ -1158,8 +993,8 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
     final nodes = _nodesForGroup(group.libraryId, group.items.length);
     final totalRows = (group.items.length / _gridCols).ceil();
     final hasMore = _groupHasMore(group);
-    final nextOffset = group.nextOffset ?? _results?.nextOffset;
-    final moreBusy = _loadingMoreGroupId == group.libraryId;
+    final nextOffset = group.nextOffset ?? state.results?.nextOffset;
+    final moreBusy = state.loadingMore && _loadingMoreGroupId == group.libraryId;
 
     return Padding(
       key: Key('ev_tv_search_group_${group.libraryId}'),
@@ -1263,10 +1098,10 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
     );
   }
 
-  Widget _buildPeopleRow(EvTvScale scale, EvTvScope scope, List<SearchGroup> groups) => EvTvHorizontalRail(
+  Widget _buildPeopleRow(EvTvScale scale, EvTvScope scope, SearchState state, List<SearchGroup> groups) => EvTvHorizontalRail(
     key: const Key('ev_tv_search_rail_people'),
     controller: _peopleRail,
-    itemCount: _peopleResults.length,
+    itemCount: state.people.length,
     itemExtent: scale.dp(152),
     itemSpacing: scale.dp(32),
     height: scale.dp(270),
@@ -1286,18 +1121,18 @@ class _EvTvSearchPageState extends State<EvTvSearchPage> {
           return;
         }
       }
-      if (_results?.bestMatch != null && evTvFocusUsable(_topPlayFocus)) {
+      if (state.results?.bestMatch != null && evTvFocusUsable(_topPlayFocus)) {
         _topPlayFocus.requestFocus();
         return;
       }
       _focusSearchField();
     },
     itemBuilder: (_, i, node, _) {
-      final p = _peopleResults[i];
+      final p = state.people[i];
       return EvTvPersonCard(
         key: Key('ev_tv_search_person_${p.id}'),
         name: p.name,
-        role: p.subtitle,
+        role: _personSubtitle(p),
         avatar: p.avatar,
         focusNode: node,
         onActivity: scope.reportActivity,

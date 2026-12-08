@@ -753,6 +753,85 @@ void main() {
       }
     }
   });
+
+  testWidgets('regression: add-user form cancel and Escape clear password while keeping username', (tester) async {
+    final prefs = _FakePreferences();
+    final accounts = _FakeAccounts();
+    addTearDown(() async {
+      await prefs.close();
+      await accounts.close();
+    });
+
+    await _pumpUsersPage(tester, accounts: accounts, prefs: prefs);
+
+    // Open add-user form, enter username and password, then click Cancel.
+    await tester.tap(find.byKey(const Key('ev_users_add_btn')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const Key('ev_users_username_field')),
+        matching: find.byType(EditableText),
+      ),
+      'alice',
+    );
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const Key('ev_users_password_field')),
+        matching: find.byType(EditableText),
+      ),
+      'secret-1',
+    );
+    await tester.tap(find.byKey(const Key('ev_users_form_cancel_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_users_signin_form')), findsNothing);
+
+    // Reopen add-user form: username is preserved, password is cleared.
+    await tester.tap(find.byKey(const Key('ev_users_add_btn')));
+    await tester.pumpAndSettle();
+    var userEditable = tester.widget<EditableText>(
+      find.descendant(
+        of: find.byKey(const Key('ev_users_username_field')),
+        matching: find.byType(EditableText),
+      ),
+    );
+    var passEditable = tester.widget<EditableText>(
+      find.descendant(
+        of: find.byKey(const Key('ev_users_password_field')),
+        matching: find.byType(EditableText),
+      ),
+    );
+    expect(userEditable.controller.text, 'alice');
+    expect(passEditable.controller.text, isEmpty);
+
+    // Enter password again and dismiss with Escape: username still preserved, password cleared.
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const Key('ev_users_password_field')),
+        matching: find.byType(EditableText),
+      ),
+      'secret-2',
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_users_signin_form')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('ev_users_add_btn')));
+    await tester.pumpAndSettle();
+    userEditable = tester.widget<EditableText>(
+      find.descendant(
+        of: find.byKey(const Key('ev_users_username_field')),
+        matching: find.byType(EditableText),
+      ),
+    );
+    passEditable = tester.widget<EditableText>(
+      find.descendant(
+        of: find.byKey(const Key('ev_users_password_field')),
+        matching: find.byType(EditableText),
+      ),
+    );
+    expect(userEditable.controller.text, 'alice');
+    expect(passEditable.controller.text, isEmpty);
+  });
 }
 
 class _FailingAvatarProvider extends ImageProvider<_FailingAvatarProvider> {

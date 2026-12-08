@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/qa/tv_qa_logic.dart';
 import 'package:moonfin/embyview/ui/shell/ev_player.dart';
 import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_page.dart';
 import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_surface.dart';
@@ -151,13 +152,8 @@ abstract final class EvTvQa {
     final itemId = run.launch.itemId;
     if (start.isPlayback) {
       MediaCard? detailCard;
-      if (itemId != null && itemId.isNotEmpty && services.data != null) {
-        try {
-          final detail = await services.data!.detail(itemId).timeout(const Duration(seconds: 2));
-          detailCard = detail.card;
-        } catch (_) {
-          // Offline / timeout (e.g. A6): continue without detail metadata so error card opens normally.
-        }
+      if (itemId != null && itemId.isNotEmpty) {
+        detailCard = await TvQaLogic(services: services).prefetchPlaybackItem(itemId);
         if (run.ended || !context.mounted) return;
       }
       if (detailCard != null) {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -5,11 +6,11 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart' show Tooltip;
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/learning/learning_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_popovers.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_scrub_bar.dart';
-import 'package:moonfin/embyview/ui/player/learning/ev_learning_controller.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_download_speed_overlays.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
@@ -53,6 +54,7 @@ class EvPlayerControls extends StatefulWidget {
     this.onToggleSheetTab,
     this.onTogglePopover,
     this.learningController,
+    this.shortcuts = const ShortcutBindings.defaults(),
     this.onToggleLearning,
     this.vocabCount = 0,
     this.onOpenVocab,
@@ -90,7 +92,8 @@ class EvPlayerControls extends StatefulWidget {
   final VoidCallback? onToggleLock, onToggleStats, onToggleInfo;
   final ValueChanged<String>? onToggleSheetTab;
   final ValueChanged<EvPlayerPopoverKind>? onTogglePopover;
-  final EvLearningController? learningController;
+  final LearningLogic? learningController;
+  final ShortcutBindings shortcuts;
   final VoidCallback? onToggleLearning;
   final int vocabCount;
   final VoidCallback? onOpenVocab;
@@ -585,10 +588,11 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
     EvTheme t,
     EvScale s,
     EvPanelPalette pal,
-    EvLearningController ctrl,
+    LearningLogic ctrl,
     ShortcutBindings sc,
   ) {
-    final maskSecondary = switch (ctrl.maskMode) {
+    final st = ctrl.state;
+    final maskSecondary = switch (st.maskMode) {
       LearningMaskMode.bilingual => null,
       LearningMaskMode.foreignOnly => '译文',
       LearningMaskMode.blind => '盲听',
@@ -610,7 +614,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
             tooltip: sc.tooltipDotKey('句末自动暂停', ShortcutAction.learningAutoPause),
             icon: EvIcons.endpause,
             text: '句末停',
-            active: ctrl.autoPause,
+            active: st.autoPause,
             onTap: ctrl.toggleAutoPause,
           ),
           _chipBtn(
@@ -623,7 +627,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
             icon: EvIcons.mask,
             text: '遮罩',
             text2: maskSecondary,
-            active: ctrl.maskMode != LearningMaskMode.bilingual,
+            active: st.maskMode != LearningMaskMode.bilingual,
             onTap: ctrl.cycleMaskMode,
           ),
           _chipBtn(
@@ -635,10 +639,10 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
             tooltip: sc.tooltipDotKey('偷看译文', ShortcutAction.learningPeek),
             icon: EvIcons.eye,
             text: '偷看',
-            active: ctrl.peeking,
+            active: st.peeking,
             onTap: () {
-              if (ctrl.maskMode == LearningMaskMode.bilingual) {
-                ctrl.handlePeekKeyDown();
+              if (st.maskMode == LearningMaskMode.bilingual) {
+                ctrl.beginPeek();
               } else {
                 ctrl.togglePeeking();
               }
@@ -672,8 +676,9 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
     final t = EvTheme.of(context), s = EvScale.of(context), pal = EvPanelPalette.of(t);
     final snap = widget.snapshot;
     final ctrl = widget.learningController;
-    final isLearning = ctrl?.enabled == true;
-    final sc = ctrl?.shortcuts ?? const ShortcutBindings.defaults();
+    final learnState = ctrl?.state;
+    final isLearning = learnState?.enabled == true;
+    final sc = widget.shortcuts;
 
     final epCode = evFormatSeasonEpisodeCode(snap.item, snap.target);
     final chInfo = evActiveChapterInfo(snap.chapters, snap.position);
@@ -772,7 +777,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                         bufferedUntil: snap.bufferedUntil,
                         chapters: snap.chapters,
                         aiRun: widget.aiRun,
-                        loopRange: ctrl?.loopRange,
+                        loopRange: learnState?.loopRange,
                         flashAuroraTip: widget.flashAuroraTip,
                         visible: widget.visible,
                         generation: snap.generation,
@@ -836,7 +841,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                             label: '上一句',
                                             tooltip: sc.tooltipDotKey('上一句', ShortcutAction.previousCue),
                                             icon: EvIcons.prev,
-                                            onTap: ctrl.jumpPreviousCue,
+                                            onTap: () => unawaited(ctrl.jumpPreviousCue()),
                                           ),
                                           _playBtn(
                                             s,
@@ -851,7 +856,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                             label: '下一句',
                                             tooltip: sc.tooltipDotKey('下一句', ShortcutAction.nextCue),
                                             icon: EvIcons.next,
-                                            onTap: ctrl.jumpNextCue,
+                                            onTap: () => unawaited(ctrl.jumpNextCue()),
                                           ),
                                           _iconBtn(
                                             s,
@@ -860,7 +865,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
                                             label: '单句复读',
                                             tooltip: sc.tooltipDotKey('单句复读', ShortcutAction.learningLoopCue),
                                             icon: EvIcons.repeat,
-                                            accentOn: ctrl.loopingCue != null,
+                                            accentOn: learnState?.loopingCue != null,
                                             onTap: ctrl.toggleLoopCurrent,
                                           ),
                                         ],

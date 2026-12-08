@@ -3,10 +3,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/person/person_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_widgets.dart';
-
-enum _PersonWorkSort { year, score }
 
 /// Actor / director / crew detail page mirroring `vPerson` in `.spec/mockups/proto.js`.
 class EvPersonPage extends StatefulWidget {
@@ -38,18 +37,11 @@ class EvPersonPage extends StatefulWidget {
 class _EvPersonPageState extends State<EvPersonPage> {
   final _scroll = ScrollController();
   EvScope? _scope;
-  EmbyViewData? _attachedData;
-  String? _attachedSessionId;
-  int _loadToken = 0;
-  bool _loading = true;
+  EmbyViewServices? _attachedServices;
+  PersonLogic? _logic;
+  PersonDetail? _lastAppliedBackdropPerson;
   bool _bioExpanded = false;
   bool _portraitFailed = false;
-  Object? _error;
-  PersonDetail? _person;
-
-  /// `'all'`, `'tv'`, or a [PersonWorkRole.name].
-  String _filter = 'all';
-  _PersonWorkSort _sort = _PersonWorkSort.year;
   Timer? _previewTimer;
 
   @override
@@ -58,18 +50,50 @@ class _EvPersonPageState extends State<EvPersonPage> {
     _scroll.addListener(_onScroll);
   }
 
+  void _attachLogic(EmbyViewServices services) {
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
+    _lastAppliedBackdropPerson = null;
+    _previewTimer?.cancel();
+    _bioExpanded = false;
+    _portraitFailed = false;
+    final logic = PersonLogic(
+      services: services,
+      personId: widget.personId,
+      name: widget.personName,
+      roleHint: widget.roleHint,
+      sourceItem: widget.sourceItem,
+    );
+    logic.addListener(_onLogicChanged);
+    _logic = logic;
+    unawaited(logic.load());
+  }
+
+  void _onLogicChanged() {
+    final person = _logic?.state.person;
+    if (person != null && !identical(_lastAppliedBackdropPerson, person)) {
+      _lastAppliedBackdropPerson = person;
+      _previewTimer?.cancel();
+      _applyTopBackdrop(person);
+    }
+  }
+
+  void _retryLoad() {
+    _previewTimer?.cancel();
+    _lastAppliedBackdropPerson = null;
+    _bioExpanded = false;
+    _portraitFailed = false;
+    unawaited(_logic?.load());
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = EvScope.of(context);
-    final changed =
-        _scope == null ||
-        !identical(_attachedData, scope.services.data) ||
-        _attachedSessionId != scope.services.sessionId;
+    final changed = _scope == null || !identical(_attachedServices, scope.services);
     _scope = scope;
     if (!changed) return;
-    _attachedData = scope.services.data;
-    _attachedSessionId = scope.services.sessionId;
+    _attachedServices = scope.services;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       scope.shell.updateChrome(
@@ -87,55 +111,16 @@ class _EvPersonPageState extends State<EvPersonPage> {
         ..setVeilLifted(false)
         ..clearPreviewBackdrop();
     });
-    unawaited(_load());
+    _attachLogic(scope.services);
   }
 
   @override
   void didUpdateWidget(EvPersonPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.personId == widget.personId) return;
-    _previewTimer?.cancel();
-    _filter = 'all';
-    _sort = _PersonWorkSort.year;
-    _bioExpanded = false;
-    _portraitFailed = false;
     if (_scroll.hasClients && _scroll.offset != 0) _scroll.jumpTo(0);
-    unawaited(_load());
-  }
-
-  Future<void> _load() async {
-    final scope = _scope, data = scope?.services.data, id = widget.personId, token = ++_loadToken;
-    _previewTimer?.cancel();
-    _filter = 'all';
-    _sort = _PersonWorkSort.year;
-    _bioExpanded = false;
-    _portraitFailed = false;
-    if (scope == null || data == null) {
-      if (mounted) setState(() { _loading = false; _error = null; });
-      return;
-    }
-    if (mounted) setState(() { _loading = true; _error = null; _person = null; });
-    try {
-      final loaded = await data.person(
-        id,
-        name: widget.personName,
-        roleHint: widget.roleHint,
-        sourceItem: widget.sourceItem,
-      );
-      if (!mounted || token != _loadToken) return;
-      setState(() {
-        _person = loaded;
-        _loading = false;
-        _error = null;
-      });
-      _applyTopBackdrop(loaded);
-    } catch (e) {
-      if (!mounted || token != _loadToken) return;
-      setState(() {
-        _error = e;
-        _loading = false;
-      });
-    }
+    final services = _attachedServices;
+    if (services != null) _attachLogic(services);
   }
 
   void _applyTopBackdrop(PersonDetail person) {
@@ -205,6 +190,8 @@ class _EvPersonPageState extends State<EvPersonPage> {
 
   @override
   void dispose() {
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
     _previewTimer?.cancel();
     _scroll
       ..removeListener(_onScroll)
@@ -215,20 +202,25 @@ class _EvPersonPageState extends State<EvPersonPage> {
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context);
+    final logic = _logic!;
     return ScrollConfiguration(
       key: const Key('ev_person_page'),
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
       child: SingleChildScrollView(
         key: const Key('ev_person_scroller'),
         controller: _scroll,
-        child: _buildBody(t, s),
+        child: ListenableBuilder(
+          listenable: logic,
+          builder: (_, _) => _buildBody(t, s, logic.state),
+        ),
       ),
     );
   }
 
-  Widget _buildBody(EvTheme t, EvScale s) {
-    final p = _person;
-    if (_error != null && p == null) {
+  Widget _buildBody(EvTheme t, EvScale s, PersonState state) {
+    final p = state.person;
+    final error = state.error;
+    if (error != null && p == null) {
       return SizedBox(
         height: math.max(0.0, s.vh(100)),
         child: Center(
@@ -241,7 +233,7 @@ class _EvPersonPageState extends State<EvPersonPage> {
                 Text('无法加载人物资料', style: t.shelfStyle(s.font(1.5))),
                 SizedBox(height: s.rem(0.75)),
                 Text(
-                  _error is EmbyViewFailure ? (_error as EmbyViewFailure).reason : '$_error',
+                  error is EmbyViewFailure ? error.reason : '$error',
                   style: t.bodyStyle(s.font(0.9375), color: t.ink3),
                   textAlign: TextAlign.center,
                 ),
@@ -250,7 +242,7 @@ class _EvPersonPageState extends State<EvPersonPage> {
                   key: const Key('ev_person_retry_btn'),
                   label: '重试',
                   small: true,
-                  onPressed: () => unawaited(_load()),
+                  onPressed: _retryLoad,
                 ),
               ],
             ),
@@ -258,7 +250,7 @@ class _EvPersonPageState extends State<EvPersonPage> {
         ),
       );
     }
-    if (_loading && p == null) {
+    if (state.loading && p == null) {
       return Column(
         key: const Key('ev_person_loading'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -279,7 +271,7 @@ class _EvPersonPageState extends State<EvPersonPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildHeader(t, s, p),
-        _buildWorksSection(t, s, p),
+        _buildWorksSection(t, s, state, p),
       ],
     );
   }
@@ -498,28 +490,14 @@ class _EvPersonPageState extends State<EvPersonPage> {
     );
   }
 
-  Widget _buildWorksSection(EvTheme t, EvScale s, PersonDetail p) {
+  Widget _buildWorksSection(EvTheme t, EvScale s, PersonState state, PersonDetail p) {
     final works = p.works;
     final kinds = personWorkFilterKinds(works);
     final hasSeries =
         works.any((w) => w.card.kind == MediaKind.series) &&
         works.any((w) => w.card.kind != MediaKind.series);
-    final activeRole = PersonWorkRole.values.where((r) => r.name == _filter).firstOrNull;
-
-    var filtered = works.where((w) {
-      if (_filter == 'all') return true;
-      if (_filter == 'tv') return w.card.kind == MediaKind.series;
-      return activeRole != null && w.hasRole(activeRole);
-    }).toList();
-    filtered.sort((a, b) {
-      if (_sort == _PersonWorkSort.score) {
-        final sc = (b.card.score ?? 0).compareTo(a.card.score ?? 0);
-        if (sc != 0) return sc;
-      }
-      final yr = (b.card.year ?? 0).compareTo(a.card.year ?? 0);
-      if (yr != 0) return yr;
-      return a.card.title.compareTo(b.card.title);
-    });
+    final activeRole = PersonWorkRole.values.where((r) => r.name == state.filter).firstOrNull;
+    final filtered = state.works;
 
     return Padding(
       key: const Key('ev_person_works'),
@@ -562,8 +540,8 @@ class _EvPersonPageState extends State<EvPersonPage> {
                           key: const Key('ev_person_filter_all'),
                           label: '全部',
                           count: works.length,
-                          selected: _filter == 'all',
-                          onTap: () => setState(() => _filter = 'all'),
+                          selected: state.filter == 'all',
+                          onTap: () => _logic?.setFilter('all'),
                         ),
                         if (kinds.length > 1)
                           for (final k in kinds)
@@ -571,31 +549,31 @@ class _EvPersonPageState extends State<EvPersonPage> {
                               key: Key('ev_person_filter_${k.name}'),
                               label: personRoleFilterLabel(k),
                               count: works.where((w) => w.hasRole(k)).length,
-                              selected: _filter == k.name,
-                              onTap: () => setState(() => _filter = k.name),
+                              selected: state.filter == k.name,
+                              onTap: () => _logic?.setFilter(k.name),
                             ),
                         if (hasSeries)
                           EvSettingsChip(
                             key: const Key('ev_person_filter_tv'),
                             label: '剧集',
                             count: works.where((w) => w.card.kind == MediaKind.series).length,
-                            selected: _filter == 'tv',
-                            onTap: () => setState(() => _filter = 'tv'),
+                            selected: state.filter == 'tv',
+                            onTap: () => _logic?.setFilter('tv'),
                           ),
                       ],
                     ),
-                    EvSegmentedControl<_PersonWorkSort>(
-                      value: _sort,
-                      onChanged: (v) => setState(() => _sort = v),
+                    EvSegmentedControl<PersonSort>(
+                      value: state.sort,
+                      onChanged: (v) => _logic?.setSort(v),
                       options: const [
                         EvSegmentOption(
                           key: Key('ev_person_sort_year'),
-                          value: _PersonWorkSort.year,
+                          value: PersonSort.year,
                           label: '按年份',
                         ),
                         EvSegmentOption(
                           key: Key('ev_person_sort_score'),
-                          value: _PersonWorkSort.score,
+                          value: PersonSort.score,
                           label: '按评分',
                         ),
                       ],

@@ -505,4 +505,53 @@ void main() {
     await logic.loadEpisodeAvailability('e1', force: true);
     expect(subtitles.calls.length, calls + 1);
   });
+
+  test('optional switches skip safe stills and per-episode subtitle availability queries', () async {
+    logic.dispose();
+    disposed = true;
+    final tvLogic = DetailLogic(
+      itemId: 'root',
+      fetchSafeStills: false,
+      fetchEpisodeAvailability: false,
+      services: EmbyViewServices(
+        preferences: _Prefs(),
+        accounts: _Accounts(),
+        data: data,
+        playbackEvents: events,
+        playback: playback,
+        subtitles: subtitles,
+      ),
+    );
+    addTearDown(tvLogic.dispose);
+
+    await tvLogic.load();
+    await tvLogic.selectSeason(1);
+    await tvLogic.togglePlayed();
+    events.emit(const PlayTarget(itemId: 'root'));
+    await _settle();
+    await tvLogic.loadEpisodeAvailability('e1', force: true);
+
+    expect(data.stillCalls, 0);
+    expect(tvLogic.state.safeStills, isEmpty);
+    expect(subtitles.calls.where((id) => id != 'root'), isEmpty);
+    expect(tvLogic.state.episodeAvailability, isEmpty);
+  });
+
+  test('single version keeps its file audio label in the header quality', () async {
+    data.root = MediaDetail(
+      card: _card('root'),
+      versions: const [
+        MediaVersion(
+          id: 'only',
+          name: 'Only',
+          resolution: '4K',
+          audioLabel: 'DTS 5.1',
+        ),
+      ],
+    );
+    await logic.load();
+    expect(logic.activeVersion, isNull);
+    expect(logic.state.quality?.audioLabel, 'DTS 5.1');
+    expect(logic.state.quality?.resolution, '4K');
+  });
 }

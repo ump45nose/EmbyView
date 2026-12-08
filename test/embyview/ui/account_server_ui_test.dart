@@ -351,7 +351,7 @@ void main() {
             shell: shell,
             child: Center(
               child: EvAvatarMenu(
-                accounts: accounts,
+                services: services,
                 themeMode: themeMode,
                 onOpenLook: () => lookOpened++,
                 onManageZones: () {},
@@ -408,7 +408,7 @@ void main() {
             shell: shell,
             child: Center(
               child: EvAvatarMenu(
-                accounts: accounts,
+                services: services,
                 themeMode: ThemeMode.automatic,
                 onOpenLook: () => lookOpened++,
                 onManageZones: () {},

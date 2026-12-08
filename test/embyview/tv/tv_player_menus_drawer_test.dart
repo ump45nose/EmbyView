@@ -956,6 +956,79 @@ void main() {
       expect(find.byKey(const Key('ev_tv_person_modal_empty')), findsOneWidget);
       expect(find.text('片库中暂无其他参演作品'), findsOneWidget);
     });
+
+    testWidgets('cast drawer keeps focus across session ticks', (tester) async {
+      _configureTv(tester);
+      final data = _FakeData(personList: _manyPeople());
+      final prefs = _FakePrefs();
+      final accounts = _FakeAccounts();
+      final services = EmbyViewServices(preferences: prefs, accounts: accounts, data: data);
+      final session = _FakeSession(_movieSnap());
+      addTearDown(() async {
+        await session.close();
+        await prefs.close();
+        await accounts.close();
+      });
+
+      await tester.pumpWidget(_wrap(EvTvPlayerPage(
+        session: session,
+        services: services,
+        skipOpeningOverlay: true,
+        initialControlsVisible: false,
+      )));
+      await tester.pumpAndSettle();
+
+      final ctrl = tester.state<EvTvPlayerPageState>(find.byType(EvTvPlayerPage)).controller;
+      ctrl.open(const EvTvPlayerSurface.topDrawer(EvTvDrawerTab.cast));
+      await tester.pumpAndSettle();
+
+      for (var i = 0; i < 3; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+      }
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_cast_card_3');
+
+      session.emit(session._copyPhase(PlaybackPhase.playing));
+      await tester.pumpAndSettle();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_tv_cast_card_3');
+    });
+
+    testWidgets('episodes drawer keeps focus across session ticks', (tester) async {
+      _configureTv(tester);
+      final data = _FakeData(
+        seasonList: const [SeasonSummary(id: 'sea_2', name: '第 2 季', number: 2, total: 10)],
+        episodesBySeason: {'sea_2': _manyEpisodes()},
+      );
+      final prefs = _FakePrefs();
+      final accounts = _FakeAccounts();
+      final services = EmbyViewServices(preferences: prefs, accounts: accounts, data: data);
+      final session = _FakeSession(_seriesSnap());
+      addTearDown(() async {
+        await session.close();
+        await prefs.close();
+        await accounts.close();
+      });
+
+      await tester.pumpWidget(_wrap(EvTvPlayerPage(
+        session: session,
+        services: services,
+        skipOpeningOverlay: true,
+        initialControlsVisible: false,
+      )));
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 2; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+      }
+      final before = FocusManager.instance.primaryFocus?.debugLabel;
+
+      session.emit(session._copyPhase(PlaybackPhase.playing));
+      await tester.pumpAndSettle();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, before);
+    });
   });
 
   group('C5.3.4 — Typography gate & Dual-theme Paper deep-ink focus', () {

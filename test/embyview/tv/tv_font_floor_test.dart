@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/data/build_info.dart';
+import 'package:moonfin/embyview/logic/settings/settings_state.dart';
 import 'package:moonfin/embyview/ui/login/ev_login_models.dart';
 import 'package:moonfin/embyview/ui/tv/home/home.dart';
 import 'package:moonfin/embyview/ui/tv/kit/tv_kit.dart';
@@ -846,7 +848,16 @@ void main() {
       // 14. About pane with gamepad guide entry enabled
       await tester.pumpWidget(wrapTvPlayerTest(
         SingleChildScrollView(
-          child: EvTvAboutSettingsPane(showGamepadGuide: true, onOpenGamepadGuide: () {}),
+          child: EvTvAboutSettingsPane(
+            state: SettingsState(
+              prefs: const LocalPreferences(),
+              account: FakeTvAccounts().snapshot,
+              buildInfo: EvBuildInfo.current,
+              mediaStatus: const LocalPreferences().mediaFolder,
+            ),
+            showGamepadGuide: true,
+            onOpenGamepadGuide: () {},
+          ),
         ),
         themeMode: themeMode,
       ));

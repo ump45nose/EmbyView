@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/kit/tv_kit.dart';
@@ -11,15 +12,15 @@ import 'package:moonfin/embyview/ui/tv/settings/ev_tv_settings_widgets.dart';
 /// 1. Account & server pane (`account`), aligned with `b11-settings-account.png`.
 class EvTvAccountSettingsPane extends StatefulWidget {
   const EvTvAccountSettingsPane({
-    super.key, required this.services, required this.snapshot, required this.prefs, required this.visibleZoneCount, required this.onGuard,
+    super.key, required this.logic, this.voice, required this.snapshot, required this.prefs, required this.visibleZoneCount,
     required this.onOpenUsers, required this.onSignOut, required this.onSwitchServer, this.onFallbackFocus,
   });
 
-  final EmbyViewServices services;
+  final SettingsLogic logic;
+  final VoiceInput? voice;
   final AccountSnapshot snapshot;
   final LocalPreferences prefs;
   final int visibleZoneCount;
-  final EvTvSettingsGuard onGuard;
   final VoidCallback onOpenUsers, onSignOut, onSwitchServer;
   final VoidCallback? onFallbackFocus;
 
@@ -78,7 +79,7 @@ class _EvTvAccountSettingsPaneState extends State<EvTvAccountSettingsPane> {
     final key = '${snap.sessionId ?? ''}|${snap.current?.id ?? ''}|${snap.serverAddress ?? ''}';
     if (_probedSessionKey == key) return;
     _probedSessionKey = key;
-    unawaited(widget.services.accounts.retryConnection().catchError((_) {}));
+    unawaited(widget.logic.retryConnection(silent: true));
   }
 
   bool get _useB11VisualFallback {
@@ -86,13 +87,7 @@ class _EvTvAccountSettingsPaneState extends State<EvTvAccountSettingsPane> {
     return run != null && !run.ended && run.spec.visualOnly && run.launch.caseId == 'b11-settings-account';
   }
 
-  List<ServerAddressEntry> get _addresses {
-    if (widget.snapshot.addresses.isNotEmpty) return widget.snapshot.addresses;
-    final raw = widget.snapshot.serverAddress?.trim() ?? '';
-    return raw.isEmpty
-        ? const []
-        : [ServerAddressEntry(id: 'primary', url: raw, label: inferServerAddressLabel(raw), subtitle: inferServerAddressSubtitle(raw))];
-  }
+  List<ServerAddressEntry> get _addresses => widget.logic.state.addresses;
 
   List<ServerAddressEntry> get _displayedAddresses {
     final real = _addresses;
@@ -146,29 +141,23 @@ class _EvTvAccountSettingsPaneState extends State<EvTvAccountSettingsPane> {
 
   Future<void> _saveForm() async {
     if (_busy) return;
-    final parsed = parseEmbyServerAddress(_urlCtrl.text.trim());
-    if (parsed == null) {
-      setState(() => _formError = '请填写有效的服务器地址（如 http://nas.local:8096 或 https://emby.example.com）。');
-      return;
-    }
-    final url = parsed.toString();
-    final label = _labelCtrl.text.trim().isEmpty ? inferServerAddressLabel(url) : _labelCtrl.text.trim();
-    final subtitle = _subCtrl.text.trim().isEmpty ? inferServerAddressSubtitle(url) : _subCtrl.text.trim();
     final isAdd = _adding;
-    final entry = ServerAddressEntry(
-      id: isAdd ? 'addr_${DateTime.now().microsecondsSinceEpoch}' : _editingId!, url: url, label: label, subtitle: subtitle,
-    );
     setState(() {
       _busy = true;
       _formError = null;
     });
-    final ok = await widget.onGuard(
-      () => isAdd ? widget.services.accounts.addServerAddress(entry) : widget.services.accounts.updateServerAddress(entry),
-      successNotice: isAdd ? '已添加服务器地址' : '已更新服务器地址',
+    final ok = await widget.logic.saveAddress(
+      id: isAdd ? null : _editingId,
+      url: _urlCtrl.text,
+      label: _labelCtrl.text,
+      subtitle: _subCtrl.text,
     );
     if (!mounted) return;
+    final err = ok ? null : (widget.logic.state.error ?? '保存地址失败，请重试。');
+    if (!ok) widget.logic.clearNotice();
     setState(() {
       _busy = false;
+      _formError = err;
       if (ok) {
         _adding = false;
         _editingId = null;
@@ -183,16 +172,14 @@ class _EvTvAccountSettingsPaneState extends State<EvTvAccountSettingsPane> {
   Future<void> _moveAddress(int index, int delta) async {
     final list = _addresses, target = index + delta;
     if (_busy || index < 0 || index >= list.length || target < 0 || target >= list.length) return;
-    final ids = [for (final a in list) a.id];
-    ids.insert(target, ids.removeAt(index));
-    await widget.onGuard(() => widget.services.accounts.reorderServerAddresses(ids), successNotice: '已更新地址优先级');
+    await widget.logic.moveAddress(index, delta);
     _recoverFocus();
   }
 
   Future<void> _removeAddress(String id) async {
     if (_busy) return;
     setState(() => _busy = true);
-    final ok = await widget.onGuard(() => widget.services.accounts.removeServerAddress(id), successNotice: '已删除地址');
+    final ok = await widget.logic.removeAddress(id);
     if (!mounted) return;
     setState(() {
       _busy = false;
@@ -207,7 +194,7 @@ class _EvTvAccountSettingsPaneState extends State<EvTvAccountSettingsPane> {
       _busy = true;
       _confirmRemoveAccountId = null;
     });
-    await widget.onGuard(() => widget.services.accounts.removeLocalAccount(profileId), successNotice: '已移出本机账号');
+    await widget.logic.removeAccount(profileId);
     if (mounted) {
       setState(() => _busy = false);
       _recoverFocus();
@@ -220,7 +207,7 @@ class _EvTvAccountSettingsPaneState extends State<EvTvAccountSettingsPane> {
       _busy = true;
       _confirmRemoveServer = false;
     });
-    final ok = await widget.onGuard(() => widget.services.accounts.removeCurrentServer());
+    final ok = await widget.logic.removeServer();
     if (!mounted) return;
     setState(() => _busy = false);
     if (ok) {
@@ -254,16 +241,16 @@ class _EvTvAccountSettingsPaneState extends State<EvTvAccountSettingsPane> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           EvTvVoiceTextField(
-            key: const Key('ev_tv_settings_addr_url'), voice: widget.services.voice, controller: _urlCtrl, label: '服务器地址',
+            key: const Key('ev_tv_settings_addr_url'), voice: widget.voice, controller: _urlCtrl, label: '服务器地址',
             hintText: 'http://nas.local:8096 或 https://emby.example.com',
             onActivity: act,
           ), SizedBox(height: scale.dp(14)),
           EvTvVoiceTextField(
-            key: const Key('ev_tv_settings_addr_label'), voice: widget.services.voice, controller: _labelCtrl, label: '线路标签（可选）',
+            key: const Key('ev_tv_settings_addr_label'), voice: widget.voice, controller: _labelCtrl, label: '线路标签（可选）',
             hintText: '内网 / Tailscale / 远程', onActivity: act,
           ), SizedBox(height: scale.dp(14)),
           EvTvVoiceTextField(
-            key: const Key('ev_tv_settings_addr_sub'), voice: widget.services.voice, controller: _subCtrl, label: '备注（可选）',
+            key: const Key('ev_tv_settings_addr_sub'), voice: widget.voice, controller: _subCtrl, label: '备注（可选）',
             hintText: '在家时用 / 出门自动切换', onActivity: act,
           ),
           if (_formError != null) ...[
@@ -341,7 +328,7 @@ class _EvTvAccountSettingsPaneState extends State<EvTvAccountSettingsPane> {
                   SizedBox(width: scale.dp(16)),
                   EvTvButton.secondary(
                     key: const Key('ev_tv_settings_retry_conn_btn'), focusNode: _retryNode, icon: EvIcons.refresh, label: '重新测试连接', onActivity: act,
-                    onPressed: _busy ? null : () => unawaited(widget.onGuard(() => widget.services.accounts.retryConnection(), successNotice: '已重新检测服务器连接')),
+                    onPressed: _busy ? null : () => unawaited(widget.logic.retryConnection()),
                   ),
                 ],
               ),
@@ -377,9 +364,7 @@ class _EvTvAccountSettingsPaneState extends State<EvTvAccountSettingsPane> {
                                   ? null
                                   : (isQaMock
                                       ? () {}
-                                      : () => unawaited(
-                                          widget.onGuard(() => widget.services.accounts.activateServerAddress(a.id), successNotice: '已切换活跃地址'),
-                                        )),
+                                      : () => unawaited(widget.logic.activateAddress(a.id))),
                             ),
                           if (i > 0) ...[
                             SizedBox(width: scale.dp(10)),
@@ -424,9 +409,7 @@ class _EvTvAccountSettingsPaneState extends State<EvTvAccountSettingsPane> {
               key: const Key('ev_tv_settings_auto_switch_toggle'), title: '连不上时自动换下一个地址', subtitle: '按上面的顺序试；换地址时顶部提示一下',
               value: widget.prefs.autoSwitchServerAddress,
               onToggle: () => unawaited(
-                widget.onGuard(
-                  () => widget.services.preferences.update(widget.prefs.copyWith(autoSwitchServerAddress: !widget.prefs.autoSwitchServerAddress),),
-                ),
+                widget.logic.update((p) => p.copyWith(autoSwitchServerAddress: !p.autoSwitchServerAddress)),
               ),
             ),
           ],
@@ -469,9 +452,7 @@ class _EvTvAccountSettingsPaneState extends State<EvTvAccountSettingsPane> {
                             EvTvButton.secondary(
                               key: Key('ev_tv_settings_switch_profile_${p.id}'), label: '切换', onActivity: act, onPressed: _busy
                                   ? null
-                                  : () => unawaited(
-                                      widget.onGuard(() => widget.services.accounts.switchTo(p.id), successNotice: '已切换到 ${p.displayName}'),
-                                    ),
+                                  : () => unawaited(widget.logic.switchProfile(p.id)),
                             ), SizedBox(width: scale.dp(10)),
                             EvTvButton.secondary(
                               key: Key('ev_tv_settings_remove_btn_${p.id}'), label: '移出本机', onActivity: act,
@@ -489,9 +470,7 @@ class _EvTvAccountSettingsPaneState extends State<EvTvAccountSettingsPane> {
               key: const Key('ev_tv_settings_choose_user_toggle'), title: '启动时询问“谁在看”', subtitle: '多人共用这台电视时开启；关着就直接进上次的账号',
               value: widget.prefs.chooseUserOnStartup,
               onToggle: () => unawaited(
-                widget.onGuard(
-                  () => widget.services.preferences.update(widget.prefs.copyWith(chooseUserOnStartup: !widget.prefs.chooseUserOnStartup)),
-                ),
+                widget.logic.update((p) => p.copyWith(chooseUserOnStartup: !p.chooseUserOnStartup)),
               ),
             ),
           ],

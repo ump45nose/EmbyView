@@ -2,23 +2,23 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/kit/tv_kit.dart';
 import 'package:moonfin/embyview/ui/tv/settings/ev_tv_settings_widgets.dart';
 
 /// 4. Playback pane (`play`).
 class EvTvPlaySettingsPane extends StatelessWidget {
-  const EvTvPlaySettingsPane({super.key, required this.services, required this.prefs, required this.onGuard});
+  const EvTvPlaySettingsPane({super.key, required this.logic, required this.prefs});
 
   static const _mb64 = 64 * 1024 * 1024;
   static const _mb256 = 256 * 1024 * 1024;
   static const _gb1 = 1024 * 1024 * 1024;
 
-  final EmbyViewServices services;
+  final SettingsLogic logic;
   final LocalPreferences prefs;
-  final EvTvSettingsGuard onGuard;
 
-  void _update(LocalPreferences next) => unawaited(onGuard(() => services.preferences.update(next)));
+  void _update(LocalPreferences Function(LocalPreferences) patch) => unawaited(logic.update(patch));
 
   @override
   Widget build(BuildContext context) {
@@ -35,7 +35,7 @@ class EvTvPlaySettingsPane extends StatelessWidget {
             EvTvSettingsRow(
               title: '默认版本', subtitle: '一部片有多个版本、又没手动选过时用哪个',
               trailing: EvTvSettingsSegmented<DefaultVersionRule>(
-                value: prefs.defaultVersionRule, onChanged: (r) => _update(prefs.copyWith(defaultVersionRule: r)),
+                value: prefs.defaultVersionRule, onChanged: (r) => _update((p) => p.copyWith(defaultVersionRule: r)),
                 options: const [
                   EvTvSegmentOption(key: Key('ev_tv_ver_best'), value: DefaultVersionRule.bestQuality, label: '画质最高'),
                   EvTvSegmentOption(key: Key('ev_tv_ver_similar'), value: DefaultVersionRule.lastSimilar, label: '上次选的同类'),
@@ -46,7 +46,7 @@ class EvTvPlaySettingsPane extends StatelessWidget {
             EvTvSettingsToggleRow(
               key: const Key('ev_tv_play_external_warn'), title: '外网时高码率提示', subtitle: '不在家里的网络时，超过 40 Mbps 的版本先提示',
               value: prefs.warnHighBitrateOnExternalNetwork,
-              onToggle: () => _update(prefs.copyWith(warnHighBitrateOnExternalNetwork: !prefs.warnHighBitrateOnExternalNetwork)),
+              onToggle: () => _update((p) => p.copyWith(warnHighBitrateOnExternalNetwork: !p.warnHighBitrateOnExternalNetwork)),
             ),
           ],
         ),
@@ -55,12 +55,12 @@ class EvTvPlaySettingsPane extends StatelessWidget {
           children: [
             EvTvSettingsToggleRow(
               key: const Key('ev_tv_play_preresolve_115'), title: '115 起播预解析', subtitle: '进详情页时提前解析 115 直连地址，缩短开播等待', value: prefs.preResolve115,
-              onToggle: () => _update(prefs.copyWith(preResolve115: !prefs.preResolve115)),
+              onToggle: () => _update((p) => p.copyWith(preResolve115: !p.preResolve115)),
             ),
             EvTvSettingsRow(
               title: '预读缓存', subtitle: '拖动进度条后更快续上',
               trailing: EvTvSettingsSegmented<int>(
-                value: readAhead, onChanged: (v) => _update(prefs.copyWith(readAheadBytes: v)),
+                value: readAhead, onChanged: (v) => _update((p) => p.copyWith(readAheadBytes: v)),
                 options: const [
                   EvTvSegmentOption(key: Key('ev_tv_cache_64m'), value: _mb64, label: '64 MB'),
                   EvTvSegmentOption(key: Key('ev_tv_cache_256m'), value: _mb256, label: '256 MB'),
@@ -71,7 +71,7 @@ class EvTvPlaySettingsPane extends StatelessWidget {
             EvTvSettingsRow(
               title: '下载速度', subtitle: '在播放画面显示实时下载速度',
               trailing: EvTvSettingsSegmented<DownloadSpeedDisplayMode>(
-                value: prefs.downloadSpeedDisplay, onChanged: (m) => _update(prefs.copyWith(downloadSpeedDisplay: m)),
+                value: prefs.downloadSpeedDisplay, onChanged: (m) => _update((p) => p.copyWith(downloadSpeedDisplay: m)),
                 options: const [
                   EvTvSegmentOption(key: Key('ev_tv_speed_off'), value: DownloadSpeedDisplayMode.off, label: '关闭'),
                   EvTvSegmentOption(key: Key('ev_tv_speed_buffer'), value: DownloadSpeedDisplayMode.bufferingOnly, label: '仅缓冲时'),
@@ -87,7 +87,7 @@ class EvTvPlaySettingsPane extends StatelessWidget {
             EvTvSettingsRow(
               title: '帧率匹配', subtitle: '按片源帧率切换电视刷新率，退出播放后自动恢复',
               trailing: EvTvSettingsSegmented<FrameRateMode>(
-                value: prefs.frameRateMode, onChanged: (m) => _update(prefs.copyWith(frameRateMode: m)),
+                value: prefs.frameRateMode, onChanged: (m) => _update((p) => p.copyWith(frameRateMode: m)),
                 options: const [
                   EvTvSegmentOption(key: Key('ev_tv_fps_off'), value: FrameRateMode.off, label: '关闭'),
                   EvTvSegmentOption(key: Key('ev_tv_fps_auto'), value: FrameRateMode.auto, label: '自动'),
@@ -106,12 +106,12 @@ class EvTvPlaySettingsPane extends StatelessWidget {
               trailing: audio.isNotEmpty
                   ? EvTvButton.secondary(
                       key: const Key('ev_tv_audio_lang_clear'), label: '跟随默认', onActivity: act,
-                      onPressed: () => _update(prefs.copyWith(audioLanguages: const [])),
+                      onPressed: () => unawaited(logic.setLanguages(const [], subtitles: false)),
                     )
                   : evTvSettingsValueText(theme, scale, '跟随影片默认'),
               bottom: EvTvSettingsLanguageEditor(
                 keyPrefix: 'ev_tv_audio_lang', languages: audio, options: defaultAudioLanguageOptions, labelFor: audioLanguageLabel,
-                allowEmpty: true, onChanged: (next) => _update(prefs.copyWith(audioLanguages: next)),
+                allowEmpty: true, onChanged: (next) => unawaited(logic.setLanguages(next, subtitles: false)),
               ),
             ),
           ],
@@ -123,7 +123,7 @@ class EvTvPlaySettingsPane extends StatelessWidget {
             EvTvSettingsRow(title: '看完判定', subtitle: '播放到片尾字幕前标为已看', trailing: evTvSettingsValueText(theme, scale, '90%')),
             EvTvSettingsToggleRow(
               key: const Key('ev_tv_play_autoplay_next'), title: '片尾自动下一集', subtitle: '片尾倒计时结束后自动播放下一集', value: prefs.autoPlayNext,
-              onToggle: () => _update(prefs.copyWith(autoPlayNext: !prefs.autoPlayNext)),
+              onToggle: () => _update((p) => p.copyWith(autoPlayNext: !p.autoPlayNext)),
             ),
           ],
         ),
@@ -134,13 +134,12 @@ class EvTvPlaySettingsPane extends StatelessWidget {
 
 /// 5. Immersion pane (`immersion`).
 class EvTvImmersionSettingsPane extends StatelessWidget {
-  const EvTvImmersionSettingsPane({super.key, required this.services, required this.prefs, required this.onGuard});
+  const EvTvImmersionSettingsPane({super.key, required this.logic, required this.prefs});
 
-  final EmbyViewServices services;
+  final SettingsLogic logic;
   final LocalPreferences prefs;
-  final EvTvSettingsGuard onGuard;
 
-  void _update(LocalPreferences next) => unawaited(onGuard(() => services.preferences.update(next)));
+  void _update(LocalPreferences Function(LocalPreferences) patch) => unawaited(logic.update(patch));
 
   @override
   Widget build(BuildContext context) {
@@ -159,12 +158,12 @@ class EvTvImmersionSettingsPane extends StatelessWidget {
           children: [
             EvTvSettingsToggleRow(
               key: const Key('ev_tv_imm_bg_video'), title: '停留后播放背景视频', subtitle: '卡片选中停留后，背景淡入静音视频；没有视频时剧照慢速推拉', value: prefs.backgroundVideo,
-              onToggle: () => _update(prefs.copyWith(backgroundVideo: !prefs.backgroundVideo)),
+              onToggle: () => _update((p) => p.copyWith(backgroundVideo: !p.backgroundVideo)),
             ),
             EvTvSettingsRow(
               title: '停留时长',
               trailing: EvTvSettingsSegmented<int>(
-                value: bgDelayMs, onChanged: (ms) => _update(prefs.copyWith(backgroundVideoDelay: Duration(milliseconds: ms))),
+                value: bgDelayMs, onChanged: (ms) => _update((p) => p.copyWith(backgroundVideoDelay: Duration(milliseconds: ms))),
                 options: const [
                   EvTvSegmentOption(key: Key('ev_tv_imm_bg_1s'), value: 1000, label: '1 秒'),
                   EvTvSegmentOption(key: Key('ev_tv_imm_bg_17s'), value: 1700, label: '1.7 秒'),
@@ -175,7 +174,7 @@ class EvTvImmersionSettingsPane extends StatelessWidget {
             EvTvSettingsRow(
               title: '背景音乐', subtitle: '首页与分区页浏览时播放；无电影主题曲时自动回退预设音乐',
               trailing: EvTvSettingsSegmented<BrowseBgmMode>(
-                value: prefs.browseBgmMode, onChanged: (m) => _update(prefs.copyWith(browseBgmMode: m)),
+                value: prefs.browseBgmMode, onChanged: (m) => _update((p) => p.copyWith(browseBgmMode: m)),
                 options: const [
                   EvTvSegmentOption(key: Key('ev_tv_imm_bgm_off'), value: BrowseBgmMode.off, label: '关闭'),
                   EvTvSegmentOption(key: Key('ev_tv_imm_bgm_movie'), value: BrowseBgmMode.movieTheme, label: '电影主题曲'),
@@ -187,7 +186,7 @@ class EvTvImmersionSettingsPane extends StatelessWidget {
               EvTvSettingsRow(
                 title: '预设 BGM', subtitle: '内置 2 首氛围轻音乐',
                 trailing: EvTvSettingsSegmented<BrowseBgmPreset>(
-                  value: prefs.browseBgmPreset, onChanged: (p) => _update(prefs.copyWith(browseBgmPreset: p)),
+                  value: prefs.browseBgmPreset, onChanged: (p) => _update((cur) => cur.copyWith(browseBgmPreset: p)),
                   options: [
                     const EvTvSegmentOption(key: Key('ev_tv_imm_preset_night'), value: BrowseBgmPreset.cinemaNight, label: '夜幕影院'),
                     const EvTvSegmentOption(key: Key('ev_tv_imm_preset_warm'), value: BrowseBgmPreset.warmPaper, label: '午后暖光'),
@@ -207,7 +206,7 @@ class EvTvImmersionSettingsPane extends StatelessWidget {
             EvTvSettingsRow(
               title: '停留后转入预告', subtitle: '详情页停留这么久，剧照换成静音预告片',
               trailing: EvTvSettingsSegmented<int>(
-                value: trailerSec, onChanged: (s) => _update(prefs.copyWith(detailTrailerDelay: s == 0 ? null : Duration(seconds: s))),
+                value: trailerSec, onChanged: (s) => _update((p) => p.copyWith(detailTrailerDelay: s == 0 ? null : Duration(seconds: s))),
                 options: const [
                   EvTvSegmentOption(key: Key('ev_tv_imm_trailer_0'), value: 0, label: '关闭'),
                   EvTvSegmentOption(key: Key('ev_tv_imm_trailer_8'), value: 8, label: '8 秒'),
@@ -218,12 +217,12 @@ class EvTvImmersionSettingsPane extends StatelessWidget {
             ),
             EvTvSettingsToggleRow(
               key: const Key('ev_tv_imm_theme_music'), title: '主题曲', subtitle: '进入详情页淡入主题曲，离开淡出', value: prefs.themeMusic,
-              onToggle: () => _update(prefs.copyWith(themeMusic: !prefs.themeMusic)),
+              onToggle: () => _update((p) => p.copyWith(themeMusic: !p.themeMusic)),
             ),
             EvTvSettingsRow(
               title: '背景音乐与主题曲音量',
               trailing: EvTvSettingsSegmented<double>(
-                value: volPreset, onChanged: (v) => _update(prefs.copyWith(themeVolume: v)),
+                value: volPreset, onChanged: (v) => _update((p) => p.copyWith(themeVolume: v)),
                 options: const [
                   EvTvSegmentOption(key: Key('ev_tv_imm_vol_low'), value: 0.18, label: '低'),
                   EvTvSegmentOption(key: Key('ev_tv_imm_vol_mid'), value: 0.35, label: '中'),
@@ -233,7 +232,7 @@ class EvTvImmersionSettingsPane extends StatelessWidget {
             ),
             EvTvSettingsToggleRow(
               key: const Key('ev_tv_imm_hide_unwatched'), title: '未看剧集隐藏简介', subtitle: '防剧透：停留在集卡上才展开', value: prefs.hideUnwatchedOverview,
-              onToggle: () => _update(prefs.copyWith(hideUnwatchedOverview: !prefs.hideUnwatchedOverview)),
+              onToggle: () => _update((p) => p.copyWith(hideUnwatchedOverview: !p.hideUnwatchedOverview)),
             ),
           ],
         ),

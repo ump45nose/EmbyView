@@ -601,7 +601,10 @@ internal class AssCompositeBuffers {
 class MoonfinAssParserFactory(
     private val delegate: SubtitleParser.Factory,
     private val assHandler: AssHandler,
+    private val onAssFontsNeeded: (() -> Unit)? = null,
 ) : SubtitleParser.Factory {
+
+    private var fontsRegistered = false
 
     override fun supportsFormat(format: Format): Boolean = delegate.supportsFormat(format)
 
@@ -615,7 +618,16 @@ class MoonfinAssParserFactory(
     // runs on the loader for every sample.
     override fun create(format: Format): SubtitleParser {
         if (format.sampleMimeType != MimeTypes.TEXT_SSA) return delegate.create(format)
-        val parser = synchronized(assHandler) { delegate.create(format) }
+        val parser = synchronized(assHandler) {
+            val created = delegate.create(format)
+            // Only register fallback fonts after createTrack(), otherwise
+            // AssHandler retains the byte arrays in its pending-font list.
+            if (!fontsRegistered) {
+                onAssFontsNeeded?.invoke()
+                fontsRegistered = true
+            }
+            created
+        }
         return if (parser is AssNoOpSubtitleParser) parser else MoonfinAssParser(parser, assHandler)
     }
 }

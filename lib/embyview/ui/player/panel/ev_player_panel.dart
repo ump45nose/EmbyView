@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
-import 'package:moonfin/embyview/ui/player/learning/ev_learning_controller.dart';
+import 'package:moonfin/embyview/logic/learning/learning_logic.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_audio_video_tabs.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_learning_tab.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_subtitle_tab.dart';
@@ -424,7 +424,8 @@ class EvPlayerPanel extends StatefulWidget {
   const EvPlayerPanel({
     super.key, required this.open, required this.activeTab, required this.snapshot,
     this.subtitleSnapshot, this.subtitlePanel, this.subtitles, this.initialLowerTab,
-    this.learningController, this.onStartAiSubtitles, this.onOpenVocab,
+    this.learningController, this.shortcuts = const ShortcutBindings.defaults(),
+    this.onStartAiSubtitles, this.onOpenVocab,
     required this.onSelectTab, required this.onClose, required this.onSelectSubtitle,
     this.onSelectSecondarySubtitle,
     required this.onSelectAudio, required this.onSeek, required this.onToggleAnime4k,
@@ -438,7 +439,8 @@ class EvPlayerPanel extends StatefulWidget {
   final SubtitlePanel? subtitlePanel;
   final EmbyViewSubtitles? subtitles;
   final String? initialLowerTab;
-  final EvLearningController? learningController;
+  final LearningLogic? learningController;
+  final ShortcutBindings shortcuts;
   final VoidCallback? onStartAiSubtitles, onOpenVocab;
   final ValueChanged<String> onSelectTab, onSelectAudio;
   final ValueChanged<String?> onSelectSubtitle;
@@ -602,6 +604,7 @@ class _EvPlayerPanelState extends State<EvPlayerPanel> {
         ),
       'learn' when widget.learningController != null => EvLearningTab(
           controller: widget.learningController!,
+          shortcuts: widget.shortcuts,
           onSeek: widget.onSeek,
           onOpenSubtitlesTab: () => widget.onSelectTab('subs'),
           onStartAiSubtitles: widget.onStartAiSubtitles,

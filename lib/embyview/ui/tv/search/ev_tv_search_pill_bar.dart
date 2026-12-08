@@ -176,6 +176,9 @@ class _EvTvSearchPillBarState extends State<EvTvSearchPillBar> with SingleTicker
 
   void _exitKeyboardMode({FocusNode? focusTarget}) {
     if (!mounted) return;
+    // Removing a focused field does not end IME composing; commit it like a
+    // blur would, or the page waits on "composing" forever.
+    widget.controller.clearComposing();
     setState(() => _keyboardMode = false);
     if (focusTarget != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {

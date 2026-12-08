@@ -80,6 +80,8 @@ class _MockTvData extends FakeTvData {
   HomeData homeData;
   bool failHomeOnce;
   bool failRandom;
+  bool failFavorite = false;
+  List<ZoneTile> secondaryZones = const [];
   MediaCard? randomCard;
   Completer<HomeData>? homeCompleter;
   final Map<String, ThemeMedia> _themes;
@@ -123,7 +125,11 @@ class _MockTvData extends FakeTvData {
   @override
   Future<void> setFavorite(String itemId, bool favorite) async {
     favoriteCalls.add((id: itemId, favorite: favorite));
+    if (failFavorite) throw const EmbyViewFailure('收藏写入失败', code: 'network');
   }
+
+  @override
+  Future<List<ZoneTile>> zones() async => secondaryZones;
 
   @override
   Future<WallListing> openWall(WallQuery query) async => _FakeWallListing(const []);
@@ -882,5 +888,147 @@ void main() {
       ],
     );
     expect(evTvResolveHomeRecommendations(homeNoBd).map((r) => r.card.id).toList(), ['no_bd', 'no_bd_2']);
+  });
+
+  testWidgets('TV home hero favorite button rolls back when setFavorite fails without throwing', (tester) async {
+    configureTvTestViewport(tester);
+    final prefs = FakeTvPreferences();
+    final accounts = FakeTvAccounts(), idle = FakeTvIdle();
+    final nav = EvTvNavController(idle: idle);
+    final data = _MockTvData(homeData: _sampleHomeData())..failFavorite = true;
+    addTearDown(() async {
+      nav.dispose();
+      await prefs.close();
+      await accounts.close();
+      await idle.close();
+    });
+
+    await tester.pumpWidget(_tvApp(EvTvShellHost(
+      services: EmbyViewServices(
+        preferences: prefs,
+        accounts: accounts,
+        sessionId: 'sess_fav_fail',
+        data: data,
+        idle: idle,
+      ),
+      navController: nav,
+      slots: EvTvShellSlots(home: (_, r) => EvTvHomePage(route: r, enableAutoRotate: false)),
+    )));
+    await tester.pumpAndSettle();
+
+    // Move focus from Play -> Detail -> Favorite and press Select.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+
+    expect(data.favoriteCalls, [(id: '22749', favorite: true)]);
+    expect(tester.takeException(), isNull);
+    // Favorite rolled back to false, so pressing Select again sends favorite: true.
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(data.favoriteCalls, [(id: '22749', favorite: true), (id: '22749', favorite: true)]);
+  });
+
+  testWidgets('TV home updates zones band and nav zones when secondary zones() resolves', (tester) async {
+    configureTvTestViewport(tester);
+    final prefs = FakeTvPreferences();
+    final accounts = FakeTvAccounts(), idle = FakeTvIdle();
+    final nav = EvTvNavController(idle: idle);
+    final data = _MockTvData(homeData: const HomeData())
+      ..secondaryZones = const [
+        ZoneTile(id: 'movie', name: '电影', iconKey: 'nav_movie', colorSlot: 0, total: 12, unit: '部'),
+      ];
+    addTearDown(() async {
+      nav.dispose();
+      await prefs.close();
+      await accounts.close();
+      await idle.close();
+    });
+
+    await tester.pumpWidget(_tvApp(EvTvShellHost(
+      services: EmbyViewServices(
+        preferences: prefs,
+        accounts: accounts,
+        sessionId: 'sess_sec_zones',
+        data: data,
+        idle: idle,
+      ),
+      navController: nav,
+      slots: EvTvShellSlots(home: (_, r) => EvTvHomePage(route: r, enableAutoRotate: false)),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_tv_empty_state')), findsOneWidget);
+
+    // Next reload returns home content with empty zones, triggering secondary data.zones().
+    final sample = _sampleHomeData();
+    data.homeData = HomeData(
+      recommendations: sample.recommendations,
+      continueWatching: sample.continueWatching,
+      recentMovies: sample.recentMovies,
+    );
+    await tester.tap(find.text('重新加载'));
+    await tester.pumpAndSettle();
+
+    expect(nav.zones.map((z) => z.id).toList(), ['movie']);
+    expect(find.byKey(const Key('ev_tv_home_row_zones')), findsOneWidget);
+    expect(find.byKey(const Key('ev_tv_home_zone_movie')), findsOneWidget);
+  });
+
+  testWidgets('EvTvBrowseThemeDriver.arm invalidates in-flight theme request from previous card', (tester) async {
+    final prefs = FakeTvPreferences(const LocalPreferences(browseBgmMode: BrowseBgmMode.movieTheme, themeMusic: true));
+    final accounts = FakeTvAccounts(), idle = FakeTvIdle();
+    final imm = _SpyImmersion();
+    final nav = EvTvNavController(idle: idle);
+    final themeCtrl = EvTvHomeThemeController();
+    addTearDown(() async {
+      themeCtrl.dispose();
+      nav.dispose();
+      await imm.close();
+      await prefs.close();
+      await accounts.close();
+      await idle.close();
+    });
+
+    final scope = EvTvScope(
+      services: EmbyViewServices(
+        preferences: prefs,
+        accounts: accounts,
+        sessionId: 'sess_theme_race',
+        immersion: imm,
+        idle: idle,
+      ),
+      nav: nav,
+      holdScroll: EvTvHoldScrollController(),
+      reportActivity: () {},
+      requestTopBarFocus: () {},
+      child: const SizedBox.shrink(),
+    );
+    addTearDown(scope.holdScroll.dispose);
+
+    final pendingA = Completer<PreviewRef?>();
+    final driver = EvTvBrowseThemeDriver(
+      controller: themeCtrl,
+      isActive: () => true,
+      scopeProvider: () => scope,
+      resolveThemeSong: (id) => id == 'card_a' ? pendingA.future : Future.value(const _FakePreviewRef('song_b', 'Song B')),
+    );
+    addTearDown(driver.stop);
+
+    const cardA = MediaCard(id: 'card_a', kind: MediaKind.movie, title: '电影 A');
+    const cardB = MediaCard(id: 'card_b', kind: MediaKind.movie, title: '电影 B');
+
+    // Arm A so its lookup is in flight.
+    driver.arm(cardA, delay: Duration.zero);
+    await tester.pump();
+    // Move focus to B before A's lookup resolves.
+    driver.arm(cardB, delay: const Duration(seconds: 10));
+    // A's stale lookup now resolves; it must NOT play A's song.
+    pendingA.complete(const _FakePreviewRef('song_a', 'Song A'));
+    await tester.pump();
+
+    expect(imm.playedThemes, isEmpty);
+    expect(themeCtrl.hasTheme, isFalse);
   });
 }

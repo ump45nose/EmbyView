@@ -12,63 +12,10 @@ const _uiRoot = 'lib/embyview/ui';
 const _dataRoot = 'lib/embyview/data/';
 
 /// 永久例外：只定义会话身份、不取数据的接线文件。
-const _wiring = <String, String>{
-  'shell/ev_scope.dart': '播完事件按数据门面实例判断归属，只比较身份不调用',
-};
+const _wiring = <String, String>{};
 
 /// 待迁移：按页面逻辑分组，迁完一组就删掉对应条目。
 const _pending = <String, String>{
-  // 首页
-  'home/ev_home_page.dart': '首页',
-  'tv/home/ev_tv_home_page.dart': '首页',
-  'tv/home/ev_tv_home_support.dart': '首页',
-  // 分区墙与分区
-  'wall/ev_wall_page.dart': '分区墙',
-  'tv/wall/ev_tv_wall_page.dart': '分区墙',
-  'zone/ev_zone_page.dart': '分区',
-  'tv/home/ev_tv_zone_page.dart': '分区',
-  // 详情
-  'detail/ev_detail_page.dart': '详情',
-  'tv/detail/ev_tv_detail_page.dart': '详情',
-  // 合集、演员、搜索
-  'collection/ev_collection_page.dart': '合集',
-  'tv/collection/ev_tv_collection_page.dart': '合集',
-  'person/ev_person_page.dart': '演员',
-  'tv/person/ev_tv_person_page.dart': '演员',
-  'search/ev_search_page.dart': '搜索',
-  'tv/search/ev_tv_search_page.dart': '搜索',
-  // 谁在看、设置
-  'users/ev_users_page.dart': '谁在看',
-  'tv/users/ev_tv_users_page.dart': '谁在看',
-  'settings/ev_settings_page.dart': '设置',
-  'settings/ev_zone_editor.dart': '设置',
-  'settings/ev_settings_sections.dart': '设置（版本信息、诊断导出）',
-  'tv/settings/ev_tv_settings_page.dart': '设置',
-  'tv/settings/ev_tv_settings_account_pane.dart': '设置',
-  'tv/settings/ev_tv_settings_sub_ai_panes.dart': '设置（版本信息、诊断导出）',
-  'tv/settings/ev_tv_settings_zone_editor.dart': '设置',
-  // 播放器（会话控制部分）
-  'player/ev_player_page.dart': '播放器',
-  'player/sheet/ev_player_person_overlay.dart': '播放器',
-  'tv/player/drawer/ev_tv_chapters_cast_drawers.dart': '播放器',
-  'tv/player/drawer/ev_tv_episodes_drawer.dart': '播放器',
-  'tv/player/drawer/ev_tv_person_modal.dart': '播放器',
-  'tv/player/panel/ev_tv_right_play_tab.dart': '播放器',
-  // TV QA 验收入口
-  'tv/qa/ev_tv_qa.dart': 'TV QA 验收入口',
-  // 外壳：登录态路由、退出、播完刷新、背景音乐、屏保
-  'shell/ev_shell.dart': '外壳',
-  'shell/ev_player.dart': '外壳',
-  'shell/ev_avatar_menu.dart': '外壳',
-  'shell/ev_screensaver.dart': '外壳',
-  'stage/immersion.dart': '外壳',
-  'tv/shell/ev_tv_app.dart': '外壳',
-  'tv/shell/ev_tv_shell_host.dart': '外壳',
-  'tv/shell/ev_tv_avatar_menu.dart': '外壳',
-  'tv/saver/ev_tv_screensaver.dart': '外壳',
-  // Mac 独有入口
-  'palette/ev_command_palette.dart': 'Mac 命令面板',
-  'quicklook/ev_quicklook.dart': 'Mac 快速预览',
 };
 
 final _facadeType = RegExp(r'\b(EmbyViewData|WallListing|EmbyViewAccounts)\b');

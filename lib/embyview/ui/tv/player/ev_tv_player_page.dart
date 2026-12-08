@@ -8,7 +8,6 @@ import 'package:moonfin/embyview/ui/shell/ev_player.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_focus_style.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_keys.dart';
-import 'package:moonfin/embyview/ui/tv/home/home.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_scale.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_tokens.dart';
 import 'package:moonfin/embyview/ui/tv/player/controls/ev_tv_player_controls.dart';

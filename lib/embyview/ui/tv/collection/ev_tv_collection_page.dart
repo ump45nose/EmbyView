@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/collection/collection_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
@@ -26,14 +27,13 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
   final GlobalKey _railKey = GlobalKey(debugLabel: 'ev_tv_coll_rail_sec');
 
   EvTvScope? _scope;
-  EmbyViewData? _attachedData;
-  String? _attachedSessionId;
-  int _loadToken = 0, _lastHeroBtnIdx = 0;
-  bool _loading = true, _didInitialFocus = false, _savingAll = false;
+  EmbyViewServices? _attachedServices;
+  CollectionLogic? _logic;
+  int _lastHeroBtnIdx = 0;
+  bool _didInitialFocus = false;
   bool _sequentialPlay = false;
-  String? _markAllError;
-  Object? _error;
-  CollectionDetail? _detail;
+  bool _railFocused = false;
+  Size? _lastViewportSize;
   final ValueNotifier<ArtworkPlan?> _overrideBackdrop = ValueNotifier<ArtworkPlan?>(null);
   Timer? _backdropTimer;
 
@@ -44,75 +44,54 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
 
   bool get _canPop => _scope?.nav.canPop == true;
 
+  void _attachLogic(EmbyViewServices services) {
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
+    _backdropTimer?.cancel();
+    _overrideBackdrop.value = null;
+    final logic = CollectionLogic(services: services, collectionId: widget.collectionId);
+    logic.addListener(_onLogicChanged);
+    _logic = logic;
+    unawaited(logic.load());
+  }
+
+  void _onLogicChanged() {
+    final d = _logic?.state.detail;
+    if (d != null && !_didInitialFocus) {
+      _didInitialFocus = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _isCurrentRoute && evTvFocusUsable(_heroBtnNodes.first)) {
+          _heroBtnNodes.first.requestFocus();
+        }
+      });
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = EvTvScope.of(context);
-    final changed =
-        _scope == null ||
-        !identical(_attachedData, scope.services.data) ||
-        _attachedSessionId != scope.services.sessionId;
+    final changed = _scope == null || !identical(_attachedServices, scope.services);
     _scope = scope;
     if (!changed) return;
-    _attachedData = scope.services.data;
-    _attachedSessionId = scope.services.sessionId;
-    unawaited(_load());
+    _attachedServices = scope.services;
+    _attachLogic(scope.services);
   }
 
   @override
   void didUpdateWidget(EvTvCollectionPage old) {
     super.didUpdateWidget(old);
     if (old.collectionId == widget.collectionId) return;
-    _backdropTimer?.cancel();
-    _overrideBackdrop.value = null;
     _didInitialFocus = false;
     _sequentialPlay = false;
-    _markAllError = null;
-    unawaited(_load());
+    final services = _attachedServices;
+    if (services != null) _attachLogic(services);
   }
 
-  Future<void> _load({bool silent = false}) async {
-    final data = _scope?.services.data;
-    final id = widget.collectionId;
-    final token = ++_loadToken;
+  void _retryLoad() {
     _backdropTimer?.cancel();
-    if (data == null) {
-      if (mounted) setState(() => _loading = false);
-      return;
-    }
-    if (!silent && mounted) {
-      _overrideBackdrop.value = null;
-      setState(() {
-        _loading = true;
-        _error = null;
-        _detail = null;
-        _markAllError = null;
-      });
-    }
-    try {
-      final loaded = await data.collection(id);
-      if (!mounted || token != _loadToken) return;
-      setState(() {
-        _detail = loaded;
-        _loading = false;
-        _error = null;
-      });
-      if (!_didInitialFocus) {
-        _didInitialFocus = true;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _isCurrentRoute && evTvFocusUsable(_heroBtnNodes.first)) {
-            _heroBtnNodes.first.requestFocus();
-          }
-        });
-      }
-    } catch (e) {
-      if (mounted && token == _loadToken && !silent) {
-        setState(() {
-          _error = e;
-          _loading = false;
-        });
-      }
-    }
+    _overrideBackdrop.value = null;
+    unawaited(_logic?.load());
   }
 
   void _scheduleFilmBackdrop(CollectionItem item) {
@@ -140,75 +119,51 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
     final opener = _scope?.services.openPlayer;
     if (opener == null || !mounted) return;
     await opener(context, target, art: art);
-    if (mounted) await _load(silent: true);
   }
 
   Future<void> _playNext(CollectionNextTarget next, {required bool sequential}) async {
-    final d = _detail;
-    if (d == null) return;
-    await _launchPlayer(
-      PlayTarget(
-        itemId: next.item.card.id,
-        startAt: next.item.isInProgress ? next.item.resume?.position : null,
-        queueItemIds: sequential ? [for (var i = next.index; i < d.items.length; i++) d.items[i].card.id] : const [],
-      ),
-      next.item.card.art,
-    );
+    final target = _logic?.primaryTarget(sequential: sequential);
+    if (target == null) return;
+    await _launchPlayer(target, next.item.card.art);
   }
 
-  Future<void> _toggleAllPlayed() async {
-    final d = _detail;
-    final data = _scope?.services.data;
-    if (d == null || data == null || _savingAll || d.items.isEmpty) return;
-    final nextPlayed = !d.items.every((x) => x.isDone);
-    setState(() {
-      _savingAll = true;
-      _markAllError = null;
-    });
-    String? firstFailure;
-    var failedCount = 0;
-    for (final item in d.items) {
-      if (item.isDone != nextPlayed) {
-        try {
-          await data.setPlayed(item.card.id, nextPlayed);
-        } catch (e) {
-          failedCount++;
-          firstFailure ??= e is EmbyViewFailure ? e.reason : '$e';
-        }
-      }
+  void _handleViewportChange(Size viewport) {
+    if (_lastViewportSize == viewport) return;
+    final hadPrev = _lastViewportSize != null;
+    _lastViewportSize = viewport;
+    if (!hadPrev) return;
+    final wasRailFocused = _railFocused;
+    _railFocused = false;
+    if (wasRailFocused) {
+      _scrollToRail(force: true);
+    } else {
+      _scrollToTop();
     }
-    // Always re-read true server state, especially on partial or full failure (C3.3.1).
-    await _load(silent: true);
-    if (!mounted) return;
-    setState(() {
-      _savingAll = false;
-      if (failedCount > 0) {
-        final action = nextPlayed ? '全部标为已看' : '全部标为未看';
-        _markAllError = '$action失败（$failedCount 部未更新）：${firstFailure ?? '请稍后重试'}';
-      } else {
-        _markAllError = null;
-      }
-    });
   }
 
   void _scrollToTop() {
+    _railFocused = false;
     if (_scroll.hasClients && _scroll.offset > 0.5) {
       unawaited(_scroll.animateTo(0, duration: EvDurations.medium, curve: EvCurves.out));
     }
   }
 
-  void _scrollToRail() {
+  void _scrollToRail({bool force = false}) {
+    if (!force && _railFocused) return;
+    _railFocused = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final ctx = _railKey.currentContext;
       if (ctx != null) {
-        unawaited(Scrollable.ensureVisible(ctx, alignment: 0.25, duration: EvDurations.medium, curve: EvCurves.out));
+        unawaited(Scrollable.ensureVisible(ctx, alignment: 0.5, duration: EvDurations.medium, curve: EvCurves.out));
       }
     });
   }
 
   @override
   void dispose() {
+    _logic?.removeListener(_onLogicChanged);
+    _logic?.dispose();
     _backdropTimer?.cancel();
     _overrideBackdrop.dispose();
     _backNode.dispose();
@@ -223,10 +178,20 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final scale = EvTvScale.of(context);
-    final d = _detail;
+    _handleViewportChange(scale.viewport);
+    final logic = _logic!;
+    return ListenableBuilder(
+      listenable: logic,
+      builder: (context, _) => _buildContent(theme, scale, logic.state),
+    );
+  }
 
-    if (_error != null && d == null) {
-      final failure = _error is EmbyViewFailure ? _error as EmbyViewFailure : EmbyViewFailure('$_error');
+  Widget _buildContent(EvTheme theme, EvTvScale scale, CollectionState state) {
+    final d = state.detail;
+    final error = state.error;
+
+    if (error != null && d == null) {
+      final failure = error is EmbyViewFailure ? error : EmbyViewFailure('$error');
       return Stack(
         fit: StackFit.expand,
         children: [
@@ -241,14 +206,14 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
                 }
                 return KeyEventResult.ignored;
               },
-              child: EvTvStateBlock.error(title: '无法加载合集', failure: failure, onRetry: () => unawaited(_load())),
+              child: EvTvStateBlock.error(title: '无法加载合集', failure: failure, onRetry: _retryLoad),
             ),
           ),
           if (_canPop) _buildTopLeftBackButton(theme, scale, onImage: false),
         ],
       );
     }
-    if (_loading && d == null) {
+    if (state.loading && d == null) {
       return Stack(
         key: const Key('ev_tv_collection_loading'),
         fit: StackFit.expand,
@@ -341,7 +306,7 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildHero(theme, scale, d),
+              _buildHero(theme, scale, state, d),
               if (d.items.isEmpty)
                 Padding(
                   padding: EdgeInsets.only(top: scale.dp(24)),
@@ -406,12 +371,12 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
     );
   }
 
-  Widget _buildHero(EvTheme theme, EvTvScale scale, CollectionDetail d) {
+  Widget _buildHero(EvTheme theme, EvTvScale scale, CollectionState state, CollectionDetail d) {
     final onImage = theme.toOnImage();
     final tokens = EvTvTokens.of(context);
     final items = d.items;
     final seen = items.where((x) => x.isDone).length;
-    final next = selectCollectionNextTarget(items);
+    final next = state.next;
     final allDone = items.isNotEmpty && seen == items.length;
     final act = _scope?.reportActivity;
     final years = [
@@ -459,14 +424,22 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
       return KeyEventResult.ignored;
     }
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(scale.safeHorizontal, scale.dp(74), scale.safeHorizontal, scale.dp(20)),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: scale.dp(1080)),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+    final heroHeight = EvTvRowCardLayout.heroHeightForViewport(scale.viewport);
+    final gutter = EvTvRowCardLayout.gutterForViewport(scale.viewport);
+    return SizedBox(
+      key: const Key('ev_tv_collection_hero'),
+      height: heroHeight,
+      width: double.infinity,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(gutter, scale.dp(96), gutter, scale.dp(36)),
+        child: Align(
+          alignment: Alignment.bottomLeft,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: scale.dp(1080)),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
             Container(
               padding: EdgeInsets.symmetric(horizontal: scale.dp(18), vertical: scale.dp(8)),
               decoration: BoxDecoration(
@@ -510,18 +483,19 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
                 if (avgScore != null)
                   Row(
                     mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      EvIcon(EvIcons.star, size: scale.dp(24), color: scoreColor),
+                      EvIcon(EvIcons.star, size: scale.dp(28), color: scoreColor),
                       SizedBox(width: scale.dp(6)),
                       Text(
                         avgScore.toStringAsFixed(1),
-                        style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w700, color: scoreColor),
+                        style: theme.bodyStyle(scale.type.label, fontWeight: FontWeight.w700, color: scoreColor, height: 1.05),
                       ),
                     ],
                   ),
                 if (totalDur.isNotEmpty)
-                  Text('共 $totalDur', style: theme.bodyStyle(scale.type.body, color: onImage.ink2)),
-                Text('按上映顺序', style: theme.bodyStyle(scale.type.body, color: onImage.ink2)),
+                  Text('共 $totalDur', style: theme.bodyStyle(scale.type.label, color: onImage.ink2, height: 1.1)),
+                Text('按上映顺序', style: theme.bodyStyle(scale.type.label, color: onImage.ink2, height: 1.1)),
               ],
             ),
             if (d.card.overview?.trim().isNotEmpty == true) ...[
@@ -625,20 +599,23 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
                     tokens,
                     scale,
                     allDone: allDone,
+                    saving: state.saving,
                     heroKey: (e) => heroKey(2, e),
                     onActivity: act,
                   ),
               ],
             ),
-            if (_markAllError != null && _markAllError!.isNotEmpty) ...[
+            if (state.actionError != null && state.actionError!.isNotEmpty) ...[
               SizedBox(height: scale.dp(14)),
               Text(
-                _markAllError!,
+                state.actionError!,
                 key: const Key('ev_tv_collection_mark_all_error'),
                 style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w600, color: evTvErrorColor(theme)),
               ),
             ],
-          ],
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -686,8 +663,9 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
             children: [
               Row(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  EvIcon(EvIcons.play, size: scale.dp(26), color: fg),
+                  EvIcon(EvIcons.play, size: scale.dp(28), color: fg),
                   SizedBox(width: scale.dp(10)),
                   Text(
                     next.buttonLabel,
@@ -744,11 +722,12 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
     EvTvTokens tokens,
     EvTvScale scale, {
     required bool allDone,
+    required bool saving,
     required KeyEventResult Function(KeyEvent) heroKey,
     VoidCallback? onActivity,
   }) {
     final h = scale.dp(60);
-    final enabled = !_savingAll;
+    final enabled = !saving;
     return EvTvFocusable(
       key: const Key('ev_tv_collection_mark_all_btn'),
       kind: EvTvFocusKind.button,
@@ -763,7 +742,7 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
       },
       onKeyEvent: (_, e) => heroKey(e),
       onActivity: onActivity,
-      onSelect: enabled ? () => unawaited(_toggleAllPlayed()) : null,
+      onSelect: enabled ? () => unawaited(_logic?.toggleAllPlayed()) : null,
       builder: (_, focused) {
         final bg = focused ? tokens.focusBg : (allDone ? tokens.accent : const Color.fromRGBO(24, 24, 29, 0.72));
         final fg = focused ? tokens.focusFg : const Color(0xFFFFFFFF);
@@ -802,13 +781,14 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
     final nav = _scope?.nav;
     final act = _scope?.reportActivity;
     final items = d.items;
+    final gutter = EvTvRowCardLayout.gutterForViewport(scale.viewport);
 
     return Column(
       key: _railKey,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: EdgeInsets.fromLTRB(scale.safeHorizontal, scale.dp(8), scale.safeHorizontal, scale.dp(16)),
+          padding: EdgeInsets.fromLTRB(gutter, scale.dp(8), gutter, scale.dp(16)),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
@@ -825,7 +805,7 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
           itemExtent: scale.dp(804),
           height: scale.dp(504),
           spacingDu: 40,
-          padding: EdgeInsets.symmetric(horizontal: scale.safeHorizontal),
+          padding: EdgeInsets.symmetric(horizontal: gutter),
           onActivity: act,
           onExitUp: () {
             _scrollToTop();
@@ -865,12 +845,10 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
                   }
                 },
                 onSelect: () => nav?.push(EvTvDetailRoute(card.id)),
-                onPlay: () => unawaited(
-                  _launchPlayer(
-                    PlayTarget(itemId: card.id, startAt: item.isInProgress ? item.resume?.position : null),
-                    card.art,
-                  ),
-                ),
+                onPlay: () {
+                  final logic = _logic;
+                  if (logic != null) unawaited(_launchPlayer(logic.itemTarget(item), card.art));
+                },
                 builder: (_, focused) => Row(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1032,9 +1010,10 @@ class _EvTvCollectionPageState extends State<EvTvCollectionPage> {
       ('排序', '按上映年份，同年按片名'),
     ];
 
+    final gutter = EvTvRowCardLayout.gutterForViewport(scale.viewport);
     return Padding(
       key: const Key('ev_tv_collection_info'),
-      padding: EdgeInsets.fromLTRB(scale.safeHorizontal, scale.dp(32), scale.safeHorizontal, scale.dp(32)),
+      padding: EdgeInsets.fromLTRB(gutter, scale.dp(32), gutter, scale.dp(32)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

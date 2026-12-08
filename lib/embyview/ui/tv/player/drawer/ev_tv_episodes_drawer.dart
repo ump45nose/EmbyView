@@ -15,22 +15,6 @@ import 'package:moonfin/embyview/ui/tv/player/drawer/ev_tv_player_drawer_shell.d
 import 'package:moonfin/embyview/ui/tv/player/ev_tv_player_controller.dart';
 import 'package:moonfin/embyview/ui/tv/player/menus/ev_tv_player_menu_shell.dart';
 
-class _EpisodesData {
-  const _EpisodesData({
-    this.loading = true,
-    this.seasons = const [],
-    this.seasonIdx = 0,
-    this.episodes = const [],
-    this.error,
-  });
-
-  final bool loading;
-  final List<SeasonSummary> seasons;
-  final int seasonIdx;
-  final List<EpisodeCard> episodes;
-  final String? error;
-}
-
 /// Top slide-down Episodes tab content aligned with `p07-drawer-eps.png`.
 class EvTvEpisodesDrawer extends StatefulWidget {
   const EvTvEpisodesDrawer({super.key, required this.controller});
@@ -48,22 +32,58 @@ class _EvTvEpisodesDrawerState extends State<EvTvEpisodesDrawer> {
   final _scope = FocusScopeNode(debugLabel: 'ev_tv_drawer_eps_scope');
   final _shellKey = GlobalKey<EvTvPlayerDrawerShellState>();
   final _scroll = ScrollController();
-  final _data = ValueNotifier(const _EpisodesData());
-  final Map<String, List<EpisodeCard>> _cache = {};
   final List<FocusNode> _epNodes = [];
   final List<FocusNode> _seasonNodes = [];
-  String? _seriesId;
   int _lastFocusedEpIdx = 0;
-  int _token = 0;
+  bool _appliedInitialFocus = false;
+  bool _focusRailOnNextApply = true;
+  List<EpisodeCard>? _lastEpisodes;
+  List<SeasonSummary>? _lastSeasons;
+  int? _lastSeasonIdx;
+  bool? _lastLoadingEpisodes;
+  String? _lastEpisodesError;
+  String? _lastItemId;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_loadInitial());
+    final flow = widget.controller.flowLogic;
+    _captureEpisodesViewState();
+    flow.addListener(_onFlowChanged);
+    scheduleMicrotask(() {
+      if (!mounted || !identical(widget.controller.flowLogic, flow)) return;
+      unawaited(flow.loadEpisodes());
+      _syncFromFlow();
+    });
+  }
+
+  @override
+  void didUpdateWidget(EvTvEpisodesDrawer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      oldWidget.controller.flowLogic.removeListener(_onFlowChanged);
+      _appliedInitialFocus = false;
+      _focusRailOnNextApply = true;
+      _lastEpisodes = null;
+      _lastSeasons = null;
+      _lastSeasonIdx = null;
+      _lastLoadingEpisodes = null;
+      _lastEpisodesError = null;
+      _lastItemId = null;
+      final flow = widget.controller.flowLogic;
+      _captureEpisodesViewState();
+      flow.addListener(_onFlowChanged);
+      scheduleMicrotask(() {
+        if (!mounted || !identical(widget.controller.flowLogic, flow)) return;
+        unawaited(flow.loadEpisodes());
+        _syncFromFlow();
+      });
+    }
   }
 
   @override
   void dispose() {
+    widget.controller.flowLogic.removeListener(_onFlowChanged);
     for (final n in _epNodes) {
       n.dispose();
     }
@@ -71,163 +91,85 @@ class _EvTvEpisodesDrawerState extends State<EvTvEpisodesDrawer> {
       n.dispose();
     }
     _scroll.dispose();
-    _data.dispose();
     _scope.dispose();
     super.dispose();
   }
 
   String get _playingId =>
-      widget.controller.snapshot.value.item?.id ??
-      widget.controller.snapshot.value.target.itemId;
+      widget.controller.flowLogic.state.playback.item?.id ??
+      widget.controller.flowLogic.state.itemId;
 
-  List<EpisodeCard> _fallback() {
-    final s = widget.controller.snapshot.value;
-    final list = <EpisodeCard>[];
-    for (final card in [s.previousEpisode, s.item, s.nextEpisode]) {
-      if (card == null || list.any((e) => e.card.id == card.id)) continue;
-      list.add(
-        EpisodeCard(
-          card: card,
-          episodeNumber: card.episodeNumber,
-          still: card.art.landscape,
-        ),
-      );
-    }
-    return list;
+  bool _captureEpisodesViewState() {
+    final st = widget.controller.flowLogic.state;
+    final changed =
+        _lastLoadingEpisodes != st.loadingEpisodes ||
+        !identical(_lastSeasons, st.seasons) ||
+        _lastSeasonIdx != st.seasonIndex ||
+        !identical(_lastEpisodes, st.episodes) ||
+        _lastEpisodesError != st.episodesError ||
+        _lastItemId != st.itemId;
+    _lastLoadingEpisodes = st.loadingEpisodes;
+    _lastSeasons = st.seasons;
+    _lastEpisodesError = st.episodesError;
+    _lastItemId = st.itemId;
+    return changed;
   }
 
-  Future<void> _loadInitial() async {
-    final tok = ++_token;
-    final snap = widget.controller.snapshot.value;
-    final dataSvc = widget.controller.services?.data;
-    if (dataSvc == null) {
-      _apply(const [], 0, _fallback());
+  void _onFlowChanged() {
+    if (!mounted) return;
+    final changed = _captureEpisodesViewState();
+    _syncFromFlow();
+    if (changed) setState(() {});
+  }
+
+  void _syncFromFlow() {
+    final st = widget.controller.flowLogic.state;
+    if (st.loadingEpisodes) return;
+    if (_appliedInitialFocus &&
+        identical(st.episodes, _lastEpisodes) &&
+        st.seasonIndex == _lastSeasonIdx) {
       return;
     }
-    try {
-      var sid = snap.item?.seriesId ?? snap.target.seriesId;
-      var seasonId = snap.item?.seasonId ?? snap.target.seasonId;
-      if (sid == null || sid.isEmpty) {
-        final d = await dataSvc.detail(_playingId);
-        if (!mounted || tok != _token) return;
-        sid = d.card.seriesId;
-        seasonId ??= d.card.seasonId;
-      }
-      if (sid == null || sid.isEmpty) {
-        _apply(const [], 0, _fallback());
-        return;
-      }
-      _seriesId = sid;
-      final seasons = await dataSvc.seasons(sid);
-      if (!mounted || tok != _token) return;
-      if (seasons.isEmpty) {
-        _apply(const [], 0, _fallback());
-        return;
-      }
-      var sIdx = seasonId != null ? seasons.indexWhere((s) => s.id == seasonId) : -1;
-      if (sIdx < 0 && snap.item?.seasonNumber != null) {
-        sIdx = seasons.indexWhere((s) => s.number == snap.item!.seasonNumber);
-      }
-      if (sIdx < 0) sIdx = 0;
-      final res = await dataSvc.episodes(sid, seasons[sIdx].id);
-      if (!mounted || tok != _token) return;
-      _cache[seasons[sIdx].id] = res.episodes;
-      _apply(seasons, sIdx, res.episodes);
-    } catch (_) {
-      if (!mounted || tok != _token) return;
-      final fb = _fallback();
-      if (fb.isNotEmpty) {
-        _apply(const [], 0, fb);
-      } else {
-        _data.value = const _EpisodesData(loading: false, error: '加载剧集列表失败');
-        _focusTabIfRequested();
-      }
-    }
-  }
+    _lastEpisodes = st.episodes;
+    _lastSeasonIdx = st.seasonIndex;
+    _appliedInitialFocus = true;
+    final focusRail = _focusRailOnNextApply;
+    _focusRailOnNextApply = true;
 
-  Future<void> _selectSeason(int idx) async {
-    final cur = _data.value;
-    if (idx < 0 || idx >= cur.seasons.length || idx == cur.seasonIdx) return;
-    final season = cur.seasons[idx];
-    final cached = _cache[season.id];
-    if (cached != null) {
-      _apply(cur.seasons, idx, cached, focusRail: false);
-      return;
-    }
-    final dataSvc = widget.controller.services?.data;
-    final sid = _seriesId;
-    if (dataSvc == null || sid == null) return;
-    final tok = ++_token;
-    _data.value = _EpisodesData(
-      loading: true,
-      seasons: cur.seasons,
-      seasonIdx: idx,
-      episodes: cur.episodes,
-    );
-    try {
-      final res = await dataSvc.episodes(sid, season.id);
-      if (!mounted || tok != _token) return;
-      _cache[season.id] = res.episodes;
-      _apply(cur.seasons, idx, res.episodes, focusRail: false);
-    } catch (_) {
-      if (mounted && tok == _token) {
-        _data.value = _EpisodesData(
-          loading: false,
-          seasons: cur.seasons,
-          seasonIdx: idx,
-          error: '加载该季剧集失败',
-        );
-      }
-    }
-  }
-
-  void _focusTabIfRequested() {
-    final session = evTvDrawerSessionOf(widget.controller);
-    if (!session.keepTabFocus) return;
-    session.keepTabFocus = false;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _shellKey.currentState?.focusActiveTab();
-    });
-  }
-
-  void _apply(
-    List<SeasonSummary> seasons,
-    int sIdx,
-    List<EpisodeCard> eps, {
-    bool focusRail = true,
-  }) {
-    evTvResizeFocusNodes(_epNodes, eps.length, 'ev_tv_ep_card');
-    evTvResizeFocusNodes(_seasonNodes, seasons.length, 'ev_tv_ep_season');
-    final curIdx = eps.indexWhere((e) => e.card.id == _playingId);
+    evTvResizeFocusNodes(_epNodes, st.episodes.length, 'ev_tv_ep_card');
+    evTvResizeFocusNodes(_seasonNodes, st.seasons.length, 'ev_tv_ep_season');
+    final curIdx = st.episodes.indexWhere((e) => e.card.id == _playingId);
     final initIdx = curIdx >= 0 ? curIdx : 0;
     _lastFocusedEpIdx = initIdx;
-    _data.value = _EpisodesData(
-      loading: false,
-      seasons: seasons,
-      seasonIdx: sIdx,
-      episodes: eps,
-    );
+
     final session = evTvDrawerSessionOf(widget.controller);
     if (session.keepTabFocus) {
       session.keepTabFocus = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        if (eps.isNotEmpty) _scrollTo(initIdx, animate: false);
+        if (st.episodes.isNotEmpty) _scrollTo(initIdx, animate: false);
         _shellKey.currentState?.focusActiveTab();
       });
       return;
     }
-    if (focusRail && eps.isNotEmpty) {
+    if (focusRail && st.episodes.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || initIdx >= _epNodes.length) return;
         _scrollTo(initIdx, animate: false);
         if (evTvFocusUsable(_epNodes[initIdx])) _epNodes[initIdx].requestFocus();
       });
-    } else if (eps.isEmpty) {
+    } else if (st.episodes.isEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _shellKey.currentState?.focusActiveTab();
       });
     }
+  }
+
+  Future<void> _selectSeason(int idx) async {
+    final flow = widget.controller.flowLogic;
+    if (idx == flow.state.seasonIndex) return;
+    _focusRailOnNextApply = false;
+    await flow.selectSeason(idx);
   }
 
   void _scrollTo(int i, {bool animate = true}) {
@@ -253,19 +195,25 @@ class _EvTvEpisodesDrawerState extends State<EvTvEpisodesDrawer> {
       c.back();
       return;
     }
-    if (c.session case final PlaybackQueueControl q) {
-      try {
-        if (await q.playEpisode(ep.card.id)) {
-          c.close();
-        } else {
-          c.showToast('未能切换到该集', icon: EvIcons.warn);
-        }
-      } catch (e) {
-        c.showToast(e is EmbyViewFailure ? e.reason : '切集失败', icon: EvIcons.warn);
+    await c.flowLogic.playEpisode(ep);
+    if (!mounted) return;
+    final target = c.flowLogic.takeReplacementTarget();
+    if (target != null) {
+      if (c.onReplaceTarget?.call(target) == true) {
+        c.close();
+      } else if (c.session is PlaybackQueueControl) {
+        c.showToast('未能切换到该集', icon: EvIcons.warn);
+      } else {
+        c.showToast('当前播放会话不支持直接切集', icon: EvIcons.info);
       }
-    } else {
-      c.showToast('当前播放会话不支持直接切集', icon: EvIcons.info);
+      return;
     }
+    final err = c.flowLogic.state.actionError;
+    if (err != null) {
+      c.showToast(err, icon: EvIcons.warn);
+      return;
+    }
+    c.close();
   }
 
   KeyEventResult _seasonKey(int i, KeyEvent e) {
@@ -337,23 +285,20 @@ class _EvTvEpisodesDrawerState extends State<EvTvEpisodesDrawer> {
     final c = widget.controller;
     final isPaper = tokens.isPaper;
 
-    return FocusScope(
-      node: _scope,
-      autofocus: true,
-      child: ValueListenableBuilder<_EpisodesData>(
-        valueListenable: _data,
-        builder: (_, st, _) {
-          final snap = c.snapshot.value;
-          final playFrac =
-              (snap.duration != null && snap.duration!.inMilliseconds > 0)
-                  ? (snap.position.inMilliseconds / snap.duration!.inMilliseconds).clamp(0.0, 1.0)
-                  : null;
+    final st = c.flowLogic.state;
+    evTvResizeFocusNodes(_epNodes, st.episodes.length, 'ev_tv_ep_card');
+    evTvResizeFocusNodes(_seasonNodes, st.seasons.length, 'ev_tv_ep_season');
+    final snap = st.playback;
+    final playFrac =
+        (snap.duration != null && snap.duration!.inMilliseconds > 0)
+            ? (snap.position.inMilliseconds / snap.duration!.inMilliseconds).clamp(0.0, 1.0)
+            : null;
 
-          final pillTrackBg = isPaper
-              ? const Color.fromRGBO(20, 20, 19, 0.07)
-              : const Color.fromRGBO(255, 255, 255, 0.08);
+    final pillTrackBg = isPaper
+        ? const Color.fromRGBO(20, 20, 19, 0.07)
+        : const Color.fromRGBO(255, 255, 255, 0.08);
 
-          final Widget? seasonBar = st.seasons.length > 1
+    final Widget? seasonBar = st.seasons.length > 1
               ? Align(
                   alignment: Alignment.centerLeft,
                   child: SingleChildScrollView(
@@ -379,7 +324,7 @@ class _EvTvEpisodesDrawerState extends State<EvTvEpisodesDrawer> {
                               onKeyEvent: (_, e) => _seasonKey(i, e),
                               onSelect: () => unawaited(_selectSeason(i)),
                               builder: (_, focused) {
-                                final on = i == st.seasonIdx;
+                                final on = i == st.seasonIndex;
                                 final Color bg;
                                 final Color fg;
                                 if (focused) {
@@ -428,12 +373,12 @@ class _EvTvEpisodesDrawerState extends State<EvTvEpisodesDrawer> {
           final h = scale.dp(_cardHDu);
           final radius = BorderRadius.circular(scale.dp(14));
 
-          final Widget body = st.loading || st.episodes.isEmpty
+          final Widget body = st.loadingEpisodes || st.episodes.isEmpty
               ? SizedBox(
                   height: scale.dp(220),
                   child: Center(
                     child: Text(
-                      st.loading ? '正在加载剧集…' : (st.error ?? '暂无剧集信息'),
+                      st.loadingEpisodes ? '正在加载剧集…' : (st.episodesError ?? '暂无剧集信息'),
                       style: theme.bodyStyle(scale.type.body, color: tokens.inkMuted),
                     ),
                   ),
@@ -488,7 +433,7 @@ class _EvTvEpisodesDrawerState extends State<EvTvEpisodesDrawer> {
                             onExit: c.back,
                             onUp: () {
                               if (_seasonNodes.length > 1) {
-                                final sNode = _seasonNodes[st.seasonIdx.clamp(0, _seasonNodes.length - 1)];
+                                final sNode = _seasonNodes[st.seasonIndex.clamp(0, _seasonNodes.length - 1)];
                                 if (evTvFocusUsable(sNode)) {
                                   sNode.requestFocus();
                                   return;
@@ -665,24 +610,25 @@ class _EvTvEpisodesDrawerState extends State<EvTvEpisodesDrawer> {
                   ),
                 );
 
-          return EvTvPlayerDrawerShell(
-            key: _shellKey,
-            surfaceKey: const Key('ev_tv_drawer_episodes'),
-            controller: c,
-            activeKind: EvTvPlayerDrawerKind.episodes,
-            trailingHeader: seasonBar,
-            onFocusContent: _focusRail,
-            onTabsExitRight: _seasonNodes.length > 1
-                ? () {
-                    if (evTvFocusUsable(_seasonNodes.first)) {
-                      _seasonNodes.first.requestFocus();
+          return FocusScope(
+            node: _scope,
+            autofocus: true,
+            child: EvTvPlayerDrawerShell(
+              key: _shellKey,
+              surfaceKey: const Key('ev_tv_drawer_episodes'),
+              controller: c,
+              activeKind: EvTvPlayerDrawerKind.episodes,
+              trailingHeader: seasonBar,
+              onFocusContent: _focusRail,
+              onTabsExitRight: _seasonNodes.length > 1
+                  ? () {
+                      if (evTvFocusUsable(_seasonNodes.first)) {
+                        _seasonNodes.first.requestFocus();
+                      }
                     }
-                  }
-                : null,
-            child: body,
+                  : null,
+              child: body,
+            ),
           );
-        },
-      ),
-    );
   }
 }
