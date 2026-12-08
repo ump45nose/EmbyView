@@ -67,14 +67,12 @@ class Backend extends EvDemoLoginBackend {
     required EvConnectedServer server,
     required EvLoginUser user,
     String? password,
-    bool rememberPassword = true,
   }) async {
     if (error != null) throw error!;
     await super.signInWithUser(
       server: server,
       user: user,
       password: password,
-      rememberPassword: rememberPassword,
     );
   }
 
@@ -83,14 +81,12 @@ class Backend extends EvDemoLoginBackend {
     required EvConnectedServer server,
     required String username,
     required String password,
-    bool rememberPassword = true,
   }) async {
     if (error != null) throw error!;
     await super.signInManually(
       server: server,
       username: username,
       password: password,
-      rememberPassword: rememberPassword,
     );
   }
 }
@@ -162,10 +158,8 @@ void main() {
       expect(logic.handleBack(), true);
       expect(logic.state.step, EvLoginStep.users);
       await logic.activateUser(user);
-      logic.setRememberPassword(false);
       await logic.submitPassword(password: 'fake');
       expect(backend.lastSignedInPassword, 'fake');
-      expect(backend.lastRememberPassword, false);
       expect(signedIn, 1);
       logic.switchServer();
       expect(logic.state.step, EvLoginStep.server);

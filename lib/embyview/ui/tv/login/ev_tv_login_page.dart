@@ -32,7 +32,6 @@ class EvTvLoginPage extends StatefulWidget {
     this.initialPassword,
     this.initialCertChallenge,
     this.initialFailure,
-    this.initialRememberPassword = true,
     this.onStepChanged,
     this.onSignedIn,
   });
@@ -64,7 +63,6 @@ class EvTvLoginPage extends StatefulWidget {
   final EvLoginUser? initialSelectedUser;
   final EvCertChallenge? initialCertChallenge;
   final EvConnectFailure? initialFailure;
-  final bool initialRememberPassword;
   final ValueChanged<EvLoginStep>? onStepChanged;
   final VoidCallback? onSignedIn;
 
@@ -138,7 +136,6 @@ class EvTvLoginPageState extends State<EvTvLoginPage> {
       initialSelectedUser: widget.initialSelectedUser,
       initialCertChallenge: widget.initialCertChallenge,
       initialFailure: widget.initialFailure,
-      initialRememberPassword: widget.initialRememberPassword,
       onSignedIn: () => widget.onSignedIn?.call(),
     );
     _prevState = _logic.state;
@@ -882,7 +879,6 @@ class EvTvLoginPageState extends State<EvTvLoginPage> {
     final err = evTvErrorColor(theme);
     final busy = state.busy;
     final manual = state.manualUserMode;
-    final remember = state.rememberPassword;
 
     return ConstrainedBox(
       constraints: BoxConstraints(maxWidth: scale.dp(880)),
@@ -934,63 +930,6 @@ class EvTvLoginPageState extends State<EvTvLoginPage> {
             SizedBox(height: scale.dp(20)),
             Row(
               children: [
-                EvTvFocusable(
-                  key: const Key('ev_tv_login_remember_toggle'),
-                  kind: EvTvFocusKind.button,
-                  onActivity: act,
-                  onSelect: busy ? null : () => _logic.setRememberPassword(!remember),
-                  semanticLabel: '记住密码',
-                  builder: (_, focused) {
-                    final fg = focused ? tokens.focusFg : theme.ink2;
-                    return AnimatedContainer(
-                      duration: EvDurations.fast,
-                      curve: EvCurves.out,
-                      padding: EdgeInsets.symmetric(
-                        horizontal: scale.dp(20),
-                        vertical: scale.dp(12),
-                      ),
-                      decoration: BoxDecoration(
-                        color: focused ? tokens.focusBg : theme.fill,
-                        borderRadius: BorderRadius.circular(999),
-                        border: focused
-                            ? null
-                            : Border.all(color: theme.line, width: math.max(1.0, scale.dp(1))),
-                        boxShadow: focused ? tokens.focusRing(scale) : null,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: scale.dp(28),
-                            height: scale.dp(28),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: remember
-                                  ? (focused ? tokens.focusFg : tokens.accent)
-                                  : const Color(0x00000000),
-                              borderRadius: BorderRadius.circular(scale.dp(7)),
-                              border: remember
-                                  ? null
-                                  : Border.all(color: fg, width: math.max(1.5, scale.dp(2))),
-                            ),
-                            child: remember
-                                ? EvIcon(
-                                    EvIcons.ok,
-                                    size: scale.type.marker(scale.type.body),
-                                    color: focused ? tokens.focusBg : const Color(0xFFFFFFFF),
-                                  )
-                                : null,
-                          ),
-                          SizedBox(width: scale.dp(12)),
-                          Text(
-                            '记住密码',
-                            style: theme.bodyStyle(scale.type.body, color: fg),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
                 const Spacer(),
                 EvTvButton.secondary(
                   key: const Key('ev_tv_login_back_users_btn'),

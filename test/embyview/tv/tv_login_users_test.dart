@@ -448,12 +448,13 @@ void main() {
     expect(signedInCount, 1);
     expect(backend.lastSignedInUser, '访客');
 
-    // Step 5a: + 其他用户 manual username + password + toggle remember
+    // Step 5a: + 其他用户 manual username + password, no remember switch
     await tester.tap(find.byKey(const Key('ev_tv_login_other_user_btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_tv_login_username_field')), findsOneWidget);
     expect(find.byKey(const Key('ev_tv_login_password_field')), findsOneWidget);
-    expect(find.byKey(const Key('ev_tv_login_remember_toggle')), findsOneWidget);
+    expect(find.byKey(const Key('ev_tv_login_remember_toggle')), findsNothing);
+    expect(find.textContaining('记住密码'), findsNothing);
     expectTvMinFont(tester);
 
     // handleBack(): pass -> users -> server
@@ -461,13 +462,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_tv_login_users_grid')), findsOneWidget);
 
-    // Step 5b: passworded user + voice unavailable keyboard fallback + remember toggle
+    // Step 5b: passworded user + voice unavailable keyboard fallback
     voice.failOnStart = VoiceFailureKind.unavailable;
     await tester.tap(find.byKey(const Key('ev_tv_login_user_sfw')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_tv_login_pass_card')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('ev_tv_login_remember_toggle')));
-    await tester.pump();
     await triggerVoiceOnField(tester, const Key('ev_tv_login_password_field'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_tv_voice_failure')), findsOneWidget);
@@ -478,7 +477,6 @@ void main() {
     expect(signedInCount, 2);
     expect(backend.lastSignedInUser, 'sfw');
     expect(backend.lastSignedInPassword, 'my-pass');
-    expect(backend.lastRememberPassword, isFalse);
 
     // Back from users -> server
     expect(loginKey.currentState!.handleBack(), isTrue);

@@ -195,7 +195,6 @@ class _ScriptedLoginBackend implements EvLoginBackend {
   String? lastAddress;
   String? lastUsername;
   String? lastPassword;
-  bool? lastRemember;
   bool trusted = false;
   bool failNextConnect = false;
 
@@ -255,12 +254,10 @@ class _ScriptedLoginBackend implements EvLoginBackend {
     required EvConnectedServer server,
     required EvLoginUser user,
     String? password,
-    bool rememberPassword = true,
   }) async {
     signInUserCalls++;
     lastUsername = user.name;
     lastPassword = password;
-    lastRemember = rememberPassword;
   }
 
   @override
@@ -268,12 +265,10 @@ class _ScriptedLoginBackend implements EvLoginBackend {
     required EvConnectedServer server,
     required String username,
     required String password,
-    bool rememberPassword = true,
   }) async {
     signInManualCalls++;
     lastUsername = username;
     lastPassword = password;
-    lastRemember = rememberPassword;
   }
 }
 
@@ -341,10 +336,7 @@ void main() {
               expect(find.text('其他用户'), findsOneWidget);
             case EvLoginStep.pass:
               expect(find.byKey(const Key('ev_login_password_bar')), findsOneWidget);
-              expect(
-                find.text('记住密码（存在这台 Mac 的钥匙串里）'),
-                findsOneWidget,
-              );
+              expect(find.textContaining('记住密码'), findsNothing);
           }
         }
       }
@@ -422,14 +414,13 @@ void main() {
         expect(backend.lastPassword, isNull);
         expect(signedInCount, 1);
 
-        // 5) Passworded user opens pass step, remembers password by default, can toggle & submit
+        // 5) Passworded user opens pass step and submits; there is no
+        // remember-password switch (the token is always kept).
         await tester.tap(find.byKey(const Key('ev_login_user_sfw')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('ev_login_password_bar')), findsOneWidget);
-
-        // Toggle remember checkbox off
-        await tester.tap(find.byKey(const Key('ev_login_remember_checkbox')));
-        await tester.pump();
+        expect(find.byKey(const Key('ev_login_remember_checkbox')), findsNothing);
+        expect(find.textContaining('记住密码'), findsNothing);
         await tester.enterText(
           find.byKey(const Key('ev_login_password_input')),
           's3cr3t',
@@ -439,7 +430,6 @@ void main() {
         expect(backend.signInUserCalls, 2);
         expect(backend.lastUsername, 'sfw');
         expect(backend.lastPassword, 's3cr3t');
-        expect(backend.lastRemember, isFalse);
         expect(signedInCount, 2);
 
         // 6) Other user manual login

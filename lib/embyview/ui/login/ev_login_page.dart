@@ -39,7 +39,6 @@ class EvLoginPage extends StatefulWidget {
     this.initialPassword,
     this.initialCertChallenge,
     this.initialFailure,
-    this.initialRememberPassword = true,
     this.darkIcon = false,
     this.windowDragBuilder,
     this.onStepChanged,
@@ -57,7 +56,6 @@ class EvLoginPage extends StatefulWidget {
   final String? initialPassword;
   final EvCertChallenge? initialCertChallenge;
   final EvConnectFailure? initialFailure;
-  final bool initialRememberPassword;
   final bool darkIcon;
   final WidgetBuilder? windowDragBuilder;
   final ValueChanged<EvLoginStep>? onStepChanged;
@@ -129,7 +127,6 @@ class EvLoginPageState extends State<EvLoginPage>
       initialSelectedUser: widget.initialSelectedUser,
       initialCertChallenge: initialCert,
       initialFailure: initialFailure,
-      initialRememberPassword: widget.initialRememberPassword,
       onSignedIn: () => widget.onSignedIn?.call(),
     );
     _prevState = _logic.state;
@@ -787,13 +784,6 @@ class EvLoginPageState extends State<EvLoginPage>
             _buildManualLoginForm(t, s, state)
           else if (state.selectedUser != null)
             _buildPasswordBar(t, s, state, state.selectedUser!),
-          SizedBox(height: s.rem(0.875)),
-          _RememberCheckbox(
-            key: const Key('ev_login_remember_checkbox'),
-            checked: state.rememberPassword,
-            enabled: !busy,
-            onToggle: () => _logic.setRememberPassword(!state.rememberPassword),
-          ),
           if (state.authError != null) ...[
             SizedBox(height: s.rem(0.875)),
             Container(
@@ -1547,86 +1537,3 @@ class _LoginProfileTileState extends State<_LoginProfileTile> {
   }
 }
 
-class _RememberCheckbox extends StatefulWidget {
-  const _RememberCheckbox({
-    super.key,
-    required this.checked,
-    required this.enabled,
-    required this.onToggle,
-  });
-
-  final bool checked;
-  final bool enabled;
-  final VoidCallback onToggle;
-
-  @override
-  State<_RememberCheckbox> createState() => _RememberCheckboxState();
-}
-
-class _RememberCheckboxState extends State<_RememberCheckbox> {
-  bool _focused = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = EvTheme.of(context);
-    final s = EvScale.of(context);
-    return Semantics(
-      checked: widget.checked,
-      enabled: widget.enabled,
-      label: '记住密码（存在这台 Mac 的钥匙串里）',
-      child: Focus(
-        canRequestFocus: widget.enabled,
-        onFocusChange: (v) => setState(() => _focused = v),
-        onKeyEvent: (_, e) {
-          if (!widget.enabled || !evIsActivateKey(e)) {
-            return KeyEventResult.ignored;
-          }
-          widget.onToggle();
-          return KeyEventResult.handled;
-        },
-        child: MouseRegion(
-          cursor: widget.enabled
-              ? SystemMouseCursors.click
-              : SystemMouseCursors.basic,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.enabled ? widget.onToggle : null,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AnimatedContainer(
-                  duration: EvDurations.fast,
-                  width: s.rem(1.125),
-                  height: s.rem(1.125),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: widget.checked ? t.priBg : t.fill,
-                    borderRadius: BorderRadius.circular(s.rem(0.3125)),
-                    border: Border.all(
-                      color: _focused
-                          ? t.focusColor
-                          : (widget.checked ? t.priBg : t.line),
-                      width: _focused ? 1.5 : 1.0,
-                    ),
-                  ),
-                  child: widget.checked
-                      ? EvIcon(
-                          EvIcons.check,
-                          size: s.rem(0.75),
-                          color: t.priFg,
-                        )
-                      : null,
-                ),
-                SizedBox(width: s.rem(0.5)),
-                Text(
-                  '记住密码（存在这台 Mac 的钥匙串里）',
-                  style: t.bodyStyle(s.font(0.9375), color: t.ink3),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
