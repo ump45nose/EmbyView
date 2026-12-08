@@ -228,6 +228,10 @@ class _Events implements PlaybackEvents {
   final stream = StreamController<PlaybackEnded>.broadcast(sync: true);
   @override
   Stream<PlaybackEnded> get ended => stream.stream;
+  @override
+  Stream<WatchedChanged> get watchedChanged => const Stream.empty();
+  @override
+  void reportWatchedChanged(WatchedChanged event) {}
 }
 
 Future<void> settle() => Future<void>.delayed(Duration.zero);

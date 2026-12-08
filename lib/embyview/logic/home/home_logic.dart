@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 
 import '../../contracts/accounts.dart';
 import '../../contracts/media.dart';
-import '../../contracts/playback.dart';
 import '../../contracts/preferences.dart';
 import '../../contracts/services.dart';
 import 'browse_music_selection.dart';
@@ -18,7 +17,7 @@ final class HomeCache {
   String? _sessionId;
   EmbyViewData? _owner;
   HomeData? _home;
-  StreamSubscription<PlaybackEnded>? _events;
+  final _events = <StreamSubscription<Object>>[];
 
   HomeData? cachedHomeFor(EmbyViewServices services) =>
       cachedHomeForOwner(services.sessionId, services.data);
@@ -32,8 +31,15 @@ final class HomeCache {
     _owner = services.data;
     _home = home;
     // The host may keep the cache when the HomeLogic itself is off-screen
-    // and disposed. As with the Mac shell cache, playback invalidates it.
-    _events = services.playbackEvents?.ended.listen((_) => clear());
+    // and disposed. As with the Mac shell cache, playback and marking an item
+    // watched invalidate it.
+    final events = services.playbackEvents;
+    if (events != null) {
+      _events.addAll([
+        events.ended.listen((_) => clear()),
+        events.watchedChanged.listen((_) => clear()),
+      ]);
+    }
   }
 
   void invalidateForOwner(String? sessionId, Object? dataOwner) {
@@ -41,8 +47,10 @@ final class HomeCache {
   }
 
   void clear() {
-    unawaited(_events?.cancel());
-    _events = null;
+    for (final sub in _events) {
+      unawaited(sub.cancel());
+    }
+    _events.clear();
     _sessionId = null;
     _owner = null;
     _home = null;
@@ -89,15 +97,13 @@ final class HomeLogic extends ChangeNotifier {
       }
     });
     _preferences = services.preferences.changes.listen(_onPreferences);
-    _events = services.playbackEvents?.ended.listen((_) {
-      if (_disposed) return;
-      if (!_visible) {
-        _deferRefresh(allowFailover: true);
-        return;
-      }
-      _cache._invalidate(_services);
-      if (!state.stale) unawaited(load());
-    });
+    final events = services.playbackEvents;
+    if (events != null) {
+      _events.addAll([
+        events.ended.listen((_) => _onWatchProgress()),
+        events.watchedChanged.listen((_) => _onWatchProgress()),
+      ]);
+    }
   }
 
   final EmbyViewServices _services;
@@ -112,7 +118,7 @@ final class HomeLogic extends ChangeNotifier {
   StreamSubscription<AccountSnapshot>? _accounts;
   StreamSubscription<ConnectionNoticeEvent>? _notices;
   StreamSubscription<LocalPreferences>? _preferences;
-  StreamSubscription<PlaybackEnded>? _events;
+  final _events = <StreamSubscription<Object>>[];
   Timer? _retryTimer;
   bool _disposed = false;
   bool _visible = true;
@@ -135,6 +141,19 @@ final class HomeLogic extends ChangeNotifier {
         TechnologyZoneRule(:final technology) => 't:${technology.name}',
       }}',
   ].join('|');
+
+  /// Playback ended or an item was marked watched: continue watching and the
+  /// recommendations change. While hidden (e.g. under the detail page) the
+  /// reload waits until home is visible again.
+  void _onWatchProgress() {
+    if (_disposed) return;
+    if (!_visible) {
+      _deferRefresh(allowFailover: true);
+      return;
+    }
+    _cache._invalidate(_services);
+    if (!state.stale) unawaited(load());
+  }
 
   void _onPreferences(LocalPreferences next) {
     if (_disposed) return;
@@ -383,7 +402,9 @@ final class HomeLogic extends ChangeNotifier {
     unawaited(_accounts?.cancel());
     unawaited(_notices?.cancel());
     unawaited(_preferences?.cancel());
-    unawaited(_events?.cancel());
+    for (final sub in _events) {
+      unawaited(sub.cancel());
+    }
     if (_ownsCache) _cache.clear();
     super.dispose();
   }

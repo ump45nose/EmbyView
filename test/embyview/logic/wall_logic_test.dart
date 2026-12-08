@@ -141,6 +141,10 @@ class _Events implements PlaybackEvents {
   final controller = StreamController<PlaybackEnded>.broadcast();
   @override
   Stream<PlaybackEnded> get ended => controller.stream;
+  @override
+  Stream<WatchedChanged> get watchedChanged => const Stream.empty();
+  @override
+  void reportWatchedChanged(WatchedChanged event) {}
 }
 
 Future<void> tick() => Future<void>.delayed(Duration.zero);

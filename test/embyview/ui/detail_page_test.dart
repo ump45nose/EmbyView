@@ -685,6 +685,12 @@ class _FakePlaybackEvents implements PlaybackEvents {
 
   void emit(PlaybackEnded event) => _ended.add(event);
 
+  final reportedWatched = <List<String>>[];
+  @override
+  Stream<WatchedChanged> get watchedChanged => const Stream.empty();
+  @override
+  void reportWatchedChanged(WatchedChanged event) => reportedWatched.add(event.itemIds);
+
   Future<void> close() => _ended.close();
 }
 

@@ -121,6 +121,15 @@ class _Events implements PlaybackEvents {
   @override
   Stream<PlaybackEnded> get ended => controller.stream;
   void emit() => controller.add(const PlaybackEnded([]));
+  final watched = StreamController<WatchedChanged>.broadcast(sync: true);
+  final reported = <List<String>>[];
+  @override
+  Stream<WatchedChanged> get watchedChanged => watched.stream;
+  @override
+  void reportWatchedChanged(WatchedChanged event) {
+    reported.add(event.itemIds);
+    watched.add(event);
+  }
 }
 
 class _Song implements PreviewRef {
@@ -319,6 +328,43 @@ void main() {
       f.events.emit();
       await _settle();
       expect(f.calls.length, 4);
+    },
+  );
+
+  test(
+    'marking an item watched refreshes home like playback, once on return when hidden',
+    () async {
+      final f = _Fixture(), cache = HomeCache(), logic = f.logic(cache: cache);
+      await logic.load();
+      f.data.result = _home('after mark');
+      f.events.reportWatchedChanged(const WatchedChanged(['e1']));
+      await _settle();
+      expect(f.calls, ['home', 'home']);
+      expect(logic.state.home, same(f.data.result));
+
+      // Home hidden behind the detail page: drop the cache now, reload once
+      // when the back key brings home into view again.
+      logic.setVisible(false);
+      f.data.result = _home('marked while hidden');
+      f.events.reportWatchedChanged(const WatchedChanged(['e1']));
+      f.events.reportWatchedChanged(const WatchedChanged(['e2']));
+      await _settle();
+      expect(f.calls, ['home', 'home']);
+      expect(logic.state.stale, isTrue);
+      expect(cache.cachedHomeFor(f.services()), isNull);
+      logic.setVisible(true);
+      await _settle();
+      expect(f.calls, ['home', 'home', 'home']);
+      expect(logic.state.home, same(f.data.result));
+
+      // A host cache outliving its logic is dropped as well.
+      final hostCache = HomeCache();
+      final gone = HomeLogic(services: f.services(), cache: hostCache);
+      await gone.load();
+      gone.dispose();
+      expect(hostCache.cachedHomeFor(f.services()), isNotNull);
+      f.events.reportWatchedChanged(const WatchedChanged(['e1']));
+      expect(hostCache.cachedHomeFor(f.services()), isNull);
     },
   );
 
