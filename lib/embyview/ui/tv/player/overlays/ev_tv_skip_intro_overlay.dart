@@ -224,7 +224,7 @@ class _EvTvSkipIntroOverlayState extends State<EvTvSkipIntroOverlay> with Single
                     ],
             ),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              EvIcon(EvTvPlayerIcons.skip, size: scale.dp(28), color: fg, forcePaper: tokens.isPaper),
+              EvIcon(EvTvPlayerIcons.skip, size: scale.type.icon(scale.type.body), color: fg, forcePaper: tokens.isPaper),
               SizedBox(width: scale.dp(12)),
               Text(
                 '跳过片头',

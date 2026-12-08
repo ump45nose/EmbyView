@@ -233,7 +233,7 @@ class _EvTvCreditsOverlayState extends State<EvTvCreditsOverlay> with TickerProv
                     boxShadow: focused ? tokens.focusRing(scale) : null,
                   ),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    EvIcon(EvIcons.play, size: scale.dp(26), color: focused ? tokens.focusFg : tokens.ink, forcePaper: tokens.isPaper),
+                    EvIcon(EvIcons.play, size: scale.type.icon(scale.type.label), color: focused ? tokens.focusFg : tokens.ink, forcePaper: tokens.isPaper),
                     SizedBox(width: scale.dp(10)),
                     Text(
                       '立即播放',

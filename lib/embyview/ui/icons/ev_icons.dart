@@ -222,6 +222,26 @@ abstract final class EvIcons {
   }
 }
 
+/// Inherited multiplier applied to [EvIcon] stroke widths within a subtree
+/// (e.g. TV UI provides `1.25` at its root so strokes balance with larger
+/// sofa-distance typography while Mac and phone stay at `1.0`).
+class EvIconStrokeScope extends InheritedWidget {
+  const EvIconStrokeScope({
+    super.key,
+    required this.strokeScale,
+    required super.child,
+  });
+
+  final double strokeScale;
+
+  static double of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<EvIconStrokeScope>()?.strokeScale ?? 1.0;
+
+  @override
+  bool updateShouldNotify(EvIconStrokeScope oldWidget) =>
+      oldWidget.strokeScale != strokeScale;
+}
+
 /// Dual-style vector icon widget driven by [EvTheme.isPaper].
 class EvIcon extends StatelessWidget {
   const EvIcon(
@@ -233,6 +253,7 @@ class EvIcon extends StatelessWidget {
     this.active = true,
     this.accentColor,
     this.forcePaper,
+    this.strokeScale,
   });
 
   final EvIconData icon;
@@ -241,12 +262,14 @@ class EvIcon extends StatelessWidget {
   final double? fillOpacity;
   final bool active;
   final bool? forcePaper;
+  final double? strokeScale;
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final isPaper = forcePaper ?? theme.isPaper;
     final strokeColor = color ?? IconTheme.of(context).color ?? theme.ink;
+    final effectiveStrokeScale = strokeScale ?? EvIconStrokeScope.of(context);
     return SizedBox(
       width: size,
       height: size,
@@ -257,6 +280,7 @@ class EvIcon extends StatelessWidget {
           strokeColor: strokeColor,
           accentColor: accentColor ?? theme.brand,
           fillOpacity: fillOpacity ?? (active ? (isPaper ? 1.0 : 0.2) : 0.0),
+          strokeScale: effectiveStrokeScale,
         ),
       ),
     );
@@ -270,12 +294,14 @@ class EvIconPainter extends CustomPainter {
     required this.strokeColor,
     required this.accentColor,
     required this.fillOpacity,
+    this.strokeScale = 1.0,
   });
 
   final EvIconData icon;
   final bool isPaper;
   final Color strokeColor, accentColor;
   final double fillOpacity;
+  final double strokeScale;
 
   bool get isSolid => icon.solid;
 
@@ -312,7 +338,7 @@ class EvIconPainter extends CustomPainter {
     final strokePaint = Paint()
       ..color = strokeColor
       ..style = PaintingStyle.stroke
-      ..strokeWidth = isPaper ? icon.doodleStrokeWidth : icon.cinemaStrokeWidth
+      ..strokeWidth = (isPaper ? icon.doodleStrokeWidth : icon.cinemaStrokeWidth) * strokeScale
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..isAntiAlias = true;
@@ -397,7 +423,8 @@ class EvIconPainter extends CustomPainter {
       oldDelegate.isPaper != isPaper ||
       oldDelegate.strokeColor != strokeColor ||
       oldDelegate.accentColor != accentColor ||
-      oldDelegate.fillOpacity != fillOpacity;
+      oldDelegate.fillOpacity != fillOpacity ||
+      oldDelegate.strokeScale != strokeScale;
 }
 
 typedef _DotRec = (Offset, double);

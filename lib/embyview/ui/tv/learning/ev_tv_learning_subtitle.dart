@@ -205,7 +205,7 @@ class _EvTvLearningSubtitleState extends State<EvTvLearningSubtitle> {
                   children: [
                     EvIcon(
                       EvIcons.mic,
-                      size: scale.dp(24),
+                      size: scale.type.icon(scale.type.aux),
                       color: voiceFocused ? _kInkDark : _kWhite,
                       forcePaper: false,
                     ),
@@ -346,7 +346,7 @@ class _EvTvLearningSubtitleState extends State<EvTvLearningSubtitle> {
           children: [
             EvIcon(
               EvIcons.eyeOff,
-              size: scale.dp(24),
+              size: scale.type.icon(scale.type.aux),
               color: const Color.fromRGBO(255, 255, 255, 0.78),
               forcePaper: false,
             ),

@@ -261,7 +261,7 @@ class _EvTvPauseOverlayState extends State<EvTvPauseOverlay> with SingleTickerPr
         for (var i = 0; i < meta.length; i++)
           Row(mainAxisSize: MainAxisSize.min, children: [
             if (i > 0) ...[Text('·', style: metaStyle), SizedBox(width: scale.dp(12))],
-            if (i == 0 && hasScore) ...[EvIcon(EvIcons.star, size: scale.dp(24), color: tokens.inkMuted), SizedBox(width: scale.dp(6))],
+            if (i == 0 && hasScore) ...[EvIcon(EvIcons.star, size: scale.type.star(scale.type.body), color: tokens.inkMuted), SizedBox(width: scale.dp(6))],
             Text(meta[i], style: metaStyle),
           ]),
         for (final t in tags)
@@ -286,7 +286,7 @@ class _EvTvPauseOverlayState extends State<EvTvPauseOverlay> with SingleTickerPr
         ]),
       ),
     );
-    Widget ic(EvIconData d) => EvIcon(d, size: scale.dp(22), color: tokens.hintFg, forcePaper: false);
+    Widget ic(EvIconData d) => EvIcon(d, size: scale.type.marker(scale.type.aux), color: tokens.hintFg, forcePaper: false);
     final hints = Stack(key: const Key('ev_tv_pause_hints'), fit: StackFit.expand, children: [
       Positioned(top: scale.dp(24), left: 0, right: 0, child: Center(child: pill(const Key('ev_tv_pause_hint_up'),
         learning ? '逐词与语音查词' : (hasEpisodes ? '选集 · 章节 · 人物' : '章节 · 人物'), lead: Transform.rotate(angle: math.pi, child: ic(EvIcons.down))))),

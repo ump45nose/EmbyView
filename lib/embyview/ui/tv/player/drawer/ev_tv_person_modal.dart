@@ -499,7 +499,7 @@ class _EvTvPersonModalState extends State<EvTvPersonModal> {
                                 children: [
                                   EvIcon(
                                     EvIcons.warn,
-                                    size: scale.dp(28),
+                                    size: scale.type.icon(scale.type.body),
                                     color: tokens.accent,
                                     forcePaper: isPaper,
                                   ),
@@ -544,7 +544,7 @@ class _EvTvPersonModalState extends State<EvTvPersonModal> {
                                         children: [
                                           EvIcon(
                                             EvIcons.refresh,
-                                            size: scale.dp(22),
+                                            size: scale.type.icon(scale.type.body),
                                             color: focused ? tokens.focusFg : tokens.ink,
                                             forcePaper: isPaper,
                                           ),
@@ -720,7 +720,7 @@ class _EvTvPersonModalState extends State<EvTvPersonModal> {
                                       children: [
                                         EvIcon(
                                           EvIcons.play,
-                                          size: scale.dp(20),
+                                          size: scale.type.icon(scale.type.body),
                                           color: fg,
                                         ),
                                         SizedBox(width: scale.dp(10)),

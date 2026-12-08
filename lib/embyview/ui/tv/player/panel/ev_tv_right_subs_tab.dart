@@ -62,7 +62,7 @@ Widget _txt(
 Widget _pill(
   EvTheme theme, EvTvScale scale, {
   required double height, required double hPad, required Color bg, required Color fg, required String label,
-  Border? border, EvIconData? icon, double iconSize = 20, double iconGap = 6, double radius = 999,
+  Border? border, EvIconData? icon, double iconGap = 6, double radius = 999,
 }) => Container(
   height: scale.dp(height),
   padding: EdgeInsets.symmetric(horizontal: scale.dp(hPad)),
@@ -71,7 +71,7 @@ Widget _pill(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.center,
     children: [
-      if (icon != null) ...[EvIcon(icon, size: scale.dp(iconSize), color: fg, forcePaper: false), SizedBox(width: scale.dp(iconGap))],
+      if (icon != null) ...[EvIcon(icon, size: scale.type.icon(scale.type.aux), color: fg, forcePaper: false), SizedBox(width: scale.dp(iconGap))],
       _txt(theme, scale.type.aux, label, color: fg, weight: FontWeight.w600, height: 1.05, softWrap: false),
     ],
   ),
@@ -856,7 +856,7 @@ class EvTvRightSubsTabState extends State<EvTvRightSubsTab> {
                     gradient: isPaper ? null : const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF9F7BFF), Color(0xFF5FB8FF)]),
                     borderRadius: BorderRadius.circular(scale.dp(16)),
                   ),
-                  child: EvIcon(EvIcons.aisub, size: scale.dp(30), color: _kWhite, forcePaper: false),
+                  child: EvIcon(EvIcons.aisub, size: scale.type.icon(scale.type.body), color: _kWhite, forcePaper: false),
                 ),
                 SizedBox(width: scale.dp(14)),
                 Expanded(
@@ -1040,7 +1040,7 @@ class EvTvRightSubsTabState extends State<EvTvRightSubsTab> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              EvIcon(icon, size: scale.dp(24), color: fg, forcePaper: false),
+              EvIcon(icon, size: scale.type.icon(scale.type.body), color: fg, forcePaper: false),
               SizedBox(width: scale.dp(10)),
               Flexible(child: _txt(theme, scale.type.body, label, color: fg, weight: FontWeight.w600, height: 1.1, ellipsis: true)),
             ],
@@ -1103,7 +1103,7 @@ class EvTvRightSubsTabState extends State<EvTvRightSubsTab> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  EvIcon(icon, size: scale.dp(22), color: fg, forcePaper: false),
+                  EvIcon(icon, size: scale.type.icon(scale.type.body), color: fg, forcePaper: false),
                   SizedBox(width: scale.dp(8)),
                   _txt(theme, scale.type.body, label, color: fg,
                       weight: (active || focused) ? FontWeight.w600 : FontWeight.w500, height: 1.1, softWrap: false),
@@ -1398,7 +1398,7 @@ class EvTvRightSubsTabState extends State<EvTvRightSubsTab> {
                 : (focused ? tokens.focusBg : (_voiceListening ? tokens.accent : _w(0.14)),
                     focused || _voiceListening ? tokens.focusFg : _kWhite, null);
             return _pill(theme, scale, height: 48, hPad: 14, bg: bg, fg: fg, border: border,
-                icon: EvIcons.mic, iconSize: 22, label: _voiceListening ? '听写中' : '语音', radius: 12);
+                icon: EvIcons.mic, label: _voiceListening ? '听写中' : '语音', radius: 12);
           },
         ),
         SizedBox(width: scale.dp(12)),
@@ -1451,7 +1451,7 @@ class EvTvRightSubsTabState extends State<EvTvRightSubsTab> {
           builder: (_, focused) => Container(
             width: scale.dp(46), height: scale.dp(46), alignment: Alignment.center,
             decoration: BoxDecoration(color: focused ? tokens.focusBg : _kClear, borderRadius: BorderRadius.circular(scale.dp(12))),
-            child: EvIcon(EvIcons.x, size: scale.dp(22),
+            child: EvIcon(EvIcons.x, size: scale.type.iconButton(scale.dp(46)),
                 color: focused ? tokens.focusFg : (isPaper ? _kPaperClearMuted : _w(0.72)), forcePaper: false),
           ),
         ),
@@ -1723,7 +1723,7 @@ class _WholeRowTrackItemState extends State<_WholeRowTrackItem> {
                       color: badgeGrad == null ? badgeBg : null, gradient: badgeGrad,
                       borderRadius: BorderRadius.circular(scale.dp(14)),
                     ),
-                    child: EvIcon(widget.icon, size: scale.dp(26), color: badgeIconFg, forcePaper: false),
+                    child: EvIcon(widget.icon, size: scale.type.icon(scale.type.label), color: badgeIconFg, forcePaper: false),
                   ),
                   SizedBox(width: scale.dp(14)),
                   Expanded(

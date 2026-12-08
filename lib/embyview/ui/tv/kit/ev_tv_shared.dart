@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
@@ -109,9 +112,10 @@ List<EvTvSpecChip> evTvSpecChips(
   int? seasonsCount,
   int? totalEpisodes,
   bool includeRating = false,
+  bool includeSeriesSpan = true,
 }) {
   final chips = <EvTvSpecChip>[];
-  if (card.kind == MediaKind.series) {
+  if (includeSeriesSpan && card.kind == MediaKind.series) {
     final sc = seasonsCount ?? card.childCount ?? 0, ec = totalEpisodes ?? 0;
     if (sc > 0 && ec > 0) { chips.add(EvTvSpecChip('$sc 季 · $ec 集')); }
     else if (sc > 0) { chips.add(EvTvSpecChip('$sc 季')); }
@@ -450,5 +454,400 @@ class _EvTvPopupMenuState extends State<EvTvPopupMenu> {
         ),
       ),
     );
+  }
+}
+
+/// Item descriptor for [EvTvSingleLineRow] controlling omission priority and pinning.
+@immutable
+class EvTvSingleLineItem {
+  const EvTvSingleLineItem({
+    required this.child,
+    this.priority = 0,
+    this.pinned = false,
+  });
+
+  final Widget child;
+
+  /// Higher-priority items are retained longer when space is tight; ties prefer earlier items.
+  final int priority;
+
+  /// Pinned items (e.g. interactive controls) are never omitted and truncate in place if needed.
+  final bool pinned;
+}
+
+/// Single-line horizontal row that vertically centers children, measures each
+/// item at its natural single-line width, omits non-pinned items that do not
+/// fit (removing omitted items from paint, hit-testing, semantics, and focus),
+/// and always preserves pinned items with single-line ellipsis truncation.
+class EvTvSingleLineRow extends StatefulWidget {
+  const EvTvSingleLineRow({
+    super.key,
+    this.spacing = 0.0,
+    this.stopOnFirstOverflow = false,
+    this.children = const [],
+    this.items,
+  });
+
+  final double spacing;
+
+  /// When `true`, non-pinned items are omitted as a contiguous suffix starting
+  /// at the first item that overflows (useful when items carry leading separators).
+  /// When `false` (default), non-pinned items are tried individually in
+  /// descending [EvTvSingleLineItem.priority] order so a wide item never causes
+  /// narrower same-priority items to be skipped in favor of lower-priority ones.
+  final bool stopOnFirstOverflow;
+  final List<Widget> children;
+  final List<EvTvSingleLineItem>? items;
+
+  List<EvTvSingleLineItem> get _resolvedItems =>
+      items ?? [for (final c in children) EvTvSingleLineItem(child: c)];
+
+  @override
+  State<EvTvSingleLineRow> createState() => _EvTvSingleLineRowState();
+}
+
+class _EvTvSingleLineRowState extends State<EvTvSingleLineRow> {
+  final List<FocusNode> _nodes = [];
+
+  void _syncNodes(int count) {
+    while (_nodes.length < count) {
+      _nodes.add(
+        FocusNode(
+          debugLabel: 'ev_tv_single_line_item_${_nodes.length}',
+          canRequestFocus: false,
+          skipTraversal: true,
+        ),
+      );
+    }
+    while (_nodes.length > count) {
+      _nodes.removeLast().dispose();
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _syncNodes(widget._resolvedItems.length);
+  }
+
+  @override
+  void didUpdateWidget(EvTvSingleLineRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncNodes(widget._resolvedItems.length);
+  }
+
+  @override
+  void dispose() {
+    for (final n in _nodes) {
+      n.dispose();
+    }
+    _nodes.clear();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = widget._resolvedItems;
+    _syncNodes(items.length);
+    return _EvTvSingleLineLayout(
+      spacing: widget.spacing,
+      stopOnFirstOverflow: widget.stopOnFirstOverflow,
+      children: [
+        for (var i = 0; i < items.length; i++)
+          _EvTvSingleLineItemData(
+            priority: items[i].priority,
+            pinned: items[i].pinned,
+            focusNode: _nodes[i],
+            child: Focus.withExternalFocusNode(
+              focusNode: _nodes[i],
+              child: DefaultTextStyle.merge(
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                child: items[i].child,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _EvTvSingleLineItemData extends ParentDataWidget<_EvTvSingleLineRowParentData> {
+  const _EvTvSingleLineItemData({
+    required this.priority,
+    required this.pinned,
+    required this.focusNode,
+    required super.child,
+  });
+
+  final int priority;
+  final bool pinned;
+  final FocusNode focusNode;
+
+  @override
+  void applyParentData(RenderObject renderObject) {
+    final pd = renderObject.parentData! as _EvTvSingleLineRowParentData;
+    var needsLayout = false;
+    if (pd.priority != priority) {
+      pd.priority = priority;
+      needsLayout = true;
+    }
+    if (pd.pinned != pinned) {
+      pd.pinned = pinned;
+      needsLayout = true;
+    }
+    if (!identical(pd.focusNode, focusNode)) {
+      pd.focusNode = focusNode;
+      needsLayout = true;
+    }
+    if (needsLayout) {
+      renderObject.parent?.markNeedsLayout();
+    }
+  }
+
+  @override
+  Type get debugTypicalAncestorWidgetClass => _EvTvSingleLineLayout;
+}
+
+class _EvTvSingleLineLayout extends MultiChildRenderObjectWidget {
+  const _EvTvSingleLineLayout({
+    required this.spacing,
+    required this.stopOnFirstOverflow,
+    required super.children,
+  });
+
+  final double spacing;
+  final bool stopOnFirstOverflow;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderEvTvSingleLineRow(spacing, stopOnFirstOverflow);
+
+  @override
+  void updateRenderObject(BuildContext context, covariant RenderObject renderObject) {
+    final ro = renderObject as _RenderEvTvSingleLineRow;
+    ro.spacing = spacing;
+    ro.stopOnFirstOverflow = stopOnFirstOverflow;
+  }
+}
+
+class _EvTvSingleLineRowParentData extends ContainerBoxParentData<RenderBox> {
+  int priority = 0;
+  bool pinned = false;
+  FocusNode? focusNode;
+  bool visible = false;
+}
+
+class _RenderEvTvSingleLineRow extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _EvTvSingleLineRowParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _EvTvSingleLineRowParentData> {
+  _RenderEvTvSingleLineRow(this._spacing, this._stopOnFirstOverflow);
+
+  double _spacing;
+  double get spacing => _spacing;
+  set spacing(double value) {
+    if (_spacing == value) return;
+    _spacing = value;
+    markNeedsLayout();
+  }
+
+  bool _stopOnFirstOverflow;
+  bool get stopOnFirstOverflow => _stopOnFirstOverflow;
+  set stopOnFirstOverflow(bool value) {
+    if (_stopOnFirstOverflow == value) return;
+    _stopOnFirstOverflow = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _EvTvSingleLineRowParentData) {
+      child.parentData = _EvTvSingleLineRowParentData();
+    }
+  }
+
+  @override
+  void performLayout() {
+    final children = <RenderBox>[];
+    for (RenderBox? c = firstChild; c != null; c = childAfter(c)) {
+      children.add(c);
+    }
+    if (children.isEmpty) {
+      size = constraints.constrain(Size.zero);
+      return;
+    }
+
+    final maxW = constraints.maxWidth;
+    final unbounded = BoxConstraints(maxHeight: constraints.maxHeight);
+    final naturalW = List<double>.filled(children.length, 0.0);
+    final nextVisible = List<bool>.filled(children.length, false);
+    final pinnedIndices = <int>[];
+    final flexIndices = <int>[];
+
+    for (var i = 0; i < children.length; i++) {
+      final c = children[i];
+      final pd = c.parentData! as _EvTvSingleLineRowParentData;
+      c.layout(unbounded, parentUsesSize: true);
+      naturalW[i] = c.size.width;
+      if (pd.pinned) {
+        pinnedIndices.add(i);
+      } else {
+        flexIndices.add(i);
+      }
+    }
+
+    var usedW = 0.0;
+    var visibleCount = 0;
+
+    // 1. Reserve space for pinned items first; if they exceed maxW, constrain them in place.
+    if (pinnedIndices.isNotEmpty) {
+      var pinnedTotalW = 0.0;
+      for (var k = 0; k < pinnedIndices.length; k++) {
+        if (k > 0) pinnedTotalW += _spacing;
+        pinnedTotalW += naturalW[pinnedIndices[k]];
+      }
+      if (!maxW.isFinite || pinnedTotalW <= maxW + 0.01) {
+        for (final idx in pinnedIndices) {
+          nextVisible[idx] = true;
+        }
+        usedW = pinnedTotalW;
+        visibleCount = pinnedIndices.length;
+      } else {
+        final totalGap = _spacing * (pinnedIndices.length - 1);
+        final share = math.max(0.0, (maxW - totalGap) / pinnedIndices.length);
+        final bounded = BoxConstraints(maxWidth: share, maxHeight: constraints.maxHeight);
+        usedW = 0.0;
+        for (var k = 0; k < pinnedIndices.length; k++) {
+          final idx = pinnedIndices[k];
+          final c = children[idx];
+          c.layout(bounded, parentUsesSize: true);
+          nextVisible[idx] = true;
+          if (k > 0) usedW += _spacing;
+          usedW += c.size.width;
+        }
+        visibleCount = pinnedIndices.length;
+      }
+    }
+
+    // 2. Fit non-pinned items: contiguous prefix when stopOnFirstOverflow is true,
+    // otherwise try every item in descending priority order (ties left-to-right).
+    if (flexIndices.isNotEmpty) {
+      if (_stopOnFirstOverflow) {
+        for (final idx in flexIndices) {
+          final gap = visibleCount == 0 ? 0.0 : _spacing;
+          final w = naturalW[idx];
+          if (!maxW.isFinite || usedW + gap + w <= maxW + 0.01) {
+            nextVisible[idx] = true;
+            usedW += gap + w;
+            visibleCount++;
+          } else {
+            break;
+          }
+        }
+      } else {
+        flexIndices.sort((a, b) {
+          final pa = (children[a].parentData! as _EvTvSingleLineRowParentData).priority;
+          final pb = (children[b].parentData! as _EvTvSingleLineRowParentData).priority;
+          final cmp = pb.compareTo(pa);
+          return cmp != 0 ? cmp : a.compareTo(b);
+        });
+        for (final idx in flexIndices) {
+          final gap = visibleCount == 0 ? 0.0 : _spacing;
+          final w = naturalW[idx];
+          if (!maxW.isFinite || usedW + gap + w <= maxW + 0.01) {
+            nextVisible[idx] = true;
+            usedW += gap + w;
+            visibleCount++;
+          }
+        }
+      }
+    }
+
+    // 3. Position visible items in original visual order and sync focusability & semantics.
+    var x = 0.0;
+    var maxH = 0.0;
+    var placed = 0;
+    var visibilityChanged = false;
+
+    for (var i = 0; i < children.length; i++) {
+      final c = children[i];
+      final pd = c.parentData! as _EvTvSingleLineRowParentData;
+      final vis = nextVisible[i];
+      if (pd.visible != vis) {
+        pd.visible = vis;
+        visibilityChanged = true;
+      }
+      final node = pd.focusNode;
+      if (node != null) {
+        node.descendantsAreFocusable = vis;
+        node.descendantsAreTraversable = vis;
+      }
+      if (vis) {
+        if (placed > 0) x += _spacing;
+        pd.offset = Offset(x, 0.0);
+        x += c.size.width;
+        maxH = math.max(maxH, c.size.height);
+        placed++;
+      } else {
+        pd.offset = Offset.zero;
+      }
+    }
+
+    for (var i = 0; i < children.length; i++) {
+      final c = children[i];
+      final pd = c.parentData! as _EvTvSingleLineRowParentData;
+      if (pd.visible) {
+        pd.offset = Offset(pd.offset.dx, (maxH - c.size.height) / 2);
+      }
+    }
+
+    if (visibilityChanged) {
+      markNeedsSemanticsUpdate();
+    }
+
+    size = constraints.constrain(Size(x, maxH));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    RenderBox? child = firstChild;
+    while (child != null) {
+      final pd = child.parentData! as _EvTvSingleLineRowParentData;
+      if (pd.visible) {
+        context.paintChild(child, pd.offset + offset);
+      }
+      child = pd.nextSibling;
+    }
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    RenderBox? child = lastChild;
+    while (child != null) {
+      final pd = child.parentData! as _EvTvSingleLineRowParentData;
+      if (pd.visible) {
+        final isHit = result.addWithPaintOffset(
+          offset: pd.offset,
+          position: position,
+          hitTest: (BoxHitTestResult res, Offset transformed) =>
+              child!.hitTest(res, position: transformed),
+        );
+        if (isHit) return true;
+      }
+      child = pd.previousSibling;
+    }
+    return false;
+  }
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
+    RenderBox? child = firstChild;
+    while (child != null) {
+      final pd = child.parentData! as _EvTvSingleLineRowParentData;
+      if (pd.visible) visitor(child);
+      child = pd.nextSibling;
+    }
   }
 }

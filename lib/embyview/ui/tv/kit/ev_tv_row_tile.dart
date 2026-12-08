@@ -112,7 +112,7 @@ class EvTvRowTile extends StatelessWidget {
                 leading!,
                 SizedBox(width: scale.dp(14)),
               ] else if (icon != null) ...[
-                EvIcon(icon!, size: scale.dp(26), color: fg),
+                EvIcon(icon!, size: scale.type.icon(scale.type.label), color: fg),
                 SizedBox(width: scale.dp(14)),
               ],
               Expanded(
@@ -173,7 +173,7 @@ class EvTvRowTile extends StatelessWidget {
                 EvIcon(
                   EvIcons.check,
                   key: const Key('ev_tv_row_tile_check'),
-                  size: scale.dp(24),
+                  size: scale.type.marker(scale.type.label),
                   color: checkColor,
                 ),
               ],

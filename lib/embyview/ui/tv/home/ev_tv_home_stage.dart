@@ -518,8 +518,15 @@ class EvTvHomeStageState extends State<EvTvHomeStage> {
 
     final items = <Widget>[];
     void addItem(Widget w) {
-      if (items.isNotEmpty) items.add(sep);
-      items.add(w);
+      if (items.isNotEmpty) {
+        items.add(Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [sep, SizedBox(width: scale.dp(14)), w],
+        ));
+      } else {
+        items.add(w);
+      }
     }
 
     if (card.score != null && card.score! > 0) {
@@ -532,26 +539,28 @@ class EvTvHomeStageState extends State<EvTvHomeStage> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            EvIcon(EvIcons.star, size: scale.dp(25), color: theme.isPaper ? const Color(0xFFD97757) : const Color(0xFFF5C451)),
+            EvIcon(EvIcons.star, size: scale.type.star(scale.type.body), color: theme.isPaper ? const Color(0xFFD97757) : const Color(0xFFF5C451)),
             SizedBox(width: scale.dp(6)),
             Text(
               card.score!.toStringAsFixed(1),
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
               style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w700, color: const Color(0xFFFFFFFF), height: 1.0),
             ),
           ],
         ),
       ));
     }
-    if (card.year != null) addItem(Text('${card.year}', style: metaStyle));
-    if (genres.isNotEmpty) addItem(Text(genres, style: metaStyle));
-    if (dur.isNotEmpty) addItem(Text(dur, style: metaStyle));
-    if (rating.isNotEmpty) addItem(Text(rating, style: metaStyle));
+    if (card.year != null) addItem(Text('${card.year}', maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: metaStyle));
+    if (genres.isNotEmpty) addItem(Text(genres, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: metaStyle));
+    if (dur.isNotEmpty) addItem(Text(dur, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: metaStyle));
+    if (rating.isNotEmpty) addItem(Text(rating, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: metaStyle));
 
-    return Wrap(
+    return EvTvSingleLineRow(
       key: const Key('ev_tv_stage_meta'),
-      crossAxisAlignment: WrapCrossAlignment.center,
       spacing: scale.dp(14),
-      runSpacing: scale.dp(8),
+      stopOnFirstOverflow: true,
       children: [
         ...items,
         for (final c in chips)
@@ -565,6 +574,9 @@ class EvTvHomeStageState extends State<EvTvHomeStage> {
             ),
             child: Text(
               c.label,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
               style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w700, color: const Color(0xFFFFFFFF), height: 1.0),
             ),
           ),
@@ -628,7 +640,7 @@ class EvTvHomeStageState extends State<EvTvHomeStage> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      EvIcon(EvIcons.play, size: scale.dp(28), color: fg),
+                      EvIcon(EvIcons.play, size: scale.type.icon(scale.type.label), color: fg),
                       SizedBox(width: scale.dp(10)),
                       Text(
                         playLabels.label,
@@ -727,7 +739,7 @@ class EvTvHomeStageState extends State<EvTvHomeStage> {
                 border: focused ? null : Border.all(color: const Color.fromRGBO(255, 255, 255, 0.20)),
                 boxShadow: focused ? tokens.focusRing(scale) : null,
               ),
-              child: Center(child: EvIcon(fav ? EvIcons.check : EvIcons.plus, size: scale.dp(28), color: fg)),
+              child: Center(child: EvIcon(fav ? EvIcons.check : EvIcons.plus, size: scale.type.iconButton(h), color: fg)),
             );
           },
         ),
@@ -794,7 +806,7 @@ class EvTvHomeStageState extends State<EvTvHomeStage> {
               EvIcon(
                 bgm.muted ? EvIcons.mute : EvIcons.vol,
                 key: Key(bgm.muted ? 'ev_tv_bgm_icon_muted' : 'ev_tv_bgm_icon_vol'),
-                size: scale.dp(24),
+                size: scale.type.icon(scale.type.aux),
                 color: fg,
               ),
             ],

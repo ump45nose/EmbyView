@@ -366,7 +366,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
 
   Widget _buildHeader(EvTheme theme, EvTvTokens tokens, EvTvScale scale, bool isPaper) => Row(
     children: [
-      EvIcon(EvIcons.book, size: scale.dp(30), color: isPaper ? tokens.accent : tokens.ink, forcePaper: isPaper),
+      EvIcon(EvIcons.book, size: scale.type.icon(scale.type.title), color: isPaper ? tokens.accent : tokens.ink, forcePaper: isPaper),
       SizedBox(width: scale.dp(12)),
       Expanded(
         child: Text(
@@ -395,7 +395,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
       ),
       child: Row(
         children: [
-          EvIcon(EvIcons.book, size: scale.dp(24), color: isPaper ? tokens.accent : _w(0.76), forcePaper: isPaper),
+          EvIcon(EvIcons.book, size: scale.type.icon(scale.type.aux), color: isPaper ? tokens.accent : _w(0.76), forcePaper: isPaper),
           SizedBox(width: scale.dp(12)),
           Expanded(
             child: _txt(
@@ -579,7 +579,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      EvIcon(specs[i].$2, size: scale.dp(20), color: fg, forcePaper: false),
+                      EvIcon(specs[i].$2, size: scale.type.icon(scale.type.aux), color: fg, forcePaper: false),
                       SizedBox(width: scale.dp(6)),
                       Flexible(
                         child: _txt(
@@ -770,7 +770,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 if (icon != null) ...[
-                  EvIcon(icon, size: scale.dp(20), color: fg, forcePaper: false),
+                  EvIcon(icon, size: scale.type.icon(scale.type.aux), color: fg, forcePaper: false),
                   SizedBox(width: scale.dp(6)),
                 ],
                 Flexible(
@@ -877,7 +877,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    EvIcon(EvIcons.mic, size: scale.dp(20), color: fg, forcePaper: false),
+                    EvIcon(EvIcons.mic, size: scale.type.icon(scale.type.aux), color: fg, forcePaper: false),
                     SizedBox(width: scale.dp(6)),
                     _txt(theme, scale.type.aux, _voiceListening ? '聆听中' : '语音',
                         color: fg, weight: FontWeight.w600, height: 1.0, softWrap: false),
@@ -957,7 +957,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
               ),
               child: EvIcon(
                 EvIcons.x,
-                size: scale.dp(20),
+                size: scale.type.iconButton(scale.dp(44)),
                 color: focused ? tokens.focusFg : (isPaper ? _kPaperClearMuted : _w(0.72)),
                 forcePaper: false,
               ),
@@ -1160,7 +1160,7 @@ class _EvTvLeftLearningPanelState extends State<EvTvLeftLearningPanel> with Sing
           height: scale.dp(46),
           alignment: Alignment.center,
           decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(scale.dp(12))),
-          child: EvIcon(icon, size: scale.dp(20), color: fg, forcePaper: false),
+          child: EvIcon(icon, size: scale.type.iconButton(scale.dp(46)), color: fg, forcePaper: false),
         );
       },
     );

@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 import 'package:moonfin/embyview/ui/shell/ev_player.dart';
+import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_focus_style.dart';
 import 'package:moonfin/embyview/ui/tv/focus/ev_tv_keys.dart';
@@ -422,7 +423,9 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
       preferences: prefs,
       themeMode: prefs == null ? ThemeMode.cinema : null,
       clock: widget.clock,
-      child: PopScope(
+      child: EvIconStrokeScope(
+        strokeScale: EvTvScale.iconStrokeScale,
+        child: PopScope(
         canPop: false,
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) handleBack(fromSystem: true);
@@ -711,6 +714,7 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

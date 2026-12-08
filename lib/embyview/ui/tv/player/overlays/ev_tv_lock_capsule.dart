@@ -124,7 +124,7 @@ class _EvTvLockCapsuleState extends State<EvTvLockCapsule> {
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: scale.dp(22), vertical: scale.dp(12)),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  EvIcon(EvIcons.lock, size: scale.dp(24), color: tokens.ink),
+                  EvIcon(EvIcons.lock, size: scale.type.icon(scale.type.aux), color: tokens.ink),
                   SizedBox(width: scale.dp(10)),
                   Text('已锁定 · 连按两次返回解锁', maxLines: 1, softWrap: false,
                     style: theme.bodyStyle(scale.type.aux, fontWeight: FontWeight.w500, color: tokens.ink, height: 1.1)),

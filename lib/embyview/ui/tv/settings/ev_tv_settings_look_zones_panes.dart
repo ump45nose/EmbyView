@@ -277,7 +277,7 @@ class EvTvZonesSettingsPane extends StatelessWidget {
                   leading: Container(
                     width: scale.dp(52), height: scale.dp(52), alignment: Alignment.center,
                     decoration: BoxDecoration(color: c.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(scale.dp(14))),
-                    child: EvIcon(EvIcons.byKey(z.iconKey), size: scale.dp(28), color: c, accentColor: c),
+                    child: EvIcon(EvIcons.byKey(z.iconKey), size: scale.type.icon(scale.type.body), color: c, accentColor: c),
                   ), title: z.name, subtitle: subtitle,
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
