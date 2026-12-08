@@ -7,6 +7,7 @@ import '../../../contracts/common.dart';
 import '../network/phone_cell_pill.dart';
 import '../player/phone_player_controls.dart';
 import '../player/phone_player_gestures.dart';
+import '../player/phone_player_lookup.dart';
 import '../player/phone_player_panels.dart';
 import '../player/phone_player_subtitles.dart';
 import 'phone_preview.dart';
@@ -242,6 +243,87 @@ void registerW31PlayerPreviews() {
           ),
         ],
       ),
+    ),
+    landscape: true,
+  );
+
+  // Stage 6 (C6.5): word lookup, collected -> AnkiDroid, and AnkiDroid denied.
+  PhonePlayerLookupCardData lookupData({
+    required bool collected,
+    double cardOpacity = 1.0,
+  }) => PhonePlayerLookupCardData(
+    word: 'ridge',
+    phonetic: '/rɪdʒ/',
+    partOfSpeech: 'n.',
+    meaning: '山脊，山脉；狭长的隆起',
+    examTags: const ['托福', '雅思', '六级', '考研'],
+    sentenceMeaning: '城外那道高地的山脊线',
+    collected: collected,
+    hasOriginalClip: true,
+    cardOpacity: cardOpacity,
+  );
+
+  Widget lookupPreviewFrame({
+    required bool collected,
+    double cardOpacity = 1.0,
+    PhonePlayerCollectCapsuleKind? capsuleKind,
+  }) {
+    return ColoredBox(
+      color: const Color(0xFF000000),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          _videoFrame(id: '20826', dim: 0.30),
+          const PhonePlayerScrim(opacity: 0.5),
+          const PhonePlayerSubtitleLayer(
+            primaryText: 'We must cross that ridge before reinforcements arrive.',
+            secondaryText: '我们必须在援军赶到前越过那道山脊。',
+            lookupOpen: true,
+            highlightedWord: 'ridge',
+          ),
+          if (capsuleKind == null)
+            const PhonePlayerPausedHud()
+          else
+            PhonePlayerCollectCapsule(
+              word: 'ridge',
+              kind: capsuleKind,
+            ),
+          PhonePlayerLookupCard(
+            data: lookupData(collected: collected, cardOpacity: cardOpacity),
+            onSpeak: () {},
+            onCollect: () {},
+            onPlayOriginalClip: () {},
+          ),
+        ],
+      ),
+    );
+  }
+
+  registerPhonePreview(
+    'player',
+    'lookup',
+    (_) => lookupPreviewFrame(collected: false),
+    landscape: true,
+  );
+
+  registerPhonePreview(
+    'player',
+    'collected',
+    (_) => lookupPreviewFrame(
+      collected: true,
+      cardOpacity: 0.45,
+      capsuleKind: PhonePlayerCollectCapsuleKind.pushed,
+    ),
+    landscape: true,
+  );
+
+  registerPhonePreview(
+    'player',
+    'denied',
+    (_) => lookupPreviewFrame(
+      collected: true,
+      cardOpacity: 1.0,
+      capsuleKind: PhonePlayerCollectCapsuleKind.notAuthorized,
     ),
     landscape: true,
   );

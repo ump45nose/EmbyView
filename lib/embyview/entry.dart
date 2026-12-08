@@ -51,6 +51,7 @@ import 'playback/moonfin_playback.dart';
 import 'playback/native_playback.dart';
 import 'playback/mac_clip_capturer.dart';
 import 'playback/media3_native_playback.dart';
+import 'playback/android_clip_capturer.dart';
 import 'playback/android_immersion.dart';
 import 'ui/tv/focus/ev_tv_hold_scroll.dart';
 import 'ui/tv/kit/ev_tv_shader_warmup.dart';
@@ -228,11 +229,18 @@ EmbyViewRegistration _registerPhone(EmbyViewRegistration registration) {
     if (services == null) {
       return const SizedBox.shrink();
     }
+    final clipCapturer = AndroidClipCapturer.forSession(
+      session: session,
+      playback: services.playback,
+    );
     return PhonePlayerPage(
       session: session,
       services: services,
       art: art,
       downloadQueue: DownloadsLogic.current,
+      clipCapturer: clipCapturer,
+      onClipCaptureEnabledChanged: clipCapturer.setEnabled,
+      onDisposeClipCapturer: clipCapturer.dispose,
     );
   };
   Widget phoneHost(String route) => _EmbyViewHome(

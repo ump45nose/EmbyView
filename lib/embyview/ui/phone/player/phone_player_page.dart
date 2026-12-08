@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, Uint8List, ValueListenable, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:screen_brightness_platform_interface/screen_brightness_platform_interface.dart';
@@ -9,6 +10,8 @@ import 'package:volume_controller/volume_controller.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../../../util/system_ui.dart';
+import '../../../anki/anki_push_service.dart';
+import '../../../contracts/learning.dart';
 import '../../../contracts/media.dart';
 import '../../../contracts/playback.dart';
 import '../../../contracts/preferences.dart'
@@ -16,6 +19,7 @@ import '../../../contracts/preferences.dart'
 import '../../../contracts/services.dart';
 import '../../../contracts/subtitles.dart';
 import '../../../logic/downloads/downloads_logic.dart';
+import '../../../logic/learning/learning_logic.dart';
 import '../../../logic/player/player_flow_logic.dart';
 import '../../../logic/player/player_tracks_logic.dart';
 import '../../shell/ev_menu_channel.dart';
@@ -25,8 +29,10 @@ import '../network/phone_cell_pill.dart';
 import '../network/phone_mobile_network.dart';
 import '../network/phone_wifi_ask_sheet.dart';
 import '../settings/phone_settings_view.dart';
+import 'phone_clip_audio_player.dart';
 import 'phone_player_controls.dart';
 import 'phone_player_gestures.dart';
+import 'phone_player_lookup.dart';
 import 'phone_player_panels.dart';
 import 'phone_player_subtitles.dart';
 import 'phone_player_system_bridge.dart';
@@ -355,6 +361,16 @@ class PhonePlayerPage extends StatefulWidget {
     this.initialControlsVisible = true,
     this.tracksLogic,
     this.flowLogic,
+    this.learningLogic,
+    this.clipCapturer,
+    this.onClipCaptureEnabledChanged,
+    this.onDisposeClipCapturer,
+    this.clipAudioPlayer,
+    this.ankiPushState,
+    this.onRequestAnkiPermission,
+    this.collectFadeDelay = const Duration(milliseconds: 700),
+    this.collectCapsuleDuration = const Duration(seconds: 3),
+    this.ankiPushOutcomeTimeout = const Duration(seconds: 5),
   });
 
   final PlaybackSession session;
@@ -373,6 +389,16 @@ class PhonePlayerPage extends StatefulWidget {
   final bool initialControlsVisible;
   final PlayerTracksLogic? tracksLogic;
   final PlayerFlowLogic? flowLogic;
+  final LearningLogic? learningLogic;
+  final ClipCapturer? clipCapturer;
+  final Future<void> Function(bool enabled)? onClipCaptureEnabledChanged;
+  final Future<void> Function()? onDisposeClipCapturer;
+  final PhoneClipAudioPlayer? clipAudioPlayer;
+  final ValueListenable<AnkiPushState>? ankiPushState;
+  final Future<AnkiAvailability> Function()? onRequestAnkiPermission;
+  final Duration collectFadeDelay;
+  final Duration collectCapsuleDuration;
+  final Duration ankiPushOutcomeTimeout;
 
   @override
   State<PhonePlayerPage> createState() => _PhonePlayerPageState();
@@ -382,8 +408,30 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     with WidgetsBindingObserver {
   late final PlayerTracksLogic _tracks;
   late final PlayerFlowLogic _flow;
+  late final LearningLogic _learning;
+  late final PhoneClipAudioPlayer _clipAudioPlayer;
   late final bool _ownsTracks;
   late final bool _ownsFlow;
+  late final bool _ownsLearning;
+  late final bool _ownsClipAudioPlayer;
+  bool _lastClipCaptureEnabled = false;
+  int _lastLearningNoticeRev = 0;
+
+  // Lookup & collect UI state
+  int _lookupGeneration = 0;
+  bool _wasLookupOpen = false;
+  bool _pausedForLookupFromPlaying = false;
+  Uint8List? _capturedClipBytes;
+  String? _capturedClipCueId;
+  Duration? _capturedClipEnd;
+  int _clipCaptureSerial = 0;
+  bool _playingOriginalClip = false;
+  bool _lookupFadingOut = false;
+  String? _collectCapsuleWord;
+  PhonePlayerCollectCapsuleKind? _collectCapsuleKind;
+  Timer? _collectFadeTimer;
+  Timer? _collectCloseTimer;
+  Timer? _collectCapsuleTimer;
   late final PhonePlayerPlatformCoordinator _platformCoordinator;
   final Object _platformToken = Object();
   StreamSubscription<PlaybackSnapshot>? _snapSub;
@@ -505,13 +553,33 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
 
     _ownsTracks = widget.tracksLogic == null;
     _ownsFlow = widget.flowLogic == null;
+    _ownsLearning = widget.learningLogic == null;
+    _ownsClipAudioPlayer = widget.clipAudioPlayer == null;
     _tracks = widget.tracksLogic ??
         PlayerTracksLogic(services: widget.services, session: widget.session);
     _flow = widget.flowLogic ??
         PlayerFlowLogic(services: widget.services, session: widget.session);
+    _learning = widget.learningLogic ??
+        LearningLogic(
+          services: widget.services,
+          session: widget.session,
+          preferences: () => widget.services.preferences.current.copyWith(
+            learningAutoSaveWord: false,
+          ),
+          subtitlePanel: _tracks.panel,
+          clipCapturer: widget.clipCapturer,
+          manageNativeCapture: false,
+          autoEnableOnForeign: widget.services.learning != null,
+          autoPairBilingualTrack: false,
+        );
+    _clipAudioPlayer =
+        widget.clipAudioPlayer ?? MediaKitPhoneClipAudioPlayer();
+    unawaited(_clipAudioPlayer.prepare());
 
     _tracks.addListener(_onTracksChanged);
     _flow.addListener(_onFlowChanged);
+    _learning.addListener(_onLearningChanged);
+    _syncClipCaptureEnabled(force: true);
     _snapSub = widget.session.changes.listen(_onSnapshot);
     _pipChangedSub = widget.systemBridge.onPiPChanged.listen(_onPipChanged);
     _pipActionSub = widget.systemBridge.onPiPAction.listen(_onPipAction);
@@ -564,6 +632,14 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     _bgPausedIdleTimer?.cancel();
     _bgPausedIdleDeadline = null;
     _creditsTimer?.cancel();
+    _collectFadeTimer?.cancel();
+    _collectCloseTimer?.cancel();
+    _collectCapsuleTimer?.cancel();
+    _clipCaptureSerial++;
+    unawaited(_clipAudioPlayer.stop());
+    if (_ownsClipAudioPlayer) {
+      unawaited(_clipAudioPlayer.dispose());
+    }
     _permit.revoke();
     widget.systemBridge.clearAutoNextPermitGuard(_platformToken);
     unawaited(widget.systemBridge.clearPhonePlaybackPermitState(_platformToken));
@@ -587,6 +663,15 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     );
     _tracks.removeListener(_onTracksChanged);
     _flow.removeListener(_onFlowChanged);
+    _learning.removeListener(_onLearningChanged);
+    if (_lastClipCaptureEnabled) {
+      _lastClipCaptureEnabled = false;
+      final cb = widget.onClipCaptureEnabledChanged;
+      if (cb != null) unawaited(cb(false));
+    }
+    final disposeCapturer = widget.onDisposeClipCapturer;
+    if (disposeCapturer != null) unawaited(disposeCapturer());
+    if (_ownsLearning) _learning.dispose();
     if (_ownsTracks) _tracks.dispose();
     if (_ownsFlow) _flow.dispose();
     unawaited(
@@ -763,6 +848,10 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     unawaited(widget.session.close());
     if (mounted) {
       _cancelScrub(notify: false);
+      if (_learning.state.hasLookupOpen) {
+        _closeLookup(resumeIfPausedByLookup: false);
+      }
+      _clearCollectCapsule(notify: false);
       setState(() {
         _wifiAskOpen = true;
         _controlsVisible = false;
@@ -986,6 +1075,10 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     if (inPip) {
       _autoHideTimer?.cancel();
       _cancelScrub(notify: false);
+      if (_learning.state.hasLookupOpen) {
+        _closeLookup(resumeIfPausedByLookup: true);
+      }
+      _clearCollectCapsule(notify: false);
       setState(() {
         _inPip = true;
         _controlsVisible = false;
@@ -1068,7 +1161,11 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     final isPlaying = _snap.phase == PlaybackPhase.playing;
     final hasNext = _snap.nextEpisode != null;
     final autoEnter =
-        isPlaying && !_wifiAskOpen && !_settingsSubpageOpen && !_inPip;
+        (isPlaying ||
+            (_learning.state.hasLookupOpen && _pausedForLookupFromPlaying)) &&
+        !_wifiAskOpen &&
+        !_settingsSubpageOpen &&
+        !_inPip;
     unawaited(
       widget.systemBridge.configureAutoPiP(
         enabled: autoEnter,
@@ -1163,6 +1260,9 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
         }
       }
     });
+    if (next.phase == PlaybackPhase.ended && _learning.state.hasLookupOpen) {
+      _closeLookup(resumeIfPausedByLookup: false);
+    }
     _syncSubtitleCapture(forceReassert: becameReady || genChanged);
     _syncBackgroundIdleTimer();
     _syncSystemPlaybackState(forceMetadata: genChanged);
@@ -1178,6 +1278,406 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     if (!mounted) return;
     setState(() {});
     _syncSubtitleCapture();
+  }
+
+  void _onLearningChanged() {
+    if (!mounted) return;
+    _syncClipCaptureEnabled();
+    final st = _learning.state;
+    if (st.notice != null && st.noticeRevision != _lastLearningNoticeRev) {
+      _lastLearningNoticeRev = st.noticeRevision;
+      final msg = st.notice!;
+      _learning.clearNotice();
+      // Suppress Mac-specific auto-enter banner; surface real operation errors.
+      if (msg.contains('失败') || msg.contains('无法') || msg.contains('不支持')) {
+        _showToast(msg);
+      }
+    }
+    if (_wasLookupOpen && !st.hasLookupOpen) {
+      _lookupGeneration++;
+      _pausedForLookupFromPlaying = false;
+      _cancelCollectFade();
+      if (_collectCapsuleKind == PhonePlayerCollectCapsuleKind.notAuthorized) {
+        _clearCollectCapsule(notify: false);
+      }
+      _syncSystemPlaybackState();
+    }
+    _wasLookupOpen = st.hasLookupOpen;
+    if (!st.hasLookupOpen && _lookupFadingOut) {
+      _lookupFadingOut = false;
+    }
+    setState(() {});
+  }
+
+  void _syncClipCaptureEnabled({bool force = false}) {
+    final want = _learning.state.enabled;
+    if (!force && want == _lastClipCaptureEnabled) return;
+    _lastClipCaptureEnabled = want;
+    final cb = widget.onClipCaptureEnabledChanged;
+    if (cb != null) unawaited(cb(want));
+  }
+
+  void _cancelCollectFade() {
+    _collectFadeTimer?.cancel();
+    _collectFadeTimer = null;
+    _collectCloseTimer?.cancel();
+    _collectCloseTimer = null;
+    _lookupFadingOut = false;
+  }
+
+  void _clearCollectCapsule({bool notify = true}) {
+    _collectCapsuleTimer?.cancel();
+    _collectCapsuleTimer = null;
+    void clear() {
+      _collectCapsuleWord = null;
+      _collectCapsuleKind = null;
+    }
+    if (notify && mounted) {
+      setState(clear);
+    } else {
+      clear();
+    }
+  }
+
+  void _handleTapSubtitleWord(String word, BilingualCue cue) {
+    if (_inPip ||
+        _locked ||
+        _scrubbing ||
+        _panel != _PhonePanelKind.none ||
+        _snap.phase == PlaybackPhase.ended) {
+      return;
+    }
+    if (!_learning.state.hasLookupOpen) {
+      _pausedForLookupFromPlaying = _snap.phase == PlaybackPhase.playing;
+    }
+    _lookupGeneration++;
+    _wasLookupOpen = true;
+    _autoHideTimer?.cancel();
+    _cancelCollectFade();
+    _clearCollectCapsule(notify: false);
+    setState(() {
+      _controlsVisible = false;
+      _panel = _PhonePanelKind.none;
+      _gestureHud = const PhonePlayerGestureHudState();
+      _lookupFadingOut = false;
+    });
+    _syncSystemPlaybackState();
+    unawaited(_learning.lookupWordInCue(word, cue));
+    unawaited(_prepareOriginalClipForCue(cue, word: word));
+  }
+
+  Future<void> _prepareOriginalClipForCue(
+    BilingualCue cue, {
+    required String word,
+  }) async {
+    final offset = _learning.state.subtitleOffset;
+    final rawStart = cue.start + offset - const Duration(seconds: 1);
+    final rawFullEnd = cue.end + offset + const Duration(seconds: 1);
+    final duration = _snap.duration;
+    final start = rawStart.isNegative ? Duration.zero : rawStart;
+    final fullEnd =
+        (duration != null && rawFullEnd > duration) ? duration : rawFullEnd;
+    final clampToPause =
+        _snap.phase == PlaybackPhase.paused || _learning.state.pauseOnLookup;
+    final end = (clampToPause && _snap.position < fullEnd)
+        ? _snap.position
+        : fullEnd;
+
+    if (_capturedClipCueId == cue.id &&
+        _capturedClipBytes != null &&
+        _capturedClipBytes!.isNotEmpty &&
+        _capturedClipEnd != null &&
+        end <= _capturedClipEnd!) {
+      return;
+    }
+    final serial = ++_clipCaptureSerial;
+    if (mounted) {
+      setState(() {
+        _capturedClipBytes = null;
+        _capturedClipCueId = cue.id;
+        _capturedClipEnd = null;
+      });
+    }
+    if (end - start < const Duration(milliseconds: 500)) {
+      return;
+    }
+    Uint8List? bytes;
+    final capturer = widget.clipCapturer;
+    if (capturer != null) {
+      try {
+        bytes = await capturer.capture(start: start, end: end);
+      } catch (_) {
+        bytes = null;
+      }
+    }
+    if (!mounted || serial != _clipCaptureSerial) return;
+    if (bytes == null || bytes.isEmpty) {
+      // Fallback: only reuse a saved clip if it belongs to this exact item
+      // and this exact subtitle sentence; otherwise keep the button disabled.
+      final svc = widget.services.learning;
+      if (svc != null && svc is VocabSyncCapability) {
+        final existing = svc.findWord(word, itemId: _snap.target.itemId);
+        final sameSentence = existing != null &&
+            existing.itemId == _snap.target.itemId &&
+            existing.sentenceForeign.trim() == cue.foreignText.trim();
+        final clipName = sameSentence ? existing.clip : null;
+        if (clipName != null && clipName.isNotEmpty) {
+          try {
+            bytes = await (svc as VocabSyncCapability).readClip(clipName);
+          } catch (_) {
+            bytes = null;
+          }
+        }
+      }
+    }
+    if (!mounted || serial != _clipCaptureSerial) return;
+    if (bytes != null && bytes.isNotEmpty) {
+      setState(() {
+        _capturedClipBytes = bytes;
+        _capturedClipCueId = cue.id;
+        _capturedClipEnd = end;
+      });
+    }
+  }
+
+  Future<void> _handlePlayOriginalClip() async {
+    final bytes = _capturedClipBytes;
+    if (bytes == null || bytes.isEmpty) return;
+    setState(() => _playingOriginalClip = true);
+    try {
+      await _clipAudioPlayer.play(bytes);
+    } finally {
+      if (mounted) setState(() => _playingOriginalClip = false);
+    }
+  }
+
+  ValueListenable<AnkiPushState>? _activeAnkiStateListenable() =>
+      widget.ankiPushState ?? AnkiPushService.active.value?.state;
+
+  PhonePlayerCollectCapsuleKind _capsuleKindFromState(AnkiPushState st) {
+    return switch (st.availability) {
+      AnkiAvailability.available =>
+        (st.lastError != null && st.lastError!.isNotEmpty)
+            ? PhonePlayerCollectCapsuleKind.pushFailed
+            : PhonePlayerCollectCapsuleKind.pushed,
+      AnkiAvailability.notAuthorized =>
+        PhonePlayerCollectCapsuleKind.notAuthorized,
+      AnkiAvailability.notInstalled =>
+        PhonePlayerCollectCapsuleKind.notInstalled,
+      AnkiAvailability.needsSetup => PhonePlayerCollectCapsuleKind.needsSetup,
+      null => PhonePlayerCollectCapsuleKind.pushDeferred,
+    };
+  }
+
+  Future<PhonePlayerCollectCapsuleKind> _awaitPushOutcome(
+    _AnkiPushRoundObserver? observer,
+  ) async {
+    final listenable = _activeAnkiStateListenable();
+    if (listenable == null || observer == null) {
+      return PhonePlayerCollectCapsuleKind.savedLocal;
+    }
+    final initial = listenable.value;
+    if (initial.availability != null &&
+        initial.availability != AnkiAvailability.available) {
+      return _capsuleKindFromState(initial);
+    }
+    final completed = await observer.wait(widget.ankiPushOutcomeTimeout);
+    if (!completed) {
+      final latest = listenable.value;
+      if (latest.availability != null &&
+          latest.availability != AnkiAvailability.available) {
+        return _capsuleKindFromState(latest);
+      }
+      return PhonePlayerCollectCapsuleKind.pushDeferred;
+    }
+    return _capsuleKindFromState(listenable.value);
+  }
+
+  void _showCollectCapsule(String word, PhonePlayerCollectCapsuleKind kind) {
+    _collectCapsuleTimer?.cancel();
+    _collectCapsuleTimer = null;
+    setState(() {
+      _collectCapsuleWord = word;
+      _collectCapsuleKind = kind;
+    });
+    // Keep the "not authorized" capsule visible while the lookup card stays
+    // open so the user does not lose the "授权" action before tapping it.
+    if (kind == PhonePlayerCollectCapsuleKind.notAuthorized) return;
+    final duration = kind == PhonePlayerCollectCapsuleKind.needsSetup
+        ? const Duration(seconds: 4)
+        : widget.collectCapsuleDuration;
+    _collectCapsuleTimer = Timer(duration, () {
+      if (mounted) _clearCollectCapsule();
+    });
+  }
+
+  void _scheduleLookupFadeAndClose(int gen) {
+    _cancelCollectFade();
+    _collectFadeTimer = Timer(widget.collectFadeDelay, () {
+      if (!mounted || gen != _lookupGeneration || !_learning.state.hasLookupOpen) {
+        return;
+      }
+      setState(() => _lookupFadingOut = true);
+      _collectCloseTimer = Timer(const Duration(milliseconds: 320), () {
+        if (!mounted ||
+            gen != _lookupGeneration ||
+            !_learning.state.hasLookupOpen) {
+          return;
+        }
+        _closeLookup(resumeIfPausedByLookup: true);
+      });
+    });
+  }
+
+  Future<void> _handleCollectWord() async {
+    final st = _learning.state;
+    final word = st.selectedWord;
+    if (word == null || word.isEmpty || st.savingWord) return;
+    final gen = _lookupGeneration;
+    final wasSaved = _learning.isWordSaved(word, currentItemOnly: true);
+    await _learning.saveCurrentWord();
+    if (!mounted || gen != _lookupGeneration || !_learning.state.hasLookupOpen) {
+      return;
+    }
+    final nowSaved = _learning.isWordSaved(word, currentItemOnly: true);
+    if (wasSaved && !nowSaved) {
+      _cancelCollectFade();
+      _clearCollectCapsule();
+      return;
+    }
+    if (!nowSaved) return;
+    final listenable = _activeAnkiStateListenable();
+    final observer =
+        listenable != null ? _AnkiPushRoundObserver(listenable) : null;
+    try {
+      final kind = await _awaitPushOutcome(observer);
+      if (!mounted || gen != _lookupGeneration || !_learning.state.hasLookupOpen) {
+        return;
+      }
+      _showCollectCapsule(word, kind);
+      if (kind != PhonePlayerCollectCapsuleKind.notAuthorized) {
+        _scheduleLookupFadeAndClose(gen);
+      }
+    } finally {
+      observer?.dispose();
+    }
+  }
+
+  Future<void> _handleAuthorizeAnki() async {
+    final request =
+        widget.onRequestAnkiPermission ??
+        AnkiPushService.active.value?.requestPermission;
+    if (request == null) return;
+    final gen = _lookupGeneration;
+    final word = _collectCapsuleWord ?? _learning.state.selectedWord ?? '';
+    final listenable = _activeAnkiStateListenable();
+    final observer =
+        listenable != null ? _AnkiPushRoundObserver(listenable) : null;
+    try {
+      AnkiAvailability availability;
+      try {
+        availability = await request();
+      } catch (_) {
+        return;
+      }
+      if (!mounted || gen != _lookupGeneration || !_learning.state.hasLookupOpen) {
+        return;
+      }
+      if (availability == AnkiAvailability.available) {
+        final kind = await _awaitPushOutcome(observer);
+        if (!mounted ||
+            gen != _lookupGeneration ||
+            !_learning.state.hasLookupOpen) {
+          return;
+        }
+        if (word.isNotEmpty) {
+          _showCollectCapsule(word, kind);
+        } else {
+          _clearCollectCapsule();
+        }
+        if (kind != PhonePlayerCollectCapsuleKind.notAuthorized) {
+          _scheduleLookupFadeAndClose(gen);
+        }
+      } else if (availability == AnkiAvailability.needsSetup &&
+          word.isNotEmpty) {
+        _showCollectCapsule(word, PhonePlayerCollectCapsuleKind.needsSetup);
+      }
+    } finally {
+      observer?.dispose();
+    }
+  }
+
+  void _closeLookup({bool resumeIfPausedByLookup = true}) {
+    _lookupGeneration++;
+    _wasLookupOpen = false;
+    _pausedForLookupFromPlaying = false;
+    _cancelCollectFade();
+    if (_collectCapsuleKind == PhonePlayerCollectCapsuleKind.notAuthorized) {
+      _clearCollectCapsule(notify: false);
+    }
+    _clipCaptureSerial++;
+    _capturedClipBytes = null;
+    _capturedClipCueId = null;
+    _capturedClipEnd = null;
+    _playingOriginalClip = false;
+    unawaited(_clipAudioPlayer.stop());
+    _learning.closeLookup(resumeIfPausedByLookup: resumeIfPausedByLookup);
+    if (mounted) setState(() {});
+  }
+
+  PhonePlayerLookupCardData _buildLookupCardData(LearningState st) {
+    final word = st.selectedWord ?? '';
+    final res = st.wordResult;
+    final meaning = res == null
+        ? ''
+        : res.isFastLocal
+            ? [
+                res.contextMeaning,
+                res.commonMeaning,
+              ].where((m) => m.trim().isNotEmpty).toSet().join('\n')
+            : (res.contextMeaning.isNotEmpty
+                  ? res.contextMeaning
+                  : res.commonMeaning);
+    final examTags = res == null
+        ? const <String>[]
+        : [
+            for (final tag in ExamTag.values)
+              if (res.examTags.contains(tag)) tag.label,
+          ];
+    final aiContext = st.aiSupplement?.contextMeaning.trim() ?? '';
+    final cueTranslation = st.selectedCue?.translation?.trim() ?? '';
+    final nonLocalContext =
+        (res != null && !res.isFastLocal && res.commonMeaning.isNotEmpty)
+            ? res.contextMeaning.trim()
+            : '';
+    final sentenceMeaning = aiContext.isNotEmpty
+        ? aiContext
+        : (cueTranslation.isNotEmpty ? cueTranslation : nonLocalContext);
+    final aiNote = sentenceMeaning.isNotEmpty
+        ? ''
+        : (st.aiSupplementLoading
+              ? 'AI 补充中…'
+              : (st.aiSupplementNote?.trim() ?? ''));
+    final collected =
+        word.isNotEmpty && _learning.isWordSaved(word, currentItemOnly: true);
+
+    return PhonePlayerLookupCardData(
+      word: word,
+      phonetic: res?.phonetic ?? '',
+      partOfSpeech: res?.partOfSpeech ?? '',
+      meaning: meaning,
+      examTags: examTags,
+      sentenceMeaning: sentenceMeaning,
+      aiNote: aiNote,
+      loading: st.lookupLoading,
+      error: st.lookupError,
+      collected: collected,
+      saving: st.savingWord,
+      hasOriginalClip:
+          _capturedClipBytes != null && _capturedClipBytes!.isNotEmpty,
+      playingOriginalClip: _playingOriginalClip,
+      cardOpacity: _lookupFadingOut ? 0.45 : 1.0,
+    );
   }
 
   void _onFlowChanged() {
@@ -1450,6 +1950,10 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     if (_wifiAskOpen) {
       setState(() => _wifiAskOpen = false);
       _exitPlayer();
+      return true;
+    }
+    if (_learning.state.hasLookupOpen) {
+      _closeLookup(resumeIfPausedByLookup: true);
       return true;
     }
     if (_panel != _PhonePanelKind.none) {
@@ -1764,6 +2268,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   Widget build(BuildContext context) {
     final tracksState = _tracks.state;
     final flowState = _flow.state;
+    final learningState = _learning.state;
     final duration = _snap.duration ?? Duration.zero;
     final title = _titleText();
     final subtitle = _subtitleText();
@@ -1776,15 +2281,22 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
             _snap.phase == PlaybackPhase.opening ||
             _snap.phase == PlaybackPhase.buffering);
     final panelOpen = _panel != _PhonePanelKind.none;
+    final lookupOpen = learningState.hasLookupOpen &&
+        !_inPip &&
+        !isFailed &&
+        _snap.phase != PlaybackPhase.ended &&
+        !_sessionClosedForWifiAsk &&
+        !_wifiAskOpen;
 
     final showSkipIntro = flowState.showSkipIntro(
       openingDone: _hasFirstFrame,
-      blocked: _locked || panelOpen || _scrubbing || isFailed,
+      blocked: _locked || panelOpen || lookupOpen || _scrubbing || isFailed,
     );
     final showCreditsNext = flowState.creditsActive &&
         !flowState.creditsHandled &&
         !_locked &&
         !panelOpen &&
+        !lookupOpen &&
         !_scrubbing &&
         !isFailed;
     final creditsSecondsLeft =
@@ -1799,6 +2311,32 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       subtitleSnapshot: tracksState.subtitleSnapshot,
       customTextActive: _customTextSubtitleActive,
     );
+    final activeLearningCue =
+        (widget.services.learning != null && learningState.enabled)
+            ? (lookupOpen
+                  ? (learningState.selectedCue ?? learningState.displayCue)
+                  : learningState.displayCue)
+            : null;
+    final useLearningCue = activeLearningCue != null &&
+        activeLearningCue.foreignText.trim().isNotEmpty;
+    final subtitlePrimary =
+        useLearningCue ? activeLearningCue.foreignText.trim() : subTexts.primary;
+    final learningTranslation = activeLearningCue?.translation?.trim();
+    final subtitleSecondary = useLearningCue
+        ? ((learningTranslation != null && learningTranslation.isNotEmpty)
+              ? learningTranslation
+              : (subTexts.secondary != null &&
+                        subTexts.secondary != subtitlePrimary
+                    ? subTexts.secondary
+                    : null))
+        : subTexts.secondary;
+    final canTapSubtitleWords = useLearningCue &&
+        !_inPip &&
+        !_locked &&
+        !panelOpen &&
+        !_scrubbing &&
+        !isFailed &&
+        !_wifiAskOpen;
 
     final detail = flowState.detail;
     final versions = detail?.versions ?? const <MediaVersion>[];
@@ -1809,7 +2347,10 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
         : (flowState.rememberedVersionId ?? _snap.mediaSourceId);
 
     return PopScope(
-      canPop: _panel == _PhonePanelKind.none && !_locked && !_wifiAskOpen,
+      canPop: _panel == _PhonePanelKind.none &&
+          !lookupOpen &&
+          !_locked &&
+          !_wifiAskOpen,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _handleBack();
       },
@@ -1836,59 +2377,83 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                       ),
               ),
 
-              // 2. Subtitle text layer (still shown in PiP with scaled-down font)
+              // 2. Lookup backdrop dim & tap-outside-to-close scrim (below subtitles & lookup card)
+              if (lookupOpen)
+                Positioned.fill(
+                  child: GestureDetector(
+                    key: const Key('phone_lookup_dismiss_scrim'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _closeLookup(resumeIfPausedByLookup: true),
+                    child: const Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.30)),
+                        PhonePlayerScrim(opacity: 0.5),
+                      ],
+                    ),
+                  ),
+                ),
+
+              // 3. Touch gesture layer (disabled while lookup card is open)
+              if (!_inPip && !isFailed && !lookupOpen)
+                Positioned.fill(
+                  key: const Key('phone_player_gesture_slot'),
+                  child: PhonePlayerGestureLayer(
+                    locked: _locked,
+                    scrubbing: _scrubbing,
+                    currentPosition: _snap.position,
+                    duration: duration,
+                    currentVolume: _volume,
+                    currentBrightness: _brightness,
+                    onTap: _handleScreenTap,
+                    onSeekBy: (delta) => unawaited(widget.session.seekBy(delta)),
+                    onScrubStart: (pos) => _gestureScrubSerial = _beginScrub(pos),
+                    onScrubUpdate: (pos) =>
+                        _updateScrub(pos, _gestureScrubSerial),
+                    onScrubEnd: (pos) {
+                      final id = _gestureScrubSerial;
+                      _gestureScrubSerial = null;
+                      _endScrub(pos, id);
+                    },
+                    onScrubCancel: _cancelScrub,
+                    onVolumeChanged: (v) {
+                      _volume = v;
+                      unawaited(widget.platformBridge.setVolume(v));
+                    },
+                    onBrightnessChanged: (b) {
+                      _brightness = b;
+                      unawaited(widget.platformBridge.setBrightness(b));
+                    },
+                    onHudChanged: (hud) => setState(() => _gestureHud = hud),
+                  ),
+                ),
+
+              // 4. Subtitle text layer (above gesture layer & lookup scrim so
+              // foreign words can be tapped directly; still shown compact in PiP)
               if (!isFailed && !_sessionClosedForWifiAsk && !_scrubbing && _hasFirstFrame)
                 PhonePlayerSubtitleLayer(
-                  primaryText: subTexts.primary,
-                  secondaryText: subTexts.secondary,
+                  primaryText: subtitlePrimary,
+                  secondaryText: subtitleSecondary,
                   panelOpen: !_inPip && panelOpen,
-                  controlsVisible: !_inPip && _controlsVisible,
+                  lookupOpen: lookupOpen,
+                  controlsVisible: !_inPip && _controlsVisible && !lookupOpen,
                   compactPip: _inPip,
+                  interactiveWords: canTapSubtitleWords,
+                  highlightedWord: lookupOpen ? learningState.selectedWord : null,
+                  onWordTap: canTapSubtitleWords
+                      ? (w) => _handleTapSubtitleWord(w, activeLearningCue)
+                      : null,
                 ),
 
               // Everything below is hidden while in PiP window.
               if (!_inPip) ...[
-                // 3. Touch gesture layer (always beneath controls & panels)
-                if (!isFailed)
-                  Positioned.fill(
-                    key: const Key('phone_player_gesture_slot'),
-                    child: PhonePlayerGestureLayer(
-                      locked: _locked,
-                      scrubbing: _scrubbing,
-                      currentPosition: _snap.position,
-                      duration: duration,
-                      currentVolume: _volume,
-                      currentBrightness: _brightness,
-                      onTap: _handleScreenTap,
-                      onSeekBy: (delta) => unawaited(widget.session.seekBy(delta)),
-                      onScrubStart: (pos) => _gestureScrubSerial = _beginScrub(pos),
-                      onScrubUpdate: (pos) =>
-                          _updateScrub(pos, _gestureScrubSerial),
-                      onScrubEnd: (pos) {
-                        final id = _gestureScrubSerial;
-                        _gestureScrubSerial = null;
-                        _endScrub(pos, id);
-                      },
-                      onScrubCancel: _cancelScrub,
-                      onVolumeChanged: (v) {
-                        _volume = v;
-                        unawaited(widget.platformBridge.setVolume(v));
-                      },
-                      onBrightnessChanged: (b) {
-                        _brightness = b;
-                        unawaited(widget.platformBridge.setBrightness(b));
-                      },
-                      onHudChanged: (hud) => setState(() => _gestureHud = hud),
-                    ),
-                  ),
-
-                // 4. Gesture HUD (double-tap arc, volume/brightness bar)
-                if (!isFailed && !_scrubbing)
+                // 5. Gesture HUD (double-tap arc, volume/brightness bar)
+                if (!isFailed && !_scrubbing && !lookupOpen)
                   Positioned.fill(
                     child: PhonePlayerGestureHud(state: _gestureHud),
                   ),
 
-                // 5. Buffering / loading overlay
+                // 6. Buffering / loading overlay
                 if (isBuffering && !isFailed && !_scrubbing)
                   Positioned.fill(
                     child: PhonePlayerLoadingOverlay(
@@ -1901,11 +2466,11 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                     ),
                   ),
 
-                // 6. Controls overlay (kept mounted during scrubbing—even if buffering starts—
-                // so progress-bar drag never cancels and always settles cleanly on pointer up)
+                // 7. Controls overlay (hidden while lookup card is open)
                 if (_controlsVisible &&
                     !_locked &&
                     !panelOpen &&
+                    !lookupOpen &&
                     !_wifiAskOpen &&
                     !isFailed &&
                     (!isBuffering || _scrubbing) &&
@@ -2231,6 +2796,38 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                     ),
                   ),
 
+                // 12. Word lookup overlay (U7-lookup / U7-collected / U7-denied)
+                if (lookupOpen) ...[
+                  if (_collectCapsuleWord == null)
+                    const PhonePlayerPausedHud(),
+                  PhonePlayerLookupCard(
+                    data: _buildLookupCardData(learningState),
+                    onSpeak: () {
+                      final word = learningState.selectedWord;
+                      if (word != null && word.isNotEmpty) {
+                        unawaited(_learning.speak(word));
+                      }
+                    },
+                    onCollect: () => unawaited(_handleCollectWord()),
+                    onPlayOriginalClip: (_capturedClipBytes != null &&
+                            _capturedClipBytes!.isNotEmpty)
+                        ? () => unawaited(_handlePlayOriginalClip())
+                        : null,
+                  ),
+                ],
+
+                // 13. Collect result capsule (persists briefly after lookup closes)
+                if (_collectCapsuleWord != null &&
+                    _collectCapsuleKind != null &&
+                    !isFailed &&
+                    !_wifiAskOpen)
+                  PhonePlayerCollectCapsule(
+                    word: _collectCapsuleWord!,
+                    kind: _collectCapsuleKind!,
+                    rightInset: lookupOpen ? 372 : 0,
+                    onAuthorize: () => unawaited(_handleAuthorizeAnki()),
+                  ),
+
                 // 14. Transient toast (action feedback)
                 if (_toastMessage != null)
                   Positioned(
@@ -2265,3 +2862,68 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     );
   }
 }
+
+/// Observes one AnkiDroid push round from [AnkiPushService.state] so the
+/// collect capsule reflects the real push result (success / failure / timeout).
+class _AnkiPushRoundObserver {
+  _AnkiPushRoundObserver(this._listenable)
+    : _lastPushing = _listenable.value.pushing {
+    _listenable.addListener(_onChanged);
+  }
+
+  final ValueListenable<AnkiPushState> _listenable;
+  final Completer<bool> _completer = Completer<bool>();
+  bool _lastPushing;
+  bool _startedNewRound = false;
+  bool _disposed = false;
+  Timer? _timer;
+
+  void _onChanged() {
+    if (_disposed || _completer.isCompleted) return;
+    final st = _listenable.value;
+    if (st.pushing) {
+      if (!_lastPushing) {
+        _startedNewRound = true;
+      }
+      _lastPushing = true;
+      return;
+    }
+    _lastPushing = false;
+    if (st.availability != null && st.availability != AnkiAvailability.available) {
+      _finish(true);
+      return;
+    }
+    if (_startedNewRound) {
+      _finish(true);
+    }
+  }
+
+  Future<bool> wait(Duration timeout) {
+    if (_completer.isCompleted) return _completer.future;
+    final st = _listenable.value;
+    if (!st.pushing &&
+        st.availability != null &&
+        st.availability != AnkiAvailability.available) {
+      _finish(true);
+      return _completer.future;
+    }
+    _timer = Timer(timeout, () => _finish(false));
+    return _completer.future;
+  }
+
+  void _finish(bool completed) {
+    _timer?.cancel();
+    _timer = null;
+    if (!_completer.isCompleted) {
+      _completer.complete(completed);
+    }
+  }
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _listenable.removeListener(_onChanged);
+    _finish(false);
+  }
+}
+

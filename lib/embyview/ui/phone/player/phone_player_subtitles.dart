@@ -1,28 +1,38 @@
 import 'package:flutter/widgets.dart';
 
+import '../../../embyview.dart'
+    show normalizeLearningWord, tokenizeLearningText;
 import '../../../contracts/playback.dart';
 import '../../../contracts/subtitles.dart';
 import '../../player/overlays/ev_live_subtitle_layer.dart';
 import '../../theme/ev_theme.dart';
 
 /// Subtitle text overlay for the phone landscape player.
-/// Primary line >= 20px, secondary line >= 18px; shifts left when a right panel
-/// is open (matching `U3-tracks`).
+/// Primary line >= 20px, secondary line >= 17px; shifts left when a right panel
+/// or lookup card is open (matching `U3-tracks` and `U7-lookup`).
 class PhonePlayerSubtitleLayer extends StatelessWidget {
   const PhonePlayerSubtitleLayer({
     super.key,
     required this.primaryText,
     this.secondaryText,
     this.panelOpen = false,
+    this.lookupOpen = false,
     this.controlsVisible = false,
     this.compactPip = false,
+    this.interactiveWords = false,
+    this.highlightedWord,
+    this.onWordTap,
   });
 
   final String? primaryText;
   final String? secondaryText;
   final bool panelOpen;
+  final bool lookupOpen;
   final bool controlsVisible;
   final bool compactPip;
+  final bool interactiveWords;
+  final String? highlightedWord;
+  final ValueChanged<String>? onWordTap;
 
   static final RegExp _assTagRe = RegExp(r'\{[^}]*\}');
   static final RegExp _htmlTagRe = RegExp(r'<[^>]+>');
@@ -140,57 +150,151 @@ class PhonePlayerSubtitleLayer extends StatelessWidget {
       ),
     ];
 
-    final primarySize = compactPip ? 11.0 : (panelOpen ? 20.0 : 22.0);
-    final secondarySize = compactPip ? 9.5 : 18.0;
+    final rightShift = panelOpen || lookupOpen;
+    final primarySize = compactPip
+        ? 11.0
+        : (lookupOpen ? 22.0 : (panelOpen ? 20.0 : 22.0));
+    final secondarySize = compactPip ? 9.5 : (lookupOpen ? 17.0 : 18.0);
+    final canTapWords = !compactPip && interactiveWords && onWordTap != null;
+    final renderTokenized = !compactPip &&
+        hasPrimary &&
+        (interactiveWords || (highlightedWord?.isNotEmpty ?? false));
+    final normalizedHighlight = highlightedWord == null
+        ? null
+        : normalizeLearningWord(highlightedWord!);
+
+    final primaryBaseStyle = theme
+        .bodyStyle(
+          primarySize,
+          fontWeight: FontWeight.w500,
+          color: const Color(0xFFFFFFFF),
+          height: 1.35,
+        )
+        .copyWith(shadows: shadows);
+
+    Widget buildPrimary() {
+      if (!renderTokenized) {
+        return Text(
+          primaryText!,
+          key: const Key('phone_player_subtitle_primary'),
+          textAlign: TextAlign.center,
+          maxLines: compactPip ? 2 : 3,
+          overflow: TextOverflow.ellipsis,
+          style: primaryBaseStyle,
+        );
+      }
+      final lines = [
+        for (final raw in primaryText!.split('\n'))
+          if (raw.trim().isNotEmpty) raw.trim(),
+      ];
+      final effectiveLines = lines.isEmpty ? [primaryText!.trim()] : lines;
+      var wordIndex = 0;
+
+      return Column(
+        key: const Key('phone_player_subtitle_primary'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var lineIdx = 0; lineIdx < effectiveLines.length; lineIdx++)
+            Wrap(
+              alignment: WrapAlignment.center,
+              runAlignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                for (final token in tokenizeLearningText(effectiveLines[lineIdx]))
+                  if (!token.isWord)
+                    Text(token.text, style: primaryBaseStyle)
+                  else
+                    Builder(
+                      builder: (_) {
+                        final idx = wordIndex++;
+                        final lookupWord = token.lookupWord ?? token.text;
+                        final isHit = normalizedHighlight != null &&
+                            normalizedHighlight.isNotEmpty &&
+                            normalizeLearningWord(lookupWord) ==
+                                normalizedHighlight;
+                        final wordChild = isHit
+                            ? Container(
+                                key: Key('phone_subtitle_word_hit_$idx'),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color.fromRGBO(
+                                    255,
+                                    255,
+                                    255,
+                                    0.92,
+                                  ),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  token.text,
+                                  style: theme.bodyStyle(
+                                    primarySize,
+                                    fontWeight: FontWeight.w500,
+                                    color: const Color(0xFF111111),
+                                    height: 1.35,
+                                  ),
+                                ),
+                              )
+                            : Text(token.text, style: primaryBaseStyle);
+                        if (!canTapWords) return wordChild;
+                        return GestureDetector(
+                          key: Key('phone_subtitle_word_$idx'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => onWordTap!(lookupWord),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: wordChild,
+                          ),
+                        );
+                      },
+                    ),
+              ],
+            ),
+        ],
+      );
+    }
+
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (hasPrimary) buildPrimary(),
+        if (hasSecondary) ...[
+          const SizedBox(height: 2),
+          IgnorePointer(
+            child: Text(
+              secondaryText!,
+              key: const Key('phone_player_subtitle_secondary'),
+              textAlign: TextAlign.center,
+              maxLines: compactPip ? 1 : 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme
+                  .bodyStyle(
+                    secondarySize,
+                    fontWeight: FontWeight.w400,
+                    color: const Color.fromRGBO(255, 255, 255, 0.82),
+                    height: 1.35,
+                  )
+                  .copyWith(shadows: shadows),
+            ),
+          ),
+        ],
+      ],
+    );
 
     return AnimatedPositioned(
       key: const Key('phone_player_subtitles'),
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
-      left: compactPip ? 8 : 20,
-      right: compactPip ? 8 : (panelOpen ? 380 : 20),
-      bottom: compactPip ? 8 : (controlsVisible ? 98 : 34),
-      child: IgnorePointer(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (hasPrimary)
-              Text(
-                primaryText!,
-                key: const Key('phone_player_subtitle_primary'),
-                textAlign: TextAlign.center,
-                maxLines: compactPip ? 2 : 3,
-                overflow: TextOverflow.ellipsis,
-                style: theme
-                    .bodyStyle(
-                      primarySize,
-                      fontWeight: FontWeight.w500,
-                      color: const Color(0xFFFFFFFF),
-                      height: 1.35,
-                    )
-                    .copyWith(shadows: shadows),
-              ),
-            if (hasSecondary) ...[
-              const SizedBox(height: 2),
-              Text(
-                secondaryText!,
-                key: const Key('phone_player_subtitle_secondary'),
-                textAlign: TextAlign.center,
-                maxLines: compactPip ? 1 : 2,
-                overflow: TextOverflow.ellipsis,
-                style: theme
-                    .bodyStyle(
-                      secondarySize,
-                      fontWeight: FontWeight.w400,
-                      color: const Color.fromRGBO(255, 255, 255, 0.82),
-                      height: 1.35,
-                    )
-                    .copyWith(shadows: shadows),
-              ),
-            ],
-          ],
-        ),
-      ),
+      left: compactPip ? 8 : (lookupOpen ? 24 : 20),
+      right: compactPip
+          ? 8
+          : (lookupOpen ? 396 : (rightShift ? 380 : 20)),
+      bottom: compactPip
+          ? 8
+          : (lookupOpen ? 46 : (controlsVisible ? 98 : 34)),
+      child: canTapWords ? content : IgnorePointer(child: content),
     );
   }
 }
