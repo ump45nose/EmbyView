@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' hide ThemeMode;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_page.dart';
@@ -823,6 +823,49 @@ Widget _wrapDetail(
 }
 
 void main() {
+  testWidgets('episode info popover keeps its actions visible inside a 1440x852 window', (tester) async {
+    const window = Size(1440, 852);
+    tester.view.physicalSize = window;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final h = _createHarness(initialPrefs: const LocalPreferences(detailTrailerDelay: null, themeMusic: false));
+    addTearDown(h.dispose);
+    await tester.pumpWidget(
+      _wrapDetail(h, size: window, child: EvDetailPage(itemId: 's1', enableAnimations: false)),
+    );
+    await tester.pumpAndSettle();
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    final card = find.byKey(const Key('ev_episode_card_s2_e2'));
+
+    Future<void> expectActionsVisible() async {
+      await mouse.moveTo(tester.getCenter(card));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ev_episode_info_s2_e2')));
+      await tester.pumpAndSettle();
+      final pop = tester.getRect(find.byKey(const Key('ev_detail_epinfo_popover')));
+      expect(Offset.zero & window, _containsRect(pop));
+      for (final key in const ['ev_detail_epinfo_play', 'ev_detail_epinfo_played']) {
+        expect(pop, _containsRect(tester.getRect(find.byKey(Key(key)))), reason: key);
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_detail_epinfo_popover')), findsNothing);
+    }
+
+    // The card scrolled to the very top leaves no room above it.
+    await tester.ensureVisible(card);
+    await tester.pumpAndSettle();
+    await expectActionsVisible();
+    // The card low in the window opens the popover above it.
+    unawaited(Scrollable.ensureVisible(tester.element(card), alignment: 0.75));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(card).top, greaterThan(400));
+    await expectActionsVisible();
+  });
+
   testWidgets('episode exit refreshes series detail and played state without resetting its page', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -3150,3 +3193,12 @@ class _FlakySeasonData extends _FakeDetailData {
     return super.episodes(seriesId, seasonId);
   }
 }
+
+Matcher _containsRect(Rect inner) => predicate<Rect>(
+  (outer) =>
+      inner.left >= outer.left - 0.5 &&
+      inner.top >= outer.top - 0.5 &&
+      inner.right <= outer.right + 0.5 &&
+      inner.bottom <= outer.bottom + 0.5,
+  'contains $inner',
+);
