@@ -312,6 +312,21 @@ void main() {
     });
   });
 
+  test('W7.7 auto skip intro preference uses queued settings writes', () async {
+    expect(logic.state.prefs.autoSkipIntro, isFalse);
+    expect(await logic.setAutoSkipIntro(true), isTrue);
+    expect(logic.state.prefs.autoSkipIntro, isTrue);
+    expect(prefs.current.autoSkipIntro, isTrue);
+    prefs.fail = true;
+    expect(await logic.setAutoSkipIntro(false), isFalse);
+    expect(logic.state.prefs.autoSkipIntro, isTrue);
+    prefs.fail = false;
+    expect(await logic.setAutoSkipIntro(false), isTrue);
+    expect(logic.state.prefs.autoSkipIntro, isFalse);
+    expect(prefs.current.autoSkipIntro, isFalse);
+    expect(prefs.current.autoPlayNext, isTrue);
+  });
+
   test(
     'C4.4.1 all ordinary Mac preference writes persist immediately',
     () async {

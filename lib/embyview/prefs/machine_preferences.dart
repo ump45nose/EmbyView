@@ -464,6 +464,7 @@ class MachinePreferences implements EmbyViewPreferences {
     'readAheadBytes': p.readAheadBytes,
     'downloadSpeedDisplay': p.downloadSpeedDisplay.name,
     'autoPlayNext': p.autoPlayNext,
+    'autoSkipIntro': p.autoSkipIntro,
     'frameRateMode': p.frameRateMode.name,
     'screensaverEnabled': p.screensaverEnabled,
     'screensaverDelay': p.screensaverDelay.inMicroseconds,
@@ -541,6 +542,9 @@ class MachinePreferences implements EmbyViewPreferences {
         d.downloadSpeedDisplay,
       ),
       autoPlayNext: p['autoPlayNext'] as bool,
+      autoSkipIntro: p['autoSkipIntro'] is bool
+          ? p['autoSkipIntro'] as bool
+          : d.autoSkipIntro,
       frameRateMode: _enum(FrameRateMode.values, p['frameRateMode'], d.frameRateMode),
       screensaverEnabled: p['screensaverEnabled'] is bool
           ? p['screensaverEnabled'] as bool

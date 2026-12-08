@@ -197,6 +197,7 @@ class LocalPreferences {
     this.readAheadBytes = 256 * 1024 * 1024,
     this.downloadSpeedDisplay = DownloadSpeedDisplayMode.bufferingOnly,
     this.autoPlayNext = true,
+    this.autoSkipIntro = false,
     this.frameRateMode = FrameRateMode.off,
     this.screensaverEnabled = true,
     this.screensaverDelay = const Duration(minutes: 5),
@@ -251,6 +252,7 @@ class LocalPreferences {
   final int readAheadBytes;
   final DownloadSpeedDisplayMode downloadSpeedDisplay;
   final bool autoPlayNext;
+  final bool autoSkipIntro;
   final FrameRateMode frameRateMode;
   final bool screensaverEnabled;
   final Duration screensaverDelay;
@@ -316,6 +318,7 @@ class LocalPreferences {
     int? readAheadBytes,
     DownloadSpeedDisplayMode? downloadSpeedDisplay,
     bool? autoPlayNext,
+    bool? autoSkipIntro,
     FrameRateMode? frameRateMode,
     bool? screensaverEnabled,
     Duration? screensaverDelay,
@@ -368,6 +371,7 @@ class LocalPreferences {
     readAheadBytes: readAheadBytes ?? this.readAheadBytes,
     downloadSpeedDisplay: downloadSpeedDisplay ?? this.downloadSpeedDisplay,
     autoPlayNext: autoPlayNext ?? this.autoPlayNext,
+    autoSkipIntro: autoSkipIntro ?? this.autoSkipIntro,
     frameRateMode: frameRateMode ?? this.frameRateMode,
     screensaverEnabled: screensaverEnabled ?? this.screensaverEnabled,
     screensaverDelay: screensaverDelay ?? this.screensaverDelay,

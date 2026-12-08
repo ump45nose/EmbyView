@@ -72,12 +72,15 @@ class _Session extends Fake implements PlaybackSession, PlaybackQueueControl {
 
   int skips = 0, nexts = 0, dismisses = 0, previous = 0;
   bool? finished;
-  bool queueAccepts = false, failNext = false;
+  bool queueAccepts = false, failNext = false, failSkip = false;
+  Completer<void>? pendingSkip;
   final selected = <String>[];
   final seeks = <Duration>[];
   @override
   Future<void> skipIntro() async {
     skips++;
+    if (failSkip) throw StateError('seek failed');
+    await pendingSkip?.future;
   }
 
   @override
@@ -197,7 +200,7 @@ class _Data extends Fake implements EmbyViewData {
 
 class _Prefs extends Fake implements EmbyViewPreferences {
   @override
-  LocalPreferences get current => const LocalPreferences();
+  LocalPreferences current = const LocalPreferences();
 }
 
 class _Accounts extends Fake implements EmbyViewAccounts {
@@ -236,14 +239,16 @@ void main() {
   late _Session session;
   late _Data data;
   late _Events events;
+  late _Prefs prefs;
   late PlayerFlowLogic logic;
   setUp(() {
     session = _Session();
     data = _Data();
     events = _Events();
+    prefs = _Prefs();
     logic = PlayerFlowLogic(
       services: EmbyViewServices(
-        preferences: _Prefs(),
+        preferences: prefs,
         accounts: _Accounts(),
         data: data,
         playbackEvents: events,
@@ -255,6 +260,119 @@ void main() {
     logic.dispose();
     await session.stream.close();
     await events.stream.close();
+  });
+
+  test('W7.7 shared Mac/TV/phone default leaves intro manual', () async {
+    expect(prefs.current.autoSkipIntro, isFalse);
+    session.push(snap(seconds: 10));
+    await settle();
+    expect(session.skips, 0);
+    expect(logic.state.canSkipIntro, isTrue);
+    await logic.skipIntro();
+    expect(session.skips, 1);
+  });
+
+  test('W7.7 disabled preference leaves intro manual', () async {
+    prefs.current = prefs.current.copyWith(autoSkipIntro: true)
+        .copyWith(autoSkipIntro: false);
+    session.push(snap(seconds: 10));
+    await settle();
+    expect(session.skips, 0);
+    await logic.skipIntro();
+    expect(session.skips, 1);
+  });
+
+  test('W7.7 auto skip once, even during pending seek or after rewind', () async {
+    prefs.current = prefs.current.copyWith(autoSkipIntro: true);
+    session.push(snap(seconds: 9));
+    await settle();
+    expect(session.skips, 0);
+    session.pendingSkip = Completer<void>();
+    session.push(snap(seconds: 10));
+    await settle();
+    expect(session.skips, 1);
+    session.push(snap(seconds: 11));
+    await settle();
+    expect(session.skips, 1);
+    session.pendingSkip!.complete();
+    session.pendingSkip = null;
+    await settle();
+    session.push(snap(seconds: 12));
+    session.push(snap(seconds: 30));
+    await settle();
+    session.push(snap(seconds: 10));
+    await settle();
+    expect(session.skips, 1);
+    // Source reopen (e.g. subtitle switch) must not undo the user's rewind.
+    session.push(snap(generation: 2, seconds: 10));
+    await settle();
+    expect(session.skips, 1);
+    expect(logic.state.canSkipIntro, isTrue);
+    await logic.skipIntro();
+    expect(session.skips, 2);
+
+    // Each different segment and next item gets its own automatic skip.
+    session.push(snap(
+      generation: 2,
+      seconds: 50,
+      introRange: const TimeRange(
+        start: Duration(seconds: 50),
+        end: Duration(seconds: 60),
+      ),
+    ));
+    await settle();
+    expect(session.skips, 3);
+    session.push(snap(generation: 3, card: _next, seconds: 10));
+    await settle();
+    expect(session.skips, 4);
+  });
+
+  test('W7.7 auto skip initial eligible snapshot', () async {
+    prefs.current = prefs.current.copyWith(autoSkipIntro: true);
+    session.push(snap(seconds: 10));
+    logic.dispose();
+    logic = PlayerFlowLogic(
+      session: session,
+      services: EmbyViewServices(
+        preferences: prefs,
+        accounts: _Accounts(),
+        data: data,
+      ),
+    );
+    await settle();
+    expect(session.skips, 1);
+  });
+
+  test('W7.7 failed auto skip reports existing error, no automatic retry', () async {
+    prefs.current = prefs.current.copyWith(autoSkipIntro: true);
+    session.failSkip = true;
+    session.push(snap(seconds: 10));
+    await settle();
+    expect(logic.state.actionError, '跳过片头失败');
+    expect(session.skips, 1);
+    session.push(snap(seconds: 11));
+    session.push(snap(seconds: 30));
+    session.push(snap(seconds: 10));
+    await settle();
+    expect(session.skips, 1);
+    session.failSkip = false;
+    await logic.skipIntro();
+    expect(session.skips, 2);
+    expect(logic.state.actionError, isNull);
+  });
+
+  test('W7.7 enabled preference does not interfere with credits or next', () async {
+    prefs.current = prefs.current.copyWith(autoSkipIntro: true);
+    session.push(snap(seconds: 10, credits: CreditsPromptState.countingDown));
+    await settle();
+    expect(session.skips, 0);
+    expect(logic.state.creditsActive, isTrue);
+    await logic.creditsElapsed(
+      logic.state.creditsRun, const Duration(milliseconds: 5500),
+    );
+    expect(session.nexts, 1);
+    expect(session.finished, isTrue);
+    expect(session.skips, 0);
   });
 
   test(

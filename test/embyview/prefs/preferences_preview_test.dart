@@ -143,6 +143,31 @@ void main() {
     await repaired.close();
   });
 
+  test('W7.7 machine auto skip intro defaults off and survives reopen', () async {
+    SharedPreferences.setMockInitialValues({
+      'embyview.machine.v1': '{"theme":"paper","autoPlayNext":false}',
+    });
+    var prefs = await MachinePreferences.open();
+    expect(prefs.current.autoSkipIntro, isFalse);
+    for (final enabled in [true, false]) {
+      await prefs.update(prefs.current.copyWith(autoSkipIntro: enabled));
+      await prefs.close();
+      prefs = await MachinePreferences.open();
+      expect(prefs.current.autoSkipIntro, enabled);
+      expect(prefs.current.theme, ThemeMode.paper);
+      expect(prefs.current.autoPlayNext, isFalse);
+    }
+    await prefs.close();
+
+    SharedPreferences.setMockInitialValues({
+      'embyview.machine.v1': '{"theme":"paper","autoSkipIntro":"bad"}',
+    });
+    prefs = await MachinePreferences.open();
+    expect(prefs.current.autoSkipIntro, isFalse);
+    expect(prefs.current.theme, ThemeMode.paper);
+    await prefs.close();
+  });
+
   test('frame rate default, all three values and legacy decoding persist', () async {
     var prefs = await MachinePreferences.open();
     expect(prefs.current.frameRateMode, FrameRateMode.off);

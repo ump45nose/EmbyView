@@ -299,6 +299,9 @@ final class SettingsLogic extends ChangeNotifier {
         await _prefs.update(_freeze(next));
       }, persistAfterDispose: true);
 
+  Future<bool> setAutoSkipIntro(bool enabled) =>
+      update((p) => p.copyWith(autoSkipIntro: enabled));
+
   /// The language editor may clear audio priority, but must keep at least
   /// one subtitle language. The input order is the matching order.
   Future<bool> setLanguages(List<String> languages, {required bool subtitles}) {
