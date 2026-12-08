@@ -183,7 +183,19 @@ final class ShellLogic extends ChangeNotifier {
     _subs.addAll([
       services.accounts.changes.listen(_onAccount),
       services.accounts.connectionNotices.listen((event) {
-        if (!_bindingValid) return;
+        // N3: notices that arrive while a user switch (or sign-out) is in
+        // progress are dropped on purpose, by the leaving binding and by the
+        // host's interim no-session binding alike. They come from probes of
+        // the session being torn down and can name the previous user's
+        // server. The next session does not need them: the header reads the
+        // active address and connection from the account snapshot, and if
+        // the server is still unreachable its home load fails, shows its own
+        // connection error and, with auto-switch on, probes again and emits
+        // a fresh notice for the new binding.
+        if (!_bindingValid ||
+            _services.accounts.snapshot.phase == AccountPhase.switching) {
+          return;
+        }
         _emit(
           state.copyWith(
             // "Recovered" replaces a visible offline/switched notice (TV shows
