@@ -74,6 +74,7 @@ import 'ui/learning/ev_vocab_page.dart';
 import 'ui/login/ev_moonfin_login_backend.dart';
 import 'ui/palette/ev_command_palette.dart';
 import 'ui/person/ev_person_page.dart';
+import 'ui/phone/login/phone_login_view.dart';
 import 'ui/phone/phone_host.dart';
 import 'ui/phone/network/phone_mobile_network.dart';
 import 'ui/phone/player/phone_player_page.dart';
@@ -149,6 +150,7 @@ class EmbyViewSessionServices {
 class EmbyViewRegistration {
   // Phone registration is independent of Mac and TV UI.
   EmbyViewHomeBuilder? phoneHome;
+  EmbyViewTvLoginBuilder? phoneLogin;
   EmbyViewPlayerBuilder? phonePlayer;
   final List<RouteBase> phoneRoutes = [];
   bool get isPhoneRegistered => phoneHome != null;
@@ -223,7 +225,21 @@ final embyViewPhoneRegistration = _registerPhone(
 );
 
 EmbyViewRegistration _registerPhone(EmbyViewRegistration registration) {
-  registration.phoneHome = (context, services) => EvPhoneHost(services: services, downloadQueue: DownloadsLogic.current);
+  registration.phoneHome = (context, services) => EvPhoneHost(
+    services: services,
+    downloadQueue: DownloadsLogic.current,
+    loginBackendBuilder: _createTvLoginBackend,
+    onLoginSignedIn: _handleTvLoginSignedIn,
+    onCloseActivePlayer: () => _closeTvActivePlayer(context),
+  );
+  registration.phoneLogin = (context, services, {required initialStep, serverId}) =>
+      EmbyViewPhoneLoginHost(
+        services: services,
+        backend: _createTvLoginBackend(),
+        initialStep: initialStep,
+        initialServerId: serverId,
+        onSignedIn: () => unawaited(_handleTvLoginSignedIn(context)),
+      );
   registration.phonePlayer = (context, session, {origin, art}) {
     final services = installedEmbyViewEntry?.services;
     if (services == null) {
@@ -310,7 +326,11 @@ EvLoginBackend? _createTvLoginBackend() {
     return null;
   }
   try {
-    return MoonfinEvLoginBackend();
+    final accounts = installedEmbyViewEntry?.services.accounts;
+    return MoonfinEvLoginBackend(
+      transitionSession: accounts is MoonfinEmbyViewAccounts
+          ? accounts.completeLogin : null,
+    );
   } on StateError {
     return null;
   }
@@ -514,6 +534,71 @@ class _EmbyViewTvAppHostState extends State<_EmbyViewTvAppHost> {
       router.go(embyViewHomePath);
       return true;
     },
+  );
+}
+
+/// Hosts standalone [PhoneLoginView] and wires Android phone system back via [EvMenuChannel].
+class EmbyViewPhoneLoginHost extends StatefulWidget {
+  const EmbyViewPhoneLoginHost({
+    super.key,
+    required this.services,
+    required this.initialStep,
+    this.backend,
+    this.initialServerId,
+    this.onSignedIn,
+  });
+
+  final EmbyViewServices services;
+  final EvLoginBackend? backend;
+  final EvLoginStep initialStep;
+  final String? initialServerId;
+  final VoidCallback? onSignedIn;
+
+  @override
+  State<EmbyViewPhoneLoginHost> createState() => _EmbyViewPhoneLoginHostState();
+}
+
+class _EmbyViewPhoneLoginHostState extends State<EmbyViewPhoneLoginHost> {
+  final _loginKey = GlobalKey<PhoneLoginViewState>();
+  Object? _menuToken;
+
+  @override
+  void initState() {
+    super.initState();
+    _menuToken = EvMenuChannel.instance.registerHandler(_handleMenuAction);
+  }
+
+  bool _handleMenuAction(String action, EvMenuActionSource _) {
+    if (action != EvMenuAction.back) return false;
+    return _loginKey.currentState?.handleBack() ?? false;
+  }
+
+  @override
+  void dispose() {
+    if (_menuToken != null) {
+      EvMenuChannel.instance.unregisterHandler(_menuToken!);
+      _menuToken = null;
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => EvThemeScope(
+    preferences: widget.services.preferences,
+    child: PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _loginKey.currentState?.handleBack();
+      },
+      child: PhoneLoginView(
+        key: _loginKey,
+        services: widget.services,
+        backend: widget.backend,
+        initialStep: widget.initialStep,
+        initialServerId: widget.initialServerId,
+        onSignedIn: widget.onSignedIn,
+      ),
+    ),
   );
 }
 
@@ -2774,6 +2859,15 @@ class _EmbyViewHome extends StatelessWidget {
             }
             final snap = services.accounts.snapshot;
             if (registration.isPhoneRegistered && !services.signedIn) {
+              final login = registration.phoneLogin;
+              if (login != null && (snap.phase == AccountPhase.signedOut || snap.phase == AccountPhase.choosing)) {
+                return login(
+                  context,
+                  services,
+                  initialStep: snap.phase == AccountPhase.choosing ? EvLoginStep.users : EvLoginStep.server,
+                  serverId: snap.profiles.firstOrNull?.serverId,
+                );
+              }
               if (snap.phase == AccountPhase.signedOut || snap.phase == AccountPhase.choosing) {
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (context.mounted) GoRouter.maybeOf(context)?.go('/');
@@ -2782,7 +2876,14 @@ class _EmbyViewHome extends StatelessWidget {
               return const Center(child: Text('正在连接…', textDirection: TextDirection.ltr));
             }
             if (registration.isPhoneRegistered && initialPhoneRoute != null) {
-              return EvPhoneHost(services: services, initialRoute: initialPhoneRoute, downloadQueue: DownloadsLogic.current);
+              return EvPhoneHost(
+                services: services,
+                initialRoute: initialPhoneRoute,
+                downloadQueue: DownloadsLogic.current,
+                loginBackendBuilder: _createTvLoginBackend,
+                onLoginSignedIn: _handleTvLoginSignedIn,
+                onCloseActivePlayer: () => _closeTvActivePlayer(context),
+              );
             }
             if (registration.isTvRegistered && !services.signedIn) {
               final login = registration.tvLogin;

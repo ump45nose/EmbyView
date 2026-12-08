@@ -19,8 +19,13 @@ final class LoginState {
     this.discovering = false,
     this.busy = false,
     this.authError,
+    this.authFailure,
+    List<EvLoginAddressAttempt> addressAttempts = const [],
+    List<String> addresses = const [],
   }) : discovered = List.unmodifiable(discovered),
-       users = List.unmodifiable(users);
+       users = List.unmodifiable(users),
+       addressAttempts = List.unmodifiable(addressAttempts),
+       addresses = List.unmodifiable(addresses);
   final EvLoginStep step;
   final List<EvDiscoveredServer> discovered;
   final List<EvLoginUser> users;
@@ -34,6 +39,9 @@ final class LoginState {
   final bool discovering;
   final bool busy;
   final String? authError;
+  final EvAuthFailure? authFailure;
+  final List<EvLoginAddressAttempt> addressAttempts;
+  final List<String> addresses;
 
   /// Mac's server name rule, using the optional local preferences snapshot.
   String displayServerName({LocalPreferences? preferences}) =>
@@ -60,6 +68,9 @@ final class LoginState {
     bool? discovering,
     bool? busy,
     Object? authError = _unset,
+    Object? authFailure = _unset,
+    List<EvLoginAddressAttempt>? addressAttempts,
+    List<String>? addresses,
   }) => LoginState(
     step: step ?? this.step,
     discovered: discovered ?? this.discovered,
@@ -79,6 +90,11 @@ final class LoginState {
     rememberPassword: rememberPassword ?? this.rememberPassword,
     discovering: discovering ?? this.discovering,
     busy: busy ?? this.busy,
+    addressAttempts: addressAttempts ?? this.addressAttempts,
+    addresses: addresses ?? this.addresses,
+    authFailure: identical(authFailure, _unset)
+        ? (identical(authError, _unset) ? this.authFailure : null)
+        : authFailure as EvAuthFailure?,
     authError: identical(authError, _unset)
         ? this.authError
         : authError as String?,

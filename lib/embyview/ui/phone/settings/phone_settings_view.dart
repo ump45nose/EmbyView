@@ -30,6 +30,7 @@ class PhoneSettingsView extends StatefulWidget {
     this.downloadsLogic,
     this.initialSection,
     this.onBack,
+    this.onSwitchUser,
     this.onOpenMobileNet,
     this.onOpenStorageLimit,
   });
@@ -38,6 +39,7 @@ class PhoneSettingsView extends StatefulWidget {
   final DownloadsLogic? downloadsLogic;
   final PhoneSettingsSection? initialSection;
   final VoidCallback? onBack;
+  final VoidCallback? onSwitchUser;
   final VoidCallback? onOpenMobileNet;
   final VoidCallback? onOpenStorageLimit;
 
@@ -104,6 +106,7 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
         ankiConnected: false,
       ),
       onBack: widget.onBack,
+      onSwitchUser: widget.onSwitchUser,
       onOpenMobileNet: widget.onOpenMobileNet,
       onToggleAutoDelete: downloads == null
           ? null

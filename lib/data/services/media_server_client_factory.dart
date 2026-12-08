@@ -63,6 +63,16 @@ class MediaServerClientFactory {
     });
   }
 
+  /// An uncached client used to verify new credentials without changing the
+  /// active user's client before its playback Stop reports have drained.
+  MediaServerClient createAuthenticationClient({
+    required ServerType serverType,
+    required String baseUrl,
+  }) => _createRawClient(
+    serverType: serverType,
+    baseUrl: normalizeServerBaseUrl(baseUrl),
+  );
+
   MediaServerClient? getClientIfExists(String serverId) {
     final client = _clients[serverId];
     if (client != null) return client;

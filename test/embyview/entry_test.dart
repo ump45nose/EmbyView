@@ -989,12 +989,19 @@ class _FakeTvLoginBackend implements EvLoginBackend {
   static const _users = [EvLoginUser(id: 'u_alice', name: 'Alice', hasPassword: true)];
 
   @override
+  Future<void> saveServerAddresses(
+    EvConnectedServer server,
+    List<String> addresses, {
+    ev.EmbyViewPreferences? preferences,
+  }) async {}
+
+  @override
   Stream<List<EvDiscoveredServer>> discoverServers() => Stream.value(const [
     EvDiscoveredServer(id: 's1', name: 'Home NAS', address: 'http://192.0.2.20:8096'),
   ]);
 
   @override
-  Future<EvConnectedServer?> loadSavedServer({String? serverId}) async => _server;
+  Future<EvConnectedServer?> loadSavedServer({String? serverId, bool preferActive = false}) async => _server;
 
   @override
   Future<List<EvLoginUser>> loadUsers(EvConnectedServer server) async => _users;

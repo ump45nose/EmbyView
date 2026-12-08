@@ -23,6 +23,8 @@ class PhoneHomeView extends StatefulWidget {
     this.onPlayTarget,
     this.onZonesLoaded,
     this.onOpenSettings,
+    this.onOpenUsers,
+    this.onTapUser,
   });
 
   final EmbyViewServices services;
@@ -35,6 +37,8 @@ class PhoneHomeView extends StatefulWidget {
   final Future<void> Function(PlayTarget target, {CardArtwork? art})? onPlayTarget;
   final ValueChanged<List<ZoneTile>>? onZonesLoaded;
   final VoidCallback? onOpenSettings;
+  final VoidCallback? onOpenUsers;
+  final VoidCallback? onTapUser;
 
   @override
   State<PhoneHomeView> createState() => _PhoneHomeViewState();
@@ -192,7 +196,8 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
               widget.onOpenDetail?.call(card.seriesId ?? card.id);
             }
           },
-          onTapUser: widget.onOpenSettings,
+          onTapUser: widget.onTapUser ?? widget.onOpenSettings,
+          onSwitchUser: widget.onOpenUsers,
           onRetry: () => unawaited(_logic.retry()),
         );
       },

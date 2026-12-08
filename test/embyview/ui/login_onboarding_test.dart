@@ -200,11 +200,18 @@ class _ScriptedLoginBackend implements EvLoginBackend {
   bool failNextConnect = false;
 
   @override
+  Future<void> saveServerAddresses(
+    EvConnectedServer server,
+    List<String> addresses, {
+    EmbyViewPreferences? preferences,
+  }) async {}
+
+  @override
   Stream<List<EvDiscoveredServer>> discoverServers() =>
       Stream<List<EvDiscoveredServer>>.value(EvLoginDemoData.discoveredServers);
 
   @override
-  Future<EvConnectedServer?> loadSavedServer({String? serverId}) async =>
+  Future<EvConnectedServer?> loadSavedServer({String? serverId, bool preferActive = false}) async =>
       EvLoginDemoData.server;
 
   @override

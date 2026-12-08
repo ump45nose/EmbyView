@@ -9,6 +9,7 @@ import '../../icons/ev_icons.dart';
 import '../downloads/phone_downloads_mapping.dart';
 import '../downloads/phone_downloads_page.dart';
 import '../downloads/phone_downloads_view.dart';
+import '../login/phone_login_page.dart';
 import '../search/phone_search_page.dart';
 import '../settings/phone_settings_page.dart';
 import '../users/phone_users_page.dart';
@@ -422,23 +423,107 @@ void registerW13MorePreviews() {
     ),
   );
 
-  // Users
+  // Login (U1-server, U1-server-err, U1-user, U1-user-err)
+  const loginAddresses = [
+    PhoneLoginAddressItem(id: '1', url: 'https://emby.example.com'),
+    PhoneLoginAddressItem(id: '2', url: 'http://nas.local:8096'),
+  ];
+  const loginAddressesErr = [
+    PhoneLoginAddressItem(
+      id: '1',
+      url: 'https://emby.example.com',
+      error: '超时 · 8 秒',
+    ),
+    PhoneLoginAddressItem(
+      id: '2',
+      url: 'http://nas.local:8096',
+      error: '拒绝连接',
+    ),
+  ];
+  const loginUsers = [
+    PhoneLoginUserOption(id: 'sfw', name: 'sfw', colorSlot: 0),
+    PhoneLoginUserOption(id: 'family', name: 'family', colorSlot: 1),
+    PhoneLoginUserOption(id: 'guest', name: '访客', colorSlot: 2, hasPassword: false),
+  ];
   registerPhonePreview(
-    'users',
-    'default',
-    (_) => const PhoneUsersPage(
-      state: PhoneUsersState(
-        profiles: [
-          PhoneUserProfile(id: 'sfw', name: 'sfw', colorSlot: 0),
-          PhoneUserProfile(id: 'family', name: 'family', colorSlot: 1, locked: true),
-          PhoneUserProfile(id: 'guest', name: '访客', colorSlot: 2),
-        ],
+    'login',
+    'server',
+    (_) => const PhoneLoginPage(
+      state: PhoneLoginState(
+        stage: PhoneLoginStage.server,
+        addresses: loginAddresses,
       ),
     ),
   );
   registerPhonePreview(
+    'login',
+    'server-err',
+    (_) => const PhoneLoginPage(
+      state: PhoneLoginState(
+        stage: PhoneLoginStage.server,
+        addresses: loginAddressesErr,
+        serverErrorTitle: '连不上',
+        serverErrorDetail: '两个地址都试过了',
+      ),
+    ),
+  );
+  registerPhonePreview(
+    'login',
+    'user',
+    (_) => const PhoneLoginPage(
+      state: PhoneLoginState(
+        stage: PhoneLoginStage.user,
+        serverName: '家里的 Emby',
+        serverMeta: 'emby.example.com · 4.10.2',
+        users: loginUsers,
+        selectedUserId: 'sfw',
+        passwordMaskPreview: '••••••••',
+      ),
+    ),
+  );
+  registerPhonePreview(
+    'login',
+    'user-err',
+    (_) => const PhoneLoginPage(
+      state: PhoneLoginState(
+        stage: PhoneLoginStage.user,
+        serverName: '家里的 Emby',
+        serverMeta: 'emby.example.com · 4.10.2',
+        users: loginUsers,
+        selectedUserId: 'sfw',
+        passwordMaskPreview: '••••••••',
+        authError: '密码不对 · 401',
+      ),
+    ),
+  );
+
+  // Users / Profiles (U1-profiles, U1-profiles-loading)
+  const previewProfilesState = PhoneUsersState(
+    profiles: [
+      PhoneUserProfile(id: 'sfw', name: 'sfw', colorSlot: 0),
+      PhoneUserProfile(id: 'family', name: 'family', colorSlot: 1, locked: true),
+      PhoneUserProfile(id: 'guest', name: '访客', colorSlot: 2),
+    ],
+  );
+  const previewProfilesLoadingState = PhoneUsersState(loading: true);
+  registerPhonePreview(
+    'profiles',
+    'default',
+    (_) => const PhoneUsersPage(state: previewProfilesState),
+  );
+  registerPhonePreview(
+    'profiles',
+    'loading',
+    (_) => const PhoneUsersPage(state: previewProfilesLoadingState),
+  );
+  registerPhonePreview(
+    'users',
+    'default',
+    (_) => const PhoneUsersPage(state: previewProfilesState),
+  );
+  registerPhonePreview(
     'users',
     'loading',
-    (_) => const PhoneUsersPage(state: PhoneUsersState(loading: true)),
+    (_) => const PhoneUsersPage(state: previewProfilesLoadingState),
   );
 }

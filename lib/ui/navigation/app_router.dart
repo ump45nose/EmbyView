@@ -314,10 +314,11 @@ final appRouter = GoRouter(
       path: embyViewLoginPath,
       redirect: (_, _) async {
         if (!isEmbyViewPlatform ||
-            (isEmbyViewTv && embyViewTvRegistration.tvLogin == null)) {
+            (isEmbyViewTv && embyViewTvRegistration.tvLogin == null) ||
+            (isEmbyViewPhone && embyViewPhoneRegistration.phoneLogin == null)) {
           return Destinations.serverSelect;
         }
-        if (isEmbyViewTv) await ensureMoonfinEmbyViewEntry();
+        if (isEmbyViewTv || isEmbyViewPhone) await ensureMoonfinEmbyViewEntry();
         return null;
       },
       builder: (context, state) {
@@ -326,8 +327,14 @@ final appRouter = GoRouter(
                 .where((v) => v.name == stepName)
                 .firstOrNull ??
             EvLoginStep.server;
+        final phoneLogin =
+            isEmbyViewPhone ? embyViewPhoneRegistration.phoneLogin : null;
         final tvLogin = isEmbyViewTv ? embyViewTvRegistration.tvLogin : null;
         final entry = installedEmbyViewEntry;
+        if (phoneLogin != null && entry != null) {
+          return phoneLogin(context, entry.services, initialStep: step,
+            serverId: state.uri.queryParameters['serverId']);
+        }
         if (tvLogin != null && entry != null) {
           return tvLogin(context, entry.services, initialStep: step,
             serverId: state.uri.queryParameters['serverId']);
@@ -342,6 +349,7 @@ final appRouter = GoRouter(
       path: Destinations.serverSelect,
       redirect: (context, state) {
         if ((!PlatformDetection.isMacOS || isEmbyViewPhone) &&
+            !(isEmbyViewPhone && embyViewPhoneRegistration.phoneLogin != null) &&
             !(isEmbyViewTv && embyViewTvRegistration.tvLogin != null)) {
           return null;
         }
@@ -378,6 +386,7 @@ final appRouter = GoRouter(
       path: Destinations.server,
       redirect: (context, state) {
         if ((!PlatformDetection.isMacOS || isEmbyViewPhone) &&
+            !(isEmbyViewPhone && embyViewPhoneRegistration.phoneLogin != null) &&
             !(isEmbyViewTv && embyViewTvRegistration.tvLogin != null)) {
           return null;
         }
@@ -410,7 +419,7 @@ final appRouter = GoRouter(
           return Destinations.plexSignIn;
         }
         if (isEmbyViewPlatform &&
-            !isEmbyViewPhone &&
+            (!isEmbyViewPhone || embyViewPhoneRegistration.phoneLogin != null) &&
             (!isEmbyViewTv || embyViewTvRegistration.tvLogin != null) &&
             server?.serverType == ServerType.emby) {
           return embyViewLoginRoute(

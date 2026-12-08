@@ -36,7 +36,10 @@ class Backend extends EvDemoLoginBackend {
   }
 
   @override
-  Future<EvConnectedServer?> loadSavedServer({String? serverId}) async {
+  Future<EvConnectedServer?> loadSavedServer({
+    String? serverId,
+    bool preferActive = false,
+  }) async {
     if (error != null) throw error!;
     return saved;
   }
@@ -95,6 +98,41 @@ class Backend extends EvDemoLoginBackend {
   }
 }
 
+class OrderedBackend extends Backend {
+  final calls = <String>[];
+  final results = <String, EvServerConnectResult>{};
+  EvServerConnectResult? trustResult;
+
+  @override
+  Future<EvServerConnectResult> connectServer(String rawAddress) async {
+    calls.add(rawAddress);
+    return results[rawAddress]!;
+  }
+
+  @override
+  Future<EvServerConnectResult> trustCertificateAndConnect(
+    EvCertChallenge cert,
+  ) async {
+    calls.add('trust:${cert.address}');
+    return trustResult!;
+  }
+}
+
+const firstAddress = 'http://first.invalid:8096';
+const secondAddress = 'https://test.invalid';
+const thirdAddress = 'http://third.invalid:8096';
+const refused = EvServerConnectFailure(
+  EvConnectFailure(
+    address: firstAddress,
+    reason: 'raw transport detail',
+    kind: EvConnectFailureKind.refused,
+  ),
+);
+const success = EvServerConnectSuccess(
+  server: EvConnectedServer(id: 's', name: 'Server', address: secondAddress),
+  users: [user],
+);
+
 void main() {
   late Backend backend;
   late LoginLogic logic;
@@ -109,6 +147,166 @@ void main() {
     for (final scan in backend.scans) {
       await scan.close();
     }
+  });
+
+  group('W7.6 ordered connection', () {
+    late OrderedBackend ordered;
+    late LoginLogic multi;
+    setUp(() {
+      ordered = OrderedBackend();
+      multi = LoginLogic(backend: ordered);
+    });
+    tearDown(() => multi.dispose());
+
+    test(
+      'second succeeds; retains all entries and does not try third',
+      () async {
+        ordered.results.addAll({firstAddress: refused, secondAddress: success});
+        await multi.connectAddresses([
+          ' $firstAddress ',
+          '',
+          secondAddress,
+          thirdAddress,
+        ]);
+        expect(ordered.calls, [firstAddress, secondAddress]);
+        expect(ordered.lastSavedAddresses, [
+          firstAddress,
+          secondAddress,
+          thirdAddress,
+        ]);
+        expect(multi.state.step, EvLoginStep.users);
+        expect(multi.state.addressAttempts.map((a) => a.result), [
+          refused,
+          success,
+        ]);
+        expect(multi.state.busy, false);
+      },
+    );
+
+    test(
+      'cert pauses; trust retries same slot and continues on failure',
+      () async {
+        ordered.results.addAll({
+          firstAddress: refused,
+          secondAddress: const EvServerConnectUntrustedCert(challenge),
+          thirdAddress: const EvServerConnectSuccess(
+            server: EvConnectedServer(
+              id: 's',
+              name: 'S',
+              address: thirdAddress,
+            ),
+            users: [user],
+          ),
+        });
+        ordered.trustResult = refused;
+        await multi.connectAddresses([
+          firstAddress,
+          secondAddress,
+          thirdAddress,
+        ]);
+        expect(multi.state.step, EvLoginStep.cert);
+        expect(ordered.calls, [firstAddress, secondAddress]);
+        expect(ordered.lastSavedAddresses, isEmpty);
+        await multi.trustCertificate();
+        expect(ordered.calls, [
+          firstAddress,
+          secondAddress,
+          'trust:$secondAddress',
+          thirdAddress,
+        ]);
+        expect(multi.state.addressAttempts.length, 3);
+        expect(multi.state.addressAttempts[1].result, refused);
+        expect(multi.state.step, EvLoginStep.users);
+        expect(ordered.lastSavedAddresses, [
+          firstAddress,
+          secondAddress,
+          thirdAddress,
+        ]);
+      },
+    );
+
+    test(
+      'trust success saves original order; cancellation cannot resume',
+      () async {
+        ordered.results.addAll({
+          firstAddress: refused,
+          secondAddress: const EvServerConnectUntrustedCert(challenge),
+        });
+        ordered.trustResult = success;
+        await multi.connectAddresses([
+          firstAddress,
+          secondAddress,
+          thirdAddress,
+        ]);
+        multi.cancelCertificate();
+        await multi.trustCertificate();
+        expect(multi.state.step, EvLoginStep.server);
+        expect(ordered.calls, [firstAddress, secondAddress]);
+        expect(multi.state.addressAttempts, isEmpty);
+        await multi.connectAddresses([
+          firstAddress,
+          secondAddress,
+          thirdAddress,
+        ]);
+        await multi.trustCertificate();
+        expect(multi.state.step, EvLoginStep.users);
+        expect(ordered.lastSavedAddresses, [
+          firstAddress,
+          secondAddress,
+          thirdAddress,
+        ]);
+      },
+    );
+
+    test('all fail, retains typed outcomes and retries entire list', () async {
+      const timeout = EvServerConnectFailure(
+        EvConnectFailure(
+          address: secondAddress,
+          reason: 'opaque',
+          kind: EvConnectFailureKind.timeout,
+          timeoutSeconds: 8,
+        ),
+      );
+      ordered.results.addAll({firstAddress: refused, secondAddress: timeout});
+      await multi.connectAddresses([firstAddress, secondAddress]);
+      expect(multi.state.step, EvLoginStep.fail);
+      expect(multi.state.failure, timeout.failure);
+      expect(multi.state.addressAttempts.map((a) => a.result), [
+        refused,
+        timeout,
+      ]);
+      expect(ordered.lastSavedAddresses, isEmpty);
+      await multi.retryConnection();
+      expect(ordered.calls, [
+        firstAddress,
+        secondAddress,
+        firstAddress,
+        secondAddress,
+      ]);
+    });
+
+    test(
+      '401 retains original error and typed authentication status',
+      () async {
+        ordered.results[secondAddress] = success;
+        await multi.connectAddresses([secondAddress]);
+        await multi.activateUser(user);
+        ordered.error = const EvAuthFailure(
+          'original',
+          kind: EvAuthFailureKind.invalidCredentials,
+          statusCode: 401,
+        );
+        await multi.submitPassword(password: 'wrong');
+        expect(multi.state.authError, 'original');
+        expect(
+          multi.state.authFailure?.kind,
+          EvAuthFailureKind.invalidCredentials,
+        );
+        expect(multi.state.authFailure?.httpStatus, 401);
+        multi.activateOtherUser();
+        expect(multi.state.authFailure, isNull);
+      },
+    );
   });
 
   test(
@@ -297,7 +495,10 @@ void main() {
     await logic.connect('http://old.invalid:8096');
     expect(logic.state.step, EvLoginStep.fail);
 
-    backend.result = const EvServerConnectSuccess(server: server, users: [user]);
+    backend.result = const EvServerConnectSuccess(
+      server: server,
+      users: [user],
+    );
     await logic.retryConnection(address: '  http://new.invalid:8096  ');
     expect(backend.address, 'http://new.invalid:8096');
     expect(logic.state.step, EvLoginStep.users);
