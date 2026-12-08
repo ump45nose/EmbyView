@@ -29,6 +29,7 @@ import '../network/phone_cell_pill.dart';
 import '../network/phone_mobile_network.dart';
 import '../network/phone_wifi_ask_sheet.dart';
 import '../settings/phone_settings_view.dart';
+import '../shell/phone_shell.dart';
 import 'phone_clip_audio_player.dart';
 import 'phone_player_controls.dart';
 import 'phone_player_gestures.dart';
@@ -2378,9 +2379,11 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       },
       child: EvThemeScope(
         themeMode: ThemeMode.cinema,
-        child: ColoredBox(
-          key: const Key('phone_player_page'),
-          color: const Color(0xFF000000),
+        child: PhoneSystemUiRegion(
+          hasDarkTopBackdrop: true,
+          child: ColoredBox(
+            key: const Key('phone_player_page'),
+            color: const Color(0xFF000000),
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -2458,7 +2461,14 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                   secondaryText: subtitleSecondary,
                   panelOpen: !_inPip && panelOpen,
                   lookupOpen: lookupOpen,
-                  controlsVisible: !_inPip && _controlsVisible && !lookupOpen,
+                  controlsVisible: !_inPip &&
+                      _controlsVisible &&
+                      !_locked &&
+                      !panelOpen &&
+                      !lookupOpen &&
+                      !_wifiAskOpen &&
+                      !isFailed &&
+                      (!isBuffering || _scrubbing),
                   compactPip: _inPip,
                   interactiveWords: canTapSubtitleWords,
                   highlightedWord: lookupOpen ? learningState.selectedWord : null,
@@ -2875,6 +2885,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
               ],
             ],
           ),
+        ),
         ),
       ),
     );

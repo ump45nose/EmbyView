@@ -4,6 +4,7 @@ import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
 import '../kit/phone_widgets.dart';
+import '../shell/phone_shell.dart';
 
 /// High-level AnkiDroid integration state rendered by [PhoneAnkiSettingsPage].
 enum PhoneAnkiStatusKind {
@@ -86,9 +87,10 @@ class PhoneAnkiSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
-    return ColoredBox(
-      key: const Key('ev_phone_anki_page'),
-      color: theme.bg,
+    return PhoneSystemUiRegion(
+      child: ColoredBox(
+        key: const Key('ev_phone_anki_page'),
+        color: theme.bg,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -358,6 +360,7 @@ class PhoneAnkiSettingsPage extends StatelessWidget {
           const PhoneBottomFade(height: 60),
         ],
       ),
+    ),
     );
   }
 }

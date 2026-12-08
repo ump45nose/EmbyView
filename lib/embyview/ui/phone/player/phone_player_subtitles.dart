@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
 import '../../../embyview.dart'
@@ -283,18 +285,60 @@ class PhonePlayerSubtitleLayer extends StatelessWidget {
       ],
     );
 
+    final media = MediaQuery.of(context);
+    final controlsBottom =
+        math.max(16.0, media.padding.bottom + 10.0) + 52.0;
+    final leftInset = compactPip
+        ? 8.0
+        : (lookupOpen
+            ? 24.0
+            : (controlsVisible && !panelOpen ? 104.0 : 20.0));
+    final rightInset = compactPip
+        ? 8.0
+        : (lookupOpen
+            ? 396.0
+            : (rightShift
+                ? 380.0
+                : (controlsVisible ? 104.0 : 20.0)));
+    final bottomInset = compactPip
+        ? 8.0
+        : (lookupOpen ? 46.0 : (controlsVisible ? controlsBottom : 34.0));
+
+    Widget subtitleChild = canTapWords ? content : IgnorePointer(child: content);
+    if (controlsVisible && !compactPip && !lookupOpen) {
+      // Keep subtitles above the bottom progress bar and below the centered
+      // 76px play/pause button (center - 38px) on every landscape height.
+      final centerButtonBottom = media.size.height / 2 - 38.0;
+      final maxSubtitleHeight = math.max(
+        36.0,
+        centerButtonBottom - controlsBottom - 8.0,
+      );
+      final inner = subtitleChild;
+      subtitleChild = LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth.isFinite
+              ? constraints.maxWidth
+              : math.max(0.0, media.size.width - leftInset - rightInset);
+          return ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxSubtitleHeight),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.bottomCenter,
+              child: SizedBox(width: width, child: inner),
+            ),
+          );
+        },
+      );
+    }
+
     return AnimatedPositioned(
       key: const Key('phone_player_subtitles'),
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
-      left: compactPip ? 8 : (lookupOpen ? 24 : 20),
-      right: compactPip
-          ? 8
-          : (lookupOpen ? 396 : (rightShift ? 380 : 20)),
-      bottom: compactPip
-          ? 8
-          : (lookupOpen ? 46 : (controlsVisible ? 98 : 34)),
-      child: canTapWords ? content : IgnorePointer(child: content),
+      left: leftInset,
+      right: rightInset,
+      bottom: bottomInset,
+      child: subtitleChild,
     );
   }
 }

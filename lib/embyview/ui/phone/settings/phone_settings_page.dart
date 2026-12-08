@@ -5,6 +5,7 @@ import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
 import '../kit/phone_widgets.dart';
+import '../shell/phone_shell.dart';
 import 'phone_settings_subpages.dart';
 
 enum PhoneMobileNetPolicy { original, wifiOnly }
@@ -159,14 +160,15 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final state = widget.state;
-    return ColoredBox(
-      color: theme.bg,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          const PhoneAmbient(),
-          SingleChildScrollView(
-            key: const Key('ev_phone_settings_scroll'),
+    return PhoneSystemUiRegion(
+      child: ColoredBox(
+        color: theme.bg,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const PhoneAmbient(),
+            SingleChildScrollView(
+              key: const Key('ev_phone_settings_scroll'),
             controller: _scrollController,
             padding: const EdgeInsets.only(bottom: 72),
             child: Column(
@@ -501,6 +503,7 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
           const PhoneBottomFade(height: 60),
         ],
       ),
+    ),
     );
   }
 }
@@ -618,21 +621,22 @@ class PhoneMobileNetSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final isOriginal = state.policy == PhoneMobileNetPolicy.original;
-    return ColoredBox(
-      color: theme.bg,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          const PhoneAmbient(),
-          Positioned(
-            left: PhoneMetrics.topBarPaddingHorizontal,
-            top: PhoneMetrics.topBarPaddingTop,
-            child: PhoneIconButton(
-              icon: EvIcons.left,
-              semanticLabel: '返回',
-              onTap: onBack,
+    return PhoneSystemUiRegion(
+      child: ColoredBox(
+        color: theme.bg,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const PhoneAmbient(),
+            Positioned(
+              left: PhoneMetrics.topBarPaddingHorizontal,
+              top: PhoneMetrics.topBarPaddingTop,
+              child: PhoneIconButton(
+                icon: EvIcons.left,
+                semanticLabel: '返回',
+                onTap: onBack,
+              ),
             ),
-          ),
           Positioned(
             left: PhoneMetrics.pagePadding,
             top: 98,
@@ -723,6 +727,7 @@ class PhoneMobileNetSettingsPage extends StatelessWidget {
           ),
         ],
       ),
+    ),
     );
   }
 }
@@ -843,19 +848,20 @@ class PhoneStorageLimitSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final options = <int>{..._presetsMb, selectedLimitMb}.toList()..sort();
-    return ColoredBox(
-      color: theme.bg,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          const PhoneAmbient(),
-          SingleChildScrollView(
-            padding: const EdgeInsets.only(bottom: 72),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(
-                  height: 152,
+    return PhoneSystemUiRegion(
+      child: ColoredBox(
+        color: theme.bg,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const PhoneAmbient(),
+            SingleChildScrollView(
+              padding: const EdgeInsets.only(bottom: 72),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    height: 152,
                   child: Stack(
                     children: [
                       Positioned(
@@ -931,6 +937,7 @@ class PhoneStorageLimitSettingsPage extends StatelessWidget {
           const PhoneBottomFade(height: 60),
         ],
       ),
+    ),
     );
   }
 }

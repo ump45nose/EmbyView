@@ -7,6 +7,7 @@ import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
 import '../kit/phone_widgets.dart';
+import '../shell/phone_shell.dart';
 
 /// Visual status tone used across settings cards (NAS, Anki, secrets).
 enum PhoneSettingsStatusTone { ok, warn, error, neutral }
@@ -29,14 +30,15 @@ class _SettingsSubpageScaffold extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    return ColoredBox(
-      color: theme.bg,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          const PhoneAmbient(),
-          SingleChildScrollView(
-            padding: EdgeInsets.only(bottom: 72 + bottomInset),
+    return PhoneSystemUiRegion(
+      child: ColoredBox(
+        color: theme.bg,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const PhoneAmbient(),
+            SingleChildScrollView(
+              padding: EdgeInsets.only(bottom: 72 + bottomInset),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -69,6 +71,7 @@ class _SettingsSubpageScaffold extends StatelessWidget {
           const PhoneBottomFade(height: 60),
         ],
       ),
+    ),
     );
   }
 }

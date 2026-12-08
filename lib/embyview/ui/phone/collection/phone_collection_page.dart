@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
@@ -146,7 +148,7 @@ class PhoneCollectionPage extends StatelessWidget {
   }
 }
 
-class _CollectionContentBody extends StatelessWidget {
+class _CollectionContentBody extends StatefulWidget {
   const _CollectionContentBody({
     required this.state,
     this.onBack,
@@ -166,17 +168,45 @@ class _CollectionContentBody extends StatelessWidget {
   final ValueChanged<MediaCard>? onPlayEntry;
 
   @override
+  State<_CollectionContentBody> createState() => _CollectionContentBodyState();
+}
+
+class _CollectionContentBodyState extends State<_CollectionContentBody> {
+  double _scrollOffset = 0;
+
+  @override
   Widget build(BuildContext context) {
+    final state = widget.state;
     final theme = EvTheme.of(context);
+    final topInset = MediaQuery.paddingOf(context).top;
     final hasActions =
         state.nextActionLabel != null || state.allPlayedLabel != null;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        PhoneAmbientImage(image: state.backdrop, top: 0, height: 700, opacity: 0.50),
-        SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: PhoneMetrics.tabBarClearance),
-          child: Column(
+    final backdropThreshold = math.max(30.0, 110.0 - topInset);
+    final hasDarkTopBackdrop =
+        state.backdrop != null && _scrollOffset < backdropThreshold;
+    return PhoneSystemUiRegion(
+      hasDarkTopBackdrop: hasDarkTopBackdrop,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          PhoneAmbientImage(image: state.backdrop, top: 0, height: 700, opacity: 0.50),
+          NotificationListener<ScrollNotification>(
+            onNotification: (n) {
+              if (n.metrics.axis == Axis.vertical) {
+                final next = n.metrics.pixels.clamp(0.0, 240.0);
+                if ((next - _scrollOffset).abs() > 1.0) {
+                  setState(() => _scrollOffset = next);
+                }
+              }
+              return false;
+            },
+            child: SingleChildScrollView(
+              padding: EdgeInsets.only(
+                bottom:
+                    PhoneMetrics.tabBarClearance +
+                    MediaQuery.paddingOf(context).bottom,
+              ),
+              child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SizedBox(
@@ -221,7 +251,7 @@ class _CollectionContentBody extends StatelessWidget {
                             key: const Key('ev_phone_collection_back'),
                             icon: EvIcons.left,
                             semanticLabel: '返回',
-                            onTap: onBack,
+                            onTap: widget.onBack,
                           ),
                           const Spacer(),
                           if (state.entries.isNotEmpty)
@@ -229,7 +259,7 @@ class _CollectionContentBody extends StatelessWidget {
                               key: const Key('ev_phone_collection_shuffle'),
                               icon: EvIcons.shuffle,
                               semanticLabel: '随机播放',
-                              onTap: onShuffle,
+                              onTap: widget.onShuffle,
                             ),
                         ],
                       ),
@@ -280,7 +310,7 @@ class _CollectionContentBody extends StatelessWidget {
                             height: 44,
                             expand: true,
                             style: PhoneButtonStyle.primary,
-                            onTap: onPlayNext,
+                            onTap: widget.onPlayNext,
                           ),
                         ),
                       if (state.nextActionLabel != null &&
@@ -296,7 +326,7 @@ class _CollectionContentBody extends StatelessWidget {
                           textColor: state.allPlayed
                               ? PhoneColors.success(theme)
                               : null,
-                          onTap: state.saving ? null : onToggleAllPlayed,
+                          onTap: state.saving ? null : widget.onToggleAllPlayed,
                         ),
                     ],
                   ),
@@ -317,15 +347,17 @@ class _CollectionContentBody extends StatelessWidget {
                   _CollectionRow(
                     index: i + 1,
                     entry: state.entries[i],
-                    onTap: () => onTapEntry?.call(state.entries[i].card),
-                    onPlay: onPlayEntry == null
+                    onTap: () => widget.onTapEntry?.call(state.entries[i].card),
+                    onPlay: widget.onPlayEntry == null
                         ? null
-                        : () => onPlayEntry!.call(state.entries[i].card),
+                        : () => widget.onPlayEntry!.call(state.entries[i].card),
                   ),
             ],
           ),
         ),
+        ),
       ],
+      ),
     );
   }
 }

@@ -191,6 +191,11 @@ class PhoneHomePage extends StatelessWidget {
       onSelectTab: onSelectTab,
       downloadBadge: state.downloadBadge,
       bottomFadeHeight: (state.loading || state.showingError || state.emptyLibraries) ? 0 : 90,
+      hasDarkTopBackdrop:
+          !state.loading &&
+          !state.showingError &&
+          !state.emptyLibraries &&
+          state.hero?.backdrop != null,
       body: content,
     );
   }

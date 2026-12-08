@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../icons/ev_icons.dart';
@@ -179,6 +180,53 @@ class _TabItem extends StatelessWidget {
   }
 }
 
+/// Computes the system bar overlay style for a phone page from [theme] and
+/// whether the status bar sits over dark top artwork ([hasDarkTopBackdrop]).
+SystemUiOverlayStyle phoneSystemUiOverlayStyle(
+  EvTheme theme, {
+  bool hasDarkTopBackdrop = false,
+}) {
+  final statusIconBrightness = (theme.isPaper && !hasDarkTopBackdrop)
+      ? Brightness.dark
+      : Brightness.light;
+  final navIconBrightness = theme.isPaper ? Brightness.dark : Brightness.light;
+  return SystemUiOverlayStyle(
+    statusBarColor: const Color(0x00000000),
+    statusBarIconBrightness: statusIconBrightness,
+    statusBarBrightness: statusIconBrightness == Brightness.dark
+        ? Brightness.light
+        : Brightness.dark,
+    systemNavigationBarColor: const Color(0x00000000),
+    systemNavigationBarIconBrightness: navIconBrightness,
+  );
+}
+
+/// Declaratively applies [phoneSystemUiOverlayStyle] for a phone page so
+/// status-bar icon brightness tracks theme changes, route switches, and
+/// returning from the cinema-locked player.
+class PhoneSystemUiRegion extends StatelessWidget {
+  const PhoneSystemUiRegion({
+    super.key,
+    required this.child,
+    this.hasDarkTopBackdrop = false,
+  });
+
+  final Widget child;
+  final bool hasDarkTopBackdrop;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: phoneSystemUiOverlayStyle(
+        theme,
+        hasDarkTopBackdrop: hasDarkTopBackdrop,
+      ),
+      child: child,
+    );
+  }
+}
+
 /// Phone page scaffold hosting page content, optional bottom fade, and floating tab bar.
 class PhoneShellScaffold extends StatelessWidget {
   const PhoneShellScaffold({
@@ -190,6 +238,7 @@ class PhoneShellScaffold extends StatelessWidget {
     this.offlineDim = false,
     this.showTabBar = true,
     this.bottomFadeHeight = 80,
+    this.hasDarkTopBackdrop = false,
     this.overlay,
   });
 
@@ -200,35 +249,39 @@ class PhoneShellScaffold extends StatelessWidget {
   final bool offlineDim;
   final bool showTabBar;
   final double bottomFadeHeight;
+  final bool hasDarkTopBackdrop;
   final Widget? overlay;
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
-    return ColoredBox(
-      color: theme.bg,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          body,
-          if (showTabBar && bottomFadeHeight > 0)
-            PhoneBottomFade(height: bottomFadeHeight),
-          if (showTabBar)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: PhoneMetrics.tabBarBottom,
-              child: Center(
-                child: PhoneTabBar(
-                  current: currentTab,
-                  onSelect: onSelectTab,
-                  downloadBadge: downloadBadge,
-                  offlineDim: offlineDim,
+    return PhoneSystemUiRegion(
+      hasDarkTopBackdrop: hasDarkTopBackdrop,
+      child: ColoredBox(
+        color: theme.bg,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            body,
+            if (showTabBar && bottomFadeHeight > 0)
+              PhoneBottomFade(height: bottomFadeHeight),
+            if (showTabBar)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: PhoneMetrics.tabBarBottom,
+                child: Center(
+                  child: PhoneTabBar(
+                    current: currentTab,
+                    onSelect: onSelectTab,
+                    downloadBadge: downloadBadge,
+                    offlineDim: offlineDim,
+                  ),
                 ),
               ),
-            ),
-          ?overlay,
-        ],
+            ?overlay,
+          ],
+        ),
       ),
     );
   }

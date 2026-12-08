@@ -320,10 +320,15 @@ class _DetailSeriesBodyState extends State<_DetailSeriesBody> {
     final topInset = MediaQuery.paddingOf(context).top;
     final topBarTop = math.max(PhoneMetrics.topBarPaddingTop, topInset + 8);
     final shieldOpacity = (_scrollOffset / 60.0).clamp(0.0, 1.0);
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        PhoneAmbientImage(image: state.backdrop, top: 0, height: 760, opacity: 0.55),
+    final hasDarkTopBackdrop =
+        state.backdrop != null &&
+        (topInset > 0 ? shieldOpacity < 0.5 : _scrollOffset < 120.0);
+    return PhoneSystemUiRegion(
+      hasDarkTopBackdrop: hasDarkTopBackdrop,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          PhoneAmbientImage(image: state.backdrop, top: 0, height: 760, opacity: 0.55),
         NotificationListener<ScrollNotification>(
           onNotification: (n) {
             if (n.metrics.axis == Axis.vertical) {
@@ -335,7 +340,11 @@ class _DetailSeriesBodyState extends State<_DetailSeriesBody> {
             return false;
           },
           child: SingleChildScrollView(
-            padding: const EdgeInsets.only(bottom: PhoneMetrics.tabBarClearance),
+            padding: EdgeInsets.only(
+              bottom:
+                  PhoneMetrics.tabBarClearance +
+                  MediaQuery.paddingOf(context).bottom,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -548,6 +557,7 @@ class _DetailSeriesBodyState extends State<_DetailSeriesBody> {
             ),
           ),
       ],
+      ),
     );
   }
 }
@@ -583,11 +593,16 @@ class _DetailMovieBodyState extends State<_DetailMovieBody> {
     final topInset = MediaQuery.paddingOf(context).top;
     final topBarTop = math.max(PhoneMetrics.topBarPaddingTop, topInset + 8);
     final shieldOpacity = (_scrollOffset / 60.0).clamp(0.0, 1.0);
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        if (!theme.isPaper)
-          PhoneAmbientImage(image: state.backdrop, top: 0, height: 700, opacity: 0.45),
+    final hasDarkTopBackdrop =
+        state.backdrop != null &&
+        (topInset > 0 ? shieldOpacity < 0.5 : _scrollOffset < 120.0);
+    return PhoneSystemUiRegion(
+      hasDarkTopBackdrop: hasDarkTopBackdrop,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (!theme.isPaper)
+            PhoneAmbientImage(image: state.backdrop, top: 0, height: 700, opacity: 0.45),
         NotificationListener<ScrollNotification>(
           onNotification: (n) {
             if (n.metrics.axis == Axis.vertical) {
@@ -599,7 +614,11 @@ class _DetailMovieBodyState extends State<_DetailMovieBody> {
             return false;
           },
           child: SingleChildScrollView(
-            padding: const EdgeInsets.only(bottom: PhoneMetrics.tabBarClearance),
+            padding: EdgeInsets.only(
+              bottom:
+                  PhoneMetrics.tabBarClearance +
+                  MediaQuery.paddingOf(context).bottom,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -797,6 +816,7 @@ class _DetailMovieBodyState extends State<_DetailMovieBody> {
             ),
           ),
       ],
+      ),
     );
   }
 }

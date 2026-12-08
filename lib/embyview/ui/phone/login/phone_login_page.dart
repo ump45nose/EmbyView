@@ -5,6 +5,7 @@ import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
 import '../kit/phone_widgets.dart';
+import '../shell/phone_shell.dart';
 
 /// Which primary screen of the phone login flow is shown.
 enum PhoneLoginStage { server, user }
@@ -191,18 +192,20 @@ class _PhoneLoginPageState extends State<PhoneLoginPage> {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
-    return ColoredBox(
-      key: const Key('ev_phone_login_page'),
-      color: theme.bg,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          const PhoneAmbient(),
-          switch (widget.state.stage) {
-            PhoneLoginStage.server => _buildServerStage(context, theme),
-            PhoneLoginStage.user => _buildUserStage(context, theme),
-          },
-        ],
+    return PhoneSystemUiRegion(
+      child: ColoredBox(
+        key: const Key('ev_phone_login_page'),
+        color: theme.bg,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const PhoneAmbient(),
+            switch (widget.state.stage) {
+              PhoneLoginStage.server => _buildServerStage(context, theme),
+              PhoneLoginStage.user => _buildUserStage(context, theme),
+            },
+          ],
+        ),
       ),
     );
   }
