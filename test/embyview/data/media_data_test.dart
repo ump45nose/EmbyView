@@ -182,6 +182,197 @@ void main() {
     expect(prefs.getStringList(key), ['dmkj']);
   });
 
+  test('W7.5 search landing genres are the eight largest, with merged ids, covers and wall queries', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+    const names = ['Western', 'Music', 'History', 'Romance', 'Mystery', 'Comedy',
+      'Animation', 'Crime', 'Action', 'Drama'];
+    f.items.clear();
+    for (var i = 0; i < names.length; i++) {
+      for (var j = 0; j <= i; j++) {
+        final item = movie('g${i}_$j', 'Film $i $j');
+        item['GenreItems'] = [
+          {'Id': 'g$i', 'Name': names[i]},
+          if (i == 9 && j == 0) {'Id': 'drama-zh', 'Name': '劇情'},
+        ];
+        if (i == 9 && j == 0) {
+          item.remove('ImageTags');
+          item.remove('BackdropImageTags');
+        }
+        f.items.add(item);
+      }
+    }
+    f.hook = (o) async => o.path == '/Genres' ? {'Items': [
+      for (var i = 0; i < names.length; i++) {'Id': 'g$i', 'Name': names[i]},
+      {'Id': 'drama-zh', 'Name': '劇情'},
+      {'Id': 'g8', 'Name': 'Action', 'ImageTags': {'Primary': 'genre-action'}},
+      {'Id': 'empty', 'Name': 'Empty'},
+    ]} : null;
+    await f.data.recordSearchTerm('recent');
+    final landing = await f.data.searchLanding();
+    expect(landing.recentTerms, ['recent']);
+    expect(landing.shelves, isNotEmpty);
+    expect(landing.genres, isEmpty);
+    expect(f.requests.where((r) => r.path == '/Genres'), isEmpty);
+    f.requests.clear();
+    final genres = await f.data.searchGenres();
+    expect(f.requests.map((r) => r.path), ['/Genres', '/Users/u1/Items']);
+    expect(f.requests.last.queryParameters['Limit'], isNull);
+    expect(f.requests.last.queryParameters['GenreIds'], isNull);
+    expect(genres[1].art?.id, 'g8_0:Backdrop:0');
+    expect(genres.map((g) => g.art?.id).toSet(), hasLength(8));
+    expect(genres.map((g) => g.count), [10, 9, 8, 7, 6, 5, 4, 3]);
+    expect(genres.map((g) => g.name), ['剧情', '动作', '犯罪', '动画', '喜剧', '悬疑', '爱情', '历史']);
+    final first = genres.first;
+    expect(first.art?.id, 'g9_1:Backdrop:0');
+    expect(first.query.sort, WallSort.title);
+    final scope = first.query.scope as GenreWallScope;
+    expect(scope.name, '剧情');
+    expect(scope.genreId.split(','), ['g9', 'drama-zh']);
+    final wall = await f.data.openWall(first.query);
+    expect(wall.info.total, 10);
+    expect((await wall.page(offset: 0, limit: 3)).items, hasLength(3));
+    expect(() => genres.clear(), throwsUnsupportedError);
+
+    f.requests.clear();
+    final scoped = await f.data.searchGenres(zoneId: 'movies');
+    expect(f.requests.map((r) => r.path), ['/Genres', '/Users/u1/Items']);
+    expect(f.requests.every((r) => r.queryParameters['ParentId'] == 'movies'), isTrue);
+    expect(scoped.first.query.scope, isA<ZoneWallScope>());
+    expect((scoped.first.query.scope as ZoneWallScope).zoneId, 'movies');
+    expect(scoped.first.query.genreId, 'g9,drama-zh');
+  });
+
+  test('W7.5 genre covers use distinct representatives when items overlap', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+    const drama = {'Id': 'drama', 'Name': 'Drama'};
+    const action = {'Id': 'action', 'Name': 'Action'};
+    const crime = {'Id': 'crime', 'Name': 'Crime'};
+    const comedy = {'Id': 'comedy', 'Name': 'Comedy'};
+    f.items
+      ..clear()
+      ..addAll([
+        movie('shared', 'Shared')..['GenreItems'] = [drama, action, crime],
+        movie('drama-only', 'Drama')..['GenreItems'] = [drama],
+        movie('no-art', 'No art')
+          ..['GenreItems'] = [drama, action, comedy]
+          ..remove('ImageTags')
+          ..remove('BackdropImageTags'),
+      ]);
+    f.hook = (o) async => o.path == '/Genres' ? {'Items': [
+      drama,
+      action,
+      crime,
+      {...comedy, 'ImageTags': {'Primary': 'comedy-cover'}},
+    ]} : null;
+    final genres = await f.data.searchGenres();
+    final covers = {for (final g in genres) g.name: g.art?.id};
+    // Drama initially prefers the shared item, but can move to its own
+    // representative to let Action have the only usable item it has.
+    expect(covers['剧情'], 'drama-only:Backdrop:0');
+    expect(covers['动作'], 'shared:Backdrop:0');
+    // Crime has no unused candidate. Repetition is allowed only here.
+    expect(covers['犯罪'], 'shared:Backdrop:0');
+    // A genre with no item artwork can still use its own cover.
+    expect(covers['喜剧'], 'comedy:Primary:0');
+    expect(f.requests.map((r) => r.path), ['/Genres', '/Users/u1/Items']);
+  });
+
+  test('W7.5 genre request count is independent of genre and item count', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+    for (final size in [1, 40, 100]) {
+      f.items
+        ..clear()
+        ..addAll([
+          for (var i = 0; i < size; i++)
+            for (var j = 0; j < 6; j++)
+              movie('m${i}_$j', 'Film')..['GenreItems'] = [{'Id': 'g$i', 'Name': 'Genre $i'}],
+        ]);
+      f.hook = (o) async => o.path == '/Genres' ? {
+        'Items': [for (var i = 0; i < size; i++) {'Id': 'g$i', 'Name': 'Genre $i'}],
+      } : null;
+      f.requests.clear();
+      final genres = await f.data.searchGenres();
+      expect(genres, hasLength(size < 8 ? size : 8));
+      expect(genres.every((g) => g.count == 6 && g.art != null), isTrue);
+      expect(f.requests.map((r) => r.path), ['/Genres', '/Users/u1/Items']);
+    }
+  });
+
+  test('W7.5 unavailable genres do not fail the existing landing', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+    await f.data.recordSearchTerm('history');
+    f.rejectStatus = (o) => o.path == '/Genres' ? 500 : null;
+    final landing = await f.data.searchLanding();
+    expect(landing.genres, isEmpty);
+    expect(landing.recentTerms, ['history']);
+    expect(landing.shelves, isNotEmpty);
+    expect(f.requests.where((r) => r.path == '/Genres'), isEmpty);
+    expect(await f.data.searchGenres(), isEmpty);
+  });
+
+  test('W7.5 stalled genre HTTP request times out as an empty optional section', () async {
+    final client = EmbyMediaServerClient(
+      baseUrl: 'http://example.test/emby',
+      deviceInfo: const DeviceInfo(id: 'test', name: 'test', appName: 'test', appVersion: '1'),
+      interceptors: [
+        InterceptorsWrapper(onRequest: (options, handler) {
+          expect(options.path, '/Genres');
+          options.cancelToken!.whenCancel.then(handler.reject);
+        }),
+      ],
+    )
+      ..userId = 'u1'
+      ..accessToken = 'fixture-token';
+    final data = EmbyMediaData(client: client, requestTimeout: const Duration(milliseconds: 50));
+    addTearDown(() {
+      data.dispose();
+      client.dispose();
+    });
+    expect(await data.searchGenres(), isEmpty);
+  });
+
+  test('W7.5 frozen collection title wall hydrates IDs within the BoxSet scope', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+    final boxes = [
+      for (final (id, name) in [('b-z', 'Zebra'), ('b-a', 'Alpha'), ('b-b', 'Beta')])
+        {'Id': id, 'Name': name, 'Type': 'BoxSet', 'ImageTags': {'Primary': id}},
+    ];
+    f.hook = (o) async {
+      if (o.path.endsWith('/Views')) return {'Items': [
+        {'Id': 'boxes', 'Name': '合集', 'CollectionType': 'boxsets'},
+      ]};
+      if (!o.path.endsWith('/Items')) return null;
+      final p = o.queryParameters;
+      // Real Emby returns zero unscoped BoxSet IDs.
+      var rows = p['ParentId'] == 'boxes' && p['IncludeItemTypes'] == 'BoxSet'
+          ? boxes.toList() : <Map<String, Object>>[];
+      if (p['Ids'] != null) {
+        final wanted = p['Ids'].toString().split(',');
+        rows = rows.where((e) => wanted.contains(e['Id'])).toList().reversed.toList();
+      }
+      return {'Items': rows.skip(p['StartIndex'] as int? ?? 0).take(p['Limit'] as int? ?? rows.length).toList(),
+        'TotalRecordCount': rows.length};
+    };
+    final wall = await f.data.openWall(query(zone: 'boxes'));
+    expect(wall.info.total, 3);
+    expect(wall.info.letterOffsets, {'A': 0, 'B': 1, 'Z': 2});
+    final first = await wall.page(offset: 0, limit: 2);
+    expect(first.items.map((c) => c.id), ['b-a', 'b-b']);
+    expect(first.nextOffset, 2);
+    expect((await wall.page(offset: 2, limit: 2)).items.single.id, 'b-z');
+    final reverse = await f.data.openWall(query(zone: 'boxes', sortOrder: WallSortOrder.descending));
+    expect((await reverse.page(offset: 0, limit: 3)).items.map((c) => c.id), ['b-z', 'b-b', 'b-a']);
+    expect(f.requests.where((r) => r.queryParameters['Ids'] != null).every((r) =>
+        r.queryParameters['ParentId'] == 'boxes' && r.queryParameters['IncludeItemTypes'] == 'BoxSet'), isTrue);
+    final added = await f.data.openWall(query(zone: 'boxes', sort: WallSort.added));
+    expect((await added.page(offset: 0, limit: 3)).items, hasLength(3));
+  });
+
   test('genre aliases merge counts, query all IDs, and normalize search and card labels', () async {
     final f = Fixture();
     addTearDown(f.dispose);

@@ -1071,11 +1071,33 @@ class ZoneData {
   final List<ArtworkRef> collage;
 }
 
+/// One genre shortcut on the search landing page, with an authorized cover
+/// selected by the data facade and a wall query for that genre.
+class SearchGenreTile {
+  const SearchGenreTile({
+    required this.name,
+    required this.query,
+    required this.count,
+    this.art,
+  });
+
+  final String name;
+  final WallQuery query;
+  /// Distinct items in the genre metadata batch, not a separate wall count.
+  final int count;
+  final ArtworkRef? art;
+}
+
 class SearchLanding {
-  const SearchLanding({this.recentTerms = const [], this.shelves = const []});
+  const SearchLanding({
+    this.recentTerms = const [],
+    this.shelves = const [],
+    this.genres = const [],
+  });
 
   final List<String> recentTerms;
   final List<HomeShelf> shelves;
+  final List<SearchGenreTile> genres;
 }
 
 class SearchGroup {
@@ -1153,6 +1175,8 @@ abstract interface class EmbyViewData {
     int limit = 20,
   });
   Future<SearchLanding> searchLanding({String? zoneId});
+  /// Optional genre shortcuts, loaded independently of searchLanding.
+  Future<List<SearchGenreTile>> searchGenres({String? zoneId});
   Future<void> recordSearchTerm(String text);
   Future<SearchResults> search(
     String text, {

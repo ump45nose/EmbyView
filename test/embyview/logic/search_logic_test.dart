@@ -33,6 +33,8 @@ class Data implements EmbyViewData {
     card: series,
     playTarget: PlayTarget(itemId: 'episode'),
   );
+  final genreCalls = <String?>[];
+  Completer<List<SearchGenreTile>>? genreGate;
   @override
   Future<SearchLanding> searchLanding({String? zoneId}) async =>
       const SearchLanding(
@@ -41,6 +43,27 @@ class Data implements EmbyViewData {
           HomeShelf(id: 'recommended', title: 'Recommended', items: [film]),
         ],
       );
+  @override
+  Future<List<SearchGenreTile>> searchGenres({String? zoneId}) async {
+    genreCalls.add(zoneId);
+    return genreGate?.future ??
+        const [
+          SearchGenreTile(
+            name: '科幻',
+            count: 5,
+            query: (
+              scope: WallScope.genre('scifi', name: '科幻'),
+              sort: WallSort.title,
+              sortOrder: null,
+              watched: WatchFilter.all,
+              genreId: null,
+              years: null,
+              technology: null,
+            ),
+          ),
+        ];
+  }
+
   @override
   Future<void> recordSearchTerm(String text) async {
     records.add(text);
@@ -102,11 +125,88 @@ void main() {
     await logic.loadLanding();
     expect(logic.state.landing!.recentTerms, ['recent']);
     expect(logic.state.landing!.shelves.single.items.single.id, 'film');
+    expect(logic.state.landing!.genres, isEmpty);
+    expect(data.genreCalls, isEmpty);
     expect(
       () => logic.state.landing!.shelves.single.items.clear(),
       throwsUnsupportedError,
     );
     expect(logic.state.loadingLanding, false);
+  });
+
+  SearchLogic phoneLogic() {
+    final phone = SearchLogic(
+      services: EmbyViewServices(
+        preferences: Prefs(),
+        accounts: Accounts(),
+        data: data,
+      ),
+      includeGenres: true,
+      zoneId: 'movies',
+    );
+    addTearDown(phone.dispose);
+    return phone;
+  }
+
+  test(
+    'W7.5 phone publishes landing before pending genres, then merges genres',
+    () async {
+      final phone = phoneLogic();
+      data.genreGate = Completer<List<SearchGenreTile>>();
+      await phone.loadLanding();
+      expect(data.genreCalls, ['movies']);
+      expect(phone.state.loadingLanding, false);
+      final before = phone.state.landing!;
+      expect(before.recentTerms, ['recent']);
+      expect(before.shelves.single.items.single.id, 'film');
+      expect(before.genres, isEmpty);
+      final gate = data.genreGate!;
+      data.genreGate = null;
+      gate.complete(await data.searchGenres());
+      await Future<void>.delayed(Duration.zero);
+      expect(phone.state.landing!.recentTerms, same(before.recentTerms));
+      expect(phone.state.landing!.shelves, same(before.shelves));
+      final genre = phone.state.landing!.genres.single;
+      expect(genre.name, '科幻');
+      expect(genre.count, 5);
+      expect((genre.query.scope as GenreWallScope).genreId, 'scifi');
+      expect(() => phone.state.landing!.genres.clear(), throwsUnsupportedError);
+      expect(phone.state.landingError, isNull);
+    },
+  );
+
+  test(
+    'W7.5 genre timeout and failure leave published landing intact',
+    () async {
+      final phone = phoneLogic();
+      for (final error in [TimeoutException('slow'), StateError('failed')]) {
+        final gate = data.genreGate = Completer<List<SearchGenreTile>>();
+        await phone.loadLanding();
+        final before = phone.state.landing!;
+        gate.completeError(error);
+        await Future<void>.delayed(Duration.zero);
+        expect(phone.state.landing, same(before));
+        expect(before.genres, isEmpty);
+        expect(phone.state.loadingLanding, false);
+        expect(phone.state.landingError, isNull);
+      }
+    },
+  );
+
+  test('W7.5 stale genre response cannot replace newer landing', () async {
+    final phone = phoneLogic();
+    final old = data.genreGate = Completer<List<SearchGenreTile>>();
+    await phone.loadLanding();
+    final latest = data.genreGate = Completer<List<SearchGenreTile>>();
+    await phone.loadLanding();
+    final before = phone.state.landing;
+    data.genreGate = null;
+    old.complete(await data.searchGenres());
+    await Future<void>.delayed(Duration.zero);
+    expect(phone.state.landing, same(before));
+    latest.complete([]);
+    await Future<void>.delayed(Duration.zero);
+    expect(phone.state.landing, same(before));
   });
   test('C4.2.2 stale search ignored and pages deduplicated', () async {
     final a = logic.submit('a');
@@ -361,6 +461,8 @@ void main() {
       supplementPeople: false,
     );
     addTearDown(macLogic.dispose);
+    await macLogic.loadLanding();
+    expect(data.genreCalls, isEmpty);
     data.credits = [const PersonCredit(id: 'p1', name: 'Actor', role: 'actor')];
     final search = macLogic.submit('q');
     data.pending.last.complete(const SearchResults(bestMatch: film));
@@ -381,6 +483,8 @@ void main() {
         recordOnPause: false,
       );
       addTearDown(tvLogic.dispose);
+      await tvLogic.loadLanding();
+      expect(data.genreCalls, isEmpty);
       tvLogic.updateInput('i');
       await tester.pump(const Duration(milliseconds: 180));
       data.pending.last.complete(const SearchResults());
@@ -394,24 +498,21 @@ void main() {
       expect(data.records, ['inception']);
     },
   );
-  test(
-    'cancelPlay invalidates in-flight prepareBestMatch and suppresses late error or target',
-    () async {
-      final gate = Completer<MediaDetail>();
-      data.detailGate = gate;
-      final pendingPlay = logic.prepareBestMatch(series);
-      expect(logic.state.playingCardId, 'series');
+  test('cancelPlay invalidates in-flight prepareBestMatch and suppresses late error or target', () async {
+    final gate = Completer<MediaDetail>();
+    data.detailGate = gate;
+    final pendingPlay = logic.prepareBestMatch(series);
+    expect(logic.state.playingCardId, 'series');
 
-      logic.cancelPlay();
-      expect(logic.state.playingCardId, isNull);
-      expect(logic.state.playTarget, isNull);
-      expect(logic.state.playError, isNull);
+    logic.cancelPlay();
+    expect(logic.state.playingCardId, isNull);
+    expect(logic.state.playTarget, isNull);
+    expect(logic.state.playError, isNull);
 
-      gate.completeError(const EmbyViewFailure('网络失败'));
-      await pendingPlay;
-      expect(logic.state.playingCardId, isNull);
-      expect(logic.state.playTarget, isNull);
-      expect(logic.state.playError, isNull);
-    },
-  );
+    gate.completeError(const EmbyViewFailure('网络失败'));
+    await pendingPlay;
+    expect(logic.state.playingCardId, isNull);
+    expect(logic.state.playTarget, isNull);
+    expect(logic.state.playError, isNull);
+  });
 }

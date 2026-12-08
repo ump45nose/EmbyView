@@ -94,17 +94,21 @@ final class SearchState {
 /// record the unchanged committed query after 1.5 seconds. Create a new logic
 /// for a different zone. takePlayTarget consumes a prepared target exactly once;
 /// the caller opens it with the matching card artwork.
+/// includeGenres opts in to a separate, best-effort update of landing.genres
+/// after loadLanding has published the original recommendations and history.
 final class SearchLogic extends ChangeNotifier {
   SearchLogic({
     required EmbyViewServices services,
     this.zoneId,
     this.supplementPeople = true,
     this.recordOnPause = true,
+    this.includeGenres = false,
   }) : _data = services.data;
   final EmbyViewData? _data;
   final String? zoneId;
   final bool supplementPeople;
   final bool recordOnPause;
+  final bool includeGenres;
   SearchState _state = const SearchState();
   SearchState get state => _state;
   Timer? _debounce, _history;
@@ -155,6 +159,7 @@ final class SearchLogic extends ChangeNotifier {
         ),
       );
       _searched = false;
+      if (includeGenres) unawaited(_loadGenres(token));
     } catch (e) {
       if (!_disposed && token == _landingGen) {
         _emit(
@@ -166,6 +171,27 @@ final class SearchLogic extends ChangeNotifier {
           ),
         );
       }
+    }
+  }
+
+  Future<void> _loadGenres(int token) async {
+    if (_disposed || token != _landingGen) return;
+    try {
+      final genres = await _data!.searchGenres(zoneId: zoneId);
+      if (_disposed || token != _landingGen) return;
+      final landing = state.landing;
+      if (landing == null || genres.isEmpty) return;
+      _emit(
+        state.copyWith(
+          landing: SearchLanding(
+            recentTerms: landing.recentTerms,
+            shelves: landing.shelves,
+            genres: List.unmodifiable(genres),
+          ),
+        ),
+      );
+    } catch (_) {
+      // A slow or failed optional section must not affect the landing.
     }
   }
 
