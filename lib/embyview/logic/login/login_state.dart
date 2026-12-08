@@ -15,7 +15,6 @@ final class LoginState {
     this.failure,
     this.address = '',
     this.manualUserMode = false,
-    this.rememberPassword = true,
     this.discovering = false,
     this.busy = false,
     this.authError,
@@ -30,7 +29,6 @@ final class LoginState {
   final EvConnectFailure? failure;
   final String address;
   final bool manualUserMode;
-  final bool rememberPassword;
   final bool discovering;
   final bool busy;
   final String? authError;
@@ -56,7 +54,6 @@ final class LoginState {
     Object? failure = _unset,
     String? address,
     bool? manualUserMode,
-    bool? rememberPassword,
     bool? discovering,
     bool? busy,
     Object? authError = _unset,
@@ -76,7 +73,6 @@ final class LoginState {
         : failure as EvConnectFailure?,
     address: address ?? this.address,
     manualUserMode: manualUserMode ?? this.manualUserMode,
-    rememberPassword: rememberPassword ?? this.rememberPassword,
     discovering: discovering ?? this.discovering,
     busy: busy ?? this.busy,
     authError: identical(authError, _unset)

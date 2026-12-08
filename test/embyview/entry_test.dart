@@ -1006,10 +1006,10 @@ class _FakeTvLoginBackend implements EvLoginBackend {
   Future<EvServerConnectResult> trustCertificateAndConnect(EvCertChallenge challenge) async => nextResult;
 
   @override
-  Future<void> signInWithUser({required EvConnectedServer server, required EvLoginUser user, String? password, bool rememberPassword = true}) async {}
+  Future<void> signInWithUser({required EvConnectedServer server, required EvLoginUser user, String? password}) async {}
 
   @override
-  Future<void> signInManually({required EvConnectedServer server, required String username, required String password, bool rememberPassword = true}) async {}
+  Future<void> signInManually({required EvConnectedServer server, required String username, required String password}) async {}
 }
 
 class _Stage4Accounts implements ev.EmbyViewAccounts {

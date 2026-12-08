@@ -164,7 +164,6 @@ abstract interface class EvLoginBackend {
     required EvConnectedServer server,
     required EvLoginUser user,
     String? password,
-    bool rememberPassword = true,
   });
 
   /// Authenticates a manually entered [username] and [password] on [server].
@@ -172,7 +171,6 @@ abstract interface class EvLoginBackend {
     required EvConnectedServer server,
     required String username,
     required String password,
-    bool rememberPassword = true,
   });
 }
 
@@ -235,7 +233,6 @@ class EvDemoLoginBackend implements EvLoginBackend {
 
   String? lastSignedInUser;
   String? lastSignedInPassword;
-  bool? lastRememberPassword;
 
   @override
   Stream<List<EvDiscoveredServer>> discoverServers() =>
@@ -326,11 +323,9 @@ class EvDemoLoginBackend implements EvLoginBackend {
     required EvConnectedServer server,
     required EvLoginUser user,
     String? password,
-    bool rememberPassword = true,
   }) async {
     lastSignedInUser = user.name;
     lastSignedInPassword = password;
-    lastRememberPassword = rememberPassword;
   }
 
   @override
@@ -338,10 +333,8 @@ class EvDemoLoginBackend implements EvLoginBackend {
     required EvConnectedServer server,
     required String username,
     required String password,
-    bool rememberPassword = true,
   }) async {
     lastSignedInUser = username;
     lastSignedInPassword = password;
-    lastRememberPassword = rememberPassword;
   }
 }
