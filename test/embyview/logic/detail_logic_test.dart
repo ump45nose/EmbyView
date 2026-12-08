@@ -120,6 +120,15 @@ class _Events implements PlaybackEvents {
   @override
   Stream<PlaybackEnded> get ended => controller.stream;
   void emit(PlayTarget target) => controller.add(PlaybackEnded([target]));
+  final watched = StreamController<WatchedChanged>.broadcast(sync: true);
+  final reported = <List<String>>[];
+  @override
+  Stream<WatchedChanged> get watchedChanged => watched.stream;
+  @override
+  void reportWatchedChanged(WatchedChanged event) {
+    reported.add(event.itemIds);
+    watched.add(event);
+  }
 }
 
 class _Prefs implements EmbyViewPreferences {
@@ -472,6 +481,26 @@ void main() {
     expect(logic.state.favorite, isTrue);
     expect(logic.state.currentEpisodes!.playedCount, 1);
     expect(logic.state.currentEpisodes!.episodes.single.played, isTrue);
+  });
+
+  test('marking watched reports the change for home; favorites and failures do not', () async {
+    await logic.load();
+    final ep = logic.nextUpEpisode!;
+    await logic.toggleFavorite();
+    expect(events.reported, isEmpty);
+    await logic.togglePlayed();
+    expect(events.reported, [
+      ['root'],
+    ]);
+    await logic.toggleEpisodePlayed(ep);
+    expect(events.reported, [
+      ['root'],
+      ['e1'],
+    ]);
+    data.failFlags = true;
+    await logic.togglePlayed();
+    await logic.toggleEpisodePlayed(ep);
+    expect(events.reported, hasLength(2));
   });
 
   test('C2.6 episode target uses per-episode preference and resume; episode played updates cache', () async {
