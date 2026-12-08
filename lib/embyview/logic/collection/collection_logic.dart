@@ -51,7 +51,8 @@ final class CollectionLogic extends ChangeNotifier {
   CollectionLogic({
     required EmbyViewServices services,
     required this.collectionId,
-  }) : _data = services.data {
+  }) : _data = services.data,
+       _events = services.playbackEvents {
     _subscription = services.playbackEvents?.ended.listen((event) {
       final d = state.detail;
       if (d == null || d.items.any((item) => event.touches(item.card.id))) {
@@ -61,6 +62,7 @@ final class CollectionLogic extends ChangeNotifier {
   }
   final String collectionId;
   final EmbyViewData? _data;
+  final PlaybackEvents? _events;
   StreamSubscription<PlaybackEnded>? _subscription;
   Timer? _errorTimer;
   int _generation = 0;
@@ -138,10 +140,12 @@ final class CollectionLogic extends ChangeNotifier {
     final next = !d.items.every((item) => item.isDone);
     _errorTimer?.cancel();
     _emit(state.copyWith(saving: true, actionError: null));
+    final written = <String>[];
     try {
       for (final item in d.items) {
         if (item.isDone != next) {
           await data.setPlayed(item.card.id, next);
+          written.add(item.card.id);
         }
       }
       if (_disposed) return;
@@ -158,6 +162,11 @@ final class CollectionLogic extends ChangeNotifier {
       );
       _errorTimer = Timer(const Duration(seconds: 5), clearActionError);
       await load(silent: true);
+    } finally {
+      // Home's continue watching refreshes from this, as after playback.
+      if (written.isNotEmpty) {
+        _events?.reportWatchedChanged(WatchedChanged(written));
+      }
     }
   }
 

@@ -11,9 +11,20 @@ final class PlaybackEventBus implements PlaybackEvents {
 
   final BrowseCacheInvalidator? _invalidator;
   final _controller = StreamController<PlaybackEnded>.broadcast();
+  final _watched = StreamController<WatchedChanged>.broadcast();
 
   @override
   Stream<PlaybackEnded> get ended => _controller.stream;
+
+  @override
+  Stream<WatchedChanged> get watchedChanged => _watched.stream;
+
+  /// The data facade already dropped its browse cache when it wrote the
+  /// watched state, so this only notifies.
+  @override
+  void reportWatchedChanged(WatchedChanged event) {
+    if (!_watched.isClosed) _watched.add(event);
+  }
 
   void emit(PlaybackEnded event) {
     if (_controller.isClosed) return;
@@ -26,5 +37,8 @@ final class PlaybackEventBus implements PlaybackEvents {
     _controller.add(event);
   }
 
-  Future<void> close() => _controller.close();
+  Future<void> close() async {
+    await _controller.close();
+    await _watched.close();
+  }
 }

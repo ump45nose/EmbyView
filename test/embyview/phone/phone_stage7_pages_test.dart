@@ -29,6 +29,12 @@ class _FakePlaybackEvents implements PlaybackEvents {
   @override
   Stream<PlaybackEnded> get ended => _ended.stream;
 
+  @override
+  Stream<WatchedChanged> get watchedChanged => const Stream.empty();
+
+  @override
+  void reportWatchedChanged(WatchedChanged event) {}
+
   void emitEnded(PlaybackEnded event) => _ended.add(event);
 
   Future<void> close() => _ended.close();
