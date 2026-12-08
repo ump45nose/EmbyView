@@ -248,18 +248,6 @@ class ConnectivityPhoneNetworkMonitor implements PhoneNetworkMonitor {
 }
 
 /// Download queue port called by the mobile-network Wi-Fi-only prompt.
-/// Stage 4 provides [StubPhoneDownloadQueue]; stage 5 replaces it with the real queue.
 abstract interface class PhoneDownloadQueue {
   Future<String> enqueueWhenWifi(PlayTarget target);
-}
-
-class StubPhoneDownloadQueue implements PhoneDownloadQueue {
-  const StubPhoneDownloadQueue();
-
-  static const PhoneDownloadQueue shared = StubPhoneDownloadQueue();
-
-  @override
-  Future<String> enqueueWhenWifi(PlayTarget target) async {
-    return '下载在下一步接通';
-  }
 }

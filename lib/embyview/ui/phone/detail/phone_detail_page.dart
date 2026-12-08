@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
@@ -8,7 +10,15 @@ import '../kit/phone_widgets.dart';
 import '../network/phone_wifi_ask_sheet.dart';
 import '../shell/phone_shell.dart';
 
-enum PhoneEpisodeDownloadState { none, downloading, downloaded }
+enum PhoneEpisodeDownloadState {
+  none,
+  queued,
+  downloading,
+  paused,
+  waitingWifi,
+  downloaded,
+  failed,
+}
 
 @immutable
 class PhoneDetailAction {
@@ -119,6 +129,7 @@ class PhoneDetailState {
     this.episodes = const [],
     this.cast = const [],
     this.actionError,
+    this.toastMessage,
     this.wifiAsk,
     this.downloadBadge = 2,
   });
@@ -141,6 +152,7 @@ class PhoneDetailState {
   final List<PhoneDetailEpisode> episodes;
   final List<PhoneDetailCastMember> cast;
   final String? actionError;
+  final String? toastMessage;
   final PhoneWifiAskState? wifiAsk;
   final int downloadBadge;
 
@@ -234,6 +246,32 @@ class PhoneDetailPage extends StatelessWidget {
                 onCancel: onWifiCancel,
               ),
             )
+          : state.toastMessage != null
+          ? Positioned(
+              left: 20,
+              right: 20,
+              bottom: showTabBar
+                  ? PhoneMetrics.tabBarBottom +
+                      PhoneMetrics.tabItemHeight +
+                      PhoneMetrics.tabBarPadding * 2 +
+                      12
+                  : 20,
+              child: Center(
+                child: PhoneGlass(
+                  borderRadius: 20,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                  child: Builder(
+                    builder: (ctx) => Text(
+                      state.toastMessage!,
+                      style: PhoneText.body(EvTheme.of(ctx), size: 15),
+                    ),
+                  ),
+                ),
+              ),
+            )
           : state.actionError != null
           ? Positioned(
               left: 20,
@@ -247,7 +285,7 @@ class PhoneDetailPage extends StatelessWidget {
   }
 }
 
-class _DetailSeriesBody extends StatelessWidget {
+class _DetailSeriesBody extends StatefulWidget {
   const _DetailSeriesBody({
     required this.state,
     this.onBack,
@@ -269,204 +307,252 @@ class _DetailSeriesBody extends StatelessWidget {
   final ValueChanged<PhoneDetailEpisode>? onDownloadEpisode;
 
   @override
+  State<_DetailSeriesBody> createState() => _DetailSeriesBodyState();
+}
+
+class _DetailSeriesBodyState extends State<_DetailSeriesBody> {
+  double _scrollOffset = 0;
+
+  @override
   Widget build(BuildContext context) {
+    final state = widget.state;
     final theme = EvTheme.of(context);
+    final topInset = MediaQuery.paddingOf(context).top;
+    final topBarTop = math.max(PhoneMetrics.topBarPaddingTop, topInset + 8);
+    final shieldOpacity = (_scrollOffset / 60.0).clamp(0.0, 1.0);
     return Stack(
       fit: StackFit.expand,
       children: [
         PhoneAmbientImage(image: state.backdrop, top: 0, height: 760, opacity: 0.55),
-        SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: PhoneMetrics.tabBarClearance),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                height: 236,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (state.backdrop != null)
+        NotificationListener<ScrollNotification>(
+          onNotification: (n) {
+            if (n.metrics.axis == Axis.vertical) {
+              final next = n.metrics.pixels.clamp(0.0, 120.0);
+              if ((next - _scrollOffset).abs() > 1.0) {
+                setState(() => _scrollOffset = next);
+              }
+            }
+            return false;
+          },
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(bottom: PhoneMetrics.tabBarClearance),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: 236,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (state.backdrop != null)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          top: 0,
+                          height: 219,
+                          child: Image(
+                            image: state.backdrop!,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => ColoredBox(color: PhoneColors.muted(theme)),
+                          ),
+                        ),
                       Positioned(
                         left: 0,
                         right: 0,
-                        top: 0,
-                        height: 219,
-                        child: Image(
-                          image: state.backdrop!,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => ColoredBox(color: PhoneColors.muted(theme)),
-                        ),
-                      ),
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      top: 100,
-                      height: 140,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [theme.bg.withValues(alpha: 0.0), theme.bg],
+                        top: 100,
+                        height: 140,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [theme.bg.withValues(alpha: 0.0), theme.bg],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    Positioned(
-                      left: PhoneMetrics.topBarPaddingHorizontal,
-                      right: PhoneMetrics.topBarPaddingHorizontal,
-                      top: PhoneMetrics.topBarPaddingTop,
-                      child: Row(
-                        children: [
-                          PhoneIconButton(icon: EvIcons.left, semanticLabel: '返回', onTap: onBack),
-                          const Spacer(),
-                          PhoneIconButton(icon: EvIcons.more, semanticLabel: '更多', onTap: onMore),
-                        ],
+                      Positioned(
+                        left: PhoneMetrics.topBarPaddingHorizontal,
+                        right: PhoneMetrics.topBarPaddingHorizontal,
+                        top: topBarTop,
+                        child: Row(
+                          children: [
+                            PhoneIconButton(icon: EvIcons.left, semanticLabel: '返回', onTap: widget.onBack),
+                            const Spacer(),
+                            PhoneIconButton(icon: EvIcons.more, semanticLabel: '更多', onTap: widget.onMore),
+                          ],
+                        ),
                       ),
-                    ),
-                    Positioned(
-                      left: PhoneMetrics.pagePadding,
-                      top: 150,
-                      height: 70,
-                      width: 200,
-                      child: Align(
-                        alignment: Alignment.bottomLeft,
-                        child: state.logo != null
-                            ? Image(
-                                image: state.logo!,
-                                height: 70,
-                                fit: BoxFit.contain,
-                                alignment: Alignment.bottomLeft,
-                                errorBuilder: (_, _, _) => Text(
+                      Positioned(
+                        left: PhoneMetrics.pagePadding,
+                        top: 150,
+                        height: 70,
+                        width: 200,
+                        child: Align(
+                          alignment: Alignment.bottomLeft,
+                          child: state.logo != null
+                              ? Image(
+                                  image: state.logo!,
+                                  height: 70,
+                                  fit: BoxFit.contain,
+                                  alignment: Alignment.bottomLeft,
+                                  errorBuilder: (_, _, _) => Text(
+                                    state.card?.title ?? '',
+                                    style: PhoneText.title(theme),
+                                  ),
+                                )
+                              : Text(
                                   state.card?.title ?? '',
                                   style: PhoneText.title(theme),
                                 ),
-                              )
-                            : Text(
-                                state.card?.title ?? '',
-                                style: PhoneText.title(theme),
-                              ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: PhoneMetrics.pagePadding),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      state.metaLine,
-                      style: PhoneText.body(
-                        theme,
-                        size: 15,
-                        color: PhoneColors.subtle(theme),
-                        tabular: true,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    PhoneButton(
-                      label: state.primaryLabel,
-                      icon: EvIcons.play,
-                      iconSize: 20,
-                      height: PhoneMetrics.buttonLargeHeight,
-                      expand: true,
-                      progress: state.primaryProgress,
-                      onTap: onPlay,
-                    ),
-                    const SizedBox(height: 14),
-                    _ActionRow(
-                      actions: state.actions,
-                      iconSize: 24,
-                      onAction: onAction,
-                    ),
-                    if (state.overview.isNotEmpty) ...[
-                      const SizedBox(height: 16),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: PhoneMetrics.pagePadding),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                       Text(
-                        state.overview,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                        state.metaLine,
                         style: PhoneText.body(
                           theme,
                           size: 15,
                           color: PhoneColors.subtle(theme),
-                          height: 1.45,
+                          tabular: true,
                         ),
                       ),
-                    ],
-                  ],
-                ),
-              ),
-              if (state.seasons.isNotEmpty) ...[
-                const SizedBox(height: 22),
-                SizedBox(
-                  height: 36,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.only(left: PhoneMetrics.pagePadding, right: 16),
-                    itemCount: state.seasons.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 8),
-                    itemBuilder: (context, index) {
-                      final s = state.seasons[index];
-                      final selected = index == state.selectedSeasonIndex;
-                      return PhoneChip(
-                        label: s.label,
-                        count: s.progressText,
-                        selected: selected,
-                        trailing: s.completed
-                            ? EvIcon(
-                                EvIcons.check,
-                                size: 16,
-                                color: selected ? theme.bg : theme.ink,
-                                active: false,
-                              )
-                            : null,
-                        onTap: () => onSelectSeason?.call(index),
-                      );
-                    },
-                  ),
-                ),
-              ],
-              const SizedBox(height: 14),
-              if (state.loadingEpisodes && state.episodes.isEmpty)
-                for (var i = 0; i < 3; i++)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: PhoneMetrics.pagePadding,
-                      vertical: 8,
-                    ),
-                    child: Row(
-                      children: [
-                        PhoneSkeleton(width: 144, height: 81, borderRadius: 12),
-                        SizedBox(width: 14),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            PhoneSkeleton(width: 130, height: 16, borderRadius: 6),
-                            SizedBox(height: 8),
-                            PhoneSkeleton(width: 70, height: 14, borderRadius: 6),
-                          ],
+                      const SizedBox(height: 16),
+                      PhoneButton(
+                        label: state.primaryLabel,
+                        icon: EvIcons.play,
+                        iconSize: 20,
+                        height: PhoneMetrics.buttonLargeHeight,
+                        expand: true,
+                        progress: state.primaryProgress,
+                        onTap: widget.onPlay,
+                      ),
+                      const SizedBox(height: 14),
+                      _ActionRow(
+                        actions: state.actions,
+                        iconSize: 24,
+                        onAction: widget.onAction,
+                      ),
+                      if (state.overview.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        Text(
+                          state.overview,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: PhoneText.body(
+                            theme,
+                            size: 15,
+                            color: PhoneColors.subtle(theme),
+                            height: 1.45,
+                          ),
                         ),
                       ],
-                    ),
-                  )
-              else
-                for (final ep in state.episodes)
-                  _EpisodeRow(
-                    episode: ep,
-                    onTap: () => onTapEpisode?.call(ep),
-                    onDownload: () => onDownloadEpisode?.call(ep),
+                    ],
                   ),
-            ],
+                ),
+                if (state.seasons.isNotEmpty) ...[
+                  const SizedBox(height: 22),
+                  SizedBox(
+                    height: 36,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.only(left: PhoneMetrics.pagePadding, right: 16),
+                      itemCount: state.seasons.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 8),
+                      itemBuilder: (context, index) {
+                        final s = state.seasons[index];
+                        final selected = index == state.selectedSeasonIndex;
+                        return PhoneChip(
+                          label: s.label,
+                          count: s.progressText,
+                          selected: selected,
+                          trailing: s.completed
+                              ? EvIcon(
+                                  EvIcons.check,
+                                  size: 16,
+                                  color: selected ? theme.bg : theme.ink,
+                                  active: false,
+                                )
+                              : null,
+                          onTap: () => widget.onSelectSeason?.call(index),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                if (state.loadingEpisodes && state.episodes.isEmpty)
+                  for (var i = 0; i < 3; i++)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: PhoneMetrics.pagePadding,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        children: [
+                          PhoneSkeleton(width: 144, height: 81, borderRadius: 12),
+                          SizedBox(width: 14),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              PhoneSkeleton(width: 130, height: 16, borderRadius: 6),
+                              SizedBox(height: 8),
+                              PhoneSkeleton(width: 70, height: 14, borderRadius: 6),
+                            ],
+                          ),
+                        ],
+                      ),
+                    )
+                else
+                  for (final ep in state.episodes)
+                    _EpisodeRow(
+                      episode: ep,
+                      onTap: () => widget.onTapEpisode?.call(ep),
+                      onDownload: () => widget.onDownloadEpisode?.call(ep),
+                    ),
+              ],
+            ),
           ),
         ),
+        if (topInset > 0 && shieldOpacity > 0)
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            height: topInset + 14,
+            child: IgnorePointer(
+              child: Opacity(
+                opacity: shieldOpacity,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: [0.0, topInset / (topInset + 14), 1.0],
+                      colors: [
+                        theme.bg,
+                        theme.bg,
+                        theme.bg.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
       ],
     );
   }
 }
 
-class _DetailMovieBody extends StatelessWidget {
+class _DetailMovieBody extends StatefulWidget {
   const _DetailMovieBody({
     required this.state,
     this.onBack,
@@ -484,44 +570,65 @@ class _DetailMovieBody extends StatelessWidget {
   final ValueChanged<PhoneDetailCastMember>? onTapCast;
 
   @override
+  State<_DetailMovieBody> createState() => _DetailMovieBodyState();
+}
+
+class _DetailMovieBodyState extends State<_DetailMovieBody> {
+  double _scrollOffset = 0;
+
+  @override
   Widget build(BuildContext context) {
+    final state = widget.state;
     final theme = EvTheme.of(context);
+    final topInset = MediaQuery.paddingOf(context).top;
+    final topBarTop = math.max(PhoneMetrics.topBarPaddingTop, topInset + 8);
+    final shieldOpacity = (_scrollOffset / 60.0).clamp(0.0, 1.0);
     return Stack(
       fit: StackFit.expand,
       children: [
         if (!theme.isPaper)
           PhoneAmbientImage(image: state.backdrop, top: 0, height: 700, opacity: 0.45),
-        SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: PhoneMetrics.tabBarClearance),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                height: 219,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (state.backdrop != null)
-                      Image(
-                        image: state.backdrop!,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => ColoredBox(color: PhoneColors.muted(theme)),
+        NotificationListener<ScrollNotification>(
+          onNotification: (n) {
+            if (n.metrics.axis == Axis.vertical) {
+              final next = n.metrics.pixels.clamp(0.0, 120.0);
+              if ((next - _scrollOffset).abs() > 1.0) {
+                setState(() => _scrollOffset = next);
+              }
+            }
+            return false;
+          },
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(bottom: PhoneMetrics.tabBarClearance),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: 219,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (state.backdrop != null)
+                        Image(
+                          image: state.backdrop!,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => ColoredBox(color: PhoneColors.muted(theme)),
+                        ),
+                      Positioned(
+                        left: PhoneMetrics.topBarPaddingHorizontal,
+                        right: PhoneMetrics.topBarPaddingHorizontal,
+                        top: topBarTop,
+                        child: Row(
+                          children: [
+                            PhoneIconButton(icon: EvIcons.left, semanticLabel: '返回', onTap: widget.onBack),
+                            const Spacer(),
+                            PhoneIconButton(icon: EvIcons.more, semanticLabel: '更多', onTap: widget.onMore),
+                          ],
+                        ),
                       ),
-                    Positioned(
-                      left: PhoneMetrics.topBarPaddingHorizontal,
-                      right: PhoneMetrics.topBarPaddingHorizontal,
-                      top: PhoneMetrics.topBarPaddingTop,
-                      child: Row(
-                        children: [
-                          PhoneIconButton(icon: EvIcons.left, semanticLabel: '返回', onTap: onBack),
-                          const Spacer(),
-                          PhoneIconButton(icon: EvIcons.more, semanticLabel: '更多', onTap: onMore),
-                        ],
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(
                   PhoneMetrics.pagePadding,
@@ -564,13 +671,13 @@ class _DetailMovieBody extends StatelessWidget {
                       height: PhoneMetrics.buttonLargeHeight,
                       expand: true,
                       progress: state.primaryProgress,
-                      onTap: onPlay,
+                      onTap: widget.onPlay,
                     ),
                     const SizedBox(height: 14),
                     _ActionRow(
                       actions: state.actions,
                       iconSize: 26,
-                      onAction: onAction,
+                      onAction: widget.onAction,
                     ),
                     if (state.overview.isNotEmpty) ...[
                       const SizedBox(height: 18),
@@ -603,7 +710,7 @@ class _DetailMovieBody extends StatelessWidget {
                     itemBuilder: (context, index) {
                       final member = state.cast[index];
                       return GestureDetector(
-                        onTap: () => onTapCast?.call(member),
+                        onTap: () => widget.onTapCast?.call(member),
                         child: SizedBox(
                           width: 76,
                           child: Column(
@@ -662,6 +769,33 @@ class _DetailMovieBody extends StatelessWidget {
             ],
           ),
         ),
+        ),
+        if (topInset > 0 && shieldOpacity > 0)
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            height: topInset + 14,
+            child: IgnorePointer(
+              child: Opacity(
+                opacity: shieldOpacity,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: [0.0, topInset / (topInset + 14), 1.0],
+                      colors: [
+                        theme.bg,
+                        theme.bg,
+                        theme.bg.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -721,6 +855,98 @@ class _ActionRow extends StatelessWidget {
   }
 }
 
+class _EpisodeDownloadRing extends StatelessWidget {
+  const _EpisodeDownloadRing({
+    required this.percent,
+    required this.paused,
+  });
+
+  final int percent;
+  final bool paused;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    return SizedBox(
+      width: 34,
+      height: 34,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          CustomPaint(
+            size: const Size(34, 34),
+            painter: _EpisodeRingPainter(
+              progress: (percent / 100.0).clamp(0.0, 1.0),
+              trackColor: PhoneColors.track(theme),
+              arcColor: theme.ink,
+            ),
+          ),
+          if (paused)
+            EvIcon(
+              EvIcons.play,
+              size: 14,
+              color: theme.ink,
+              active: false,
+            )
+          else
+            Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(
+                color: theme.ink,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EpisodeRingPainter extends CustomPainter {
+  const _EpisodeRingPainter({
+    required this.progress,
+    required this.trackColor,
+    required this.arcColor,
+  });
+
+  final double progress;
+  final Color trackColor;
+  final Color arcColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const stroke = 2.6;
+    final rect = Offset.zero & size;
+    final paintRect = rect.deflate(stroke / 2);
+    final trackPaint = Paint()
+      ..color = trackColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke;
+    canvas.drawOval(paintRect, trackPaint);
+    if (progress > 0) {
+      final arcPaint = Paint()
+        ..color = arcColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke
+        ..strokeCap = StrokeCap.round;
+      canvas.drawArc(
+        paintRect,
+        -math.pi / 2,
+        2 * math.pi * progress,
+        false,
+        arcPaint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_EpisodeRingPainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.trackColor != trackColor ||
+      oldDelegate.arcColor != arcColor;
+}
+
 class _EpisodeRow extends StatelessWidget {
   const _EpisodeRow({
     required this.episode,
@@ -736,16 +962,82 @@ class _EpisodeRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final Widget trailing = switch (episode.downloadState) {
-      PhoneEpisodeDownloadState.downloading => PhoneProgressRing(
-          percent: episode.downloadPercent,
+      PhoneEpisodeDownloadState.queued => GestureDetector(
+          key: Key('ev_phone_ep_dl_${episode.id}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: onDownload,
+          child: Semantics(
+            label: '排队中',
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: EvIcon(
+                EvIcons.clock,
+                size: 24,
+                color: PhoneColors.mutedFg(theme),
+                active: false,
+              ),
+            ),
+          ),
         ),
-      PhoneEpisodeDownloadState.downloaded => EvIcon(
-          EvIcons.ok,
-          size: 26,
-          color: PhoneColors.success(theme),
-          active: false,
+      PhoneEpisodeDownloadState.downloading => GestureDetector(
+          key: Key('ev_phone_ep_dl_${episode.id}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: onDownload,
+          child: _EpisodeDownloadRing(
+            percent: episode.downloadPercent,
+            paused: false,
+          ),
+        ),
+      PhoneEpisodeDownloadState.paused => GestureDetector(
+          key: Key('ev_phone_ep_dl_${episode.id}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: onDownload,
+          child: _EpisodeDownloadRing(
+            percent: episode.downloadPercent,
+            paused: true,
+          ),
+        ),
+      PhoneEpisodeDownloadState.waitingWifi => GestureDetector(
+          key: Key('ev_phone_ep_dl_${episode.id}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: onDownload,
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: EvIcon(
+              EvIcons.wifi,
+              size: 24,
+              color: PhoneColors.warning(theme),
+              active: false,
+            ),
+          ),
+        ),
+      PhoneEpisodeDownloadState.downloaded => GestureDetector(
+          key: Key('ev_phone_ep_dl_${episode.id}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: onDownload,
+          child: EvIcon(
+            EvIcons.ok,
+            size: 26,
+            color: PhoneColors.success(theme),
+            active: false,
+          ),
+        ),
+      PhoneEpisodeDownloadState.failed => GestureDetector(
+          key: Key('ev_phone_ep_dl_${episode.id}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: onDownload,
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: EvIcon(
+              EvIcons.refresh,
+              size: 24,
+              color: PhoneColors.destructive(theme),
+              active: false,
+            ),
+          ),
         ),
       PhoneEpisodeDownloadState.none => GestureDetector(
+          key: Key('ev_phone_ep_dl_${episode.id}'),
           behavior: HitTestBehavior.opaque,
           onTap: onDownload,
           child: Padding(

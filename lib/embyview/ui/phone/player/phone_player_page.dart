@@ -15,6 +15,7 @@ import '../../../contracts/preferences.dart'
     show LocalPreferences, MobileNetworkPlaybackPolicy, ThemeMode;
 import '../../../contracts/services.dart';
 import '../../../contracts/subtitles.dart';
+import '../../../logic/downloads/downloads_logic.dart';
 import '../../../logic/player/player_flow_logic.dart';
 import '../../../logic/player/player_tracks_logic.dart';
 import '../../shell/ev_menu_channel.dart';
@@ -456,8 +457,16 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
 
   PhoneNetworkMonitor get _networkMonitor =>
       widget.networkMonitor ?? ConnectivityPhoneNetworkMonitor.shared;
-  PhoneDownloadQueue get _downloadQueue =>
-      widget.downloadQueue ?? StubPhoneDownloadQueue.shared;
+  PhoneDownloadQueue? get _downloadQueue =>
+      widget.downloadQueue ?? DownloadsLogic.current;
+
+  bool get _isOffline =>
+      _lastNetwork == PhoneNetworkKind.offline ||
+      (DownloadsLogic.current?.offline ?? false);
+
+  bool get _isLocalDownload =>
+      DownloadsLogic.current?.statusFor(_snapshotItemId(_snap))?.status ==
+          PhoneDownloadStatus.complete;
 
   // Credits countdown state
   Timer? _creditsTimer;
@@ -652,9 +661,12 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     final prev = _lastNetwork;
     final live = await _networkMonitor.currentNetwork();
     if (!mounted || _exiting) return;
+    final offlineChanged =
+        (prev == PhoneNetworkKind.offline) != (live == PhoneNetworkKind.offline);
     _lastNetwork = live;
+    if (offlineChanged) setState(() {});
     _syncNativePlaybackPermit();
-    if (live == PhoneNetworkKind.cellular) {
+    if (!_isLocalDownload && live == PhoneNetworkKind.cellular) {
       if (!_permit.isPermitted(network: live, policy: _mobilePolicy)) {
         _closeSessionForWifiAsk();
       } else if (prev != PhoneNetworkKind.cellular && !_wifiAskOpen) {
@@ -705,6 +717,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   }
 
   bool _ensureMobilePlaybackPermitted() {
+    if (_isLocalDownload) return true;
     if (_sessionClosedForWifiAsk) {
       if (!_wifiAskOpen && mounted) {
         setState(() => _wifiAskOpen = true);
@@ -787,7 +800,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   Future<void> _handleWifiAskQueueDownload() async {
     final target = _resumeTargetAfterAsk ?? _snap.target;
     setState(() => _wifiAskOpen = false);
-    await _downloadQueue.enqueueWhenWifi(target);
+    await _downloadQueue?.enqueueWhenWifi(target);
     if (mounted) {
       _exitPlayer();
     }
@@ -802,9 +815,13 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   Future<void> _initNetworkState() async {
     final kind = await _networkMonitor.currentNetwork();
     if (!mounted) return;
+    final offlineChanged =
+        (_lastNetwork == PhoneNetworkKind.offline) !=
+        (kind == PhoneNetworkKind.offline);
     _lastNetwork = kind;
+    if (offlineChanged) setState(() {});
     _syncNativePlaybackPermit();
-    if (kind == PhoneNetworkKind.cellular) {
+    if (!_isLocalDownload && kind == PhoneNetworkKind.cellular) {
       if (!_permit.isPermitted(network: kind, policy: _mobilePolicy)) {
         _showCellPill();
         _closeSessionForWifiAsk();
@@ -843,9 +860,12 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   void _onNetworkChanged(PhoneNetworkKind next) {
     if (!mounted) return;
     final prev = _lastNetwork ?? PhoneNetworkKind.wifi;
+    final offlineChanged =
+        (prev == PhoneNetworkKind.offline) != (next == PhoneNetworkKind.offline);
     _lastNetwork = next;
+    if (offlineChanged) setState(() {});
     _syncNativePlaybackPermit();
-    if (next != PhoneNetworkKind.cellular) return;
+    if (_isLocalDownload || next != PhoneNetworkKind.cellular) return;
     if (!_permit.isPermitted(network: next, policy: _mobilePolicy)) {
       _showCellPill();
       _closeSessionForWifiAsk();
@@ -2049,12 +2069,13 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                             selected: row.selected,
                           ),
                       ],
-                      aiRow: _buildAiRowData(tracksState),
+                      aiRow: _isOffline ? null : _buildAiRowData(tracksState),
                       showOverlayToggle: tracksState.canOverlay ||
                           !tracksState.secondaryOff,
                       overlayEnabled: !tracksState.secondaryOff,
                       overlayLabel: _overlayLabel(tracksState),
-                      showSearchEntry: tracksState.hasSubtitlePanel,
+                      showSearchEntry: !_isOffline && tracksState.hasSubtitlePanel,
+                      offline: _isOffline,
                       defaultSearchQuery: tracksState.defaultQuery,
                       searchPending:
                           tracksState.operation(TrackAction.search).pending,
@@ -2099,6 +2120,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                       personError: flowState.personError,
                       versions: versions,
                       selectedVersionId: resolvedVersionId,
+                      offline: _isOffline,
                       onLoadEpisodes: () => unawaited(_flow.loadEpisodes()),
                       onSelectSeason: (i) => unawaited(_flow.selectSeason(i)),
                       onPlayEpisode: (ep) {

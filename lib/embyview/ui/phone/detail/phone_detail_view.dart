@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import '../../../contracts/media.dart';
 import '../../../contracts/services.dart';
 import '../../../logic/detail/detail_logic.dart';
+import '../../../logic/downloads/downloads_logic.dart';
 import '../network/phone_mobile_network.dart';
 import '../shell/phone_shell.dart';
 import 'phone_detail_mapping.dart';
@@ -21,6 +22,7 @@ class PhoneDetailView extends StatefulWidget {
     this.onSelectTab,
     this.networkMonitor,
     this.downloadQueue,
+    this.downloadsLogic,
   });
 
   final EmbyViewServices services;
@@ -30,6 +32,7 @@ class PhoneDetailView extends StatefulWidget {
   final ValueChanged<PhoneTab>? onSelectTab;
   final PhoneNetworkMonitor? networkMonitor;
   final PhoneDownloadQueue? downloadQueue;
+  final DownloadsLogic? downloadsLogic;
 
   @override
   State<PhoneDetailView> createState() => _PhoneDetailViewState();
@@ -45,8 +48,10 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
 
   PhoneNetworkMonitor get _networkMonitor =>
       widget.networkMonitor ?? ConnectivityPhoneNetworkMonitor.shared;
-  PhoneDownloadQueue get _downloadQueue =>
-      widget.downloadQueue ?? StubPhoneDownloadQueue.shared;
+  DownloadsLogic? get _downloads =>
+      widget.downloadsLogic ?? DownloadsLogic.current;
+  PhoneDownloadQueue? get _downloadQueue =>
+      widget.downloadQueue ?? _downloads;
 
   @override
   void initState() {
@@ -79,12 +84,60 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
     super.dispose();
   }
 
+  void _showNotice(String message) {
+    if (!mounted) return;
+    _noticeTimer?.cancel();
+    setState(() => _downloadNotice = message);
+    _noticeTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _downloadNotice = null);
+    });
+  }
+
+  Future<void> _handleDownloadTarget(String itemId, PlayTarget target) async {
+    final downloads = _downloads;
+    if (downloads == null) {
+      _showNotice('下载服务未就绪');
+      return;
+    }
+    final current = downloads.statusFor(itemId);
+    if (current != null) {
+      switch (current.status) {
+        case PhoneDownloadStatus.complete:
+          _showNotice('已下载');
+          return;
+        case PhoneDownloadStatus.failed:
+          await downloads.retry(itemId);
+          _showNotice('正在重试下载');
+          return;
+        case PhoneDownloadStatus.waitingWifi:
+          _showNotice('已加入下载 · 等 Wi-Fi');
+          return;
+        case PhoneDownloadStatus.paused:
+          await downloads.resume(itemId);
+          _showNotice('已继续下载');
+          return;
+        case PhoneDownloadStatus.queued:
+          _showNotice('排队中');
+          return;
+        case PhoneDownloadStatus.downloading:
+          await downloads.pause(itemId);
+          _showNotice('已暂停下载');
+          return;
+      }
+    }
+    final msg = await downloads.download(target);
+    _showNotice(msg);
+  }
+
   void _onAction(String actionId) {
     switch (actionId) {
       case 'watchlist':
         unawaited(_logic.toggleFavorite());
       case 'played':
         unawaited(_logic.togglePlayed());
+      case 'download':
+        final target = _logic.primaryTarget();
+        unawaited(_handleDownloadTarget(target.itemId, target));
     }
   }
 
@@ -127,8 +180,22 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
   }
 
   Future<void> _requestPlay(PlayTarget target, {CardArtwork? art}) async {
+    final downloads = _downloads;
+    if (downloads != null &&
+        downloads.statusFor(target.itemId)?.status ==
+            PhoneDownloadStatus.complete) {
+      final localTarget = await downloads.openDownloaded(target.itemId);
+      if (!mounted) return;
+      if (localTarget != null) {
+        await widget.onPlayTarget?.call(localTarget, art: art);
+        return;
+      }
+      _showNotice('这一集的文件不在手机上了');
+      if (downloads.offline) return;
+    }
     final network = await _networkMonitor.currentNetwork();
     if (!mounted) return;
+    if (network == PhoneNetworkKind.offline) return;
     final policy = widget.services.preferences.current.mobileNetworkPlaybackPolicy;
     final decision = decideMobileNetworkPlayback(
       network: network,
@@ -175,13 +242,13 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
     final target = _pendingPlayTarget;
     _dismissWifiAsk();
     if (target == null) return;
-    final message = await _downloadQueue.enqueueWhenWifi(target);
-    if (!mounted) return;
-    _noticeTimer?.cancel();
-    setState(() => _downloadNotice = message);
-    _noticeTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted) setState(() => _downloadNotice = null);
-    });
+    final queue = _downloadQueue;
+    if (queue == null) {
+      _showNotice('下载服务未就绪');
+      return;
+    }
+    final message = await queue.enqueueWhenWifi(target);
+    _showNotice(message);
   }
 
   void _onTapEpisode(PhoneDetailEpisode ep) {
@@ -191,11 +258,55 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
     unawaited(_requestPlay(_logic.episodeTarget(match), art: match.card.art));
   }
 
+  void _onDownloadEpisode(PhoneDetailEpisode ep) {
+    final eps = _logic.state.currentEpisodes?.episodes ?? const <EpisodeCard>[];
+    final match = eps.where((e) => e.card.id == ep.id).firstOrNull;
+    if (match == null) return;
+    final target = _logic.episodeTarget(match);
+    unawaited(_handleDownloadTarget(ep.id, target));
+  }
+
+  Map<String, PhoneDetailDownloadStatus> _collectDownloadStatuses(
+    DetailState s,
+  ) {
+    final downloads = _downloads;
+    if (downloads == null) return const {};
+    final map = <String, PhoneDetailDownloadStatus>{};
+    void put(String id) {
+      final entry = downloads.statusFor(id);
+      if (entry == null) return;
+      final state = switch (entry.status) {
+        PhoneDownloadStatus.complete => PhoneEpisodeDownloadState.downloaded,
+        PhoneDownloadStatus.failed => PhoneEpisodeDownloadState.failed,
+        PhoneDownloadStatus.waitingWifi => PhoneEpisodeDownloadState.waitingWifi,
+        PhoneDownloadStatus.paused => PhoneEpisodeDownloadState.paused,
+        PhoneDownloadStatus.queued => PhoneEpisodeDownloadState.queued,
+        PhoneDownloadStatus.downloading => PhoneEpisodeDownloadState.downloading,
+      };
+      map[id] = (
+        state: state,
+        percent: (entry.progress * 100).round().clamp(0, 100),
+        waitingWifi: entry.status == PhoneDownloadStatus.waitingWifi,
+      );
+    }
+
+    final detailId = s.detail?.card.id;
+    if (detailId != null) put(detailId);
+    for (final ep in s.currentEpisodes?.episodes ?? const <EpisodeCard>[]) {
+      put(ep.card.id);
+    }
+    return map;
+  }
+
   @override
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
+    final downloads = _downloads;
+    final listenable = downloads == null
+        ? _logic
+        : Listenable.merge([_logic, downloads]);
     return ListenableBuilder(
-      listenable: _logic,
+      listenable: listenable,
       builder: (context, _) {
         final s = _logic.state;
         final nextEp = _logic.nextUpEpisode;
@@ -212,7 +323,7 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
           favorite: s.favorite,
           played: s.played,
           subtitleChipLabel: s.subtitleSelection.chipLabel,
-          actionError: _downloadNotice ?? s.actionError,
+          actionError: s.actionError,
           nextUpEpisodeId: nextEp?.card.id,
           nextUpSeasonNumber: _logic.nextUpSeasonNumber,
           nextUpEpisodeNumber: nextEp?.episodeNumber ??
@@ -220,9 +331,11 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
               s.detail?.playTarget?.episodeNumber,
           nextUpResumePosition: nextEp?.resumePosition ?? s.detail?.resume?.position,
           nextUpDuration: nextEp?.card.duration ?? s.detail?.resume?.duration,
+          downloadStatuses: _collectDownloadStatuses(s),
+          downloadBadge: downloads?.active.length ?? 0,
           devicePixelRatio: dpr,
         );
-        final pageState = _pendingWifiAsk == null
+        final pageState = (_pendingWifiAsk == null && _downloadNotice == null)
             ? baseState
             : PhoneDetailState(
                 loading: baseState.loading,
@@ -243,6 +356,7 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
                 episodes: baseState.episodes,
                 cast: baseState.cast,
                 actionError: baseState.actionError,
+                toastMessage: _downloadNotice,
                 wifiAsk: _pendingWifiAsk,
                 downloadBadge: baseState.downloadBadge,
               );
@@ -258,6 +372,7 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
           onAction: _onAction,
           onSelectSeason: (index) => unawaited(_logic.selectSeason(index)),
           onTapEpisode: _onTapEpisode,
+          onDownloadEpisode: _onDownloadEpisode,
           onRetry: () => unawaited(_logic.load()),
           onSelectTab: widget.onSelectTab,
           onWifiPlayAnyway: () => unawaited(_onPlayAnyway()),

@@ -29,6 +29,12 @@ double? _progress(Duration? pos, Duration? total) {
   return (pos.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0);
 }
 
+typedef PhoneDetailDownloadStatus = ({
+  PhoneEpisodeDownloadState state,
+  int percent,
+  bool waitingWifi,
+});
+
 /// Pure mapping from shared detail data/status fields to [PhoneDetailState].
 PhoneDetailState mapPhoneDetailState({
   required MediaDetail? detail,
@@ -49,6 +55,8 @@ PhoneDetailState mapPhoneDetailState({
   int? nextUpEpisodeNumber,
   Duration? nextUpResumePosition,
   Duration? nextUpDuration,
+  Map<String, PhoneDetailDownloadStatus> downloadStatuses = const {},
+  int downloadBadge = 0,
   double devicePixelRatio = 2.0,
 }) {
   if (loading && detail == null) {
@@ -138,6 +146,7 @@ PhoneDetailState mapPhoneDetailState({
     }
   }
 
+  final movieDl = !isSeries ? downloadStatuses[card.id] : null;
   final actions = <PhoneDetailAction>[
     PhoneDetailAction(
       id: 'watchlist',
@@ -150,6 +159,45 @@ PhoneDetailState mapPhoneDetailState({
       label: '已看',
       highlightedSuccess: played,
     ),
+    if (!isSeries)
+      switch (movieDl?.state) {
+        PhoneEpisodeDownloadState.downloaded => const PhoneDetailAction(
+            id: 'download',
+            icon: EvIcons.ok,
+            label: '已下载',
+            highlightedSuccess: true,
+          ),
+        PhoneEpisodeDownloadState.waitingWifi => const PhoneDetailAction(
+            id: 'download',
+            icon: EvIcons.wifi,
+            label: '等 Wi-Fi',
+          ),
+        PhoneEpisodeDownloadState.paused => const PhoneDetailAction(
+            id: 'download',
+            icon: EvIcons.play,
+            label: '已暂停',
+          ),
+        PhoneEpisodeDownloadState.queued => const PhoneDetailAction(
+            id: 'download',
+            icon: EvIcons.clock,
+            label: '排队中',
+          ),
+        PhoneEpisodeDownloadState.downloading => PhoneDetailAction(
+            id: 'download',
+            icon: EvIcons.download,
+            label: '下载中 ${movieDl!.percent}%',
+          ),
+        PhoneEpisodeDownloadState.failed => const PhoneDetailAction(
+            id: 'download',
+            icon: EvIcons.refresh,
+            label: '重试下载',
+          ),
+        PhoneEpisodeDownloadState.none || null => const PhoneDetailAction(
+            id: 'download',
+            icon: EvIcons.download,
+            label: '下载',
+          ),
+      },
     PhoneDetailAction(
       id: 'subtitle',
       icon: EvIcons.cc,
@@ -197,6 +245,7 @@ PhoneDetailState mapPhoneDetailState({
     } else {
       epMeta = '';
     }
+    final epDl = downloadStatuses[ep.card.id];
     mappedEpisodes.add(
       PhoneDetailEpisode(
         id: ep.card.id,
@@ -208,6 +257,8 @@ PhoneDetailState mapPhoneDetailState({
         played: epPlayed,
         isCurrent: isCurrent,
         progress: epProg,
+        downloadState: epDl?.state ?? PhoneEpisodeDownloadState.none,
+        downloadPercent: epDl?.percent ?? 0,
       ),
     );
   }
@@ -238,6 +289,6 @@ PhoneDetailState mapPhoneDetailState({
     episodes: mappedEpisodes,
     cast: mappedCast,
     actionError: actionError,
-    downloadBadge: 0,
+    downloadBadge: downloadBadge,
   );
 }

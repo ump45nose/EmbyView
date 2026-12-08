@@ -5,17 +5,19 @@ import 'package:flutter/widgets.dart';
 
 import '../../contracts/media.dart';
 import '../../contracts/services.dart';
+import '../../logic/downloads/downloads_logic.dart';
 import '../../logic/home/home_logic.dart';
 import '../shell/ev_menu_channel.dart';
 import '../theme/ev_theme.dart';
 import 'detail/phone_detail_view.dart';
-import 'downloads/phone_downloads_page.dart';
+import 'downloads/phone_downloads_view.dart';
 import 'home/phone_home_view.dart';
 import 'kit/phone_metrics.dart';
 import 'kit/phone_widgets.dart';
 import 'network/phone_mobile_network.dart';
 import 'network/phone_wifi_ask_sheet.dart';
 import 'search/phone_search_page.dart';
+import 'settings/phone_settings_page.dart';
 import 'settings/phone_settings_view.dart';
 import 'shell/phone_shell.dart';
 import 'wall/phone_wall_view.dart';
@@ -46,11 +48,16 @@ final class _PhoneDetailRoute extends _PhoneRoute {
 }
 
 final class _PhoneSettingsRoute extends _PhoneRoute {
-  const _PhoneSettingsRoute();
+  const _PhoneSettingsRoute({this.initialSection});
+  final PhoneSettingsSection? initialSection;
 }
 
 final class _PhoneMobileNetRoute extends _PhoneRoute {
   const _PhoneMobileNetRoute();
+}
+
+final class _PhoneStorageLimitRoute extends _PhoneRoute {
+  const _PhoneStorageLimitRoute();
 }
 
 /// Top-level phone host for EmbyView Android phone (and macOS forced phone mode).
@@ -87,20 +94,38 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   CardArtwork? _pendingWifiArt;
   String? _hostToast;
   Timer? _hostToastTimer;
+  StreamSubscription<PhoneNetworkKind>? _networkSub;
+  bool _offline = false;
 
   PhoneNetworkMonitor get _networkMonitor =>
       widget.networkMonitor ?? ConnectivityPhoneNetworkMonitor.shared;
-  PhoneDownloadQueue get _downloadQueue =>
-      widget.downloadQueue ?? StubPhoneDownloadQueue.shared;
+  PhoneDownloadQueue? get _downloadQueue =>
+      widget.downloadQueue ?? DownloadsLogic.current;
 
   @override
   void initState() {
     super.initState();
     _lockPortrait();
     _applyInitialRoute(widget.initialRoute);
+    _offline = DownloadsLogic.current?.offline ?? false;
+    unawaited(_initNetwork());
+    _networkSub = _networkMonitor.onNetworkChanged.listen((kind) {
+      final nextOffline = kind == PhoneNetworkKind.offline;
+      if (mounted && nextOffline != _offline) {
+        setState(() => _offline = nextOffline);
+      }
+    });
     _menuToken = EvMenuChannel.instance.registerHandler(
       (action, _) => action == EvMenuAction.back ? _handleBack() : false,
     );
+  }
+
+  Future<void> _initNetwork() async {
+    final kind = await _networkMonitor.currentNetwork();
+    final nextOffline = kind == PhoneNetworkKind.offline;
+    if (mounted && nextOffline != _offline) {
+      setState(() => _offline = nextOffline);
+    }
   }
 
   @override
@@ -119,6 +144,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   @override
   void dispose() {
     _hostToastTimer?.cancel();
+    unawaited(_networkSub?.cancel());
     if (_menuToken != null) {
       EvMenuChannel.instance.unregisterHandler(_menuToken!);
       _menuToken = null;
@@ -203,6 +229,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   );
 
   void _selectTab(PhoneTab next) {
+    if (_offline && next != PhoneTab.downloads) return;
     setState(() {
       _stack.clear();
       _tab = next;
@@ -244,15 +271,21 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     });
   }
 
-  void _openSettings() {
+  void _openSettings({PhoneSettingsSection? section}) {
     setState(() {
-      _stack.add(const _PhoneSettingsRoute());
+      _stack.add(_PhoneSettingsRoute(initialSection: section));
     });
   }
 
   void _openMobileNetSettings() {
     setState(() {
       _stack.add(const _PhoneMobileNetRoute());
+    });
+  }
+
+  void _openStorageLimitSettings() {
+    setState(() {
+      _stack.add(const _PhoneStorageLimitRoute());
     });
   }
 
@@ -304,7 +337,10 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       _pendingWifiArt = null;
     });
     if (target == null) return;
-    final msg = await _downloadQueue.enqueueWhenWifi(target);
+    final queue = _downloadQueue;
+    final msg = queue == null
+        ? '下载服务未就绪'
+        : await queue.enqueueWhenWifi(target);
     if (!mounted) return;
     _hostToastTimer?.cancel();
     setState(() => _hostToast = msg);
@@ -326,6 +362,16 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     if (widget.child != null) return widget.child!;
     if (_stack.isNotEmpty) {
       final top = _stack.last;
+      if (_offline &&
+          top is! _PhoneSettingsRoute &&
+          top is! _PhoneMobileNetRoute &&
+          top is! _PhoneStorageLimitRoute) {
+        return PhoneOfflineNoticePage(
+          currentTab: _tab,
+          onSelectTab: _selectTab,
+          onOpenDownloads: () => _selectTab(PhoneTab.downloads),
+        );
+      }
       return switch (top) {
         _PhoneWallRoute() => PhoneWallView(
             key: ValueKey('wall_${top.zoneId ?? top.title}_${_stack.length}'),
@@ -351,18 +397,32 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
             networkMonitor: _networkMonitor,
             downloadQueue: _downloadQueue,
           ),
-        _PhoneSettingsRoute() => PhoneSettingsView(
+        _PhoneSettingsRoute(:final initialSection) => PhoneSettingsView(
             key: ValueKey('settings_${_stack.length}'),
             services: widget.services,
+            initialSection: initialSection,
             onBack: _handleBack,
             onOpenMobileNet: _openMobileNetSettings,
+            onOpenStorageLimit: _openStorageLimitSettings,
           ),
         _PhoneMobileNetRoute() => PhoneMobileNetSettingsView(
             key: ValueKey('settings_mobile_${_stack.length}'),
             services: widget.services,
             onBack: _handleBack,
           ),
+        _PhoneStorageLimitRoute() => PhoneStorageLimitSettingsView(
+            key: ValueKey('settings_storage_limit_${_stack.length}'),
+            onBack: _handleBack,
+          ),
       };
+    }
+
+    if (_offline && _tab != PhoneTab.downloads) {
+      return PhoneOfflineNoticePage(
+        currentTab: _tab,
+        onSelectTab: _selectTab,
+        onOpenDownloads: () => _selectTab(PhoneTab.downloads),
+      );
     }
 
     return switch (_tab) {
@@ -388,9 +448,12 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
           state: const PhoneSearchState(downloadBadge: 0),
           onSelectTab: _selectTab,
         ),
-      PhoneTab.downloads => PhoneDownloadsPage(
-          state: const PhoneDownloadsState(limitGb: 40),
-          onOpenSettings: _openSettings,
+      PhoneTab.downloads => PhoneDownloadsView(
+          networkMonitor: _networkMonitor,
+          onOpenSettings: () =>
+              _openSettings(section: PhoneSettingsSection.downloads),
+          onPlayTarget: (t, {art}) =>
+              _openPlayer(t, art: art, bypassWifiCheck: true),
           onGoLibrary: () => _selectTab(PhoneTab.library),
           onSelectTab: _selectTab,
         ),

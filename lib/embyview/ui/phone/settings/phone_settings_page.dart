@@ -8,6 +8,9 @@ import '../kit/phone_widgets.dart';
 
 enum PhoneMobileNetPolicy { original, wifiOnly }
 
+/// Optional anchor section that [PhoneSettingsPage] can scroll to on open.
+enum PhoneSettingsSection { top, downloads }
+
 /// Immutable state for [PhoneSettingsPage].
 @immutable
 class PhoneSettingsState {
@@ -41,10 +44,11 @@ class PhoneSettingsState {
 }
 
 /// Phone main settings page (both cinema and paper themes).
-class PhoneSettingsPage extends StatelessWidget {
+class PhoneSettingsPage extends StatefulWidget {
   const PhoneSettingsPage({
     super.key,
     required this.state,
+    this.initialSection,
     this.onBack,
     this.onSwitchUser,
     this.onThemeChanged,
@@ -58,6 +62,7 @@ class PhoneSettingsPage extends StatelessWidget {
   });
 
   final PhoneSettingsState state;
+  final PhoneSettingsSection? initialSection;
   final VoidCallback? onBack;
   final VoidCallback? onSwitchUser;
   final ValueChanged<ThemeMode>? onThemeChanged;
@@ -70,8 +75,51 @@ class PhoneSettingsPage extends StatelessWidget {
   final VoidCallback? onOpenAnki;
 
   @override
+  State<PhoneSettingsPage> createState() => _PhoneSettingsPageState();
+}
+
+class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
+  final _scrollController = ScrollController();
+  final _downloadsHeaderKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialSection == PhoneSettingsSection.downloads) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToDownloads());
+    }
+  }
+
+  @override
+  void didUpdateWidget(PhoneSettingsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialSection != widget.initialSection &&
+        widget.initialSection == PhoneSettingsSection.downloads) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToDownloads());
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollToDownloads() {
+    if (!mounted) return;
+    final ctx = _downloadsHeaderKey.currentContext;
+    if (ctx == null) return;
+    Scrollable.ensureVisible(
+      ctx,
+      alignment: 0.08,
+      duration: Duration.zero,
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
+    final state = widget.state;
     return ColoredBox(
       color: theme.bg,
       child: Stack(
@@ -79,6 +127,8 @@ class PhoneSettingsPage extends StatelessWidget {
         children: [
           const PhoneAmbient(),
           SingleChildScrollView(
+            key: const Key('ev_phone_settings_scroll'),
+            controller: _scrollController,
             padding: const EdgeInsets.only(bottom: 72),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -93,7 +143,7 @@ class PhoneSettingsPage extends StatelessWidget {
                         child: PhoneIconButton(
                           icon: EvIcons.left,
                           semanticLabel: '返回',
-                          onTap: onBack,
+                          onTap: widget.onBack,
                         ),
                       ),
                       Positioned(
@@ -109,7 +159,7 @@ class PhoneSettingsPage extends StatelessWidget {
                   children: [
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: onSwitchUser,
+                      onTap: widget.onSwitchUser,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                         child: Row(
@@ -140,7 +190,7 @@ class PhoneSettingsPage extends StatelessWidget {
                               label: '切换',
                               height: 36,
                               leading: EvIcon(EvIcons.users, size: 18, color: theme.ink, active: false),
-                              onTap: onSwitchUser,
+                              onTap: widget.onSwitchUser,
                             ),
                           ],
                         ),
@@ -159,7 +209,7 @@ class PhoneSettingsPage extends StatelessWidget {
                       (ThemeMode.automatic, '昼夜自动'),
                     ],
                     selected: state.themeMode,
-                    onChanged: onThemeChanged,
+                    onChanged: widget.onThemeChanged,
                   ),
                 ),
                 // Playback
@@ -170,48 +220,55 @@ class PhoneSettingsPage extends StatelessWidget {
                       icon: EvIcons.cell,
                       label: '移动网络播放',
                       value: state.mobileNetSummary,
-                      onTap: onOpenMobileNet,
+                      onTap: widget.onOpenMobileNet,
                     ),
                     _SettingsRow(
                       icon: EvIcons.next,
                       label: '跳过片头',
                       trailing: PhoneSwitch(
                         value: state.skipIntro,
-                        onChanged: onToggleSkipIntro,
+                        onChanged: widget.onToggleSkipIntro,
                       ),
                     ),
                     _SettingsRow(
                       icon: EvIcons.cc,
                       label: '默认字幕',
                       value: state.defaultSubtitle,
-                      onTap: onOpenDefaultSubtitle,
+                      onTap: widget.onOpenDefaultSubtitle,
                     ),
                   ],
                 ),
                 // Downloads
-                const PhoneListHeader(title: '下载', icon: EvIcons.download),
+                PhoneListHeader(
+                  key: _downloadsHeaderKey,
+                  title: '下载',
+                  icon: EvIcons.download,
+                ),
                 PhoneListCard(
                   children: [
                     _SettingsRow(
+                      key: const Key('ev_phone_settings_auto_delete'),
                       icon: EvIcons.trash,
                       label: '看完自动删除',
                       trailing: PhoneSwitch(
                         value: state.autoDeleteWatched,
-                        onChanged: onToggleAutoDelete,
+                        onChanged: widget.onToggleAutoDelete,
                       ),
                     ),
                     _SettingsRow(
+                      key: const Key('ev_phone_settings_storage_limit'),
                       icon: EvIcons.stack,
                       label: '空间上限',
                       value: state.storageLimit,
-                      onTap: onOpenStorageLimit,
+                      onTap: widget.onOpenStorageLimit,
                     ),
                     _SettingsRow(
+                      key: const Key('ev_phone_settings_wifi_only'),
                       icon: EvIcons.wifi,
                       label: '只用 Wi-Fi 下载',
                       trailing: PhoneSwitch(
                         value: state.wifiOnlyDownload,
-                        onChanged: onToggleWifiOnlyDownload,
+                        onChanged: widget.onToggleWifiOnlyDownload,
                       ),
                     ),
                   ],
@@ -243,7 +300,7 @@ class PhoneSettingsPage extends StatelessWidget {
                           ),
                         ],
                       ),
-                      onTap: onOpenAnki,
+                      onTap: widget.onOpenAnki,
                     ),
                   ],
                 ),
@@ -259,6 +316,7 @@ class PhoneSettingsPage extends StatelessWidget {
 
 class _SettingsRow extends StatelessWidget {
   const _SettingsRow({
+    super.key,
     required this.icon,
     required this.label,
     this.value,
@@ -538,6 +596,135 @@ class _MobileOptionCard extends StatelessWidget {
                 ),
             ],
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Download storage-limit subpage pushed from Settings -> 下载 -> 空间上限.
+class PhoneStorageLimitSettingsPage extends StatelessWidget {
+  const PhoneStorageLimitSettingsPage({
+    super.key,
+    required this.selectedLimitMb,
+    required this.usedSummary,
+    this.onBack,
+    this.onSelectLimitMb,
+  });
+
+  final int selectedLimitMb;
+  final String usedSummary;
+  final VoidCallback? onBack;
+  final ValueChanged<int>? onSelectLimitMb;
+
+  static const List<int> _presetsMb = [
+    0,
+    10240,
+    20480,
+    40960,
+    81920,
+    102400,
+  ];
+
+  static String _labelFor(int mb) {
+    if (mb <= 0) return '不限';
+    final gb = mb / 1024.0;
+    if ((gb - gb.roundToDouble()).abs() < 0.05) {
+      return '${gb.round()} GB';
+    }
+    return '${gb.toStringAsFixed(1)} GB';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    final options = <int>{..._presetsMb, selectedLimitMb}.toList()..sort();
+    return ColoredBox(
+      color: theme.bg,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const PhoneAmbient(),
+          SingleChildScrollView(
+            padding: const EdgeInsets.only(bottom: 72),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: 152,
+                  child: Stack(
+                    children: [
+                      Positioned(
+                        left: PhoneMetrics.topBarPaddingHorizontal,
+                        top: PhoneMetrics.topBarPaddingTop,
+                        child: PhoneIconButton(
+                          key: const Key('ev_phone_storage_limit_back'),
+                          icon: EvIcons.left,
+                          semanticLabel: '返回',
+                          onTap: onBack,
+                        ),
+                      ),
+                      Positioned(
+                        left: PhoneMetrics.pagePadding,
+                        top: 98,
+                        child: Text('空间上限', style: PhoneText.title(theme)),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    PhoneMetrics.pagePadding,
+                    0,
+                    PhoneMetrics.pagePadding,
+                    16,
+                  ),
+                  child: Text(
+                    usedSummary,
+                    style: PhoneText.meta(theme, size: 15),
+                  ),
+                ),
+                PhoneListCard(
+                  children: [
+                    for (final mb in options)
+                      GestureDetector(
+                        key: Key('ev_phone_storage_limit_$mb'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => onSelectLimitMb?.call(mb),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 56),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 12,
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    _labelFor(mb),
+                                    style: PhoneText.body(
+                                      theme,
+                                      size: 16,
+                                      weight: mb == selectedLimitMb
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
+                                      tabular: true,
+                                    ),
+                                  ),
+                                ),
+                                PhoneRadio(selected: mb == selectedLimitMb),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const PhoneBottomFade(height: 60),
         ],
       ),
     );

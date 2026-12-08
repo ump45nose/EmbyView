@@ -124,10 +124,11 @@ class _TabItem extends StatelessWidget {
     return Semantics(
       button: true,
       selected: false,
+      enabled: !dimmed,
       label: tab.label,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: onTap,
+        onTap: dimmed ? null : onTap,
         child: Opacity(
           opacity: dimmed ? 0.35 : 1.0,
           child: SizedBox(
@@ -227,6 +228,59 @@ class PhoneShellScaffold extends StatelessWidget {
               ),
             ),
           ?overlay,
+        ],
+      ),
+    );
+  }
+}
+
+/// Offline notice shown on non-download pages while the device has no network.
+/// Keeps the bottom tab bar mounted with non-download tabs dimmed & disabled.
+class PhoneOfflineNoticePage extends StatelessWidget {
+  const PhoneOfflineNoticePage({
+    super.key,
+    required this.currentTab,
+    required this.onOpenDownloads,
+    this.onSelectTab,
+  });
+
+  final PhoneTab currentTab;
+  final VoidCallback onOpenDownloads;
+  final ValueChanged<PhoneTab>? onSelectTab;
+
+  @override
+  Widget build(BuildContext context) {
+    return PhoneShellScaffold(
+      currentTab: currentTab,
+      onSelectTab: onSelectTab,
+      downloadBadge: 0,
+      offlineDim: true,
+      bottomFadeHeight: 0,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          const PhoneAmbient(),
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 260,
+            child: PhoneEmptyState(
+              key: const Key('ev_phone_offline_notice'),
+              illustration: EvIcons.illPlug,
+              illustrationSize: 96,
+              title: '当前处于离线模式',
+              message: '连上网络后可浏览片库，现在可以看已下载的影片',
+              actions: [
+                PhoneButton(
+                  key: const Key('ev_phone_offline_go_downloads'),
+                  label: '去看已下载',
+                  icon: EvIcons.download,
+                  style: PhoneButtonStyle.primary,
+                  onTap: onOpenDownloads,
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );

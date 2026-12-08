@@ -6,7 +6,9 @@ import 'package:flutter/widgets.dart';
 import '../../../contracts/media.dart';
 import '../../../contracts/preferences.dart';
 import '../../icons/ev_icons.dart';
+import '../downloads/phone_downloads_mapping.dart';
 import '../downloads/phone_downloads_page.dart';
+import '../downloads/phone_downloads_view.dart';
 import '../search/phone_search_page.dart';
 import '../settings/phone_settings_page.dart';
 import '../users/phone_users_page.dart';
@@ -116,60 +118,234 @@ PhoneSearchState _searchResultsState() {
   );
 }
 
-PhoneDownloadsState _downloadsState({required bool offline}) => PhoneDownloadsState(
-  offline: offline,
-  pendingSyncCount: offline ? 2 : 0,
-  usedGb: 18.4,
-  limitGb: 40,
-  segments: const [
-    PhoneStorageSegment(zone: PhoneStorageZone.tv, label: '剧集', gb: 9.6),
-    PhoneStorageSegment(zone: PhoneStorageZone.movie, label: '电影', gb: 6.2),
-    PhoneStorageSegment(zone: PhoneStorageZone.anime, label: '番剧', gb: 2.6),
-  ],
-  activeTasks: offline
-      ? const []
-      : [
-          PhoneDownloadTask(
-            id: '60736',
-            title: '绝命毒师 · S3:E6',
-            status: PhoneDownloadTaskStatus.active,
-            subtitle: '1.3 / 2.1 GB · 6.4 MB/s',
-            progress: 0.62,
-            thumb: _img('e', '60736'),
-          ),
-          PhoneDownloadTask(
-            id: '60737',
-            title: '绝命毒师 · S3:E7',
-            status: PhoneDownloadTaskStatus.waitingWifi,
-            subtitle: '等 Wi-Fi',
-            thumb: _img('e', '60737'),
-          ),
-          PhoneDownloadTask(
-            id: '20826',
-            title: '王者天下 · S1:E10',
-            status: PhoneDownloadTaskStatus.failed,
-            subtitle: '空间不足 · 差 1.1 GB',
-            thumb: _img('e', '20826'),
+class _PreviewDownloadsPort extends ChangeNotifier
+    implements PhoneDownloadsPort {
+  _PreviewDownloadsPort({
+    required this.offline,
+    required this.usedBytes,
+    required this.limitMb,
+    required this.zoneBytes,
+    required this.active,
+    required this.completed,
+  });
+
+  @override
+  final bool offline;
+  @override
+  final int usedBytes;
+  @override
+  final int limitMb;
+  @override
+  int get limitBytes => limitMb * 1024 * 1024;
+  @override
+  int? get deviceFreeBytes => null;
+  @override
+  final Map<PhoneStorageZone, int> zoneBytes;
+  @override
+  final List<PhoneDownloadEntryRecord> active;
+  @override
+  final List<PhoneDownloadGroupRecord> completed;
+  @override
+  int get pendingSyncCount => completed
+      .expand((g) => g.entries)
+      .where((e) => e.pendingSync)
+      .length;
+  @override
+  int get removeWatchedHours => 24;
+  @override
+  bool get wifiOnly => true;
+
+  @override
+  Future<String> download(PlayTarget target) async => '已加入下载';
+  @override
+  Future<String> enqueueWhenWifi(PlayTarget target) async =>
+      '已加入下载 · 连上 Wi-Fi 再下';
+  @override
+  Future<void> pause(String itemId) async {}
+  @override
+  Future<void> resume(String itemId) async {}
+  @override
+  Future<void> retry(String itemId) async {}
+  @override
+  Future<void> delete(String itemId) async {}
+  @override
+  Future<PlayTarget?> openDownloaded(String itemId) async => null;
+  @override
+  Future<void> setRemoveWatchedHours(int hours) async {}
+  @override
+  Future<void> setLimitMb(int mb) async {}
+  @override
+  Future<void> setWifiOnly(bool enabled) async {}
+}
+
+int _gb(double v) => (v * 1024 * 1024 * 1024).round();
+int _mb(double v) => (v * 1024 * 1024).round();
+
+PhoneDownloadsPort _downloadsPreviewPort({
+  required bool offline,
+  bool empty = false,
+}) {
+  if (empty) {
+    return _PreviewDownloadsPort(
+      offline: offline,
+      usedBytes: 0,
+      limitMb: 40 * 1024,
+      zoneBytes: const {},
+      active: const [],
+      completed: const [],
+    );
+  }
+  final tomorrow = DateTime(2026, 12, 8, 12);
+  return _PreviewDownloadsPort(
+    offline: offline,
+    usedBytes: _gb(18.4),
+    limitMb: 40 * 1024,
+    zoneBytes: {
+      PhoneStorageZone.tv: _gb(9.6),
+      PhoneStorageZone.movie: _gb(6.2),
+      PhoneStorageZone.anime: _gb(2.6),
+    },
+    active: [
+      PhoneDownloadEntryRecord(
+        itemId: '60736',
+        title: '日落',
+        seriesId: '60077',
+        seriesTitle: '绝命毒师',
+        seasonNumber: 3,
+        episodeNumber: 6,
+        zone: PhoneStorageZone.tv,
+        status: PhoneDownloadEntryStatus.downloading,
+        bytes: _gb(1.3),
+        totalBytes: _gb(2.1),
+        bytesPerSecond: _mb(6.4),
+        progress: 0.62,
+        thumbImage: _img('e', '60736'),
+      ),
+      PhoneDownloadEntryRecord(
+        itemId: '60737',
+        title: '一分钟',
+        seriesId: '60077',
+        seriesTitle: '绝命毒师',
+        seasonNumber: 3,
+        episodeNumber: 7,
+        zone: PhoneStorageZone.tv,
+        status: PhoneDownloadEntryStatus.waitingWifi,
+        bytes: 0,
+        totalBytes: _gb(2.0),
+        thumbImage: _img('e', '60737'),
+      ),
+      PhoneDownloadEntryRecord(
+        itemId: '20826',
+        title: '第 10 集',
+        seriesId: '20729',
+        seriesTitle: '王者天下',
+        seasonNumber: 1,
+        episodeNumber: 10,
+        zone: PhoneStorageZone.anime,
+        status: PhoneDownloadEntryStatus.failed,
+        bytes: 0,
+        totalBytes: _gb(1.5),
+        shortfallBytes: _gb(1.1),
+        thumbImage: _img('e', '20826'),
+      ),
+    ],
+    completed: [
+      PhoneDownloadGroupRecord(
+        id: '22749',
+        title: '盗梦空间',
+        entries: [
+          PhoneDownloadEntryRecord(
+            itemId: '22749',
+            title: '盗梦空间',
+            zone: PhoneStorageZone.movie,
+            status: PhoneDownloadEntryStatus.complete,
+            bytes: _gb(14.2),
+            card: _card('22749', '盗梦空间', MediaKind.movie),
+            subtitleLanguages: const ['chi', 'eng'],
+            deleteAt: tomorrow,
+            pendingSync: offline,
+            position: const Duration(hours: 1, minutes: 12, seconds: 40),
           ),
         ],
-  downloaded: [
-    PhoneDownloadedItem(
-      card: _card('22749', '盗梦空间', MediaKind.movie),
-      subtitle: offline ? '看到 1:12:40 · 待回写' : '14.2 GB · 中 / 英字幕',
-      statusChip: offline ? null : '看完 · 明天删',
-      pendingSync: offline,
-    ),
-    PhoneDownloadedItem(
-      card: _card('60077', '绝命毒师', MediaKind.series),
-      subtitle: offline ? 'S3:E5 看到 22:10 · 待回写' : '3 集 · 5.6 GB',
-    ),
-    if (offline)
-      PhoneDownloadedItem(
-        card: _card('20729', '王者天下', MediaKind.series),
-        subtitle: '2 集 · 2.6 GB',
       ),
-  ],
-);
+      PhoneDownloadGroupRecord(
+        id: '60077',
+        title: '绝命毒师',
+        entries: [
+          PhoneDownloadEntryRecord(
+            itemId: '60733',
+            title: '第 3 集',
+            seriesId: '60077',
+            seriesTitle: '绝命毒师',
+            seasonNumber: 3,
+            episodeNumber: 3,
+            zone: PhoneStorageZone.tv,
+            status: PhoneDownloadEntryStatus.complete,
+            bytes: _gb(1.8),
+            card: _card('60077', '绝命毒师', MediaKind.series),
+          ),
+          PhoneDownloadEntryRecord(
+            itemId: '60734',
+            title: '绿灯',
+            seriesId: '60077',
+            seriesTitle: '绝命毒师',
+            seasonNumber: 3,
+            episodeNumber: 4,
+            zone: PhoneStorageZone.tv,
+            status: PhoneDownloadEntryStatus.complete,
+            bytes: _gb(1.9),
+            card: _card('60077', '绝命毒师', MediaKind.series),
+          ),
+          PhoneDownloadEntryRecord(
+            itemId: '60735',
+            title: '重操旧业',
+            seriesId: '60077',
+            seriesTitle: '绝命毒师',
+            seasonNumber: 3,
+            episodeNumber: 5,
+            zone: PhoneStorageZone.tv,
+            status: PhoneDownloadEntryStatus.complete,
+            bytes: _gb(1.9),
+            card: _card('60077', '绝命毒师', MediaKind.series),
+            pendingSync: offline,
+            position: const Duration(minutes: 22, seconds: 10),
+          ),
+        ],
+      ),
+      if (offline)
+        PhoneDownloadGroupRecord(
+          id: '20729',
+          title: '王者天下',
+          entries: [
+            PhoneDownloadEntryRecord(
+              itemId: '20729_1',
+              title: '第 1 集',
+              seriesId: '20729',
+              seriesTitle: '王者天下',
+              seasonNumber: 1,
+              episodeNumber: 1,
+              zone: PhoneStorageZone.anime,
+              status: PhoneDownloadEntryStatus.complete,
+              bytes: _gb(1.3),
+              card: _card('20729', '王者天下', MediaKind.series),
+            ),
+            PhoneDownloadEntryRecord(
+              itemId: '20729_2',
+              title: '第 2 集',
+              seriesId: '20729',
+              seriesTitle: '王者天下',
+              seasonNumber: 1,
+              episodeNumber: 2,
+              zone: PhoneStorageZone.anime,
+              status: PhoneDownloadEntryStatus.complete,
+              bytes: _gb(1.3),
+              card: _card('20729', '王者天下', MediaKind.series),
+            ),
+          ],
+        ),
+    ],
+  );
+}
 
 /// Registers all W1.3 preview states (search / settings / downloads / users).
 void registerW13MorePreviews() {
@@ -220,21 +396,30 @@ void registerW13MorePreviews() {
     ),
   );
 
-  // Downloads
+  // Downloads (wired through PhoneDownloadsView + mapPhoneDownloadsState)
   registerPhonePreview(
     'downloads',
     'default',
-    (_) => PhoneDownloadsPage(state: _downloadsState(offline: false)),
+    (_) => PhoneDownloadsView(
+      port: _downloadsPreviewPort(offline: false),
+      now: () => DateTime(2026, 12, 7, 12),
+    ),
   );
   registerPhonePreview(
     'downloads',
     'offline',
-    (_) => PhoneDownloadsPage(state: _downloadsState(offline: true)),
+    (_) => PhoneDownloadsView(
+      port: _downloadsPreviewPort(offline: true),
+      now: () => DateTime(2026, 12, 7, 12),
+    ),
   );
   registerPhonePreview(
     'downloads',
     'empty',
-    (_) => const PhoneDownloadsPage(state: PhoneDownloadsState(limitGb: 40)),
+    (_) => PhoneDownloadsView(
+      port: _downloadsPreviewPort(offline: false, empty: true),
+      now: () => DateTime(2026, 12, 7, 12),
+    ),
   );
 
   // Users

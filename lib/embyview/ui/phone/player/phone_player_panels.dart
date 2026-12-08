@@ -65,6 +65,7 @@ class PhonePlayerTracksPanel extends StatefulWidget {
     this.overlayEnabled = false,
     this.overlayLabel = '叠加外语',
     this.showSearchEntry = true,
+    this.offline = false,
     this.defaultSearchQuery = '',
     this.searchPending = false,
     this.searchError,
@@ -90,6 +91,7 @@ class PhonePlayerTracksPanel extends StatefulWidget {
   final bool overlayEnabled;
   final String overlayLabel;
   final bool showSearchEntry;
+  final bool offline;
   final String defaultSearchQuery;
   final bool searchPending;
   final String? searchError;
@@ -217,7 +219,9 @@ class _PhonePlayerTracksPanelState extends State<PhonePlayerTracksPanel> {
               : _buildAudioList(context),
         ),
         if (_tab == PhoneTracksTab.subtitles &&
-            (widget.showOverlayToggle || widget.showSearchEntry)) ...[
+            (widget.showOverlayToggle ||
+                (!widget.offline && widget.showSearchEntry) ||
+                widget.offline)) ...[
           Container(
             height: 1,
             color: const Color.fromRGBO(255, 255, 255, 0.10),
@@ -254,7 +258,7 @@ class _PhonePlayerTracksPanelState extends State<PhonePlayerTracksPanel> {
                 ),
               ),
             ),
-          if (widget.showSearchEntry)
+          if (!widget.offline && widget.showSearchEntry)
             GestureDetector(
               key: const Key('phone_tracks_search_entry'),
               behavior: HitTestBehavior.opaque,
@@ -287,6 +291,31 @@ class _PhonePlayerTracksPanelState extends State<PhonePlayerTracksPanel> {
                     ),
                   ],
                 ),
+              ),
+            ),
+          if (widget.offline)
+            Padding(
+              key: const Key('phone_tracks_offline_notice'),
+              padding: const EdgeInsets.fromLTRB(4, 12, 4, 2),
+              child: Row(
+                children: [
+                  const EvIcon(
+                    EvIcons.airplane,
+                    size: 18,
+                    color: Color(0xFFFF9F0A),
+                    forcePaper: false,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '离线不可用：AI 翻译、搜索字幕',
+                      style: theme.bodyStyle(
+                        14,
+                        color: const Color.fromRGBO(235, 235, 245, 0.60),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
         ],
@@ -345,7 +374,7 @@ class _PhonePlayerTracksPanelState extends State<PhonePlayerTracksPanel> {
                     : null,
             onTap: () => widget.onSelectSubtitle?.call(row.id),
           ),
-        if (widget.aiRow != null)
+        if (!widget.offline && widget.aiRow != null)
           _TrackRowWidget(
             key: const Key('phone_sub_row_ai'),
             selected: widget.aiRow!.selected,
@@ -805,6 +834,7 @@ class PhonePlayerMorePanel extends StatefulWidget {
     this.personError,
     required this.versions,
     this.selectedVersionId,
+    this.offline = false,
     this.onLoadEpisodes,
     this.onSelectSeason,
     this.onPlayEpisode,
@@ -838,6 +868,7 @@ class PhonePlayerMorePanel extends StatefulWidget {
   final String? personError;
   final List<MediaVersion> versions;
   final String? selectedVersionId;
+  final bool offline;
   final VoidCallback? onLoadEpisodes;
   final ValueChanged<int>? onSelectSeason;
   final ValueChanged<EpisodeCard>? onPlayEpisode;
@@ -1011,7 +1042,7 @@ class _PhonePlayerMorePanelState extends State<PhonePlayerMorePanel> {
           child: ListView(
             padding: EdgeInsets.zero,
             children: [
-              if (widget.hasEpisodes)
+              if (widget.hasEpisodes && (!widget.offline || widget.episodes.isNotEmpty))
                 row(
                   key: const Key('phone_more_episodes'),
                   icon: EvIcons.eps,
@@ -1026,12 +1057,13 @@ class _PhonePlayerMorePanelState extends State<PhonePlayerMorePanel> {
                   value: '${widget.chapters.length}',
                   onTap: () => _go(PhoneMoreSection.chapters),
                 ),
-              row(
-                key: const Key('phone_more_cast'),
-                icon: EvIcons.users,
-                label: '演职员',
-                onTap: () => _go(PhoneMoreSection.cast),
-              ),
+              if (!widget.offline)
+                row(
+                  key: const Key('phone_more_cast'),
+                  icon: EvIcons.users,
+                  label: '演职员',
+                  onTap: () => _go(PhoneMoreSection.cast),
+                ),
               row(
                 key: const Key('phone_more_speed'),
                 icon: EvIcons.speed,
@@ -1046,18 +1078,49 @@ class _PhonePlayerMorePanelState extends State<PhonePlayerMorePanel> {
                 chevron: false,
                 onTap: () => widget.onFromBeginning?.call(),
               ),
-              row(
-                key: const Key('phone_more_versions'),
-                icon: EvIcons.film,
-                label: '版本',
-                value: widget.versions.length > 1
-                    ? '${widget.versions.length} 个'
-                    : null,
-                onTap: () => _go(PhoneMoreSection.versions),
-              ),
+              if (!widget.offline || widget.versions.length > 1)
+                row(
+                  key: const Key('phone_more_versions'),
+                  icon: EvIcons.film,
+                  label: '版本',
+                  value: widget.versions.length > 1
+                      ? '${widget.versions.length} 个'
+                      : null,
+                  onTap: () => _go(PhoneMoreSection.versions),
+                ),
             ],
           ),
         ),
+        if (widget.offline) ...[
+          Container(
+            height: 1,
+            color: const Color.fromRGBO(255, 255, 255, 0.10),
+          ),
+          Padding(
+            key: const Key('phone_more_offline_notice'),
+            padding: const EdgeInsets.fromLTRB(4, 12, 4, 2),
+            child: Row(
+              children: [
+                const EvIcon(
+                  EvIcons.airplane,
+                  size: 18,
+                  color: Color(0xFFFF9F0A),
+                  forcePaper: false,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '离线不可用：演职员',
+                    style: theme.bodyStyle(
+                      14,
+                      color: const Color.fromRGBO(235, 235, 245, 0.60),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
