@@ -11,6 +11,7 @@ import 'package:moonfin/data/offline/offline_stub_apis.dart';
 import 'package:moonfin/data/repositories/offline_repository.dart';
 import 'package:moonfin/data/services/pending_rating_store.dart';
 import 'package:moonfin/data/services/sync_service.dart';
+import 'package:moonfin/embyview/downloads/scoped_offline_repository.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -49,8 +50,7 @@ void main() {
       expect(all.singleWhere((e) => e.itemId == 'b').likes, isTrue);
     });
 
-    test('the same item id on another server stays a separate entry',
-        () async {
+    test('the same item id on another server stays a separate entry', () async {
       await store.put(
         const PendingRating(serverId: 's1', itemId: 'a', rating: 2),
       );
@@ -105,23 +105,36 @@ void main() {
       await db.close();
     });
 
-    test('a numeric rating is queued and lands in the stored user data',
-        () async {
-      await api.updateNumericUserRating('m1', rating: 8.5);
+    test(
+      'a numeric rating is queued and lands in the stored user data',
+      () async {
+        await api.updateNumericUserRating('m1', rating: 8.5);
 
-      final entry = store.all.single;
-      expect(entry.serverId, 'server-1');
-      expect(entry.rating, 8.5);
+        final entry = store.all.single;
+        expect(entry.serverId, 'server-1');
+        expect(entry.rating, 8.5);
 
-      final row = await repo.getItem('m1');
-      final userData =
-          (jsonDecode(row!.metadataJson) as Map)['UserData'] as Map;
-      expect(userData['Rating'], 8.5);
-      expect(
-        userData.containsKey('Likes'),
-        isFalse,
-        reason: 'a stale thumb would contradict the new score',
+        final row = await repo.getItem('m1');
+        final userData =
+            (jsonDecode(row!.metadataJson) as Map)['UserData'] as Map;
+        expect(userData['Rating'], 8.5);
+        expect(
+          userData.containsKey('Likes'),
+          isFalse,
+          reason: 'a stale thumb would contradict the new score',
+        );
+      },
+    );
+
+    test('phone offline rating captures the session owner', () async {
+      final phoneApi = OfflineUserLibraryApi(
+        catalog,
+        pendingRatings: store,
+        offlineRepo: repo,
+        userId: 'A',
       );
+      await phoneApi.updateNumericUserRating('m1', rating: 8.5);
+      expect(store.all.single.userId, 'A');
     });
 
     test('clearing removes both the score and the thumb locally', () async {
@@ -135,17 +148,18 @@ void main() {
       expect(userData.containsKey('Likes'), isFalse);
     });
 
-    test('an item outside the catalog still fails like any offline call',
-        () async {
-      await expectLater(
-        api.updateUserRating('missing', likes: true),
-        throwsA(anything),
-      );
-      expect(store.all, isEmpty);
-    });
+    test(
+      'an item outside the catalog still fails like any offline call',
+      () async {
+        await expectLater(
+          api.updateUserRating('missing', likes: true),
+          throwsA(anything),
+        );
+        expect(store.all, isEmpty);
+      },
+    );
 
-    test('a reader position lands on the row for the reconnect sync',
-        () async {
+    test('a reader position lands on the row for the reconnect sync', () async {
       await api.updatePlayedPosition('m1', positionTicks: 30000);
 
       final row = await repo.getItem('m1');
@@ -196,9 +210,83 @@ void main() {
       expect(result.synced, 2);
       expect(result.failed, 0);
       verifyNever(() => userLibrary.deleteUserRating(any()));
-      expect(store.all.single.serverId, 's2',
-          reason: 'the other server waits for its own reconnect');
+      expect(
+        store.all.single.serverId,
+        's2',
+        reason: 'the other server waits for its own reconnect',
+      );
     });
+
+    test(
+      'phone account replay is isolated and legacy belongs to first login',
+      () async {
+        await store.put(
+          const PendingRating(serverId: 's1', itemId: 'legacy', likes: true),
+        );
+        await store.put(
+          const PendingRating(serverId: 's2', itemId: 'legacy', likes: false),
+        );
+        await store.claimLegacy('s1', 'A');
+        await store.put(
+          const PendingRating(
+            serverId: 's1',
+            itemId: 'same',
+            userId: 'A',
+            rating: 7,
+          ),
+        );
+        await store.claimLegacy('s1', 'B');
+        await store.put(
+          const PendingRating(
+            serverId: 's1',
+            itemId: 'same',
+            userId: 'B',
+            rating: 3,
+          ),
+        );
+        expect(
+          store.all
+              .singleWhere((e) => e.serverId == 's1' && e.itemId == 'legacy')
+              .userId,
+          'A',
+        );
+        expect(store.all.singleWhere((e) => e.serverId == 's2').userId, isNull);
+        final b = _MockClient();
+        when(() => b.userId).thenReturn('B');
+        when(() => b.userLibraryApi).thenReturn(userLibrary);
+        when(() => userLibrary.updateNumericUserRating('same', rating: 3))
+            .thenAnswer((_) async {});
+        SyncService.openPhoneWrites(
+          b,
+          repository: PhoneOfflineRepository(db, 's1', userId: 'B'),
+        );
+        expect((await sync.syncPendingRatings(b, serverId: 's1')).synced, 1);
+        verifyNever(
+          () => userLibrary.updateNumericUserRating('same', rating: 7),
+        );
+        verifyNever(() => userLibrary.updateUserRating('legacy', likes: true));
+        expect(store.all.where((e) => e.userId == 'A'), hasLength(2));
+
+        when(() => client.userId).thenReturn('A');
+        when(() => userLibrary.updateNumericUserRating('same', rating: 7))
+            .thenAnswer((_) async {});
+        when(() => userLibrary.updateUserRating('legacy', likes: true))
+            .thenAnswer((_) async {});
+        SyncService.openPhoneWrites(
+          client,
+          repository: PhoneOfflineRepository(db, 's1', userId: 'A'),
+        );
+        expect(
+          (await sync.syncPendingRatings(client, serverId: 's1')).synced,
+          2,
+        );
+        verify(() => userLibrary.updateNumericUserRating('same', rating: 7))
+            .called(1);
+        verify(() => userLibrary.updateUserRating('legacy', likes: true))
+            .called(1);
+        expect(store.all.single.serverId, 's2');
+      },
+    );
 
     test('a failed push keeps its entry for the next reconnect', () async {
       await store.put(

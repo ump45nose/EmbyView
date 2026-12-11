@@ -1,0 +1,1472 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:background_downloader/background_downloader.dart' as bgd;
+import 'package:dio/dio.dart';
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+import 'package:jellyfin_preference/jellyfin_preference.dart';
+import 'package:mocktail/mocktail.dart';
+import 'package:moonfin/data/database/offline_database.dart';
+import 'package:moonfin/data/models/aggregated_item.dart';
+import 'package:moonfin/data/repositories/offline_repository.dart';
+import 'package:moonfin/data/services/background_download_coordinator.dart';
+import 'package:moonfin/data/services/download_notification_service.dart';
+import 'package:moonfin/data/services/download_service.dart';
+import 'package:moonfin/data/services/storage_path_service.dart';
+import 'package:moonfin/data/services/sync_service.dart';
+import 'package:moonfin/embyview/downloads/phone_transfer_hook.dart';
+import 'package:moonfin/embyview/downloads/download_source.dart';
+import 'package:moonfin/embyview/subtitles/subtitle_service.dart';
+import 'package:moonfin/embyview/downloads/scoped_offline_repository.dart';
+import 'package:moonfin/embyview/downloads/segmented_transfer.dart';
+import 'package:playback_core/playback_core.dart';
+import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
+import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
+import 'package:moonfin/preference/user_preferences.dart';
+import 'package:server_core/server_core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _Client extends Mock implements MediaServerClient {}
+
+class _Items extends Mock implements ItemsApi {}
+
+class _Hook extends Mock implements PhoneTransferHook {}
+
+class _Resolver extends Mock implements PhoneDownloadSourceResolver {}
+
+class _Subtitles extends Mock implements AccountSubtitles {}
+
+class _FallbackHook extends PhoneTransferHook {
+  _FallbackHook(
+    PhoneDownloadSourceResolver resolver,
+    AccountSubtitles subtitles,
+  ) : super(resolver: resolver, subtitles: subtitles, isAnime: (_) => false);
+  final waiting = Completer<void>();
+  @override
+  Future<void> waitForNetwork(String id, CancelToken token) {
+    if (isTransferPaused(id) && !waiting.isCompleted) waiting.complete();
+    return super.waitForNetwork(id, token);
+  }
+}
+
+class _Sync extends Mock implements SyncService {}
+
+class _Network implements PhoneNetworkMonitor {
+  final events = StreamController<PhoneNetworkKind>.broadcast(sync: true);
+  @override
+  Future<PhoneNetworkKind> currentNetwork() async => PhoneNetworkKind.wifi;
+  @override
+  Stream<PhoneNetworkKind> get onNetworkChanged => events.stream;
+}
+
+class _Notifications extends Mock implements DownloadNotificationService {
+  final finished = Completer<void>();
+  @override
+  Future<void> requestPermissionIfNeeded() async {}
+  @override
+  Future<void> dismiss() async {}
+  @override
+  Future<void> showProgress({
+    required String itemName,
+    required double progress,
+    int batchTotal = 0,
+    int batchCompleted = 0,
+  }) async {}
+  @override
+  Future<void> showError({
+    required String itemName,
+    required String error,
+    bool transfersRemain = false,
+  }) async {}
+  @override
+  Future<void> showComplete({
+    required String itemName,
+    int batchTotal = 0,
+    String? batchSeries,
+  }) async {
+    if (!finished.isCompleted) finished.complete();
+  }
+}
+
+class _Storage extends StoragePathService {
+  _Storage(this.root);
+  final Directory root;
+  @override
+  Future<Directory> getOfflineRoot() async => root;
+  @override
+  Future<Directory> getImageCacheDir() async => root;
+  @override
+  Future<bool> isOnRemovableStorage(String path) async => false;
+}
+
+class _Coordinator extends BackgroundDownloadCoordinator {
+  _Coordinator(UserPreferences prefs) : super(prefs);
+  late void Function(bgd.TaskStatusUpdate) status;
+  late void Function(bgd.TaskProgressUpdate) progress;
+  @override
+  Future<void> ensureInitialized() async {}
+  @override
+  Future<void> configureMaximumConcurrentDownloads() async {}
+  @override
+  void attach({
+    required void Function(bgd.TaskStatusUpdate) statusHandler,
+    required void Function(bgd.TaskProgressUpdate) progressHandler,
+  }) {
+    status = statusHandler;
+    progress = progressHandler;
+  }
+}
+
+// Exercise the real plugin Dart API and native method calls without a device
+// or persistent plugin files outside the test workspace.
+class _PluginStorage extends Mock implements bgd.PersistentStorage {
+  final records = <String, bgd.TaskRecord>{};
+  bgd.ResumeData? resumeData;
+  bool failReads = false;
+  @override
+  Future<void> initialize() async {}
+  @override
+  Future<List<bgd.TaskRecord>> retrieveAllTaskRecords() async =>
+      records.values.toList();
+  @override
+  Future<bgd.TaskRecord?> retrieveTaskRecord(String id) async {
+    if (failReads) throw StateError('native database temporarily unavailable');
+    return records[id];
+  }
+
+  @override
+  Future<void> storeTaskRecord(bgd.TaskRecord record) async {
+    records[record.task.taskId] = record;
+  }
+
+  @override
+  Future<void> removeTaskRecord(String? id) async {
+    records.remove(id);
+  }
+
+  @override
+  Future<List<bgd.Task>> retrieveAllPausedTasks() async => [];
+  @override
+  Future<bgd.Task?> retrievePausedTask(String id) async => null;
+  @override
+  Future<void> removePausedTask(String? id) async {}
+  @override
+  Future<bgd.ResumeData?> retrieveResumeData(String id) async => resumeData;
+  @override
+  Future<void> storeResumeData(bgd.ResumeData data) async {
+    resumeData = data;
+  }
+
+  @override
+  Future<void> removeResumeData(String? id) async {
+    resumeData = null;
+  }
+
+  @override
+  Future<void> storePausedTask(bgd.Task task) async {}
+}
+
+class _Repository extends PhoneOfflineRepository {
+  _Repository(super.db, super.serverId);
+  Completer<void>? registering, allowRegistration;
+  @override
+  Future<void> setLocalFilePath(String id, String path, {int? fileSize}) async {
+    if (fileSize != null && fileSize > 0 && registering != null) {
+      registering!.complete();
+      await allowRegistration!.future;
+    }
+    await super.setLocalFilePath(id, path, fileSize: fileSize);
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const native = MethodChannel('com.bbflight.background_downloader');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final pluginStorage = _PluginStorage();
+  final calls = <MethodCall>[];
+  final tasks = <String, bgd.Task>{};
+  const mediaBytes = [0x1a, 0x45, 0xdf, 0xa3];
+  late Directory root;
+  late OfflineDatabase db;
+  late _Repository repo;
+  late DownloadService service;
+  late _Coordinator coordinator;
+  late _Notifications notifications;
+  late _Client client;
+  late UserPreferences prefs;
+  late Completer<bgd.Task> enqueued;
+  Completer<void>? pauseEntered, allowPause;
+  int failedPauses = 0;
+  bool throwPause = false;
+  const raw = {
+    'Id': 'ep',
+    'Type': 'Movie',
+    'MediaType': 'Video',
+    'Name': 'Fixture',
+    'MediaSources': [
+      {'Id': 'source', 'Container': 'mkv', 'Size': 4},
+    ],
+  };
+
+  setUpAll(() async {
+    registerFallbackValue(
+      AggregatedItem(id: 'fallback', serverId: 's', rawData: {}),
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('dev.fluttercommunity.plus/connectivity'),
+      (_) async => ['wifi'],
+    );
+    bgd.FileDownloader(persistentStorage: pluginStorage);
+    await bgd.FileDownloader().ready;
+  });
+
+  setUp(() async {
+    root = await Directory.current.createTemp('.phone-network-');
+    db = OfflineDatabase(NativeDatabase.memory());
+    repo = _Repository(db, 's');
+    SharedPreferences.setMockInitialValues({});
+    final store = PreferenceStore();
+    await store.init();
+    prefs = UserPreferences(store);
+    await prefs.set(UserPreferences.downloadWifiOnly, false);
+    client = _Client();
+    final items = _Items(), hook = _Hook();
+    when(() => client.itemsApi).thenReturn(items);
+    when(() => client.serverType).thenReturn(ServerType.emby);
+    when(() => client.baseUrl).thenReturn('https://fixture.test');
+    when(() => client.accessToken).thenReturn('fixture');
+    when(() => items.getItem('ep', fields: any(named: 'fields')))
+        .thenAnswer((_) async => Map.of(raw));
+    when(() => items.getMediaSegments('ep')).thenAnswer((_) async => []);
+    when(() => hook.prepare(any(), any())).thenAnswer((_) async => null);
+    when(() => hook.isPaused(any())).thenReturn(false);
+    when(() => hook.isTransferPaused(any())).thenReturn(false);
+    coordinator = _Coordinator(prefs);
+    GetIt.instance.registerSingleton<UserPreferences>(prefs);
+    GetIt.instance.registerSingleton<OfflineRepository>(repo);
+    GetIt.instance.registerSingleton<StoragePathService>(_Storage(root));
+    GetIt.instance.registerSingleton<BackgroundDownloadCoordinator>(
+      coordinator,
+    );
+    enqueued = Completer<bgd.Task>();
+    pauseEntered = allowPause = null;
+    calls.clear();
+    tasks.clear();
+    pluginStorage.records.clear();
+    pluginStorage.resumeData = null;
+    pluginStorage.failReads = false;
+    failedPauses = 0;
+    throwPause = false;
+    bgd.FileDownloader().isConnected = true;
+    bgd.FileDownloader().isWiFi = true;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (_) async => root.path,
+    );
+    messenger.setMockMethodCallHandler(native, (call) async {
+      calls.add(call);
+      switch (call.method) {
+        case 'enqueue':
+          final task = bgd.Task.createFromJsonString(
+            (call.arguments as List).first as String,
+          );
+          tasks[task.taskId] = task;
+          if (!enqueued.isCompleted) enqueued.complete(task);
+          return true;
+        case 'taskForId':
+          final task = tasks[call.arguments];
+          return task == null ? null : jsonEncode(task.toJson());
+        case 'allTasks':
+          return tasks.values
+              .where((t) => call.arguments == null || t.group == call.arguments)
+              .map((t) => jsonEncode(t.toJson()))
+              .toList();
+        case 'pause':
+          if (failedPauses > 0) {
+            failedPauses--;
+            if (throwPause) throw PlatformException(code: 'pause-unavailable');
+            return false;
+          }
+          if (pauseEntered?.isCompleted == false) pauseEntered!.complete();
+          await allowPause?.future;
+          return true;
+        case 'cancelTasksWithIds':
+          return true;
+      }
+      return null;
+    });
+    notifications = _Notifications();
+    service = DownloadService(client, notifications)
+      ..installPhoneTransfer(repo, hook);
+    bgd.FileDownloader().unregisterCallbacks(
+      group: BackgroundDownloadCoordinator.mediaGroup,
+    );
+    bgd.FileDownloader().registerCallbacks(
+      group: BackgroundDownloadCoordinator.mediaGroup,
+      taskStatusCallback: coordinator.status,
+      taskProgressCallback: coordinator.progress,
+    );
+  });
+
+  tearDown(() async {
+    if (service.activeDownloads.values.any((p) => p.isComplete)) {
+      await notifications.finished.future.timeout(const Duration(seconds: 3));
+    }
+    service.dispose();
+    await Future<void>.delayed(Duration.zero);
+    await GetIt.instance.reset();
+    await db.close();
+    await root.delete(recursive: true);
+  });
+
+  Future<void> emitNative(
+    String method,
+    bgd.Task task,
+    List<Object?> data,
+  ) async {
+    final reply = Completer<void>();
+    await messenger.handlePlatformMessage(
+      'com.bbflight.background_downloader.background',
+      const StandardMethodCodec().encodeMethodCall(
+        MethodCall(method, [jsonEncode(task.toJson()), ...data]),
+      ),
+      (result) {
+        try {
+          const StandardMethodCodec().decodeEnvelope(result!);
+          reply.complete();
+        } catch (error, stack) {
+          reply.completeError(error, stack);
+        }
+      },
+    );
+    await reply.future;
+  }
+
+  Future<void> emitStatus(
+    bgd.Task task,
+    bgd.TaskStatus status, {
+    int start = 0,
+  }) => emitNative('statusUpdate', task, [
+    status.index,
+    null,
+    {'content-range': 'bytes $start-4095/4096'},
+    206,
+    null,
+    null,
+  ]);
+  Future<void> publishNative(bgd.Task task, List<int> bytes) async {
+    final file = File(await task.filePath());
+    await file.parent.create(recursive: true);
+    final staged = File('${file.path}.writer');
+    await staged.writeAsBytes(bytes);
+    staged.renameSync(file.path);
+  }
+
+  Future<void> finish(bgd.Task task, {void Function()? beforeCallback}) async {
+    await publishNative(task, mediaBytes);
+    beforeCallback?.call();
+    await emitStatus(task, bgd.TaskStatus.complete);
+  }
+
+  Future<void> pumpEvents() =>
+      Future<void>.delayed(const Duration(milliseconds: 40));
+  List<MethodCall> mutations() => calls
+      .where((c) => ['pause', 'cancelTasksWithIds'].contains(c.method))
+      .toList();
+
+  for (final timing in [
+    'before callback',
+    'after callback',
+    'registering file',
+    'after complete',
+  ]) {
+    test('disconnect $timing keeps complete native file and row', () async {
+      if (timing == 'registering file') {
+        repo.registering = Completer<void>();
+        repo.allowRegistration = Completer<void>();
+      }
+      final run = service.downloadItem(
+        AggregatedItem(id: 'ep', serverId: 's', rawData: raw),
+      );
+      final task = await enqueued.future;
+      coordinator.status(bgd.TaskStatusUpdate(task, bgd.TaskStatus.running));
+      calls.clear();
+      await finish(
+        task,
+        beforeCallback: timing == 'before callback'
+            ? () => service.setPhoneNetworkBlocked('ep', true)
+            : null,
+      );
+      if (timing == 'after callback')
+        service.setPhoneNetworkBlocked('ep', true);
+      if (timing == 'registering file') {
+        await repo.registering!.future;
+        service.setPhoneNetworkBlocked('ep', true);
+        repo.allowRegistration!.complete();
+      }
+      await run;
+      if (timing == 'after complete')
+        service.setPhoneNetworkBlocked('ep', true);
+      await pumpEvents();
+      final row = (await repo.getItem('ep'))!;
+      expect(row.downloadStatus, 2);
+      expect(await File(row.localFilePath!).readAsBytes(), mediaBytes);
+      expect(mutations(), isEmpty);
+    });
+  }
+
+  test(
+    'reconnect during pending native pause resumes only after paused callback',
+    () async {
+      final run = service.downloadItem(
+        AggregatedItem(id: 'ep', serverId: 's', rawData: raw),
+      );
+      final task = await enqueued.future;
+      coordinator.status(bgd.TaskStatusUpdate(task, bgd.TaskStatus.running));
+      pauseEntered = Completer<void>();
+      allowPause = Completer<void>();
+      service.setPhoneNetworkBlocked('ep', true);
+      await pauseEntered!.future;
+      service.setPhoneNetworkBlocked('ep', false);
+      allowPause!.complete();
+      await pumpEvents();
+      expect(calls.where((c) => c.method == 'enqueue').length, 1);
+      pluginStorage.resumeData = bgd.ResumeData(
+        task,
+        'partial-fixture',
+        2,
+        'etag',
+      );
+      coordinator.status(bgd.TaskStatusUpdate(task, bgd.TaskStatus.paused));
+      await pumpEvents();
+      final resumed = calls.where((c) => c.method == 'enqueue').toList();
+      expect(resumed.length, 2);
+      expect((resumed.last.arguments as List)[3], 2);
+      expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
+      await finish(task);
+      await run;
+    },
+  );
+
+  test(
+    'recovery never cancels completed or validated finalizing native workers',
+    () async {
+      for (final status in [1, 2]) {
+        final file = File('${root.path}/$status.mkv');
+        await file.writeAsBytes(mediaBytes);
+        final task = bgd.DownloadTask(
+          taskId: 'done-$status',
+          url: 'https://fixture.test/file',
+          baseDirectory: bgd.BaseDirectory.root,
+          directory: root.path.substring(1),
+          filename: '$status.mkv',
+          group: BackgroundDownloadCoordinator.mediaGroup,
+          metaData: jsonEncode({
+            'itemId': 'done-$status',
+            'EmbyViewJobGeneration': 1,
+            'EmbyViewJobServerId': 's',
+          }),
+        );
+        tasks[task.taskId] = task;
+        pluginStorage.records[task.taskId] = bgd.TaskRecord(
+          task,
+          status == 2 ? bgd.TaskStatus.complete : bgd.TaskStatus.running,
+          1,
+          4,
+        );
+        await repo.beginJob(task.taskId);
+        await repo.upsertItem(
+          DownloadedItemsCompanion(
+            itemId: Value(task.taskId),
+            serverId: const Value('s'),
+            type: const Value('Movie'),
+            name: const Value('Fixture'),
+            metadataJson: Value(jsonEncode({...raw, 'Id': task.taskId})),
+            jobGeneration: const Value(1),
+            localFilePath: Value(file.path),
+            fileSizeBytes: const Value(4),
+            downloadStatus: Value(status),
+          ),
+        );
+        expect(await task.filePath(), file.path);
+        expect((await repo.getItem(task.taskId))!.localFilePath, file.path);
+      }
+      await service.recoverPhoneSegmentTasks();
+      await pumpEvents();
+      expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
+      expect(await File('${root.path}/1.mkv').length(), 4);
+      expect(await File('${root.path}/2.mkv').length(), 4);
+      expect((await repo.getItem('done-1'))!.downloadStatus, 2);
+    },
+  );
+
+  test('late progress and failure cannot downgrade or delete a completed phone row', () async {
+    final run = service.downloadItem(
+      AggregatedItem(id: 'ep', serverId: 's', rawData: raw),
+    );
+    final task = await enqueued.future;
+    await finish(task);
+    await run;
+    final row = (await repo.getItem('ep'))!;
+    await repo.updateDownloadStatus('ep', 1, progress: 0.99);
+    coordinator.status(bgd.TaskStatusUpdate(task, bgd.TaskStatus.failed));
+    await pumpEvents();
+    expect((await repo.getItem('ep'))!.downloadStatus, 2);
+    expect(await File(row.localFilePath!).exists(), true);
+  });
+
+  test('native cancellation after publishing bytes still validates and commits the file', () async {
+    final run = service.downloadItem(
+      AggregatedItem(id: 'ep', serverId: 's', rawData: raw),
+    );
+    final task = await enqueued.future;
+    final file = File(await task.filePath());
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(mediaBytes);
+    service.setPhoneNetworkBlocked('ep', true);
+    coordinator.status(bgd.TaskStatusUpdate(task, bgd.TaskStatus.canceled));
+    await run;
+    expect((await repo.getItem('ep'))!.downloadStatus, 2);
+    expect(await file.readAsBytes(), mediaBytes);
+  });
+
+  test(
+    'late failure of a pre-upgrade task cannot delete a completed phone file',
+    () async {
+      final file = File('${root.path}/legacy.mkv');
+      await file.writeAsBytes(mediaBytes);
+      await repo.upsertItem(
+        DownloadedItemsCompanion(
+          itemId: const Value('legacy'),
+          serverId: const Value('s'),
+          type: const Value('Movie'),
+          name: const Value('Fixture'),
+          metadataJson: const Value('{}'),
+          localFilePath: Value(file.path),
+          fileSizeBytes: const Value(4),
+          downloadStatus: const Value(2),
+        ),
+      );
+      final task = bgd.DownloadTask(
+        url: 'https://fixture.test/file',
+        metaData: jsonEncode({'itemId': 'legacy', 'savePath': file.path}),
+      );
+      coordinator.status(bgd.TaskStatusUpdate(task, bgd.TaskStatus.failed));
+      await pumpEvents();
+      expect((await repo.getItem('legacy'))!.downloadStatus, 2);
+      expect(await file.readAsBytes(), mediaBytes);
+    },
+  );
+
+  test('recovery cannot cancel a transfer owned by this service', () async {
+    final run = service.downloadItem(
+      AggregatedItem(id: 'ep', serverId: 's', rawData: raw),
+    );
+    final task = await enqueued.future;
+    calls.clear();
+    await service.recoverPhoneSegmentTasks();
+    await pumpEvents();
+    expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
+    await finish(task);
+    await run;
+  });
+
+  test('restoring the network does not undo a manual pause', () async {
+    final run = service.downloadItem(
+      AggregatedItem(id: 'ep', serverId: 's', rawData: raw),
+    );
+    final task = await enqueued.future;
+    when(() => service.phoneTransferHook!.isPaused('ep')).thenReturn(true);
+    await service.setPhonePaused('ep', true);
+    pluginStorage.resumeData = bgd.ResumeData(
+      task,
+      'partial-fixture',
+      2,
+      'etag',
+    );
+    coordinator.status(bgd.TaskStatusUpdate(task, bgd.TaskStatus.paused));
+    service.setPhoneNetworkBlocked('ep', true);
+    service.setPhoneNetworkBlocked('ep', false);
+    await pumpEvents();
+    expect(calls.where((c) => c.method == 'enqueue').length, 1);
+    when(() => service.phoneTransferHook!.isPaused('ep')).thenReturn(false);
+    await service.setPhonePaused('ep', false);
+    expect(calls.where((c) => c.method == 'enqueue').length, 2);
+    await finish(task);
+    await run;
+  });
+
+  test(
+    'watchdog reconciles native success before the delayed Dart callback',
+    () async {
+      final run = service.downloadItem(
+        AggregatedItem(id: 'ep', serverId: 's', rawData: raw),
+      );
+      final task = await enqueued.future;
+      final file = File(await task.filePath());
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes(mediaBytes);
+      service.setPhoneNetworkBlocked('ep', true);
+      // Deliberately deliver neither running nor complete; the real 20s
+      // watchdog must discover the native worker's already published file.
+      await run.timeout(const Duration(seconds: 25));
+      expect((await repo.getItem('ep'))!.downloadStatus, 2);
+      coordinator.status(bgd.TaskStatusUpdate(task, bgd.TaskStatus.complete));
+      await pumpEvents();
+      expect(await file.readAsBytes(), mediaBytes);
+      expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
+      expect(calls.where((c) => c.method == 'enqueue').length, 1);
+    },
+    timeout: const Timeout(Duration(seconds: 35)),
+  );
+
+  test('positive native progress disarms the start watchdog without status callbacks', () async {
+    final run = service.downloadItem(
+      AggregatedItem(id: 'ep', serverId: 's', rawData: raw),
+    );
+    final task = await enqueued.future;
+    await emitNative('progressUpdate', task, [0.999, 4, 1.0, 10]);
+    await Future<void>.delayed(const Duration(seconds: 21));
+    expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
+    await finish(task);
+    await run;
+  }, timeout: const Timeout(Duration(seconds: 35)));
+
+  const address = StreamResolutionResult(
+    streamUrl: 'https://fixture.test/range',
+    mediaSourceId: 'source',
+    playMethod: StreamPlayMethod.directPlay,
+  );
+
+  for (final beforeMove in [true, false]) {
+    test(
+      'native 0.999 then offline before move=$beforeMove then late success retains the final segment',
+      () async {
+        final events = StreamController<void>.broadcast(sync: true);
+        addTearDown(events.close);
+        var blocked = false;
+        final file = File('${root.path}/segmented.mkv');
+        final run = SegmentedTransfer(partBytes: 4096).transfer(
+          destination: file,
+          total: 4096,
+          mediaSourceId: 'source',
+          freshAddress: () async => address,
+          cancelToken: CancelToken(),
+          wifiOnly: true,
+          pauseEvents: events.stream,
+          isPaused: () => blocked,
+          waitUntilResumed: () async {},
+          waitUntilAssemblyAllowed: () async {},
+          onProgress: (_, _, {bytesPerSecond}) {},
+        );
+        final task = await enqueued.future;
+        await emitStatus(task, bgd.TaskStatus.running);
+        await emitNative('progressUpdate', task, [0.999, 4096, 1.0, 10]);
+        final staged = File(
+          beforeMove ? '${root.path}/native-finalizing' : await task.filePath(),
+        );
+        await staged.writeAsBytes(List.filled(4096, 7));
+        blocked = true;
+        events.add(null);
+        await pumpEvents();
+        if (beforeMove) staged.renameSync(await task.filePath());
+        await emitStatus(task, bgd.TaskStatus.complete);
+        await run;
+        expect(await file.readAsBytes(), List.filled(4096, 7));
+        expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
+        expect(
+          calls.where((c) => c.method == 'pause').length,
+          beforeMove ? 1 : 0,
+        );
+      },
+    );
+  }
+
+  test(
+    'native partial range pauses in place and resumes from stored bytes',
+    () async {
+      final events = StreamController<void>.broadcast(sync: true);
+      addTearDown(events.close);
+      var blocked = false;
+      final resumed = Completer<void>();
+      final file = File('${root.path}/segmented.mkv');
+      final staging = File('${root.path}/native-staging');
+      final run = SegmentedTransfer(partBytes: 4096).transfer(
+        destination: file,
+        total: 4096,
+        mediaSourceId: 'source',
+        freshAddress: () async => address,
+        cancelToken: CancelToken(),
+        wifiOnly: true,
+        pauseEvents: events.stream,
+        isPaused: () => blocked,
+        waitUntilResumed: () async {
+          if (blocked) await resumed.future;
+        },
+        waitUntilAssemblyAllowed: () async {},
+        onProgress: (_, _, {bytesPerSecond}) {},
+      );
+      final task = await enqueued.future;
+      expect(task.allowPause, true);
+      await emitStatus(task, bgd.TaskStatus.running);
+      await staging.writeAsBytes(List.filled(2048, 7));
+      await emitNative('progressUpdate', task, [0.5, 4096, 1.0, 10]);
+      pauseEntered = Completer<void>();
+      blocked = true;
+      events.add(null);
+      await pauseEntered!.future;
+      await emitNative('resumeData', task, [staging.path, 2048, 'etag']);
+      await emitStatus(task, bgd.TaskStatus.paused);
+      expect(await staging.length(), 2048);
+      blocked = false;
+      resumed.complete();
+      await pumpEvents();
+      final resumes = calls.where((c) => c.method == 'enqueue').toList();
+      expect(resumes.length, 2);
+      expect((resumes.last.arguments as List)[3], 2048);
+      await staging.writeAsBytes(
+        List.filled(2048, 9),
+        mode: FileMode.append,
+        flush: true,
+      );
+      staging.renameSync(await task.filePath());
+      await emitStatus(task, bgd.TaskStatus.complete, start: 2048);
+      await run;
+      expect(await file.readAsBytes(), [
+        ...List.filled(2048, 7),
+        ...List.filled(2048, 9),
+      ]);
+      expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
+    },
+  );
+
+  test('recovery never claims or cancels another server with the same item and generation', () async {
+    final foreign = PhoneOfflineRepository(db, 'other');
+    await foreign.beginJob('ep');
+    final file = File('${root.path}/other.mkv');
+    await file.writeAsBytes(mediaBytes);
+    await foreign.upsertItem(
+      DownloadedItemsCompanion(
+        itemId: const Value('ep'),
+        serverId: const Value('other'),
+        type: const Value('Movie'),
+        name: const Value('Other'),
+        metadataJson: Value(jsonEncode(raw)),
+        localFilePath: Value(file.path),
+        downloadStatus: const Value(1),
+        fileSizeBytes: const Value(4),
+      ),
+    );
+    await repo.beginJob('ep');
+    await repo.upsertItem(
+      DownloadedItemsCompanion(
+        itemId: const Value('ep'),
+        serverId: const Value('s'),
+        type: const Value('Movie'),
+        name: const Value('Current'),
+        metadataJson: Value(jsonEncode(raw)),
+        downloadStatus: const Value(1),
+      ),
+    );
+    final task = bgd.DownloadTask(
+      taskId: 'other::ep',
+      url: 'https://fixture.test/file',
+      baseDirectory: bgd.BaseDirectory.root,
+      directory: root.path.substring(1),
+      filename: 'other.mkv',
+      group: BackgroundDownloadCoordinator.mediaGroup,
+      metaData: jsonEncode({
+        'itemId': 'ep',
+        'EmbyViewJobGeneration': 1,
+        'EmbyViewJobServerId': 'other',
+      }),
+    );
+    tasks[task.taskId] = task;
+    pluginStorage.records[task.taskId] = bgd.TaskRecord(
+      task,
+      bgd.TaskStatus.complete,
+      1,
+      4,
+    );
+    final running = task.copyWith(taskId: 'other-running');
+    tasks[running.taskId] = running;
+    pluginStorage.records[running.taskId] = bgd.TaskRecord(
+      running,
+      bgd.TaskStatus.running,
+      0.5,
+      4,
+    );
+    await service.recoverPhoneSegmentTasks();
+    coordinator.status(bgd.TaskStatusUpdate(task, bgd.TaskStatus.failed));
+    await pumpEvents();
+    expect((await repo.getItem('ep'))!.downloadStatus, 1);
+    expect((await repo.getItem('ep'))!.localFilePath, null);
+    expect((await foreign.getItem('ep'))!.downloadStatus, 1);
+    expect(await file.readAsBytes(), mediaBytes);
+    expect(pluginStorage.records.containsKey(task.taskId), true);
+    expect(pluginStorage.records.containsKey(running.taskId), true);
+    expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
+  });
+
+  for (final fallback in [
+    'TLS rejection',
+    'native start timeout',
+    'stale running record',
+    'native record read failure',
+  ]) {
+    test(
+      '$fallback uses the resumable phone fallback without deleting partial bytes',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final firstDone = Completer<void>();
+        addTearDown(() async {
+          if (!firstDone.isCompleted) firstDone.complete();
+          await server.close(force: true);
+        });
+        when(() => client.baseUrl)
+            .thenReturn('http://127.0.0.1:${server.port}');
+        final resolver = _Resolver();
+        when(
+          () => resolver.resolve(
+            any(),
+            mediaSourceId: any(named: 'mediaSourceId'),
+          ),
+        ).thenAnswer((_) async => null);
+        final hook = _FallbackHook(resolver, _Subtitles());
+        addTearDown(hook.dispose);
+        service.installPhoneTransfer(repo, hook);
+        final fixtureItems = client.itemsApi;
+        when(() => fixtureItems.getItem('ep', fields: any(named: 'fields')))
+            .thenAnswer(
+              (_) async => {
+                ...raw,
+                'MediaSources': [
+                  {'Id': 'source', 'Container': 'mkv', 'Size': 8192},
+                ],
+              },
+            );
+        final data = [...mediaBytes, ...List.filled(8192 - 4, 7)];
+        final ranges = <String?>[];
+        server.listen((request) async {
+          final range = request.headers.value('range');
+          ranges.add(range);
+          final start = range == null
+              ? 0
+              : int.parse(RegExp(r'bytes=(\d+)-').firstMatch(range)!.group(1)!);
+          request.response.bufferOutput = false;
+          request.response.headers.contentType = ContentType.binary;
+          request.response.contentLength = data.length - start;
+          request.response.headers.set('etag', '"fixture"');
+          if (start > 0) {
+            request.response.statusCode = 206;
+            request.response.headers.set(
+              'content-range',
+              'bytes $start-8191/8192',
+            );
+          }
+          try {
+            if (ranges.length == 1) {
+              request.response.add(data.sublist(0, 2048));
+              await request.response.flush();
+              await firstDone.future;
+            } else {
+              request.response.add(data.sublist(start));
+            }
+            await request.response.close();
+          } catch (_) {}
+        });
+        var paused = false;
+        service.addListener(() {
+          if (!paused &&
+              (service.activeDownloads['ep']?.bytesReceived ?? 0) >= 2048) {
+            paused = true;
+            hook.setWifiPolicy('ep', needsWifi: true, blocked: true);
+          }
+        });
+        final run = service.downloadItem(
+          AggregatedItem(
+            id: 'ep',
+            serverId: 's',
+            rawData: {
+              ...raw,
+              'MediaSources': [
+                {'Id': 'source', 'Container': 'mkv', 'Size': 8192},
+              ],
+            },
+          ),
+        );
+        final task = await enqueued.future.timeout(
+          const Duration(seconds: 5),
+          onTimeout: () {
+            throw StateError(
+              'No native task: ${service.activeDownloads['ep']?.error}',
+            );
+          },
+        );
+        if (fallback == 'TLS rejection') {
+          coordinator.status(
+            bgd.TaskStatusUpdate(
+              task,
+              bgd.TaskStatus.failed,
+              bgd.TaskFileSystemException(
+                'SSLHandshakeException: Trust anchor for certification path not found',
+              ),
+            ),
+          );
+        }
+        Timer? restoreReads;
+        if (fallback == 'stale running record') {
+          tasks.remove(task.taskId);
+          pluginStorage.records[task.taskId] = bgd.TaskRecord(
+            task,
+            bgd.TaskStatus.running,
+            0,
+            8192,
+          );
+        } else if (fallback == 'native record read failure') {
+          pluginStorage.failReads = true;
+          restoreReads = Timer(const Duration(seconds: 23), () {
+            pluginStorage.failReads = false;
+          });
+        }
+        addTearDown(() => restoreReads?.cancel());
+        await hook.waiting.future.timeout(const Duration(seconds: 48));
+        final path = File(await task.filePath());
+        expect(
+          await File('${path.path}.partial').readAsBytes(),
+          data.sublist(0, 2048),
+        );
+        expect(await path.exists(), false);
+        expect((await repo.getItem('ep'))!.downloadStatus, 1);
+        hook.setWifiPolicy('ep', needsWifi: true, blocked: false);
+        await run.timeout(const Duration(seconds: 6));
+        expect(ranges, [null, 'bytes=2048-']);
+        expect((await repo.getItem('ep'))!.downloadStatus, 2);
+        expect(await path.readAsBytes(), data);
+      },
+      timeout: const Timeout(Duration(seconds: 60)),
+    );
+  }
+
+  test('native publication completes offline even when the final status callback never arrives', () async {
+    final run = service.downloadItem(
+      AggregatedItem(id: 'ep', serverId: 's', rawData: raw),
+    );
+    final task = await enqueued.future;
+    await emitNative('progressUpdate', task, [0.999, 4, 1.0, 10]);
+    await publishNative(task, mediaBytes);
+    service.setPhoneNetworkBlocked('ep', true);
+    await run.timeout(const Duration(seconds: 3));
+    expect((await repo.getItem('ep'))!.downloadStatus, 2);
+    expect(await File(await task.filePath()).readAsBytes(), mediaBytes);
+    expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
+  });
+
+  for (final wifiOnly in [false, true]) {
+    test(
+      'page logic pauses native transfer and resumes saved offset, Wi-Fi only=$wifiOnly',
+      () async {
+        await prefs.set(UserPreferences.downloadWifiOnly, wifiOnly);
+        final sync = _Sync(), network = _Network();
+        when(() => sync.syncPhoneProgress(client, serverId: 's'))
+            .thenAnswer((_) async => const SyncResult(synced: 0, failed: 0));
+        final logic = DownloadsLogic(
+          client: client,
+          repository: repo,
+          service: service,
+          transfer: service.phoneTransferHook!,
+          prefs: prefs,
+          sync: sync,
+          isAnime: (_) => false,
+          network: network,
+        );
+        await logic.start();
+        addTearDown(() async {
+          logic.dispose();
+          await network.events.close();
+        });
+        final run = service.downloadItem(
+          AggregatedItem(id: 'ep', serverId: 's', rawData: raw),
+        );
+        final task = await enqueued.future;
+        coordinator.status(bgd.TaskStatusUpdate(task, bgd.TaskStatus.running));
+        pauseEntered = Completer<void>();
+        network.events.add(
+          wifiOnly ? PhoneNetworkKind.cellular : PhoneNetworkKind.offline,
+        );
+        await pauseEntered!.future;
+        pluginStorage.resumeData = bgd.ResumeData(
+          task,
+          'partial-fixture',
+          2,
+          'etag',
+        );
+        coordinator.status(bgd.TaskStatusUpdate(task, bgd.TaskStatus.paused));
+        await pumpEvents();
+        expect(calls.where((c) => c.method == 'enqueue').length, 1);
+        expect(await repo.getItem('ep'), isNotNull);
+        network.events.add(PhoneNetworkKind.wifi);
+        await pumpEvents();
+        final resumed = calls.where((c) => c.method == 'enqueue').toList();
+        expect(resumed.length, 2);
+        expect((resumed.last.arguments as List)[3], 2);
+        expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
+        await finish(task);
+        await run;
+      },
+    );
+  }
+
+  for (final throws in [false, true]) {
+    for (final segment in [false, true]) {
+      test(
+        'failed pause throws=$throws segment=$segment retries while blocked and waits for late paused status',
+        () async {
+          failedPauses = 1;
+          throwPause = throws;
+          pauseEntered = Completer<void>();
+          final events = StreamController<void>.broadcast(sync: true);
+          addTearDown(events.close);
+          var blocked = false;
+          final allowed = Completer<void>();
+          final file = File('${root.path}/pause-segment.mkv');
+          final run = segment
+              ? SegmentedTransfer(partBytes: 4096).transfer(
+                  destination: file,
+                  total: 4096,
+                  mediaSourceId: 'source',
+                  freshAddress: () async => address,
+                  cancelToken: CancelToken(),
+                  wifiOnly: true,
+                  pauseEvents: events.stream,
+                  isPaused: () => blocked,
+                  waitUntilResumed: () async {
+                    if (blocked) await allowed.future;
+                  },
+                  waitUntilAssemblyAllowed: () async {},
+                  onProgress: (_, _, {bytesPerSecond}) {},
+                )
+              : service.downloadItem(
+                  AggregatedItem(id: 'ep', serverId: 's', rawData: raw),
+                );
+          final task = await enqueued.future;
+          await emitStatus(task, bgd.TaskStatus.running);
+          blocked = true;
+          if (segment) {
+            events.add(null);
+          } else {
+            service.setPhoneNetworkBlocked('ep', true);
+          }
+          await pauseEntered!.future.timeout(const Duration(seconds: 6));
+          expect(
+            calls.where((c) => c.method == 'pause').length,
+            greaterThanOrEqualTo(2),
+          );
+          blocked = false;
+          allowed.complete();
+          if (!segment) service.setPhoneNetworkBlocked('ep', false);
+          await pumpEvents();
+          expect(calls.where((c) => c.method == 'enqueue').length, 1);
+          final staging = File('${root.path}/retained-prefix');
+          await staging.writeAsBytes(List.filled(segment ? 2048 : 2, 7));
+          await emitNative('resumeData', task, [
+            staging.path,
+            segment ? 2048 : 2,
+            'etag',
+          ]);
+          await emitStatus(task, bgd.TaskStatus.paused);
+          await pumpEvents();
+          expect(calls.where((c) => c.method == 'enqueue').length, 2);
+          if (segment) {
+            await staging.writeAsBytes(
+              List.filled(2048, 9),
+              mode: FileMode.append,
+            );
+            staging.renameSync(await task.filePath());
+            await emitStatus(task, bgd.TaskStatus.complete, start: 2048);
+          } else {
+            await finish(task);
+          }
+          await run;
+          expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
+        },
+      );
+    }
+  }
+
+  test(
+    'segment .999 publication with no final callback is reconciled offline',
+    () async {
+      final file = File('${root.path}/no-callback.mkv');
+      final run = SegmentedTransfer(partBytes: 4096).transfer(
+        destination: file,
+        total: 4096,
+        mediaSourceId: 'source',
+        freshAddress: () async => address,
+        cancelToken: CancelToken(),
+        wifiOnly: true,
+        onProgress: (_, _, {bytesPerSecond}) {},
+      );
+      final task = await enqueued.future;
+      await emitStatus(task, bgd.TaskStatus.running);
+      await emitNative('progressUpdate', task, [0.999, 4096, 1.0, 10]);
+      bgd.FileDownloader().isConnected = false;
+      await publishNative(task, List.filled(4096, 9));
+      await run.timeout(const Duration(seconds: 6));
+      expect(await file.readAsBytes(), List.filled(4096, 9));
+      expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
+      // A delayed final callback has no owner and cannot change the checkpoint.
+      await emitStatus(task, bgd.TaskStatus.complete);
+      expect(await file.length(), 4096);
+    },
+  );
+
+  test('completed .pending segment after process death is never registered as a movie', () async {
+    final lease = (await repo.beginJob('ep'))!;
+    final dir = await lease.directory(root).create(recursive: true);
+    final finalPath = '${dir.path}/media.mkv';
+    final parts = await SegmentedTransfer.partsFor(finalPath).create();
+    final pending = File('${parts.path}/0.evpart-1-1.pending');
+    await pending.writeAsBytes(List.filled(4096, 7));
+    await File('${parts.path}/manifest.json').writeAsString(
+      jsonEncode({'size': 4096, 'partBytes': 4096, 'source': 'source'}),
+    );
+    await repo.upsertItem(
+      DownloadedItemsCompanion(
+        itemId: const Value('ep'),
+        serverId: const Value('s'),
+        type: const Value('Movie'),
+        name: const Value('Fixture'),
+        metadataJson: Value(jsonEncode({...raw, evSegmentedDownloadKey: true})),
+        localFilePath: Value(finalPath),
+        downloadStatus: const Value(1),
+      ),
+    );
+    final task = bgd.DownloadTask(
+      taskId: 'evpart-1-1',
+      url: address.streamUrl,
+      directory: parts.path.substring(1),
+      baseDirectory: bgd.BaseDirectory.root,
+      filename: '0.evpart-1-1.pending',
+      group: SegmentedTransfer.group,
+      metaData: jsonEncode({
+        'itemId': 'ep',
+        'EmbyViewJobServerId': 's',
+        'EmbyViewJobGeneration': lease.generation,
+      }),
+    );
+    tasks[task.taskId] = task;
+    pluginStorage.records[task.taskId] = bgd.TaskRecord(
+      task,
+      bgd.TaskStatus.complete,
+      1,
+      4096,
+    );
+    await service.recoverPhoneSegmentTasks();
+    final row = (await repo.getItem('ep'))!;
+    expect(row.downloadStatus, 1);
+    expect(row.localFilePath, finalPath);
+    expect(await File(finalPath).exists(), false);
+    // Restart downloads the uncommitted segment, rather than adopting pending.
+    final fetched = <int>[];
+    await SegmentedTransfer(
+      partBytes: 4096,
+      downloadPart: (_, path, start, end, total, token, wifi, report) async {
+        fetched.add(start);
+        await path.writeAsBytes(List.filled(4096, 9));
+      },
+    ).transfer(
+      destination: File(finalPath),
+      total: 4096,
+      mediaSourceId: 'source',
+      freshAddress: () async => address,
+      cancelToken: CancelToken(),
+      wifiOnly: false,
+      onProgress: (_, _, {bytesPerSecond}) {},
+    );
+    expect(fetched, [0]);
+    expect(await File(finalPath).readAsBytes(), List.filled(4096, 9));
+  });
+
+  test(
+    'same server user switch ignores old user completion failure and recovery',
+    () async {
+      final old = PhoneOfflineRepository(db, 's', userId: 'a');
+      final next = PhoneOfflineRepository(db, 's', userId: 'b');
+      final lease = (await old.beginJob('ep'))!;
+      final file = File('${root.path}/old-user.mkv');
+      await file.writeAsBytes(mediaBytes);
+      await old.upsertItem(
+        DownloadedItemsCompanion(
+          itemId: const Value('ep'),
+          serverId: const Value('s'),
+          name: const Value('Fixture'),
+          type: const Value('Movie'),
+          metadataJson: Value(jsonEncode(raw)),
+          localFilePath: Value(file.path),
+          fileSizeBytes: const Value(4),
+          downloadStatus: const Value(1),
+        ),
+      );
+      final task = bgd.DownloadTask(
+        taskId: 'user-a',
+        url: address.streamUrl,
+        filename: 'old-user.mkv',
+        directory: root.path.substring(1),
+        baseDirectory: bgd.BaseDirectory.root,
+        group: BackgroundDownloadCoordinator.mediaGroup,
+        metaData: jsonEncode({
+          'itemId': 'ep',
+          'EmbyViewJobServerId': 's',
+          'EmbyViewJobUserId': 'a',
+          'EmbyViewJobGeneration': lease.generation,
+        }),
+      );
+      tasks[task.taskId] = task;
+      pluginStorage.records[task.taskId] = bgd.TaskRecord(
+        task,
+        bgd.TaskStatus.complete,
+        1,
+        4,
+      );
+      final oldParts = await Directory(
+        '${root.path}/EmbyViewPhone/s/ep/job-1/media.mkv.embyview-parts',
+      ).create(recursive: true);
+      final oldPending = File('${oldParts.path}/0.evpart-8-1.pending');
+      await oldPending.writeAsBytes([7, 7]);
+      final oldSegment = task.copyWith(
+        taskId: 'old-segment',
+        group: SegmentedTransfer.group,
+        directory: oldParts.path.substring(1),
+        filename: '0.evpart-8-1.pending',
+      );
+      tasks[oldSegment.taskId] = oldSegment;
+      pluginStorage.records[oldSegment.taskId] = bgd.TaskRecord(
+        oldSegment,
+        bgd.TaskStatus.running,
+        .5,
+        4,
+      );
+      service.installPhoneTransfer(next, service.phoneTransferHook!);
+      await service.recoverPhoneSegmentTasks();
+      coordinator.status(bgd.TaskStatusUpdate(task, bgd.TaskStatus.complete));
+      coordinator.status(bgd.TaskStatusUpdate(task, bgd.TaskStatus.failed));
+      coordinator.progress(bgd.TaskProgressUpdate(task, .9, 4));
+      await pumpEvents();
+      expect((await next.getItem('ep'))!.downloadStatus, 1);
+      expect(await file.readAsBytes(), mediaBytes);
+      expect(pluginStorage.records.containsKey(task.taskId), true);
+      expect(pluginStorage.records.containsKey(oldSegment.taskId), true);
+      expect(await oldPending.readAsBytes(), [7, 7]);
+      expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
+    },
+  );
+
+  for (final failure in [
+    bgd.TaskHttpException('Not found', 404),
+    bgd.TaskFileSystemException('No space left on device'),
+    bgd.TaskFileSystemException(
+      'SSLHandshakeException: certificate verification failed',
+    ),
+  ]) {
+    test(
+      'native segment preserves ${failure.exceptionType} when offline arrives with its error',
+      () async {
+        final events = StreamController<void>.broadcast(sync: true);
+        addTearDown(events.close);
+        var blocked = false;
+        final run = SegmentedTransfer(partBytes: 4096).transfer(
+          destination: File('${root.path}/hard-error.mkv'),
+          total: 4096,
+          mediaSourceId: 'source',
+          freshAddress: () async => address,
+          cancelToken: CancelToken(),
+          wifiOnly: false,
+          pauseEvents: events.stream,
+          isPaused: () => blocked,
+          waitUntilResumed: () async {
+            if (blocked) await Completer<void>().future;
+          },
+          onProgress: (_, _, {bytesPerSecond}) {},
+        );
+        final caught = expectLater(
+          run,
+          throwsA(
+            failure is bgd.TaskHttpException
+                ? isA<DioException>()
+                : failure.description.contains('SSL')
+                ? isA<HandshakeException>()
+                : isA<FileSystemException>(),
+          ),
+        );
+        final task = await enqueued.future;
+        await emitStatus(task, bgd.TaskStatus.running);
+        blocked = true;
+        bgd.FileDownloader().isConnected = false;
+        events.add(null);
+        await emitNative('statusUpdate', task, [
+          bgd.TaskStatus.failed.index,
+          failure.exceptionType,
+          failure.description,
+          failure is bgd.TaskHttpException ? failure.httpResponseCode : -1,
+          null,
+        ]);
+        if (failure.description.contains('No space')) {
+          // The result must arrive in memory even when its disk receipt cannot
+          // be published. No real device disk is filled by this unit test.
+          await Directory('${await task.filePath()}.native-state.json')
+              .create();
+        }
+        // Android's finish callback retains the original failure even though
+        // the Dart plugin consumed the status and emitted waitingToRetry.
+        await task.options!.onTaskFinishedCallBack!(
+          bgd.TaskStatusUpdate(task, bgd.TaskStatus.failed, failure),
+        );
+        await caught.timeout(const Duration(seconds: 6));
+        expect(calls.where((c) => c.method == 'enqueue').length, 1);
+      },
+    );
+  }
+
+  test('download page retains known HTTP disk and TLS failure reasons while offline and paused', () async {
+    final sync = _Sync(), network = _Network();
+    when(() => sync.syncPhoneProgress(client, serverId: 's'))
+        .thenAnswer((_) async => const SyncResult(synced: 0, failed: 0));
+    final logic = DownloadsLogic(
+      client: client,
+      repository: repo,
+      service: service,
+      transfer: service.phoneTransferHook!,
+      prefs: prefs,
+      sync: sync,
+      isAnime: (_) => false,
+      network: network,
+    );
+    addTearDown(() async {
+      logic.dispose();
+      await network.events.close();
+    });
+    await logic.start();
+    network.events.add(PhoneNetworkKind.offline);
+    for (final reason in ['HTTP 404', '存储空间不足', '证书校验失败']) {
+      await repo.upsertItem(
+        DownloadedItemsCompanion(
+          itemId: Value(reason),
+          serverId: const Value('s'),
+          name: Value(reason),
+          type: const Value('Movie'),
+          metadataJson: const Value('{}'),
+          downloadStatus: const Value(3),
+          errorMessage: Value(reason),
+        ),
+      );
+      when(() => service.phoneTransferHook!.isPaused(reason)).thenReturn(true);
+    }
+    await logic.refresh();
+    for (final entry in logic.active) {
+      expect(entry.status, PhoneDownloadStatus.failed);
+      expect(entry.error, entry.title);
+    }
+    expect(logic.active.length, 3);
+  });
+
+  for (final bad in [
+    'unretained prefix',
+    'end',
+    'total',
+    'content-length',
+    'written length',
+  ]) {
+    test('native completed segment rejects inconsistent $bad', () async {
+      final pending = File('${root.path}/0.evpart-2-1.pending');
+      final run = SegmentedTransfer.nativeDownloadPart(
+        address,
+        pending,
+        0,
+        4095,
+        8192,
+        CancelToken(),
+        false,
+        (_, _) {},
+      );
+      final caught = expectLater(run, throwsA(isA<HttpException>()));
+      final task = await enqueued.future;
+      await emitStatus(task, bgd.TaskStatus.running);
+      await publishNative(
+        task,
+        List.filled(bad == 'written length' ? 4095 : 4096, 7),
+      );
+      await emitNative('statusUpdate', task, [
+        bgd.TaskStatus.complete.index,
+        null,
+        {
+          'content-range':
+              'bytes ${bad == 'unretained prefix' ? 2048 : 0}-${bad == 'end' ? 4094 : 4095}/${bad == 'total' ? 16384 : 8192}',
+          'content-length': bad == 'content-length' ? '2048' : '4096',
+        },
+        206,
+        null,
+        null,
+      ]);
+      await caught;
+    });
+  }
+
+  test('positive .999 progress with broken file watcher still polls the native publication', () async {
+    service.phoneFileEvents = (_) =>
+        throw const FileSystemException('watch unavailable');
+    final run = service.downloadItem(
+      AggregatedItem(id: 'ep', serverId: 's', rawData: raw),
+    );
+    final task = await enqueued.future;
+    await emitNative('progressUpdate', task, [0.999, 4, 1.0, 10]);
+    await publishNative(task, mediaBytes);
+    service.setPhoneNetworkBlocked('ep', true);
+    await run.timeout(const Duration(seconds: 6));
+    expect((await repo.getItem('ep'))!.downloadStatus, 2);
+    expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
+  });
+
+  for (final failure in [
+    bgd.TaskHttpException('Not found', 404),
+    bgd.TaskFileSystemException('No space left on device'),
+  ]) {
+    test(
+      'whole phone task retains ${failure.description} while offline instead of trying more endpoints',
+      () async {
+        final run = service.downloadItem(
+          AggregatedItem(id: 'ep', serverId: 's', rawData: raw),
+        );
+        final task = await enqueued.future;
+        await emitStatus(task, bgd.TaskStatus.running);
+        service.setPhoneNetworkBlocked('ep', true);
+        bgd.FileDownloader().isConnected = false;
+        await emitNative('statusUpdate', task, [
+          bgd.TaskStatus.failed.index,
+          failure.exceptionType,
+          failure.description,
+          failure is bgd.TaskHttpException ? failure.httpResponseCode : -1,
+          null,
+        ]);
+        await task.options!.onTaskFinishedCallBack!(
+          bgd.TaskStatusUpdate(task, bgd.TaskStatus.failed, failure),
+        );
+        await run.timeout(const Duration(seconds: 6));
+        final row = (await repo.getItem('ep'))!;
+        expect(row.downloadStatus, 3);
+        expect(
+          row.errorMessage,
+          contains(failure is bgd.TaskHttpException ? 'HTTP 404' : '存储空间不足'),
+        );
+        expect(calls.where((c) => c.method == 'enqueue').length, 1);
+      },
+    );
+  }
+}

@@ -48,6 +48,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
     _subscription = session.changes.listen(_onSnapshot);
     _events = services?.playbackEvents?.ended.listen(_onEnded);
     _accounts = services?.accounts.changes.listen(_onAccount);
+    _maybeAutoSkipIntro();
   }
 
   static const creditsCountdown = Duration(seconds: 5);
@@ -67,6 +68,10 @@ final class PlayerFlowLogic extends ChangeNotifier {
   bool _episodesOpened = false, _castOpened = false, _castLoadDetail = true, _detailAttempted = false;
   String? _seriesId;
   final _seasonCache = <String, List<EpisodeCard>>{};
+  // Like intro dismissal, identify a segment by its start. Keep this across
+  // source reopens of the same item so seeking back remains a user choice.
+  final _handledIntroStarts = <Duration>{};
+  bool _autoSkipScheduled = false;
 
   void _emit(PlayerFlowState next) {
     if (_disposed) return;
@@ -99,6 +104,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
         old.playback.generation != snapshot.generation ||
         old.itemId != snapshot.target.itemId;
     if (changed) {
+      if (old.itemId != snapshot.target.itemId) _handledIntroStarts.clear();
       _epoch++;
       _episodesToken++;
       _castToken++;
@@ -126,6 +132,34 @@ final class PlayerFlowLogic extends ChangeNotifier {
         ),
       );
     }
+    _maybeAutoSkipIntro();
+  }
+
+  bool get _canAutoSkipIntro =>
+      _current(_epoch) &&
+      !state.actionBusy &&
+      state.replacementTarget == null &&
+      state.canSkipIntro &&
+      _services?.preferences.current.autoSkipIntro == true &&
+      !_handledIntroStarts.contains(state.playback.introRange!.start);
+
+  void _maybeAutoSkipIntro() {
+    if (_autoSkipScheduled || !_canAutoSkipIntro) return;
+    _autoSkipScheduled = true;
+    // Defer until listeners have received the snapshot and the host has
+    // finished binding. Recheck eligibility before issuing a seek.
+    scheduleMicrotask(() {
+      _autoSkipScheduled = false;
+      if (!_canAutoSkipIntro) return;
+      final latest = _session.snapshot;
+      if (!latest.canSkipIntro ||
+          latest.introRange!.start != state.playback.introRange!.start ||
+          (latest.creditsPrompt == CreditsPromptState.countingDown &&
+              latest.nextEpisode != null)) {
+        return;
+      }
+      unawaited(skipIntro());
+    });
   }
 
   Future<bool> _action(
@@ -163,7 +197,10 @@ final class PlayerFlowLogic extends ChangeNotifier {
         );
       }
     } finally {
-      if (_current(epoch)) _emit(state.copyWith(actionBusy: false));
+      if (_current(epoch)) {
+        _emit(state.copyWith(actionBusy: false));
+        _maybeAutoSkipIntro();
+      }
     }
     return succeeded;
   }
@@ -179,7 +216,13 @@ final class PlayerFlowLogic extends ChangeNotifier {
 
   Future<void> skipIntro() async {
     if (!state.canSkipIntro) return;
-    await _action(_session.skipIntro, '跳过片头失败');
+    final start = state.playback.introRange!.start;
+    await _action(() {
+      // Claim before seeking, including failed attempts: never retry
+      // automatically, but the manual button may still be used.
+      _handledIntroStarts.add(start);
+      return _session.skipIntro();
+    }, '跳过片头失败');
   }
 
   bool _canHandleCredits(int run) =>

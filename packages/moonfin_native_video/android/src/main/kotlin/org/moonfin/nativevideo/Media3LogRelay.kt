@@ -24,6 +24,67 @@ object Media3LogRelay : Log.Logger {
 
     private val DIGIT_RUN = Regex("""\d+""")
 
+    // Same credential policy as Dart LogService.redactCredentials. Redact at
+    // this native boundary, before either logcat or the Dart bridge sees it.
+    private const val AUTH_HEADERS =
+        "authorization|proxy-authorization|x-emby-authorization|x-emby-token|" +
+            "x-mediabrowser-token|cookie|set-cookie"
+
+    private val JSON_AUTH_HEADER = Regex(
+        """((["'])(?:$AUTH_HEADERS)\2[ \t]*[:=][ \t]*)(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|[^\r\n]*)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val PLAIN_AUTH_HEADER = Regex(
+        """(\b(?:$AUTH_HEADERS)\b[ \t]*[:=][ \t]*)[^\r\n]*""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val URL_PARAMETERS = Regex(
+        """((?:https?|wss?)://[^\s<>"?#]+)[?#][^\s<>"]*""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val URL_AUTHORITY = Regex(
+        """((?:https?|wss?)://)[^\s/<>"',;()\]}]+""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val CREDENTIAL = Regex(
+        """(["']?\b(?:[A-Za-z0-9_-]*(?:api[_-]?key|token|password|passwd|secret|cookie)|pwd|pass|pw|signature|sig|sign)\b["']?[ \t]*[:=][ \t]*)(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|(?:Bearer[ \t]+|Basic[ \t]+)?[^\s&"',;<>{}\[\]\r\n]+)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val BEARER = Regex(
+        """\bBearer\s+[A-Za-z0-9\-._~+/=]{6,}""", RegexOption.IGNORE_CASE,
+    )
+    private val API_KEY_LITERAL = Regex("""\b(?:sk-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{16,})\b""")
+
+    internal fun redact(text: String): String {
+        var safe = JSON_AUTH_HEADER.replace(text) { match ->
+            val quote = match.groupValues[2]
+            "${match.groupValues[1]}${quote}[REDACTED]$quote"
+        }
+        safe = PLAIN_AUTH_HEADER.replace(safe) { "${it.groupValues[1]}[REDACTED]" }
+        safe = URL_PARAMETERS.replace(safe) { it.groupValues[1] }
+        safe = URL_AUTHORITY.replace(safe) { "${it.groupValues[1]}[REDACTED]" }
+        safe = CREDENTIAL.replace(safe) { match ->
+            val prefix = match.groupValues[1]
+            val value = match.value.removePrefix(prefix)
+            val quote = when {
+                value.startsWith('"') -> "\""
+                value.startsWith('\'') -> "'"
+                else -> ""
+            }
+            "$prefix${quote}[REDACTED]$quote"
+        }
+        safe = BEARER.replace(safe, "Bearer [REDACTED]")
+        return API_KEY_LITERAL.replace(safe, "[REDACTED_KEY]")
+    }
+
+    internal data class SafeLog(val message: String, val error: String?) {
+        val androidMessage: String
+            get() = if (error == null) message else "$message\n$error"
+    }
+
+    internal fun safeLog(message: String, throwable: Throwable?): SafeLog =
+        SafeLog(redact(message), throwable?.stackTraceToString()?.let(::redact))
+
     private const val SPURIOUS_TIMESTAMP_PREFIX =
         "Spurious audio timestamp (frame position mismatch): "
 
@@ -62,10 +123,10 @@ object Media3LogRelay : Log.Logger {
     }
 
     override fun d(tag: String, message: String, throwable: Throwable?) =
-        Log.Logger.DEFAULT.d(tag, message, throwable)
+        Log.Logger.DEFAULT.d(tag, safeLog(message, throwable).androidMessage, null)
 
     override fun i(tag: String, message: String, throwable: Throwable?) =
-        Log.Logger.DEFAULT.i(tag, message, throwable)
+        Log.Logger.DEFAULT.i(tag, safeLog(message, throwable).androidMessage, null)
 
     override fun w(tag: String, message: String, throwable: Throwable?) {
         // Ahead of the window: the listener drives a recovery, so it has to
@@ -95,7 +156,8 @@ object Media3LogRelay : Log.Logger {
         message: String,
         throwable: Throwable?,
     ) {
-        val key = repeatKey(tag, message)
+        val safe = safeLog(message, throwable)
+        val key = repeatKey(tag, safe.message)
         val nowMs = SystemClock.elapsedRealtime()
         if (key == lastKey) {
             if (nowMs - lastAtMs < REPEAT_WINDOW_MS) {
@@ -110,20 +172,21 @@ object Media3LogRelay : Log.Logger {
         lastAtMs = nowMs
         suppressed = 0
         val written =
-            if (repeats > 0) "$message (and $repeats more)" else message
+            if (repeats > 0) "${safe.message} (and $repeats more)" else safe.message
+        val androidMessage = safe.copy(message = written).androidMessage
         if (level == "error") {
-            Log.Logger.DEFAULT.e(tag, written, throwable)
+            Log.Logger.DEFAULT.e(tag, androidMessage, null)
         } else {
-            Log.Logger.DEFAULT.w(tag, written, throwable)
+            Log.Logger.DEFAULT.w(tag, androidMessage, null)
         }
         Media3Bridge.emitEvent(
             mapOf(
                 "event" to "media3Log",
                 "level" to level,
                 "tag" to tag,
-                "message" to message,
+                "message" to safe.message,
                 "repeats" to repeats,
-                "error" to throwable?.toString(),
+                "error" to safe.error,
             ),
         )
     }

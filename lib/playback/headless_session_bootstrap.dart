@@ -51,7 +51,7 @@ class HeadlessSessionBootstrap {
         ignoreDisabledLoginBehavior: ignoreDisabledLoginBehavior,
       );
       if (client == null) return null;
-      if (!hadClient) setActiveServerClient(client);
+      if (!hadClient) await setActiveServerClient(client);
       setActiveStreamResolver(client);
       return client;
     } catch (_) {

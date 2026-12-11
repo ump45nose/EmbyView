@@ -42,6 +42,9 @@ String browseBgmPresetLabel(BrowseBgmPreset preset, {String? customName}) =>
 
 enum DefaultVersionRule { bestQuality, lastSimilar, smallestSize }
 
+/// Mobile network playback policy (phone-only; Mac and TV ignore this field).
+enum MobileNetworkPlaybackPolicy { original, wifiOnly }
+
 String defaultVersionRuleLabel(DefaultVersionRule rule) => switch (rule) {
   DefaultVersionRule.bestQuality => '画质最高',
   DefaultVersionRule.lastSimilar => '上次选的同类',
@@ -240,11 +243,13 @@ class LocalPreferences {
     this.readAheadBytes = 256 * 1024 * 1024,
     this.downloadSpeedDisplay = DownloadSpeedDisplayMode.bufferingOnly,
     this.autoPlayNext = true,
+    this.autoSkipIntro = false,
     this.frameRateMode = FrameRateMode.off,
     this.screensaverEnabled = true,
     this.screensaverDelay = const Duration(minutes: 5),
     this.defaultVersionRule = DefaultVersionRule.bestQuality,
     this.warnHighBitrateOnExternalNetwork = true,
+    this.mobileNetworkPlaybackPolicy = MobileNetworkPlaybackPolicy.original,
     this.anime4kForAnime = true,
     this.anime4kForOther = false,
     this.audioLanguages = const [],
@@ -297,11 +302,13 @@ class LocalPreferences {
   final int readAheadBytes;
   final DownloadSpeedDisplayMode downloadSpeedDisplay;
   final bool autoPlayNext;
+  final bool autoSkipIntro;
   final FrameRateMode frameRateMode;
   final bool screensaverEnabled;
   final Duration screensaverDelay;
   final DefaultVersionRule defaultVersionRule;
   final bool warnHighBitrateOnExternalNetwork;
+  final MobileNetworkPlaybackPolicy mobileNetworkPlaybackPolicy;
   final bool anime4kForAnime;
   final bool anime4kForOther;
 
@@ -363,11 +370,13 @@ class LocalPreferences {
     int? readAheadBytes,
     DownloadSpeedDisplayMode? downloadSpeedDisplay,
     bool? autoPlayNext,
+    bool? autoSkipIntro,
     FrameRateMode? frameRateMode,
     bool? screensaverEnabled,
     Duration? screensaverDelay,
     DefaultVersionRule? defaultVersionRule,
     bool? warnHighBitrateOnExternalNetwork,
+    MobileNetworkPlaybackPolicy? mobileNetworkPlaybackPolicy,
     bool? anime4kForAnime,
     bool? anime4kForOther,
     List<String>? audioLanguages,
@@ -418,12 +427,15 @@ class LocalPreferences {
     readAheadBytes: readAheadBytes ?? this.readAheadBytes,
     downloadSpeedDisplay: downloadSpeedDisplay ?? this.downloadSpeedDisplay,
     autoPlayNext: autoPlayNext ?? this.autoPlayNext,
+    autoSkipIntro: autoSkipIntro ?? this.autoSkipIntro,
     frameRateMode: frameRateMode ?? this.frameRateMode,
     screensaverEnabled: screensaverEnabled ?? this.screensaverEnabled,
     screensaverDelay: screensaverDelay ?? this.screensaverDelay,
     defaultVersionRule: defaultVersionRule ?? this.defaultVersionRule,
     warnHighBitrateOnExternalNetwork:
         warnHighBitrateOnExternalNetwork ?? this.warnHighBitrateOnExternalNetwork,
+    mobileNetworkPlaybackPolicy:
+        mobileNetworkPlaybackPolicy ?? this.mobileNetworkPlaybackPolicy,
     anime4kForAnime: anime4kForAnime ?? this.anime4kForAnime,
     anime4kForOther: anime4kForOther ?? this.anime4kForOther,
     audioLanguages: audioLanguages ?? this.audioLanguages,
@@ -481,12 +493,14 @@ class LocalPreferences {
           other.readAheadBytes == readAheadBytes &&
           other.downloadSpeedDisplay == downloadSpeedDisplay &&
           other.autoPlayNext == autoPlayNext &&
+          other.autoSkipIntro == autoSkipIntro &&
           other.frameRateMode == frameRateMode &&
           other.screensaverEnabled == screensaverEnabled &&
           other.screensaverDelay == screensaverDelay &&
           other.defaultVersionRule == defaultVersionRule &&
           other.warnHighBitrateOnExternalNetwork ==
               warnHighBitrateOnExternalNetwork &&
+          other.mobileNetworkPlaybackPolicy == mobileNetworkPlaybackPolicy &&
           other.anime4kForAnime == anime4kForAnime &&
           other.anime4kForOther == anime4kForOther &&
           listEquals(other.audioLanguages, audioLanguages) &&
@@ -530,11 +544,13 @@ class LocalPreferences {
     readAheadBytes,
     downloadSpeedDisplay,
     autoPlayNext,
+    autoSkipIntro,
     frameRateMode,
     screensaverEnabled,
     screensaverDelay,
     defaultVersionRule,
     warnHighBitrateOnExternalNetwork,
+    mobileNetworkPlaybackPolicy,
     anime4kForAnime,
     anime4kForOther,
     Object.hashAll(audioLanguages),
@@ -562,6 +578,8 @@ abstract interface class EmbyViewPreferences {
   Future<void> resetZones();
   Future<bool> authorizeMediaFolder({required String embyRoot});
   Future<MediaFolderStatus> mediaFolderStatus();
+  /// Empty username/password keep the corresponding stored SMB credential.
+  /// A complete credential pair is required when none is stored.
   Future<MediaFolderStatus> configureSmbMediaFolder(SmbMediaFolderConfig config, {
     required String username, required String password,
   });

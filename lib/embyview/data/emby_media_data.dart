@@ -1056,13 +1056,23 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     }
   }
 
-  Future<List<Json>> _byIds(List<String> ids) async {
+  Future<List<Json>> _byIds(List<String> ids, {Json? wallScope}) async {
     final rows = <String, Json>{};
     for (var i = 0; i < ids.length; i += 100) {
       for (final row in itemRecords(
         await _get(
           'items',
-          params: {'Ids': ids.skip(i).take(100).join(','), 'Fields': _fields, 'EnableUserData': true, 'Limit': 100},
+          params: {
+            // Emby excludes BoxSet from an unscoped Items+Ids request.
+            // Keep the frozen wall's library/type scope for page hydration.
+            if (wallScope?['ParentId'] != null) 'ParentId': wallScope!['ParentId'],
+            if (wallScope?['IncludeItemTypes'] != null) 'IncludeItemTypes': wallScope!['IncludeItemTypes'],
+            if (wallScope?['Recursive'] != null) 'Recursive': wallScope!['Recursive'],
+            'Ids': ids.skip(i).take(100).join(','),
+            'Fields': _fields,
+            'EnableUserData': true,
+            'Limit': 100,
+          },
         ),
       )) {
         rows[row['Id'].toString()] = row;
@@ -1396,6 +1406,8 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     );
   }
 
+  ArtworkRef? _representativeArt(CardArtwork? art) => art?.stage.layers.firstOrNull?.source;
+
   Future<ZoneTile> _tile(ZonePreference pref) async {
     final params = await _params(_query(WallScope.zone(pref.id), sort: WallSort.score));
     final series = params['IncludeItemTypes'] == 'Series';
@@ -1429,7 +1441,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
           : '部',
       episodeTotal: episodeTotal,
       representative: card,
-      art: card?.art.stage.layers.firstOrNull?.source,
+      art: _representativeArt(card?.art),
     );
   }
 
@@ -2173,6 +2185,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
           played: (e['UserData'] as Map?)?['Played'] as bool?,
           resumePosition: ticks((e['UserData'] as Map?)?['PlaybackPositionTicks']),
           still: _mapper.still(e, series),
+          bitrateBps: _episodeBitrate(e),
         ),
     ];
     return SeasonEpisodes(
@@ -2180,6 +2193,13 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       episodes: cards,
       playedCount: cards.where((e) => e.played == true).length,
     );
+  }
+
+  int? _episodeBitrate(Json item) {
+    final bitrate = integer(item['Bitrate']);
+    if (bitrate != null && bitrate > 0) return bitrate;
+    final sourceBitrate = integer(records(item['MediaSources']).firstOrNull?['Bitrate']);
+    return sourceBitrate != null && sourceBitrate > 0 ? sourceBitrate : null;
   }
 
   @override
@@ -2353,6 +2373,151 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     return catalog.where((e) => ids.contains(e.id)).toList();
   }
 
+  /// Optional search shortcuts, independent of existing shelves and history.
+  /// Emby does not support ItemCounts on /Genres. Fetch lightweight item
+  /// metadata once, counting each item only once per normalized genre.
+  @override
+  Future<List<SearchGenreTile>> searchGenres({String? zoneId}) async {
+    try {
+      final scope = zoneId == null ? null : WallScope.zone(zoneId);
+      final base = scope == null
+          ? <String, dynamic>{'Recursive': true, 'IncludeItemTypes': 'Movie,Series,BoxSet'}
+          : await _params(_query(scope, sort: WallSort.score));
+      final lockedIds = base['GenreIds']?.toString().split(',');
+      final rows = itemRecords(await _get('genres', params: {
+        if (base['ParentId'] != null) 'ParentId': base['ParentId'],
+        'Recursive': true,
+        'IncludeItemTypes': base['IncludeItemTypes'],
+        'Fields': 'PrimaryImageAspectRatio',
+      }));
+      final grouped = <String, Set<String>>{};
+      final labelsById = <String, String>{};
+      final genreRows = <String, List<Json>>{};
+      for (final row in rows) {
+        final id = row['Id']?.toString();
+        final name = (row['Name'] as String? ?? '').trim();
+        if (id == null || name.isEmpty || (lockedIds != null && !lockedIds.contains(id))) continue;
+        final label = normalizedGenreName(name);
+        grouped.putIfAbsent(label, () => {}).add(id);
+        labelsById[id] = label;
+        genreRows.putIfAbsent(label, () => []).add(row);
+      }
+      if (grouped.isEmpty) return const [];
+
+      // Deliberately omit Limit: one metadata-only query, not per-genre
+      // counts, cover queries or a paginated full card payload.
+      final response = await _get('items', params: {
+        ...base,
+        'Fields': 'Genres,GenreItems,PrimaryImageAspectRatio,ParentBackdropItemId,ParentBackdropImageTags',
+        'EnableUserData': false,
+        'EnableImageTypes': 'Primary,Backdrop,Thumb',
+        'SortBy': 'CommunityRating,SortName',
+        'SortOrder': 'Descending,Ascending',
+        'EnableTotalRecordCount': true,
+      });
+      final items = itemRecords(response);
+      // Do not present partial counts if a server caps unbounded responses.
+      final total = response is Map ? integer(response['TotalRecordCount']) : null;
+      if (total != null && items.length < total) return const [];
+      final itemIdsByLabel = <String, Set<String>>{};
+      final itemsByLabel = <String, List<Json>>{};
+      for (final item in items) {
+        final id = item['Id']?.toString();
+        if (id == null) continue;
+        final labels = {
+          for (final ref in _mapper.namedRefs(item['GenreItems']))
+            if (labelsById[ref.id] case final label?) label,
+        };
+        for (final label in labels) {
+          if (itemIdsByLabel.putIfAbsent(label, () => {}).add(id)) {
+            itemsByLabel.putIfAbsent(label, () => []).add(item);
+          }
+        }
+      }
+      final ranked = itemIdsByLabel.keys.toList()
+        ..sort((a, b) {
+          final byCount = itemIdsByLabel[b]!.length.compareTo(itemIdsByLabel[a]!.length);
+          return byCount != 0 ? byCount : a.compareTo(b);
+        });
+      await _backdrops.ensureLoaded();
+      _check();
+      final top = ranked.take(8).toList();
+      // Genre-owned images can be generated from the same movie even when
+      // their IDs and tags differ. Prefer actual item covers, which allow us
+      // to identify shared candidates from the same batch (including an
+      // inherited backdrop from a common series).
+      final itemArt = <String, ArtworkRef?>{};
+      Iterable<ArtworkRef> candidates(String label) sync* {
+        final seen = <String>{};
+        for (final row in itemsByLabel[label]!) {
+          final art = itemArt.putIfAbsent(
+            row['Id'].toString(),
+            () => _representativeArt(_mapper.artwork(row)),
+          );
+          if (art != null && seen.add(art.id)) yield art;
+        }
+      }
+
+      final selected = <String, ArtworkRef>{};
+      final ownerByArt = <String, String>{};
+      void assign(String label, ArtworkRef art) {
+        selected[label] = art;
+        ownerByArt[art.id] = label;
+      }
+
+      // Prefer the first unused representative in the existing score order.
+      // If a genre has only occupied representatives, move an earlier genre
+      // to another candidate if possible rather than needlessly repeating.
+      bool selectUnique(String label, Set<String> visited) {
+        if (!visited.add(label)) return false;
+        for (final art in candidates(label)) {
+          if (!ownerByArt.containsKey(art.id)) {
+            assign(label, art);
+            return true;
+          }
+        }
+        for (final art in candidates(label)) {
+          final owner = ownerByArt[art.id]!;
+          if (owner != label && selectUnique(owner, visited)) {
+            assign(label, art);
+            return true;
+          }
+        }
+        return false;
+      }
+
+      for (final label in top) {
+        selectUnique(label, <String>{});
+      }
+      // Only when no distinct item cover is possible, try the genre's own
+      // image, then fall back to a shared representative or no artwork.
+      for (final label in top) {
+        if (selected.containsKey(label)) continue;
+        final own = genreRows[label]!
+            .map((row) => _representativeArt(_mapper.artwork(row)))
+            .whereType<ArtworkRef>()
+            .firstOrNull;
+        final fallback = own ?? candidates(label).firstOrNull;
+        if (fallback != null) selected[label] = fallback;
+      }
+      return List.unmodifiable([
+        for (final label in top)
+          SearchGenreTile(
+            name: label,
+            count: itemIdsByLabel[label]!.length,
+            art: selected[label],
+            query: _query(
+              scope ?? WallScope.genre(grouped[label]!.join(','), name: label),
+              genre: scope == null ? null : grouped[label]!.join(','),
+            ),
+          ),
+      ]);
+    } catch (_) {
+      // Genre shortcuts are best effort, never a landing-page error.
+      return const [];
+    }
+  }
+
   @override
   Future<SearchLanding> searchLanding({String? zoneId}) async {
     _check();
@@ -2366,6 +2531,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
         shelves.add(await _shelf(p.id, p.name, _query(WallScope.zone(p.id), sort: WallSort.score)));
       }
     }
+    _check();
     return SearchLanding(recentTerms: List.unmodifiable(_recent), shelves: shelves);
   }
 
@@ -2485,7 +2651,7 @@ class _Wall implements WallListing {
             params: {...params, 'StartIndex': offset, 'Limit': limit, 'EnableTotalRecordCount': true},
           )
         : null;
-    final rows = requested == null ? itemRecords(response) : await owner._byIds(requested);
+    final rows = requested == null ? itemRecords(response) : await owner._byIds(requested, wallScope: params);
     await owner._validateWall(this);
     if (requested != null && rows.length != requested.length ||
         response is Map &&

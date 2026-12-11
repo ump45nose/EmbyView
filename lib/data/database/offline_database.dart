@@ -26,13 +26,20 @@ class DownloadedItems extends Table {
   TextColumn get logoPath => text().nullable()();
   TextColumn get thumbPath => text().nullable()();
   IntColumn get downloadStatus => integer()();
+  // EmbyView: device-owned generation, separate from per-user playback.
+  IntColumn get jobGeneration => integer().withDefault(const Constant(0))();
+  BoolColumn get phoneProgressMigrated =>
+      boolean().withDefault(const Constant(false))();
   RealColumn get downloadProgress => real().withDefault(const Constant(0.0))();
   TextColumn get errorMessage => text().nullable()();
   IntColumn get fileSizeBytes => integer().withDefault(const Constant(0))();
-  IntColumn get playbackPositionTicks => integer().withDefault(const Constant(0))();
-  BoolColumn get progressSynced => boolean().withDefault(const Constant(true))();
+  IntColumn get playbackPositionTicks =>
+      integer().withDefault(const Constant(0))();
+  BoolColumn get progressSynced =>
+      boolean().withDefault(const Constant(true))();
   DateTimeColumn get downloadedAt => dateTime().nullable()();
-  TextColumn get qualityPreset => text().withDefault(const Constant('original'))();
+  TextColumn get qualityPreset =>
+      text().withDefault(const Constant('original'))();
   TextColumn get seriesId => text().nullable()();
   TextColumn get seasonId => text().nullable()();
   TextColumn get seriesName => text().nullable()();
@@ -67,12 +74,41 @@ class AutoDownloadSubscriptions extends Table {
   Set<Column> get primaryKey => {seriesId, serverId, userId};
 }
 
-@DriftDatabase(tables: [DownloadedItems, AutoDownloadSubscriptions])
+// EmbyView: keep the generation even after deleting the download row (ABA).
+class PhoneJobEpochs extends Table {
+  TextColumn get serverId => text()();
+  TextColumn get itemId => text()();
+  IntColumn get generation => integer()();
+  @override
+  Set<Column> get primaryKey => {serverId, itemId};
+}
+
+// EmbyView: downloads belong to the device; playback progress belongs to
+// each authenticated user independently. Store a playback snapshot so a
+// pending record remains pushable even if its media has been deleted.
+class PhonePlaybackRecords extends Table {
+  TextColumn get serverId => text()();
+  TextColumn get itemId => text()();
+  TextColumn get userId => text()();
+  TextColumn get snapshotJson => text()();
+  BoolColumn get synced => boolean()();
+  @override
+  Set<Column> get primaryKey => {serverId, itemId, userId};
+}
+
+@DriftDatabase(
+  tables: [
+    DownloadedItems,
+    AutoDownloadSubscriptions,
+    PhoneJobEpochs,
+    PhonePlaybackRecords,
+  ],
+)
 class OfflineDatabase extends _$OfflineDatabase {
   OfflineDatabase(super.e);
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -83,6 +119,19 @@ class OfflineDatabase extends _$OfflineDatabase {
           () => m.addColumn(downloadedItems, downloadedItems.downloadSource),
         );
         await _tolerateExisting(() => m.createTable(autoDownloadSubscriptions));
+      }
+      if (from < 3) {
+        await _tolerateExisting(
+          () => m.addColumn(downloadedItems, downloadedItems.jobGeneration),
+        );
+        await _tolerateExisting(
+          () => m.addColumn(
+            downloadedItems,
+            downloadedItems.phoneProgressMigrated,
+          ),
+        );
+        await _tolerateExisting(() => m.createTable(phoneJobEpochs));
+        await _tolerateExisting(() => m.createTable(phonePlaybackRecords));
       }
     },
   );

@@ -34,7 +34,7 @@ abstract final class EvIcons {
   static const navMovie = EvIconData('nav_movie', 'R 3.8,10,16.4,10.2 | P 3.4,9.6 19.5,5.4 18.8,2.9 2.8,7.1 | p 7.4,5.9 9,8.3 | p 11.8,4.7 13.4,7.1 | p 16.1,3.6 17.6,6');
   static const navTv = EvIconData('nav_tv', 'r 3,7.5,18,12.6 | p 8.4,3.4 12,7.3 15.6,3.4 | F 5.8,10.3 14,10.3 13.2,17.4 5.8,17.6 | d 18,11.2 | d 18,14.4');
   static const navDoc = EvIconData('nav_doc', 'p 2.8,19.6 9,10.4 13.4,16.2 15.8,13 21.2,19.6 | p 2.4,19.9 21.6,19.9 | C 16.6,6.4,2.5');
-  static const navBox = EvIconData('nav_box', 'p 4,16.4 4,6.4 5.6,4.8 15.6,4.8 | R 7,8,13,12');
+  static const navBox = EvIconData('nav_box', 'R 8.4,3.6,7.2,15.6 | p 8.4,5.6 3.4,7.4 5.8,19 8.4,19.2 | p 15.6,5.6 20.6,7.4 18.2,19 15.6,19.2');
   static const navSearch = EvIconData('nav_search', 'O 9.6,9.6,2.6 | c 10.5,10.5,6.6 | p 15.4,15.4 20.6,20.6', cinemaSpec: 'O 10.5,10.5,6.6 | c 10.5,10.5,6.6 | p 15.4,15.4 20.6,20.6');
 
   // Solid icons (identical in cinema and paper)
@@ -79,6 +79,7 @@ abstract final class EvIcons {
     'pip',
     'openbox_br | R 13.5,13.5,7.5,5.5 | p 7.5,8.8 11.1,12.4 | p 11.1,9.4 11.1,12.4 8.1,12.4',
   );
+  static const pipPhone = EvIconData('pip_phone', 'r 3,5,18,14 | R 12,11,6,5');
   static const full = EvIconData('full', 'p 4,9 4,4 9,4 | p 15,4 20,4 20,9 | p 4,15 4,20 9,20 | p 15,20 20,20 20,15');
   static const gear = EvIconData('gear', 'O 12,12,6.6 | c 12,12,3 | c 12,12,6.6 | p 19,12 21.4,12 | p 16.9,16.9 18.6,18.6 | p 12,19 12,21.4 | p 7.1,16.9 5.4,18.6 | p 5,12 2.6,12 | p 7.1,7.1 5.4,5.4 | p 12,5 12,2.6 | p 16.9,7.1 18.6,5.4');
   static const users = EvIconData('users', 'C 9,8,3.4 | a 9,21.5,6.6,195,345 | c 16.8,8.6,2.7 | a 16.8,20.2,5,235,335');
@@ -136,6 +137,10 @@ abstract final class EvIcons {
   static const illTv = EvIconData('ill_tv', 'F 10,16 31,16 29.5,32 10,32 | r 6,12,36,24.5 | p 17,5.5 24,12 31,5.5 | p 14,41 34,41 | B 38,2.5 39.2,6.8 43.5,8 39.2,9.2 38,13.5 36.8,9.2 32.5,8 36.8,6.8', viewBox: 48, cinemaStrokeWidth: 2.1, doodleStrokeWidth: 2.1);
   static const illEmpty = EvIconData('ill_empty', 'O 19,19,8.5 | c 20,20,12.5 | p 29.5,29.5 42,42 | p 14,21 17.5,16.5 21,23 25,17.5', viewBox: 48, cinemaStrokeWidth: 2.1, doodleStrokeWidth: 2.1);
   static const illSofa = EvIconData('ill_sofa', 'R 8,20,32,12 | p 4,32 4,22 8,20 | p 44,32 44,22 40,20 | p 4,32 44,32 | p 8,32 8,38 | p 40,32 40,38 | p 12,20 12,12 36,12 36,20', viewBox: 48, cinemaStrokeWidth: 2.1, doodleStrokeWidth: 2.1);
+  static const illDl = EvIconData('ill_dl', 'R 8,30,32,10 | p 24,6 24,26 | p 15,18 24,27 33,18 | B 37.5,4 38.7,7.8 42.5,9 38.7,10.2 37.5,14 36.3,10.2 32.5,9 36.3,7.8', viewBox: 48, cinemaStrokeWidth: 2.1, doodleStrokeWidth: 2.1);
+  static const illPlug = EvIconData('ill_plug', 'r 6,14,24,20 | p 30,20 40,20 | p 30,28 40,28 | p 2,24 6,24 | p 12,8 12,14 | p 24,8 24,14 | p 18,34 18,42', viewBox: 48, cinemaStrokeWidth: 2.1, doodleStrokeWidth: 2.1);
+  static const illAnki = EvIconData('ill_anki', 'R 6,10,26,30 | r 16,6,26,30 | p 22,16 36,16 | p 22,22 32,22 | B 29,26 30.4,29.6 34,31 30.4,32.4 29,36 27.6,32.4 24,31 27.6,29.6', viewBox: 48, cinemaStrokeWidth: 2.1, doodleStrokeWidth: 2.1);
+  static const illPerson = EvIconData('ill_person', 'C 24,17,8 | a 24,46,16,200,340 | p 34,8 42,8 | p 38,4 38,12', viewBox: 48, cinemaStrokeWidth: 2.1, doodleStrokeWidth: 2.1);
 
   // Paper theme smiley avatars (FSPEC)
   static const faceSfw = EvIconData('face_sfw', 'd 9,10.6 | d 15,10.6 | a 12,12.6,4.6,25,155', cinemaStrokeWidth: 1.5, doodleStrokeWidth: 1.5);
@@ -170,6 +175,23 @@ abstract final class EvIcons {
   static const ccOff = EvIconData('cc_off', 'r 3,5,18,14 | p 4.5,4.5 19.5,19.5');
   static const mic = EvIconData('mic', 'R 9,3.5,6,10 | a 12,11.5,6,0,180 | p 12,17.5 12,20.5 | p 8.8,20.5 15.2,20.5');
 
+  // Android phone design icons (mockups/src/lib.mjs)
+  static const wifi = EvIconData('wifi', 'a 12,19.4,13,-135,-45 | a 12,19.4,8.6,-135,-45 | a 12,19.4,4.4,-135,-45 | d 12,19.4');
+  static const cell = EvIconData('cell', 'R 3.6,15,3.2,5 | R 8.6,11.4,3.2,8.6 | r 13.6,7.8,3.2,12.2 | r 18.6,4.2,3.2,15.8');
+  static const trash = EvIconData('trash', 'p 4,6.6 20,6.6 | p 9.4,6.6 9.4,4 14.6,4 14.6,6.6 | P 6,6.6 18,6.6 17,20.4 7,20.4 | p 10.2,10.4 10.2,16.6 | p 13.8,10.4 13.8,16.6');
+  static const push = EvIconData('push', 'R 3.4,7,12.4,13.4 | p 18.8,4 18.8,13.6 | p 15.8,7 18.8,4 21.8,7');
+  static const user = EvIconData('user', 'C 12,8.4,3.8 | a 12,22.4,8,200,340');
+  static const alert = EvIconData('alert', 'P 12,3.6 21,19.6 3,19.6 | p 12,9.6 12,13.8 | d 12,16.8');
+  static const wifioff = EvIconData('wifioff', 'a 12,19.4,13,-135,-45 | a 12,19.4,8.6,-135,-45 | d 12,19.4 | p 4,4 20,20');
+  static const speed = EvIconData('speed', 'a 12,15,8.4,180,360 | p 12,15 16.4,9.6 | d 12,15');
+  static const pause2 = EvIconData('pause2', 'R 6,4.5,4,15 | R 14,4.5,4,15');
+  static const drag = EvIconData('drag', 'p 5,8 19,8 | p 5,12 19,12 | p 5,16 19,16');
+  static const card = EvIconData('card', 'R 4,4.6,16,14.8 | p 7.6,9.6 16.4,9.6 | p 7.6,13.4 13,13.4');
+  static const bell = EvIconData('bell', 'S 12,3.6 15.8,5.6 17,10 17.4,14.6 19.6,17.2 4.4,17.2 6.6,14.6 7,10 8.2,5.6 | a 12,18.6,2.2,0,180');
+  static const sortud = EvIconData('sortud', 'p 7.4,4 7.4,20 | p 4,7.4 7.4,4 10.8,7.4 | p 16.6,20 16.6,4 | p 13.2,16.6 16.6,20 20,16.6');
+  static const funnel = EvIconData('funnel', 'P 3.6,5 20.4,5 14,12.6 14,19.6 10,17.6 10,12.6');
+  static const airplane = EvIconData('airplane', 'B 12,3 13.6,4.8 13.6,9.6 20.6,13.6 20.6,15.4 13.6,13.4 13.4,18 15.8,19.8 15.8,21 12,20 8.2,21 8.2,19.8 10.6,18 10.4,13.4 3.4,15.4 3.4,13.6 10.4,9.6 10.4,4.8');
+
   /// The 20 selectable icons for custom zones (`ZICONS` in `proto.js`).
   static const List<EvIconData> zoneIcons = [
     navAnime, navMovie, navTv, navDoc, navBox, star, heart, rocket, ghost, music,
@@ -181,13 +203,14 @@ abstract final class EvIcons {
     navHome, navAnime, navMovie, navTv, navDoc, navBox, navSearch,
     play, pause, prev, next, more, star, plus, check, left, right, down, x,
     search, sort, filter, sortTitle, calendar, ratingStar, arrowUp, arrowDown, tag, sun, spark, aisub, cc, audio, image, chapters, vol, mute,
-    back10, fwd10, pip, full, gear, users, person, film, wave, key, info,
+    back10, fwd10, pip, pipPhone, full, gear, users, person, film, wave, key, info,
     shuffle, grid, eps, ok, a4k, learn, repeat, endpause, mask, warn, retry, list,
     cmp, palette, lang, stack, edit, zones,
     heart, rocket, ghost, music, balloon, ball, book, globe, crown,
     clock, leaf, flame, cat,
     server, folder, download, halfArrowDown, lock, unlock, prevCue, nextCue, slowSpeed, eye, eyeOff, pauseCue, panelRight, logout, keyboard, nowifi, hourglass, shield, refresh, ccOff, mic,
-    illClock, illTv, illEmpty, illSofa, faceSfw, faceFamily, faceGuest,
+    wifi, cell, trash, push, user, alert, wifioff, speed, pause2, drag, card, bell, sortud, funnel, airplane,
+    illClock, illTv, illEmpty, illSofa, illDl, illPlug, illAnki, illPerson, faceSfw, faceFamily, faceGuest,
   ];
 
   static final Map<String, EvIconData> _byKey = {

@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:server_core/server_core.dart';
+
+import '../../embyview/downloads/transfer_failure.dart';
+import '../../embyview/downloads/verified_publication.dart';
 
 Future<void> _downloadIsolateMain(Map<String, Object?> args) async {
   final sendPort = args['sendPort'] as SendPort;
@@ -18,19 +22,24 @@ Future<void> _downloadIsolateMain(Map<String, Object?> args) async {
   final cancelPort = ReceivePort();
   sendPort.send(<String, Object?>{'t': 'r', 'cp': cancelPort.sendPort});
 
-  var cancelled = false;
-  cancelPort.listen((_) => cancelled = true);
-
   HttpClient? client;
   RandomAccessFile? raf;
+  var cancelled = false;
+  final buf = BytesBuilder(copy: false);
+  cancelPort.listen((_) {
+    cancelled = true;
+    // Immediate abort is needed for phone policy pauses; preserve the legacy
+    // desktop/TV cancellation path used by the hang guard.
+    if (args['resume'] == true) client?.close(force: true);
+  });
   try {
     client = HttpClient();
     // The isolate gets its own globals, so the preference has to travel with
     // the arguments rather than being read here. The download URL is the
     // server's own, so its host is the one the setting reaches.
     final serverHost = Uri.parse(url).host;
-    client.badCertificateCallback =
-        (_, host, _) => allowSelfSigned && host == serverHost;
+    client.badCertificateCallback = (_, host, _) =>
+        allowSelfSigned && host == serverHost;
     client.idleTimeout = const Duration(seconds: 120);
     if (clientCertificate != null) {
       // The connection factory reads these, and they start out empty in a new
@@ -45,6 +54,18 @@ Future<void> _downloadIsolateMain(Map<String, Object?> args) async {
     headers.forEach(
       (k, v) => request.headers.set(k, v, preserveHeaderCase: true),
     );
+    final resumable = args['resume'] == true;
+    final file = File(savePath);
+    var offset = resumable && file.existsSync() ? file.lengthSync() : 0;
+    final checkpoint = File('$savePath.resume.json');
+    if (offset > 0) {
+      request.headers.set('Range', 'bytes=$offset-');
+      if (checkpoint.existsSync()) {
+        final validator =
+            (jsonDecode(checkpoint.readAsStringSync()) as Map)['validator'];
+        if (validator is String) request.headers.set('If-Range', validator);
+      }
+    }
     request.headers.set('accept-encoding', 'identity');
 
     final response = await request.close();
@@ -58,7 +79,32 @@ Future<void> _downloadIsolateMain(Map<String, Object?> args) async {
       return;
     }
 
-    final contentLength = response.contentLength;
+    int? rangeTotal;
+    if (resumable && statusCode == 206) {
+      final match = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$')
+          .firstMatch(response.headers.value('content-range') ?? '');
+      final start = int.tryParse(match?.group(1) ?? '');
+      final end = int.tryParse(match?.group(2) ?? '');
+      rangeTotal = int.tryParse(match?.group(3) ?? '');
+      final savedTotal = checkpoint.existsSync()
+          ? (jsonDecode(checkpoint.readAsStringSync()) as Map)['total']
+          : null;
+      if (start != offset ||
+          end == null ||
+          rangeTotal == null ||
+          end != rangeTotal - 1 ||
+          end < offset ||
+          (savedTotal is int && savedTotal > 0 && savedTotal != rangeTotal) ||
+          (response.contentLength >= 0 &&
+              response.contentLength != end - offset + 1)) {
+        throw const HttpException('Invalid resume byte range');
+      }
+    } else {
+      offset = 0; // A server without Range support must restart the file.
+    }
+    final contentLength =
+        rangeTotal ??
+        (response.contentLength < 0 ? -1 : offset + response.contentLength);
     final contentType = response.headers.value('content-type') ?? '';
     sendPort.send(<String, Object?>{
       't': 'h',
@@ -67,10 +113,24 @@ Future<void> _downloadIsolateMain(Map<String, Object?> args) async {
       'ct': contentType,
     });
 
-    raf = await File(savePath).open(mode: FileMode.write);
-    var received = 0;
+    if (resumable) {
+      final etag = response.headers.value('etag');
+      final validator = etag != null && !etag.startsWith('W/')
+          ? etag
+          : response.headers.value('last-modified');
+      await checkpoint.writeAsString(
+        jsonEncode({'validator': validator, 'total': contentLength}),
+        flush: true,
+      );
+    }
+    raf = await file.open(mode: offset > 0 ? FileMode.append : FileMode.write);
+    var received = offset;
+    sendPort.send(<String, Object?>{
+      't': 'p',
+      'r': received,
+      'l': contentLength,
+    });
     const flushAt = 32 * 1024 * 1024;
-    final buf = BytesBuilder(copy: false);
     var lastPct = -1;
     var lastReportedBytes = 0;
     const bytesReportInterval = 1024 * 1024; // 1 MB for chunked streams
@@ -102,6 +162,12 @@ Future<void> _downloadIsolateMain(Map<String, Object?> args) async {
     }
 
     if (buf.length > 0) await raf.writeFrom(buf.takeBytes());
+    await raf.flush();
+    if (!cancelled &&
+        contentLength > 0 &&
+        (received != contentLength || await raf.length() != contentLength)) {
+      throw const HttpException('Incomplete download body');
+    }
     await raf.close();
     raf = null;
     client.close();
@@ -109,10 +175,39 @@ Future<void> _downloadIsolateMain(Map<String, Object?> args) async {
     cancelPort.close();
     sendPort.send(<String, Object?>{'t': cancelled ? 'c' : 'd', 'r': received});
   } catch (e) {
+    Object failure = e;
+    // A policy pause must flush bytes already received before handing the
+    // checkpoint to the next Range request.
+    if (raf != null && buf.length > 0) {
+      try {
+        await raf.writeFrom(buf.takeBytes());
+        await raf.flush();
+      } catch (writeError) {
+        failure = writeError;
+      }
+    }
     await raf?.close().catchError((_) {});
     client?.close(force: true);
     cancelPort.close();
-    sendPort.send(<String, Object?>{'t': 'e', 'msg': e.toString()});
+    final interrupted =
+        cancelled &&
+        (isTransferConnectionFailure(failure) ||
+            failure is StateError && failure.toString().contains('HttpClient'));
+    sendPort.send(<String, Object?>{
+      't': args['resume'] == true
+          ? (interrupted ? 'c' : 'e')
+          : (cancelled ? 'c' : 'e'),
+      'msg': failure.toString(),
+      if (args['resume'] == true)
+        'kind': failure is HandshakeException
+            ? 'tls'
+            : failure is FileSystemException
+            ? 'disk'
+            : isTransferConnectionFailure(failure)
+            ? 'connection'
+            : 'integrity',
+      if (failure is FileSystemException) 'errno': failure.osError?.errorCode,
+    });
   }
 }
 
@@ -136,6 +231,7 @@ class LegacyDownloadEngine {
     required CancelToken cancelToken,
     required void Function(int, int) onReceiveProgress,
     ClientCertificateMaterial? clientCertificate,
+    bool resume = false,
   }) async {
     final fromIsolate = ReceivePort();
 
@@ -150,6 +246,7 @@ class LegacyDownloadEngine {
       ),
       'allowSelfSigned': gAllowSelfSignedCertificates,
       'clientCertificate': clientCertificate,
+      'resume': resume,
     });
 
     SendPort? toIsolate;
@@ -177,6 +274,9 @@ class LegacyDownloadEngine {
           onReceiveProgress(msg['r'] as int, msg['l'] as int);
           break;
         case 'd':
+          if (resume && responseContentLength < 0) {
+            responseContentLength = msg['r'] as int;
+          }
           fromIsolate.close();
           done.complete();
           break;
@@ -197,9 +297,23 @@ class LegacyDownloadEngine {
             DioException(
               type: sc != null
                   ? DioExceptionType.badResponse
+                  : msg['kind'] == 'tls'
+                  ? DioExceptionType.badCertificate
+                  : msg['kind'] == 'connection'
+                  ? DioExceptionType.connectionError
                   : DioExceptionType.unknown,
               requestOptions: RequestOptions(path: url),
               message: msg['msg'] as String?,
+              error: msg['kind'] == 'disk'
+                  ? FileSystemException(
+                      'Download write failed',
+                      '',
+                      OSError(
+                        'Download write failed',
+                        msg['errno'] as int? ?? 0,
+                      ),
+                    )
+                  : null,
               response: sc != null
                   ? Response(
                       requestOptions: RequestOptions(path: url),
@@ -226,6 +340,127 @@ class LegacyDownloadEngine {
       statusCode: responseStatus,
       headers: responseHeaders,
     );
+  }
+
+  /// Phone fallback: preserve the file across network pauses and resume with
+  /// a validated Range response. Explicit owner cancellation still exits.
+  Future<Response> downloadResumable(
+    String url,
+    String savePath, {
+    required Options options,
+    required CancelToken cancelToken,
+    required void Function(int, int) onReceiveProgress,
+    required Stream<void> pauseEvents,
+    required bool Function() isPaused,
+    required Future<void> Function() waitUntilResumed,
+    int? expectedBytes,
+    Future<void> Function()? refreshNetworkPolicy,
+    ClientCertificateMaterial? clientCertificate,
+  }) async {
+    // A native worker abandoned by the start watchdog can finish late. It
+    // writes the final path; the fallback must never truncate that file.
+    final draft = File('$savePath.partial');
+    final target = File(savePath);
+    final checkpoint = File('${draft.path}.resume.json');
+    final published = Completer<void>();
+    StreamSubscription<FileSystemEvent>? publicationWatch;
+    try {
+      publicationWatch = target.parent.watch().listen((_) {
+        if (!published.isCompleted && target.existsSync()) published.complete();
+      }, onError: (Object _) {});
+    } on FileSystemException {}
+    Future<Response> completed(Response? response) async {
+      final length =
+          expectedBytes ??
+          int.tryParse(response?.headers.value('content-length') ?? '') ??
+          (checkpoint.existsSync()
+              ? (jsonDecode(checkpoint.readAsStringSync()) as Map)['total']
+                    as int?
+              : null);
+      // Never bless an unknown-size native output just because it exists.
+      if (length == null || length <= 0) {
+        throw const HttpException('Unknown completed download length');
+      }
+      var nativeWon = target.existsSync();
+      if (nativeWon) {
+        if (target.lengthSync() != length)
+          throw const HttpException('Existing download length mismatch');
+      } else {
+        nativeWon = !publishVerifiedDownload(draft, target, length);
+      }
+      if (draft.existsSync()) draft.deleteSync();
+      if (await checkpoint.exists()) await checkpoint.delete();
+      final size = await target.length();
+      onReceiveProgress(size, size);
+      return nativeWon || response == null
+          ? Response(requestOptions: RequestOptions(path: ''), statusCode: 200)
+          : response;
+    }
+
+    try {
+      while (true) {
+        if (cancelToken.isCancelled) throw cancelToken.cancelError!;
+        if (target.existsSync()) return await completed(null);
+        await Future.any([
+          waitUntilResumed(),
+          published.future,
+          cancelToken.whenCancel.then<void>((e) => throw e),
+        ]);
+        if (cancelToken.isCancelled) throw cancelToken.cancelError!;
+        if (target.existsSync()) return await completed(null);
+        final attempt = CancelToken();
+        var received = 0, total = 0;
+        void pause() {
+          if (total > 0 && received >= total) return;
+          attempt.cancel('paused');
+        }
+
+        final subscription = pauseEvents.listen((_) => pause());
+        unawaited(cancelToken.whenCancel.then((e) => attempt.cancel(e.error)));
+        unawaited(
+          published.future.then((_) => attempt.cancel('native_complete')),
+        );
+        if (isPaused()) pause();
+        try {
+          final response = await _bufferedDownloadToFile(
+            url,
+            draft.path,
+            options: options,
+            cancelToken: attempt,
+            resume: true,
+            clientCertificate: clientCertificate,
+            onReceiveProgress: (got, expected) {
+              received = got;
+              total = expected;
+              onReceiveProgress(got, expected);
+            },
+          );
+          return await completed(response);
+        } catch (error) {
+          if (cancelToken.isCancelled) throw cancelToken.cancelError!;
+          if (target.existsSync()) return await completed(null);
+          final connection = isTransferConnectionFailure(error);
+          final policyPause =
+              error is DioException &&
+              error.type == DioExceptionType.cancel &&
+              attempt.cancelError?.error == 'paused';
+          if (!connection && !policyPause) rethrow;
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+          await refreshNetworkPolicy?.call();
+          if (policyPause || isPaused()) continue;
+          // Wi-Fi association does not prove Internet reachability. Connection
+          // outages wait and retry without spending a content-error budget.
+          await Future.any([
+            Future<void>.delayed(const Duration(seconds: 2)),
+            cancelToken.whenCancel.then<void>((e) => throw e),
+          ]);
+        } finally {
+          await subscription.cancel();
+        }
+      }
+    } finally {
+      await publicationWatch?.cancel();
+    }
   }
 
   /// Wraps [_bufferedDownloadToFile] so that once all expected bytes have been

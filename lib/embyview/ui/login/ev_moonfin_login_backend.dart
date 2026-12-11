@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/widgets.dart';
 import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../auth/models/login_state.dart';
 import '../../../auth/models/server.dart';
@@ -20,6 +21,8 @@ import '../../../auth/store/credential_store.dart';
 import '../../../data/services/media_server_client_factory.dart';
 import '../../../preference/user_preferences.dart';
 import '../../embyview.dart';
+import '../../prefs/server_address_preferences.dart';
+import '../../prefs/machine_preferences.dart';
 import 'ev_login_models.dart';
 
 /// Real Moonfin-backed implementation of [EvLoginBackend] reusing existing
@@ -35,6 +38,7 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
     CredentialStore? credentials,
     UserPreferences? userPrefs,
     ServerDiscoveryService? discovery,
+    this.transitionSession,
   }) : _servers = servers ?? GetIt.instance<ServerRepository>(),
        _serverUsers = serverUsers ?? GetIt.instance<ServerUserRepository>(),
        _auth = auth ?? GetIt.instance<AuthRepository>(),
@@ -63,6 +67,10 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
   final UserPreferences? _userPrefs;
   final ServerDiscoveryService _discovery;
 
+  /// Production uses the account layer's serialized transition, including
+  /// its awaited playback Stop/report barrier and recovery.
+  final Future<void> Function(Future<void> Function())? transitionSession;
+
   @override
   Stream<List<EvDiscoveredServer>> discoverServers() {
     final controller = StreamController<List<EvDiscoveredServer>>();
@@ -79,7 +87,9 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
     void emitSorted() {
       if (controller.isClosed) return;
       final list = byId.values.toList()
-        ..sort((a, b) => (a.latencyMs ?? 99999).compareTo(b.latencyMs ?? 99999));
+        ..sort(
+          (a, b) => (a.latencyMs ?? 99999).compareTo(b.latencyMs ?? 99999),
+        );
       controller.add(List<EvDiscoveredServer>.unmodifiable(list));
     }
 
@@ -162,14 +172,23 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
   }
 
   @override
-  Future<EvConnectedServer?> loadSavedServer({String? serverId}) async {
+  Future<EvConnectedServer?> loadSavedServer({
+    String? serverId,
+    bool preferActive = false,
+  }) async {
     await _servers.loadStoredServers();
     Server? server;
     if (serverId != null && serverId.isNotEmpty) {
       final match = _servers.getServer(serverId);
       if (match != null && match.serverType == ServerType.emby) {
         server = match;
+      } else if (preferActive) {
+        return null;
       }
+    }
+    if (server == null && preferActive && _sessions.activeServerId != null) {
+      final active = _servers.getServer(_sessions.activeServerId!);
+      if (active?.serverType == ServerType.emby) server = active;
     }
     if (server == null && _authPrefs.savedLastServerId.isNotEmpty) {
       final match = _servers.getServer(_authPrefs.savedLastServerId);
@@ -210,7 +229,8 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
         name: u.name,
         hasPassword: existing?.hasPassword ?? true,
         avatar:
-            existing?.avatar ?? _avatarFor(storedServer.address, u.id, u.imageTag),
+            existing?.avatar ??
+            _avatarFor(storedServer.address, u.id, u.imageTag),
         serverId: storedServer.id,
       );
     }
@@ -229,12 +249,15 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
       );
     }
 
+    final elapsed = Stopwatch()..start();
     final saved = await _servers.addServer(trimmed);
+    elapsed.stop();
     if (saved != null) {
       if (saved.serverType != ServerType.emby) {
         return EvServerConnectFailure(
           EvConnectFailure(
             address: formatServerAddressForDisplay(trimmed),
+            kind: EvConnectFailureKind.notEmby,
             reason:
                 '这台服务器不是 Emby。EmbyView 仅支持 Emby 服务器（默认端口 8096，HTTPS 是 8920）。',
           ),
@@ -263,8 +286,46 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
       EvConnectFailure(
         address: formatServerAddressForDisplay(trimmed),
         reason: _formatFailureReason(fail),
+        kind: _failureKind(fail),
+        statusCode: fail?.lastStatusCode,
+        timeoutSeconds: _failureKind(fail) == EvConnectFailureKind.timeout
+            ? (elapsed.elapsedMilliseconds / 1000).ceil()
+            : null,
       ),
     );
+  }
+
+  @override
+  Future<void> saveServerAddresses(
+    EvConnectedServer server,
+    List<String> addresses, {
+    EmbyViewPreferences? preferences,
+  }) async {
+    final stored = _servers.getServer(server.id);
+    if (stored == null) {
+      throw const EmbyViewFailure('服务器配置已失效，请重新连接。');
+    }
+    final owned = preferences == null ? await MachinePreferences.open() : null;
+    final prefs = preferences ?? owned!;
+    try {
+      final entries = [
+        for (final raw in addresses)
+          ServerAddressEntry(
+            id: const Uuid().v4(),
+            url: parseEmbyServerAddress(raw)?.toString() ?? raw,
+            label: inferServerAddressLabel(raw),
+            subtitle: inferServerAddressSubtitle(raw),
+          ),
+      ];
+      await persistServerAddressPreferences(prefs, server.id, entries);
+      await _servers.updateServer(
+        stored.copyWith(
+          candidateAddresses: List.unmodifiable(entries.map((e) => e.url)),
+        ),
+      );
+    } finally {
+      await owned?.close();
+    }
   }
 
   @override
@@ -331,17 +392,29 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
     required String password,
     required bool rememberPassword,
   }) async {
-    final client = _clients.getClient(
-      serverId: server.id,
-      serverType: server.serverType,
-      baseUrl: server.address,
-    );
-    final state = await _auth.authenticate(
-      client: client,
-      serverId: server.id,
-      username: username,
-      password: password,
-    );
+    final isolateAuthentication =
+        transitionSession != null && _sessions.activeServerId == server.id;
+    final client = isolateAuthentication
+        ? _clients.createAuthenticationClient(
+            serverType: server.serverType,
+            baseUrl: server.address,
+          )
+        : _clients.getClient(
+            serverId: server.id,
+            serverType: server.serverType,
+            baseUrl: server.address,
+          );
+    final LoginState state;
+    try {
+      state = await _auth.authenticate(
+        client: client,
+        serverId: server.id,
+        username: username,
+        password: password,
+      );
+    } finally {
+      if (isolateAuthentication) client.dispose();
+    }
     if (state is! Authenticated) {
       final msg = switch (state) {
         RequireSignIn() => '用户名或密码不正确，请重试。',
@@ -351,23 +424,50 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
         ApiClientError(:final error) => '登录失败：$error',
         _ => '登录失败，请检查用户名、密码和服务器权限。',
       };
-      throw EmbyViewFailure(msg, code: 'sign_in_failed');
+      final status = switch (state) {
+        ApiClientError(:final statusCode) => statusCode,
+        SignInForbidden() => 403,
+        _ => null,
+      };
+      final kind = status == 401
+          ? EvAuthFailureKind.invalidCredentials
+          : state is ServerUnavailable ||
+                (state is ApiClientError &&
+                    const {
+                      'connectionError',
+                      'connectionTimeout',
+                      'receiveTimeout',
+                      'sendTimeout',
+                    }.contains(state.errorType))
+          ? EvAuthFailureKind.network
+          : EvAuthFailureKind.other;
+      throw EvAuthFailure(msg, kind: kind, statusCode: status);
     }
 
-    final switched = await _sessions.switchCurrentSession(
-      serverId: server.id,
-      userId: state.userId,
-      username: username,
-      password: rememberPassword ? password : null,
-      validateToken: false,
-    );
-    if (!switched) {
-      throw const EmbyViewFailure('已验证账号，但启动会话失败，请重试。', retryable: true);
+    final authenticated = state as Authenticated;
+    Future<void> activate() async {
+      final switched = await _sessions.switchCurrentSession(
+        serverId: server.id,
+        userId: authenticated.userId,
+        username: username,
+        password: rememberPassword ? password : null,
+        validateToken: false,
+      );
+      if (!switched) {
+        throw const EmbyViewFailure('已验证账号，但启动会话失败，请重试。', retryable: true);
+      }
+    }
+
+    final transition = transitionSession;
+    if (transition != null && _sessions.activeUserId != null) {
+      await transition(activate);
+    } else {
+      await activate();
     }
     if (!rememberPassword) {
       final otherStoredUsers = _serverUsers
           .getStoredServerUsers(server.id)
-          .where((u) => u.id != state.userId);
+          .where((u) => u.id != authenticated.userId);
       if (otherStoredUsers.isEmpty) {
         await _credentials?.deleteToken(server.id);
       }
@@ -380,6 +480,7 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
         ? server.name
         : formatServerAddressForDisplay(server.address),
     address: server.address,
+    addresses: List.unmodifiable(server.candidateAddresses),
     version: server.version.isNotEmpty ? server.version : null,
   );
 
@@ -417,6 +518,32 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
         .join(':');
   }
 
+  static EvConnectFailureKind _failureKind(ServerUnableToConnect? fail) {
+    final type = fail?.lastErrorType;
+    final msg = (fail?.lastErrorMessage ?? '').toLowerCase();
+    if (type == 'connectionTimeout' ||
+        type == 'receiveTimeout' ||
+        type == 'sendTimeout' ||
+        msg.contains('timed out')) {
+      return EvConnectFailureKind.timeout;
+    }
+    if (type == 'badCertificate' || fail?.untrustedCandidate != null) {
+      return EvConnectFailureKind.certificate;
+    }
+    if (fail?.lastStatusCode != null) return EvConnectFailureKind.http;
+    // The repository retains the transport diagnostic, not the SocketException.
+    if (msg.contains('failed host lookup') || msg.contains('nodename')) {
+      return EvConnectFailureKind.hostNotFound;
+    }
+    if (msg.contains('refused') ||
+        msg.contains('errno = 61') ||
+        msg.contains('errno = 111') ||
+        msg.contains('errno = 10061')) {
+      return EvConnectFailureKind.refused;
+    }
+    return EvConnectFailureKind.other;
+  }
+
   static String _formatFailureReason(ServerUnableToConnect? fail) {
     final errType = (fail?.lastErrorType ?? '').toLowerCase();
     final msg = (fail?.lastErrorMessage ?? '').toLowerCase();
@@ -438,10 +565,21 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
 class _LoginAvatarRef implements ArtworkRef {
   @override
   ImageProvider<Object> imageForWidth(int physicalWidth) {
-    if (physicalWidth <= 0) throw ArgumentError.value(physicalWidth, 'physicalWidth');
+    if (physicalWidth <= 0)
+      throw ArgumentError.value(physicalWidth, 'physicalWidth');
     final uri = Uri.parse(cacheKey);
-    return NetworkImage(uri.replace(queryParameters: {...uri.queryParameters, 'maxWidth': '$physicalWidth'}).toString());
+    return NetworkImage(
+      uri
+          .replace(
+            queryParameters: {
+              ...uri.queryParameters,
+              'maxWidth': '$physicalWidth',
+            },
+          )
+          .toString(),
+    );
   }
+
   _LoginAvatarRef({required this.id, required String url})
     : cacheKey = url,
       image = NetworkImage(url);

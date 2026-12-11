@@ -312,6 +312,21 @@ void main() {
     });
   });
 
+  test('W7.7 auto skip intro preference uses queued settings writes', () async {
+    expect(logic.state.prefs.autoSkipIntro, isFalse);
+    expect(await logic.setAutoSkipIntro(true), isTrue);
+    expect(logic.state.prefs.autoSkipIntro, isTrue);
+    expect(prefs.current.autoSkipIntro, isTrue);
+    prefs.fail = true;
+    expect(await logic.setAutoSkipIntro(false), isFalse);
+    expect(logic.state.prefs.autoSkipIntro, isTrue);
+    prefs.fail = false;
+    expect(await logic.setAutoSkipIntro(false), isTrue);
+    expect(logic.state.prefs.autoSkipIntro, isFalse);
+    expect(prefs.current.autoSkipIntro, isFalse);
+    expect(prefs.current.autoPlayNext, isTrue);
+  });
+
   test(
     'C4.4.1 all ordinary Mac preference writes persist immediately',
     () async {
@@ -527,6 +542,15 @@ void main() {
       expect(subs.verified, 'episode');
       expect(logic.state.verifiedItemTitle, '影片');
       expect(logic.state.verification!.writable, true);
+      expect(await logic.configureSmb(
+        host: 'other.test',
+        share: 'new-share',
+        embyRoot: '/new-root',
+      ), isTrue);
+      expect(prefs.user, '');
+      expect(prefs.password, '');
+      expect(prefs.smb!.host, 'other.test');
+      expect(logic.state.verification, isNull);
       await logic.verifyMediaFolder(itemId: 'explicit');
       expect(subs.verified, 'explicit');
       await logic.clearSmb();

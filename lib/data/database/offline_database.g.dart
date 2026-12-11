@@ -124,6 +124,33 @@ class $DownloadedItemsTable extends DownloadedItems
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _jobGenerationMeta = const VerificationMeta(
+    'jobGeneration',
+  );
+  @override
+  late final GeneratedColumn<int> jobGeneration = GeneratedColumn<int>(
+    'job_generation',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _phoneProgressMigratedMeta =
+      const VerificationMeta('phoneProgressMigrated');
+  @override
+  late final GeneratedColumn<bool> phoneProgressMigrated =
+      GeneratedColumn<bool>(
+        'phone_progress_migrated',
+        aliasedName,
+        false,
+        type: DriftSqlType.bool,
+        requiredDuringInsert: false,
+        defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'CHECK ("phone_progress_migrated" IN (0, 1))',
+        ),
+        defaultValue: const Constant(false),
+      );
   static const VerificationMeta _downloadProgressMeta = const VerificationMeta(
     'downloadProgress',
   );
@@ -299,6 +326,8 @@ class $DownloadedItemsTable extends DownloadedItems
     logoPath,
     thumbPath,
     downloadStatus,
+    jobGeneration,
+    phoneProgressMigrated,
     downloadProgress,
     errorMessage,
     fileSizeBytes,
@@ -415,6 +444,24 @@ class $DownloadedItemsTable extends DownloadedItems
       );
     } else if (isInserting) {
       context.missing(_downloadStatusMeta);
+    }
+    if (data.containsKey('job_generation')) {
+      context.handle(
+        _jobGenerationMeta,
+        jobGeneration.isAcceptableOrUnknown(
+          data['job_generation']!,
+          _jobGenerationMeta,
+        ),
+      );
+    }
+    if (data.containsKey('phone_progress_migrated')) {
+      context.handle(
+        _phoneProgressMigratedMeta,
+        phoneProgressMigrated.isAcceptableOrUnknown(
+          data['phone_progress_migrated']!,
+          _phoneProgressMigratedMeta,
+        ),
+      );
     }
     if (data.containsKey('download_progress')) {
       context.handle(
@@ -583,6 +630,14 @@ class $DownloadedItemsTable extends DownloadedItems
         DriftSqlType.int,
         data['${effectivePrefix}download_status'],
       )!,
+      jobGeneration: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}job_generation'],
+      )!,
+      phoneProgressMigrated: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}phone_progress_migrated'],
+      )!,
       downloadProgress: attachedDatabase.typeMapping.read(
         DriftSqlType.double,
         data['${effectivePrefix}download_progress'],
@@ -660,6 +715,8 @@ class DownloadedItem extends DataClass implements Insertable<DownloadedItem> {
   final String? logoPath;
   final String? thumbPath;
   final int downloadStatus;
+  final int jobGeneration;
+  final bool phoneProgressMigrated;
   final double downloadProgress;
   final String? errorMessage;
   final int fileSizeBytes;
@@ -690,6 +747,8 @@ class DownloadedItem extends DataClass implements Insertable<DownloadedItem> {
     this.logoPath,
     this.thumbPath,
     required this.downloadStatus,
+    required this.jobGeneration,
+    required this.phoneProgressMigrated,
     required this.downloadProgress,
     this.errorMessage,
     required this.fileSizeBytes,
@@ -729,6 +788,8 @@ class DownloadedItem extends DataClass implements Insertable<DownloadedItem> {
       map['thumb_path'] = Variable<String>(thumbPath);
     }
     map['download_status'] = Variable<int>(downloadStatus);
+    map['job_generation'] = Variable<int>(jobGeneration);
+    map['phone_progress_migrated'] = Variable<bool>(phoneProgressMigrated);
     map['download_progress'] = Variable<double>(downloadProgress);
     if (!nullToAbsent || errorMessage != null) {
       map['error_message'] = Variable<String>(errorMessage);
@@ -785,6 +846,8 @@ class DownloadedItem extends DataClass implements Insertable<DownloadedItem> {
           ? const Value.absent()
           : Value(thumbPath),
       downloadStatus: Value(downloadStatus),
+      jobGeneration: Value(jobGeneration),
+      phoneProgressMigrated: Value(phoneProgressMigrated),
       downloadProgress: Value(downloadProgress),
       errorMessage: errorMessage == null && nullToAbsent
           ? const Value.absent()
@@ -835,6 +898,10 @@ class DownloadedItem extends DataClass implements Insertable<DownloadedItem> {
       logoPath: serializer.fromJson<String?>(json['logoPath']),
       thumbPath: serializer.fromJson<String?>(json['thumbPath']),
       downloadStatus: serializer.fromJson<int>(json['downloadStatus']),
+      jobGeneration: serializer.fromJson<int>(json['jobGeneration']),
+      phoneProgressMigrated: serializer.fromJson<bool>(
+        json['phoneProgressMigrated'],
+      ),
       downloadProgress: serializer.fromJson<double>(json['downloadProgress']),
       errorMessage: serializer.fromJson<String?>(json['errorMessage']),
       fileSizeBytes: serializer.fromJson<int>(json['fileSizeBytes']),
@@ -868,6 +935,8 @@ class DownloadedItem extends DataClass implements Insertable<DownloadedItem> {
       'logoPath': serializer.toJson<String?>(logoPath),
       'thumbPath': serializer.toJson<String?>(thumbPath),
       'downloadStatus': serializer.toJson<int>(downloadStatus),
+      'jobGeneration': serializer.toJson<int>(jobGeneration),
+      'phoneProgressMigrated': serializer.toJson<bool>(phoneProgressMigrated),
       'downloadProgress': serializer.toJson<double>(downloadProgress),
       'errorMessage': serializer.toJson<String?>(errorMessage),
       'fileSizeBytes': serializer.toJson<int>(fileSizeBytes),
@@ -897,6 +966,8 @@ class DownloadedItem extends DataClass implements Insertable<DownloadedItem> {
     Value<String?> logoPath = const Value.absent(),
     Value<String?> thumbPath = const Value.absent(),
     int? downloadStatus,
+    int? jobGeneration,
+    bool? phoneProgressMigrated,
     double? downloadProgress,
     Value<String?> errorMessage = const Value.absent(),
     int? fileSizeBytes,
@@ -925,6 +996,8 @@ class DownloadedItem extends DataClass implements Insertable<DownloadedItem> {
     logoPath: logoPath.present ? logoPath.value : this.logoPath,
     thumbPath: thumbPath.present ? thumbPath.value : this.thumbPath,
     downloadStatus: downloadStatus ?? this.downloadStatus,
+    jobGeneration: jobGeneration ?? this.jobGeneration,
+    phoneProgressMigrated: phoneProgressMigrated ?? this.phoneProgressMigrated,
     downloadProgress: downloadProgress ?? this.downloadProgress,
     errorMessage: errorMessage.present ? errorMessage.value : this.errorMessage,
     fileSizeBytes: fileSizeBytes ?? this.fileSizeBytes,
@@ -965,6 +1038,12 @@ class DownloadedItem extends DataClass implements Insertable<DownloadedItem> {
       downloadStatus: data.downloadStatus.present
           ? data.downloadStatus.value
           : this.downloadStatus,
+      jobGeneration: data.jobGeneration.present
+          ? data.jobGeneration.value
+          : this.jobGeneration,
+      phoneProgressMigrated: data.phoneProgressMigrated.present
+          ? data.phoneProgressMigrated.value
+          : this.phoneProgressMigrated,
       downloadProgress: data.downloadProgress.present
           ? data.downloadProgress.value
           : this.downloadProgress,
@@ -1020,6 +1099,8 @@ class DownloadedItem extends DataClass implements Insertable<DownloadedItem> {
           ..write('logoPath: $logoPath, ')
           ..write('thumbPath: $thumbPath, ')
           ..write('downloadStatus: $downloadStatus, ')
+          ..write('jobGeneration: $jobGeneration, ')
+          ..write('phoneProgressMigrated: $phoneProgressMigrated, ')
           ..write('downloadProgress: $downloadProgress, ')
           ..write('errorMessage: $errorMessage, ')
           ..write('fileSizeBytes: $fileSizeBytes, ')
@@ -1051,6 +1132,8 @@ class DownloadedItem extends DataClass implements Insertable<DownloadedItem> {
     logoPath,
     thumbPath,
     downloadStatus,
+    jobGeneration,
+    phoneProgressMigrated,
     downloadProgress,
     errorMessage,
     fileSizeBytes,
@@ -1081,6 +1164,8 @@ class DownloadedItem extends DataClass implements Insertable<DownloadedItem> {
           other.logoPath == this.logoPath &&
           other.thumbPath == this.thumbPath &&
           other.downloadStatus == this.downloadStatus &&
+          other.jobGeneration == this.jobGeneration &&
+          other.phoneProgressMigrated == this.phoneProgressMigrated &&
           other.downloadProgress == this.downloadProgress &&
           other.errorMessage == this.errorMessage &&
           other.fileSizeBytes == this.fileSizeBytes &&
@@ -1109,6 +1194,8 @@ class DownloadedItemsCompanion extends UpdateCompanion<DownloadedItem> {
   final Value<String?> logoPath;
   final Value<String?> thumbPath;
   final Value<int> downloadStatus;
+  final Value<int> jobGeneration;
+  final Value<bool> phoneProgressMigrated;
   final Value<double> downloadProgress;
   final Value<String?> errorMessage;
   final Value<int> fileSizeBytes;
@@ -1136,6 +1223,8 @@ class DownloadedItemsCompanion extends UpdateCompanion<DownloadedItem> {
     this.logoPath = const Value.absent(),
     this.thumbPath = const Value.absent(),
     this.downloadStatus = const Value.absent(),
+    this.jobGeneration = const Value.absent(),
+    this.phoneProgressMigrated = const Value.absent(),
     this.downloadProgress = const Value.absent(),
     this.errorMessage = const Value.absent(),
     this.fileSizeBytes = const Value.absent(),
@@ -1164,6 +1253,8 @@ class DownloadedItemsCompanion extends UpdateCompanion<DownloadedItem> {
     this.logoPath = const Value.absent(),
     this.thumbPath = const Value.absent(),
     required int downloadStatus,
+    this.jobGeneration = const Value.absent(),
+    this.phoneProgressMigrated = const Value.absent(),
     this.downloadProgress = const Value.absent(),
     this.errorMessage = const Value.absent(),
     this.fileSizeBytes = const Value.absent(),
@@ -1197,6 +1288,8 @@ class DownloadedItemsCompanion extends UpdateCompanion<DownloadedItem> {
     Expression<String>? logoPath,
     Expression<String>? thumbPath,
     Expression<int>? downloadStatus,
+    Expression<int>? jobGeneration,
+    Expression<bool>? phoneProgressMigrated,
     Expression<double>? downloadProgress,
     Expression<String>? errorMessage,
     Expression<int>? fileSizeBytes,
@@ -1225,6 +1318,9 @@ class DownloadedItemsCompanion extends UpdateCompanion<DownloadedItem> {
       if (logoPath != null) 'logo_path': logoPath,
       if (thumbPath != null) 'thumb_path': thumbPath,
       if (downloadStatus != null) 'download_status': downloadStatus,
+      if (jobGeneration != null) 'job_generation': jobGeneration,
+      if (phoneProgressMigrated != null)
+        'phone_progress_migrated': phoneProgressMigrated,
       if (downloadProgress != null) 'download_progress': downloadProgress,
       if (errorMessage != null) 'error_message': errorMessage,
       if (fileSizeBytes != null) 'file_size_bytes': fileSizeBytes,
@@ -1256,6 +1352,8 @@ class DownloadedItemsCompanion extends UpdateCompanion<DownloadedItem> {
     Value<String?>? logoPath,
     Value<String?>? thumbPath,
     Value<int>? downloadStatus,
+    Value<int>? jobGeneration,
+    Value<bool>? phoneProgressMigrated,
     Value<double>? downloadProgress,
     Value<String?>? errorMessage,
     Value<int>? fileSizeBytes,
@@ -1284,6 +1382,9 @@ class DownloadedItemsCompanion extends UpdateCompanion<DownloadedItem> {
       logoPath: logoPath ?? this.logoPath,
       thumbPath: thumbPath ?? this.thumbPath,
       downloadStatus: downloadStatus ?? this.downloadStatus,
+      jobGeneration: jobGeneration ?? this.jobGeneration,
+      phoneProgressMigrated:
+          phoneProgressMigrated ?? this.phoneProgressMigrated,
       downloadProgress: downloadProgress ?? this.downloadProgress,
       errorMessage: errorMessage ?? this.errorMessage,
       fileSizeBytes: fileSizeBytes ?? this.fileSizeBytes,
@@ -1338,6 +1439,14 @@ class DownloadedItemsCompanion extends UpdateCompanion<DownloadedItem> {
     }
     if (downloadStatus.present) {
       map['download_status'] = Variable<int>(downloadStatus.value);
+    }
+    if (jobGeneration.present) {
+      map['job_generation'] = Variable<int>(jobGeneration.value);
+    }
+    if (phoneProgressMigrated.present) {
+      map['phone_progress_migrated'] = Variable<bool>(
+        phoneProgressMigrated.value,
+      );
     }
     if (downloadProgress.present) {
       map['download_progress'] = Variable<double>(downloadProgress.value);
@@ -1403,6 +1512,8 @@ class DownloadedItemsCompanion extends UpdateCompanion<DownloadedItem> {
           ..write('logoPath: $logoPath, ')
           ..write('thumbPath: $thumbPath, ')
           ..write('downloadStatus: $downloadStatus, ')
+          ..write('jobGeneration: $jobGeneration, ')
+          ..write('phoneProgressMigrated: $phoneProgressMigrated, ')
           ..write('downloadProgress: $downloadProgress, ')
           ..write('errorMessage: $errorMessage, ')
           ..write('fileSizeBytes: $fileSizeBytes, ')
@@ -2013,6 +2124,644 @@ class AutoDownloadSubscriptionsCompanion
   }
 }
 
+class $PhoneJobEpochsTable extends PhoneJobEpochs
+    with TableInfo<$PhoneJobEpochsTable, PhoneJobEpoch> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PhoneJobEpochsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _serverIdMeta = const VerificationMeta(
+    'serverId',
+  );
+  @override
+  late final GeneratedColumn<String> serverId = GeneratedColumn<String>(
+    'server_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _itemIdMeta = const VerificationMeta('itemId');
+  @override
+  late final GeneratedColumn<String> itemId = GeneratedColumn<String>(
+    'item_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _generationMeta = const VerificationMeta(
+    'generation',
+  );
+  @override
+  late final GeneratedColumn<int> generation = GeneratedColumn<int>(
+    'generation',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [serverId, itemId, generation];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'phone_job_epochs';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PhoneJobEpoch> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('server_id')) {
+      context.handle(
+        _serverIdMeta,
+        serverId.isAcceptableOrUnknown(data['server_id']!, _serverIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_serverIdMeta);
+    }
+    if (data.containsKey('item_id')) {
+      context.handle(
+        _itemIdMeta,
+        itemId.isAcceptableOrUnknown(data['item_id']!, _itemIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_itemIdMeta);
+    }
+    if (data.containsKey('generation')) {
+      context.handle(
+        _generationMeta,
+        generation.isAcceptableOrUnknown(data['generation']!, _generationMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_generationMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {serverId, itemId};
+  @override
+  PhoneJobEpoch map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PhoneJobEpoch(
+      serverId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}server_id'],
+      )!,
+      itemId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}item_id'],
+      )!,
+      generation: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}generation'],
+      )!,
+    );
+  }
+
+  @override
+  $PhoneJobEpochsTable createAlias(String alias) {
+    return $PhoneJobEpochsTable(attachedDatabase, alias);
+  }
+}
+
+class PhoneJobEpoch extends DataClass implements Insertable<PhoneJobEpoch> {
+  final String serverId;
+  final String itemId;
+  final int generation;
+  const PhoneJobEpoch({
+    required this.serverId,
+    required this.itemId,
+    required this.generation,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['server_id'] = Variable<String>(serverId);
+    map['item_id'] = Variable<String>(itemId);
+    map['generation'] = Variable<int>(generation);
+    return map;
+  }
+
+  PhoneJobEpochsCompanion toCompanion(bool nullToAbsent) {
+    return PhoneJobEpochsCompanion(
+      serverId: Value(serverId),
+      itemId: Value(itemId),
+      generation: Value(generation),
+    );
+  }
+
+  factory PhoneJobEpoch.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PhoneJobEpoch(
+      serverId: serializer.fromJson<String>(json['serverId']),
+      itemId: serializer.fromJson<String>(json['itemId']),
+      generation: serializer.fromJson<int>(json['generation']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'serverId': serializer.toJson<String>(serverId),
+      'itemId': serializer.toJson<String>(itemId),
+      'generation': serializer.toJson<int>(generation),
+    };
+  }
+
+  PhoneJobEpoch copyWith({String? serverId, String? itemId, int? generation}) =>
+      PhoneJobEpoch(
+        serverId: serverId ?? this.serverId,
+        itemId: itemId ?? this.itemId,
+        generation: generation ?? this.generation,
+      );
+  PhoneJobEpoch copyWithCompanion(PhoneJobEpochsCompanion data) {
+    return PhoneJobEpoch(
+      serverId: data.serverId.present ? data.serverId.value : this.serverId,
+      itemId: data.itemId.present ? data.itemId.value : this.itemId,
+      generation: data.generation.present
+          ? data.generation.value
+          : this.generation,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PhoneJobEpoch(')
+          ..write('serverId: $serverId, ')
+          ..write('itemId: $itemId, ')
+          ..write('generation: $generation')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(serverId, itemId, generation);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PhoneJobEpoch &&
+          other.serverId == this.serverId &&
+          other.itemId == this.itemId &&
+          other.generation == this.generation);
+}
+
+class PhoneJobEpochsCompanion extends UpdateCompanion<PhoneJobEpoch> {
+  final Value<String> serverId;
+  final Value<String> itemId;
+  final Value<int> generation;
+  final Value<int> rowid;
+  const PhoneJobEpochsCompanion({
+    this.serverId = const Value.absent(),
+    this.itemId = const Value.absent(),
+    this.generation = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PhoneJobEpochsCompanion.insert({
+    required String serverId,
+    required String itemId,
+    required int generation,
+    this.rowid = const Value.absent(),
+  }) : serverId = Value(serverId),
+       itemId = Value(itemId),
+       generation = Value(generation);
+  static Insertable<PhoneJobEpoch> custom({
+    Expression<String>? serverId,
+    Expression<String>? itemId,
+    Expression<int>? generation,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (serverId != null) 'server_id': serverId,
+      if (itemId != null) 'item_id': itemId,
+      if (generation != null) 'generation': generation,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PhoneJobEpochsCompanion copyWith({
+    Value<String>? serverId,
+    Value<String>? itemId,
+    Value<int>? generation,
+    Value<int>? rowid,
+  }) {
+    return PhoneJobEpochsCompanion(
+      serverId: serverId ?? this.serverId,
+      itemId: itemId ?? this.itemId,
+      generation: generation ?? this.generation,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (serverId.present) {
+      map['server_id'] = Variable<String>(serverId.value);
+    }
+    if (itemId.present) {
+      map['item_id'] = Variable<String>(itemId.value);
+    }
+    if (generation.present) {
+      map['generation'] = Variable<int>(generation.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PhoneJobEpochsCompanion(')
+          ..write('serverId: $serverId, ')
+          ..write('itemId: $itemId, ')
+          ..write('generation: $generation, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $PhonePlaybackRecordsTable extends PhonePlaybackRecords
+    with TableInfo<$PhonePlaybackRecordsTable, PhonePlaybackRecord> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PhonePlaybackRecordsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _serverIdMeta = const VerificationMeta(
+    'serverId',
+  );
+  @override
+  late final GeneratedColumn<String> serverId = GeneratedColumn<String>(
+    'server_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _itemIdMeta = const VerificationMeta('itemId');
+  @override
+  late final GeneratedColumn<String> itemId = GeneratedColumn<String>(
+    'item_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<String> userId = GeneratedColumn<String>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _snapshotJsonMeta = const VerificationMeta(
+    'snapshotJson',
+  );
+  @override
+  late final GeneratedColumn<String> snapshotJson = GeneratedColumn<String>(
+    'snapshot_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _syncedMeta = const VerificationMeta('synced');
+  @override
+  late final GeneratedColumn<bool> synced = GeneratedColumn<bool>(
+    'synced',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("synced" IN (0, 1))',
+    ),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    serverId,
+    itemId,
+    userId,
+    snapshotJson,
+    synced,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'phone_playback_records';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PhonePlaybackRecord> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('server_id')) {
+      context.handle(
+        _serverIdMeta,
+        serverId.isAcceptableOrUnknown(data['server_id']!, _serverIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_serverIdMeta);
+    }
+    if (data.containsKey('item_id')) {
+      context.handle(
+        _itemIdMeta,
+        itemId.isAcceptableOrUnknown(data['item_id']!, _itemIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_itemIdMeta);
+    }
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('snapshot_json')) {
+      context.handle(
+        _snapshotJsonMeta,
+        snapshotJson.isAcceptableOrUnknown(
+          data['snapshot_json']!,
+          _snapshotJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_snapshotJsonMeta);
+    }
+    if (data.containsKey('synced')) {
+      context.handle(
+        _syncedMeta,
+        synced.isAcceptableOrUnknown(data['synced']!, _syncedMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_syncedMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {serverId, itemId, userId};
+  @override
+  PhonePlaybackRecord map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PhonePlaybackRecord(
+      serverId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}server_id'],
+      )!,
+      itemId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}item_id'],
+      )!,
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}user_id'],
+      )!,
+      snapshotJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}snapshot_json'],
+      )!,
+      synced: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}synced'],
+      )!,
+    );
+  }
+
+  @override
+  $PhonePlaybackRecordsTable createAlias(String alias) {
+    return $PhonePlaybackRecordsTable(attachedDatabase, alias);
+  }
+}
+
+class PhonePlaybackRecord extends DataClass
+    implements Insertable<PhonePlaybackRecord> {
+  final String serverId;
+  final String itemId;
+  final String userId;
+  final String snapshotJson;
+  final bool synced;
+  const PhonePlaybackRecord({
+    required this.serverId,
+    required this.itemId,
+    required this.userId,
+    required this.snapshotJson,
+    required this.synced,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['server_id'] = Variable<String>(serverId);
+    map['item_id'] = Variable<String>(itemId);
+    map['user_id'] = Variable<String>(userId);
+    map['snapshot_json'] = Variable<String>(snapshotJson);
+    map['synced'] = Variable<bool>(synced);
+    return map;
+  }
+
+  PhonePlaybackRecordsCompanion toCompanion(bool nullToAbsent) {
+    return PhonePlaybackRecordsCompanion(
+      serverId: Value(serverId),
+      itemId: Value(itemId),
+      userId: Value(userId),
+      snapshotJson: Value(snapshotJson),
+      synced: Value(synced),
+    );
+  }
+
+  factory PhonePlaybackRecord.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PhonePlaybackRecord(
+      serverId: serializer.fromJson<String>(json['serverId']),
+      itemId: serializer.fromJson<String>(json['itemId']),
+      userId: serializer.fromJson<String>(json['userId']),
+      snapshotJson: serializer.fromJson<String>(json['snapshotJson']),
+      synced: serializer.fromJson<bool>(json['synced']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'serverId': serializer.toJson<String>(serverId),
+      'itemId': serializer.toJson<String>(itemId),
+      'userId': serializer.toJson<String>(userId),
+      'snapshotJson': serializer.toJson<String>(snapshotJson),
+      'synced': serializer.toJson<bool>(synced),
+    };
+  }
+
+  PhonePlaybackRecord copyWith({
+    String? serverId,
+    String? itemId,
+    String? userId,
+    String? snapshotJson,
+    bool? synced,
+  }) => PhonePlaybackRecord(
+    serverId: serverId ?? this.serverId,
+    itemId: itemId ?? this.itemId,
+    userId: userId ?? this.userId,
+    snapshotJson: snapshotJson ?? this.snapshotJson,
+    synced: synced ?? this.synced,
+  );
+  PhonePlaybackRecord copyWithCompanion(PhonePlaybackRecordsCompanion data) {
+    return PhonePlaybackRecord(
+      serverId: data.serverId.present ? data.serverId.value : this.serverId,
+      itemId: data.itemId.present ? data.itemId.value : this.itemId,
+      userId: data.userId.present ? data.userId.value : this.userId,
+      snapshotJson: data.snapshotJson.present
+          ? data.snapshotJson.value
+          : this.snapshotJson,
+      synced: data.synced.present ? data.synced.value : this.synced,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PhonePlaybackRecord(')
+          ..write('serverId: $serverId, ')
+          ..write('itemId: $itemId, ')
+          ..write('userId: $userId, ')
+          ..write('snapshotJson: $snapshotJson, ')
+          ..write('synced: $synced')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(serverId, itemId, userId, snapshotJson, synced);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PhonePlaybackRecord &&
+          other.serverId == this.serverId &&
+          other.itemId == this.itemId &&
+          other.userId == this.userId &&
+          other.snapshotJson == this.snapshotJson &&
+          other.synced == this.synced);
+}
+
+class PhonePlaybackRecordsCompanion
+    extends UpdateCompanion<PhonePlaybackRecord> {
+  final Value<String> serverId;
+  final Value<String> itemId;
+  final Value<String> userId;
+  final Value<String> snapshotJson;
+  final Value<bool> synced;
+  final Value<int> rowid;
+  const PhonePlaybackRecordsCompanion({
+    this.serverId = const Value.absent(),
+    this.itemId = const Value.absent(),
+    this.userId = const Value.absent(),
+    this.snapshotJson = const Value.absent(),
+    this.synced = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PhonePlaybackRecordsCompanion.insert({
+    required String serverId,
+    required String itemId,
+    required String userId,
+    required String snapshotJson,
+    required bool synced,
+    this.rowid = const Value.absent(),
+  }) : serverId = Value(serverId),
+       itemId = Value(itemId),
+       userId = Value(userId),
+       snapshotJson = Value(snapshotJson),
+       synced = Value(synced);
+  static Insertable<PhonePlaybackRecord> custom({
+    Expression<String>? serverId,
+    Expression<String>? itemId,
+    Expression<String>? userId,
+    Expression<String>? snapshotJson,
+    Expression<bool>? synced,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (serverId != null) 'server_id': serverId,
+      if (itemId != null) 'item_id': itemId,
+      if (userId != null) 'user_id': userId,
+      if (snapshotJson != null) 'snapshot_json': snapshotJson,
+      if (synced != null) 'synced': synced,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PhonePlaybackRecordsCompanion copyWith({
+    Value<String>? serverId,
+    Value<String>? itemId,
+    Value<String>? userId,
+    Value<String>? snapshotJson,
+    Value<bool>? synced,
+    Value<int>? rowid,
+  }) {
+    return PhonePlaybackRecordsCompanion(
+      serverId: serverId ?? this.serverId,
+      itemId: itemId ?? this.itemId,
+      userId: userId ?? this.userId,
+      snapshotJson: snapshotJson ?? this.snapshotJson,
+      synced: synced ?? this.synced,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (serverId.present) {
+      map['server_id'] = Variable<String>(serverId.value);
+    }
+    if (itemId.present) {
+      map['item_id'] = Variable<String>(itemId.value);
+    }
+    if (userId.present) {
+      map['user_id'] = Variable<String>(userId.value);
+    }
+    if (snapshotJson.present) {
+      map['snapshot_json'] = Variable<String>(snapshotJson.value);
+    }
+    if (synced.present) {
+      map['synced'] = Variable<bool>(synced.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PhonePlaybackRecordsCompanion(')
+          ..write('serverId: $serverId, ')
+          ..write('itemId: $itemId, ')
+          ..write('userId: $userId, ')
+          ..write('snapshotJson: $snapshotJson, ')
+          ..write('synced: $synced, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$OfflineDatabase extends GeneratedDatabase {
   _$OfflineDatabase(QueryExecutor e) : super(e);
   $OfflineDatabaseManager get managers => $OfflineDatabaseManager(this);
@@ -2021,6 +2770,9 @@ abstract class _$OfflineDatabase extends GeneratedDatabase {
   );
   late final $AutoDownloadSubscriptionsTable autoDownloadSubscriptions =
       $AutoDownloadSubscriptionsTable(this);
+  late final $PhoneJobEpochsTable phoneJobEpochs = $PhoneJobEpochsTable(this);
+  late final $PhonePlaybackRecordsTable phonePlaybackRecords =
+      $PhonePlaybackRecordsTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -2028,6 +2780,8 @@ abstract class _$OfflineDatabase extends GeneratedDatabase {
   List<DatabaseSchemaEntity> get allSchemaEntities => [
     downloadedItems,
     autoDownloadSubscriptions,
+    phoneJobEpochs,
+    phonePlaybackRecords,
   ];
 }
 
@@ -2044,6 +2798,8 @@ typedef $$DownloadedItemsTableCreateCompanionBuilder =
       Value<String?> logoPath,
       Value<String?> thumbPath,
       required int downloadStatus,
+      Value<int> jobGeneration,
+      Value<bool> phoneProgressMigrated,
       Value<double> downloadProgress,
       Value<String?> errorMessage,
       Value<int> fileSizeBytes,
@@ -2073,6 +2829,8 @@ typedef $$DownloadedItemsTableUpdateCompanionBuilder =
       Value<String?> logoPath,
       Value<String?> thumbPath,
       Value<int> downloadStatus,
+      Value<int> jobGeneration,
+      Value<bool> phoneProgressMigrated,
       Value<double> downloadProgress,
       Value<String?> errorMessage,
       Value<int> fileSizeBytes,
@@ -2151,6 +2909,16 @@ class $$DownloadedItemsTableFilterComposer
 
   ColumnFilters<int> get downloadStatus => $composableBuilder(
     column: $table.downloadStatus,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get jobGeneration => $composableBuilder(
+    column: $table.jobGeneration,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get phoneProgressMigrated => $composableBuilder(
+    column: $table.phoneProgressMigrated,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2289,6 +3057,16 @@ class $$DownloadedItemsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get jobGeneration => $composableBuilder(
+    column: $table.jobGeneration,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get phoneProgressMigrated => $composableBuilder(
+    column: $table.phoneProgressMigrated,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<double> get downloadProgress => $composableBuilder(
     column: $table.downloadProgress,
     builder: (column) => ColumnOrderings(column),
@@ -2412,6 +3190,16 @@ class $$DownloadedItemsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<int> get jobGeneration => $composableBuilder(
+    column: $table.jobGeneration,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get phoneProgressMigrated => $composableBuilder(
+    column: $table.phoneProgressMigrated,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<double> get downloadProgress => $composableBuilder(
     column: $table.downloadProgress,
     builder: (column) => column,
@@ -2527,6 +3315,8 @@ class $$DownloadedItemsTableTableManager
                 Value<String?> logoPath = const Value.absent(),
                 Value<String?> thumbPath = const Value.absent(),
                 Value<int> downloadStatus = const Value.absent(),
+                Value<int> jobGeneration = const Value.absent(),
+                Value<bool> phoneProgressMigrated = const Value.absent(),
                 Value<double> downloadProgress = const Value.absent(),
                 Value<String?> errorMessage = const Value.absent(),
                 Value<int> fileSizeBytes = const Value.absent(),
@@ -2554,6 +3344,8 @@ class $$DownloadedItemsTableTableManager
                 logoPath: logoPath,
                 thumbPath: thumbPath,
                 downloadStatus: downloadStatus,
+                jobGeneration: jobGeneration,
+                phoneProgressMigrated: phoneProgressMigrated,
                 downloadProgress: downloadProgress,
                 errorMessage: errorMessage,
                 fileSizeBytes: fileSizeBytes,
@@ -2583,6 +3375,8 @@ class $$DownloadedItemsTableTableManager
                 Value<String?> logoPath = const Value.absent(),
                 Value<String?> thumbPath = const Value.absent(),
                 required int downloadStatus,
+                Value<int> jobGeneration = const Value.absent(),
+                Value<bool> phoneProgressMigrated = const Value.absent(),
                 Value<double> downloadProgress = const Value.absent(),
                 Value<String?> errorMessage = const Value.absent(),
                 Value<int> fileSizeBytes = const Value.absent(),
@@ -2610,6 +3404,8 @@ class $$DownloadedItemsTableTableManager
                 logoPath: logoPath,
                 thumbPath: thumbPath,
                 downloadStatus: downloadStatus,
+                jobGeneration: jobGeneration,
+                phoneProgressMigrated: phoneProgressMigrated,
                 downloadProgress: downloadProgress,
                 errorMessage: errorMessage,
                 fileSizeBytes: fileSizeBytes,
@@ -2958,6 +3754,394 @@ typedef $$AutoDownloadSubscriptionsTableProcessedTableManager =
       AutoDownloadSubscription,
       PrefetchHooks Function()
     >;
+typedef $$PhoneJobEpochsTableCreateCompanionBuilder =
+    PhoneJobEpochsCompanion Function({
+      required String serverId,
+      required String itemId,
+      required int generation,
+      Value<int> rowid,
+    });
+typedef $$PhoneJobEpochsTableUpdateCompanionBuilder =
+    PhoneJobEpochsCompanion Function({
+      Value<String> serverId,
+      Value<String> itemId,
+      Value<int> generation,
+      Value<int> rowid,
+    });
+
+class $$PhoneJobEpochsTableFilterComposer
+    extends Composer<_$OfflineDatabase, $PhoneJobEpochsTable> {
+  $$PhoneJobEpochsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get serverId => $composableBuilder(
+    column: $table.serverId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get itemId => $composableBuilder(
+    column: $table.itemId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get generation => $composableBuilder(
+    column: $table.generation,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$PhoneJobEpochsTableOrderingComposer
+    extends Composer<_$OfflineDatabase, $PhoneJobEpochsTable> {
+  $$PhoneJobEpochsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get serverId => $composableBuilder(
+    column: $table.serverId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get itemId => $composableBuilder(
+    column: $table.itemId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get generation => $composableBuilder(
+    column: $table.generation,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$PhoneJobEpochsTableAnnotationComposer
+    extends Composer<_$OfflineDatabase, $PhoneJobEpochsTable> {
+  $$PhoneJobEpochsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get serverId =>
+      $composableBuilder(column: $table.serverId, builder: (column) => column);
+
+  GeneratedColumn<String> get itemId =>
+      $composableBuilder(column: $table.itemId, builder: (column) => column);
+
+  GeneratedColumn<int> get generation => $composableBuilder(
+    column: $table.generation,
+    builder: (column) => column,
+  );
+}
+
+class $$PhoneJobEpochsTableTableManager
+    extends
+        RootTableManager<
+          _$OfflineDatabase,
+          $PhoneJobEpochsTable,
+          PhoneJobEpoch,
+          $$PhoneJobEpochsTableFilterComposer,
+          $$PhoneJobEpochsTableOrderingComposer,
+          $$PhoneJobEpochsTableAnnotationComposer,
+          $$PhoneJobEpochsTableCreateCompanionBuilder,
+          $$PhoneJobEpochsTableUpdateCompanionBuilder,
+          (
+            PhoneJobEpoch,
+            BaseReferences<
+              _$OfflineDatabase,
+              $PhoneJobEpochsTable,
+              PhoneJobEpoch
+            >,
+          ),
+          PhoneJobEpoch,
+          PrefetchHooks Function()
+        > {
+  $$PhoneJobEpochsTableTableManager(
+    _$OfflineDatabase db,
+    $PhoneJobEpochsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PhoneJobEpochsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PhoneJobEpochsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PhoneJobEpochsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> serverId = const Value.absent(),
+                Value<String> itemId = const Value.absent(),
+                Value<int> generation = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PhoneJobEpochsCompanion(
+                serverId: serverId,
+                itemId: itemId,
+                generation: generation,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String serverId,
+                required String itemId,
+                required int generation,
+                Value<int> rowid = const Value.absent(),
+              }) => PhoneJobEpochsCompanion.insert(
+                serverId: serverId,
+                itemId: itemId,
+                generation: generation,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$PhoneJobEpochsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$OfflineDatabase,
+      $PhoneJobEpochsTable,
+      PhoneJobEpoch,
+      $$PhoneJobEpochsTableFilterComposer,
+      $$PhoneJobEpochsTableOrderingComposer,
+      $$PhoneJobEpochsTableAnnotationComposer,
+      $$PhoneJobEpochsTableCreateCompanionBuilder,
+      $$PhoneJobEpochsTableUpdateCompanionBuilder,
+      (
+        PhoneJobEpoch,
+        BaseReferences<_$OfflineDatabase, $PhoneJobEpochsTable, PhoneJobEpoch>,
+      ),
+      PhoneJobEpoch,
+      PrefetchHooks Function()
+    >;
+typedef $$PhonePlaybackRecordsTableCreateCompanionBuilder =
+    PhonePlaybackRecordsCompanion Function({
+      required String serverId,
+      required String itemId,
+      required String userId,
+      required String snapshotJson,
+      required bool synced,
+      Value<int> rowid,
+    });
+typedef $$PhonePlaybackRecordsTableUpdateCompanionBuilder =
+    PhonePlaybackRecordsCompanion Function({
+      Value<String> serverId,
+      Value<String> itemId,
+      Value<String> userId,
+      Value<String> snapshotJson,
+      Value<bool> synced,
+      Value<int> rowid,
+    });
+
+class $$PhonePlaybackRecordsTableFilterComposer
+    extends Composer<_$OfflineDatabase, $PhonePlaybackRecordsTable> {
+  $$PhonePlaybackRecordsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get serverId => $composableBuilder(
+    column: $table.serverId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get itemId => $composableBuilder(
+    column: $table.itemId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get snapshotJson => $composableBuilder(
+    column: $table.snapshotJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get synced => $composableBuilder(
+    column: $table.synced,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$PhonePlaybackRecordsTableOrderingComposer
+    extends Composer<_$OfflineDatabase, $PhonePlaybackRecordsTable> {
+  $$PhonePlaybackRecordsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get serverId => $composableBuilder(
+    column: $table.serverId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get itemId => $composableBuilder(
+    column: $table.itemId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get snapshotJson => $composableBuilder(
+    column: $table.snapshotJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get synced => $composableBuilder(
+    column: $table.synced,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$PhonePlaybackRecordsTableAnnotationComposer
+    extends Composer<_$OfflineDatabase, $PhonePlaybackRecordsTable> {
+  $$PhonePlaybackRecordsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get serverId =>
+      $composableBuilder(column: $table.serverId, builder: (column) => column);
+
+  GeneratedColumn<String> get itemId =>
+      $composableBuilder(column: $table.itemId, builder: (column) => column);
+
+  GeneratedColumn<String> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<String> get snapshotJson => $composableBuilder(
+    column: $table.snapshotJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get synced =>
+      $composableBuilder(column: $table.synced, builder: (column) => column);
+}
+
+class $$PhonePlaybackRecordsTableTableManager
+    extends
+        RootTableManager<
+          _$OfflineDatabase,
+          $PhonePlaybackRecordsTable,
+          PhonePlaybackRecord,
+          $$PhonePlaybackRecordsTableFilterComposer,
+          $$PhonePlaybackRecordsTableOrderingComposer,
+          $$PhonePlaybackRecordsTableAnnotationComposer,
+          $$PhonePlaybackRecordsTableCreateCompanionBuilder,
+          $$PhonePlaybackRecordsTableUpdateCompanionBuilder,
+          (
+            PhonePlaybackRecord,
+            BaseReferences<
+              _$OfflineDatabase,
+              $PhonePlaybackRecordsTable,
+              PhonePlaybackRecord
+            >,
+          ),
+          PhonePlaybackRecord,
+          PrefetchHooks Function()
+        > {
+  $$PhonePlaybackRecordsTableTableManager(
+    _$OfflineDatabase db,
+    $PhonePlaybackRecordsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PhonePlaybackRecordsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PhonePlaybackRecordsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$PhonePlaybackRecordsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> serverId = const Value.absent(),
+                Value<String> itemId = const Value.absent(),
+                Value<String> userId = const Value.absent(),
+                Value<String> snapshotJson = const Value.absent(),
+                Value<bool> synced = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PhonePlaybackRecordsCompanion(
+                serverId: serverId,
+                itemId: itemId,
+                userId: userId,
+                snapshotJson: snapshotJson,
+                synced: synced,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String serverId,
+                required String itemId,
+                required String userId,
+                required String snapshotJson,
+                required bool synced,
+                Value<int> rowid = const Value.absent(),
+              }) => PhonePlaybackRecordsCompanion.insert(
+                serverId: serverId,
+                itemId: itemId,
+                userId: userId,
+                snapshotJson: snapshotJson,
+                synced: synced,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$PhonePlaybackRecordsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$OfflineDatabase,
+      $PhonePlaybackRecordsTable,
+      PhonePlaybackRecord,
+      $$PhonePlaybackRecordsTableFilterComposer,
+      $$PhonePlaybackRecordsTableOrderingComposer,
+      $$PhonePlaybackRecordsTableAnnotationComposer,
+      $$PhonePlaybackRecordsTableCreateCompanionBuilder,
+      $$PhonePlaybackRecordsTableUpdateCompanionBuilder,
+      (
+        PhonePlaybackRecord,
+        BaseReferences<
+          _$OfflineDatabase,
+          $PhonePlaybackRecordsTable,
+          PhonePlaybackRecord
+        >,
+      ),
+      PhonePlaybackRecord,
+      PrefetchHooks Function()
+    >;
 
 class $OfflineDatabaseManager {
   final _$OfflineDatabase _db;
@@ -2969,4 +4153,8 @@ class $OfflineDatabaseManager {
         _db,
         _db.autoDownloadSubscriptions,
       );
+  $$PhoneJobEpochsTableTableManager get phoneJobEpochs =>
+      $$PhoneJobEpochsTableTableManager(_db, _db.phoneJobEpochs);
+  $$PhonePlaybackRecordsTableTableManager get phonePlaybackRecords =>
+      $$PhonePlaybackRecordsTableTableManager(_db, _db.phonePlaybackRecords);
 }

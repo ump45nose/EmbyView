@@ -299,6 +299,9 @@ final class SettingsLogic extends ChangeNotifier {
         await _prefs.update(_freeze(next));
       }, persistAfterDispose: true);
 
+  Future<bool> setAutoSkipIntro(bool enabled) =>
+      update((p) => p.copyWith(autoSkipIntro: enabled));
+
   /// Updates the interface size preference (`desk` / `big` / `null` for device default).
   Future<bool> setUiSize(UiSizePreference? size) =>
       update((p) => p.copyWith(uiSize: size));
@@ -493,8 +496,8 @@ final class SettingsLogic extends ChangeNotifier {
     required String share,
     required String embyRoot,
     String directory = '',
-    required String username,
-    required String password,
+    String? username,
+    String? password,
   }) => _write(() async {
     final raw = host.trim().replaceFirst(
       RegExp(r'^smb://', caseSensitive: false),
@@ -516,8 +519,8 @@ final class SettingsLogic extends ChangeNotifier {
         embyRoot: embyRoot.trim(),
         directory: directory.trim(),
       ),
-      username: username.trim(),
-      password: password,
+      username: username?.trim() ?? '',
+      password: password ?? '',
     );
     _invalidateVerification();
     _setMediaStatus(status);

@@ -1,8 +1,13 @@
 package org.moonfin.nativevideo
 
 import android.content.Context
+import android.graphics.Rect
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -80,6 +85,18 @@ object Media3Bridge {
     @Volatile
     private var downmixToStereo = false
 
+    // Phone-only playback permit policy & session state (TV never modifies or checks these).
+    @Volatile
+    private var phoneWifiOnlyPolicy = false
+
+    @Volatile
+    private var phoneSessionAllowedOnce = false
+
+    @Volatile
+    private var phoneSessionClosedForAsk = false
+
+    private var phoneNetworkCallback: ConnectivityManager.NetworkCallback? = null
+
     @Volatile
     private var activeView: Media3VideoView? = null
 
@@ -116,6 +133,8 @@ object Media3Bridge {
     }
 
     fun isActive(view: Media3VideoView): Boolean = activeView === view
+
+    fun pictureInPictureSourceRect(): Rect? = activeView?.pictureInPictureSourceRect()
 
     fun onPluginAttached(context: Context) {
         appContext = context.applicationContext
@@ -167,6 +186,7 @@ object Media3Bridge {
             }
         }
         activeView = view
+        syncPhoneNetworkCallback()
         emitViewReady()
         // A queued source is the newer intent, so it wins over the carried
         // one rather than being replayed after it.
@@ -223,6 +243,7 @@ object Media3Bridge {
         mainHandler.post {
             if (activeView === view) {
                 activeView = null
+                unregisterPhoneNetworkCallback()
                 emitEvent(
                     mapOf(
                         "event" to "viewDisposed",
@@ -276,6 +297,114 @@ object Media3Bridge {
 
     fun downmixToStereoEnabled(): Boolean = downmixToStereo
 
+    fun classifyActiveNetworkTier(context: Context): PhoneNetworkTier {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return PhoneNetworkTier.NONE_OR_UNKNOWN
+        val active = cm.activeNetwork ?: return PhoneNetworkTier.NONE_OR_UNKNOWN
+        val caps = cm.getNetworkCapabilities(active) ?: return PhoneNetworkTier.NONE_OR_UNKNOWN
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        ) {
+            return PhoneNetworkTier.WIFI_OR_ETHERNET
+        }
+        val isCellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+        val isMetered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        if (isCellular || isMetered) {
+            return PhoneNetworkTier.CELLULAR_OR_METERED
+        }
+        return PhoneNetworkTier.NONE_OR_UNKNOWN
+    }
+
+    fun describeActiveNetwork(context: Context): String {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return "unknown"
+        val active = cm.activeNetwork ?: return "none"
+        val caps = cm.getNetworkCapabilities(active) ?: return "none"
+        return when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) -> "metered"
+            else -> "other"
+        }
+    }
+
+    /**
+     * Evaluates the live Android network via [ConnectivityManager] using the
+     * three-tier [PhoneMobileNetworkPolicy]. TV devices always return [PhonePlaybackPermitDecision.ALLOW].
+     */
+    fun evaluatePhonePlaybackPermit(context: Context): PhonePlaybackPermitDecision {
+        val isPhone = TvDeviceDetector.isConfirmedPhoneOrTablet(context)
+        val tier = if (isPhone) classifyActiveNetworkTier(context) else PhoneNetworkTier.WIFI_OR_ETHERNET
+        return PhoneMobileNetworkPolicy.evaluate(
+            isPhoneOrTablet = isPhone,
+            wifiOnlyPolicy = phoneWifiOnlyPolicy,
+            allowedOnceForSession = phoneSessionAllowedOnce,
+            sessionClosedForAsk = phoneSessionClosedForAsk,
+            networkTier = tier,
+        )
+    }
+
+    fun setPhonePlaybackPermitState(
+        wifiOnly: Boolean,
+        allowedOnce: Boolean,
+        sessionClosed: Boolean,
+    ) {
+        phoneWifiOnlyPolicy = wifiOnly
+        phoneSessionAllowedOnce = allowedOnce
+        phoneSessionClosedForAsk = sessionClosed
+        mainHandler.post {
+            syncPhoneNetworkCallback()
+            checkPhoneNetwork()
+        }
+    }
+
+    private fun syncPhoneNetworkCallback() {
+        if (!::appContext.isInitialized) return
+        if (!TvDeviceDetector.isConfirmedPhoneOrTablet(appContext)) return
+        val shouldWatch = activeView != null
+        if (shouldWatch) {
+            registerPhoneNetworkCallback()
+        } else {
+            unregisterPhoneNetworkCallback()
+        }
+    }
+
+    private fun checkPhoneNetwork() {
+        if (!::appContext.isInitialized) return
+        activeView?.onPhoneNetworkChanged()
+    }
+
+    private fun registerPhoneNetworkCallback() {
+        if (phoneNetworkCallback != null) return
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            private fun check() {
+                mainHandler.post {
+                    if (phoneNetworkCallback === this) checkPhoneNetwork()
+                }
+            }
+
+            override fun onAvailable(network: Network) = check()
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = check()
+            override fun onLost(network: Network) = check()
+        }
+        try {
+            cm.registerDefaultNetworkCallback(cb)
+            phoneNetworkCallback = cb
+        } catch (_: Exception) {}
+    }
+
+    private fun unregisterPhoneNetworkCallback() {
+        val cb = phoneNetworkCallback ?: return
+        phoneNetworkCallback = null
+        if (!::appContext.isInitialized) return
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        try {
+            cm.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {}
+    }
+
     fun setSessionTunnelingDisabledEnabled(value: Boolean) {
         sessionTunnelingDisabled = value
     }
@@ -328,6 +457,18 @@ object Media3Bridge {
         if (call.method == "setUiMetadata") {
             uiMetadata = normalizeUiMetadata(call.arguments as? Map<*, *>)
             activeView?.refreshNowPlayingMetadata()
+            Media3SessionController.refreshCustomLayout()
+            result.success(null)
+            return
+        }
+
+        if (call.method == "setPhonePlaybackPermitState") {
+            val args = call.arguments as? Map<*, *>
+            setPhonePlaybackPermitState(
+                wifiOnly = args?.get("wifiOnly") as? Boolean ?: false,
+                allowedOnce = args?.get("allowedOnce") as? Boolean ?: false,
+                sessionClosed = args?.get("sessionClosed") as? Boolean ?: false,
+            )
             result.success(null)
             return
         }
@@ -459,6 +600,7 @@ object Media3Bridge {
         }
 
         when (call.method) {
+            "getPhoneNetworkWaiting" -> result.success(null)
             "getState" -> {
                 result.success(activeState())
             }

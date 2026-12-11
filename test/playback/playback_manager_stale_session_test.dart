@@ -854,6 +854,45 @@ void main() {
     }
   });
 
+  test('paired scoped container error is terminal on an existing transcode', () async {
+    final backend = _TestBackend();
+    final resolver = _TestResolver()..playMethod = StreamPlayMethod.transcode;
+    final manager = _manager(backend, resolver, _TestService());
+    final recoveryGate = Completer<bool?>();
+    manager.sourceFailureRecovery = (_) => recoveryGate.future;
+    try {
+      await manager.playItems(<dynamic>[
+        <String, dynamic>{'Id': 'movie', 'Type': 'Movie'},
+      ]);
+      const code = 'ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED';
+      backend.emitError({
+        'event': 'playerError',
+        'sourceGeneration': 1,
+        'evSourceToken': 1,
+        'recoverable': true,
+        'kind': 'unsupported_container',
+        'code': 3003,
+        'errorCodeName': code,
+      });
+      // This paired event arrives while the host checks address recovery.
+      backend.emitError({
+        'event': 'error',
+        'sourceGeneration': 1,
+        'evSourceToken': 1,
+        'errorCodeName': code,
+      });
+      await pumpEventQueue(times: 10);
+      recoveryGate.complete(null);
+      await pumpEventQueue(times: 10);
+      expect(resolver.calls, 1);
+      expect(manager.bringupState.phase, PlaybackBringupPhase.failed);
+      expect(manager.bringupState.error, code);
+    } finally {
+      if (!recoveryGate.isCompleted) recoveryGate.complete(null);
+      manager.dispose();
+    }
+  });
+
   test(
     'video decoder startup failure immediately forces one server transcode',
     () async {
@@ -927,6 +966,37 @@ void main() {
       manager.dispose();
     }
   });
+
+  for (final tagged in [false, true]) {
+    test('replacement startup error during re-resolve requires source token: $tagged', () async {
+      final backend = _TestBackend();
+      final resolver = _TestResolver();
+      final manager = _manager(backend, resolver, _TestService());
+      try {
+        await manager.playItems(<dynamic>[
+          <String, dynamic>{'Id': 'replacement', 'Type': 'Movie'},
+        ]);
+        final gate = Completer<void>();
+        backend.playGate = gate;
+        final switching = manager.changeBitrate(null);
+        await pumpEventQueue(times: 10);
+        expect(backend.playedUrls, hasLength(2));
+        backend.emitError({
+          'event': 'error',
+          'sourceGeneration': 2,
+          if (tagged) 'evSourceToken': 2,
+          'message': 'replacement failed',
+        });
+        await pumpEventQueue(times: 10);
+        gate.complete();
+        await switching;
+        await pumpEventQueue(times: 10);
+        expect(manager.bringupState.phase == PlaybackBringupPhase.failed, tagged);
+      } finally {
+        manager.dispose();
+      }
+    });
+  }
 
   test('old player decoder failure during a re-resolve stop is dropped',
       () async {

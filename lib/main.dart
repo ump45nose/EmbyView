@@ -225,6 +225,29 @@ void _startProcessExitReporter() {
 }
 
 Future<void> _restoreWindowGeometry() async {
+  if (PlatformDetection.isMacOS &&
+      const bool.fromEnvironment('EMBYVIEW_FORCE_PHONE')) {
+    const phoneSize = Size(390, 844);
+    const options = WindowOptions(
+      size: phoneSize,
+      minimumSize: Size(390, 390),
+      center: true,
+      skipTaskbar: false,
+      titleBarStyle: TitleBarStyle.hidden,
+      windowButtonVisibility: false,
+    );
+    await windowManager.waitUntilReadyToShow(options, () async {
+      await windowManager.setTitleBarStyle(
+        TitleBarStyle.hidden,
+        windowButtonVisibility: false,
+      );
+      await windowManager.setSize(phoneSize);
+      await windowManager.show();
+      await windowManager.focus();
+    });
+    return;
+  }
+
   final prefs = GetIt.instance<UserPreferences>();
   final w = prefs.get(UserPreferences.windowWidth);
   final h = prefs.get(UserPreferences.windowHeight);

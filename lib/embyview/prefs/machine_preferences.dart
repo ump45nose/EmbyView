@@ -318,16 +318,37 @@ class MachinePreferences implements EmbyViewPreferences {
     final host = config.host.trim();
     if (host.isEmpty || host.contains(RegExp(r'[/\\@\s]')) || config.port < 1 || config.port > 65535 ||
         !config.embyRoot.startsWith('/') || config.embyRoot.startsWith('//') ||
-        p.posix.split(config.embyRoot).contains('..') || username.isEmpty || password.isEmpty ||
+        p.posix.split(config.embyRoot).contains('..') ||
         checkedRelativeParts(config.share).length != 1) {
       throw const EmbyViewFailure('请填写有效的 SMB 主机、共享、媒体根路径与凭据。');
     }
     checkedRelativeParts(config.directory);
     final previous = _smbConfig;
     final previousIdentity = _smbIdentity;
+    // Resolve each omitted field from secure storage before changing anything.
+    // Keep the old credential identity until the new configuration is persisted.
+    var user = username;
+    var pass = password;
+    if ((user.isEmpty || pass.isEmpty) && previous != null && previousIdentity.isNotEmpty) {
+      final raw = await _readKey(_smbCredentialKey(previousIdentity));
+      if (raw != null) {
+        try {
+          final stored = jsonDecode(raw);
+          if (stored is List && stored.length == 2) {
+            if (user.isEmpty && stored[0] is String) user = stored[0] as String;
+            if (pass.isEmpty && stored[1] is String) pass = stored[1] as String;
+          }
+        } on FormatException {
+          // Invalid stored credentials require the missing fields to be supplied.
+        }
+      }
+    }
+    if (user.isEmpty || pass.isEmpty) {
+      throw const EmbyViewFailure('请填写有效的 SMB 主机、共享、媒体根路径与凭据。');
+    }
     final identity = const Uuid().v4();
     try {
-      await _secrets.write(key: _smbCredentialKey(identity), value: jsonEncode([username, password]));
+      await _secrets.write(key: _smbCredentialKey(identity), value: jsonEncode([user, pass]));
     } catch (_) { throw const EmbyViewFailure('无法保存 SMB 凭据。', retryable: true); }
     _smbConfig = SmbMediaFolderConfig(host: host, port: config.port, share: config.share,
       directory: config.directory, embyRoot: p.posix.normalize(config.embyRoot));
@@ -466,11 +487,13 @@ class MachinePreferences implements EmbyViewPreferences {
     'readAheadBytes': p.readAheadBytes,
     'downloadSpeedDisplay': p.downloadSpeedDisplay.name,
     'autoPlayNext': p.autoPlayNext,
+    'autoSkipIntro': p.autoSkipIntro,
     'frameRateMode': p.frameRateMode.name,
     'screensaverEnabled': p.screensaverEnabled,
     'screensaverDelay': p.screensaverDelay.inMicroseconds,
     'defaultVersionRule': p.defaultVersionRule.name,
     'warnHighBitrateOnExternalNetwork': p.warnHighBitrateOnExternalNetwork,
+    'mobileNetworkPlaybackPolicy': p.mobileNetworkPlaybackPolicy.name,
     'anime4kAnime': p.anime4kForAnime,
     'anime4kOther': p.anime4kForOther,
     'audioLanguages': p.audioLanguages,
@@ -546,6 +569,9 @@ class MachinePreferences implements EmbyViewPreferences {
         d.downloadSpeedDisplay,
       ),
       autoPlayNext: p['autoPlayNext'] as bool,
+      autoSkipIntro: p['autoSkipIntro'] is bool
+          ? p['autoSkipIntro'] as bool
+          : d.autoSkipIntro,
       frameRateMode: _enum(FrameRateMode.values, p['frameRateMode'], d.frameRateMode),
       screensaverEnabled: p['screensaverEnabled'] is bool
           ? p['screensaverEnabled'] as bool
@@ -562,6 +588,11 @@ class MachinePreferences implements EmbyViewPreferences {
           p['warnHighBitrateOnExternalNetwork'] is bool
           ? p['warnHighBitrateOnExternalNetwork'] as bool
           : d.warnHighBitrateOnExternalNetwork,
+      mobileNetworkPlaybackPolicy: _enum(
+        MobileNetworkPlaybackPolicy.values,
+        p['mobileNetworkPlaybackPolicy'],
+        d.mobileNetworkPlaybackPolicy,
+      ),
       anime4kForAnime: p['anime4kAnime'] as bool,
       anime4kForOther: p['anime4kOther'] as bool,
       audioLanguages: _decodeLanguages(

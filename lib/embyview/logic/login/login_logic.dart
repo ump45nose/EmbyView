@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../contracts/accounts.dart';
 import '../../contracts/common.dart';
+import '../../contracts/preferences.dart';
 // W4.3: the existing shared backend/model contract stays in its original file.
 import '../../ui/login/ev_login_models.dart';
 import 'login_state.dart';
@@ -25,6 +26,9 @@ export 'login_state.dart';
 final class LoginLogic extends ChangeNotifier {
   LoginLogic({
     required this.backend,
+    this.preferences,
+    this.useOrderedAddresses = false,
+    List<String>? initialAddresses,
     EvLoginStep initialStep = EvLoginStep.server,
     this.initialServerId,
     String? initialAddress,
@@ -36,7 +40,9 @@ final class LoginLogic extends ChangeNotifier {
     EvConnectFailure? initialFailure,
     bool initialRememberPassword = true,
     this.onSignedIn,
-  }) : _scanOnInitialize = initialDiscoveredServers == null,
+  }) : _hasInitialAddresses =
+           initialAddresses != null || initialAddress != null,
+       _scanOnInitialize = initialDiscoveredServers == null,
        _state = LoginState(
          step:
              (initialStep == EvLoginStep.cert &&
@@ -49,6 +55,12 @@ final class LoginLogic extends ChangeNotifier {
              initialCertChallenge?.address ??
              initialFailure?.address ??
              '',
+         addresses:
+             initialAddresses ??
+             [
+               if (initialAddress?.trim().isNotEmpty == true)
+                 initialAddress!.trim(),
+             ],
          server: initialServer,
          users: initialUsers,
          discovered: initialDiscoveredServers ?? const [],
@@ -63,6 +75,10 @@ final class LoginLogic extends ChangeNotifier {
        );
 
   final EvLoginBackend backend;
+  final EmbyViewPreferences? preferences;
+  final bool useOrderedAddresses;
+  final bool _hasInitialAddresses;
+  List<String> _orderedAddresses = const [];
   final String? initialServerId;
   final bool _scanOnInitialize;
   final VoidCallback? onSignedIn;
@@ -90,6 +106,43 @@ final class LoginLogic extends ChangeNotifier {
     if ((state.step == EvLoginStep.users || state.step == EvLoginStep.pass) &&
         (state.server == null || state.users.isEmpty)) {
       await _bootstrap();
+    } else if (useOrderedAddresses &&
+        !_hasInitialAddresses &&
+        (state.step == EvLoginStep.server ||
+            state.step == EvLoginStep.users ||
+            state.step == EvLoginStep.pass)) {
+      await _restoreAddresses();
+    }
+  }
+
+  List<String> _savedAddresses(EvConnectedServer server) {
+    final entries = preferences?.current.serverAddresses[server.id];
+    if (entries != null && entries.isNotEmpty) {
+      return entries.map((entry) => entry.url).toList();
+    }
+    return server.addresses.isNotEmpty ? server.addresses : [server.address];
+  }
+
+  Future<void> _restoreAddresses() async {
+    if (_blocked) return;
+    final token = ++_generation;
+    _emit(state.copyWith(busy: true));
+    try {
+      final server =
+          state.server ??
+          await backend.loadSavedServer(
+            serverId: initialServerId,
+            preferActive: true,
+          );
+      if (!_current(token)) return;
+      if (server != null &&
+          (initialServerId == null || server.id == initialServerId)) {
+        _emit(state.copyWith(addresses: _savedAddresses(server), busy: false));
+      } else {
+        _emit(state.copyWith(busy: false));
+      }
+    } catch (_) {
+      if (_current(token)) _emit(state.copyWith(busy: false));
     }
   }
 
@@ -127,11 +180,19 @@ final class LoginLogic extends ChangeNotifier {
     try {
       final server =
           state.server ??
-          await backend.loadSavedServer(serverId: initialServerId);
+          await backend.loadSavedServer(
+            serverId: initialServerId,
+            preferActive: useOrderedAddresses,
+          );
       if (!_current(token)) return;
       if (server == null) {
         _emit(state.copyWith(busy: false, step: EvLoginStep.server));
         return;
+      }
+      if (useOrderedAddresses &&
+          !_hasInitialAddresses &&
+          (initialServerId == null || server.id == initialServerId)) {
+        _emit(state.copyWith(addresses: _savedAddresses(server)));
       }
       final users = await backend.loadUsers(server);
       if (!_current(token)) return;
@@ -166,6 +227,7 @@ final class LoginLogic extends ChangeNotifier {
   Future<void> connect(String rawAddress) async {
     final address = rawAddress.trim();
     if (_blocked || address.isEmpty) return;
+    _orderedAddresses = const [];
     await _runConnect(
       address,
       () => backend.connectServer(address),
@@ -173,9 +235,150 @@ final class LoginLogic extends ChangeNotifier {
     );
   }
 
+  /// Attempts the nonempty addresses in order, with one busy period for the
+  /// whole sequence. On a challenge, retain the cursor until trust/cancel.
+  Future<void> connectAddresses(List<String> rawAddresses) async {
+    if (_blocked) return;
+    final addresses = rawAddresses
+        .map((a) => a.trim())
+        .where((a) => a.isNotEmpty)
+        .toList();
+    if (addresses.isEmpty) return;
+    _orderedAddresses = List.unmodifiable(addresses);
+    await _runOrderedConnect(0, const []);
+  }
+
+  Future<void> connectDiscoveredAddress(String address) =>
+      connectAddresses([address]);
+
+  Future<void> _runOrderedConnect(
+    int start,
+    List<EvLoginAddressAttempt> previous, {
+    EvCertChallenge? trusted,
+  }) async {
+    final token = ++_generation;
+    final addresses = _orderedAddresses;
+    final attempts = [...previous];
+    _emit(
+      state.copyWith(
+        busy: true,
+        cert: null,
+        failure: null,
+        authError: null,
+        addressAttempts: attempts,
+        addresses: addresses,
+      ),
+    );
+    for (var i = start; i < addresses.length; i++) {
+      if (!_current(token)) return;
+      final address = addresses[i];
+      EvServerConnectResult result;
+      try {
+        if (parseEmbyServerAddress(address) == null) {
+          result = EvServerConnectFailure(
+            EvConnectFailure(
+              address: address,
+              reason: '地址格式不正确。',
+              kind: EvConnectFailureKind.invalidAddress,
+            ),
+          );
+        } else {
+          result = await (i == start && trusted != null
+              ? backend.trustCertificateAndConnect(trusted)
+              : backend.connectServer(address));
+        }
+      } catch (e) {
+        result = EvServerConnectFailure(
+          EvConnectFailure(
+            address: address,
+            reason: e is EmbyViewFailure ? e.reason : '无法连接服务器。',
+            statusCode: e is EmbyViewFailure ? e.httpStatus : null,
+            kind: e is EmbyViewFailure && e.httpStatus != null
+                ? EvConnectFailureKind.http
+                : EvConnectFailureKind.other,
+          ),
+        );
+      }
+      if (!_current(token)) return;
+      attempts.add(EvLoginAddressAttempt(address, result));
+      switch (result) {
+        case EvServerConnectSuccess(:final server, :final users):
+          try {
+            // Keep the resolved address in its original slot; never promote it.
+            final saved = [...addresses];
+            saved[i] = server.address;
+            await backend.saveServerAddresses(
+              server,
+              saved,
+              preferences: preferences,
+            );
+          } catch (e) {
+            if (!_current(token)) return;
+            _emit(
+              state.copyWith(
+                busy: false,
+                step: EvLoginStep.fail,
+                address: address,
+                addressAttempts: attempts,
+                failure: EvConnectFailure(
+                  address: address,
+                  reason: e is EmbyViewFailure ? e.reason : '无法保存服务器地址，请重试。',
+                ),
+              ),
+            );
+            return;
+          }
+          if (!_current(token)) return;
+          _emit(
+            state.copyWith(
+              busy: false,
+              server: server,
+              users: users,
+              address: server.address,
+              selectedUser: null,
+              manualUserMode: users.isEmpty,
+              cert: null,
+              failure: null,
+              addressAttempts: attempts,
+              step: users.isEmpty ? EvLoginStep.pass : EvLoginStep.users,
+            ),
+          );
+          return;
+        case EvServerConnectUntrustedCert(:final challenge):
+          _emit(
+            state.copyWith(
+              busy: false,
+              cert: challenge,
+              address: challenge.address,
+              addressAttempts: attempts,
+              step: EvLoginStep.cert,
+            ),
+          );
+          return;
+        case EvServerConnectFailure():
+          _emit(state.copyWith(address: address, addressAttempts: attempts));
+      }
+    }
+    if (!_current(token)) return;
+    _emit(
+      state.copyWith(
+        busy: false,
+        step: EvLoginStep.fail,
+        failure: (attempts.last.result as EvServerConnectFailure).failure,
+      ),
+    );
+  }
+
   Future<void> trustCertificate() async {
     final cert = state.cert;
     if (_blocked || cert == null) return;
+    if (_orderedAddresses.isNotEmpty && state.addressAttempts.isNotEmpty) {
+      final previous = state.addressAttempts
+          .take(state.addressAttempts.length - 1)
+          .toList();
+      await _runOrderedConnect(previous.length, previous, trusted: cert);
+      return;
+    }
     await _runConnect(
       cert.address,
       () => backend.trustCertificateAndConnect(cert),
@@ -189,7 +392,14 @@ final class LoginLogic extends ChangeNotifier {
     String fallback,
   ) async {
     final token = ++_generation;
-    _emit(state.copyWith(busy: true, authError: null, address: address));
+    _emit(
+      state.copyWith(
+        busy: true,
+        authError: null,
+        address: address,
+        addressAttempts: const [],
+      ),
+    );
     try {
       final result = await operation();
       if (!_current(token)) return;
@@ -248,20 +458,47 @@ final class LoginLogic extends ChangeNotifier {
   Future<void> retryConnection({String? address}) {
     final edited = address?.trim() ?? '';
     if (edited.isNotEmpty) return connect(edited);
+    if (_orderedAddresses.isNotEmpty)
+      return connectAddresses(_orderedAddresses);
     return connect(
       state.address.trim().isNotEmpty
           ? state.address
           : state.failure?.address ?? '',
     );
   }
+
+  /// Updates the phone's editable list without making network requests.
+  void editAddresses(List<String> addresses) {
+    if (_blocked) return;
+    _orderedAddresses = const [];
+    _emit(
+      state.copyWith(
+        addresses: addresses,
+        cert: null,
+        failure: null,
+        addressAttempts: const [],
+        step: EvLoginStep.server,
+      ),
+    );
+  }
+
   void cancelCertificate() => editAddress();
   void editAddress() {
     if (_blocked) return;
-    _emit(state.copyWith(cert: null, failure: null, step: EvLoginStep.server));
+    _orderedAddresses = const [];
+    _emit(
+      state.copyWith(
+        cert: null,
+        failure: null,
+        addressAttempts: const [],
+        step: EvLoginStep.server,
+      ),
+    );
   }
 
   void switchServer() {
     if (_blocked) return;
+    _orderedAddresses = const [];
     _emit(
       state.copyWith(
         selectedUser: null,
@@ -269,6 +506,7 @@ final class LoginLogic extends ChangeNotifier {
         authError: null,
         cert: null,
         failure: null,
+        addressAttempts: const [],
         step: EvLoginStep.server,
       ),
     );
@@ -396,6 +634,15 @@ final class LoginLogic extends ChangeNotifier {
             manualUserMode: user == null,
             step: EvLoginStep.pass,
             authError: e is EmbyViewFailure ? e.reason : fallback,
+            authFailure: e is EvAuthFailure
+                ? e
+                : EvAuthFailure(
+                    e is EmbyViewFailure ? e.reason : fallback,
+                    kind: e is EmbyViewFailure && e.httpStatus == 401
+                        ? EvAuthFailureKind.invalidCredentials
+                        : EvAuthFailureKind.other,
+                    statusCode: e is EmbyViewFailure ? e.httpStatus : null,
+                  ),
           ),
         );
       }

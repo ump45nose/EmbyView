@@ -9,6 +9,8 @@ DownloadedItem _row(
   String? posterPath,
   String? localFilePath,
 }) => DownloadedItem(
+  jobGeneration: 0,
+  phoneProgressMigrated: false,
   itemId: id,
   serverId: 's1',
   type: type,

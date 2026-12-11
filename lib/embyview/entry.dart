@@ -23,17 +23,28 @@ import '../auth/store/credential_store.dart';
 import '../data/offline/connectivity_aware_media_server_client.dart';
 import '../data/services/media_server_client_factory.dart';
 import '../data/services/theme_music_service.dart';
+import '../data/database/offline_database.dart';
+import '../data/services/download_service.dart';
+import '../data/services/sync_service.dart';
+import '../data/services/remove_watched_service.dart';
+import 'downloads/download_source.dart';
+import 'downloads/phone_transfer_hook.dart';
+import 'downloads/scoped_offline_repository.dart';
+import 'logic/downloads/downloads_logic.dart';
+import 'playback/phone_local_playback.dart';
 import '../playback/aether_backend.dart';
 import '../playback/media3_player_backend.dart';
 import '../playback/media_kit_player_backend.dart';
 import '../util/app_exit.dart';
 import '../util/platform_detection.dart';
+import '../util/download_utils.dart' show userCanDownload;
 import '../preference/user_preferences.dart';
 import 'data/accounts.dart';
 import 'data/build_info.dart';
 import 'data/diagnostics_exporter.dart';
 import 'data/emby_media_data.dart';
 import 'embyview.dart';
+import 'anki/anki_push_service.dart';
 import 'learning/ecdict_dictionary.dart';
 import 'learning/learning_service.dart';
 import 'logic/shell/shell_logic.dart';
@@ -44,6 +55,7 @@ import 'playback/moonfin_playback.dart';
 import 'playback/native_playback.dart';
 import 'playback/mac_clip_capturer.dart';
 import 'playback/media3_native_playback.dart';
+import 'playback/android_clip_capturer.dart';
 import 'playback/android_immersion.dart';
 import 'playback/playback_wakelock.dart';
 import 'ui/tv/focus/ev_tv_hold_scroll.dart';
@@ -71,6 +83,12 @@ import 'ui/learning/ev_vocab_page.dart';
 import 'ui/login/ev_moonfin_login_backend.dart';
 import 'ui/palette/ev_command_palette.dart';
 import 'ui/person/ev_person_page.dart';
+import 'ui/phone/login/phone_login_view.dart';
+import 'ui/phone/phone_host.dart';
+import 'ui/phone/phone_portrait_orientation.dart';
+import 'ui/phone/network/phone_mobile_network.dart';
+import 'ui/phone/player/phone_player_page.dart';
+import 'ui/phone/preview/phone_preview.dart';
 import 'ui/player/ev_player_page.dart';
 import 'ui/quicklook/ev_quicklook.dart';
 import 'ui/search/ev_search_page.dart';
@@ -83,6 +101,11 @@ import 'ui/zone/ev_zone_page.dart';
 
 export 'data/diagnostics_exporter.dart' show evExportDiagnosticsViaDialog;
 export 'ui/login/ev_login_models.dart' show EvLoginStep;
+export 'ui/phone/preview/phone_preview.dart'
+    show
+        embyViewPhonePreviewPath,
+        kEmbyViewPhonePreview,
+        resolveInitialPhonePreviewRoute;
 export 'ui/settings/ev_settings_page.dart' show EvSettingsSection;
 
 typedef EmbyViewSessionFactory = FutureOr<EmbyViewSessionServices> Function(
@@ -135,6 +158,13 @@ class EmbyViewSessionServices {
 
 /// Each later stage owns one registration section, without modifying app_router.
 class EmbyViewRegistration {
+  // Phone registration is independent of Mac and TV UI.
+  EmbyViewHomeBuilder? phoneHome;
+  EmbyViewTvLoginBuilder? phoneLogin;
+  EmbyViewPlayerBuilder? phonePlayer;
+  final List<RouteBase> phoneRoutes = [];
+  bool get isPhoneRegistered => phoneHome != null;
+
   // TV registration is independent of the Mac stage-three/five UI.
   EmbyViewHomeBuilder? tvHome;
   EmbyViewTvLoginBuilder? tvLogin;
@@ -219,6 +249,86 @@ final embyViewTvRegistration = _registerTv(
     })
     ..stageTwoSubtitles = (services) => services.subtitles,
 );
+final embyViewPhoneRegistration = _registerPhone(
+  EmbyViewRegistration()
+    ..stageTwoSubtitles = (services) => services.subtitles,
+);
+
+EmbyViewRegistration _registerPhone(EmbyViewRegistration registration) {
+  registration.phoneHome = (context, services) => EvPhoneHost(
+    services: services,
+    downloadQueue: DownloadsLogic.current,
+    loginBackendBuilder: _createTvLoginBackend,
+    onLoginSignedIn: _handleTvLoginSignedIn,
+    onCloseActivePlayer: () => _closeTvActivePlayer(context),
+  );
+  registration.phoneLogin = (context, services, {required initialStep, serverId}) =>
+      EmbyViewPhoneLoginHost(
+        services: services,
+        backend: _createTvLoginBackend(),
+        initialStep: initialStep,
+        initialServerId: serverId,
+        onSignedIn: () => unawaited(_handleTvLoginSignedIn(context)),
+      );
+  registration.phonePlayer = (context, session, {origin, art}) {
+    final services = installedEmbyViewEntry?.services;
+    if (services == null) {
+      return const SizedBox.shrink();
+    }
+    final clipCapturer = AndroidClipCapturer.forSession(
+      session: session,
+      playback: services.playback,
+    );
+    return PhonePlayerPage(
+      session: session,
+      services: services,
+      art: art,
+      downloadQueue: DownloadsLogic.current,
+      clipCapturer: clipCapturer,
+      onClipCaptureEnabledChanged: clipCapturer.setEnabled,
+      onDisposeClipCapturer: clipCapturer.dispose,
+    );
+  };
+  Widget phoneHost(String route) => _EmbyViewHome(
+    registration: registration,
+    initialPhoneRoute: route,
+  );
+  registration.phoneRoutes.addAll([
+    GoRoute(
+      path: 'wall',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'detail/:itemId',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'collection/:collectionId',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'person/:personId',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'search',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'settings',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'users',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'downloads',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+  ]);
+  return registration;
+}
 
 class _TvQaUnwrapSubtitles implements EmbyViewSubtitles {
   const _TvQaUnwrapSubtitles(this._inner);
@@ -246,7 +356,11 @@ EvLoginBackend? _createTvLoginBackend() {
     return null;
   }
   try {
-    return MoonfinEvLoginBackend();
+    final accounts = installedEmbyViewEntry?.services.accounts;
+    return MoonfinEvLoginBackend(
+      transitionSession: accounts is MoonfinEmbyViewAccounts
+          ? accounts.completeLogin : null,
+    );
   } on StateError {
     return null;
   }
@@ -461,6 +575,73 @@ class _EmbyViewTvAppHostState extends State<_EmbyViewTvAppHost> {
       child: child,
     );
   }
+}
+
+/// Hosts standalone [PhoneLoginView] and wires Android phone system back via [EvMenuChannel].
+class EmbyViewPhoneLoginHost extends StatefulWidget {
+  const EmbyViewPhoneLoginHost({
+    super.key,
+    required this.services,
+    required this.initialStep,
+    this.backend,
+    this.initialServerId,
+    this.onSignedIn,
+  });
+
+  final EmbyViewServices services;
+  final EvLoginBackend? backend;
+  final EvLoginStep initialStep;
+  final String? initialServerId;
+  final VoidCallback? onSignedIn;
+
+  @override
+  State<EmbyViewPhoneLoginHost> createState() => _EmbyViewPhoneLoginHostState();
+}
+
+class _EmbyViewPhoneLoginHostState extends State<EmbyViewPhoneLoginHost> {
+  final _loginKey = GlobalKey<PhoneLoginViewState>();
+  Object? _menuToken;
+
+  @override
+  void initState() {
+    super.initState();
+    PhonePortraitOrientation.acquire(this);
+    _menuToken = EvMenuChannel.instance.registerHandler(_handleMenuAction);
+  }
+
+  bool _handleMenuAction(String action, EvMenuActionSource _) {
+    if (action != EvMenuAction.back) return false;
+    return _loginKey.currentState?.handleBack() ?? false;
+  }
+
+  @override
+  void dispose() {
+    if (_menuToken != null) {
+      EvMenuChannel.instance.unregisterHandler(_menuToken!);
+      _menuToken = null;
+    }
+    PhonePortraitOrientation.release(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => EvThemeScope(
+    preferences: widget.services.preferences,
+    child: PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _loginKey.currentState?.handleBack();
+      },
+      child: PhoneLoginView(
+        key: _loginKey,
+        services: widget.services,
+        backend: widget.backend,
+        initialStep: widget.initialStep,
+        initialServerId: widget.initialServerId,
+        onSignedIn: widget.onSignedIn,
+      ),
+    ),
+  );
 }
 
 /// Hosts standalone [EvTvLoginPage] and wires Android TV system back via [EvMenuChannel].
@@ -1979,7 +2160,9 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
     chooseUserOnStartup: () => preferences.current.chooseUserOnStartup,
   );
   final tv = isEmbyViewTv;
+  final phone = isEmbyViewPhone;
   final isWindows = PlatformDetection.isWindows;
+  final useAndroidRuntime = PlatformDetection.isAndroid && (tv || phone);
   late final EmbyViewHost? host;
   if (isWindows) {
     host = WindowsEmbyViewHost(
@@ -2009,12 +2192,14 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
     dependencies<MediaServerClientFactory>().deviceInfo,
     dependencies<PlaybackManager>(),
     mediaDirectory: preferences.mediaDirectory,
-    supportsLocalAsr: !tv,
+    supportsLocalAsr: !tv && !useAndroidRuntime,
   );
   entry = EmbyViewEntry(
     preferences: preferences,
     accounts: accounts,
-    registration: tv ? embyViewTvRegistration : embyViewRegistration,
+    registration: phone
+        ? embyViewPhoneRegistration
+        : (tv ? embyViewTvRegistration : embyViewRegistration),
     voice: voice,
     host: host,
     createSession: (account) {
@@ -2033,7 +2218,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
       final manager = dependencies<PlaybackManager>();
       final EmbyViewNativePlayback native = isWindows
           ? MediaKitNativePlayback(dependencies<MediaKitPlayerBackend>())
-          : tv
+          : useAndroidRuntime
           ? Media3NativePlayback(dependencies<Media3PlayerBackend>())
           : MacClipNativePlayback(dependencies<AetherBackend>());
       final data = EmbyMediaData(
@@ -2042,7 +2227,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         activeServerId: () => sessions.activeServerId,
         zonePreferences: () => preferences.current.zones,
       );
-      final ImmersionPlayback immersion = tv ? MediaKitImmersionPlayback(
+      final ImmersionPlayback immersion = (tv || useAndroidRuntime) ? MediaKitImmersionPlayback(
         preferences: preferences,
         legacyThemeMusic: dependencies.isRegistered<ThemeMusicService>() ? dependencies<ThemeMusicService>() : null,
         mainPlaybackChanges: manager.state.playingStream,
@@ -2061,6 +2246,10 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
       final wakelock = PlaybackWakelockBinding();
       final settings = preferences.current;
       final subtitleMemory = SubtitleSelectionMemory(profileScopeId: profileId);
+      final phoneRepo = phone && PlatformDetection.isAndroid
+          ? (SyncService.phoneRepositoryFor(client) ?? PhoneOfflineRepository(dependencies<OfflineDatabase>(), sessions.activeServerId!, userId: sessions.activeUserId!))
+          : null;
+      DownloadsLogic? downloads;
       final playback = MoonfinPlaybackAdapter(
         manager: manager,
         client: client,
@@ -2073,7 +2262,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
           idle.watchPlayback(session);
           wakelock.watch(session);
         },
-        supportsLocalAsr: !tv,
+        supportsLocalAsr: !tv && !useAndroidRuntime,
         preferences: () => preferences.current,
         preferenceChanges: preferences.changes,
         userPreferences: dependencies.isRegistered<UserPreferences>()
@@ -2090,6 +2279,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
           other: preferences.current.anime4kForOther,
         ),
         isAnimeItem: data.isAnimePlaybackItem,
+        phoneLocalPlayback: phoneRepo == null ? null : PhoneLocalPlayback(phoneRepo, onStopped: () async { await downloads?.localPlaybackStopped(); }),
       );
       final subtitles = subtitleRuntime.bind(
         profileId,
@@ -2097,13 +2287,41 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         client,
         subtitleMemory: subtitleMemory,
       );
+      if (phoneRepo != null && dependencies.isRegistered<DownloadService>()) {
+        final service = dependencies<DownloadService>();
+        final transfer = PhoneTransferHook(
+          resolver: PhoneDownloadSourceResolver(client),
+          subtitles: subtitles,
+          isAnime: data.isAnimePlaybackItem,
+        );
+        service.installPhoneTransfer(phoneRepo, transfer);
+        downloads = DownloadsLogic(
+          client: client, repository: phoneRepo, service: service, transfer: transfer,
+          prefs: dependencies<UserPreferences>(), sync: dependencies<SyncService>(),
+          isAnime: data.isAnimePlaybackItem, canDownload: userCanDownload,
+          removeWatched: dependencies<RemoveWatchedService>(),
+        );
+        SyncService.openPhoneWrites(client, repository: phoneRepo);
+        SyncService.bindPhoneDelete(client, (item, generation) => service.deletePhoneJob(item.id, expectedGeneration: generation, requireSession: true));
+        DownloadsLogic.current = downloads;
+        unawaited(data.defaultZonePreferences().catchError((_) => <ZonePreference>[]));
+        unawaited(downloads.start());
+      }
       final learning = EmbyViewLearningService(
         profileScopeId: profileId,
         mediaDirectory: preferences.mediaDirectory,
         preferences: () => preferences.current,
         readTranslationKey: preferences.readTranslationKey,
       );
+      final anki = phone && PlatformDetection.isAndroid
+          ? AnkiPushService(learning: learning, profileScopeId: profileId)
+          : null;
+      anki?.start();
       Future<void>? stoppingImmersion, closingSubtitles, closingLearning;
+      Future<void> closeLearning() async {
+        if (anki != null) await anki.close();
+        await learning.close();
+      }
       return EmbyViewSessionServices(
         data: data,
         playback: playback,
@@ -2112,10 +2330,11 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         learning: learning,
         idle: idle,
         invalidate: () {
+          downloads?.beginClose();
           unawaited(wakelock.dispose().catchError((_) {}));
           unawaited(idle.close().catchError((_) {}));
           closingSubtitles ??= subtitles.close();
-          closingLearning ??= learning.close();
+          closingLearning ??= closeLearning();
           data.dispose();
           stoppingImmersion ??= immersion is MediaKitImmersionPlayback ? immersion.close() : immersion.stop();
           // Observe errors immediately; dispose still awaits the original result.
@@ -2130,12 +2349,13 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
             await playback.dispose();
             // The stage-one fallback page still opens the shared legacy player.
             await manager.stopAndDrainReports();
+            await downloads?.close();
           } finally {
             try {
               await (closingSubtitles ??= subtitles.close());
             } finally {
               try {
-                await (closingLearning ??= learning.close());
+                await (closingLearning ??= closeLearning());
               } finally {
                 try {
                   await stoppingImmersion;
@@ -2361,43 +2581,62 @@ class EmbyViewEntry extends ChangeNotifier {
             voice: _voice,
             idle: created.idle,
             host: _host,
-            openPlayer: registration.tvPlayer == null ? null :
-                (context, target, {origin, art}) async {
-                  if (_closed || revision != _revision || !identical(_session, created)) return;
-                  final tvScope = EvTvScope.maybeOf(context);
-                  final baseBuilder = registration.tvPlayer!;
-                  await EvPlayer.open(
-                    context,
-                    target,
-                    origin: origin,
-                    art: art,
-                    playback: created.playback,
-                    events: events,
-                    builder: (innerCtx, session, {origin, art}) {
-                      if (tvScope != null && EvTvScope.maybeOf(innerCtx) == null) {
-                        return EvTvHoldScrollScope(
-                          controller: tvScope.holdScroll,
-                          child: EvTvScope(
-                            services: tvScope.services,
-                            nav: tvScope.nav,
-                            holdScroll: tvScope.holdScroll,
-                            requestTopBarFocus: tvScope.requestTopBarFocus,
-                            reportActivity: tvScope.reportActivity,
-                            child: Builder(
-                              builder: (scopedCtx) => baseBuilder(
-                                scopedCtx,
-                                session,
-                                origin: origin,
-                                art: art,
+            openPlayer: registration.tvPlayer != null
+                ? (context, target, {origin, art}) async {
+                    if (_closed || revision != _revision || !identical(_session, created)) return;
+                    final tvScope = EvTvScope.maybeOf(context);
+                    final baseBuilder = registration.tvPlayer!;
+                    await EvPlayer.open(
+                      context,
+                      target,
+                      origin: origin,
+                      art: art,
+                      playback: created.playback,
+                      events: events,
+                      builder: (innerCtx, session, {origin, art}) {
+                        if (tvScope != null && EvTvScope.maybeOf(innerCtx) == null) {
+                          return EvTvHoldScrollScope(
+                            controller: tvScope.holdScroll,
+                            child: EvTvScope(
+                              services: tvScope.services,
+                              nav: tvScope.nav,
+                              holdScroll: tvScope.holdScroll,
+                              requestTopBarFocus: tvScope.requestTopBarFocus,
+                              reportActivity: tvScope.reportActivity,
+                              child: Builder(
+                                builder: (scopedCtx) => baseBuilder(
+                                  scopedCtx,
+                                  session,
+                                  origin: origin,
+                                  art: art,
+                                ),
                               ),
                             ),
-                          ),
-                        );
-                      }
-                      return baseBuilder(innerCtx, session, origin: origin, art: art);
-                    },
-                  );
-                },
+                          );
+                        }
+                        return baseBuilder(innerCtx, session, origin: origin, art: art);
+                      },
+                    );
+                  }
+                : registration.isPhoneRegistered
+                ? (context, target, {origin, art}) async {
+                    if (_closed || revision != _revision || !identical(_session, created)) return;
+                    final phoneBuilder = registration.phonePlayer;
+                    try {
+                      await EvPlayer.open(
+                        context,
+                        target,
+                        origin: origin,
+                        art: art,
+                        playback: created.playback,
+                        events: events,
+                        builder: phoneBuilder,
+                      );
+                    } finally {
+                      PhoneMobilePlaybackPermit.clearPendingLaunchGrant();
+                    }
+                  }
+                : null,
           );
           EvDiagnosticsLog.instance.record(
             'app',
@@ -2491,6 +2730,8 @@ String embyViewLoginRoute({
       : Uri(path: embyViewLoginPath, queryParameters: params).toString();
 }
 
+const bool kEmbyViewForcePhone = bool.fromEnvironment('EMBYVIEW_FORCE_PHONE');
+
 bool isEmbyViewTvDevice({
   required bool isAndroid,
   required bool isTV,
@@ -2503,14 +2744,29 @@ bool get isEmbyViewTv => isEmbyViewTvDevice(
   flavor: appFlavor,
   isWindows: PlatformDetection.isWindows,
 );
-bool get isEmbyViewPlatform => PlatformDetection.isMacOS || isEmbyViewTv;
+bool isEmbyViewPhoneDevice({
+  required bool isAndroid,
+  required bool isTV,
+  required String? flavor,
+  bool isMacOS = false,
+  bool forcePhone = false,
+}) => (isAndroid && !isTV && flavor == 'embyview') || (isMacOS && forcePhone);
+bool get isEmbyViewPhone => isEmbyViewPhoneDevice(
+  isAndroid: PlatformDetection.isAndroid,
+  isTV: PlatformDetection.isTvDevice || PlatformDetection.isTV,
+  flavor: appFlavor,
+  isMacOS: PlatformDetection.isMacOS,
+  forcePhone: kEmbyViewForcePhone,
+);
+bool get isEmbyViewPlatform => PlatformDetection.isMacOS || isEmbyViewTv || isEmbyViewPhone;
 
 /// Whether the legacy 5-step Moonfin setup wizard must be bypassed for EmbyView.
 bool shouldSkipSetupWizardForEmbyView({
   required bool isMacOS,
   required bool isEmby,
   bool isEmbyTV = false,
-}) => (isMacOS || isEmbyTV) && isEmby;
+  bool isEmbyPhone = false,
+}) => (isMacOS || isEmbyTV || isEmbyPhone) && isEmby;
 
 /// Cold-start destination after restoring an EmbyView session.
 String resolveEmbyViewColdStartRoute({required bool chooseUserOnStartup}) =>
@@ -2531,10 +2787,12 @@ bool isEmbyViewAppMode({
   required String path,
   required bool isMacOS,
   bool isEmbyTV = false,
+  bool isEmbyPhone = false,
   bool? embyServersOnly,
   ServerType? activeServerType,
 }) {
   if (isEmbyViewRoutePath(path)) return true;
+  if (isEmbyPhone) return false; // Phone keeps legacy auth screens outside EmbyView routes.
   if (!isMacOS && !isEmbyTV) return false;
   if (activeServerType != null) return activeServerType == ServerType.emby;
   if (embyServersOnly != null) return embyServersOnly;
@@ -2566,12 +2824,16 @@ String? embyViewRouteRedirect({
   required bool isEmby,
   required bool authenticated,
   bool isEmbyTV = false,
+  bool isEmbyPhone = false,
   required String legacyHome,
   required String signedOut,
   String? setupPath,
   bool homeRegistered = true,
 }) {
-  final allowed = (isMacOS || isEmbyTV) && isEmby && authenticated;
+  if (kEmbyViewPhonePreview && path == embyViewPhonePreviewPath) {
+    return null;
+  }
+  final allowed = (isMacOS || isEmbyTV || isEmbyPhone) && isEmby && authenticated;
   if (isEmbyViewPath(path) && !allowed) {
     return authenticated ? legacyHome : signedOut;
   }
@@ -2797,13 +3059,26 @@ List<RouteBase> buildEmbyViewRoutes({
   required WidgetBuilder legacyHome,
   EmbyViewRegistration? registration,
 }) {
-  final routes = registration ?? (isEmbyViewTv ? embyViewTvRegistration : embyViewRegistration);
+  final routes = registration ??
+      (isEmbyViewPhone
+          ? embyViewPhoneRegistration
+          : isEmbyViewTv
+              ? embyViewTvRegistration
+              : embyViewRegistration);
+  final childRoutes = routes.isPhoneRegistered
+      ? routes.phoneRoutes
+      : routes.isTvRegistered
+          ? routes.tvRoutes
+          : routes.routes;
   return [
     GoRoute(
       path: embyViewHomePath,
       builder: (context, state) =>
           _EmbyViewHome(legacyHome: legacyHome, registration: routes),
-      routes: routes.isTvRegistered ? routes.tvRoutes : routes.routes,
+      routes: [
+        ...childRoutes,
+        if (kEmbyViewPhonePreview) buildPhonePreviewGoRoute(),
+      ],
     ),
   ];
 }
@@ -2813,11 +3088,13 @@ class _EmbyViewHome extends StatelessWidget {
     required this.registration,
     this.legacyHome,
     this.initialTvRoute,
+    this.initialPhoneRoute,
   });
 
   final WidgetBuilder? legacyHome;
   final EmbyViewRegistration registration;
   final EvTvRoute? initialTvRoute;
+  final String? initialPhoneRoute;
 
   @override
   Widget build(BuildContext context) {
@@ -2832,11 +3109,38 @@ class _EmbyViewHome extends StatelessWidget {
           listenable: entry,
           builder: (context, _) {
             final services = entry.services;
-            final home = registration.tvHome ?? registration.stageThreeHome;
+            final home = registration.phoneHome ?? registration.tvHome ?? registration.stageThreeHome;
             if (home == null && initialTvRoute == null) {
               return legacyHome?.call(context) ?? const SizedBox.shrink();
             }
             final snap = services.accounts.snapshot;
+            if (registration.isPhoneRegistered && !services.signedIn) {
+              final login = registration.phoneLogin;
+              if (login != null && (snap.phase == AccountPhase.signedOut || snap.phase == AccountPhase.choosing)) {
+                return login(
+                  context,
+                  services,
+                  initialStep: snap.phase == AccountPhase.choosing ? EvLoginStep.users : EvLoginStep.server,
+                  serverId: snap.profiles.firstOrNull?.serverId,
+                );
+              }
+              if (snap.phase == AccountPhase.signedOut || snap.phase == AccountPhase.choosing) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (context.mounted) GoRouter.maybeOf(context)?.go('/');
+                });
+              }
+              return const Center(child: Text('正在连接…', textDirection: TextDirection.ltr));
+            }
+            if (registration.isPhoneRegistered && initialPhoneRoute != null) {
+              return EvPhoneHost(
+                services: services,
+                initialRoute: initialPhoneRoute,
+                downloadQueue: DownloadsLogic.current,
+                loginBackendBuilder: _createTvLoginBackend,
+                onLoginSignedIn: _handleTvLoginSignedIn,
+                onCloseActivePlayer: () => _closeTvActivePlayer(context),
+              );
+            }
             if (registration.isTvRegistered && !services.signedIn) {
               final login = registration.tvLogin;
               if (login != null && (snap.phase == AccountPhase.signedOut || snap.phase == AccountPhase.choosing)) {

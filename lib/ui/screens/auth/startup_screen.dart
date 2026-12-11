@@ -43,7 +43,7 @@ class _StartupScreenState extends State<StartupScreen>
   String? _embyServerName;
 
   bool get _useEmbyViewSplash {
-    if (!isEmbyViewPlatform) return false;
+    if (!isEmbyViewPlatform || isEmbyViewPhone) return false;
     try {
       final servers = GetIt.instance<ServerRepository>().servers;
       return servers.every((s) => s.serverType == ServerType.emby);
@@ -221,7 +221,7 @@ class _StartupScreenState extends State<StartupScreen>
         if (!mounted) return;
         final chooseUser =
             entry.services.preferences.current.chooseUserOnStartup;
-        if (!(chooseUser && !isEmbyViewTv)) {
+        if (!(chooseUser && !isEmbyViewTv && !isEmbyViewPhone)) {
           final data = entry.services.data;
           if (data != null) {
             unawaited(
@@ -235,7 +235,7 @@ class _StartupScreenState extends State<StartupScreen>
         }
         context.go(
           resolveEmbyViewColdStartRoute(
-            chooseUserOnStartup: chooseUser && !isEmbyViewTv,
+            chooseUserOnStartup: chooseUser && !isEmbyViewTv && !isEmbyViewPhone,
           ),
         );
       } else {
@@ -246,7 +246,9 @@ class _StartupScreenState extends State<StartupScreen>
         final targetServer = targetServerId != null && targetServerId.isNotEmpty
             ? serverRepo.getServer(targetServerId)
             : null;
-        if (PlatformDetection.isMacOS || (isEmbyViewTv && embyViewTvRegistration.tvLogin != null)) {
+        if ((PlatformDetection.isMacOS && !isEmbyViewPhone) ||
+            (isEmbyViewPhone && embyViewPhoneRegistration.phoneLogin != null) ||
+            (isEmbyViewTv && embyViewTvRegistration.tvLogin != null)) {
           if (targetServer != null &&
               targetServer.serverType != ServerType.emby) {
             context.go('${Destinations.server}?serverId=$targetServerId');

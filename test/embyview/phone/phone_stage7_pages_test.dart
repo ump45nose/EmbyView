@@ -1,0 +1,986 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart' hide Page;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/ui/phone/collection/phone_collection_mapping.dart';
+import 'package:moonfin/embyview/ui/phone/collection/phone_collection_page.dart';
+import 'package:moonfin/embyview/ui/phone/collection/phone_collection_view.dart';
+import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
+import 'package:moonfin/embyview/ui/phone/person/phone_person_mapping.dart';
+import 'package:moonfin/embyview/ui/phone/person/phone_person_page.dart';
+import 'package:moonfin/embyview/ui/phone/person/phone_person_view.dart';
+import 'package:moonfin/embyview/ui/phone/phone_host.dart';
+import 'package:moonfin/embyview/ui/phone/search/phone_search_mapping.dart';
+import 'package:moonfin/embyview/ui/phone/search/phone_search_page.dart';
+import 'package:moonfin/embyview/ui/phone/search/phone_search_view.dart';
+import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
+
+import '../tv/tv_test_helpers.dart';
+
+class _FakePlayback extends Fake implements EmbyViewPlayback {}
+
+class _FakePlaybackEvents implements PlaybackEvents {
+  final _ended = StreamController<PlaybackEnded>.broadcast();
+
+  @override
+  Stream<PlaybackEnded> get ended => _ended.stream;
+
+  void emitEnded(PlaybackEnded event) => _ended.add(event);
+
+  Future<void> close() => _ended.close();
+}
+
+class _FakeNetworkMonitor implements PhoneNetworkMonitor {
+  _FakeNetworkMonitor(this.kind);
+  PhoneNetworkKind kind;
+  final _ctrl = StreamController<PhoneNetworkKind>.broadcast();
+
+  @override
+  Future<PhoneNetworkKind> currentNetwork() async => kind;
+
+  @override
+  Stream<PhoneNetworkKind> get onNetworkChanged => _ctrl.stream;
+}
+
+class _Stage7FakeData extends FakeTvData {
+  CollectionDetail? collectionResult;
+  Object? collectionError;
+  final List<(String, bool)> setPlayedCalls = [];
+
+  PersonDetail? personResult;
+  Object? personError;
+
+  SearchLanding landingResult = const SearchLanding(
+    recentTerms: ['诺兰', '007'],
+  );
+  HomeData? homeResult;
+  List<PersonCredit> detailPeople = const [];
+  final List<String> searchCalls = [];
+  final List<int> searchOffsets = [];
+  final List<String> recordedTerms = [];
+  SearchResults Function(String term, int offset)? onSearch;
+  MediaDetail Function(String itemId)? onDetail;
+
+  @override
+  Future<CollectionDetail> collection(String collectionId) async {
+    if (collectionError != null) throw collectionError!;
+    return collectionResult!;
+  }
+
+  @override
+  Future<void> setPlayed(String itemId, bool played) async {
+    setPlayedCalls.add((itemId, played));
+    final cur = collectionResult;
+    if (cur != null) {
+      collectionResult = CollectionDetail(
+        card: cur.card,
+        rawName: cur.rawName,
+        items: [
+          for (final item in cur.items)
+            item.card.id == itemId
+                ? CollectionItem(card: item.card, played: played)
+                : item,
+        ],
+      );
+    }
+  }
+
+  @override
+  Future<PersonDetail> person(
+    String personId, {
+    String? name,
+    String? roleHint,
+    MediaCard? sourceItem,
+  }) async {
+    if (personError != null) throw personError!;
+    return personResult!;
+  }
+
+  @override
+  Future<SearchLanding> searchLanding({String? zoneId}) async => landingResult;
+
+  List<SearchGenreTile> genresResult = const [];
+
+  @override
+  Future<List<SearchGenreTile>> searchGenres({String? zoneId}) async => genresResult;
+
+  @override
+  Future<SearchResults> search(
+    String query, {
+    String? zoneId,
+    int offset = 0,
+    int limit = 20,
+  }) async {
+    searchCalls.add(query);
+    searchOffsets.add(offset);
+    if (onSearch != null) return onSearch!(query, offset);
+    return const SearchResults();
+  }
+
+  @override
+  Future<void> recordSearchTerm(String text) async {
+    recordedTerms.add(text);
+  }
+
+  @override
+  Future<MediaDetail> detail(String itemId) async {
+    if (onDetail != null) return onDetail!(itemId);
+    return MediaDetail(
+      card: MediaCard(id: itemId, kind: MediaKind.movie, title: '详情 $itemId'),
+    );
+  }
+
+  @override
+  Future<HomeData> home({required ShelfSort seriesSort}) async =>
+      homeResult ?? const HomeData();
+
+  @override
+  Future<List<PersonCredit>> people(String itemId) async => detailPeople;
+}
+
+Widget _wrap(Widget child) => MediaQuery(
+      data: const MediaQueryData(size: Size(390, 844)),
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: EvThemeScope(themeMode: ThemeMode.cinema, child: child),
+      ),
+    );
+
+EmbyViewServices _services(
+  _Stage7FakeData data, {
+  PlaybackEvents? playbackEvents,
+  EmbyViewPreferences? preferences,
+  Future<void> Function(BuildContext, PlayTarget, {CardArtwork? art, Rect? origin})?
+      openPlayer,
+}) =>
+    EmbyViewServices(
+      sessionId: 'phone_stage7_test',
+      accounts: FakeTvAccounts(),
+      data: data,
+      playback: _FakePlayback(),
+      preferences: preferences ?? FakeTvPreferences(),
+      immersion: FakeTvImmersion(),
+      playbackEvents: playbackEvents,
+      openPlayer: openPlayer,
+    );
+
+void main() {
+  group('mapping tests', () {
+    test('mapPhoneCollectionState maps loading, error, metaLine, next and allPlayed', () {
+      expect(
+        mapPhoneCollectionState(
+          detail: null,
+          loading: true,
+          error: null,
+          next: null,
+          saving: false,
+        ).loading,
+        isTrue,
+      );
+
+      final err = mapPhoneCollectionState(
+        detail: null,
+        loading: false,
+        error: const EmbyViewFailure('网络超时'),
+        next: null,
+        saving: false,
+      );
+      expect(err.showingError, isTrue);
+      expect(err.errorDetails, '网络超时');
+
+      const items = [
+        CollectionItem(
+          card: MediaCard(
+            id: 'b1',
+            kind: MediaKind.movie,
+            title: '诺博士',
+            year: 1962,
+            duration: Duration(minutes: 110),
+            score: 7.0,
+          ),
+          played: true,
+        ),
+        CollectionItem(
+          card: MediaCard(
+            id: 'b2',
+            kind: MediaKind.movie,
+            title: '俄罗斯之恋',
+            year: 1963,
+            duration: Duration(minutes: 115),
+            score: 7.1,
+          ),
+          played: false,
+        ),
+      ];
+      final detail = CollectionDetail(
+        card: const MediaCard(id: 'col1', kind: MediaKind.collection, title: '007（系列）'),
+        rawName: '007（系列）',
+        items: items,
+      );
+      final next = selectCollectionNextTarget(items);
+      final mapped = mapPhoneCollectionState(
+        detail: detail,
+        loading: false,
+        error: null,
+        next: next,
+        saving: false,
+      );
+      expect(mapped.title, '007');
+      expect(mapped.metaLine, '2 部 · 1962 – 1963 · 已看 1');
+      expect(mapped.nextActionLabel, '接着看第 2 部');
+      expect(mapped.allPlayedLabel, '全部已看');
+      expect(mapped.entries[0].played, isTrue);
+      expect(mapped.entries[0].metaLine, '1962 · 110 分钟 · ★ 7');
+      expect(mapped.entries[1].metaLine, '1963 · 115 分钟 · ★ 7.1');
+    });
+
+    test('mapPhonePersonState maps single work and multi-role chips with sortLabel', () {
+      final single = PersonDetail(
+        id: 'p1',
+        name: 'Cillian Murphy',
+        birthDateUtc: DateTime.utc(1976, 5, 25),
+        birthPlace: '科克',
+        works: const [
+          PersonWork(
+            card: MediaCard(id: 'm1', kind: MediaKind.movie, title: '盗梦空间'),
+            role: PersonWorkRole.actor,
+          ),
+        ],
+      );
+      final singleState = mapPhonePersonState(
+        person: single,
+        loading: false,
+        error: null,
+        filter: 'all',
+        sortByScore: false,
+        filteredWorks: single.works,
+      );
+      expect(singleState.roleChips.single.label, '库里');
+      expect(singleState.singleWorkHint, '库里只有这一部');
+      expect(singleState.sortLabel, isNull);
+      expect(singleState.metaLine, '演员 · 1976 · 科克');
+
+      const multiWorks = [
+        PersonWork(
+          card: MediaCard(id: 'm1', kind: MediaKind.movie, title: '盗梦空间', year: 2010, score: 8.8),
+          role: PersonWorkRole.director,
+          roles: {PersonWorkRole.director, PersonWorkRole.producer},
+        ),
+        PersonWork(
+          card: MediaCard(id: 'm2', kind: MediaKind.movie, title: '星际穿越', year: 2014, score: 9.0),
+          role: PersonWorkRole.director,
+        ),
+      ];
+      final multi = PersonDetail(id: 'p2', name: 'Nolan', works: multiWorks);
+      final multiState = mapPhonePersonState(
+        person: multi,
+        loading: false,
+        error: null,
+        filter: 'producer',
+        sortByScore: true,
+        filteredWorks: [multiWorks.first],
+      );
+      expect(multiState.roleChips.map((c) => c.label), ['全部', '导演', '制片']);
+      expect(multiState.roleChips.last.selected, isTrue);
+      expect(multiState.sortLabel, '按评分');
+      expect(multiState.works.length, 1);
+    });
+
+    test('mapPhoneSearchState does not show empty while composing', () {
+      final composingState = mapPhoneSearchState(
+        query: "n'l",
+        activeQuery: '',
+        resultQuery: '',
+        composing: true,
+        landing: const SearchLanding(recentTerms: ['诺兰']),
+        results: null,
+        people: const [],
+        loadingLanding: false,
+        searching: false,
+        loadingMore: false,
+        landingError: null,
+        searchError: null,
+        playingCardId: null,
+        playError: null,
+      );
+      expect(composingState.showingEmpty, isFalse);
+
+      final emptyState = mapPhoneSearchState(
+        query: '纳兰性德',
+        activeQuery: '纳兰性德',
+        resultQuery: '纳兰性德',
+        composing: false,
+        landing: null,
+        results: const SearchResults(),
+        people: const [],
+        loadingLanding: false,
+        searching: false,
+        loadingMore: false,
+        landingError: null,
+        searchError: null,
+        playingCardId: null,
+        playError: null,
+      );
+      expect(emptyState.showingEmpty, isTrue);
+    });
+  });
+
+  group('widget integration tests', () {
+    testWidgets('PhoneCollectionView supports next play, single play, toggleAllPlayed and playback refresh', (tester) async {
+      final data = _Stage7FakeData()
+        ..collectionResult = const CollectionDetail(
+          card: MediaCard(id: 'col1', kind: MediaKind.collection, title: '007 系列'),
+          rawName: '007 系列',
+          items: [
+            CollectionItem(
+              card: MediaCard(id: 'm1', kind: MediaKind.movie, title: '诺博士', year: 1962),
+              played: true,
+            ),
+            CollectionItem(
+              card: MediaCard(id: 'm2', kind: MediaKind.movie, title: '俄罗斯之恋', year: 1963),
+              played: false,
+            ),
+          ],
+        );
+      final events = _FakePlaybackEvents();
+      addTearDown(events.close);
+
+      final playedTargets = <PlayTarget>[];
+      final openedDetails = <String>[];
+
+      await tester.pumpWidget(
+        _wrap(
+          PhoneCollectionView(
+            services: _services(data, playbackEvents: events),
+            collectionId: 'col1',
+            onOpenDetail: openedDetails.add,
+            onPlayTarget: (t, {art}) async => playedTargets.add(t),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('接着看第 2 部'), findsOneWidget);
+      expect(find.text('全部已看'), findsOneWidget);
+
+      // Next play
+      await tester.tap(find.byKey(const Key('ev_phone_collection_next')));
+      await tester.pump();
+      expect(playedTargets.last.itemId, 'm2');
+      expect(playedTargets.last.queueItemIds, ['m2']);
+
+      // Single item play
+      await tester.tap(find.byKey(const Key('ev_phone_collection_play_m1')));
+      await tester.pump();
+      expect(playedTargets.last.itemId, 'm1');
+      expect(playedTargets.last.queueItemIds, isEmpty);
+
+      // Tap row -> open detail
+      await tester.tap(find.byKey(const Key('ev_phone_collection_entry_m1')));
+      await tester.pump();
+      expect(openedDetails, ['m1']);
+
+      // Toggle all played
+      await tester.tap(find.byKey(const Key('ev_phone_collection_all_played')));
+      await tester.pumpAndSettle();
+      expect(data.setPlayedCalls, [('m2', true)]);
+      expect(find.text('取消全部已看'), findsOneWidget);
+
+      // Playback ended refreshes collection
+      data.collectionResult = const CollectionDetail(
+        card: MediaCard(id: 'col1', kind: MediaKind.collection, title: '007 系列'),
+        rawName: '007 系列',
+        items: [
+          CollectionItem(
+            card: MediaCard(id: 'm1', kind: MediaKind.movie, title: '诺博士', year: 1962),
+            played: false,
+          ),
+          CollectionItem(
+            card: MediaCard(id: 'm2', kind: MediaKind.movie, title: '俄罗斯之恋', year: 1963),
+            played: false,
+          ),
+        ],
+      );
+      events.emitEnded(const PlaybackEnded([PlayTarget(itemId: 'm2')]));
+      await tester.pumpAndSettle();
+      expect(find.text('全部已看'), findsOneWidget);
+    });
+
+    testWidgets('PhonePersonView filters and sorts via PersonLogic', (tester) async {
+      final data = _Stage7FakeData()
+        ..personResult = const PersonDetail(
+          id: 'p1',
+          name: 'Christopher Nolan',
+          works: [
+            PersonWork(
+              card: MediaCard(id: 'm1', kind: MediaKind.movie, title: '旧高分', year: 2000, score: 9.5),
+              role: PersonWorkRole.director,
+              roles: {PersonWorkRole.director},
+            ),
+            PersonWork(
+              card: MediaCard(id: 'm2', kind: MediaKind.movie, title: '新低分', year: 2020, score: 7.0),
+              role: PersonWorkRole.producer,
+              roles: {PersonWorkRole.producer},
+            ),
+          ],
+        );
+
+      final openedDetails = <String>[];
+      await tester.pumpWidget(
+        _wrap(
+          PhonePersonView(
+            services: _services(data),
+            personId: 'p1',
+            onOpenDetail: openedDetails.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Default sort by year: m2 (2020) before m1 (2000)
+      var page = tester.widget<PhonePersonPage>(find.byType(PhonePersonPage));
+      expect(page.state.works.map((w) => w.id), ['m2', 'm1']);
+      expect(page.state.sortLabel, '按年份');
+
+      // Toggle sort -> score: m1 (9.5) before m2 (7.0)
+      await tester.tap(find.byKey(const Key('ev_phone_person_sort')));
+      await tester.pumpAndSettle();
+      page = tester.widget<PhonePersonPage>(find.byType(PhonePersonPage));
+      expect(page.state.works.map((w) => w.id), ['m1', 'm2']);
+      expect(page.state.sortLabel, '按评分');
+
+      // Filter by producer
+      await tester.tap(find.byKey(const Key('ev_phone_person_role_producer')));
+      await tester.pumpAndSettle();
+      page = tester.widget<PhonePersonPage>(find.byType(PhonePersonPage));
+      expect(page.state.works.map((w) => w.id), ['m2']);
+
+      // Tap work -> opens detail
+      await tester.tap(find.byKey(const Key('ev_phone_person_work_m2')));
+      await tester.pump();
+      expect(openedDetails, ['m2']);
+    });
+
+    testWidgets('PhoneSearchView ignores IME composing, supports loadMore and bestMatch play', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      final data = _Stage7FakeData()
+        ..onSearch = (term, offset) {
+          if (offset == 0) {
+            return SearchResults(
+              bestMatch: const MediaCard(id: 'm1', kind: MediaKind.movie, title: '盗梦空间', year: 2010),
+              groups: const [
+                SearchGroup(
+                  libraryId: 'people',
+                  name: '人物',
+                  items: [MediaCard(id: 'p1', kind: MediaKind.movie, title: 'Christopher Nolan', rating: '导演')],
+                  total: 1,
+                ),
+                SearchGroup(
+                  libraryId: 'movies',
+                  name: '电影',
+                  items: [MediaCard(id: 'm1', kind: MediaKind.movie, title: '盗梦空间', year: 2010)],
+                  total: 2,
+                  nextOffset: 1,
+                ),
+              ],
+              total: 2,
+              nextOffset: 1,
+            );
+          }
+          return const SearchResults(
+            groups: [
+              SearchGroup(
+                libraryId: 'movies',
+                name: '电影',
+                items: [MediaCard(id: 'm2', kind: MediaKind.movie, title: '星际穿越', year: 2014)],
+                total: 2,
+              ),
+            ],
+            total: 2,
+          );
+        };
+
+      final played = <PlayTarget>[];
+      final openedPeople = <String>[];
+
+      await tester.pumpWidget(
+        _wrap(
+          PhoneSearchView(
+            services: _services(data),
+            onOpenPerson: (id, {name, roleHint}) => openedPeople.add(id),
+            onPlayTarget: (t, {art}) async => played.add(t),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Simulate Chinese IME composing -> must NOT trigger search
+      final editable = tester.widget<EditableText>(
+        find.byKey(const Key('ev_phone_search_input')),
+      );
+      editable.controller.value = const TextEditingValue(
+        text: 'nl',
+        selection: TextSelection.collapsed(offset: 2),
+        composing: TextRange(start: 0, end: 2),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(data.searchCalls, isEmpty);
+
+      // Commit composing -> triggers debounced search
+      editable.controller.value = const TextEditingValue(
+        text: '诺兰',
+        selection: TextSelection.collapsed(offset: 2),
+        composing: TextRange.empty,
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(data.searchCalls, ['诺兰']);
+      expect(find.text('最佳匹配'), findsOneWidget);
+      expect(find.text('Christopher Nolan'), findsOneWidget);
+
+      // Load more
+      await tester.tap(find.byKey(const Key('ev_phone_search_load_more')));
+      await tester.pumpAndSettle();
+      expect(data.searchOffsets, [0, 1]);
+      expect(find.byKey(const Key('ev_phone_search_media_m2')), findsOneWidget);
+
+      // Play best match
+      await tester.tap(find.byKey(const Key('ev_phone_search_best_play')));
+      await tester.pumpAndSettle();
+      expect(played.length, 1);
+      expect(played.single.itemId, 'm1');
+
+      // Tap person
+      await tester.tap(find.byKey(const Key('ev_phone_search_person_p1')));
+      await tester.pump();
+      expect(openedPeople, ['p1']);
+    });
+
+    testWidgets('EvPhoneHost wires search -> bestMatch wifi ask and search -> person -> detail back stack', (tester) async {
+      final data = _Stage7FakeData();
+      data.onSearch = (term, offset) => const SearchResults(
+            bestMatch: MediaCard(id: 'm1', kind: MediaKind.movie, title: '盗梦空间', year: 2010),
+            groups: [
+              SearchGroup(
+                libraryId: 'people',
+                name: '人物',
+                items: [MediaCard(id: 'p1', kind: MediaKind.movie, title: 'Christopher Nolan', rating: '导演')],
+                total: 1,
+              ),
+              SearchGroup(
+                libraryId: 'movies',
+                name: '电影',
+                items: [MediaCard(id: 'm1', kind: MediaKind.movie, title: '盗梦空间', year: 2010)],
+                total: 1,
+              ),
+            ],
+            total: 1,
+          );
+      data.personResult = const PersonDetail(
+        id: 'p1',
+        name: 'Christopher Nolan',
+        works: [
+          PersonWork(
+            card: MediaCard(id: 'm1', kind: MediaKind.movie, title: '盗梦空间', year: 2010),
+            role: PersonWorkRole.director,
+          ),
+        ],
+      );
+
+      final prefs = FakeTvPreferences();
+      await prefs.update(
+        prefs.current.copyWith(
+          mobileNetworkPlaybackPolicy: MobileNetworkPlaybackPolicy.wifiOnly,
+        ),
+      );
+      final net = _FakeNetworkMonitor(PhoneNetworkKind.cellular);
+      final openedPlayer = <PlayTarget>[];
+
+      await tester.pumpWidget(
+        _wrap(
+          EvPhoneHost(
+            services: _services(
+              data,
+              preferences: prefs,
+              openPlayer: (ctx, t, {art, origin}) async => openedPlayer.add(t),
+            ),
+            initialRoute: '/embyview/search?q=%E8%AF%BA%E5%85%B0',
+            networkMonitor: net,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Best match play on mobile network with wifiOnly -> shows Wi-Fi ask sheet
+      await tester.tap(find.byKey(const Key('ev_phone_search_best_play')));
+      await tester.pumpAndSettle();
+      expect(openedPlayer, isEmpty);
+      expect(find.text('正在用移动网络'), findsOneWidget);
+
+      // Dismiss sheet
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+
+      // Tap person -> Person page -> tap work -> Detail page -> back -> Person -> back -> Search
+      await tester.tap(find.byKey(const Key('ev_phone_search_person_p1')));
+      await tester.pumpAndSettle();
+      expect(find.byType(PhonePersonPage), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('ev_phone_person_work_m1')));
+      await tester.pumpAndSettle();
+      expect(find.byType(PhonePersonPage), findsNothing);
+
+      // Back to Person
+      await tester.tap(find.bySemanticsLabel('返回').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(PhonePersonPage), findsOneWidget);
+
+      // Back to Search
+      await tester.tap(find.byKey(const Key('ev_phone_person_back')));
+      await tester.pumpAndSettle();
+      expect(find.byType(PhoneSearchPage), findsOneWidget);
+    });
+
+    testWidgets('Search landing removes MediaQuery top padding on tile grid and toggles recent section', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final data = _Stage7FakeData()
+        ..landingResult = const SearchLanding(
+          recentTerms: [],
+          shelves: [
+            HomeShelf(
+              id: 'movies',
+              title: '电影',
+              items: [MediaCard(id: 'm1', kind: MediaKind.movie, title: '盗梦空间')],
+            ),
+          ],
+        );
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(390, 844),
+            padding: EdgeInsets.only(top: 48),
+          ),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: EvThemeScope(
+              themeMode: ThemeMode.cinema,
+              child: PhoneSearchView(services: _services(data)),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // No history -> 最近 header hidden
+      expect(find.text('最近'), findsNothing);
+      expect(find.text('片库'), findsOneWidget);
+      final headerBottom = tester.getBottomLeft(find.text('片库')).dy;
+      final gridTop = tester.getTopLeft(find.byType(GridView)).dy;
+      expect(gridTop - headerBottom, lessThan(24));
+    });
+
+    testWidgets('EvPhoneHost wires Detail cast tap -> PersonPage and Home collection shelf -> CollectionPage', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final data = _Stage7FakeData()
+        ..detailPeople = const [
+          PersonCredit(id: 'p_nolan', name: 'Christopher Nolan', role: '导演'),
+        ]
+        ..personResult = const PersonDetail(
+          id: 'p_nolan',
+          name: 'Christopher Nolan',
+          works: [
+            PersonWork(
+              card: MediaCard(id: 'm1', kind: MediaKind.movie, title: '盗梦空间', year: 2010),
+              role: PersonWorkRole.director,
+            ),
+          ],
+        )
+        ..collectionResult = const CollectionDetail(
+          card: MediaCard(id: 'col_007', kind: MediaKind.collection, title: '007 系列'),
+          rawName: '007 系列',
+          items: [
+            CollectionItem(
+              card: MediaCard(id: 'm_bond', kind: MediaKind.movie, title: '诺博士', year: 1962),
+            ),
+          ],
+        )
+        ..homeResult = const HomeData(
+          collections: HomeShelf(
+            id: 'collections',
+            title: '合集',
+            items: [
+              MediaCard(id: 'col_007', kind: MediaKind.collection, title: '007 系列'),
+            ],
+          ),
+        );
+
+      // 1) Detail -> tap cast -> PersonPage -> Back
+      await tester.pumpWidget(
+        _wrap(
+          EvPhoneHost(
+            services: _services(data),
+            initialRoute: '/embyview/detail/m1',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final castText = find.text('Christopher Nolan');
+      await tester.ensureVisible(castText);
+      await tester.tap(castText);
+      await tester.pumpAndSettle();
+      expect(find.byType(PhonePersonPage), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('ev_phone_person_back')));
+      await tester.pumpAndSettle();
+      expect(find.byType(PhonePersonPage), findsNothing);
+
+      // 2) Home -> tap collection shelf card -> CollectionPage -> Back
+      await tester.pumpWidget(
+        _wrap(
+          EvPhoneHost(
+            key: const ValueKey('home_host'),
+            services: _services(data),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final colCard = find.text('007 系列');
+      await tester.ensureVisible(colCard);
+      await tester.tap(colCard);
+      await tester.pumpAndSettle();
+      expect(find.byType(PhoneCollectionPage), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_collection_entry_m_bond')), findsOneWidget);
+    });
+
+    testWidgets('New search error hides stale previous results and retries via searchNow', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      var failSecond = true;
+      final data = _Stage7FakeData()
+        ..onSearch = (term, offset) {
+          if (term == '诺兰') {
+            return const SearchResults(
+              bestMatch: MediaCard(id: 'm1', kind: MediaKind.movie, title: '盗梦空间', year: 2010),
+              groups: [
+                SearchGroup(
+                  libraryId: 'movies',
+                  name: '电影',
+                  items: [MediaCard(id: 'm1', kind: MediaKind.movie, title: '盗梦空间', year: 2010)],
+                  total: 1,
+                ),
+              ],
+              total: 1,
+            );
+          }
+          if (failSecond) {
+            throw const EmbyViewFailure('连接超时');
+          }
+          return const SearchResults(
+            groups: [
+              SearchGroup(
+                libraryId: 'movies',
+                name: '电影',
+                items: [MediaCard(id: 'm2', kind: MediaKind.movie, title: '星际穿越', year: 2014)],
+                total: 1,
+              ),
+            ],
+            total: 1,
+          );
+        };
+
+      await tester.pumpWidget(_wrap(PhoneSearchView(services: _services(data))));
+      await tester.pumpAndSettle();
+
+      final editable = tester.widget<EditableText>(
+        find.byKey(const Key('ev_phone_search_input')),
+      );
+      editable.controller.value = const TextEditingValue(
+        text: '诺兰',
+        selection: TextSelection.collapsed(offset: 2),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_phone_search_media_m1')), findsOneWidget);
+
+      // New search fails -> must show error + retry, NOT stale m1
+      editable.controller.value = const TextEditingValue(
+        text: '星际',
+        selection: TextSelection.collapsed(offset: 2),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(find.text('搜索没加载出来'), findsOneWidget);
+      expect(find.text('连接超时'), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_search_media_m1')), findsNothing);
+
+      // Retry succeeds via searchNow
+      failSecond = false;
+      await tester.tap(find.byKey(const Key('ev_phone_search_retry')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_phone_search_media_m2')), findsOneWidget);
+    });
+
+    testWidgets('EvPhoneHost preserves search input and results when navigating to person and back', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final data = _Stage7FakeData();
+      data.onSearch = (term, offset) => const SearchResults(
+            groups: [
+              SearchGroup(
+                libraryId: 'people',
+                name: '人物',
+                items: [MediaCard(id: 'p1', kind: MediaKind.movie, title: 'Christopher Nolan', rating: '导演')],
+                total: 1,
+              ),
+              SearchGroup(
+                libraryId: 'movies',
+                name: '电影',
+                items: [MediaCard(id: 'm1', kind: MediaKind.movie, title: '盗梦空间', year: 2010)],
+                total: 1,
+              ),
+            ],
+            total: 1,
+          );
+      data.personResult = const PersonDetail(
+          id: 'p1',
+          name: 'Christopher Nolan',
+          works: [
+            PersonWork(
+              card: MediaCard(id: 'm1', kind: MediaKind.movie, title: '盗梦空间', year: 2010),
+              role: PersonWorkRole.director,
+            ),
+          ],
+        );
+
+      await tester.pumpWidget(
+        _wrap(
+          EvPhoneHost(
+            services: _services(data),
+            initialRoute: '/embyview/search',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Ordinary input path (no initialQuery)
+      final editable = tester.widget<EditableText>(
+        find.byKey(const Key('ev_phone_search_input')),
+      );
+      editable.controller.value = const TextEditingValue(
+        text: '诺兰',
+        selection: TextSelection.collapsed(offset: 2),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(data.searchCalls, ['诺兰']);
+      expect(find.byKey(const Key('ev_phone_search_person_p1')), findsOneWidget);
+
+      // Push person page
+      await tester.tap(find.byKey(const Key('ev_phone_search_person_p1')));
+      await tester.pumpAndSettle();
+      expect(find.byType(PhonePersonPage), findsOneWidget);
+
+      // Pop back -> input and results preserved without re-searching
+      await tester.tap(find.byKey(const Key('ev_phone_person_back')));
+      await tester.pumpAndSettle();
+      expect(find.byType(PhoneSearchPage), findsOneWidget);
+      final restoredEditable = tester.widget<EditableText>(
+        find.byKey(const Key('ev_phone_search_input')),
+      );
+      expect(restoredEditable.controller.text, '诺兰');
+      expect(find.byKey(const Key('ev_phone_search_media_m1')), findsOneWidget);
+      expect(data.searchCalls, ['诺兰']);
+    });
+
+    testWidgets('Search landing renders genres tiles when present and opens wall query on tap', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      const actionQuery = (
+        scope: ZoneWallScope('z_all'),
+        sort: WallSort.title,
+        sortOrder: WallSortOrder.ascending,
+        watched: WatchFilter.all,
+        genreId: 'g_action',
+        years: null,
+        technology: null,
+      );
+      final data = _Stage7FakeData()
+        ..genresResult = const [
+          SearchGenreTile(name: '动作', query: actionQuery, count: 42),
+          SearchGenreTile(name: '科幻', query: actionQuery, count: 28),
+        ]
+        ..landingResult = const SearchLanding(
+          recentTerms: ['诺兰'],
+          shelves: [
+            HomeShelf(
+              id: 'movies',
+              title: '电影',
+              items: [MediaCard(id: 'm1', kind: MediaKind.movie, title: '盗梦空间')],
+            ),
+          ],
+        );
+
+      WallQuery? openedQuery;
+      String? openedTitle;
+      await tester.pumpWidget(
+        _wrap(
+          PhoneSearchView(
+            services: _services(data),
+            onOpenWallQuery: (q, title, iconKey, unit) {
+              openedQuery = q;
+              openedTitle = title;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('最近'), findsOneWidget);
+      expect(find.text('类型'), findsOneWidget);
+      expect(find.text('片库'), findsNothing);
+      expect(find.text('动作'), findsOneWidget);
+      expect(find.text('科幻'), findsOneWidget);
+
+      await tester.tap(find.text('动作'));
+      await tester.pump();
+      expect(openedTitle, '动作');
+      expect(openedQuery?.genreId, 'g_action');
+    });
+  });
+}

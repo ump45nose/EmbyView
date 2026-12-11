@@ -1,6 +1,7 @@
 import 'package:playback_core/playback_core.dart';
 
 import 'source_resolution.dart';
+import 'playback_failure.dart';
 
 typedef ResolvedSourceCallback = void Function(
   dynamic item,
@@ -12,8 +13,9 @@ typedef ResolvedSourceCallback = void Function(
 typedef SourceResolutionErrorCallback = void Function(
   dynamic item,
   Object error,
-  Uri source, {
+  Uri? source, {
   required bool remote,
+  required PlaybackFailureStage stage,
 });
 
 /// Decorates Moonfin's authenticated PlaybackInfo negotiation. Only the signed
@@ -65,21 +67,31 @@ class EmbyViewStreamResolver extends MediaStreamResolver {
     ResolvedSourceCallback? onPrepared,
   }) async {
     final watch = Stopwatch()..start();
-    final result = await delegate.resolve(
-      mediaItem,
-      deviceProfile: deviceProfile,
-      maxStreamingBitrate: maxStreamingBitrate,
-      audioStreamIndex: audioStreamIndex,
-      subtitleStreamIndex: subtitleStreamIndex,
-      startTimeTicks: startTimeTicks,
-      mediaSourceId: mediaSourceId,
-      enableDirectPlay: enableDirectPlay,
-      enableDirectStream: enableDirectStream,
-      enableTranscoding: enableTranscoding,
-    );
+    final StreamResolutionResult result;
+    final Uri source;
+    try {
+      result = await delegate.resolve(
+        mediaItem,
+        deviceProfile: deviceProfile,
+        maxStreamingBitrate: maxStreamingBitrate,
+        audioStreamIndex: audioStreamIndex,
+        subtitleStreamIndex: subtitleStreamIndex,
+        startTimeTicks: startTimeTicks,
+        mediaSourceId: mediaSourceId,
+        enableDirectPlay: enableDirectPlay,
+        enableDirectStream: enableDirectStream,
+        enableTranscoding: enableTranscoding,
+      );
+      source = Uri.parse(result.streamUrl);
+    } catch (error) {
+      if (onPrepared == null) {
+        onError?.call(mediaItem, error, null, remote: false,
+            stage: PlaybackFailureStage.playbackInfo);
+      }
+      rethrow;
+    }
     final infoTime = watch.elapsed;
     final currentServer = server;
-    final source = Uri.parse(result.streamUrl);
     final serverUri = Uri.parse(currentServer);
     final remote =
         result.playMethod == StreamPlayMethod.directPlay &&
@@ -103,7 +115,10 @@ class EmbyViewStreamResolver extends MediaStreamResolver {
           address = await cache.resolve(key, source, headers: result.requestHeaders);
           if (consumeCachedRedirect) cache.invalidate(key);
         } catch (error) {
-          onError?.call(mediaItem, error, source, remote: true);
+          if (onPrepared == null) {
+            onError?.call(mediaItem, error, source, remote: true,
+                stage: PlaybackFailureStage.redirect);
+          }
           rethrow;
         }
       }

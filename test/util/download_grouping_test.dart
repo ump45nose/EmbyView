@@ -13,6 +13,8 @@ DownloadedItem _saved(
   int? episode,
   int bytes = 1,
 }) => DownloadedItem(
+  jobGeneration: 0,
+  phoneProgressMigrated: false,
   itemId: id,
   serverId: 's1',
   type: type,

@@ -32,6 +32,8 @@ Interceptor redirectInterceptor(Dio dio, {bool sameOriginOnly = false}) {
           try {
             final response = await dio.request(
               redirectUri.toString(),
+              // Preserve cancellation across redirects (phone account drain).
+              cancelToken: error.requestOptions.cancelToken,
               data: error.requestOptions.data,
               queryParameters: error.requestOptions.queryParameters,
               options: Options(

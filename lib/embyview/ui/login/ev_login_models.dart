@@ -41,12 +41,14 @@ class EvConnectedServer {
     required this.name,
     required this.address,
     this.version,
+    this.addresses = const [],
   });
 
   final String id;
   final String name;
   final String address;
   final String? version;
+  final List<String> addresses;
 
   String get displayAddress => formatServerAddressForDisplay(address);
 }
@@ -100,16 +102,43 @@ class EvCertChallenge {
   }
 }
 
+enum EvConnectFailureKind {
+  timeout,
+  refused,
+  hostNotFound,
+  certificate,
+  http,
+  invalidAddress,
+  notEmby,
+  other,
+}
+
+enum EvAuthFailureKind { invalidCredentials, network, other }
+
+/// Keeps the legacy reason for Mac/TV and exposes typed details to other views.
+class EvAuthFailure extends EmbyViewFailure {
+  const EvAuthFailure(super.reason, {required this.kind, int? statusCode})
+    : super(code: 'sign_in_failed', httpStatus: statusCode);
+
+  final EvAuthFailureKind kind;
+}
+
 /// Connection failure details displayed in `login:fail`.
 @immutable
 class EvConnectFailure {
   const EvConnectFailure({
     required this.address,
     required this.reason,
+    this.kind = EvConnectFailureKind.other,
+    this.timeoutSeconds,
+    this.statusCode,
   });
 
   final String address;
   final String reason;
+  final EvConnectFailureKind kind;
+  final int? timeoutSeconds;
+  final int? statusCode;
 }
 
 /// Outcome of attempting to connect to an Emby server address.
@@ -118,10 +147,7 @@ sealed class EvServerConnectResult {
 }
 
 final class EvServerConnectSuccess extends EvServerConnectResult {
-  const EvServerConnectSuccess({
-    required this.server,
-    required this.users,
-  });
+  const EvServerConnectSuccess({required this.server, required this.users});
 
   final EvConnectedServer server;
   final List<EvLoginUser> users;
@@ -139,13 +165,26 @@ final class EvServerConnectFailure extends EvServerConnectResult {
   final EvConnectFailure failure;
 }
 
+/// One result for each entered address, in the user's original order.
+/// A certificate challenge is replaced by the outcome of its trusted retry.
+@immutable
+class EvLoginAddressAttempt {
+  const EvLoginAddressAttempt(this.address, this.result);
+
+  final String address;
+  final EvServerConnectResult result;
+}
+
 /// Injectable backend driving [EvLoginPage] discovery, TLS trust, and sign-in.
 abstract interface class EvLoginBackend {
   /// Emits progressively updated lists of LAN-discovered Emby servers.
   Stream<List<EvDiscoveredServer>> discoverServers();
 
   /// Loads a previously saved Emby server (optional [serverId]), if any.
-  Future<EvConnectedServer?> loadSavedServer({String? serverId});
+  Future<EvConnectedServer?> loadSavedServer({
+    String? serverId,
+    bool preferActive = false,
+  });
 
   /// Loads public + stored users for [server].
   Future<List<EvLoginUser>> loadUsers(EvConnectedServer server);
@@ -153,6 +192,14 @@ abstract interface class EvLoginBackend {
   /// Connects to [rawAddress] and returns either the server + users,
   /// a self-signed certificate challenge, or a failure with actionable copy.
   Future<EvServerConnectResult> connectServer(String rawAddress);
+
+  /// Saves the ordered list for the specific connected server, without
+  /// changing the active address. The preferences are device-scoped.
+  Future<void> saveServerAddresses(
+    EvConnectedServer server,
+    List<String> addresses, {
+    EmbyViewPreferences? preferences,
+  });
 
   /// Persists trust for [challenge]'s self-signed certificate and retries.
   Future<EvServerConnectResult> trustCertificateAndConnect(
@@ -216,6 +263,8 @@ abstract final class EvLoginDemoData {
 
   static const EvConnectFailure connectFailure = EvConnectFailure(
     address: '192.168.1.20:8096',
+    kind: EvConnectFailureKind.timeout,
+    timeoutSeconds: 5,
     reason: '5 秒没有回应。确认 NAS 已开机、地址和端口没写错（Emby 默认 8096，HTTPS 是 8920）。',
   );
 }
@@ -233,6 +282,17 @@ class EvDemoLoginBackend implements EvLoginBackend {
   final List<EvLoginUser> users;
   final Set<String> _trustedAddresses = {};
 
+  List<String> lastSavedAddresses = const [];
+
+  @override
+  Future<void> saveServerAddresses(
+    EvConnectedServer server,
+    List<String> addresses, {
+    EmbyViewPreferences? preferences,
+  }) async {
+    lastSavedAddresses = List.unmodifiable(addresses);
+  }
+
   String? lastSignedInUser;
   String? lastSignedInPassword;
   bool? lastRememberPassword;
@@ -242,8 +302,10 @@ class EvDemoLoginBackend implements EvLoginBackend {
       Stream<List<EvDiscoveredServer>>.value(discovered);
 
   @override
-  Future<EvConnectedServer?> loadSavedServer({String? serverId}) async =>
-      defaultServer;
+  Future<EvConnectedServer?> loadSavedServer({
+    String? serverId,
+    bool preferActive = false,
+  }) async => defaultServer;
 
   @override
   Future<List<EvLoginUser>> loadUsers(EvConnectedServer server) async => users;
@@ -267,7 +329,8 @@ class EvDemoLoginBackend implements EvLoginBackend {
         );
       }
     }
-    if (trimmed.startsWith('https://') && !_trustedAddresses.contains(trimmed)) {
+    if (trimmed.startsWith('https://') &&
+        !_trustedAddresses.contains(trimmed)) {
       final host = Uri.tryParse(trimmed)?.host ?? trimmed;
       return EvServerConnectUntrustedCert(
         EvCertChallenge(
@@ -282,6 +345,8 @@ class EvDemoLoginBackend implements EvLoginBackend {
         EvConnectFailure(
           address: formatServerAddressForDisplay(trimmed),
           reason: EvLoginDemoData.connectFailure.reason,
+          kind: EvConnectFailureKind.timeout,
+          timeoutSeconds: 5,
         ),
       );
     }
@@ -290,6 +355,7 @@ class EvDemoLoginBackend implements EvLoginBackend {
       return EvServerConnectFailure(
         EvConnectFailure(
           address: trimmed,
+          kind: EvConnectFailureKind.invalidAddress,
           reason: '地址格式不正确。请填写如 192.168.1.20:8096 或 https://emby.example.com（Emby 默认 8096，HTTPS 是 8920）。',
         ),
       );

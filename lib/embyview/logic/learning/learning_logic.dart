@@ -595,7 +595,7 @@ final class LearningLogic extends ChangeNotifier {
       start: cue.start,
       end: cue.end,
       foreignText: cue.foreignText,
-      translation: translated,
+      translation: distinctSubtitleText(cue.foreignText, translated),
     );
   }
 
@@ -825,7 +825,7 @@ final class LearningLogic extends ChangeNotifier {
             start: cue.start,
             end: cue.end,
             foreignText: cue.foreignText,
-            translation: trans,
+            translation: distinctSubtitleText(cue.foreignText, trans),
           );
           changed = true;
         }
@@ -1142,7 +1142,7 @@ final class LearningLogic extends ChangeNotifier {
               start: cue.start,
               end: end,
               foreignText: foreign,
-              translation: trans.isEmpty ? null : trans,
+              translation: distinctSubtitleText(foreign, trans),
             );
     }
     if (pRaw.isEmpty &&
@@ -1159,9 +1159,6 @@ final class LearningLogic extends ChangeNotifier {
     final trans =
         split.translation ??
         _matchPairedTranslation(pairedZhCues, cue.start, end);
-    if (pairedZhCues != null && trans != null && split.foreign == trans) {
-      return null;
-    }
     return split.foreign.isEmpty
         ? null
         : BilingualCue(
@@ -1169,7 +1166,7 @@ final class LearningLogic extends ChangeNotifier {
             start: cue.start,
             end: end,
             foreignText: split.foreign,
-            translation: trans,
+            translation: distinctSubtitleText(split.foreign, trans),
           );
   }
 
@@ -1958,7 +1955,7 @@ final class LearningLogic extends ChangeNotifier {
       word: targetWord,
       meaning: '',
       sentenceForeign: cue.foreignText,
-      sentenceTranslation: cue.translation,
+      sentenceTranslation: nativeSubtitleTranslation(cue.foreignText, cue.translation),
       itemId: play.target.itemId,
       itemTitle: _currentMediaTitle(),
       seasonNumber: play.item?.seasonNumber,
@@ -2215,7 +2212,7 @@ final class LearningLogic extends ChangeNotifier {
           : (cue.translation ?? ''),
       notes: _sentenceResult?.structure ?? '',
       sentenceForeign: cue.foreignText,
-      sentenceTranslation: cue.translation,
+      sentenceTranslation: nativeSubtitleTranslation(cue.foreignText, cue.translation),
       itemId: play.target.itemId,
       itemTitle: _currentMediaTitle(),
       seasonNumber: play.item?.seasonNumber,

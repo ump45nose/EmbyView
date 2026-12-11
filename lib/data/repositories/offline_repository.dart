@@ -34,8 +34,10 @@ class OfflineRepository {
 
     final id = item.itemId.value;
     await _db.transaction(() async {
+      // EmbyView: identical item ids on different servers are independent.
       await (_db.delete(_db.downloadedItems)
-            ..where((t) => t.itemId.equals(id)))
+            ..where((t) => t.itemId.equals(id) &
+                t.serverId.equals(item.serverId.value)))
           .go();
       await _db.into(_db.downloadedItems).insertOnConflictUpdate(item);
     });
@@ -120,6 +122,48 @@ class OfflineRepository {
       metadataJson:
           metadataJson == null ? const Value.absent() : Value(metadataJson),
     ));
+  }
+
+  // EmbyView: compare-and-set the entire captured metadata (including the
+  // UTC recording timestamp) and position atomically in SQLite. A playback
+  // record written during the network request cannot be marked as synced.
+  Future<bool> commitPhoneProgress(
+    DownloadedItem expected,
+    int positionTicks,
+    String metadataJson,
+  ) async {
+    final changed = await (_db.update(_db.downloadedItems)
+          ..where((t) =>
+              t.itemId.equals(expected.itemId) &
+              t.serverId.equals(expected.serverId) &
+              t.metadataJson.equals(expected.metadataJson) &
+              t.playbackPositionTicks.equals(expected.playbackPositionTicks) &
+              t.progressSynced.equals(false)))
+        .write(DownloadedItemsCompanion(
+      playbackPositionTicks: Value(positionTicks),
+      progressSynced: const Value(true),
+      metadataJson: Value(metadataJson),
+    ));
+    return changed == 1;
+  }
+
+  // EmbyView: a reconnect metadata refresh must not overwrite a new
+  // recording either. Only the fields the refresh owns are changed.
+  Future<bool> refreshPhoneMetadata(
+    DownloadedItem expected, String metadataJson, int? positionTicks,
+  ) async {
+    final changed = await (_db.update(_db.downloadedItems)
+          ..where((t) =>
+              t.itemId.equals(expected.itemId) &
+              t.serverId.equals(expected.serverId) &
+              t.metadataJson.equals(expected.metadataJson) &
+              t.playbackPositionTicks.equals(expected.playbackPositionTicks) &
+              t.progressSynced.equals(expected.progressSynced)))
+        .write(DownloadedItemsCompanion(
+      metadataJson: Value(metadataJson),
+      playbackPositionTicks: positionTicks == null ? const Value.absent() : Value(positionTicks),
+    ));
+    return changed == 1;
   }
 
   /// Merges [patch] into the stored item's UserData, with a null value

@@ -13,6 +13,7 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.content.res.Configuration
@@ -33,6 +34,7 @@ import android.util.Rational
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
+import android.view.ViewTreeObserver
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
 import com.google.android.gms.cast.CastMediaControlIntent
@@ -64,6 +66,7 @@ import kotlin.concurrent.thread
 import android.hardware.input.InputManager
 import org.flame_engine.gamepads_android.GamepadsCompatibleActivity
 import org.moonfin.nativevideo.Media3TvSurfaceHost
+import org.moonfin.nativevideo.Media3Bridge
 
 class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
 
@@ -157,7 +160,15 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     private var pendingDeepLink: String? = null
     private var tvQaChannel: MethodChannel? = null
     private var pendingQa: Map<String, String>? = null
+    private val isPhoneDevice by lazy { isTelevisionOrNull(this) == false }
     private var pipEnabled = false
+    private var pipPhoneActions = false
+    private var pipHasNext = false
+    private var pipIsPlaying = true
+    private var phonePipSourceRect: Rect? = null
+    private var phonePipLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
+    private var activityStopped = false
+    private var awaitingPhonePipExitStop = false
     private val handler = Handler(Looper.getMainLooper())
     private var dismissRunnable: Runnable? = null
     private var pendingCastTimeout: Runnable? = null
@@ -225,6 +236,8 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         private const val DLNA_EVENTS_CHANNEL = "com.moonfin/native_dlna_events"
         private const val EXTERNAL_PLAYER_CHANNEL = "moonfin/external_player"
         private const val ACTION_PLAY_PAUSE = "org.moonfin.androidtv.ACTION_PIP_PLAY_PAUSE"
+        private const val ACTION_SEEK_BACK_10 = "org.moonfin.androidtv.ACTION_PIP_SEEK_BACK_10"
+        private const val ACTION_NEXT = "org.moonfin.androidtv.ACTION_PIP_NEXT"
         private const val DISMISS_DELAY_MS = 300L
         private const val PLATFORM_CHANNEL = "org.moonfin.androidtv/platform"
         private const val GAMEPAD_CHANNEL = "org.moonfin.androidtv/gamepad"
@@ -297,8 +310,14 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
 
     private val pipReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == ACTION_PLAY_PAUSE) {
-                methodChannel?.invokeMethod("onPiPAction", "playPause")
+            when (intent?.action) {
+                ACTION_PLAY_PAUSE -> methodChannel?.invokeMethod("onPiPAction", "playPause")
+                ACTION_SEEK_BACK_10 -> if (isPhoneDevice) {
+                    methodChannel?.invokeMethod("onPiPAction", "seekBack10")
+                }
+                ACTION_NEXT -> if (isPhoneDevice) {
+                    methodChannel?.invokeMethod("onPiPAction", "next")
+                }
             }
         }
     }
@@ -434,6 +453,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        AnkiDroidChannel.register(this, flutterEngine)
         tvSurfaceHost?.close()
         tvSurfaceHost = if (layeredTvPlayback) {
             Media3TvSurfaceHost(this, flutterEngine.dartExecutor.binaryMessenger)
@@ -635,22 +655,49 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
             when (call.method) {
                 "enableAutoPiP" -> {
                     pipEnabled = call.argument<Boolean>("enabled") ?: false
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    if (isPhoneDevice) {
+                        call.argument<Boolean>("phoneActions")?.let { pipPhoneActions = it }
+                        call.argument<Boolean>("hasNext")?.let { pipHasNext = it }
+                        call.argument<Boolean>("isPlaying")?.let { pipIsPlaying = it }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            watchPhonePipLayout(pipEnabled && pipPhoneActions)
+                            runCatching { setPictureInPictureParams(buildPiPParams(pipIsPlaying)) }
+                        }
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         setPictureInPictureParams(buildPiPParams(true))
                     }
                     result.success(true)
                 }
                 "updatePiPActions" -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    val isPlaying = call.argument<Boolean>("isPlaying") ?: true
+                    if (isPhoneDevice) {
+                        pipIsPlaying = isPlaying
+                        call.argument<Boolean>("phoneActions")?.let { pipPhoneActions = it }
+                        call.argument<Boolean>("hasNext")?.let { pipHasNext = it }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                            isInPictureInPictureMode
+                        ) {
+                            runCatching {
+                                setPictureInPictureParams(buildPiPParams(isPlaying))
+                            }
+                        }
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                         isInPictureInPictureMode
                     ) {
-                        setPictureInPictureParams(
-                            buildPiPParams(
-                                call.argument<Boolean>("isPlaying") ?: true,
-                            ),
-                        )
+                        setPictureInPictureParams(buildPiPParams(isPlaying))
                     }
                     result.success(true)
+                }
+                "enterPiP" -> {
+                    if (!isPhoneDevice) {
+                        result.success(false)
+                    } else {
+                        call.argument<Boolean>("phoneActions")?.let { pipPhoneActions = it }
+                        call.argument<Boolean>("hasNext")?.let { pipHasNext = it }
+                        val isPlaying = call.argument<Boolean>("isPlaying") ?: pipIsPlaying
+                        pipIsPlaying = isPlaying
+                        result.success(enterPiPManually(isPlaying))
+                    }
                 }
                 else -> result.notImplemented()
             }
@@ -993,15 +1040,22 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
             }
         }
 
+        val pipFilter = IntentFilter().apply {
+            addAction(ACTION_PLAY_PAUSE)
+            if (isPhoneDevice) {
+                addAction(ACTION_SEEK_BACK_10)
+                addAction(ACTION_NEXT)
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(
                 pipReceiver,
-                IntentFilter(ACTION_PLAY_PAUSE),
+                pipFilter,
                 Context.RECEIVER_EXPORTED,
             )
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(pipReceiver, IntentFilter(ACTION_PLAY_PAUSE))
+            registerReceiver(pipReceiver, pipFilter)
         }
 
         val screenFilter = IntentFilter().apply {
@@ -1173,8 +1227,42 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         if (!hasPiPFeature) return false
         if (isInPictureInPictureMode) return true
         if (isFinishing || isDestroyed) return false
-        val result = enterPictureInPictureMode(buildPiPParams(true))
+        val result = if (isPhoneDevice) {
+            runCatching { enterPictureInPictureMode(buildPiPParams(pipIsPlaying)) }.getOrDefault(false)
+        } else {
+            enterPictureInPictureMode(buildPiPParams(true))
+        }
         return result
+    }
+
+    private fun enterPiPManually(isPlaying: Boolean): Boolean {
+        val hasPiPFeature = packageManager.hasSystemFeature(
+            android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE,
+        )
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        if (!hasPiPFeature) return false
+        if (isInPictureInPictureMode) return true
+        if (isFinishing || isDestroyed) return false
+        return runCatching { enterPictureInPictureMode(buildPiPParams(isPlaying)) }.getOrDefault(false)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (isPhoneDevice) {
+            activityStopped = false
+            awaitingPhonePipExitStop = false
+        }
+    }
+
+    override fun onStop() {
+        if (isPhoneDevice) {
+            activityStopped = true
+            if (awaitingPhonePipExitStop) {
+                awaitingPhonePipExitStop = false
+                dispatchPiPMethod("onPiPAction", "dismissed")
+            }
+        }
+        super.onStop()
     }
 
     override fun onPictureInPictureModeChanged(
@@ -1183,6 +1271,20 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     ) {
         super.onPictureInPictureModeChanged(isInPiP, newConfig)
         dispatchPiPMethod("onPiPChanged", isInPiP)
+
+        if (isPhoneDevice) {
+            awaitingPhonePipExitStop = false
+            if (!isInPiP) {
+                val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+                if (!power.isInteractive) return
+                if (activityStopped) {
+                    dispatchPiPMethod("onPiPAction", "dismissed")
+                } else {
+                    awaitingPhonePipExitStop = true
+                }
+            }
+            return
+        }
 
         dismissRunnable?.let {
             handler.removeCallbacks(it)
@@ -1208,6 +1310,10 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         // else - the bridge stands down as soon as it sees a real callback.
         libretroBridge?.onHostResume()
         if (isInPictureInPictureMode) return
+        if (isPhoneDevice) {
+            awaitingPhonePipExitStop = false
+            return
+        }
         dismissRunnable?.let {
             handler.removeCallbacks(it)
             dismissRunnable = null
@@ -1225,28 +1331,113 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         }
     }
 
+    // Auto-enter is initiated by the system, so its transition hint has to be
+    // refreshed as the video surface lays out, before the home gesture.
+    private fun watchPhonePipLayout(enabled: Boolean) {
+        if (!enabled) {
+            phonePipLayoutListener?.let {
+                window.decorView.viewTreeObserver.removeOnGlobalLayoutListener(it)
+            }
+            phonePipLayoutListener = null
+            if (!isInPictureInPictureMode) phonePipSourceRect = null
+        } else if (phonePipLayoutListener == null) {
+            phonePipLayoutListener = ViewTreeObserver.OnGlobalLayoutListener {
+                if (!isInPictureInPictureMode &&
+                    Media3Bridge.pictureInPictureSourceRect() != phonePipSourceRect
+                ) {
+                    runCatching { setPictureInPictureParams(buildPiPParams(pipIsPlaying)) }
+                }
+            }.also { window.decorView.viewTreeObserver.addOnGlobalLayoutListener(it) }
+        }
+    }
+
     private fun buildPiPParams(isPlaying: Boolean): PictureInPictureParams {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             throw IllegalStateException("PiP requires API 26+")
         }
 
         val builder = PictureInPictureParams.Builder()
-            .setAspectRatio(Rational(16, 9))
-
-        val icon = if (isPlaying) {
-            Icon.createWithResource(this, android.R.drawable.ic_media_pause)
+        if (isPhoneDevice && pipPhoneActions) {
+            // Before the decoded video is ready, leave the source hint and
+            // aspect ratio unset and let the system supply its default transition.
+            if (!isInPictureInPictureMode) {
+                phonePipSourceRect = Media3Bridge.pictureInPictureSourceRect()
+            }
+            phonePipSourceRect?.let { rect ->
+                builder.setSourceRectHint(rect)
+                // Match the source crop to the PiP shape to avoid stretching
+                // or Android substituting its icon for an incompatible crop.
+                val aspect = rect.width().toDouble() / rect.height()
+                if (aspect in (1.0 / 2.39)..2.39) {
+                    builder.setAspectRatio(Rational(rect.width(), rect.height()))
+                }
+            }
         } else {
-            Icon.createWithResource(this, android.R.drawable.ic_media_play)
+            builder.setAspectRatio(Rational(16, 9))
         }
-        val label = if (isPlaying) "Pause" else "Play"
-        val intent = PendingIntent.getBroadcast(
-            this,
-            0,
-            Intent(ACTION_PLAY_PAUSE).apply { setPackage(packageName) },
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val action = RemoteAction(icon, label, label, intent)
-        builder.setActions(listOf(action))
+
+        val actions = if (isPhoneDevice && pipPhoneActions) {
+            buildList {
+                val backIntent = PendingIntent.getBroadcast(
+                    this@MainActivity,
+                    1,
+                    Intent(ACTION_SEEK_BACK_10).apply { setPackage(packageName) },
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                add(
+                    RemoteAction(
+                        Icon.createWithResource(this@MainActivity, R.drawable.ic_pip_back_10),
+                        "后退 10 秒",
+                        "后退 10 秒",
+                        backIntent,
+                    ),
+                )
+                val playPauseIcon = if (isPlaying) {
+                    Icon.createWithResource(this@MainActivity, R.drawable.ic_pip_pause)
+                } else {
+                    Icon.createWithResource(this@MainActivity, R.drawable.ic_pip_play)
+                }
+                val playPauseLabel = if (isPlaying) "暂停" else "播放"
+                val playPauseIntent = PendingIntent.getBroadcast(
+                    this@MainActivity,
+                    0,
+                    Intent(ACTION_PLAY_PAUSE).apply { setPackage(packageName) },
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                add(RemoteAction(playPauseIcon, playPauseLabel, playPauseLabel, playPauseIntent))
+                if (pipHasNext) {
+                    val nextIntent = PendingIntent.getBroadcast(
+                        this@MainActivity,
+                        2,
+                        Intent(ACTION_NEXT).apply { setPackage(packageName) },
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                    )
+                    add(
+                        RemoteAction(
+                            Icon.createWithResource(this@MainActivity, R.drawable.ic_pip_next),
+                            "下一集",
+                            "下一集",
+                            nextIntent,
+                        ),
+                    )
+                }
+            }
+        } else {
+            val icon = if (isPlaying) {
+                Icon.createWithResource(this, android.R.drawable.ic_media_pause)
+            } else {
+                Icon.createWithResource(this, android.R.drawable.ic_media_play)
+            }
+            val label = if (isPlaying) "Pause" else "Play"
+            val intent = PendingIntent.getBroadcast(
+                this,
+                0,
+                Intent(ACTION_PLAY_PAUSE).apply { setPackage(packageName) },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            listOf(RemoteAction(icon, label, label, intent))
+        }
+        builder.setActions(actions)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setAutoEnterEnabled(pipEnabled)
@@ -1257,6 +1448,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     }
 
     override fun onDestroy() {
+        if (phonePipLayoutListener != null) watchPhonePipLayout(false)
         tvSurfaceHost?.close()
         tvSurfaceHost = null
         embyLearningSpeech?.close()

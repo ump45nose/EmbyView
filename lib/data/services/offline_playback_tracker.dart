@@ -1,12 +1,19 @@
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:drift/drift.dart';
 
 import 'package:get_it/get_it.dart';
 import 'package:playback_core/playback_core.dart';
+import 'package:server_core/server_core.dart';
 
 import '../repositories/offline_repository.dart';
+import '../../embyview/downloads/scoped_offline_repository.dart';
+import 'sync_service.dart';
 
 class OfflinePlaybackTracker {
   final OfflineRepository _repo;
+  PhoneOfflineRepository? _phoneSessionRepo;
   Timer? _progressTimer;
   StreamSubscription<Duration>? _positionSub;
   String? _activeItemId;
@@ -15,6 +22,44 @@ class OfflinePlaybackTracker {
   bool _markedComplete = false;
 
   OfflinePlaybackTracker(this._repo);
+
+  // EmbyView: the phone reports the actual latest position, including a seek
+  // backwards; record the time and completion explicitly in the offline row.
+  static Future<void> recordPhonePosition(
+    OfflineRepository repo,
+    String itemId,
+    Duration position,
+    Duration duration,
+  ) async {
+    final row = await repo.getItem(itemId);
+    if (row == null || row.downloadStatus != 2) return;
+    final played = duration > Duration.zero && position >= duration * .9;
+    final ticks = played ? 0 : position.inMicroseconds * 10;
+    // EmbyView: the persisted timestamp is UTC even if the phone changes zone.
+    final now = DateTime.now().toUtc().toIso8601String();
+    if (repo is PhoneOfflineRepository && repo.userId != null) {
+      await repo.recordUserPosition(itemId, ticks, played, now);
+      return;
+    }
+    final raw = repo.rowToRawData(row);
+    raw[SyncService.phoneRecordedAtKey] = now;
+    raw[SyncService.phonePlayedKey] = played;
+    raw['UserData'] = {
+      ...?raw['UserData'] as Map?,
+      'Played': played,
+      'PlaybackPositionTicks': ticks,
+      'LastPlayedDate': now,
+    };
+    await repo.upsertItem(
+      row
+          .toCompanion(false)
+          .copyWith(
+            metadataJson: Value(jsonEncode(raw)),
+            playbackPositionTicks: Value(ticks),
+            progressSynced: const Value(false),
+          ),
+    );
+  }
 
   Future<void> startTracking({
     required String itemId,
@@ -28,6 +73,11 @@ class OfflinePlaybackTracker {
     // to silently no-op.
     await stopTracking();
 
+    // Bind the recording to the user who started playback, not the next
+    // authenticated client a delayed stop might see.
+    final getIt = GetIt.instance;
+    _phoneSessionRepo = getIt.isRegistered<MediaServerClient>()
+        ? SyncService.phoneRepositoryFor(getIt<MediaServerClient>()) : null;
     _activeItemId = itemId;
     _itemDuration = duration;
     _markedComplete = false;
@@ -44,8 +94,9 @@ class OfflinePlaybackTracker {
 
     final manager = GetIt.instance<PlaybackManager>();
     final managerPos = manager.currentPlaybackPosition;
-    final bestPosition =
-        managerPos > _lastPosition ? managerPos : _lastPosition;
+    final bestPosition = managerPos > _lastPosition
+        ? managerPos
+        : _lastPosition;
 
     if (bestPosition <= Duration.zero) return;
 
@@ -53,13 +104,24 @@ class OfflinePlaybackTracker {
         _itemDuration > Duration.zero &&
         bestPosition.inMilliseconds / _itemDuration.inMilliseconds > 0.9) {
       _markedComplete = true;
-      await _repo.updatePlaybackPosition(_activeItemId!, 0);
+      await _savePosition(0);
       return;
     }
 
     if (!_markedComplete) {
       final ticks = bestPosition.inMicroseconds * 10;
-      await _repo.updatePlaybackPosition(_activeItemId!, ticks);
+      await _savePosition(ticks);
+    }
+  }
+
+  Future<void> _savePosition(int ticks) async {
+    final id = _activeItemId;
+    if (id == null) return;
+    final phone = _phoneSessionRepo;
+    if (phone?.userId != null) {
+      await phone!.recordUserPosition(id, ticks, ticks == 0, DateTime.now().toUtc().toIso8601String());
+    } else {
+      await _repo.updatePlaybackPosition(id, ticks);
     }
   }
 
@@ -86,6 +148,7 @@ class OfflinePlaybackTracker {
 
     await _saveProgress();
     _activeItemId = null;
+    _phoneSessionRepo = null;
     _lastPosition = Duration.zero;
     _itemDuration = Duration.zero;
     _markedComplete = false;

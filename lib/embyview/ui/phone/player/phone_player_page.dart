@@ -1,0 +1,2961 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, Uint8List, ValueListenable, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:screen_brightness_platform_interface/screen_brightness_platform_interface.dart';
+import 'package:volume_controller/volume_controller.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+
+import '../../../../util/system_ui.dart';
+import '../../../anki/anki_push_service.dart';
+import '../../../contracts/learning.dart';
+import '../../../contracts/media.dart';
+import '../../../contracts/playback.dart';
+import '../../../contracts/preferences.dart'
+    show LocalPreferences, MobileNetworkPlaybackPolicy, ThemeMode;
+import '../../../contracts/services.dart';
+import '../../../contracts/subtitles.dart';
+import '../../../logic/downloads/downloads_logic.dart';
+import '../../../logic/learning/learning_logic.dart';
+import '../../../logic/player/player_flow_logic.dart';
+import '../../../logic/player/player_tracks_logic.dart';
+import '../../shell/ev_menu_channel.dart';
+import '../../shell/ev_player.dart';
+import '../../theme/ev_theme.dart';
+import '../network/phone_cell_pill.dart';
+import '../network/phone_mobile_network.dart';
+import '../network/phone_wifi_ask_sheet.dart';
+import '../settings/phone_settings_view.dart';
+import '../shell/phone_shell.dart';
+import 'phone_clip_audio_player.dart';
+import 'phone_player_controls.dart';
+import 'phone_player_gestures.dart';
+import 'phone_player_lookup.dart';
+import 'phone_player_panels.dart';
+import 'phone_player_subtitles.dart';
+import 'phone_player_system_bridge.dart';
+
+/// Formats a language code or title into unified Chinese `…语` form for the
+/// phone player (e.g. `English` / `en` -> `英语`, `日文` -> `日语`, `Hungarian` -> `匈牙利语`).
+String formatChineseSubtitleLanguage(String raw) {
+  final t = raw.trim();
+  if (t.isEmpty) return '外语';
+  final lower = t.toLowerCase();
+  const map = <String, String>{
+    'en': '英语',
+    'eng': '英语',
+    'english': '英语',
+    '英语': '英语',
+    '英文': '英语',
+    'ja': '日语',
+    'jpn': '日语',
+    'japanese': '日语',
+    '日语': '日语',
+    '日文': '日语',
+    'ko': '韩语',
+    'kor': '韩语',
+    'korean': '韩语',
+    '韩语': '韩语',
+    '韩文': '韩语',
+    'fr': '法语',
+    'fra': '法语',
+    'french': '法语',
+    '法语': '法语',
+    '法文': '法语',
+    'de': '德语',
+    'deu': '德语',
+    'german': '德语',
+    '德语': '德语',
+    '德文': '德语',
+    'es': '西班牙语',
+    'spa': '西班牙语',
+    'spanish': '西班牙语',
+    '西班牙语': '西班牙语',
+    '西班牙文': '西班牙语',
+    'ru': '俄语',
+    'rus': '俄语',
+    'russian': '俄语',
+    '俄语': '俄语',
+    '俄文': '俄语',
+    'it': '意大利语',
+    'ita': '意大利语',
+    'italian': '意大利语',
+    '意大利语': '意大利语',
+    '意大利文': '意大利语',
+    'pt': '葡萄牙语',
+    'por': '葡萄牙语',
+    'portuguese': '葡萄牙语',
+    '葡萄牙语': '葡萄牙语',
+    '葡萄牙文': '葡萄牙语',
+    'hu': '匈牙利语',
+    'hun': '匈牙利语',
+    'hungarian': '匈牙利语',
+    '匈牙利语': '匈牙利语',
+    '匈牙利文': '匈牙利语',
+    'th': '泰语',
+    'tha': '泰语',
+    'thai': '泰语',
+    '泰语': '泰语',
+    '泰文': '泰语',
+    'vi': '越南语',
+    'vie': '越南语',
+    'vietnamese': '越南语',
+    '越南语': '越南语',
+    '越南文': '越南语',
+  };
+  final hit = map[lower];
+  if (hit != null) return hit;
+  if (t.endsWith('文') &&
+      t.length >= 2 &&
+      t != '中文' &&
+      t != '简体中文' &&
+      t != '繁体中文') {
+    return '${t.substring(0, t.length - 1)}语';
+  }
+  return t;
+}
+
+/// Shortens verbose AI subtitle errors so they stay readable inside a 2-line row.
+String formatShortAiError(String raw) {
+  final t = raw.trim();
+  if (t.contains('密钥') || t.toLowerCase().contains('api key')) {
+    return '缺翻译密钥 · 去设置里填';
+  }
+  if (t.contains('翻译地址') || t.contains('接口地址')) {
+    return '缺翻译地址 · 去设置里填';
+  }
+  return t;
+}
+
+/// Platform side-effects bridge for [PhonePlayerPage] (orientation, system bars,
+/// wakelock, volume, screen brightness). Injectable for widget tests.
+abstract class PhonePlayerPlatformBridge {
+  const PhonePlayerPlatformBridge();
+
+  Future<void> enterLandscape();
+  Future<void> exitLandscape();
+  Future<double> getVolume();
+  Future<void> setVolume(double level);
+  Future<double> getBrightness();
+  Future<void> setBrightness(double level);
+  Future<void> resetBrightness();
+
+  /// Brings the system bars back for a portrait sub-page opened on top of the
+  /// player, without leaving the player; [enterLandscape] hides them again.
+  Future<void> showBarsForSubpage() async {}
+}
+
+/// Serializes platform enter/exit transitions across overlapping [PhonePlayerPage]
+/// instances (e.g. fast back before enter completes, or episode switch where a new
+/// page enters before or after the old page disposes).
+///
+/// Only the first active holder triggers [PhonePlayerPlatformBridge.enterLandscape],
+/// and only when the last active holder releases does
+/// [PhonePlayerPlatformBridge.exitLandscape] run.
+class PhonePlayerPlatformCoordinator {
+  static final PhonePlayerPlatformCoordinator shared =
+      PhonePlayerPlatformCoordinator();
+
+  final Set<Object> _holders = <Object>{};
+  bool _applied = false;
+  Future<void> _queue = Future<void>.value();
+
+  /// Completes once all currently queued enter/exit transitions have settled.
+  Future<void> get idle => _queue;
+
+  bool get hasHolders => _holders.isNotEmpty;
+  bool get isApplied => _applied;
+
+  Future<void> acquire(Object owner, PhonePlayerPlatformBridge bridge) {
+    _holders.add(owner);
+    final next = _queue.then((_) async {
+      if (_holders.isEmpty) return;
+      if (!_applied) {
+        _applied = true;
+        await bridge.enterLandscape();
+      }
+    });
+    _queue = next.catchError((_) {});
+    return next;
+  }
+
+  Future<void> release(Object owner, PhonePlayerPlatformBridge bridge) {
+    _holders.remove(owner);
+    final next = _queue.then((_) async {
+      if (_holders.isNotEmpty) return;
+      if (_applied) {
+        _applied = false;
+        await bridge.exitLandscape();
+      }
+    });
+    _queue = next.catchError((_) {});
+    return next;
+  }
+
+  /// Re-asserts landscape / immersive mode after returning from PiP or a
+  /// portrait subpage without releasing the active holder.
+  Future<void> reapplyIfHeld(Object owner, PhonePlayerPlatformBridge bridge) {
+    final next = _queue.then((_) async {
+      if (!_holders.contains(owner) || !_applied) return;
+      await bridge.enterLandscape();
+    });
+    _queue = next.catchError((_) {});
+    return next;
+  }
+
+  @visibleForTesting
+  void resetForTest() {
+    _holders.clear();
+    _applied = false;
+    _queue = Future<void>.value();
+  }
+}
+
+/// Default mobile/desktop implementation using Flutter SystemChrome,
+/// `wakelock_plus`, `volume_controller`, and `screen_brightness`.
+class DefaultPhonePlayerPlatformBridge extends PhonePlayerPlatformBridge {
+  const DefaultPhonePlayerPlatformBridge();
+
+  bool get _isMobile =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
+  static Object? _activeImmersiveClaim;
+  static bool? _savedVolumeShowSystemUI;
+
+  @override
+  Future<void> enterLandscape() async {
+    final claim = _activeImmersiveClaim ??= Object();
+    if (_isMobile) {
+      try {
+        _savedVolumeShowSystemUI ??= VolumeController.instance.showSystemUI;
+        VolumeController.instance.showSystemUI = false;
+      } catch (_) {}
+    }
+    try {
+      await SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+      SystemUi.hold(claim);
+      // Re-assert after Android finishes the portrait -> landscape window transition.
+      unawaited(
+        Future<void>.delayed(const Duration(milliseconds: 350), () {
+          if (_activeImmersiveClaim == claim) SystemUi.hold(claim);
+        }),
+      );
+    } catch (_) {}
+    try {
+      unawaited(WakelockPlus.enable().catchError((_) {}));
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> showBarsForSubpage() async {
+    final claim = _activeImmersiveClaim;
+    if (claim != null) SystemUi.release(claim);
+  }
+
+  @override
+  Future<void> exitLandscape() async {
+    final claim = _activeImmersiveClaim;
+    _activeImmersiveClaim = null;
+    try {
+      await SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.portraitUp,
+      ]);
+      if (claim != null) {
+        SystemUi.release(claim);
+      }
+    } catch (_) {}
+    try {
+      unawaited(WakelockPlus.disable().catchError((_) {}));
+    } catch (_) {}
+    await resetBrightness();
+    if (_isMobile && _savedVolumeShowSystemUI != null) {
+      final restored = _savedVolumeShowSystemUI!;
+      _savedVolumeShowSystemUI = null;
+      try {
+        VolumeController.instance.showSystemUI = restored;
+      } catch (_) {}
+    }
+  }
+
+  @override
+  Future<double> getVolume() async {
+    if (!_isMobile) return 0.5;
+    try {
+      if (_activeImmersiveClaim != null) {
+        VolumeController.instance.showSystemUI = false;
+      }
+      return (await VolumeController.instance.getVolume()).clamp(0.0, 1.0);
+    } catch (_) {
+      return 0.5;
+    }
+  }
+
+  @override
+  Future<void> setVolume(double level) async {
+    if (!_isMobile) return;
+    try {
+      if (_activeImmersiveClaim != null) {
+        VolumeController.instance.showSystemUI = false;
+      }
+      await VolumeController.instance.setVolume(level.clamp(0.0, 1.0));
+    } catch (_) {}
+  }
+
+  @override
+  Future<double> getBrightness() async {
+    if (!_isMobile) return 0.5;
+    try {
+      return (await ScreenBrightnessPlatform.instance.application)
+          .clamp(0.0, 1.0);
+    } catch (_) {
+      return 0.5;
+    }
+  }
+
+  @override
+  Future<void> setBrightness(double level) async {
+    if (!_isMobile) return;
+    try {
+      await ScreenBrightnessPlatform.instance
+          .setApplicationScreenBrightness(level.clamp(0.0, 1.0));
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> resetBrightness() async {
+    if (!_isMobile) return;
+    try {
+      await ScreenBrightnessPlatform.instance
+          .resetApplicationScreenBrightness();
+    } catch (_) {}
+  }
+}
+
+enum _PhonePanelKind { none, subtitles, audio, more, speed }
+
+/// Phone landscape video player page.
+/// Owns [PlayerTracksLogic] and [PlayerFlowLogic] for the given [PlaybackSession].
+class PhonePlayerPage extends StatefulWidget {
+  const PhonePlayerPage({
+    super.key,
+    required this.session,
+    required this.services,
+    this.art,
+    this.platformBridge = const DefaultPhonePlayerPlatformBridge(),
+    this.platformCoordinator,
+    this.systemBridge = DefaultPhonePlayerSystemBridge.shared,
+    this.networkMonitor,
+    this.downloadQueue,
+    this.controlsAutoHideDelay = const Duration(seconds: 3),
+    this.cellPillDuration = const Duration(seconds: 5),
+    this.backgroundPausedIdleTimeout = const Duration(minutes: 10),
+    this.clock,
+    this.initialMobileNetworkAllowedOnce = false,
+    this.initialControlsVisible = true,
+    this.tracksLogic,
+    this.flowLogic,
+    this.learningLogic,
+    this.clipCapturer,
+    this.onClipCaptureEnabledChanged,
+    this.onDisposeClipCapturer,
+    this.clipAudioPlayer,
+    this.ankiPushState,
+    this.onRequestAnkiPermission,
+    this.collectFadeDelay = const Duration(milliseconds: 700),
+    this.collectCapsuleDuration = const Duration(seconds: 3),
+    this.ankiPushOutcomeTimeout = const Duration(seconds: 5),
+  });
+
+  final PlaybackSession session;
+  final EmbyViewServices services;
+  final CardArtwork? art;
+  final PhonePlayerPlatformBridge platformBridge;
+  final PhonePlayerPlatformCoordinator? platformCoordinator;
+  final PhonePlayerSystemBridge systemBridge;
+  final PhoneNetworkMonitor? networkMonitor;
+  final PhoneDownloadQueue? downloadQueue;
+  final Duration controlsAutoHideDelay;
+  final Duration cellPillDuration;
+  final Duration backgroundPausedIdleTimeout;
+  final DateTime Function()? clock;
+  final bool initialMobileNetworkAllowedOnce;
+  final bool initialControlsVisible;
+  final PlayerTracksLogic? tracksLogic;
+  final PlayerFlowLogic? flowLogic;
+  final LearningLogic? learningLogic;
+  final ClipCapturer? clipCapturer;
+  final Future<void> Function(bool enabled)? onClipCaptureEnabledChanged;
+  final Future<void> Function()? onDisposeClipCapturer;
+  final PhoneClipAudioPlayer? clipAudioPlayer;
+  final ValueListenable<AnkiPushState>? ankiPushState;
+  final Future<AnkiAvailability> Function()? onRequestAnkiPermission;
+  final Duration collectFadeDelay;
+  final Duration collectCapsuleDuration;
+  final Duration ankiPushOutcomeTimeout;
+
+  @override
+  State<PhonePlayerPage> createState() => _PhonePlayerPageState();
+}
+
+class _PhonePlayerPageState extends State<PhonePlayerPage>
+    with WidgetsBindingObserver {
+  late final PlayerTracksLogic _tracks;
+  late final PlayerFlowLogic _flow;
+  late final LearningLogic _learning;
+  late final PhoneClipAudioPlayer _clipAudioPlayer;
+  late final bool _ownsTracks;
+  late final bool _ownsFlow;
+  late final bool _ownsLearning;
+  late final bool _ownsClipAudioPlayer;
+  bool _lastClipCaptureEnabled = false;
+  int _lastLearningNoticeRev = 0;
+
+  // Lookup & collect UI state
+  int _lookupGeneration = 0;
+  bool _wasLookupOpen = false;
+  bool _pausedForLookupFromPlaying = false;
+  Uint8List? _capturedClipBytes;
+  String? _capturedClipCueId;
+  Duration? _capturedClipEnd;
+  int _clipCaptureSerial = 0;
+  bool _playingOriginalClip = false;
+  bool _lookupFadingOut = false;
+  String? _collectCapsuleWord;
+  PhonePlayerCollectCapsuleKind? _collectCapsuleKind;
+  Timer? _collectFadeTimer;
+  Timer? _collectCloseTimer;
+  Timer? _collectCapsuleTimer;
+  late final PhonePlayerPlatformCoordinator _platformCoordinator;
+  final Object _platformToken = Object();
+  StreamSubscription<PlaybackSnapshot>? _snapSub;
+  StreamSubscription<bool>? _pipChangedSub;
+  StreamSubscription<String>? _pipActionSub;
+  StreamSubscription<String>? _mediaSessionActionSub;
+  StreamSubscription<PhoneNetworkWaitingSnapshot>? _networkWaitingSub;
+  StreamSubscription<PhoneNetworkKind>? _networkSub;
+  StreamSubscription<LocalPreferences>? _prefsSub;
+  Object? _menuToken;
+  ModalRoute<dynamic>? _playerRoute;
+  NavigatorState? _playerNavigator;
+
+  late PlaybackSnapshot _snap;
+  bool _controlsVisible = true;
+  bool _locked = false;
+  bool _lockHintVisible = false;
+  bool _inPip = false;
+  bool _wifiAskOpen = false;
+  bool _sessionClosedForWifiAsk = false;
+  bool _exiting = false;
+  bool _appInBackground = false;
+  bool _settingsSubpageOpen = false;
+  bool _hasFirstFrame = false;
+  bool _captureActive = false;
+  bool _customTextSubtitleActive = false;
+  String? _lastCapturedSubtitleId;
+  int _lastGeneration = -1;
+  String? _lastItemId;
+  late final String _launchItemId;
+  PhoneNetworkKind? _lastNetwork;
+  PhoneNetworkWaitingSnapshot? _networkWaiting;
+  bool get _nativeNetworkWaiting => _networkWaiting?.waiting ?? false;
+  int _networkWaitingRead = 0;
+  bool _networkWaitingReadPending = false;
+  late MobileNetworkPlaybackPolicy _mobilePolicy;
+  late final PhoneMobilePlaybackPermit _permit;
+  PlayTarget? _resumeTargetAfterAsk;
+  Duration? _resumePositionAfterAsk;
+  int? _resumeBitrateAfterAsk;
+  String _lastNowPlayingKey = '';
+
+  _PhonePanelKind _panel = _PhonePanelKind.none;
+  PhonePlayerGestureHudState _gestureHud = const PhonePlayerGestureHudState();
+
+  // Scrubbing state
+  bool _scrubbing = false;
+  int _scrubSerial = 0;
+  int? _activeScrubSerial;
+  int? _gestureScrubSerial;
+  int? _barScrubSerial;
+  Duration _scrubOrigin = Duration.zero;
+  Duration _scrubTarget = Duration.zero;
+  ImageProvider<Object>? _scrubThumb;
+  int _thumbRequestSerial = 0;
+  DateTime _lastThumbFetch = DateTime.fromMillisecondsSinceEpoch(0);
+
+  static String _snapshotItemId(PlaybackSnapshot s) =>
+      s.item?.id ?? s.target.itemId;
+
+  // Volume & brightness cached levels
+  double _volume = 0.5;
+  double _brightness = 0.5;
+
+  // Timers
+  Timer? _autoHideTimer;
+  Timer? _lockHintTimer;
+  Timer? _toastTimer;
+  Timer? _cellPillTimer;
+  Timer? _bgPausedIdleTimer;
+  DateTime? _bgPausedIdleDeadline;
+  String? _toastMessage;
+
+  DateTime _now() => widget.clock?.call() ?? DateTime.now();
+  String? _cellPillText;
+  bool _cellPillBitrateUnknown = false;
+
+  PhoneNetworkMonitor get _networkMonitor =>
+      widget.networkMonitor ?? ConnectivityPhoneNetworkMonitor.shared;
+  PhoneDownloadQueue? get _downloadQueue =>
+      widget.downloadQueue ?? DownloadsLogic.current;
+
+  bool get _isOffline =>
+      _lastNetwork == PhoneNetworkKind.offline ||
+      (DownloadsLogic.current?.offline ?? false);
+
+  bool get _isLocalDownload =>
+      DownloadsLogic.current?.statusFor(_snapshotItemId(_snap))?.status ==
+          PhoneDownloadStatus.complete;
+
+  // Credits countdown state
+  Timer? _creditsTimer;
+  int? _activeCreditsRun;
+  Duration _creditsElapsed = Duration.zero;
+
+  static const Set<String> _kTextSubtitleFormats = {
+    'srt', 'subrip', 'ass', 'ssa', 'vtt', 'webvtt', 'mov_text', 'tx3g',
+    'ttml', 'smi', 'sami',
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _snap = widget.session.snapshot;
+    _lastGeneration = _snap.generation;
+    _launchItemId = _snapshotItemId(_snap);
+    _lastItemId = _launchItemId;
+    _hasFirstFrame = _isFrameReady(_snap);
+    _controlsVisible = widget.initialControlsVisible;
+    _inPip = widget.systemBridge.isInPiP;
+    _mobilePolicy = widget.services.preferences.current.mobileNetworkPlaybackPolicy;
+    _permit = PhoneMobilePlaybackPermit(
+      initiallyAllowedOnce: widget.initialMobileNetworkAllowedOnce ||
+          PhoneMobilePlaybackPermit.takePendingLaunchGrant(
+            _snap.target.itemId,
+            now: _now(),
+          ),
+    );
+    widget.systemBridge.claimPermitOwnership(_platformToken);
+    widget.systemBridge.setAutoNextPermitGuard(
+      _checkAutoNextPermit,
+      owner: _platformToken,
+    );
+    _syncNativePlaybackPermit();
+
+    _ownsTracks = widget.tracksLogic == null;
+    _ownsFlow = widget.flowLogic == null;
+    _ownsLearning = widget.learningLogic == null;
+    _ownsClipAudioPlayer = widget.clipAudioPlayer == null;
+    _tracks = widget.tracksLogic ??
+        PlayerTracksLogic(services: widget.services, session: widget.session);
+    _flow = widget.flowLogic ??
+        PlayerFlowLogic(services: widget.services, session: widget.session);
+    _learning = widget.learningLogic ??
+        LearningLogic(
+          services: widget.services,
+          session: widget.session,
+          preferences: () => widget.services.preferences.current.copyWith(
+            learningAutoSaveWord: false,
+          ),
+          subtitlePanel: _tracks.panel,
+          clipCapturer: widget.clipCapturer,
+          manageNativeCapture: false,
+          autoEnableOnForeign: widget.services.learning != null,
+          autoPairBilingualTrack: false,
+        );
+    _clipAudioPlayer =
+        widget.clipAudioPlayer ?? MediaKitPhoneClipAudioPlayer();
+    unawaited(_clipAudioPlayer.prepare());
+
+    _tracks.addListener(_onTracksChanged);
+    _flow.addListener(_onFlowChanged);
+    _learning.addListener(_onLearningChanged);
+    _syncClipCaptureEnabled(force: true);
+    _snapSub = widget.session.changes.listen(_onSnapshot);
+    _pipChangedSub = widget.systemBridge.onPiPChanged.listen(_onPipChanged);
+    _pipActionSub = widget.systemBridge.onPiPAction.listen(_onPipAction);
+    _mediaSessionActionSub =
+        widget.systemBridge.onMediaSessionAction.listen(_onMediaSessionAction);
+    _networkWaitingSub =
+        widget.systemBridge.onNetworkWaitingChanged.listen(_onNetworkWaiting);
+    unawaited(_readNetworkWaiting());
+    _prefsSub = widget.services.preferences.changes.listen(_onPrefsChanged);
+    _networkSub = _networkMonitor.onNetworkChanged.listen(_onNetworkChanged);
+    unawaited(_initNetworkState());
+
+    _platformCoordinator =
+        widget.platformCoordinator ?? PhonePlayerPlatformCoordinator.shared;
+    unawaited(
+      _platformCoordinator.acquire(_platformToken, widget.platformBridge),
+    );
+    unawaited(_loadInitialLevels());
+
+    _menuToken = EvMenuChannel.instance.registerHandler((action, _) {
+      if (action != EvMenuAction.back) return false;
+      return _handleBack();
+    }, restorePrevious: true);
+
+    _syncSubtitleCapture();
+    _syncCreditsTimer();
+    _syncSystemPlaybackState(forceMetadata: true);
+    _scheduleAutoHideIfNeeded();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _playerRoute ??= ModalRoute.of(context);
+    _playerNavigator ??= Navigator.maybeOf(context);
+  }
+
+  Future<void> _loadInitialLevels() async {
+    final vol = await widget.platformBridge.getVolume();
+    final bri = await widget.platformBridge.getBrightness();
+    if (!mounted) return;
+    _volume = vol;
+    _brightness = bri;
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _autoHideTimer?.cancel();
+    _lockHintTimer?.cancel();
+    _toastTimer?.cancel();
+    _cellPillTimer?.cancel();
+    _bgPausedIdleTimer?.cancel();
+    _bgPausedIdleDeadline = null;
+    _creditsTimer?.cancel();
+    _collectFadeTimer?.cancel();
+    _collectCloseTimer?.cancel();
+    _collectCapsuleTimer?.cancel();
+    _clipCaptureSerial++;
+    unawaited(_clipAudioPlayer.stop());
+    if (_ownsClipAudioPlayer) {
+      unawaited(_clipAudioPlayer.dispose());
+    }
+    _permit.revoke();
+    widget.systemBridge.clearAutoNextPermitGuard(_platformToken);
+    unawaited(widget.systemBridge.clearPhonePlaybackPermitState(_platformToken));
+    if (_menuToken != null) {
+      EvMenuChannel.instance.unregisterHandler(_menuToken!);
+      _menuToken = null;
+    }
+    unawaited(_snapSub?.cancel());
+    unawaited(_pipChangedSub?.cancel());
+    unawaited(_pipActionSub?.cancel());
+    unawaited(_mediaSessionActionSub?.cancel());
+    unawaited(_networkWaitingSub?.cancel());
+    unawaited(_networkSub?.cancel());
+    unawaited(_prefsSub?.cancel());
+    unawaited(
+      widget.systemBridge.configureAutoPiP(
+        enabled: false,
+        isPlaying: false,
+        hasNext: false,
+        owner: _platformToken,
+      ),
+    );
+    _tracks.removeListener(_onTracksChanged);
+    _flow.removeListener(_onFlowChanged);
+    _learning.removeListener(_onLearningChanged);
+    if (_lastClipCaptureEnabled) {
+      _lastClipCaptureEnabled = false;
+      final cb = widget.onClipCaptureEnabledChanged;
+      if (cb != null) unawaited(cb(false));
+    }
+    final disposeCapturer = widget.onDisposeClipCapturer;
+    if (disposeCapturer != null) unawaited(disposeCapturer());
+    if (_ownsLearning) _learning.dispose();
+    if (_ownsTracks) _tracks.dispose();
+    if (_ownsFlow) _flow.dispose();
+    unawaited(
+      _platformCoordinator.release(_platformToken, widget.platformBridge),
+    );
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _appInBackground = true;
+      _syncBackgroundIdleTimer();
+    } else if (state == AppLifecycleState.resumed) {
+      final deadline = _bgPausedIdleDeadline;
+      if (deadline != null &&
+          !_now().isBefore(deadline) &&
+          !_inPip &&
+          !_sessionClosedForWifiAsk &&
+          !_exiting &&
+          _snap.phase == PlaybackPhase.paused) {
+        _appInBackground = false;
+        _closeSessionAndExit();
+        return;
+      }
+      _appInBackground = false;
+      _cancelBackgroundIdleTimer();
+      unawaited(_refreshNetworkOnResume());
+    }
+  }
+
+  void _cancelBackgroundIdleTimer() {
+    _bgPausedIdleTimer?.cancel();
+    _bgPausedIdleTimer = null;
+    _bgPausedIdleDeadline = null;
+  }
+
+  void _syncBackgroundIdleTimer() {
+    final shouldArm = _appInBackground &&
+        !_inPip &&
+        !_sessionClosedForWifiAsk &&
+        !_exiting &&
+        _snap.phase == PlaybackPhase.paused;
+    if (!shouldArm) {
+      _cancelBackgroundIdleTimer();
+      return;
+    }
+    final now = _now();
+    final deadline =
+        _bgPausedIdleDeadline ??= now.add(widget.backgroundPausedIdleTimeout);
+    final remaining = deadline.difference(now);
+    if (remaining <= Duration.zero) {
+      _closeSessionAndExit();
+      return;
+    }
+    if (_bgPausedIdleTimer != null) return;
+    _bgPausedIdleTimer = Timer(remaining, () {
+      _bgPausedIdleTimer = null;
+      if (!mounted) return;
+      if (_appInBackground &&
+          !_inPip &&
+          !_sessionClosedForWifiAsk &&
+          _snap.phase == PlaybackPhase.paused) {
+        _closeSessionAndExit();
+      }
+    });
+  }
+
+  Future<void> _refreshNetworkOnResume() async {
+    if (!mounted || _exiting) return;
+    final live = await _networkMonitor.currentNetwork();
+    if (!mounted || _exiting) return;
+    _onNetworkChanged(live);
+  }
+
+  Future<bool> _checkAutoNextPermit() async {
+    if (!mounted || _exiting) return false;
+    final live = await _networkMonitor.currentNetwork();
+    if (!mounted || _exiting) return false;
+    _lastNetwork = live;
+    _syncNativePlaybackPermit();
+    return _ensureMobilePlaybackPermitted();
+  }
+
+  void _syncNativePlaybackPermit() {
+    unawaited(
+      widget.systemBridge.setPhonePlaybackPermitState(
+        wifiOnly: _mobilePolicy == MobileNetworkPlaybackPolicy.wifiOnly,
+        allowedOnce: _permit.allowedOnceForSession,
+        sessionClosed: _sessionClosedForWifiAsk,
+        owner: _platformToken,
+      ),
+    );
+  }
+
+  void _closeSessionAndExit() {
+    if (_exiting || !mounted) return;
+    _exiting = true;
+    _cancelBackgroundIdleTimer();
+    unawaited(
+      widget.systemBridge.configureAutoPiP(
+        enabled: false,
+        isPlaying: false,
+        hasNext: false,
+        owner: _platformToken,
+      ),
+    );
+    if (!EvPlayer.isClosingSession(widget.session)) {
+      unawaited(EvPlayer.closeActiveSession());
+      if (!EvPlayer.isClosingSession(widget.session)) {
+        unawaited(widget.session.close());
+      }
+    }
+    _exitPlayer();
+  }
+
+  void _togglePlaybackIntent() {
+    if (_sessionClosedForWifiAsk || _networkWaitingReadPending) return;
+    if (_nativeNetworkWaiting || _snap.phase == PlaybackPhase.playing) {
+      unawaited(widget.session.pause());
+    } else {
+      unawaited(widget.session.resume());
+    }
+  }
+
+  bool _ensureMobilePlaybackPermitted() {
+    if (_isLocalDownload) return true;
+    if (_sessionClosedForWifiAsk) {
+      if (!_wifiAskOpen && mounted) {
+        setState(() => _wifiAskOpen = true);
+      }
+      return false;
+    }
+    final network = _lastNetwork;
+    if (network != null &&
+        !_permit.isPermitted(network: network, policy: _mobilePolicy)) {
+      _showCellPill();
+      _closeSessionForWifiAsk();
+      return false;
+    }
+    return true;
+  }
+
+  void _closeSessionForWifiAsk() {
+    if (_sessionClosedForWifiAsk) {
+      if (!_wifiAskOpen && mounted) {
+        setState(() => _wifiAskOpen = true);
+      }
+      return;
+    }
+    _sessionClosedForWifiAsk = true;
+    _resumeTargetAfterAsk = _snap.target;
+    _resumePositionAfterAsk = _snap.position;
+    _resumeBitrateAfterAsk = _resolveCurrentBitrateBps();
+    _autoHideTimer?.cancel();
+    _cellPillTimer?.cancel();
+    _cancelBackgroundIdleTimer();
+    unawaited(
+      widget.systemBridge.configureAutoPiP(
+        enabled: false,
+        isPlaying: false,
+        hasNext: false,
+        owner: _platformToken,
+      ),
+    );
+    // Close the active session directly so network reads, MediaSession, and the
+    // foreground service stop immediately. Do NOT call EvPlayer.closeActiveSession(),
+    // which marks an external close and would cancel reopening via pop<PlayTarget>.
+    _syncNativePlaybackPermit();
+    unawaited(widget.session.close());
+    if (mounted) {
+      _cancelScrub(notify: false);
+      if (_learning.state.hasLookupOpen) {
+        _closeLookup(resumeIfPausedByLookup: false);
+      }
+      _clearCollectCapsule(notify: false);
+      setState(() {
+        _wifiAskOpen = true;
+        _controlsVisible = false;
+        _panel = _PhonePanelKind.none;
+        _cellPillText = null;
+        _cellPillBitrateUnknown = false;
+      });
+    }
+  }
+
+  void _handleWifiAskPlayAnyway() {
+    _permit.grantForCurrentViewing();
+    final baseTarget = _resumeTargetAfterAsk ?? _snap.target;
+    PhoneMobilePlaybackPermit.armPendingLaunchGrant(
+      baseTarget.itemId,
+      now: _now(),
+    );
+    _syncNativePlaybackPermit();
+    final pos = _resumePositionAfterAsk;
+    final resumeTarget = PlayTarget(
+      itemId: baseTarget.itemId,
+      mediaSourceId: baseTarget.mediaSourceId ?? _snap.mediaSourceId,
+      startAt: (pos != null && pos > Duration.zero) ? pos : baseTarget.startAt,
+      seriesId: baseTarget.seriesId ?? _snap.item?.seriesId,
+      seasonId: baseTarget.seasonId,
+      episodeNumber: baseTarget.episodeNumber,
+      queueItemIds: baseTarget.queueItemIds,
+      preferredSubtitleStreamIndex: baseTarget.preferredSubtitleStreamIndex,
+      preferredSubtitleOff: baseTarget.preferredSubtitleOff,
+    );
+    setState(() => _wifiAskOpen = false);
+    Navigator.maybeOf(context)?.pop<PlayTarget>(resumeTarget);
+  }
+
+  Future<void> _handleWifiAskQueueDownload() async {
+    final target = _resumeTargetAfterAsk ?? _snap.target;
+    setState(() => _wifiAskOpen = false);
+    await _downloadQueue?.enqueueWhenWifi(target);
+    if (mounted) {
+      _exitPlayer();
+    }
+  }
+
+  void _handleWifiAskCancel() {
+    PhoneMobilePlaybackPermit.clearPendingLaunchGrant();
+    setState(() => _wifiAskOpen = false);
+    _exitPlayer();
+  }
+
+  Future<void> _initNetworkState() async {
+    final kind = await _networkMonitor.currentNetwork();
+    if (!mounted) return;
+    _onNetworkChanged(kind);
+  }
+
+  void _onPrefsChanged(LocalPreferences next) {
+    if (!mounted) return;
+    final prev = _mobilePolicy;
+    _mobilePolicy = next.mobileNetworkPlaybackPolicy;
+    if (prev != _mobilePolicy) {
+      if (_mobilePolicy == MobileNetworkPlaybackPolicy.wifiOnly) {
+        _permit.revoke();
+        _syncNativePlaybackPermit();
+        if (_lastNetwork == PhoneNetworkKind.cellular &&
+            !_sessionClosedForWifiAsk) {
+          _closeSessionForWifiAsk();
+        }
+      } else {
+        _syncNativePlaybackPermit();
+      }
+      if (_cellPillText != null) {
+        setState(() {
+          _cellPillText = formatMobileNetworkPillText(
+            policy: _mobilePolicy,
+            bitrateBps: _resolveCurrentBitrateBps(),
+          );
+        });
+      }
+    }
+  }
+
+  void _onNetworkChanged(PhoneNetworkKind next) {
+    if (!mounted || _exiting) return;
+    final prev = _lastNetwork ?? PhoneNetworkKind.wifi;
+    final offlineChanged =
+        (prev == PhoneNetworkKind.offline) != (next == PhoneNetworkKind.offline);
+    _lastNetwork = next;
+    if (offlineChanged) setState(() {});
+    _syncNativePlaybackPermit();
+    if (_isLocalDownload) return;
+    if (next == PhoneNetworkKind.offline) return;
+    if (!_permit.isPermitted(network: next, policy: _mobilePolicy)) {
+      _showCellPill();
+      _closeSessionForWifiAsk();
+    } else {
+      if (next == PhoneNetworkKind.cellular && prev != PhoneNetworkKind.cellular) {
+        _showCellPill();
+      }
+    }
+  }
+
+  int? _resolveCurrentBitrateBps() {
+    if (_resumeBitrateAfterAsk != null && _sessionClosedForWifiAsk) {
+      return _resumeBitrateAfterAsk;
+    }
+    final stats = _snap.stats;
+    if (stats != null) {
+      final fromStats = resolveTotalBitrateBps(
+        videoBitrateBps: stats.videoBitrateBps,
+        audioBitrateBps: stats.audioBitrateBps,
+        fileSizeBytes: stats.fileSizeBytes,
+        duration: _snap.duration,
+      );
+      if (fromStats != null) return fromStats;
+    }
+    final detail = _flow.state.detail;
+    if (detail != null) {
+      final versions = detail.versions;
+      if (versions.isNotEmpty) {
+        final byId = _snap.mediaSourceId == null
+            ? null
+            : versions.where((v) => v.id == _snap.mediaSourceId).firstOrNull;
+        if (byId?.bitrateBps != null && byId!.bitrateBps! > 0) {
+          return byId.bitrateBps;
+        }
+        final resolved = _flow.resolveVersion(detail);
+        if (resolved?.bitrateBps != null && resolved!.bitrateBps! > 0) {
+          return resolved.bitrateBps;
+        }
+        final first = versions.where((v) => (v.bitrateBps ?? 0) > 0).firstOrNull;
+        if (first != null) return first.bitrateBps;
+      }
+      final streamVideo = detail.streams
+          .where((s) => s.type == MediaStreamType.video && (s.bitrateBps ?? 0) > 0)
+          .firstOrNull
+          ?.bitrateBps;
+      final streamAudio = detail.streams
+          .where((s) => s.type == MediaStreamType.audio && (s.bitrateBps ?? 0) > 0)
+          .firstOrNull
+          ?.bitrateBps;
+      return resolveTotalBitrateBps(
+        videoBitrateBps: streamVideo,
+        audioBitrateBps: streamAudio,
+      );
+    }
+    return null;
+  }
+
+  void _showCellPill() {
+    if (!mounted) return;
+    final bitrate = _resolveCurrentBitrateBps();
+    _cellPillTimer?.cancel();
+    setState(() {
+      _cellPillBitrateUnknown = bitrate == null || bitrate <= 0;
+      _cellPillText = formatMobileNetworkPillText(
+        policy: _mobilePolicy,
+        bitrateBps: bitrate,
+      );
+    });
+    _cellPillTimer = Timer(widget.cellPillDuration, () {
+      if (mounted) {
+        setState(() {
+          _cellPillText = null;
+          _cellPillBitrateUnknown = false;
+        });
+      }
+    });
+  }
+
+  Future<void> _openMobileNetSettingsFromPlayer() async {
+    if (_settingsSubpageOpen || !mounted) return;
+    final nav = Navigator.maybeOf(context);
+    if (nav == null) return;
+    final wasPlaying = _snap.phase == PlaybackPhase.playing;
+    if (wasPlaying) {
+      unawaited(widget.session.pause());
+    }
+    _settingsSubpageOpen = true;
+    _syncSystemPlaybackState();
+    try {
+      await SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.portraitUp,
+      ]);
+      await widget.platformBridge.showBarsForSubpage();
+    } catch (_) {}
+    if (!mounted) return;
+    await nav.push<void>(
+      PageRouteBuilder<void>(
+        opaque: true,
+        pageBuilder: (ctx, _, _) => EvThemeScope(
+          preferences: widget.services.preferences,
+          child: PhoneMobileNetSettingsView(
+            services: widget.services,
+            onBack: () => Navigator.of(ctx).maybePop(),
+          ),
+        ),
+      ),
+    );
+    if (!mounted || _exiting) return;
+    _settingsSubpageOpen = false;
+    unawaited(
+      _platformCoordinator.reapplyIfHeld(_platformToken, widget.platformBridge),
+    );
+    _syncSystemPlaybackState();
+  }
+
+  void _onPipChanged(bool inPip) {
+    if (!mounted) return;
+    final wasInPip = _inPip;
+    if (inPip == wasInPip) return;
+    if (inPip) {
+      _autoHideTimer?.cancel();
+      _cancelScrub(notify: false);
+      if (_learning.state.hasLookupOpen) {
+        _closeLookup(resumeIfPausedByLookup: true);
+      }
+      _clearCollectCapsule(notify: false);
+      setState(() {
+        _inPip = true;
+        _controlsVisible = false;
+        _panel = _PhonePanelKind.none;
+        _gestureHud = const PhonePlayerGestureHudState();
+      });
+      _syncBackgroundIdleTimer();
+      _syncSystemPlaybackState();
+    } else {
+      setState(() => _inPip = false);
+      _syncBackgroundIdleTimer();
+      unawaited(
+        _platformCoordinator.reapplyIfHeld(_platformToken, widget.platformBridge),
+      );
+      _scheduleAutoHideIfNeeded();
+    }
+  }
+
+  void _onPipAction(String action) {
+    if (!mounted) return;
+    switch (action) {
+      case 'playPause':
+        _togglePlaybackIntent();
+      case 'seekBack10':
+        if (_sessionClosedForWifiAsk) return;
+        unawaited(widget.session.seekBy(const Duration(seconds: -10)));
+      case 'next':
+        if (_snap.nextEpisode != null && _ensureMobilePlaybackPermitted()) {
+          unawaited(_flow.playNext());
+        }
+      case 'dismissed':
+        _closeSessionAndExit();
+    }
+  }
+
+  Future<void> _readNetworkWaiting() async {
+    final read = ++_networkWaitingRead;
+    final generation = _snap.generation;
+    _networkWaitingReadPending = true;
+    try {
+      final state = await widget.systemBridge.readNetworkWaiting();
+      if (!mounted || read != _networkWaitingRead ||
+          generation != _snap.generation) return;
+      if (state != null) _onNetworkWaiting(state);
+    } finally {
+      if (mounted && read == _networkWaitingRead) {
+        _networkWaitingReadPending = false;
+      }
+    }
+  }
+
+  void _onNetworkWaiting(PhoneNetworkWaitingSnapshot state) {
+    if (!mounted || state.sourceGeneration != _snap.generation) return;
+    final previous = _networkWaiting;
+    if (previous != null &&
+        (state.sourceToken < previous.sourceToken ||
+         (state.sourceToken == previous.sourceToken &&
+          state.revision <= previous.revision))) return;
+    _networkWaitingReadPending = false;
+    setState(() => _networkWaiting = state);
+    _syncSystemPlaybackState();
+  }
+
+  void _onMediaSessionAction(String action) {
+    if (!mounted) return;
+    switch (action) {
+      case 'stop':
+        _closeSessionAndExit();
+      case 'networkBlocked':
+        _lastNetwork = PhoneNetworkKind.cellular;
+        _closeSessionForWifiAsk();
+      case 'next':
+        if (_snap.nextEpisode != null && _ensureMobilePlaybackPermitted()) {
+          unawaited(_flow.playNext());
+        }
+    }
+  }
+
+  Future<void> _enterPipManually() async {
+    final isPlaying = _snap.phase == PlaybackPhase.playing;
+    final hasNext = _snap.nextEpisode != null;
+    final entered = await widget.systemBridge.enterPiP(
+      isPlaying: isPlaying,
+      hasNext: hasNext,
+    );
+    if (!mounted) return;
+    if (!entered) {
+      _showToast('画中画未开启，请在系统设置中允许');
+    }
+  }
+
+  void _syncSystemPlaybackState({bool forceMetadata = false}) {
+    if (_sessionClosedForWifiAsk) {
+      unawaited(
+        widget.systemBridge.configureAutoPiP(
+          enabled: false,
+          isPlaying: false,
+          hasNext: false,
+          owner: _platformToken,
+        ),
+      );
+      return;
+    }
+    final isPlaying = _snap.phase == PlaybackPhase.playing;
+    final hasNext = _snap.nextEpisode != null;
+    final autoEnter =
+        (isPlaying ||
+            (_learning.state.hasLookupOpen && _pausedForLookupFromPlaying)) &&
+        !_wifiAskOpen &&
+        !_settingsSubpageOpen &&
+        !_inPip;
+    unawaited(
+      widget.systemBridge.configureAutoPiP(
+        enabled: autoEnter,
+        isPlaying: isPlaying || _nativeNetworkWaiting,
+        hasNext: hasNext,
+        owner: _platformToken,
+      ),
+    );
+    if (_inPip) {
+      unawaited(
+        widget.systemBridge.updatePiPActions(
+          isPlaying: isPlaying || _nativeNetworkWaiting,
+          hasNext: hasNext,
+        ),
+      );
+    }
+
+    final (npTitle, npSubtitle) = _nowPlayingLabels();
+    final itemId = _snapshotItemId(_snap);
+    final artworkUrl = DefaultPhonePlayerSystemBridge.resolveArtworkUrl(
+      _snap.item?.art ?? (itemId == _launchItemId ? widget.art : null),
+    );
+    final metaKey = '$itemId|$npTitle|$npSubtitle|$artworkUrl|$hasNext';
+    if (forceMetadata || metaKey != _lastNowPlayingKey) {
+      _lastNowPlayingKey = metaKey;
+      unawaited(
+        widget.systemBridge.updateNowPlayingMetadata(
+          title: npTitle,
+          subtitle: npSubtitle,
+          artworkUrl: artworkUrl,
+          hasNext: hasNext,
+          hasPrevious: false,
+        ),
+      );
+    }
+  }
+
+  (String, String) _nowPlayingLabels() {
+    final item = _snap.item;
+    if (item == null) return ('正在播放', '');
+    if (item.kind == MediaKind.episode) {
+      final epTitle = item.title.isNotEmpty ? item.title : _titleText();
+      final parts = <String>[];
+      if (item.seriesName != null && item.seriesName!.isNotEmpty) {
+        parts.add(item.seriesName!);
+      }
+      if (item.seasonNumber != null && item.episodeNumber != null) {
+        parts.add('第 ${item.seasonNumber} 季第 ${item.episodeNumber} 集');
+      } else if (item.episodeNumber != null) {
+        parts.add('第 ${item.episodeNumber} 集');
+      }
+      return (epTitle, parts.join(' · '));
+    }
+    return (_titleText(), _subtitleText() ?? '');
+  }
+
+  static bool _isFrameReady(PlaybackSnapshot s) =>
+      s.firstFrameLatency != null ||
+      s.phase == PlaybackPhase.playing ||
+      s.phase == PlaybackPhase.paused ||
+      s.phase == PlaybackPhase.ended;
+
+  void _onSnapshot(PlaybackSnapshot next) {
+    if (!mounted) return;
+    final prevPhase = _snap.phase;
+    final genChanged = next.generation != _lastGeneration;
+    final nextItemId = _snapshotItemId(next);
+    final itemChanged = _lastItemId != null && nextItemId != _lastItemId;
+    final becameReady = !_hasFirstFrame && _isFrameReady(next);
+    setState(() {
+      _snap = next;
+      _lastItemId = nextItemId;
+      if (genChanged) {
+        _networkWaiting = null;
+        _lastGeneration = next.generation;
+        _hasFirstFrame = _isFrameReady(next);
+      } else if (becameReady) {
+        _hasFirstFrame = true;
+      }
+      if (genChanged || itemChanged || next.phase == PlaybackPhase.failed) {
+        _cancelScrub(notify: false);
+      }
+      if (next.phase == PlaybackPhase.failed) {
+        PhoneMobilePlaybackPermit.clearPendingLaunchGrant();
+      }
+      if (_cellPillText != null && _cellPillBitrateUnknown) {
+        final bitrate = _resolveCurrentBitrateBps();
+        if (bitrate != null && bitrate > 0) {
+          _cellPillBitrateUnknown = false;
+          _cellPillText = formatMobileNetworkPillText(
+            policy: _mobilePolicy,
+            bitrateBps: bitrate,
+          );
+        }
+      }
+    });
+    if (next.phase == PlaybackPhase.ended && _learning.state.hasLookupOpen) {
+      _closeLookup(resumeIfPausedByLookup: false);
+    }
+    if (genChanged) unawaited(_readNetworkWaiting());
+    _syncSubtitleCapture(forceReassert: becameReady || genChanged);
+    _syncBackgroundIdleTimer();
+    _syncSystemPlaybackState(forceMetadata: genChanged);
+    if (genChanged && _lastNetwork == PhoneNetworkKind.cellular) {
+      _showCellPill();
+    }
+    if (prevPhase != next.phase || becameReady || genChanged) {
+      _scheduleAutoHideIfNeeded();
+    }
+  }
+
+  void _onTracksChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _syncSubtitleCapture();
+  }
+
+  void _onLearningChanged() {
+    if (!mounted) return;
+    _syncClipCaptureEnabled();
+    final st = _learning.state;
+    if (st.notice != null && st.noticeRevision != _lastLearningNoticeRev) {
+      _lastLearningNoticeRev = st.noticeRevision;
+      final msg = st.notice!;
+      _learning.clearNotice();
+      // Suppress Mac-specific auto-enter banner; surface real operation errors.
+      if (msg.contains('失败') || msg.contains('无法') || msg.contains('不支持')) {
+        _showToast(msg);
+      }
+    }
+    if (_wasLookupOpen && !st.hasLookupOpen) {
+      _lookupGeneration++;
+      _pausedForLookupFromPlaying = false;
+      _cancelCollectFade();
+      if (_collectCapsuleKind == PhonePlayerCollectCapsuleKind.notAuthorized) {
+        _clearCollectCapsule(notify: false);
+      }
+      _syncSystemPlaybackState();
+    }
+    _wasLookupOpen = st.hasLookupOpen;
+    if (!st.hasLookupOpen && _lookupFadingOut) {
+      _lookupFadingOut = false;
+    }
+    setState(() {});
+  }
+
+  void _syncClipCaptureEnabled({bool force = false}) {
+    final want = _learning.state.enabled;
+    if (!force && want == _lastClipCaptureEnabled) return;
+    _lastClipCaptureEnabled = want;
+    final cb = widget.onClipCaptureEnabledChanged;
+    if (cb != null) unawaited(cb(want));
+  }
+
+  void _cancelCollectFade() {
+    _collectFadeTimer?.cancel();
+    _collectFadeTimer = null;
+    _collectCloseTimer?.cancel();
+    _collectCloseTimer = null;
+    _lookupFadingOut = false;
+  }
+
+  void _clearCollectCapsule({bool notify = true}) {
+    _collectCapsuleTimer?.cancel();
+    _collectCapsuleTimer = null;
+    void clear() {
+      _collectCapsuleWord = null;
+      _collectCapsuleKind = null;
+    }
+    if (notify && mounted) {
+      setState(clear);
+    } else {
+      clear();
+    }
+  }
+
+  void _handleTapSubtitleWord(String word, BilingualCue cue) {
+    if (_inPip ||
+        _locked ||
+        _scrubbing ||
+        _panel != _PhonePanelKind.none ||
+        _snap.phase == PlaybackPhase.ended) {
+      return;
+    }
+    if (!_learning.state.hasLookupOpen) {
+      _pausedForLookupFromPlaying = _snap.phase == PlaybackPhase.playing;
+    }
+    _lookupGeneration++;
+    _wasLookupOpen = true;
+    _autoHideTimer?.cancel();
+    _cancelCollectFade();
+    _clearCollectCapsule(notify: false);
+    setState(() {
+      _controlsVisible = false;
+      _panel = _PhonePanelKind.none;
+      _gestureHud = const PhonePlayerGestureHudState();
+      _lookupFadingOut = false;
+    });
+    _syncSystemPlaybackState();
+    unawaited(_learning.lookupWordInCue(word, cue));
+    unawaited(_prepareOriginalClipForCue(cue, word: word));
+  }
+
+  Future<void> _prepareOriginalClipForCue(
+    BilingualCue cue, {
+    required String word,
+  }) async {
+    final offset = _learning.state.subtitleOffset;
+    final rawStart = cue.start + offset - const Duration(seconds: 1);
+    final rawFullEnd = cue.end + offset + const Duration(seconds: 1);
+    final duration = _snap.duration;
+    final start = rawStart.isNegative ? Duration.zero : rawStart;
+    final fullEnd =
+        (duration != null && rawFullEnd > duration) ? duration : rawFullEnd;
+    final clampToPause =
+        _snap.phase == PlaybackPhase.paused || _learning.state.pauseOnLookup;
+    final end = (clampToPause && _snap.position < fullEnd)
+        ? _snap.position
+        : fullEnd;
+
+    if (_capturedClipCueId == cue.id &&
+        _capturedClipBytes != null &&
+        _capturedClipBytes!.isNotEmpty &&
+        _capturedClipEnd != null &&
+        end <= _capturedClipEnd!) {
+      return;
+    }
+    final serial = ++_clipCaptureSerial;
+    if (mounted) {
+      setState(() {
+        _capturedClipBytes = null;
+        _capturedClipCueId = cue.id;
+        _capturedClipEnd = null;
+      });
+    }
+    if (end - start < const Duration(milliseconds: 500)) {
+      return;
+    }
+    Uint8List? bytes;
+    final capturer = widget.clipCapturer;
+    if (capturer != null) {
+      try {
+        bytes = await capturer.capture(start: start, end: end);
+      } catch (_) {
+        bytes = null;
+      }
+    }
+    if (!mounted || serial != _clipCaptureSerial) return;
+    if (bytes == null || bytes.isEmpty) {
+      // Fallback: only reuse a saved clip if it belongs to this exact item
+      // and this exact subtitle sentence; otherwise keep the button disabled.
+      final svc = widget.services.learning;
+      if (svc != null && svc is VocabSyncCapability) {
+        final existing = svc.findWord(word, itemId: _snap.target.itemId);
+        final sameSentence = existing != null &&
+            existing.itemId == _snap.target.itemId &&
+            existing.sentenceForeign.trim() == cue.foreignText.trim();
+        final clipName = sameSentence ? existing.clip : null;
+        if (clipName != null && clipName.isNotEmpty) {
+          try {
+            bytes = await (svc as VocabSyncCapability).readClip(clipName);
+          } catch (_) {
+            bytes = null;
+          }
+        }
+      }
+    }
+    if (!mounted || serial != _clipCaptureSerial) return;
+    if (bytes != null && bytes.isNotEmpty) {
+      setState(() {
+        _capturedClipBytes = bytes;
+        _capturedClipCueId = cue.id;
+        _capturedClipEnd = end;
+      });
+    }
+  }
+
+  Future<void> _handlePlayOriginalClip() async {
+    final bytes = _capturedClipBytes;
+    if (bytes == null || bytes.isEmpty) return;
+    setState(() => _playingOriginalClip = true);
+    try {
+      await _clipAudioPlayer.play(bytes);
+    } finally {
+      if (mounted) setState(() => _playingOriginalClip = false);
+    }
+  }
+
+  ValueListenable<AnkiPushState>? _activeAnkiStateListenable() =>
+      widget.ankiPushState ?? AnkiPushService.active.value?.state;
+
+  PhonePlayerCollectCapsuleKind _capsuleKindFromState(AnkiPushState st) {
+    return switch (st.availability) {
+      AnkiAvailability.available =>
+        (st.lastError != null && st.lastError!.isNotEmpty)
+            ? PhonePlayerCollectCapsuleKind.pushFailed
+            : PhonePlayerCollectCapsuleKind.pushed,
+      AnkiAvailability.notAuthorized =>
+        PhonePlayerCollectCapsuleKind.notAuthorized,
+      AnkiAvailability.notInstalled =>
+        PhonePlayerCollectCapsuleKind.notInstalled,
+      AnkiAvailability.needsSetup => PhonePlayerCollectCapsuleKind.needsSetup,
+      null => PhonePlayerCollectCapsuleKind.pushDeferred,
+    };
+  }
+
+  Future<PhonePlayerCollectCapsuleKind> _awaitPushOutcome(
+    _AnkiPushRoundObserver? observer,
+  ) async {
+    final listenable = _activeAnkiStateListenable();
+    if (listenable == null || observer == null) {
+      return PhonePlayerCollectCapsuleKind.savedLocal;
+    }
+    final initial = listenable.value;
+    if (initial.availability != null &&
+        initial.availability != AnkiAvailability.available) {
+      return _capsuleKindFromState(initial);
+    }
+    final completed = await observer.wait(widget.ankiPushOutcomeTimeout);
+    if (!completed) {
+      final latest = listenable.value;
+      if (latest.availability != null &&
+          latest.availability != AnkiAvailability.available) {
+        return _capsuleKindFromState(latest);
+      }
+      return PhonePlayerCollectCapsuleKind.pushDeferred;
+    }
+    return _capsuleKindFromState(listenable.value);
+  }
+
+  void _showCollectCapsule(String word, PhonePlayerCollectCapsuleKind kind) {
+    _collectCapsuleTimer?.cancel();
+    _collectCapsuleTimer = null;
+    setState(() {
+      _collectCapsuleWord = word;
+      _collectCapsuleKind = kind;
+    });
+    // Keep the "not authorized" capsule visible while the lookup card stays
+    // open so the user does not lose the "授权" action before tapping it.
+    if (kind == PhonePlayerCollectCapsuleKind.notAuthorized) return;
+    final duration = kind == PhonePlayerCollectCapsuleKind.needsSetup
+        ? const Duration(seconds: 4)
+        : widget.collectCapsuleDuration;
+    _collectCapsuleTimer = Timer(duration, () {
+      if (mounted) _clearCollectCapsule();
+    });
+  }
+
+  void _scheduleLookupFadeAndClose(int gen) {
+    _cancelCollectFade();
+    _collectFadeTimer = Timer(widget.collectFadeDelay, () {
+      if (!mounted || gen != _lookupGeneration || !_learning.state.hasLookupOpen) {
+        return;
+      }
+      setState(() => _lookupFadingOut = true);
+      _collectCloseTimer = Timer(const Duration(milliseconds: 320), () {
+        if (!mounted ||
+            gen != _lookupGeneration ||
+            !_learning.state.hasLookupOpen) {
+          return;
+        }
+        _closeLookup(resumeIfPausedByLookup: true);
+      });
+    });
+  }
+
+  Future<void> _handleCollectWord() async {
+    final st = _learning.state;
+    final word = st.selectedWord;
+    if (word == null || word.isEmpty || st.savingWord) return;
+    final gen = _lookupGeneration;
+    final wasSaved = _learning.isWordSaved(word, currentItemOnly: true);
+    await _learning.saveCurrentWord();
+    if (!mounted || gen != _lookupGeneration || !_learning.state.hasLookupOpen) {
+      return;
+    }
+    final nowSaved = _learning.isWordSaved(word, currentItemOnly: true);
+    if (wasSaved && !nowSaved) {
+      _cancelCollectFade();
+      _clearCollectCapsule();
+      return;
+    }
+    if (!nowSaved) return;
+    final listenable = _activeAnkiStateListenable();
+    final observer =
+        listenable != null ? _AnkiPushRoundObserver(listenable) : null;
+    try {
+      final kind = await _awaitPushOutcome(observer);
+      if (!mounted || gen != _lookupGeneration || !_learning.state.hasLookupOpen) {
+        return;
+      }
+      _showCollectCapsule(word, kind);
+      if (kind != PhonePlayerCollectCapsuleKind.notAuthorized) {
+        _scheduleLookupFadeAndClose(gen);
+      }
+    } finally {
+      observer?.dispose();
+    }
+  }
+
+  Future<void> _handleAuthorizeAnki() async {
+    final request =
+        widget.onRequestAnkiPermission ??
+        AnkiPushService.active.value?.requestPermission;
+    if (request == null) return;
+    final gen = _lookupGeneration;
+    final word = _collectCapsuleWord ?? _learning.state.selectedWord ?? '';
+    final listenable = _activeAnkiStateListenable();
+    final observer =
+        listenable != null ? _AnkiPushRoundObserver(listenable) : null;
+    try {
+      AnkiAvailability availability;
+      try {
+        availability = await request();
+      } catch (_) {
+        return;
+      }
+      if (!mounted || gen != _lookupGeneration || !_learning.state.hasLookupOpen) {
+        return;
+      }
+      if (availability == AnkiAvailability.available) {
+        final kind = await _awaitPushOutcome(observer);
+        if (!mounted ||
+            gen != _lookupGeneration ||
+            !_learning.state.hasLookupOpen) {
+          return;
+        }
+        if (word.isNotEmpty) {
+          _showCollectCapsule(word, kind);
+        } else {
+          _clearCollectCapsule();
+        }
+        if (kind != PhonePlayerCollectCapsuleKind.notAuthorized) {
+          _scheduleLookupFadeAndClose(gen);
+        }
+      } else if (availability == AnkiAvailability.needsSetup &&
+          word.isNotEmpty) {
+        _showCollectCapsule(word, PhonePlayerCollectCapsuleKind.needsSetup);
+      }
+    } finally {
+      observer?.dispose();
+    }
+  }
+
+  void _closeLookup({bool resumeIfPausedByLookup = true}) {
+    _lookupGeneration++;
+    _wasLookupOpen = false;
+    _pausedForLookupFromPlaying = false;
+    _cancelCollectFade();
+    if (_collectCapsuleKind == PhonePlayerCollectCapsuleKind.notAuthorized) {
+      _clearCollectCapsule(notify: false);
+    }
+    _clipCaptureSerial++;
+    _capturedClipBytes = null;
+    _capturedClipCueId = null;
+    _capturedClipEnd = null;
+    _playingOriginalClip = false;
+    unawaited(_clipAudioPlayer.stop());
+    _learning.closeLookup(resumeIfPausedByLookup: resumeIfPausedByLookup);
+    if (mounted) setState(() {});
+  }
+
+  PhonePlayerLookupCardData _buildLookupCardData(LearningState st) {
+    final word = st.selectedWord ?? '';
+    final res = st.wordResult;
+    final meaning = res == null
+        ? ''
+        : res.isFastLocal
+            ? [
+                res.contextMeaning,
+                res.commonMeaning,
+              ].where((m) => m.trim().isNotEmpty).toSet().join('\n')
+            : (res.contextMeaning.isNotEmpty
+                  ? res.contextMeaning
+                  : res.commonMeaning);
+    final examTags = res == null
+        ? const <String>[]
+        : [
+            for (final tag in ExamTag.values)
+              if (res.examTags.contains(tag)) tag.label,
+          ];
+    final aiContext = st.aiSupplement?.contextMeaning.trim() ?? '';
+    final cueTranslation = st.selectedCue?.translation?.trim() ?? '';
+    final nonLocalContext =
+        (res != null && !res.isFastLocal && res.commonMeaning.isNotEmpty)
+            ? res.contextMeaning.trim()
+            : '';
+    final sentenceMeaning = aiContext.isNotEmpty
+        ? aiContext
+        : (cueTranslation.isNotEmpty ? cueTranslation : nonLocalContext);
+    final aiNote = sentenceMeaning.isNotEmpty
+        ? ''
+        : (st.aiSupplementLoading
+              ? 'AI 补充中…'
+              : (st.aiSupplementNote?.trim() ?? ''));
+    final collected =
+        word.isNotEmpty && _learning.isWordSaved(word, currentItemOnly: true);
+
+    return PhonePlayerLookupCardData(
+      word: word,
+      phonetic: res?.phonetic ?? '',
+      partOfSpeech: res?.partOfSpeech ?? '',
+      meaning: meaning,
+      examTags: examTags,
+      sentenceMeaning: sentenceMeaning,
+      aiNote: aiNote,
+      loading: st.lookupLoading,
+      error: st.lookupError,
+      collected: collected,
+      saving: st.savingWord,
+      hasOriginalClip:
+          _capturedClipBytes != null && _capturedClipBytes!.isNotEmpty,
+      playingOriginalClip: _playingOriginalClip,
+      cardOpacity: _lookupFadingOut ? 0.45 : 1.0,
+    );
+  }
+
+  void _onFlowChanged() {
+    if (!mounted) return;
+    final replacement = _flow.takeReplacementTarget();
+    if (replacement != null) {
+      if (!_ensureMobilePlaybackPermitted()) return;
+      if (_permit.allowedOnceForSession) {
+        PhoneMobilePlaybackPermit.armPendingLaunchGrant(
+          replacement.itemId,
+          now: _now(),
+        );
+      }
+      final replaced =
+          EvPlayer.replaceActiveTarget(context, widget.session, replacement);
+      if (!replaced) {
+        Navigator.maybeOf(context)?.pop<PlayTarget>(replacement);
+      }
+      return;
+    }
+    _syncCreditsTimer();
+    _syncSystemPlaybackState();
+    if (_cellPillText != null && _cellPillBitrateUnknown) {
+      final bitrate = _resolveCurrentBitrateBps();
+      if (bitrate != null && bitrate > 0) {
+        _cellPillBitrateUnknown = false;
+        _cellPillText = formatMobileNetworkPillText(
+          policy: _mobilePolicy,
+          bitrateBps: bitrate,
+        );
+      }
+    }
+    setState(() {});
+  }
+
+  static bool _isBitmapSubtitleFormat(String? format) {
+    final f = format?.trim().toLowerCase() ?? '';
+    if (f.isEmpty) return false;
+    return f == 'pgs' ||
+        f == 'hdmv_pgs' ||
+        f == 'hdmv_pgs_subtitle' ||
+        f == 'pgssub' ||
+        f == 'dvdsub' ||
+        f == 'dvd_subtitle' ||
+        f == 'vobsub' ||
+        f == 'dvbsub' ||
+        f == 'dvb_subtitle' ||
+        f.contains('pgs') ||
+        f.contains('dvdsub') ||
+        f.contains('vobsub') ||
+        f.contains('dvbsub');
+  }
+
+  static bool _isSelectedTextSubtitle(
+    PlaybackSnapshot snap,
+    SubtitleSnapshot? sub,
+  ) {
+    final hasSec = (snap.secondarySubtitleId?.isNotEmpty ?? false) ||
+        (sub != null &&
+            sub.generation == snap.generation &&
+            sub.secondaryCues != null);
+    if (hasSec) return true;
+    final selId = snap.selectedSubtitleId;
+    if (selId == null || selId.isEmpty) return false;
+    final tr = snap.subtitleTracks.where((t) => t.id == selId).firstOrNull;
+    final fmt = tr?.format?.trim().toLowerCase() ?? '';
+    if (_isBitmapSubtitleFormat(fmt)) return false;
+    if (sub != null &&
+        sub.generation == snap.generation &&
+        sub.cues != null &&
+        (sub.selectedTrackId == null || sub.selectedTrackId == selId)) {
+      return true;
+    }
+    if (snap.liveNativeSubtitle?.isBitmap == false) return true;
+    return _kTextSubtitleFormats.contains(fmt) ||
+        fmt.contains('subrip') ||
+        fmt.contains('srt') ||
+        fmt.contains('vtt') ||
+        fmt.contains('ssa') ||
+        fmt.contains('ass') ||
+        fmt.contains('ttml') ||
+        fmt.startsWith('text/');
+  }
+
+  void _syncSubtitleCapture({bool forceReassert = false}) {
+    final sub = _tracks.state.subtitleSnapshot;
+    _customTextSubtitleActive = _isSelectedTextSubtitle(_snap, sub);
+    final trackChanged = _snap.selectedSubtitleId != _lastCapturedSubtitleId;
+    if (_customTextSubtitleActive == _captureActive &&
+        !forceReassert &&
+        !trackChanged) {
+      return;
+    }
+    final shouldReassert =
+        _customTextSubtitleActive && _captureActive && (forceReassert || trackChanged);
+    _captureActive = _customTextSubtitleActive;
+    _lastCapturedSubtitleId = _snap.selectedSubtitleId;
+    if (shouldReassert) {
+      unawaited(() async {
+        try {
+          await widget.session
+              .setLearningCapture(enabled: false, hideNative: false);
+        } catch (_) {}
+        if (!mounted || !_captureActive) return;
+        try {
+          await widget.session
+              .setLearningCapture(enabled: true, hideNative: true);
+        } catch (_) {}
+      }());
+    } else {
+      unawaited(
+        widget.session
+            .setLearningCapture(enabled: _captureActive, hideNative: _captureActive)
+            .catchError((_) {}),
+      );
+    }
+  }
+
+  void _syncCreditsTimer() {
+    final st = _flow.state;
+    if (!st.creditsActive || st.creditsHandled) {
+      _creditsTimer?.cancel();
+      _creditsTimer = null;
+      _activeCreditsRun = null;
+      _creditsElapsed = Duration.zero;
+      return;
+    }
+    if (_activeCreditsRun == st.creditsRun && _creditsTimer != null) return;
+    _creditsTimer?.cancel();
+    final run = st.creditsRun;
+    _activeCreditsRun = run;
+    _creditsElapsed = Duration.zero;
+    const step = Duration(milliseconds: 100);
+    final triggerAt =
+        PlayerFlowLogic.creditsCountdown + PlayerFlowLogic.creditsZeroGrace;
+    _creditsTimer = Timer.periodic(step, (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_flow.state.creditsRun != run ||
+          !_flow.state.creditsActive ||
+          _flow.state.creditsHandled) {
+        timer.cancel();
+        return;
+      }
+      _creditsElapsed += step;
+      if (_creditsElapsed >= triggerAt) {
+        timer.cancel();
+        _creditsTimer = null;
+        if (_ensureMobilePlaybackPermitted()) {
+          unawaited(_flow.creditsElapsed(run, _creditsElapsed));
+        }
+      }
+      setState(() {});
+    });
+  }
+
+  void _scheduleAutoHideIfNeeded() {
+    _autoHideTimer?.cancel();
+    _autoHideTimer = null;
+    if (!_controlsVisible ||
+        _locked ||
+        _scrubbing ||
+        _panel != _PhonePanelKind.none ||
+        _snap.phase != PlaybackPhase.playing) {
+      return;
+    }
+    _autoHideTimer = Timer(widget.controlsAutoHideDelay, () {
+      if (!mounted) return;
+      if (_panel == _PhonePanelKind.none &&
+          !_scrubbing &&
+          _snap.phase == PlaybackPhase.playing) {
+        setState(() => _controlsVisible = false);
+      }
+    });
+  }
+
+  void _touchControls() {
+    if (_locked) return;
+    if (!_controlsVisible) {
+      setState(() => _controlsVisible = true);
+    }
+    _scheduleAutoHideIfNeeded();
+  }
+
+  void _handleScreenTap() {
+    if (_scrubbing) return;
+    if (_panel != _PhonePanelKind.none) {
+      setState(() => _panel = _PhonePanelKind.none);
+      _scheduleAutoHideIfNeeded();
+      return;
+    }
+    if (_locked) {
+      setState(() => _lockHintVisible = !_lockHintVisible);
+      _lockHintTimer?.cancel();
+      if (_lockHintVisible) {
+        _lockHintTimer = Timer(const Duration(milliseconds: 2500), () {
+          if (mounted) setState(() => _lockHintVisible = false);
+        });
+      }
+      return;
+    }
+    setState(() => _controlsVisible = !_controlsVisible);
+    _scheduleAutoHideIfNeeded();
+  }
+
+  void _toggleLock(bool lock) {
+    _lockHintTimer?.cancel();
+    if (lock) {
+      _cancelScrub(notify: false);
+    }
+    setState(() {
+      _locked = lock;
+      _panel = _PhonePanelKind.none;
+      _controlsVisible = !lock;
+      _lockHintVisible = lock;
+    });
+    if (lock) {
+      _autoHideTimer?.cancel();
+      _lockHintTimer = Timer(const Duration(milliseconds: 2500), () {
+        if (mounted) setState(() => _lockHintVisible = false);
+      });
+    } else {
+      _scheduleAutoHideIfNeeded();
+    }
+  }
+
+  void _openPanel(_PhonePanelKind kind) {
+    _autoHideTimer?.cancel();
+    final nextPanel = _panel == kind ? _PhonePanelKind.none : kind;
+    if (nextPanel != _PhonePanelKind.none) {
+      _cancelScrub(notify: false);
+    }
+    setState(() {
+      _panel = nextPanel;
+      if (_panel != _PhonePanelKind.none) _controlsVisible = false;
+    });
+    if (_panel == _PhonePanelKind.none) {
+      _scheduleAutoHideIfNeeded();
+    }
+  }
+
+  void _showToast(String message) {
+    _toastTimer?.cancel();
+    setState(() => _toastMessage = message);
+    _toastTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _toastMessage = null);
+    });
+  }
+
+  void _exitPlayer() {
+    final nav = _playerNavigator ?? (mounted ? Navigator.maybeOf(context) : null);
+    final route = _playerRoute;
+    if (nav == null || !nav.mounted || route == null || !route.isActive) {
+      return;
+    }
+    var passedPlayer = false;
+    nav.popUntil((r) {
+      if (passedPlayer) return true;
+      if (identical(r, route)) {
+        passedPlayer = true;
+        return false;
+      }
+      return false;
+    });
+  }
+
+  bool _handleBack() {
+    if (_wifiAskOpen) {
+      setState(() => _wifiAskOpen = false);
+      _exitPlayer();
+      return true;
+    }
+    if (_learning.state.hasLookupOpen) {
+      _closeLookup(resumeIfPausedByLookup: true);
+      return true;
+    }
+    if (_panel != _PhonePanelKind.none) {
+      setState(() => _panel = _PhonePanelKind.none);
+      _scheduleAutoHideIfNeeded();
+      return true;
+    }
+    if (_locked) {
+      setState(() => _lockHintVisible = true);
+      _lockHintTimer?.cancel();
+      _lockHintTimer = Timer(const Duration(milliseconds: 2500), () {
+        if (mounted) setState(() => _lockHintVisible = false);
+      });
+      return true;
+    }
+    _exitPlayer();
+    return true;
+  }
+
+  void _handleTapSeek(Duration pos) {
+    _touchControls();
+    unawaited(widget.session.seek(pos));
+  }
+
+  int _beginScrub(Duration pos) {
+    final serial = ++_scrubSerial;
+    _activeScrubSerial = serial;
+    _autoHideTimer?.cancel();
+    setState(() {
+      _scrubbing = true;
+      _scrubOrigin = _snap.position;
+      _scrubTarget = pos;
+      _gestureHud = const PhonePlayerGestureHudState();
+    });
+    _requestThumbnail(pos, force: true);
+    return serial;
+  }
+
+  void _updateScrub(Duration pos, int? serial) {
+    if (!_scrubbing || serial == null || serial != _activeScrubSerial) return;
+    setState(() => _scrubTarget = pos);
+    _requestThumbnail(pos);
+  }
+
+  void _endScrub(Duration pos, int? serial) {
+    if (!_scrubbing || serial == null || serial != _activeScrubSerial) return;
+    _activeScrubSerial = null;
+    setState(() {
+      _scrubbing = false;
+      _scrubOrigin = Duration.zero;
+      _scrubTarget = Duration.zero;
+      _scrubThumb = null;
+    });
+    unawaited(widget.session.seek(pos));
+    _scheduleAutoHideIfNeeded();
+  }
+
+  /// Cancels any active scrub without seeking and invalidates stale gesture
+  /// callbacks via the scrub serial token.
+  void _cancelScrub({bool notify = true}) {
+    if (!_scrubbing && _activeScrubSerial == null) return;
+    _scrubSerial++;
+    _activeScrubSerial = null;
+    _barScrubSerial = null;
+    _gestureScrubSerial = null;
+    _thumbRequestSerial++;
+    void clear() {
+      _scrubbing = false;
+      _scrubOrigin = Duration.zero;
+      _scrubTarget = Duration.zero;
+      _scrubThumb = null;
+    }
+    if (notify && mounted) {
+      setState(clear);
+    } else {
+      clear();
+    }
+  }
+
+  void _requestThumbnail(Duration pos, {bool force = false}) {
+    final now = DateTime.now();
+    if (!force && now.difference(_lastThumbFetch).inMilliseconds < 120) return;
+    _lastThumbFetch = now;
+    final serial = ++_thumbRequestSerial;
+    unawaited(
+      widget.session.thumbnailAt(pos).then((frame) {
+        if (!mounted || !_scrubbing || serial != _thumbRequestSerial) return;
+        if (frame != null) {
+          setState(() => _scrubThumb = frame.image.image);
+        }
+      }).catchError((_) {}),
+    );
+  }
+
+  String _titleText() {
+    final item = _snap.item;
+    if (item == null) return '正在播放';
+    if (item.kind == MediaKind.episode &&
+        item.seriesName != null &&
+        item.seriesName!.isNotEmpty) {
+      return item.seriesName!;
+    }
+    return item.title.isNotEmpty ? item.title : '正在播放';
+  }
+
+  String? _subtitleText() {
+    final item = _snap.item;
+    if (item == null) return null;
+    if (item.kind == MediaKind.episode) {
+      final parts = <String>[];
+      if (item.seasonNumber != null && item.episodeNumber != null) {
+        parts.add('第 ${item.seasonNumber} 季第 ${item.episodeNumber} 集');
+      } else if (item.episodeNumber != null) {
+        parts.add('第 ${item.episodeNumber} 集');
+      }
+      if (item.title.isNotEmpty) parts.add(item.title);
+      return parts.isEmpty ? null : parts.join(' · ');
+    }
+    return item.year != null ? '${item.year}' : null;
+  }
+
+  int? _bufferPercent() {
+    final dur = _snap.duration;
+    if (dur == null || dur.inMilliseconds <= 0) return null;
+    if (!_hasFirstFrame) {
+      final frac = (_snap.bufferedUntil.inMilliseconds /
+              math.min(dur.inMilliseconds, 15000))
+          .clamp(0.0, 0.99);
+      return (frac * 100).round();
+    }
+    final ahead = _snap.bufferedUntil - _snap.position;
+    if (ahead <= Duration.zero) return 0;
+    return ((ahead.inMilliseconds / 5000).clamp(0.0, 0.99) * 100).round();
+  }
+
+  String _subtitleSourceMeta(PlayerTrackRow row) {
+    final track = row.track;
+    final fmt = (track.format ?? '').trim().toUpperCase();
+    final sourceText = switch (track.source) {
+      PlaybackTrackSource.nas =>
+        fmt.isNotEmpty ? 'NAS · 同目录 ${fmt.toLowerCase()}' : 'NAS · 同目录',
+      PlaybackTrackSource.embedded => fmt.isNotEmpty ? '内嵌 · $fmt' : '内嵌',
+      PlaybackTrackSource.embyExternal =>
+        fmt.isNotEmpty ? 'Emby · 外挂 $fmt' : 'Emby · 外挂',
+      PlaybackTrackSource.online => fmt.isNotEmpty ? '在线 · $fmt' : '在线字幕',
+      PlaybackTrackSource.ai => 'AI 生成',
+    };
+    final save = row.subtitleState?.save;
+    if (save == SubtitleSaveState.saving) return '$sourceText · 正在保存到 NAS';
+    if (save == SubtitleSaveState.failed) {
+      return row.subtitleState?.failure?.reason ?? '$sourceText · 保存失败';
+    }
+    return sourceText;
+  }
+
+  String _audioMeta(PlayerTrackRow row) {
+    final t = row.track;
+    final parts = <String>[
+      if (t.format != null && t.format!.isNotEmpty) t.format!.toUpperCase(),
+      if (t.layout != null && t.layout!.isNotEmpty) t.layout!,
+      if (row.role != null && row.role!.isNotEmpty) row.role!,
+    ];
+    return parts.join(' · ');
+  }
+
+  PhoneAiSubtitleRowData? _buildAiRowData(PlayerTracksState st) {
+    if (!st.hasSubtitlePanel) return null;
+    final ai = st.ai;
+    final hasTranslation = st.translationTracks.isNotEmpty;
+    if (!hasTranslation && !st.supportsLocalAsr && ai == null) return null;
+
+    final startOp = st.operation(TrackAction.startAi);
+    final transOp = st.operation(TrackAction.translate);
+    final cancelOp = st.operation(TrackAction.cancelAi);
+
+    if (st.aiActive) {
+      final cov = ai?.coverageEnd;
+      final progress = switch (ai?.state) {
+        AiRunState.preparing => '正在准备 AI 字幕…',
+        AiRunState.catchingUp => '正在追赶当前播放位置…',
+        AiRunState.generating =>
+          cov != null ? '正在生成 · 已覆盖 ${formatPlayerTime(cov)}' : '正在生成 AI 字幕…',
+        _ => '正在处理…',
+      };
+      return PhoneAiSubtitleRowData(
+        title: 'AI 中文',
+        subtitle: progress,
+        actionLabel: cancelOp.pending ? '取消中' : '取消',
+        active: true,
+      );
+    }
+    if (transOp.pending) {
+      return const PhoneAiSubtitleRowData(
+        title: 'AI 中文',
+        subtitle: '正在翻译外语字幕…',
+        active: true,
+      );
+    }
+    if (startOp.pending) {
+      return const PhoneAiSubtitleRowData(
+        title: 'AI 中文',
+        subtitle: '正在启动 AI 字幕…',
+        active: true,
+      );
+    }
+    if (transOp.error != null) {
+      return PhoneAiSubtitleRowData(
+        title: 'AI 中文',
+        subtitle: formatShortAiError(transOp.error!),
+        actionLabel: '重试',
+        failed: true,
+      );
+    }
+    if (startOp.error != null) {
+      return PhoneAiSubtitleRowData(
+        title: 'AI 中文',
+        subtitle: formatShortAiError(startOp.error!),
+        actionLabel: '重试',
+        failed: true,
+      );
+    }
+    if (ai?.state == AiRunState.failed) {
+      return PhoneAiSubtitleRowData(
+        title: 'AI 中文',
+        subtitle: formatShortAiError(ai?.failure?.reason ?? 'AI 字幕生成失败'),
+        actionLabel: '重试',
+        failed: true,
+      );
+    }
+    if (hasTranslation) {
+      final targetTrack = st.translationTracks
+              .where((t) => t.id == st.translateTargetId)
+              .firstOrNull ??
+          st.translationTracks.first;
+      final srcLang = formatChineseSubtitleLanguage(
+        trackLanguage(targetTrack.language, targetTrack.name).title,
+      );
+      return PhoneAiSubtitleRowData(
+        title: 'AI 中文',
+        subtitle: '由$srcLang翻译',
+        actionLabel: '翻译',
+      );
+    }
+    return PhoneAiSubtitleRowData(
+      title: 'AI 中文',
+      subtitle: '由${st.sourceAudioLanguage}听写生成',
+      actionLabel: '生成',
+    );
+  }
+
+  void _handleAiRowTap() {
+    final st = _tracks.state;
+    if (st.aiActive) {
+      unawaited(_tracks.cancelAi());
+      return;
+    }
+    if (st.translationTracks.isNotEmpty) {
+      unawaited(_tracks.translate());
+    } else if (st.supportsLocalAsr) {
+      unawaited(_tracks.startAi());
+    } else {
+      unawaited(_tracks.translate());
+    }
+  }
+
+  String _overlayLabel(PlayerTracksState st) {
+    final secId = st.secondarySubtitleId;
+    if (secId != null) {
+      final hit =
+          st.subtitleRows.where((r) => r.track.id == secId).firstOrNull;
+      if (hit != null) {
+        return '叠加 ${formatChineseSubtitleLanguage(hit.title.baseTitle)}';
+      }
+    }
+    final cand = _pickSecondaryCandidate(st);
+    if (cand != null) {
+      return '叠加 ${formatChineseSubtitleLanguage(cand.title.baseTitle)}';
+    }
+    return '叠加 ${formatChineseSubtitleLanguage(st.sourceAudioLanguage)}';
+  }
+
+  PlayerTrackRow? _pickSecondaryCandidate(PlayerTracksState st) {
+    final candidates = [
+      for (final r in st.subtitleRows)
+        if (r.canSelectSecondary && r.track.id != st.selectedSubtitleId) r,
+      for (final r in st.secondaryMenuRows)
+        if (r.track.id != st.selectedSubtitleId) r,
+    ];
+    if (candidates.isEmpty) return null;
+    // Prefer non-forced English, then any non-forced track, then fallback.
+    final nonForced = candidates.where((r) => !r.track.isForced).toList();
+    final pool = nonForced.isNotEmpty ? nonForced : candidates;
+    final en = pool.where((r) {
+      final code = trackLanguage(r.track.language, r.track.name).code;
+      return code == 'en';
+    }).firstOrNull;
+    return en ?? pool.first;
+  }
+
+  void _handleToggleOverlay(bool enable) {
+    if (!enable) {
+      unawaited(_tracks.selectSecondarySubtitle(null));
+      return;
+    }
+    final cand = _pickSecondaryCandidate(_tracks.state);
+    if (cand != null) {
+      unawaited(_tracks.selectSecondarySubtitle(cand.track.id));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tracksState = _tracks.state;
+    final flowState = _flow.state;
+    final learningState = _learning.state;
+    final duration = _snap.duration ?? Duration.zero;
+    final title = _titleText();
+    final subtitle = _subtitleText();
+    final backdrop = resolveBackdropProvider(widget.art) ??
+        resolveBackdropProvider(_snap.item?.art) ??
+        resolveBackdropProvider(flowState.detail?.card.art);
+    final isFailed = !_sessionClosedForWifiAsk && _snap.phase == PlaybackPhase.failed;
+    final isBuffering = !_sessionClosedForWifiAsk &&
+        (_snap.phase == PlaybackPhase.preparing ||
+            _snap.phase == PlaybackPhase.opening ||
+            _snap.phase == PlaybackPhase.buffering);
+    final panelOpen = _panel != _PhonePanelKind.none;
+    final lookupOpen = learningState.hasLookupOpen &&
+        !_inPip &&
+        !isFailed &&
+        _snap.phase != PlaybackPhase.ended &&
+        !_sessionClosedForWifiAsk &&
+        !_wifiAskOpen;
+
+    final showSkipIntro = flowState.showSkipIntro(
+      openingDone: _hasFirstFrame,
+      blocked: _locked || panelOpen || lookupOpen || _scrubbing || isFailed,
+    );
+    final showCreditsNext = flowState.creditsActive &&
+        !flowState.creditsHandled &&
+        !_locked &&
+        !panelOpen &&
+        !lookupOpen &&
+        !_scrubbing &&
+        !isFailed;
+    final creditsSecondsLeft =
+        (PlayerFlowLogic.creditsCountdown.inSeconds - _creditsElapsed.inSeconds)
+            .clamp(0, PlayerFlowLogic.creditsCountdown.inSeconds);
+    final creditsProgress = (_creditsElapsed.inMilliseconds /
+            PlayerFlowLogic.creditsCountdown.inMilliseconds)
+        .clamp(0.0, 1.0);
+
+    final subTexts = PhonePlayerSubtitleLayer.resolveTexts(
+      playback: _snap,
+      subtitleSnapshot: tracksState.subtitleSnapshot,
+      customTextActive: _customTextSubtitleActive,
+    );
+    final activeLearningCue =
+        (widget.services.learning != null && learningState.enabled)
+            ? (lookupOpen
+                  ? (learningState.selectedCue ?? learningState.displayCue)
+                  : learningState.displayCue)
+            : null;
+    final useLearningCue = activeLearningCue != null &&
+        activeLearningCue.foreignText.trim().isNotEmpty;
+    final subtitlePrimary =
+        useLearningCue ? activeLearningCue.foreignText.trim() : subTexts.primary;
+    final learningTranslation = activeLearningCue?.translation?.trim();
+    final subtitleSecondary = useLearningCue
+        ? ((learningTranslation != null && learningTranslation.isNotEmpty)
+              ? learningTranslation
+              : (subTexts.secondary != null &&
+                        subTexts.secondary != subtitlePrimary
+                    ? subTexts.secondary
+                    : null))
+        : subTexts.secondary;
+    final canTapSubtitleWords = useLearningCue &&
+        !_inPip &&
+        !_locked &&
+        !panelOpen &&
+        !_scrubbing &&
+        !isFailed &&
+        !_wifiAskOpen;
+
+    final detail = flowState.detail;
+    final versions = detail?.versions ?? const <MediaVersion>[];
+    final resolvedVersionId = detail != null
+        ? (_flow.resolveVersion(detail)?.id ??
+            flowState.rememberedVersionId ??
+            _snap.mediaSourceId)
+        : (flowState.rememberedVersionId ?? _snap.mediaSourceId);
+
+    return PopScope(
+      canPop: _panel == _PhonePanelKind.none &&
+          !lookupOpen &&
+          !_locked &&
+          !_wifiAskOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleBack();
+      },
+      child: EvThemeScope(
+        themeMode: ThemeMode.cinema,
+        child: PhoneSystemUiRegion(
+          hasDarkTopBackdrop: true,
+          child: ColoredBox(
+            key: const Key('phone_player_page'),
+            color: const Color(0xFF000000),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // 1. Video surface (unmounted when session closed for Wi-Fi ask so
+              // native Media3VideoView & MediaSession tear down immediately,
+              // replaced by the U3-loading blurred episode backdrop + dark scrim)
+              Positioned.fill(
+                child: _sessionClosedForWifiAsk
+                    ? PhonePlayerBlurredBackdrop(
+                        key: const Key('phone_wifi_ask_backdrop'),
+                        backdrop: backdrop,
+                        dimAlpha: 0.55,
+                      )
+                    : widget.session.videoSurface(
+                        key: const Key('phone_player_video_surface'),
+                      ),
+              ),
+
+              // 2. Lookup backdrop dim & tap-outside-to-close scrim (below subtitles & lookup card)
+              if (lookupOpen)
+                Positioned.fill(
+                  child: GestureDetector(
+                    key: const Key('phone_lookup_dismiss_scrim'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _closeLookup(resumeIfPausedByLookup: true),
+                    child: const Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.30)),
+                        PhonePlayerScrim(opacity: 0.5),
+                      ],
+                    ),
+                  ),
+                ),
+
+              // 3. Touch gesture layer (disabled while lookup card is open)
+              if (!_inPip && !isFailed && !lookupOpen)
+                Positioned.fill(
+                  key: const Key('phone_player_gesture_slot'),
+                  child: PhonePlayerGestureLayer(
+                    locked: _locked,
+                    scrubbing: _scrubbing,
+                    currentPosition: _snap.position,
+                    duration: duration,
+                    currentVolume: _volume,
+                    currentBrightness: _brightness,
+                    onTap: _handleScreenTap,
+                    onSeekBy: (delta) => unawaited(widget.session.seekBy(delta)),
+                    onScrubStart: (pos) => _gestureScrubSerial = _beginScrub(pos),
+                    onScrubUpdate: (pos) =>
+                        _updateScrub(pos, _gestureScrubSerial),
+                    onScrubEnd: (pos) {
+                      final id = _gestureScrubSerial;
+                      _gestureScrubSerial = null;
+                      _endScrub(pos, id);
+                    },
+                    onScrubCancel: _cancelScrub,
+                    onVolumeChanged: (v) {
+                      _volume = v;
+                      unawaited(widget.platformBridge.setVolume(v));
+                    },
+                    onBrightnessChanged: (b) {
+                      _brightness = b;
+                      unawaited(widget.platformBridge.setBrightness(b));
+                    },
+                    onHudChanged: (hud) => setState(() => _gestureHud = hud),
+                  ),
+                ),
+
+              // 4. Subtitle text layer (above gesture layer & lookup scrim so
+              // foreign words can be tapped directly; still shown compact in PiP)
+              if (!isFailed && !_sessionClosedForWifiAsk && !_scrubbing && _hasFirstFrame)
+                PhonePlayerSubtitleLayer(
+                  primaryText: subtitlePrimary,
+                  secondaryText: subtitleSecondary,
+                  panelOpen: !_inPip && panelOpen,
+                  lookupOpen: lookupOpen,
+                  controlsVisible: !_inPip &&
+                      _controlsVisible &&
+                      !_locked &&
+                      !panelOpen &&
+                      !lookupOpen &&
+                      !_wifiAskOpen &&
+                      !isFailed &&
+                      (!isBuffering || _scrubbing),
+                  compactPip: _inPip,
+                  interactiveWords: canTapSubtitleWords,
+                  highlightedWord: lookupOpen ? learningState.selectedWord : null,
+                  onWordTap: canTapSubtitleWords
+                      ? (w) => _handleTapSubtitleWord(w, activeLearningCue)
+                      : null,
+                ),
+
+              // Everything below is hidden while in PiP window.
+              if (!_inPip) ...[
+                // 5. Gesture HUD (double-tap arc, volume/brightness bar)
+                if (!isFailed && !_scrubbing && !lookupOpen)
+                  Positioned.fill(
+                    child: PhonePlayerGestureHud(state: _gestureHud),
+                  ),
+
+                // 6. Buffering / loading overlay
+                if (isBuffering && !isFailed && !_scrubbing)
+                  Positioned.fill(
+                    child: PhonePlayerLoadingOverlay(
+                      title: title,
+                      subtitle: subtitle,
+                      bufferPercent: _bufferPercent(),
+                      backdrop: backdrop,
+                      showBackdrop: !_hasFirstFrame,
+                      onBack: _exitPlayer,
+                    ),
+                  ),
+
+                // 7. Controls overlay (hidden while lookup card is open)
+                if (_controlsVisible &&
+                    !_locked &&
+                    !panelOpen &&
+                    !lookupOpen &&
+                    !_wifiAskOpen &&
+                    !isFailed &&
+                    (!isBuffering || _scrubbing) &&
+                    _hasFirstFrame)
+                  Positioned.fill(
+                    key: const Key('phone_player_controls_slot'),
+                    child: IgnorePointer(
+                      ignoring: _scrubbing,
+                      child: Opacity(
+                        opacity: _scrubbing ? 0.0 : 1.0,
+                        child: PhonePlayerControlsOverlay(
+                          title: title,
+                          subtitle: subtitle,
+                          isPlaying: _nativeNetworkWaiting || _snap.phase == PlaybackPhase.playing,
+                          position: _snap.position,
+                          duration: duration,
+                          bufferedUntil: _snap.bufferedUntil,
+                          playbackSpeed: _snap.playbackSpeed,
+                          introRange: _snap.introRange,
+                          showSkipIntro: showSkipIntro,
+                          showCreditsNext: showCreditsNext,
+                          creditsSecondsLeft: creditsSecondsLeft,
+                          creditsProgress: creditsProgress,
+                          onBack: _exitPlayer,
+                          onSubtitles: () => _openPanel(_PhonePanelKind.subtitles),
+                          onAudio: () => _openPanel(_PhonePanelKind.audio),
+                          onPip: () => unawaited(_enterPipManually()),
+                          onLock: () => _toggleLock(true),
+                          onMore: () => _openPanel(_PhonePanelKind.more),
+                          onTogglePlayPause: () {
+                            _touchControls();
+                            _togglePlaybackIntent();
+                          },
+                          onSeekBack10: () {
+                            _touchControls();
+                            unawaited(
+                              widget.session.seekBy(const Duration(seconds: -10)),
+                            );
+                          },
+                          onSeekForward10: () {
+                            _touchControls();
+                            unawaited(
+                              widget.session.seekBy(const Duration(seconds: 10)),
+                            );
+                          },
+                          onSpeedTap: () => _openPanel(_PhonePanelKind.speed),
+                          onSkipIntro: () => unawaited(_flow.skipIntro()),
+                          onPlayNext: () {
+                            if (!_ensureMobilePlaybackPermitted()) return;
+                            unawaited(
+                              _flow.playNext(creditsRun: flowState.creditsRun),
+                            );
+                          },
+                          onDismissCredits: () => unawaited(
+                            _flow.dismissCreditsPrompt(
+                              creditsRun: flowState.creditsRun,
+                            ),
+                          ),
+                          onTapSeek: _handleTapSeek,
+                          onScrubStart: (pos) => _barScrubSerial = _beginScrub(pos),
+                          onScrubUpdate: (pos) =>
+                              _updateScrub(pos, _barScrubSerial),
+                          onScrubEnd: (pos) {
+                            final id = _barScrubSerial;
+                            _barScrubSerial = null;
+                            _endScrub(pos, id);
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+
+                // 7. Floating skip-intro / next-episode pill when controls are hidden
+                if (!_controlsVisible && !_wifiAskOpen && !isFailed && !isBuffering)
+                  PhonePlayerFloatingPrompt(
+                    showSkipIntro: showSkipIntro,
+                    showCreditsNext: showCreditsNext,
+                    creditsSecondsLeft: creditsSecondsLeft,
+                    creditsProgress: creditsProgress,
+                    onSkipIntro: () => unawaited(_flow.skipIntro()),
+                    onPlayNext: () {
+                      if (!_ensureMobilePlaybackPermitted()) return;
+                      unawaited(
+                        _flow.playNext(creditsRun: flowState.creditsRun),
+                      );
+                    },
+                    onDismissCredits: () => unawaited(
+                      _flow.dismissCreditsPrompt(
+                        creditsRun: flowState.creditsRun,
+                      ),
+                    ),
+                  ),
+
+                // 8. Scrubbing overlay (U3-seek)
+                if (_scrubbing && !isFailed)
+                  Positioned.fill(
+                    child: PhonePlayerSeekOverlay(
+                      title: title,
+                      subtitle: subtitle,
+                      targetPosition: _scrubTarget,
+                      delta: _scrubTarget - _scrubOrigin,
+                      duration: duration,
+                      bufferedUntil: _snap.bufferedUntil,
+                      introRange: _snap.introRange,
+                      thumbnail: _scrubThumb,
+                      onBack: _exitPlayer,
+                    ),
+                  ),
+
+                // 9. Lock-screen unlock button
+                if (_locked && !isFailed)
+                  PhonePlayerLockOverlay(
+                    visible: _lockHintVisible,
+                    onUnlock: () => _toggleLock(false),
+                  ),
+
+                // 10. Right-side panels (Tracks / More / Speed)
+                if (panelOpen && !isFailed) ...[
+                  // Dim & tap-to-dismiss scrim
+                  Positioned.fill(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onTap: () {
+                        setState(() => _panel = _PhonePanelKind.none);
+                        _scheduleAutoHideIfNeeded();
+                      },
+                      child: const ColoredBox(
+                        color: Color.fromRGBO(0, 0, 0, 0.35),
+                      ),
+                    ),
+                  ),
+                  if (_panel == _PhonePanelKind.subtitles ||
+                      _panel == _PhonePanelKind.audio)
+                    PhonePlayerTracksPanel(
+                      initialTab: _panel == _PhonePanelKind.audio
+                          ? PhoneTracksTab.audio
+                          : PhoneTracksTab.subtitles,
+                      subtitlesOff: tracksState.subtitlesOff,
+                      subtitleRows: [
+                        for (final row in tracksState.subtitleRows)
+                          PhoneTrackRowData(
+                            id: row.track.id,
+                            title: row.title.semanticLabel,
+                            meta: _subtitleSourceMeta(row),
+                            selected: row.selected,
+                            isAi: row.track.source == PlaybackTrackSource.ai,
+                            saveFailed:
+                                row.subtitleState?.save == SubtitleSaveState.failed,
+                          ),
+                      ],
+                      audioRows: [
+                        for (final row in tracksState.audioRows)
+                          PhoneTrackRowData(
+                            id: row.track.id,
+                            title: row.title.semanticLabel,
+                            meta: _audioMeta(row),
+                            selected: row.selected,
+                          ),
+                      ],
+                      aiRow: _isOffline ? null : _buildAiRowData(tracksState),
+                      showOverlayToggle: tracksState.canOverlay ||
+                          !tracksState.secondaryOff,
+                      overlayEnabled: !tracksState.secondaryOff,
+                      overlayLabel: _overlayLabel(tracksState),
+                      showSearchEntry: !_isOffline && tracksState.hasSubtitlePanel,
+                      offline: _isOffline,
+                      defaultSearchQuery: tracksState.defaultQuery,
+                      searchPending:
+                          tracksState.operation(TrackAction.search).pending,
+                      searchError:
+                          tracksState.operation(TrackAction.search).error,
+                      searchGroups: tracksState.searchGroups,
+                      useCandidatePending:
+                          tracksState.operation(TrackAction.useCandidate).pending,
+                      useCandidateError:
+                          tracksState.operation(TrackAction.useCandidate).error,
+                      noticeMessage: tracksState.subtitleSelectionNotice?.message,
+                      onSelectSubtitle: (id) =>
+                          unawaited(_tracks.selectSubtitle(id)),
+                      onSelectAudio: (id) => unawaited(_tracks.selectAudio(id)),
+                      onToggleOverlay: _handleToggleOverlay,
+                      onAiTap: _handleAiRowTap,
+                      onRetrySave: (id) => unawaited(_tracks.retrySave(id)),
+                      onSearch: (q) => unawaited(_tracks.search(q)),
+                      onUseCandidate: (c) => unawaited(_tracks.useCandidate(c)),
+                    )
+                  else
+                    PhonePlayerMorePanel(
+                      initialSection: _panel == _PhonePanelKind.speed
+                          ? PhoneMoreSection.speed
+                          : PhoneMoreSection.menu,
+                      currentItemId: flowState.itemId,
+                      playbackSpeed: _snap.playbackSpeed,
+                      hasEpisodes: flowState.hasEpisodes,
+                      seasons: flowState.seasons,
+                      seasonIndex: flowState.seasonIndex,
+                      episodes: flowState.episodes,
+                      loadingEpisodes: flowState.loadingEpisodes,
+                      episodesError: flowState.episodesError,
+                      chapters: flowState.chapters,
+                      activeChapterIndex: flowState.activeChapterIndex,
+                      people: flowState.people,
+                      loadingPeople: flowState.loadingPeople,
+                      peopleError: flowState.peopleError,
+                      selectedPerson: flowState.person,
+                      personDetail: flowState.personDetail,
+                      loadingPerson: flowState.loadingPerson,
+                      personError: flowState.personError,
+                      versions: versions,
+                      selectedVersionId: resolvedVersionId,
+                      offline: _isOffline,
+                      onLoadEpisodes: () => unawaited(_flow.loadEpisodes()),
+                      onSelectSeason: (i) => unawaited(_flow.selectSeason(i)),
+                      onPlayEpisode: (ep) {
+                        setState(() => _panel = _PhonePanelKind.none);
+                        if (!_ensureMobilePlaybackPermitted()) return;
+                        unawaited(_flow.playEpisode(ep));
+                      },
+                      onSeekChapter: (ch) {
+                        setState(() => _panel = _PhonePanelKind.none);
+                        unawaited(_flow.seekChapter(ch));
+                      },
+                      onLoadCast: () => unawaited(_flow.loadCast()),
+                      onLoadPerson: (p) => unawaited(_flow.loadPerson(p)),
+                      onClosePerson: _flow.closePerson,
+                      onPlayPersonWork: (w) {
+                        if (!_ensureMobilePlaybackPermitted()) return;
+                        unawaited(_flow.playPersonWork(w));
+                      },
+                      onSelectSpeed: (s) {
+                        setState(() => _panel = _PhonePanelKind.none);
+                        unawaited(widget.session.setPlaybackSpeed(s));
+                        _scheduleAutoHideIfNeeded();
+                      },
+                      onFromBeginning: () {
+                        setState(() => _panel = _PhonePanelKind.none);
+                        unawaited(widget.session.seek(Duration.zero));
+                        _scheduleAutoHideIfNeeded();
+                      },
+                      onSelectVersion: (v) {
+                        setState(() => _panel = _PhonePanelKind.none);
+                        if (!_ensureMobilePlaybackPermitted()) return;
+                        unawaited(_flow.rememberVersion(v));
+                        final next = PlayerFlowLogic.resumeTarget(
+                          _snap.target,
+                          mediaSourceId: v.id,
+                        );
+                        if (_permit.allowedOnceForSession) {
+                          PhoneMobilePlaybackPermit.armPendingLaunchGrant(
+                            next.itemId,
+                            now: _now(),
+                          );
+                        }
+                        final replaced = EvPlayer.replaceActiveTarget(
+                          context,
+                          widget.session,
+                          next,
+                        );
+                        if (!replaced) {
+                          Navigator.maybeOf(context)?.pop<PlayTarget>(next);
+                        }
+                      },
+                    ),
+                ],
+
+                // 11. Error overlay (U3-error)
+                if (isFailed)
+                  Positioned.fill(
+                    child: PhonePlayerErrorOverlay(
+                      title: title,
+                      subtitle: subtitle,
+                      reason: _snap.failure?.reason ?? '无法播放此视频，请稍后重试',
+                      backdrop: backdrop,
+                      onRetry: () => unawaited(widget.session.retryOpen()),
+                      onBack: _exitPlayer,
+                    ),
+                  ),
+
+                // 12. Mobile-network reminder pill (U6-cell-pill)
+                // Hidden while the Wi-Fi-only ask sheet is open (the sheet itself
+                // shows the same network + traffic info and avoids overlapping).
+                if (_cellPillText != null && !isFailed && !_wifiAskOpen)
+                  Positioned(
+                    top: 20,
+                    left: 20,
+                    right: 20,
+                    child: Center(
+                      child: PhoneCellPill(
+                        text: _cellPillText!,
+                        onChangePolicy: () =>
+                            unawaited(_openMobileNetSettingsFromPlayer()),
+                      ),
+                    ),
+                  ),
+
+                // 13. Mid-playback Wi-Fi-only switch prompt (U6-wifi-only)
+                if (_wifiAskOpen && !isFailed)
+                  Positioned.fill(
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 390),
+                        child: PhonePlayerGlass(
+                          borderRadius: 24,
+                          color: const Color.fromRGBO(30, 30, 35, 0.90),
+                          padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+                          child: PhoneWifiAskSheetContent(
+                            data: PhoneWifiAskSheetData(
+                              playAnywayLabel: formatWifiOnlyPlayAnywayLabel(
+                                _resolveCurrentBitrateBps(),
+                              ),
+                            ),
+                            onPlayAnyway: _handleWifiAskPlayAnyway,
+                            onQueueDownload: () =>
+                                unawaited(_handleWifiAskQueueDownload()),
+                            onCancel: _handleWifiAskCancel,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                // 12. Word lookup overlay (U7-lookup / U7-collected / U7-denied)
+                if (lookupOpen) ...[
+                  if (_collectCapsuleWord == null)
+                    const PhonePlayerPausedHud(),
+                  PhonePlayerLookupCard(
+                    data: _buildLookupCardData(learningState),
+                    onSpeak: () {
+                      final word = learningState.selectedWord;
+                      if (word != null && word.isNotEmpty) {
+                        unawaited(_learning.speak(word));
+                      }
+                    },
+                    onCollect: () => unawaited(_handleCollectWord()),
+                    onPlayOriginalClip: (_capturedClipBytes != null &&
+                            _capturedClipBytes!.isNotEmpty)
+                        ? () => unawaited(_handlePlayOriginalClip())
+                        : null,
+                  ),
+                ],
+
+                // 13. Collect result capsule (persists briefly after lookup closes)
+                if (_collectCapsuleWord != null &&
+                    _collectCapsuleKind != null &&
+                    !isFailed &&
+                    !_wifiAskOpen)
+                  PhonePlayerCollectCapsule(
+                    word: _collectCapsuleWord!,
+                    kind: _collectCapsuleKind!,
+                    rightInset: lookupOpen ? 372 : 0,
+                    onAuthorize: () => unawaited(_handleAuthorizeAnki()),
+                  ),
+
+                // 14. Transient toast (action feedback)
+                if ((_nativeNetworkWaiting && !_wifiAskOpen) || _toastMessage != null)
+                  Positioned(
+                    top: _cellPillText != null ? 76 : 20,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: IgnorePointer(
+                        child: PhonePlayerGlass(
+                          height: 44,
+                          borderRadius: 22,
+                          color: const Color.fromRGBO(28, 28, 33, 0.76),
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          child: Center(
+                            child: Text(
+                              _nativeNetworkWaiting ? '等待网络' : _toastMessage!,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                color: Color(0xFFF5F5F7),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Observes one AnkiDroid push round from [AnkiPushService.state] so the
+/// collect capsule reflects the real push result (success / failure / timeout).
+class _AnkiPushRoundObserver {
+  _AnkiPushRoundObserver(this._listenable)
+    : _lastPushing = _listenable.value.pushing {
+    _listenable.addListener(_onChanged);
+  }
+
+  final ValueListenable<AnkiPushState> _listenable;
+  final Completer<bool> _completer = Completer<bool>();
+  bool _lastPushing;
+  bool _startedNewRound = false;
+  bool _disposed = false;
+  Timer? _timer;
+
+  void _onChanged() {
+    if (_disposed || _completer.isCompleted) return;
+    final st = _listenable.value;
+    if (st.pushing) {
+      if (!_lastPushing) {
+        _startedNewRound = true;
+      }
+      _lastPushing = true;
+      return;
+    }
+    _lastPushing = false;
+    if (st.availability != null && st.availability != AnkiAvailability.available) {
+      _finish(true);
+      return;
+    }
+    if (_startedNewRound) {
+      _finish(true);
+    }
+  }
+
+  Future<bool> wait(Duration timeout) {
+    if (_completer.isCompleted) return _completer.future;
+    final st = _listenable.value;
+    if (!st.pushing &&
+        st.availability != null &&
+        st.availability != AnkiAvailability.available) {
+      _finish(true);
+      return _completer.future;
+    }
+    _timer = Timer(timeout, () => _finish(false));
+    return _completer.future;
+  }
+
+  void _finish(bool completed) {
+    _timer?.cancel();
+    _timer = null;
+    if (!_completer.isCompleted) {
+      _completer.complete(completed);
+    }
+  }
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _listenable.removeListener(_onChanged);
+    _finish(false);
+  }
+}
+

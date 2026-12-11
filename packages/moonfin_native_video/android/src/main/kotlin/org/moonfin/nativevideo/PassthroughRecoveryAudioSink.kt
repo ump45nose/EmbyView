@@ -36,6 +36,7 @@ class PassthroughRecoveryAudioSink(
     private val flap: RouteFlapHold,
     private val onRecoveryNeeded: (reason: String) -> Unit,
     private val clock: () -> Long = SystemClock::elapsedRealtime,
+    private val originalAudioTap: OriginalAudioPcmTap? = null,
 ) : ForwardingAudioSink(delegate) {
 
     private var inputFormat: Format? = null
@@ -53,6 +54,7 @@ class PassthroughRecoveryAudioSink(
         outputChannels: IntArray?,
     ) {
         this.inputFormat = inputFormat
+        originalAudioTap?.configure(inputFormat)
         // The delegate reports capability changes on the thread it was
         // configured from, so that is the thread a deferral must land on.
         if (playbackHandler == null) {
@@ -90,12 +92,24 @@ class PassthroughRecoveryAudioSink(
         super.pause()
     }
 
+    override fun setOutputStreamOffsetUs(outputStreamOffsetUs: Long) {
+        originalAudioTap?.setOffset(outputStreamOffsetUs)
+        super.setOutputStreamOffsetUs(outputStreamOffsetUs)
+    }
+
+    override fun handleDiscontinuity() {
+        originalAudioTap?.clear()
+        super.handleDiscontinuity()
+    }
+
     override fun flush() {
+        originalAudioTap?.clear()
         recovery.onFlush(clock())
         super.flush()
     }
 
     override fun reset() {
+        originalAudioTap?.reset()
         recovery.onReset(clock())
         flap.onReset()
         pendingWriteError = null
@@ -104,6 +118,7 @@ class PassthroughRecoveryAudioSink(
     }
 
     override fun release() {
+        originalAudioTap?.reset()
         cancelDeferredNotify()
         super.release()
     }
@@ -131,6 +146,7 @@ class PassthroughRecoveryAudioSink(
         }
 
         return try {
+            originalAudioTap?.offer(buffer, presentationTimeUs)
             val handled = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
             if (decision == RouteFlapHold.Write.REBUILD && handled) {
                 flap.onRebuilt()

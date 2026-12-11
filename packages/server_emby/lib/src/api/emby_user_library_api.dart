@@ -46,6 +46,26 @@ class EmbyUserLibraryApi implements UserLibraryApi, ResumeVisibilityApi {
     });
   }
 
+  // EmbyView: write an offline phone record with its original play time.
+  Future<void> writePhonePlaybackPosition(
+    String itemId, {
+    required int positionTicks,
+    required bool played,
+    required DateTime recordedAt,
+    CancelToken? cancelToken,
+  }) async {
+    final userId = _getUserId();
+    await _dio.post(
+      '/Users/$userId/Items/$itemId/UserData',
+      cancelToken: cancelToken,
+      data: {
+        'PlaybackPositionTicks': positionTicks,
+        'Played': played,
+        'LastPlayedDate': recordedAt.toUtc().toIso8601String(),
+      },
+    );
+  }
+
   // Emby keeps a per-user HideFromResume flag next to the played state, so an
   // item can leave Continue Watching with its resume position intact.
   @override

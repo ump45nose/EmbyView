@@ -492,6 +492,7 @@ final class DetailLogic extends ChangeNotifier {
         played: next,
         resumePosition: next ? null : original.resumePosition,
         still: original.still,
+        bitrateBps: original.bitrateBps,
       );
       _episodeWrites[id] = (++_requestToken, updated);
       final cache = {...state.episodesBySeason};

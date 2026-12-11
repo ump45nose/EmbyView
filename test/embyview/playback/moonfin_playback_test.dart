@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
+import 'package:moonfin/embyview/data/diagnostics_exporter.dart';
+import 'package:moonfin/embyview/playback/playback_failure.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playback_core/playback_core.dart';
@@ -68,6 +71,7 @@ class _Backend extends PlayerBackend implements AetherBackend {
   int subtitleDisables = 0;
   Completer<void>? subtitleDisableGate, subtitleSelectGate;
   int asyncFailureOpens = 0;
+  Map<String, dynamic> openErrorEvent = {'event': 'error', 'status': 403};
   Completer<void>? stopping, releaseStop, opening, releaseOpen;
   Duration at = Duration.zero;
   @override
@@ -130,7 +134,7 @@ class _Backend extends PlayerBackend implements AetherBackend {
     at = startPosition;
     playing = item['autoPlay'] != false;
     if (urls.length <= asyncFailureOpens) {
-      errors.add({'event': 'error', 'status': 403});
+      errors.add(openErrorEvent);
       await Future<void>.delayed(Duration.zero);
     }
   }
@@ -354,6 +358,7 @@ class _PlaybackApi extends Fake implements PlaybackApi {
   String? Function()? currentUser;
   final stopUsers = <String?>[];
   Map<String, dynamic> sourcePatch = {};
+  Object? playbackInfoError;
   Map<String, dynamic> audio = {'Type': 'Audio', 'Index': 1, 'Language': 'jpn'};
   List<Map<String, dynamic>> subtitles = [];
   List<Map<String, dynamic>>? streamsOverride;
@@ -368,6 +373,7 @@ class _PlaybackApi extends Fake implements PlaybackApi {
       bool waitForMediaProbe = false,
     }) async {
       requestedMediaSourceIds.add(requestBody?['MediaSourceId'] as String?);
+      if (playbackInfoError != null) throw playbackInfoError!;
       return {
         'PlaySessionId': 'session-$itemId',
         'MediaSources': mediaSourcesOverride ??
@@ -452,6 +458,19 @@ class _OriginalResolver extends MediaStreamResolver {
     playSessionId: 'session-$calls',
     playMethod: StreamPlayMethod.directPlay,
   );
+}
+
+class _RecordingDiagnosticsLog extends EvDiagnosticsLog {
+  final lines = <String>[];
+
+  @override
+  void record(String category, String event, {
+    String level = 'INFO',
+    Map<String, Object?>? details,
+    Object? error,
+  }) {
+    lines.add('$level [$category] $event $details $error');
+  }
 }
 
 void main() {
@@ -2094,6 +2113,140 @@ void main() {
     await adapter.dispose();
     await native.events.close();
     manager.dispose();
+  });
+
+  test('native replacement error during address recovery cannot be swallowed as ready', () async {
+    final backend = _Backend();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend);
+    final client = _Client();
+    final adapter = MoonfinPlaybackAdapter(
+      manager: manager,
+      client: client,
+      native: native,
+      audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(
+        request: (uri, _) async => RedirectReply(
+          302, uri.replace(path: '/resolved-media'),
+        ),
+      ),
+    );
+    addTearDown(() async {
+      await adapter.dispose();
+      await native.events.close();
+      manager.dispose();
+    });
+    final session = adapter.open(const PlayTarget(itemId: 'movie'));
+    await pumpEventQueue(times: 30);
+    expect(manager.bringupState.phase, PlaybackBringupPhase.ready);
+    expect(client.playbackApi.starts, hasLength(1));
+
+    // A fresh native source fails while the old-source teardown guard is
+    // still active. Its scoped terminal fact belongs to the replacement.
+    backend.asyncFailureOpens = 2;
+    backend.openErrorEvent = {
+      'event': 'error',
+      'sourceGeneration': session.snapshot.generation + 1,
+      'evSourceToken': 2,
+      'errorCodeName': 'ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED',
+      'message': 'UnrecognizedInputFormatException',
+    };
+    backend.errors.add({'event': 'error', 'status': 403});
+    await pumpEventQueue(times: 50);
+
+    expect(backend.urls, hasLength(2));
+    expect(manager.bringupState.phase, PlaybackBringupPhase.failed);
+    expect(session.snapshot.phase, PlaybackPhase.failed);
+    expect(session.snapshot.failure?.reason, '无法打开媒体 · 媒体格式不支持');
+    expect(session.snapshot.failure?.retryable, isTrue);
+    expect(client.playbackApi.starts, hasLength(1));
+    expect(adapter.diagnostics.records.where((event) => event.event == 'ready'), hasLength(1));
+    await session.close();
+  });
+
+  for (final stage in PlaybackFailureStage.values) {
+    test('start failure ${stage.name} retains safe cause and visible reason', () async {
+      const signedUrl = 'https://media.test/video?api_key=api-secret&token=token-secret&sign=signature-secret';
+      final backend = _Backend();
+      final manager = PlaybackManager()..setBackend(backend);
+      final native = _Native(backend);
+      final client = _Client();
+      final log = _RecordingDiagnosticsLog();
+      var failRedirect = false;
+      switch (stage) {
+        case PlaybackFailureStage.playbackInfo:
+          final options = RequestOptions(path: signedUrl);
+          client.playbackApi.playbackInfoError = DioException(
+            requestOptions: options,
+            response: Response(requestOptions: options, statusCode: 502),
+            type: DioExceptionType.badResponse,
+            message: signedUrl,
+          );
+        case PlaybackFailureStage.redirect:
+          failRedirect = true;
+        case PlaybackFailureStage.opening:
+          backend.asyncFailureOpens = 10;
+          backend.openErrorEvent = {
+            'event': 'error',
+            'code': 4005,
+            'errorCodeName': 'ERROR_CODE_DECODING_FORMAT_UNSUPPORTED',
+            'message': 'Decoder unsupported: $signedUrl',
+          };
+      }
+      final adapter = MoonfinPlaybackAdapter(
+        manager: manager,
+        client: client,
+        native: native,
+        audioInput: _Audio(),
+        diagnosticLog: log,
+        redirectCache: PlaybackRedirectCache(request: (_, _) async {
+          if (failRedirect) throw HttpException('HTTP 502', uri: Uri.parse(signedUrl));
+          return RedirectReply(302, Uri.parse(signedUrl));
+        }),
+      );
+      addTearDown(() async {
+        await adapter.dispose();
+        await native.events.close();
+        manager.dispose();
+      });
+      final session = adapter.open(const PlayTarget(itemId: 'movie'));
+      await pumpEventQueue(times: 40);
+      expect(session.snapshot.phase, PlaybackPhase.failed);
+      final failure = session.snapshot.failure! as PlaybackStartFailure;
+      expect(failure.stage, stage);
+      expect(failure.retryable, isTrue);
+      expect(failure.reason, switch (stage) {
+        PlaybackFailureStage.playbackInfo => '播放信息解析失败 · 502',
+        PlaybackFailureStage.redirect => '片源地址获取失败 · 502',
+        PlaybackFailureStage.opening => '无法打开媒体 · 解码器不支持',
+      });
+      final line = log.lines.singleWhere((line) => line.startsWith('ERROR [playback] failed'));
+      expect(line, contains('stage: ${stage.name}'));
+      expect(line, contains(switch (stage) {
+        PlaybackFailureStage.playbackInfo => 'DioException',
+        PlaybackFailureStage.redirect => 'HttpException',
+        PlaybackFailureStage.opening => 'errorCode=4005',
+      }));
+      if (stage != PlaybackFailureStage.opening) expect(line, contains('httpStatus: 502'));
+      for (final secret in ['api_key', 'api-secret', 'token-secret', 'signature-secret', signedUrl]) {
+        expect(log.lines.join('\n'), isNot(contains(secret)));
+        expect(failure.reason, isNot(contains(secret)));
+      }
+      client.playbackApi.playbackInfoError = null;
+      failRedirect = false;
+      backend.asyncFailureOpens = 0;
+      await session.retryOpen();
+      await pumpEventQueue(times: 40);
+      expect(session.snapshot.phase, isNot(PlaybackPhase.failed));
+      expect(session.snapshot.failure, isNull);
+    });
+  }
+
+  test('missing redirect location is explained without exposing its URL', () {
+    final cause = PlaybackFailureCause.fromError(
+      PlaybackFailureStage.redirect, const HttpException('Missing media redirect'));
+    expect(cause.reason, '片源地址获取失败 · 跳转缺少地址');
+    expect(cause.diagnostic, contains('missingLocation'));
   });
 
   test('115 HTTP 403 redirect failure exposes structured rate-limit metadata and retryOpen fetches fresh address', () async {

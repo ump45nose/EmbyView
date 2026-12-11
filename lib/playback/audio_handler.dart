@@ -13,6 +13,7 @@ import '../data/models/aggregated_item.dart';
 import '../data/services/audiobook_resume_service.dart';
 import '../data/services/cast/cast_target.dart';
 import '../data/services/media_server_client_factory.dart';
+import '../embyview/entry.dart' show isEmbyViewPhone;
 import '../util/audio_artwork_url.dart';
 import '../platform/pip_service.dart';
 import '../util/platform_detection.dart';
@@ -55,6 +56,7 @@ class MoonfinAudioHandler extends BaseAudioHandler
 
   final Duration pausedForegroundGrace;
   final bool holdsForegroundWhilePaused;
+  final bool embyViewPhone;
   bool _remoteMode = false;
   bool _remotePlaybackInfoActive = false;
   String? _lastRemoteMediaKey;
@@ -80,8 +82,14 @@ class MoonfinAudioHandler extends BaseAudioHandler
     this._remoteService,
     this.pausedForegroundGrace = defaultPausedForegroundGrace,
     this.holdsForegroundWhilePaused = false,
+    this.embyViewPhone = false,
   }) {
     _bindStreams();
+    if (embyViewPhone && _manager.queueService.currentItem is Map) {
+      _pushQueue();
+      _pushMediaItemForCurrentTrack(duration: _manager.state.duration);
+      _pushPlaybackState();
+    }
     unawaited(_attachAndroidInterruptions());
     _attachEngineNowPlaying();
     _remoteService?.activeSessionNotifier.addListener(_onRemoteSessionChanged);
@@ -131,7 +139,9 @@ class MoonfinAudioHandler extends BaseAudioHandler
         _maybePersistSession();
         if (_positionJumped()) _pushPlaybackState();
       }),
-      s.durationStream.listen((_) => _pushMediaItemForCurrentTrack()),
+      s.durationStream.listen(
+        (duration) => _pushMediaItemForCurrentTrack(duration: duration),
+      ),
       q.queueChangedStream.listen((_) {
         if (_hasLocalItem) {
           if (_remoteMode) _exitRemoteMode(emitIdle: false);
@@ -762,9 +772,14 @@ class MoonfinAudioHandler extends BaseAudioHandler
     ));
   }
 
-  void _pushMediaItemForCurrentTrack() {
+  void _pushMediaItemForCurrentTrack({Duration? duration}) {
     if (_shouldMirrorRemote) return;
     final raw = _manager.queueService.currentItem;
+    if (embyViewPhone && raw is Map) {
+      mediaItem.add(_phoneMediaItemFor(raw, duration: duration));
+      unawaited(CarArtwork.instance.persistHosts());
+      return;
+    }
     if (raw is! AggregatedItem || (PlatformDetection.isTV && !raw.isAudioLike)) {
       mediaItem.add(null);
       return;
@@ -786,11 +801,79 @@ class MoonfinAudioHandler extends BaseAudioHandler
 
   void _pushQueue() {
     final items = _manager.queueService.items;
-    queue.add(items
-        .whereType<AggregatedItem>()
-        .map(_mediaItemFor)
-        .toList());
+    queue.add([
+      for (final raw in items)
+        if (raw is AggregatedItem)
+          _mediaItemFor(raw)
+        else if (embyViewPhone && raw is Map)
+          if (_phoneMediaItemFor(raw) case final item?) item,
+    ]);
     unawaited(CarArtwork.instance.persistHosts());
+  }
+
+  /// The EmbyView playback adapter queues raw Emby records, not Moonfin's
+  /// AggregatedItem wrappers. audio_service still publishes their play state on
+  /// phones, so its matching MediaItem must be supplied as well.
+  MediaItem? _phoneMediaItemFor(Map raw, {Duration? duration}) {
+    final id = (raw['Id'] ?? raw['id'] ?? '').toString();
+    if (id.isEmpty) return null;
+    final di = GetIt.instance;
+    final client = di.isRegistered<MediaServerClient>()
+        ? di<MediaServerClient>()
+        : null;
+    final item = AggregatedItem(
+      id: id,
+      serverId: client == null ? '' : _clientFactory.serverIdOf(client),
+      rawData: Map<String, dynamic>.from(raw),
+    );
+    final series = item.seriesName;
+    final episode = item.type == 'Episode';
+    final episodeLabel = item.indexNumber == null
+        ? null
+        : item.parentIndexNumber == null
+        ? '第 ${item.indexNumber} 集'
+        : '第 ${item.parentIndexNumber} 季第 ${item.indexNumber} 集';
+    final artist = episode
+        ? [
+            if (series != null && series.isNotEmpty) series,
+            if (episodeLabel != null) episodeLabel,
+          ].join(' · ')
+        : item.productionYear?.toString() ??
+            (item.artists.isNotEmpty ? item.artists.join(', ') : item.albumArtist);
+    String? artUrl;
+    if (client != null) {
+      artUrl = audioArtUrl(item, clientFactory: _clientFactory, maxHeight: 300);
+      if (artUrl == null && episode) {
+        final seriesId = raw['SeriesId']?.toString();
+        final tag = raw['SeriesPrimaryImageTag']?.toString();
+        if (seriesId != null && tag != null) {
+          try {
+            artUrl = client.imageApi.getPrimaryImageUrl(
+              seriesId,
+              maxHeight: 300,
+              tag: tag,
+            );
+          } catch (_) {}
+        }
+      }
+      artUrl = carAuthedImageUrl(client, artUrl);
+    }
+    final runtime = item.runtime;
+    return MediaItem(
+      id: id,
+      title: item.name.isEmpty ? '正在播放' : item.name,
+      artist: artist,
+      album: episode ? series : item.album,
+      // Queue changes must not borrow the previous episode's engine clock.
+      // A subsequent duration event can fill in missing server metadata.
+      duration: runtime != null && runtime > Duration.zero
+          ? runtime
+          : duration != null && duration > Duration.zero
+          ? duration
+          : null,
+      artUri: CarArtwork.instance.wrap(artUrl),
+      extras: {'serverId': item.serverId},
+    );
   }
 
   MediaItem _mediaItemFor(AggregatedItem item) {
@@ -1245,6 +1328,7 @@ Future<void> initAudioService({
       lastSessionStore,
       remoteService: remoteService,
       holdsForegroundWhilePaused: holdForeground,
+      embyViewPhone: PlatformDetection.isAndroid && isEmbyViewPhone,
     ),
     config: AudioServiceConfig(
       androidNotificationChannelId: 'com.moonfin.app.audio',

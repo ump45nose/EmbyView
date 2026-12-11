@@ -143,6 +143,65 @@ class PipService {
     } catch (_) {}
   }
 
+  /// Phone-only: configures Android auto-PiP and the 2-or-3 button phone PiP action bar
+  /// (back 10s, play/pause, optional next episode). TV continues using [enableAutoPiP].
+  Future<void> configurePhonePiP({
+    required bool autoEnterEnabled,
+    required bool isPlaying,
+    required bool hasNext,
+    Object? owner,
+  }) async {
+    if (autoEnterEnabled) {
+      _autoPiPOwner = owner;
+    } else if (owner != null && !identical(_autoPiPOwner, owner)) {
+      return;
+    } else {
+      _autoPiPOwner = null;
+    }
+    if (!PlatformDetection.isAndroid) return;
+    try {
+      await _androidChannel.invokeMethod('enableAutoPiP', {
+        'enabled': autoEnterEnabled,
+        'phoneActions': true,
+        'isPlaying': isPlaying,
+        'hasNext': hasNext,
+      });
+    } catch (_) {}
+  }
+
+  /// Phone-only: explicitly enters Android PiP mode with phone actions.
+  Future<bool> enterPhonePiP({
+    required bool isPlaying,
+    required bool hasNext,
+  }) async {
+    if (!PlatformDetection.isAndroid) return false;
+    try {
+      final result = await _androidChannel.invokeMethod<bool>('enterPiP', {
+        'phoneActions': true,
+        'isPlaying': isPlaying,
+        'hasNext': hasNext,
+      });
+      return result == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Phone-only: updates PiP actions while in PiP mode (keeps phone action layout).
+  Future<void> updatePhonePiPActions({
+    required bool isPlaying,
+    required bool hasNext,
+  }) async {
+    if (!PlatformDetection.isAndroid || !_isInPiP) return;
+    try {
+      await _androidChannel.invokeMethod('updatePiPActions', {
+        'phoneActions': true,
+        'isPlaying': isPlaying,
+        'hasNext': hasNext,
+      });
+    } catch (_) {}
+  }
+
   void dispose() {
     _disposed = true;
     _activeChannel?.setMethodCallHandler(null);

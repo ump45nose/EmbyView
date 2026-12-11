@@ -260,42 +260,7 @@ class EvDiagnosticsExporter {
 
   // --- Pure sanitization patterns ---
 
-  // 1. Authorization & Cookie headers (quoted JSON value or full unquoted header line).
-  static final RegExp _authHeaderRe = RegExp(
-    r'''\b(authorization|x-emby-authorization|set-cookie|cookie)\s*[:=]\s*(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^\r\n]+))''',
-    caseSensitive: false,
-  );
-
-  // 2. Standalone Bearer tokens anywhere in log output.
-  static final RegExp _bearerRe = RegExp(
-    r'\bBearer\s+[A-Za-z0-9\-._~+/=]{6,}',
-    caseSensitive: false,
-  );
-
-  // 3. OpenAI / Anthropic / Google style secret API keys (e.g. sk-..., AIza...).
-  static final RegExp _apiKeyLiteralRe = RegExp(
-    r'\b(?:sk-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{16,})\b',
-  );
-
-  // 4. Query parameters carrying credentials or signatures (including prefixed names).
-  static final RegExp _querySecretRe = RegExp(
-    r'([?&](?:[A-Za-z0-9_-]*(?:api[_-]?key|token|password|passwd|secret)|'
-    r'pwd|pass|sig|signature)=)'
-    r'[^&\s"\x27<>)}\]]*',
-    caseSensitive: false,
-  );
-
-  // 5. Key/value credentials (JSON, HTTP headers, key=value, key: value),
-  //    covering prefixed names like translationApiKey, gateway_api_key,
-  //    emby_token, streamToken, x-goog-api-key, cookie, set-cookie.
-  static final RegExp _kvCredentialRe = RegExp(
-    r'''(["']?\b(?:[A-Za-z0-9_-]*(?:api[_-]?key|token|password|passwd|secret|cookie)|'''
-    r'''pwd|pass|pw|signature)\b["']?\s*[:=]\s*["']?)'''
-    r'''(?:(?:Bearer|Basic|MediaBrowser)\s+)?([^\s&"',;<>{}\[\]\r\n]+)''',
-    caseSensitive: false,
-  );
-
-  // 6. Full URLs: keep scheme & path/query structure (credentials already stripped)
+  // 6. Full URLs: keep scheme & path (query and fragment already removed)
   //    while replacing userinfo + host + port with [REDACTED_HOST].
   static final RegExp _urlAuthorityRe = RegExp(
     r'''((?:https?|wss?|smb|ftp)://)[^\s/<>"',;()\]}]+''',
@@ -366,33 +331,7 @@ class EvDiagnosticsExporter {
   /// credential query parameters, URLs, IP addresses, and `.local`/`.ts.net` hostnames.
   static String sanitizeDiagnosticText(String raw) {
     if (raw.isEmpty) return raw;
-    var out = raw;
-
-    // Preserve Authorization / Cookie header key while redacting the full value.
-    out = out.replaceAllMapped(_authHeaderRe, (m) {
-      final key = m.group(1)!;
-      final dq = m.group(2);
-      final sq = m.group(3);
-      final bare = m.group(4);
-      if (dq != null) {
-        return dq.isEmpty ? m.group(0)! : '$key: "[REDACTED]"';
-      }
-      if (sq != null) {
-        return sq.isEmpty ? m.group(0)! : "$key: '[REDACTED]'";
-      }
-      if (bare == null || bare.trim().isEmpty) return m.group(0)!;
-      return '$key: [REDACTED]';
-    });
-
-    // Redact query-string credentials before authority redaction so query keys stay legible.
-    out = out.replaceAllMapped(_querySecretRe, (m) => '${m.group(1)}[REDACTED]');
-
-    // Redact standalone Bearer tokens and API key literals (sk-*, AIza*).
-    out = out.replaceAll(_bearerRe, 'Bearer [REDACTED]');
-    out = out.replaceAll(_apiKeyLiteralRe, '[REDACTED_KEY]');
-
-    // Redact key-value credentials (password, token, api_key, X-Emby-Token, etc.).
-    out = out.replaceAllMapped(_kvCredentialRe, (m) => '${m.group(1)}[REDACTED]');
+    var out = LogService.redactCredentials(raw);
 
     // Redact scheme://[user:pass@]host[:port] while retaining path structure.
     out = out.replaceAllMapped(_urlAuthorityRe, (m) => '${m.group(1)}[REDACTED_HOST]');

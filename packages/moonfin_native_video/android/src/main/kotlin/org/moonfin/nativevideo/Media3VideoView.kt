@@ -152,6 +152,7 @@ private class MoonfinRenderersFactory(
     private val evAudioRoute: EmbyViewAudioRoute?,
     private val onPacedReleaseForAdapter: (() -> ((Long, Long) -> Unit))? = null,
     private val isStartupCodecBlocked: () -> Boolean = { false },
+    private val originalAudioTap: OriginalAudioPcmTap? = null,
 ) : DefaultRenderersFactory(context) {
     override fun buildVideoRenderers(
         context: Context,
@@ -292,6 +293,7 @@ private class MoonfinRenderersFactory(
             recovery = PassthroughSilenceRecovery(),
             flap = RouteFlapHold(),
             onRecoveryNeeded = onPassthroughRecoveryNeeded,
+            originalAudioTap = originalAudioTap,
         )
         // Auto skips the policy veto so the platform's own format probe
         // stays authoritative. The recovery wrapper forwards every probe
@@ -1007,6 +1009,7 @@ class Media3VideoView(
     // Last audio track mapping reported, so an unchanged one stays quiet.
     private var lastAudioTrackMapping: List<Map<String, Any?>>? = null
 
+    private val originalAudioClip = OriginalAudioClipCapture(context.cacheDir)
     private var player: ExoPlayer
 
     // Observation only. Each source/adapter captures its own generation token.
@@ -1062,6 +1065,9 @@ class Media3VideoView(
 
     private var ticker: Runnable? = null
     private var currentUrl: String? = null
+    private val phoneNetworkPlayIntent = PhoneNetworkPlayIntent {
+        publishPhoneNetworkWaiting()
+    }
     private var currentHeaders: Map<String, String> = emptyMap()
     private lateinit var httpDataSourceFactory: DefaultHttpDataSource.Factory
     private var requestedSubtitleRendererMode: SubtitleRendererMode = SubtitleRendererMode.NATIVE
@@ -1170,6 +1176,9 @@ class Media3VideoView(
     private val audioClockListener: (Long) -> Unit = { maybeRecoverAudioClock(it) }
     private var isPlayerReleased = false
     private var firstFrameRendered = false
+    // firstFrameRendered above also means the startup cover was removed by
+    // STATE_READY. PiP must wait for a real decoder first-frame callback.
+    private var pipVideoFrameRendered = false
 
     private val externalSubtitleConfigurations = mutableListOf<MediaItem.SubtitleConfiguration>()
 
@@ -1220,6 +1229,7 @@ class Media3VideoView(
     }
 
     private fun resetEmbyViewCapture() {
+        originalAudioClip.resetSource(embyViewSourceToken)
         evCapture = false
         evPrimaryText = null
         evSecondaryText = null
@@ -1438,7 +1448,6 @@ class Media3VideoView(
                     player.playWhenReady = true
                 }
             }
-            if (playbackState == Player.STATE_READY) reportUnsupportedVideoIfNeeded()
             emitState()
             if (playbackState == Player.STATE_ENDED &&
                 Media3Bridge.isActive(this@Media3VideoView)
@@ -1532,80 +1541,6 @@ class Media3VideoView(
             syncTicker()
         }
 
-        override fun onPlayerError(error: PlaybackException) {
-            when (classifyVideoDecoderStartupFailure(error)) {
-                VideoDecoderStartupFailure.Action.REPORT_TERMINAL -> {
-                    val eventId = VideoDecoderStartupFailure.nextTerminalEventId(
-                        rateSession.sourceToken ?: frameTiming.generationToken,
-                    )
-                    val message = error.localizedMessage ?: ""
-                    val cause = describeCauseChain(error)
-                    Media3Bridge.emitEvent(
-                        VideoDecoderStartupFailure.terminalEvent(
-                            decoderFailureEventId = eventId,
-                            errorCode = error.errorCode,
-                            errorCodeName = error.errorCodeName,
-                            message = message,
-                            cause = cause,
-                        ),
-                    )
-                    // Keep the paired generic event for the shared handler's
-                    // once-only suppression contract.
-                    Media3Bridge.emitEvent(
-                        VideoDecoderStartupFailure.pairedGenericErrorEvent(
-                            decoderFailureEventId = eventId,
-                            errorCodeName = error.errorCodeName,
-                            message = error.localizedMessage ?: "Unknown Media3 playback error",
-                            cause = cause,
-                        ),
-                    )
-                    emitState()
-                    return
-                }
-                VideoDecoderStartupFailure.Action.IGNORE -> Unit
-            }
-
-            // Recovery order matters: an error while a display mode switch is
-            // in flight is most likely the dropped surface, so that retry gets
-            // the first look. A reclaimed decoder is next, since nothing else
-            // answers that code. An init failure under tunneling is retried
-            // untunneled before any downmix so a tunnel failure can't stick
-            // the whole session to stereo. A failure on an IEC-packed track is
-            // retried with IEC disabled (raw/decode return) before anything
-            // condemns the session to stereo. The downmix retry stays last and
-            // handles 7.1 PCM that the device can't open as an 8-channel
-            // AudioTrack.
-            val nativeRetryTriggered = retryPlaybackOnDisplayModeSwitchErrorIfNeeded(error) ||
-                retryPlaybackOnReclaimedDecoderIfNeeded(error) ||
-                retryAudioWithoutOffloadIfNeeded(error) ||
-                retryAudioWithoutTunnelingIfNeeded(error) ||
-                retryAudioWithoutIecIfNeeded(error) ||
-                retryAudioWithStereoDownmixIfNeeded(error)
-            if (nativeRetryTriggered) {
-                Media3Bridge.emitEvent(
-                    mapOf(
-                        "event" to "nativeErrorRetry",
-                        "errorCodeName" to error.errorCodeName,
-                        "message" to (error.localizedMessage ?: ""),
-                    ),
-                )
-                return
-            }
-            emitRecoverablePlayerError(error, nativeRetryTriggered)
-            Media3Bridge.emitEvent(
-                mapOf(
-                    "event" to "error",
-                    "message" to (error.localizedMessage ?: "Unknown Media3 playback error"),
-                    "errorCodeName" to error.errorCodeName,
-                    "httpStatus" to httpStatusOf(error),
-                    // The top level message is often empty, so a report needs
-                    // the cause chain and the frame the failure came from.
-                    "cause" to describeCauseChain(error),
-                ),
-            )
-            emitState()
-        }
-
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
             retimeTextTrack()
             pendingSubtitleIndex?.let { index ->
@@ -1644,7 +1579,6 @@ class Media3VideoView(
                 releaseRateStartup(frameTiming.generationToken)
             }
             emitTracksChanged()
-            reportUnsupportedVideoIfNeeded()
             emitState()
         }
 
@@ -1653,6 +1587,8 @@ class Media3VideoView(
             videoHeightPx = videoSize.height
             videoPixelRatio = videoSize.pixelWidthHeightRatio
             applyVideoLayout()
+            // The decoded size may arrive after the first-frame callback.
+            if (pipVideoFrameRendered) containerView.requestLayout()
             layoutPaddingRowMask()
             reportPlaybackFrameRate(resolveSelectedVideoFrameRate(), "size")
             Media3Bridge.emitEvent(
@@ -1687,6 +1623,7 @@ class Media3VideoView(
             if (reason == Player.DISCONTINUITY_REASON_SEEK ||
                 reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
             ) {
+                originalAudioClip.invalidateTimeline()
                 correctionProgress.reset()
                 frameTiming.resetForDiscontinuity()
                 if (subtitlePositionChanged(oldPosition, newPosition)) {
@@ -1713,6 +1650,12 @@ class Media3VideoView(
         }
 
         override fun onRenderedFirstFrame() {
+            if (!pipVideoFrameRendered) {
+                pipVideoFrameRendered = true
+                // STATE_READY may already have removed the cover. Ensure the
+                // PiP global-layout observer sees the actual first frame too.
+                containerView.requestLayout()
+            }
             rateSession.sourceToken?.let(videoDecoderStartupFailure::onRenderedFirstFrame)
             Media3Bridge.emitEvent(
                 mapOf(
@@ -1725,11 +1668,117 @@ class Media3VideoView(
         }
     }
 
+    private fun onSourcePlayerError(error: PlaybackException, sourceToken: Int?) {
+        when (classifyVideoDecoderStartupFailure(error)) {
+            VideoDecoderStartupFailure.Action.REPORT_TERMINAL -> {
+                val eventId = VideoDecoderStartupFailure.nextTerminalEventId(
+                    rateSession.sourceToken ?: frameTiming.generationToken,
+                )
+                val message = error.localizedMessage ?: ""
+                val cause = describeCauseChain(error)
+                Media3Bridge.emitEvent(
+                    VideoDecoderStartupFailure.terminalEvent(
+                        decoderFailureEventId = eventId,
+                        errorCode = error.errorCode,
+                        errorCodeName = error.errorCodeName,
+                        message = message,
+                        cause = cause,
+                    ) + ("evSourceToken" to sourceToken),
+                )
+                // Keep the paired generic event for the shared handler's
+                // once-only suppression contract.
+                Media3Bridge.emitEvent(
+                    VideoDecoderStartupFailure.pairedGenericErrorEvent(
+                        decoderFailureEventId = eventId,
+                        errorCodeName = error.errorCodeName,
+                        message = error.localizedMessage ?: "Unknown Media3 playback error",
+                        cause = cause,
+                    ) + ("evSourceToken" to sourceToken),
+                )
+                emitState()
+                return
+            }
+            VideoDecoderStartupFailure.Action.IGNORE -> Unit
+        }
+
+        // Recovery order matters: an error while a display mode switch is
+        // in flight is most likely the dropped surface, so that retry gets
+        // the first look. A reclaimed decoder is next, since nothing else
+        // answers that code. An init failure under tunneling is retried
+        // untunneled before any downmix so a tunnel failure can't stick
+        // the whole session to stereo. A failure on an IEC-packed track is
+        // retried with IEC disabled (raw/decode return) before anything
+        // condemns the session to stereo. The downmix retry stays last and
+        // handles 7.1 PCM that the device can't open as an 8-channel
+        // AudioTrack.
+        val nativeRetryTriggered = retryPlaybackOnDisplayModeSwitchErrorIfNeeded(error) ||
+            retryPlaybackOnReclaimedDecoderIfNeeded(error) ||
+            retryAudioWithoutOffloadIfNeeded(error) ||
+            retryAudioWithoutTunnelingIfNeeded(error) ||
+            retryAudioWithoutIecIfNeeded(error) ||
+            retryAudioWithStereoDownmixIfNeeded(error)
+        if (nativeRetryTriggered) {
+            Media3Bridge.emitEvent(
+                mapOf(
+                    "event" to "nativeErrorRetry",
+                    "errorCodeName" to error.errorCodeName,
+                    "message" to (error.localizedMessage ?: ""),
+                ),
+            )
+            return
+        }
+        emitRecoverablePlayerError(error, nativeRetryTriggered, sourceToken)
+        Media3Bridge.emitEvent(
+            mapOf(
+                "event" to "error",
+                "evSourceToken" to sourceToken,
+                "errorCode" to error.errorCode,
+                "message" to (error.localizedMessage ?: "Unknown Media3 playback error"),
+                "errorCodeName" to error.errorCodeName,
+                "httpStatus" to httpStatusOf(error),
+                // The top level message is often empty, so a report needs
+                // the cause chain and the frame the failure came from.
+                "cause" to describeCauseChain(error),
+            ),
+        )
+        emitState()
+    }
+
     private fun embyViewTokenOf(eventTime: AnalyticsListener.EventTime): Int? {
         val timeline = eventTime.timeline
         if (timeline.isEmpty || eventTime.windowIndex !in 0 until timeline.windowCount) return null
         val mediaId = timeline.getWindow(eventTime.windowIndex, Timeline.Window()).mediaItem.mediaId
         return mediaId.takeIf { it.startsWith("embyview:") }?.substringAfter(':')?.toIntOrNull()
+    }
+
+    private var sourceErrorListener: SourceErrorListener? = null
+    private var sourceErrorPrepareRevision = 0L
+
+    private fun retireSourceErrorListener() {
+        sourceErrorPrepareRevision++
+        sourceErrorListener?.let {
+            it.retire()
+            player.removeAnalyticsListener(it)
+        }
+        sourceErrorListener = null
+    }
+
+    private fun bindSourceErrorListener() {
+        retireSourceErrorListener()
+        val sourcePlayer = player
+        val sourceToken = embyViewSourceToken
+        val prepareRevision = sourceErrorPrepareRevision
+        val bound = SourceErrorListener(
+            sourceToken = sourceToken,
+            isCurrentSource = {
+                !isDisposed && !isPlayerReleased && player === sourcePlayer &&
+                    prepareRevision == sourceErrorPrepareRevision && sourceToken == embyViewSourceToken
+            },
+            onError = ::onSourcePlayerError,
+            onVideoCheck = ::reportUnsupportedVideoIfNeeded,
+        )
+        sourceErrorListener = bound
+        player.addAnalyticsListener(bound)
     }
 
     private val analyticsListener = object : AnalyticsListener {
@@ -1978,6 +2027,18 @@ class Media3VideoView(
         }
     }
 
+    // The actual visible video (including fit/fill layout and clipping), not
+    // the Flutter window or the full platform-view container.
+    internal fun pictureInPictureSourceRect(): Rect? {
+        if (role != "main" || isHeadlessHost || isDisposed || !isPlayerLive() || isAudioPlayback()) return null
+        if (!pipVideoFrameRendered || !firstFrameRendered || firstFrameCover.visibility != View.GONE) return null
+        val size = player.videoSize
+        if (size.width <= 0 || size.height <= 0) return null
+        if (!videoView.isAttachedToWindow || !videoView.isShown) return null
+        val rect = Rect()
+        return rect.takeIf { videoView.getGlobalVisibleRect(it) && !it.isEmpty }
+    }
+
     override fun getView(): View = containerView
 
     fun isReattachable(): Boolean = !isDisposedByFlutter
@@ -2039,6 +2100,9 @@ class Media3VideoView(
     fun isAudioPlayback(): Boolean = currentMediaType == "audio"
 
     fun forceReleasePlayer() {
+        phoneNetworkPlayIntent.clear()
+        originalAudioClip.releaseTap()
+        retireSourceErrorListener()
         if (isPlayerReleased) return
         evAudioRoute?.end()
         cancelRateStartup()
@@ -2503,8 +2567,87 @@ class Media3VideoView(
             .build()
     }
 
+    private fun phonePlaybackDecision(): PhonePlaybackPermitDecision {
+        // Only the EmbyView phone's remote video is governed by this permit.
+        // Bare paths, file/content URIs, previews and standard Moonfin stay
+        // independent of the phone's network.
+        val url = currentUrl ?: return PhonePlaybackPermitDecision.ALLOW
+        if (embyViewSourceToken == null || currentIsPreview || role != "main" ||
+            currentMediaType == "audio" || !TvDeviceDetector.isConfirmedPhoneOrTablet(context) ||
+            parseUri(url).scheme !in listOf("http", "https", "rtsp", "rtmp"))
+            return PhonePlaybackPermitDecision.ALLOW
+        return Media3Bridge.evaluatePhonePlaybackPermit(context)
+    }
+
+    private fun publishPhoneNetworkWaiting() {
+        val token = embyViewSourceToken ?: return
+        if (!Media3Bridge.isActive(this) ||
+            !TvDeviceDetector.isConfirmedPhoneOrTablet(context)) return
+        Media3SessionController.notifyNetworkWaitingChanged(player)
+        Media3Bridge.emitEvent(mapOf(
+            "event" to "activityAction",
+            "action" to if (phoneNetworkPlayIntent.isWaiting) "networkWaiting" else "networkWaitingCleared",
+        ) + phoneNetworkPlayIntent.snapshot(token))
+    }
+
+    fun onPhoneNetworkChanged() {
+        if (isDisposed || isPlayerReleased || isDisposedByFlutter ||
+            lastSourceArguments == null || !Media3Bridge.isActive(this)) return
+        val decision = phonePlaybackDecision()
+        val resume = phoneNetworkPlayIntent.takeOnNetworkChange(decision)
+        if (decision == PhonePlaybackPermitDecision.BLOCK_AND_STOP) {
+            pauseForPhoneMobileNetworkPolicy(Media3Bridge.describeActiveNetwork(context))
+        } else if (resume) {
+            requestPlayback(true)
+            emitState()
+        }
+    }
+
+    /**
+     * Called on the main thread when the phone's active default network drops
+     * off Wi-Fi/Ethernet under wifiOnly without a viewing permit while a media
+     * session is active (playing or paused and potentially still buffering).
+     */
+    fun pauseForPhoneMobileNetworkPolicy(networkKind: String) {
+        if (!TvDeviceDetector.isConfirmedPhoneOrTablet(context)) return
+        if (isDisposed || isPlayerReleased || isDisposedByFlutter) return
+        if (player.currentMediaItem == null || player.playbackState == Player.STATE_IDLE) return
+        val wasActivePlayback = player.playWhenReady || player.isPlaying
+        val reason = if (wasActivePlayback) "活跃播放因切网暂停" else "暂停中因切网停流"
+        android.util.Log.i("EmbyViewPhonePermit", "$reason | network=$networkKind")
+        requestPlayback(false)
+        player.stop()
+        Media3Bridge.emitEvent(
+            mapOf(
+                "event" to "activityAction",
+                "action" to "networkBlocked",
+            ),
+        )
+    }
+
     private fun requestPlayback(playWhenReady: Boolean) {
-        if (!playWhenReady) endDisplayModeSwitchRecovery()
+        if (playWhenReady) {
+            when (phoneNetworkPlayIntent.requestPlay(phonePlaybackDecision())) {
+                PhonePlaybackPermitDecision.WAIT_UNKNOWN_NETWORK -> {
+                    // Keep the raw player and any display-rate recovery paused;
+                    // only the network intent owns the requested future play.
+                    applyPlaybackRequest(false)
+                    return
+                }
+                PhonePlaybackPermitDecision.BLOCK_AND_STOP -> {
+                    pauseForPhoneMobileNetworkPolicy(Media3Bridge.describeActiveNetwork(context))
+                    return
+                }
+                PhonePlaybackPermitDecision.ALLOW -> Unit
+            }
+        } else {
+            phoneNetworkPlayIntent.clear()
+            endDisplayModeSwitchRecovery()
+        }
+        applyPlaybackRequest(playWhenReady)
+    }
+
+    private fun applyPlaybackRequest(playWhenReady: Boolean) {
         rateSession.requestPlayback(playWhenReady)
         if (rateSession.correctionHolding) {
             pauseForRateCorrection()
@@ -2628,7 +2771,7 @@ class Media3VideoView(
                 }
             }
         }.send()
-        requestPlayback(playWhenReady)
+        if (!phoneNetworkPlayIntent.isWaiting || playWhenReady) requestPlayback(playWhenReady)
         emitState()
         latestDemuxCadence?.let {
             considerRateCorrection(sourceToken, DisplayRateDecision.choose(sourceRateInputs(it)))
@@ -2995,6 +3138,7 @@ class Media3VideoView(
                 }
             } else null,
             isStartupCodecBlocked = { startupCodecGate.isBlocked },
+            originalAudioTap = if (role == "main" && !isHeadlessHost) originalAudioClip.newTap() else null,
         ).apply {
             setEnableDecoderFallback(true)
             setExtensionRendererMode(extensionRendererModeFor(passthroughPolicy))
@@ -3198,6 +3342,7 @@ class Media3VideoView(
     // setSource, the only caller, has already settled the display mode for the
     // next source, so the rebuild leaves the window alone.
     private fun rebuildPlayerForDecoderPreference() {
+        retireSourceErrorListener()
         cancelPendingRetime()
         closeExternalAudioEffectSessionIfOpen()
         currentAudioSessionId = C.AUDIO_SESSION_ID_UNSET
@@ -3227,6 +3372,7 @@ class Media3VideoView(
     // new Surface. Reusing the same Surface across sources hangs the decoder in
     // buffering on some Android TVs even after the ExoPlayer is recreated.
     private fun recreateVideoView() {
+        pipVideoFrameRendered = false
         val params = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -3255,6 +3401,7 @@ class Media3VideoView(
         )
 
     private fun releaseActivePlayer() {
+        phoneNetworkPlayIntent.clear()
         if (isDisposed) return
         cancelRateStartup()
         frameTiming.reset()
@@ -3331,7 +3478,9 @@ class Media3VideoView(
                 }
 
                 "appPaused" -> {
-                    if (currentMediaType != "audio") {
+                    // Phone keeps ExoPlayer + MediaSession alive in background for lockscreen
+                    // and audio-only background playback; TV retains its original release behavior.
+                    if (currentMediaType != "audio" && !TvDeviceDetector.isConfirmedPhoneOrTablet(context)) {
                         forceReleasePlayer()
                     }
                     result.success(null)
@@ -3436,6 +3585,12 @@ class Media3VideoView(
                     supersedeEmbyViewExternalSubtitle(call.arguments as? Map<*, *>)
                     result.success(null)
                 }
+                "setEmbyViewClipCapture", "captureEmbyViewClip" -> originalAudioClip.handle(call, result) {
+                    role == "main" && !isHeadlessHost && !isDisposed && !isPlayerReleased &&
+                        Media3Bridge.isActive(this) && embyViewSourceToken != null &&
+                        call.argument<Number>("evSourceToken")?.toInt() == embyViewSourceToken
+                }
+
                 "setEmbyViewLearningCapture" -> {
                     setEmbyViewLearningCapture(call.arguments as? Map<*, *>)
                     result.success(null)
@@ -3540,6 +3695,16 @@ class Media3VideoView(
                     val route = evAudioRoute
                     if (route == null) result.error("AUDIO_OUTPUT", "此播放器不支持切换音频设备", null)
                     else route.select((args?.get("evSourceToken") as? Number)?.toInt(), args?.get("deviceId") as? String, player, result)
+                }
+
+                "getPhoneNetworkWaiting" -> {
+                    val token = embyViewSourceToken
+                    result.success(if (token != null &&
+                        token == call.argument<Number>("evSourceToken")?.toInt() &&
+                        !isDisposed && !isPlayerReleased && !isDisposedByFlutter &&
+                        Media3Bridge.isActive(this) &&
+                        TvDeviceDetector.isConfirmedPhoneOrTablet(context))
+                        phoneNetworkPlayIntent.snapshot(token) else null)
                 }
 
                 "getState" -> {
@@ -3729,6 +3894,11 @@ class Media3VideoView(
 
     private fun setSource(arguments: Any?) {
         val args = arguments as? Map<*, *> ?: return
+        retireSourceErrorListener()
+        // Leaving a scoped source also clears its queued errors before a
+        // legacy Moonfin source resumes the untagged error contract.
+        if (embyViewSourceToken != null && args["evSourceToken"] !is Number) player.stop()
+        phoneNetworkPlayIntent.clear()
         secondarySubtitleOverlay.clear()
         secondarySubtitleTrackId = null
         secondarySubtitleUrl = null
@@ -3847,6 +4017,7 @@ class Media3VideoView(
                         rateSession.isCurrent(sessionSourceToken) &&
                         player === sessionRawPlayer
                 },
+                isWaitingForNetwork = { phoneNetworkPlayIntent.isWaiting },
                 onPlaybackRequest = { playWhenReady ->
                     if (sessionSourceToken != null &&
                         rateSession.isCurrent(sessionSourceToken) &&
@@ -3895,6 +4066,9 @@ class Media3VideoView(
         subtitleEmbeddedFontSizesEnabled = args["subtitleEmbeddedFontSizesEnabled"] as? Boolean ?: true
 
         currentUrl = url
+        // The new source starts with no inherited wait, even when the previous
+        // source's clear event was discarded by Dart's source-token guard.
+        publishPhoneNetworkWaiting()
         currentHeaders = (args["headers"] as? Map<*, *>)
             ?.mapNotNull { (k, v) ->
                 if (k == null || v == null) {
@@ -3948,6 +4122,7 @@ class Media3VideoView(
             ?.takeIf { it > 0 }
         pendingClosedCaptionId = (args["closedCaptionTrackId"] as? Number)?.toInt()
         firstFrameRendered = false
+        pipVideoFrameRendered = false
         firstFrameCover.visibility = View.VISIBLE
         if (letterboxCrop != null) {
             letterboxCrop = null
@@ -4007,6 +4182,7 @@ class Media3VideoView(
         }
         if (detectedFrameRate == null) emitEmbyViewFrameRate()
         playerHasLoadedSource = true
+        publishPhoneNetworkWaiting()
         secondarySubtitleOverlay.configureAppearance(
             (args["secondarySubtitleFontSize"] as? Number)?.toFloat(),
             (args["secondarySubtitleOffset"] as? Number)?.toFloat(),
@@ -4219,6 +4395,8 @@ class Media3VideoView(
     }
 
     private fun stopPlaybackAndRestoreDisplayMode() {
+        retireSourceErrorListener()
+        phoneNetworkPlayIntent.clear()
         cancelRateStartup()
         frameTiming.reset()
         startupCodecGate.block(frameTiming.generationToken)
@@ -5650,8 +5828,30 @@ class Media3VideoView(
      * when its source is built, before any loader can create an extractor.
      */
     private fun prepareCurrentSource(startPositionMs: Long, playWhenReady: Boolean) {
+        retireSourceErrorListener()
         correctionProgress.reset()
         val url = currentUrl ?: return
+        val decision = phonePlaybackDecision()
+        if (decision == PhonePlaybackPermitDecision.BLOCK_AND_STOP) {
+            phoneNetworkPlayIntent.clear()
+            android.util.Log.i(
+                "EmbyViewPhonePermit",
+                "新媒体准备因切网拦截 | network=${Media3Bridge.describeActiveNetwork(context)}",
+            )
+            player.playWhenReady = false
+            player.stop()
+            Media3Bridge.emitEvent(
+                mapOf(
+                    "event" to "activityAction",
+                    "action" to "networkBlocked",
+                ),
+            )
+            emitState()
+            return
+        }
+        val permittedPlay = playWhenReady &&
+            phoneNetworkPlayIntent.requestPlay(decision) == PhonePlaybackPermitDecision.ALLOW
+        if (playWhenReady && !permittedPlay) rateSession.requestPlayback(false)
         // Rebuilding may change Media3 track-group IDs. Retry the existing
         // primary choice when the replacement tracks become available.
         rememberTrackOverridesForSourceRebuild()
@@ -5696,22 +5896,25 @@ class Media3VideoView(
             hasEmbeddedWrapper = embeddedOffsetSource != null,
             hasSecondarySidecar = secondarySubtitleTrackId == null && secondarySubtitleUrl != null,
         )
-        when (tree) {
-            SourceTree.PLAYER_ITEM -> {
-                sidecarOffsetSources = emptyList()
-                embeddedOffsetSource = null
-                if (role == "main" && currentMediaType != "audio") {
-                    player.setMediaSource(createContentMediaSource(mediaItem), startPositionMs)
-                } else {
-                    player.setMediaItem(mediaItem, startPositionMs)
+        prepareSourceWithErrorOwnership(player, embyViewSourceToken) {
+            bindSourceErrorListener()
+            when (tree) {
+                SourceTree.PLAYER_ITEM -> {
+                    sidecarOffsetSources = emptyList()
+                    embeddedOffsetSource = null
+                    if (role == "main" && currentMediaType != "audio") {
+                        player.setMediaSource(createContentMediaSource(mediaItem), startPositionMs)
+                    } else {
+                        player.setMediaItem(mediaItem, startPositionMs)
+                    }
+                }
+                SourceTree.CUSTOM_TREE -> {
+                    player.setMediaSource(buildSourceTree(mediaItem), startPositionMs)
                 }
             }
-            SourceTree.CUSTOM_TREE -> {
-                player.setMediaSource(buildSourceTree(mediaItem), startPositionMs)
-            }
+            sourceErrorListener?.markPrepareRequested()
         }
-        player.prepare()
-        if (rateSession.shouldPlayAfterPrepare(playWhenReady)) {
+        if (rateSession.shouldPlayAfterPrepare(permittedPlay)) {
             player.playWhenReady = true
             player.play()
         } else {
@@ -6714,6 +6917,7 @@ class Media3VideoView(
     private fun emitRecoverablePlayerError(
         error: PlaybackException,
         audioOffloadRetryTriggered: Boolean,
+        sourceToken: Int?,
     ) {
         val recoverableKind = when (error.errorCode) {
             PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
@@ -6778,9 +6982,12 @@ class Media3VideoView(
         Media3Bridge.emitEvent(
             mapOf(
                 "event" to "playerError",
+                "evSourceToken" to sourceToken,
                 "recoverable" to true,
                 "kind" to recoverableKind,
                 "code" to error.errorCode,
+                "errorCodeName" to error.errorCodeName,
+                "httpStatus" to httpStatusOf(error),
                 "message" to (error.localizedMessage ?: ""),
                 "cause" to describeCauseChain(error),
                 "audioOffloadRetryTriggered" to audioOffloadRetryTriggered,
@@ -7177,7 +7384,7 @@ class Media3VideoView(
     // drops it, it just plays the audio over a black screen. Reporting it here
     // lets the Dart side try the item again as a transcode, or stop if it
     // already is one.
-    private fun reportUnsupportedVideoIfNeeded() {
+    private fun reportUnsupportedVideoIfNeeded(sourceToken: Int?) {
         val tracks = player.currentTracks
         val hasVideoTrack = tracks.containsType(C.TRACK_TYPE_VIDEO)
         val report = shouldReportUnsupportedVideo(
@@ -7199,6 +7406,7 @@ class Media3VideoView(
                 "event" to "playerError",
                 "recoverable" to true,
                 "kind" to "unsupported_video",
+                "evSourceToken" to sourceToken,
                 "message" to if (hasVideoTrack) {
                     "No renderer took the video track"
                 } else {

@@ -96,6 +96,8 @@ class _FakeDownloadService extends ChangeNotifier implements DownloadService {
 
 /// A completed file on disk, which is what the saved media list counts.
 DownloadedItem _savedMovie() => DownloadedItem(
+  jobGeneration: 0,
+  phoneProgressMigrated: false,
   itemId: 'm1',
   serverId: 's1',
   type: 'Movie',
@@ -114,6 +116,8 @@ DownloadedItem _savedMovie() => DownloadedItem(
 /// A Series row: complete and carries artwork, but holds no file. The saved
 /// media list drops these, so the nav entry has to as well.
 DownloadedItem _seriesShell() => DownloadedItem(
+  jobGeneration: 0,
+  phoneProgressMigrated: false,
   itemId: 'sh1',
   serverId: 's1',
   type: 'Series',

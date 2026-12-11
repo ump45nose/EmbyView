@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/data/build_info.dart';
+import 'package:moonfin/data/services/log_service.dart';
 import 'package:moonfin/embyview/data/diagnostics_exporter.dart';
 import 'package:path/path.dart' as p;
 
@@ -70,9 +71,23 @@ pwd=inlinePass123 access_token=at_secret_999
 
       // Keeps safe diagnostic context
       expect(clean, contains('/emby/Users/AuthenticateByName'));
-      expect(clean, contains('IncludeItemTypes=Movie'));
+      expect(clean, isNot(contains('IncludeItemTypes=Movie')));
       expect(clean, contains('https://[REDACTED_HOST]'));
       expect(clean, contains('[REDACTED]'));
+    });
+
+    test('complete auth headers share one sanitizer, including escaped JSON values', () {
+      const raw = r'''Authorization: Digest username="opaque-user", response="opaque-digest", nonce="opaque-nonce"
+X-Emby-Authorization: MediaBrowser Client="opaque-client", DeviceId="opaque-device", Token="opaque-token"
+{"Authorization":"Digest username=\"opaque-json-user\", uri=\"https://emby.test/stream?api_key=opaque-key\", response=\"opaque-json-digest\"","X-Emby-Token":"opaque-json-token","status":502}
+HTTP 502''';
+      const expected = '''Authorization: [REDACTED]
+X-Emby-Authorization: [REDACTED]
+{"Authorization":"[REDACTED]","X-Emby-Token":"[REDACTED]","status":502}
+HTTP 502''';
+      expect(LogService.redactCredentials(raw), expected);
+      expect(EvDiagnosticsExporter.sanitizeDiagnosticText(raw), expected);
+      expect(LogService.redactCredentials(expected), expected);
     });
 
     test('strips IPv4, IPv6, .local, .ts.net hostnames, and preserves version numbers', () {
@@ -230,7 +245,8 @@ at EmbyMediaData.detail (package:moonfin/embyview/data/emby_media_data.dart:951)
       await expiredFile.setLastModified(now.subtract(const Duration(days: 11)));
 
       final threeDaysAgoFile = File(p.join(rollingDir.path, 'diag-2026-11-23.log'));
-      await threeDaysAgoFile.writeAsString('2026-11-23T09:00:00Z INFO  [app] RECENT_THREE_DAYS_AGO\n');
+      await threeDaysAgoFile.writeAsString('2026-11-23T09:00:00Z INFO  [app] RECENT_THREE_DAYS_AGO '
+          'https://cdn.115.test/legacy?sign=old-sign&t=old-time&expires=old-expiry#old-frag\n');
       await threeDaysAgoFile.setLastModified(now.subtract(const Duration(days: 3)));
 
       final log = EvDiagnosticsLog(
@@ -254,6 +270,15 @@ at EmbyMediaData.detail (package:moonfin/embyview/data/emby_media_data.dart:951)
         details: {'itemId': '22749', 'httpStatus': 403, 'source': '115 网盘', 'rateLimited': true},
       );
       log.record(
+        'playback',
+        'native_error',
+        details: {
+          'message': 'HTTP 502 https://cdn.115.test/movie?sign=live-sign&t=live-time&expires=live-expiry#live-frag',
+          'cause': 'HttpException https://emby.test/stream?api_key=live-key&token=live-token#live-fragment',
+        },
+        error: Exception('https://cdn.115.test/other?sign=exception-sign&t=exception-time&expires=exception-expiry#exception-frag'),
+      );
+      log.record(
         'subtitle',
         'online_search',
         details: {'itemId': '22749', 'groups': 3, 'candidates': 5, 'apiKey': 'sk-ant-secret12345678'},
@@ -273,6 +298,16 @@ at EmbyMediaData.detail (package:moonfin/embyview/data/emby_media_data.dart:951)
 
       // Even on-disk daily log must already be sanitized.
       final onDisk = await todayFile.readAsString();
+      const signedSecrets = [
+        'live-sign', 'live-time', 'live-expiry', 'live-frag', 'live-key',
+        'live-token', 'live-fragment', 'exception-sign', 'exception-time',
+        'exception-expiry', 'exception-frag',
+      ];
+      for (final secret in signedSecrets) {
+        expect(onDisk, isNot(contains(secret)));
+      }
+      expect(onDisk, contains('https://[REDACTED_HOST]/movie'));
+      expect(onDisk, contains('https://[REDACTED_HOST]/stream'));
       expect(onDisk, contains('[connection] failover_switched'));
       expect(onDisk, contains('[playback] rate_limited_403'));
       expect(onDisk, contains('[subtitle] online_search'));
@@ -297,6 +332,9 @@ at EmbyMediaData.detail (package:moonfin/embyview/data/emby_media_data.dart:951)
       expect(result.byteCount, greaterThan(0));
 
       final bundle = await File(dest).readAsString();
+      for (final secret in [...signedSecrets, 'old-sign', 'old-time', 'old-expiry', 'old-frag']) {
+        expect(bundle, isNot(contains(secret)));
+      }
       expect(bundle, contains('RECENT_THREE_DAYS_AGO'));
       expect(bundle, contains('[connection] failover_switched'));
       expect(bundle, contains('[playback] rate_limited_403'));

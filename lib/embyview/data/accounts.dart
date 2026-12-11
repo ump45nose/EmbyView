@@ -24,6 +24,7 @@ import '../contracts/internal/authorized_resources.dart';
 import '../contracts/media.dart';
 import '../contracts/preferences.dart';
 import 'diagnostics_exporter.dart';
+import '../prefs/server_address_preferences.dart';
 
 /// Result of probing a single Emby server address.
 class AddressProbeResult {
@@ -463,17 +464,7 @@ class MoonfinEmbyViewAccounts implements EmbyViewAccounts {
     }
     final prefs = preferences;
     if (prefs != null) {
-      final map = Map<String, List<ServerAddressEntry>>.from(
-        prefs.current.serverAddresses,
-      );
-      if (immutable.isEmpty) {
-        map.remove(serverId);
-      } else {
-        map[serverId] = immutable;
-      }
-      await prefs.update(
-        prefs.current.copyWith(serverAddresses: Map.unmodifiable(map)),
-      );
+      await persistServerAddressPreferences(prefs, serverId, immutable);
     }
     if (immutable.isNotEmpty) {
       await _syncServerCandidateAddresses(serverId, immutable);
@@ -700,6 +691,11 @@ class MoonfinEmbyViewAccounts implements EmbyViewAccounts {
       _scheduleSyncCurrentUserAvatar();
     }
   });
+
+  /// Completes a login already authenticated by the login backend, through
+  /// the same playback drain and session recovery as a stored-user switch.
+  Future<void> completeLogin(Future<void> Function() activate) =>
+      _serialize(() => _transition(AccountPhase.signingIn, activate));
 
   @override
   Future<void> signIn(

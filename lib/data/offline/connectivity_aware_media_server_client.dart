@@ -33,6 +33,12 @@ class ConnectivityAwareMediaServerClient
     implements MediaServerClient, ProfileAwareClient {
   final MediaServerClient _online;
   final bool Function() _useOffline;
+  // EmbyView: a cached wrapper must not expose the old user's offline data
+  // while the raw client's credentials are being replaced.
+  final String? _offlineUserId;
+  bool get _useCatalog =>
+      _useOffline() &&
+      (_offlineUserId == null || _online.userId == _offlineUserId);
 
   final OfflineItemsApi _offlineItems;
   final OfflineImageApi _offlineImages;
@@ -48,7 +54,9 @@ class ConnectivityAwareMediaServerClient
     required StoragePathService storagePath,
     required PendingRatingStore pendingRatings,
     required OfflineRepository offlineRepo,
+    String? offlineUserId,
   }) : _useOffline = useOffline,
+       _offlineUserId = offlineUserId,
        _offlineItems = OfflineItemsApi(catalog, storagePath),
        _offlineImages = OfflineImageApi(catalog, _online.imageApi),
        _offlineViews = OfflineUserViewsApi(catalog),
@@ -56,6 +64,7 @@ class ConnectivityAwareMediaServerClient
          catalog,
          pendingRatings: pendingRatings,
          offlineRepo: offlineRepo,
+         userId: offlineUserId,
        );
 
   /// The wrapped online client, for callers that must never be routed
@@ -63,29 +72,28 @@ class ConnectivityAwareMediaServerClient
   MediaServerClient get onlineClient => _online;
 
   @override
-  ItemsApi get itemsApi => _useOffline() ? _offlineItems : _online.itemsApi;
+  ItemsApi get itemsApi => _useCatalog ? _offlineItems : _online.itemsApi;
 
   @override
-  ImageApi get imageApi => _useOffline() ? _offlineImages : _online.imageApi;
+  ImageApi get imageApi => _useCatalog ? _offlineImages : _online.imageApi;
 
   @override
-  TrickplayApi? get trickplayApi =>
-      _useOffline() ? null : _online.trickplayApi;
+  TrickplayApi? get trickplayApi => _useCatalog ? null : _online.trickplayApi;
 
   @override
   UserViewsApi get userViewsApi =>
-      _useOffline() ? _offlineViews : _online.userViewsApi;
+      _useCatalog ? _offlineViews : _online.userViewsApi;
 
   @override
   UserLibraryApi get userLibraryApi =>
-      _useOffline() ? _offlineUserLibrary : _online.userLibraryApi;
+      _useCatalog ? _offlineUserLibrary : _online.userLibraryApi;
 
   @override
   DisplayPreferencesApi get displayPreferencesApi =>
-      _useOffline() ? _offlineDisplayPrefs : _online.displayPreferencesApi;
+      _useCatalog ? _offlineDisplayPrefs : _online.displayPreferencesApi;
 
   @override
-  UsersApi get usersApi => _useOffline() ? _offlineUsers : _online.usersApi;
+  UsersApi get usersApi => _useCatalog ? _offlineUsers : _online.usersApi;
 
   @override
   ServerType get serverType => _online.serverType;

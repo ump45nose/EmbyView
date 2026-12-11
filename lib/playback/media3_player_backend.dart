@@ -18,6 +18,13 @@ import 'media3_playback_status.dart';
 import 'server_transcode_capabilities.dart';
 import 'subtitle_fonts.dart';
 
+typedef PhoneNetworkWaitingSnapshot = ({
+  int sourceGeneration,
+  int sourceToken,
+  int revision,
+  bool waiting,
+});
+
 class Media3PlayerBackend extends PlayerBackend
     with SubtitleDelayState
     implements SubtitleLoadingBackend, SecondarySubtitleBackend {
@@ -50,6 +57,41 @@ class Media3PlayerBackend extends PlayerBackend
   // belongs to a native setSource, not a view or a playback-ready event.
   final _evNativeFacts = StreamController<Map<String, dynamic>>.broadcast();
   Stream<Map<String, dynamic>> get embyViewNativeFacts => _evNativeFacts.stream;
+  PhoneNetworkWaitingSnapshot? _phoneNetworkWaitingFromWire(Map<dynamic, dynamic> wire) {
+    final generation = _evGeneration;
+    final token = _evSourceToken;
+    final revision = wire['waitingRevision'];
+    final waiting = wire['waiting'];
+    if (_disposed || generation == null || token == null ||
+        wire['evSourceToken'] != token || revision is! int || waiting is! bool) {
+      return null;
+    }
+    return (sourceGeneration: generation, sourceToken: token,
+        revision: revision, waiting: waiting);
+  }
+
+  // Validate again at delivery: the broadcast event may have been queued just
+  // before a source change. Do not use the process-wide activity action stream.
+  Stream<PhoneNetworkWaitingSnapshot> get phoneNetworkWaitingChanges =>
+      embyViewNativeFacts
+          .where((wire) => wire['event'] == 'activityAction' &&
+              wire['sourceGeneration'] == _evGeneration)
+          .map(_phoneNetworkWaitingFromWire)
+          .where((state) => state != null)
+          .cast<PhoneNetworkWaitingSnapshot>();
+
+  Future<PhoneNetworkWaitingSnapshot?> readPhoneNetworkWaiting() async {
+    final token = _evSourceToken;
+    final generation = _evGeneration;
+    if (token == null || generation == null) return null;
+    final wire = await _invoke<Map<dynamic, dynamic>>(
+      'getPhoneNetworkWaiting', {'evSourceToken': token},
+    );
+    if (wire == null || token != _evSourceToken ||
+        generation != _evGeneration) return null;
+    return _phoneNetworkWaitingFromWire(wire);
+  }
+
   int _evSourceSequence = 0;
   final _evMountedSidecars = <String>{};
   List<Map<String, dynamic>> _evAdditionalSubtitles = const [];
@@ -58,6 +100,9 @@ class Media3PlayerBackend extends PlayerBackend
     _evAdditionalSubtitles = subtitles;
   }
   int? _nextEvGeneration, _evGeneration, _evSourceToken;
+  // Keep rejecting untagged errors through configure/stop/clear. Only an
+  // explicit legacy play switches back to Moonfin's untagged error contract.
+  bool _evErrorsRequireToken = false;
   bool _evTunnelingEnabledByDefault = false;
   String _evFrameRateMode = 'off';
   Future<void> setEmbyViewFrameRateMode(String mode) async {
@@ -73,6 +118,7 @@ class Media3PlayerBackend extends PlayerBackend
     bool tunnelingEnabledByDefault = false,
   }) {
     _nextEvGeneration = generation;
+    _evErrorsRequireToken = true;
     _evTunnelingEnabledByDefault = tunnelingEnabledByDefault;
     _evFrameRateMode = 'off';
     _evGeneration = null;
@@ -309,7 +355,17 @@ class Media3PlayerBackend extends PlayerBackend
   int get volumeBoostLevel => _volumeBoostLevel;
 
   @override
-  Stream<Map<String, dynamic>> get errorStream => _errorStream.stream;
+  Stream<Map<String, dynamic>> get errorStream => _errorStream.stream.where((event) {
+    final token = event['evSourceToken'];
+    // Recheck at delivery too: an event queued during stop/replacement may
+    // no longer belong to the current source by the time a listener runs.
+    return !_disposed && _acceptsErrorToken(token) &&
+        (token == null || event['sourceGeneration'] == _evGeneration);
+  });
+
+  bool _acceptsErrorToken(Object? token) => token == null
+      ? !_evErrorsRequireToken
+      : _evSourceToken != null && token == _evSourceToken && _evGeneration != null;
 
   @override
   bool? get playWhenReady => _playWhenReady;
@@ -358,8 +414,12 @@ class Media3PlayerBackend extends PlayerBackend
     final map = event.map((k, v) => MapEntry(k.toString(), v));
     final eventType = map['event']?.toString();
     final token = map['evSourceToken'];
+    final isError = eventType == 'error' || eventType == 'playerError';
+    // Never let an old EmbyView source's terminal error pause the new one.
+    if (isError && !_acceptsErrorToken(token)) return;
     if (token != null && token == _evSourceToken && _evGeneration != null) {
-      _evNativeFacts.add({...map, 'sourceGeneration': _evGeneration});
+      map['sourceGeneration'] = _evGeneration;
+      _evNativeFacts.add(map);
     }
 
 
@@ -489,7 +549,11 @@ class Media3PlayerBackend extends PlayerBackend
         _playingStream.add(false);
         _bufferingStream.add(false);
       case 'activityAction':
-        _activityActionController.add(map.cast<String, dynamic>());
+        // Waiting events belong to the emitting source. A replaced source's
+        // late clear must not hide the current source's waiting state.
+        if (token == null || token == _evSourceToken) {
+          _activityActionController.add(map.cast<String, dynamic>());
+        }
       case 'playerError':
         _setSubtitleLoading(false);
         final cause = map['cause']?.toString();
@@ -1373,6 +1437,7 @@ class Media3PlayerBackend extends PlayerBackend
     _evGeneration = _nextEvGeneration;
     _nextEvGeneration = null;
     _evSourceToken = _evGeneration != null ? ++_evSourceSequence : null;
+    _evErrorsRequireToken = _evGeneration != null;
     final declared = <Map<String, dynamic>>[
       for (final sub in (payload['externalSubtitles'] as List? ?? const []))
         if (sub is Map) sub.cast<String, dynamic>(),
@@ -1813,6 +1878,21 @@ class Media3PlayerBackend extends PlayerBackend
       'castPositionMs': castPositionMs,
       'castVolume': castVolume,
       'chapters': chapters,
+    });
+  }
+
+  /// Phone-only native playback permit state (policy + once-grant + closed).
+  /// Native Media3 checks live ConnectivityManager when play is requested.
+  /// TV never calls this method.
+  Future<void> setPhonePlaybackPermitState({
+    required bool wifiOnly,
+    required bool allowedOnce,
+    required bool sessionClosed,
+  }) async {
+    await _invoke<void>('setPhonePlaybackPermitState', {
+      'wifiOnly': wifiOnly,
+      'allowedOnce': allowedOnce,
+      'sessionClosed': sessionClosed,
     });
   }
 
