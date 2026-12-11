@@ -2109,6 +2109,54 @@ void main() {
     manager.dispose();
   });
 
+  test('native replacement error during address recovery cannot be swallowed as ready', () async {
+    final backend = _Backend();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend);
+    final client = _Client();
+    final adapter = MoonfinPlaybackAdapter(
+      manager: manager,
+      client: client,
+      native: native,
+      audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(
+        request: (uri, _) async => RedirectReply(
+          302, uri.replace(path: '/resolved-media'),
+        ),
+      ),
+    );
+    addTearDown(() async {
+      await adapter.dispose();
+      await native.events.close();
+      manager.dispose();
+    });
+    final session = adapter.open(const PlayTarget(itemId: 'movie'));
+    await pumpEventQueue(times: 30);
+    expect(manager.bringupState.phase, PlaybackBringupPhase.ready);
+    expect(client.playbackApi.starts, hasLength(1));
+
+    // A fresh native source fails while the old-source teardown guard is
+    // still active. Its scoped terminal fact belongs to the replacement.
+    backend.asyncFailureOpens = 2;
+    backend.openErrorEvent = {
+      'event': 'error',
+      'sourceGeneration': session.snapshot.generation + 1,
+      'errorCodeName': 'ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED',
+      'message': 'UnrecognizedInputFormatException',
+    };
+    backend.errors.add({'event': 'error', 'status': 403});
+    await pumpEventQueue(times: 50);
+
+    expect(backend.urls, hasLength(2));
+    expect(manager.bringupState.phase, PlaybackBringupPhase.failed);
+    expect(session.snapshot.phase, PlaybackPhase.failed);
+    expect(session.snapshot.failure?.reason, '无法打开媒体 · 媒体格式不支持');
+    expect(session.snapshot.failure?.retryable, isTrue);
+    expect(client.playbackApi.starts, hasLength(1));
+    expect(adapter.diagnostics.records.where((event) => event.event == 'ready'), hasLength(1));
+    await session.close();
+  });
+
   for (final stage in PlaybackFailureStage.values) {
     test('start failure ${stage.name} retains safe cause and visible reason', () async {
       const signedUrl = 'https://media.test/video?api_key=api-secret&token=token-secret&sign=signature-secret';

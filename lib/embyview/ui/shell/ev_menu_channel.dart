@@ -162,8 +162,7 @@ class EvMenuChannel {
 
   bool _attached = false;
   bool _recordingShortcut = false;
-  EvMenuActionHandler? _handler;
-  Object? _handlerToken;
+  final _handlers = <Object, EvMenuActionHandler>{};
   DateTime Function() _clock = DateTime.now;
   String? _lastAction;
   EvMenuActionSource? _lastSource;
@@ -194,24 +193,25 @@ class EvMenuChannel {
     _channel.setMethodCallHandler(_onMethodCall);
   }
 
-  /// Registers the active menu action receiver. Returns an opaque token used
-  /// by [unregisterHandler] so stale shells cannot clear a newer binding.
-  Object registerHandler(EvMenuActionHandler handler) {
+  /// Registers the active menu action receiver. A temporary child (phone
+  /// player or downloads) can retain the mounted shell underneath it.
+  /// A new root still replaces the whole binding, as before.
+  Object registerHandler(
+    EvMenuActionHandler handler, {
+    bool restorePrevious = false,
+  }) {
     _ensureAttached();
+    if (!restorePrevious) _handlers.clear();
     final token = Object();
-    _handlerToken = token;
-    _handler = handler;
+    _handlers[token] = handler;
     return token;
   }
 
   void unregisterHandler(Object token) {
-    if (identical(_handlerToken, token)) {
-      _handlerToken = null;
-      _handler = null;
-    }
+    _handlers.remove(token);
   }
 
-  bool get hasHandler => _handler != null;
+  bool get hasHandler => _handlers.isNotEmpty;
 
   @visibleForTesting
   void configureClockForTesting(DateTime Function()? clock) {
@@ -259,9 +259,8 @@ class EvMenuChannel {
       _lastAt = _clock();
       _lastKeyEvent = keyEvent;
     }
-    final handler = _handler;
-    if (handler == null) return false;
-    return handler(action, source);
+    if (_handlers.isEmpty) return false;
+    return _handlers.values.last(action, source);
   }
 
   Future<dynamic> _onMethodCall(MethodCall call) async {

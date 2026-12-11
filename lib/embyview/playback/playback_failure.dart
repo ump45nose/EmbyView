@@ -78,7 +78,11 @@ class PlaybackFailureCause {
     final code =
         event?['errorCode'] ??
         event?['code'] ??
-        (error is PlatformException ? error.code : null);
+        (error is PlatformException ? error.code : null) ??
+        (event == null && error is String &&
+                RegExp(r'^ERROR_CODE_[A-Z0-9_]{1,64}$').hasMatch(error)
+            ? error
+            : null);
     final codeName = event?['errorCodeName'] ?? code;
     // Media3's generic error event often has only errorCodeName; recoverable
     // playerError events instead carry a numeric code. Accept both shapes.

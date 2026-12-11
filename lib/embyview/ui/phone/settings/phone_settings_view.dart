@@ -89,8 +89,14 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
   }
 
   bool _handleInlineBack() {
-    if (!mounted || _subpage == null) return false;
-    _closeSubpage();
+    if (!mounted || ModalRoute.of(context)?.isCurrent == false) return false;
+    if (_subpage != null) {
+      _closeSubpage();
+      return true;
+    }
+    final onBack = widget.onBack;
+    if (onBack == null) return false;
+    onBack();
     return true;
   }
 

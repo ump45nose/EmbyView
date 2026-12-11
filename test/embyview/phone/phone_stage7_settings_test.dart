@@ -19,6 +19,7 @@ import 'package:moonfin/embyview/ui/phone/settings/phone_settings_page.dart';
 import 'package:moonfin/embyview/ui/phone/settings/phone_settings_subpages.dart';
 import 'package:moonfin/embyview/ui/phone/settings/phone_settings_view.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
+import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 
 import '../tv/tv_test_helpers.dart';
 
@@ -687,6 +688,29 @@ void main() {
     }
   });
 
+  testWidgets('temporary phone menu owner restores the settings host back action', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final services = _makeServices(prefs: _SettingsFakePreferences());
+    await tester.pumpWidget(WidgetsApp(
+      color: const Color(0xFF000000),
+      builder: (_, _) => EvPhoneHost(
+        services: services,
+        initialRoute: '/embyview/settings',
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byType(PhoneSettingsPage), findsOneWidget);
+
+    final menu = EvMenuChannel.instance;
+    final temporary = menu.registerHandler((_, _) => true, restorePrevious: true);
+    menu.unregisterHandler(temporary);
+    expect(menu.dispatchAction(EvMenuAction.back), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.byType(PhoneSettingsPage), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'Android system back in any settings subpage returns to settings main page before leaving settings',
     (tester) async {
@@ -764,15 +788,12 @@ void main() {
         expect(find.byType(pageType), findsNothing, reason: 'closed $label');
       }
 
-      // On Settings main page, InlineBackInterceptor passes back through so
-      // EvPhoneHost can leave Settings and return to Home.
-      expect(InlineBackInterceptor.handleBack(), isFalse);
-
-      // System back on Settings main page should leave Settings and return to Home.
-      await tester.binding.handlePopRoute();
+      // Production app.dart checks the inline interceptor before dispatching
+      // to the root menu; the main page must consume back as well.
+      expect(InlineBackInterceptor.handleBack(), isTrue);
       await tester.pumpAndSettle();
-
       expect(find.byType(PhoneSettingsPage), findsNothing);
+      expect(InlineBackInterceptor.handleBack(), isFalse);
     },
   );
 }

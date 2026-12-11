@@ -35,6 +35,13 @@ void main() {
       }
     });
   }
+  test('structured bringup code alone still maps to Chinese', () {
+    final cause = PlaybackFailureCause.fromError(
+      PlaybackFailureStage.opening,
+      'ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED',
+    );
+    expect(cause.reason, '无法打开媒体 · 媒体格式不支持');
+  });
   test(
     'HTTP response status and unknown codes have distinct readable reasons',
     () {

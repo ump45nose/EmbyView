@@ -1557,7 +1557,7 @@ class Media3VideoView(
                             errorCodeName = error.errorCodeName,
                             message = message,
                             cause = cause,
-                        ),
+                        ) + ("evSourceToken" to embyViewSourceToken),
                     )
                     // Keep the paired generic event for the shared handler's
                     // once-only suppression contract.
@@ -1567,7 +1567,7 @@ class Media3VideoView(
                             errorCodeName = error.errorCodeName,
                             message = error.localizedMessage ?: "Unknown Media3 playback error",
                             cause = cause,
-                        ),
+                        ) + ("evSourceToken" to embyViewSourceToken),
                     )
                     emitState()
                     return
@@ -1605,6 +1605,8 @@ class Media3VideoView(
             Media3Bridge.emitEvent(
                 mapOf(
                     "event" to "error",
+                    "evSourceToken" to embyViewSourceToken,
+                    "errorCode" to error.errorCode,
                     "message" to (error.localizedMessage ?: "Unknown Media3 playback error"),
                     "errorCodeName" to error.errorCodeName,
                     "httpStatus" to httpStatusOf(error),
@@ -6940,9 +6942,12 @@ class Media3VideoView(
         Media3Bridge.emitEvent(
             mapOf(
                 "event" to "playerError",
+                "evSourceToken" to embyViewSourceToken,
                 "recoverable" to true,
                 "kind" to recoverableKind,
                 "code" to error.errorCode,
+                "errorCodeName" to error.errorCodeName,
+                "httpStatus" to httpStatusOf(error),
                 "message" to (error.localizedMessage ?: ""),
                 "cause" to describeCauseChain(error),
                 "audioOffloadRetryTriggered" to audioOffloadRetryTriggered,
@@ -7361,6 +7366,7 @@ class Media3VideoView(
                 "event" to "playerError",
                 "recoverable" to true,
                 "kind" to "unsupported_video",
+                "evSourceToken" to embyViewSourceToken,
                 "message" to if (hasVideoTrack) {
                     "No renderer took the video track"
                 } else {

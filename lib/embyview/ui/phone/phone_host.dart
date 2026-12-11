@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../contracts/media.dart';
@@ -24,6 +23,7 @@ import 'network/phone_wifi_ask_sheet.dart';
 import 'person/phone_person_view.dart';
 import 'search/phone_search_view.dart';
 import 'settings/phone_settings_page.dart';
+import 'phone_portrait_orientation.dart';
 import 'settings/phone_settings_view.dart';
 import 'shell/phone_shell.dart';
 import 'users/phone_users_view.dart';
@@ -146,7 +146,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   @override
   void initState() {
     super.initState();
-    _lockPortrait();
+    PhonePortraitOrientation.acquire(this);
     _applyInitialRoute(widget.initialRoute);
     _offline = DownloadsLogic.current?.offline ?? false;
     unawaited(_initNetwork());
@@ -199,14 +199,8 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     _searchLogic?.dispose();
     _searchLogic = null;
     _searchController.dispose();
-    SystemChrome.setPreferredOrientations(const []);
+    PhonePortraitOrientation.release(this);
     super.dispose();
-  }
-
-  void _lockPortrait() {
-    SystemChrome.setPreferredOrientations(const [
-      DeviceOrientation.portraitUp,
-    ]);
   }
 
   void _applyInitialRoute(String? raw) {

@@ -76,6 +76,7 @@ import 'ui/palette/ev_command_palette.dart';
 import 'ui/person/ev_person_page.dart';
 import 'ui/phone/login/phone_login_view.dart';
 import 'ui/phone/phone_host.dart';
+import 'ui/phone/phone_portrait_orientation.dart';
 import 'ui/phone/network/phone_mobile_network.dart';
 import 'ui/phone/player/phone_player_page.dart';
 import 'ui/phone/preview/phone_preview.dart';
@@ -565,6 +566,7 @@ class _EmbyViewPhoneLoginHostState extends State<EmbyViewPhoneLoginHost> {
   @override
   void initState() {
     super.initState();
+    PhonePortraitOrientation.acquire(this);
     _menuToken = EvMenuChannel.instance.registerHandler(_handleMenuAction);
   }
 
@@ -579,6 +581,7 @@ class _EmbyViewPhoneLoginHostState extends State<EmbyViewPhoneLoginHost> {
       EvMenuChannel.instance.unregisterHandler(_menuToken!);
       _menuToken = null;
     }
+    PhonePortraitOrientation.release(this);
     super.dispose();
   }
 

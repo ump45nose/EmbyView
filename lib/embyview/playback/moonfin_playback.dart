@@ -767,8 +767,10 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
         if (bringup.phase == PlaybackBringupPhase.failed) {
           _fail('engineFailed', error: bringup.error);
         } else if (bringup.phase == PlaybackBringupPhase.ready) {
+          if (_failed) return;
           if (_openingAt != null) _engineOpen = _intent.elapsed - _openingAt!;
-          _lastSourceFailure = null;
+          // A source error may be in flight between native open and this
+          // optimistic ready. Only a new resolution retires that cause.
           _record('ready');
           _emit();
           if (_reloadExternal) unawaited(_restoreExternalSubtitles());

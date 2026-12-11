@@ -460,6 +460,7 @@ void main() {
       (PlaybackFailureStage.playbackInfo, '播放信息解析失败 · 502'),
       (PlaybackFailureStage.redirect, '片源地址获取失败 · 502'),
       (PlaybackFailureStage.opening, '无法打开媒体 · 解码器不支持'),
+      (PlaybackFailureStage.opening, '无法打开媒体 · 媒体格式不支持'),
     ]) {
       session.emit(_playingEpisodeSnapshot(
         phase: PlaybackPhase.failed,
@@ -471,7 +472,8 @@ void main() {
       await tester.tap(find.byKey(const Key('phone_player_retry')));
       await tester.pump();
     }
-    expect(session.retryCalls, 3);
+    expect(session.retryCalls, 4);
+    expect(find.byKey(const Key('phone_player_back_detail')), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     systemBridge.dispose();
     netMonitor.dispose();

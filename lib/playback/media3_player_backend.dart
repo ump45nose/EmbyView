@@ -351,7 +351,13 @@ class Media3PlayerBackend extends PlayerBackend
   int get volumeBoostLevel => _volumeBoostLevel;
 
   @override
-  Stream<Map<String, dynamic>> get errorStream => _errorStream.stream;
+  Stream<Map<String, dynamic>> get errorStream => _errorStream.stream.where((event) {
+    final token = event['evSourceToken'];
+    // Recheck at delivery too: an event queued during stop/replacement may
+    // no longer belong to the current source by the time a listener runs.
+    return token == null ||
+        (token == _evSourceToken && event['sourceGeneration'] == _evGeneration);
+  });
 
   @override
   bool? get playWhenReady => _playWhenReady;
@@ -400,8 +406,12 @@ class Media3PlayerBackend extends PlayerBackend
     final map = event.map((k, v) => MapEntry(k.toString(), v));
     final eventType = map['event']?.toString();
     final token = map['evSourceToken'];
+    final isError = eventType == 'error' || eventType == 'playerError';
+    // Never let an old EmbyView source's terminal error pause the new one.
+    if (isError && token != null && token != _evSourceToken) return;
     if (token != null && token == _evSourceToken && _evGeneration != null) {
-      _evNativeFacts.add({...map, 'sourceGeneration': _evGeneration});
+      map['sourceGeneration'] = _evGeneration;
+      _evNativeFacts.add(map);
     }
 
 

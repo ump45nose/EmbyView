@@ -86,11 +86,14 @@ void main() {
     final backend = Media3PlayerBackend(prefs);
     final native = Media3NativePlayback(backend);
     final cues = <LiveNativeSubtitleCue?>[];
+    final errors = <Map<String, dynamic>>[];
+    final errorSubscription = backend.errorStream.listen(errors.add);
     final subscription = native.subtitleCues.listen(
       (event) => cues.add(event.cue),
     );
     addTearDown(() async {
       await subscription.cancel();
+      await errorSubscription.cancel();
       await native.dispose();
       backend.dispose();
       prefs.dispose();
@@ -137,6 +140,14 @@ void main() {
       isEmpty,
     );
     await event({'event': 'state', 'evSourceToken': token, 'isPlaying': true});
+    expect(native.snapshot.firstFrame, false);
+    await event({
+      'event': 'error',
+      'evSourceToken': token,
+      'errorCodeName': 'ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED',
+    });
+    expect(errors.single['sourceGeneration'], 7);
+    expect(errors.single['errorCodeName'], 'ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED');
     expect(native.snapshot.firstFrame, false);
     await event({'event': 'firstFrameRendered', 'evSourceToken': token});
     expect(native.snapshot.firstFrame, true);
@@ -210,6 +221,19 @@ void main() {
         .lastWhere((c) => c.method == 'setSource')
         .arguments['evSourceToken'];
     expect(nextToken, isNot(token));
+    await event({
+      'event': 'error',
+      'evSourceToken': token,
+      'errorCodeName': 'ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED',
+    });
+    expect(errors, hasLength(1));
+    await event({
+      'event': 'error',
+      'evSourceToken': nextToken,
+      'errorCodeName': 'ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED',
+    });
+    expect(errors, hasLength(2));
+    expect(errors.last['sourceGeneration'], 8);
     expect(native.hasMountedSubtitle('file:///sub.srt'), false);
     await event({'event': 'firstFrameRendered', 'evSourceToken': token});
     expect(native.snapshot.firstFrame, false);

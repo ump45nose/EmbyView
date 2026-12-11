@@ -462,6 +462,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   String? _lastCapturedSubtitleId;
   int _lastGeneration = -1;
   String? _lastItemId;
+  late final String _launchItemId;
   PhoneNetworkKind? _lastNetwork;
   PhoneNetworkWaitingSnapshot? _networkWaiting;
   bool get _nativeNetworkWaiting => _networkWaiting?.waiting ?? false;
@@ -538,7 +539,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     WidgetsBinding.instance.addObserver(this);
     _snap = widget.session.snapshot;
     _lastGeneration = _snap.generation;
-    _lastItemId = _snapshotItemId(_snap);
+    _launchItemId = _snapshotItemId(_snap);
+    _lastItemId = _launchItemId;
     _hasFirstFrame = _isFrameReady(_snap);
     _controlsVisible = widget.initialControlsVisible;
     _inPip = widget.systemBridge.isInPiP;
@@ -608,7 +610,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     _menuToken = EvMenuChannel.instance.registerHandler((action, _) {
       if (action != EvMenuAction.back) return false;
       return _handleBack();
-    });
+    }, restorePrevious: true);
 
     _syncSubtitleCapture();
     _syncCreditsTimer();
@@ -1205,10 +1207,11 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     }
 
     final (npTitle, npSubtitle) = _nowPlayingLabels();
+    final itemId = _snapshotItemId(_snap);
     final artworkUrl = DefaultPhonePlayerSystemBridge.resolveArtworkUrl(
-      widget.art ?? _snap.item?.art,
+      _snap.item?.art ?? (itemId == _launchItemId ? widget.art : null),
     );
-    final metaKey = '$npTitle|$npSubtitle|$artworkUrl|$hasNext';
+    final metaKey = '$itemId|$npTitle|$npSubtitle|$artworkUrl|$hasNext';
     if (forceMetadata || metaKey != _lastNowPlayingKey) {
       _lastNowPlayingKey = metaKey;
       unawaited(

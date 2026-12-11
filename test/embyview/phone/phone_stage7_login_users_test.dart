@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/contracts/accounts.dart';
 import 'package:moonfin/embyview/contracts/common.dart';
@@ -262,6 +263,43 @@ Widget _wrapPhone(Widget child) => WidgetsApp(
 );
 
 void main() {
+  testWidgets('standalone login locks portrait and transfers the lock to PhoneHost', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final orientations = <List<dynamic>>[];
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'SystemChrome.setPreferredOrientations') {
+        orientations.add(List<dynamic>.from(call.arguments as List));
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final prefs = _FakePreferences();
+    final accounts = _FakeAccounts(const AccountSnapshot(phase: AccountPhase.signedOut));
+    final services = EmbyViewServices(preferences: prefs, accounts: accounts);
+    addTearDown(() {
+      prefs.dispose();
+      accounts.dispose();
+    });
+
+    await tester.pumpWidget(_wrapPhone(EmbyViewPhoneLoginHost(
+      services: services,
+      initialStep: EvLoginStep.server,
+      backend: _ScriptedLoginBackend(),
+    )));
+    await tester.pumpAndSettle();
+    expect(orientations.last, ['DeviceOrientation.portraitUp']);
+
+    await tester.pumpWidget(_wrapPhone(EvPhoneHost(services: services)));
+    await tester.pumpAndSettle();
+    expect(orientations.last, ['DeviceOrientation.portraitUp']);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    expect(orientations.last, isEmpty);
+  });
+
   group('W7.2 映射函数', () {
     test('phoneConnectError uses typed data, not wording', () {
       expect(

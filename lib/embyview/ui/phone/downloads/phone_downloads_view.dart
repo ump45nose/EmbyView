@@ -211,6 +211,7 @@ class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
     _bindPort();
     _menuToken = EvMenuChannel.instance.registerHandler(
       (action, _) => action == EvMenuAction.back ? _handleBack() : false,
+      restorePrevious: true,
     );
   }
 

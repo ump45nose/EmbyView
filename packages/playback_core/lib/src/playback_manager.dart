@@ -2678,12 +2678,15 @@ class PlaybackManager implements AudioOwnable {
       return;
     }
 
-    // The old player is being stopped for a track-switch restart; its dying
-    // error events are noise (the new stream's own failures still surface).
+    // The old player is being stopped for a track-switch/recovery restart.
+    // A source-scoped backend has already rejected events from retired
+    // sources, so accept its replacement's errors even during re-resolve.
+    final sourceScoped = event['sourceGeneration'] is int;
     if (_teardownForReResolve &&
         (_reResolveStoppingOldPlayer ||
-            !(event['event'] == 'playerError' &&
-                event['kind'] == 'video_decoder_failure'))) {
+            (!sourceScoped &&
+                !(event['event'] == 'playerError' &&
+                    event['kind'] == 'video_decoder_failure')))) {
       return;
     }
 
@@ -2787,7 +2790,9 @@ class PlaybackManager implements AudioOwnable {
           itemId: queueItem == null ? null : _traceItemId(queueItem),
           backend: _traceBackendName(_backend),
           playMethod: resolution?.playMethod.name,
-          error: message != null && message.isNotEmpty
+          error: sourceScoped && event['errorCodeName'] is String
+              ? event['errorCodeName'] as String
+              : message != null && message.isNotEmpty
               ? message
               : fallbackMessage,
         ),
@@ -3039,6 +3044,11 @@ class PlaybackManager implements AudioOwnable {
       if (!canReResolve()) {
         if (kind == 'unsupported_video' && !_streamRecoveryInFlight) {
           await _stopForUnsupportedVideo();
+        } else if (sourceScoped && !_streamRecoveryInFlight) {
+          // With a host source-failure callback the paired generic event
+          // can arrive while the typed one awaits that callback and be
+          // coalesced. A source that cannot be replanned is terminal itself.
+          emitFailedBringupState('Unsupported media container.');
         }
         return;
       }
@@ -3075,6 +3085,8 @@ class PlaybackManager implements AudioOwnable {
         !_waitingForMedia &&
         !_streamRecoveryInFlight) {
       await recoverViaTranscode();
+    } else if (sourceScoped && !_streamRecoveryInFlight) {
+      emitFailedBringupState('Unsupported audio format.');
     }
   }
 
@@ -4364,6 +4376,11 @@ class PlaybackManager implements AudioOwnable {
 
     _initialTrackSelections = Future.wait(initialTrackSelections).then<void>((_) {});
     _initialTrackSelections.ignore(); // Existing callers need not await startup track work.
+
+    if (_bringupState.phase == PlaybackBringupPhase.failed &&
+        _bringupState.sessionToken == sessionToken) {
+      return;
+    }
 
     _service?.onPlaybackStart(
       item,
