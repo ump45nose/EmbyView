@@ -79,9 +79,6 @@ class _EvShellState extends State<EvShell> {
   bool _syncingNav = false;
   List<NavDestination> _lastNavStack = const [];
   final ValueNotifier<int> _railWake = ValueNotifier<int>(0);
-  Timer? _backHoldTimer;
-  LogicalKeyboardKey? _heldBackKey;
-  bool _backHoldFired = false;
   late EvShellDestination _lastDestination;
   late List<ZoneTile> _lastZones;
   late bool _lastHasVisibleLibraries;
@@ -110,12 +107,23 @@ class _EvShellState extends State<EvShell> {
 
   void _ensureInitialFocus() {
     if (!mounted || _avatarMenuOpen) return;
+    if (_nav?.state.railMode == NavRailMode.expanded) return;
     if (_shellScope.hasFocus || !_shellScope.canRequestFocus) return;
     if (_shellScope.ancestors.any((a) => !a.descendantsAreFocusable)) return;
     final primary = FocusManager.instance.primaryFocus;
-    if (primary == null || primary == FocusManager.instance.rootScope) {
+    if (primary == null || _shellScope.ancestors.contains(primary)) {
       _shellScope.requestFocus();
     }
+  }
+
+  void _restoreShellFocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _avatarMenuOpen || _shell.shortcutsOpen) return;
+      if (_nav?.state.railMode == NavRailMode.expanded) return;
+      if (!_shellScope.hasFocus && _shellScope.canRequestFocus) {
+        _shellScope.requestFocus();
+      }
+    });
   }
 
   @override
@@ -546,7 +554,7 @@ class _EvShellState extends State<EvShell> {
     nav.setZones(nextZones);
   }
 
-  bool _handleBack(BuildContext context) {
+  bool _dismissImmediateOverlay() {
     if (_shell.shortcutsOpen) {
       _shell.closeShortcuts();
       return true;
@@ -558,7 +566,17 @@ class _EvShellState extends State<EvShell> {
     if (_shell.onClosePagePopover?.call() == true) {
       return true;
     }
-    if (widget.renderRail && _nav != null) {
+    return false;
+  }
+
+  bool _handleBack(BuildContext context) {
+    if (_shell.onBack != null) {
+      return _shell.onBack!();
+    }
+    if (_dismissImmediateOverlay()) {
+      return true;
+    }
+    if (_nav != null) {
       final isWall = _shell.current is EvWallDestination;
       final atTop = !isWall || (_shell.onCheckWallAtTop?.call() ?? true);
       final res = _nav!.back(wallAtTop: atTop);
@@ -677,51 +695,6 @@ class _EvShellState extends State<EvShell> {
     return _shell.handleMenuAction(action);
   }
 
-  KeyEventResult _handleBackKeyEvent(KeyEvent event) {
-    final editing = evIsTextInputFocused();
-    if (!EvKeyMapper.isBackKey(event.logicalKey, isEditingText: editing)) {
-      return KeyEventResult.ignored;
-    }
-    if (event is KeyDownEvent) {
-      if (_shell.shortcutsOpen) {
-        _shell.closeShortcuts();
-        return KeyEventResult.handled;
-      }
-      if (_avatarMenuOpen) {
-        _closeMenu();
-        return KeyEventResult.handled;
-      }
-      if (_shell.onClosePagePopover?.call() == true) {
-        return KeyEventResult.handled;
-      }
-      _heldBackKey = event.logicalKey;
-      _backHoldFired = false;
-      _backHoldTimer?.cancel();
-      _backHoldTimer = Timer(const Duration(milliseconds: 600), () {
-        _backHoldTimer = null;
-        if (!mounted || _heldBackKey == null) return;
-        _backHoldFired = true;
-        _handleBackHold();
-      });
-      return KeyEventResult.handled;
-    }
-    if (event is KeyRepeatEvent && _heldBackKey == event.logicalKey) {
-      return KeyEventResult.handled;
-    }
-    if (event is KeyUpEvent && _heldBackKey == event.logicalKey) {
-      _backHoldTimer?.cancel();
-      _backHoldTimer = null;
-      final fired = _backHoldFired;
-      _heldBackKey = null;
-      _backHoldFired = false;
-      if (!fired) {
-        _handleBack(context);
-      }
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
-  }
-
   bool _onHardwareKey(KeyEvent event) {
     if (!mounted || !widget.renderGlobalOverlays) {
       return false;
@@ -734,11 +707,8 @@ class _EvShellState extends State<EvShell> {
     if (event is KeyDownEvent && EvKeyMapper.isDirectionalKey(event.logicalKey)) {
       _wakeRail();
     }
+    // Back keys are handled by EvFocusRoot for short-press vs long-press timing.
     if (EvKeyMapper.isBackKey(event.logicalKey, isEditingText: editing)) {
-      final primary = FocusManager.instance.primaryFocus;
-      if (primary == null || primary == FocusManager.instance.rootScope || _heldBackKey == event.logicalKey && event is KeyUpEvent) {
-        return _handleBackKeyEvent(event) == KeyEventResult.handled;
-      }
       return false;
     }
     if (event is! KeyDownEvent) return false;
@@ -782,8 +752,6 @@ class _EvShellState extends State<EvShell> {
 
   @override
   void dispose() {
-    _backHoldTimer?.cancel();
-    _backHoldTimer = null;
     if (widget.renderGlobalOverlays) {
       HardwareKeyboard.instance.removeHandler(_onHardwareKey);
       if (_menuToken != null) {
@@ -822,55 +790,19 @@ class _EvShellState extends State<EvShell> {
       builder: (context) {
         final theme = EvTheme.of(context), scale = EvScale.of(context), dest = _shell.current;
         final railExpanded = widget.renderRail && _nav?.state.railMode == NavRailMode.expanded;
-        final inner = Shortcuts(
-              shortcuts: evDefaultNavShortcuts,
-              child: Actions(
-                actions: <Type, Action<Intent>>{
-                  DirectionalFocusIntent: EvSpatialFocusAction(
-                    fallbackScope: _shellScope,
-                    initialFocusResolver: _evShellInitialFocusTarget,
-                    isHeroContext: _evShellIsHeroContext,
-                    onLeftEdge: widget.renderRail ? _handleLeftEdge : null,
-                  ),
-                  EvBackIntent: CallbackAction<EvBackIntent>(
-                    onInvoke: (_) {
-                      _handleBack(context);
-                      return null;
-                    },
-                  ),
-                  EvBackHoldIntent: CallbackAction<EvBackHoldIntent>(
-                    onInvoke: (_) {
-                      _handleBackHold();
-                      return null;
-                    },
-                  ),
-                  EvPrevZoneIntent: CallbackAction<EvPrevZoneIntent>(
-                    onInvoke: (_) {
-                      if (!EvKeyMapper.isTextInputFocused()) _handlePrevZone();
-                      return null;
-                    },
-                  ),
-                  EvNextZoneIntent: CallbackAction<EvNextZoneIntent>(
-                    onInvoke: (_) {
-                      if (!EvKeyMapper.isTextInputFocused()) _handleNextZone();
-                      return null;
-                    },
-                  ),
-                },
-                child: Listener(
-                  behavior: HitTestBehavior.translucent,
-                  onPointerHover: (e) {
-                    if (widget.renderRail && e.localPosition.dx < scale.rem(8.0)) _wakeRail();
-                  },
-                  child: FocusScope(
-                    node: _shellScope,
-                    autofocus: true,
-                    onKeyEvent: widget.renderRail ? (_, e) => _handleBackKeyEvent(e) : null,
-                    child: FocusTraversalGroup(
-                      policy: EvSpatialTraversalPolicy(
-                        isHeroContext: _evShellIsHeroContext,
-                      ),
-                      child: ColoredBox(
+        final inner = Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerHover: (e) {
+            if (widget.renderRail && e.localPosition.dx < scale.rem(8.0)) _wakeRail();
+          },
+          child: FocusScope(
+            node: _shellScope,
+            autofocus: true,
+            child: FocusTraversalGroup(
+              policy: EvSpatialTraversalPolicy(
+                isHeroContext: _evShellIsHeroContext,
+              ),
+              child: ColoredBox(
                         color: theme.bg,
                         child: Stack(
                           fit: StackFit.expand,
@@ -956,6 +888,7 @@ class _EvShellState extends State<EvShell> {
                                   onOpenGenre: _handleRailOpenGenre,
                                   onShuffleZone: (z) => unawaited(_handleRailShuffleZone(z)),
                                   onOpenAvatarMenu: _toggleMenu,
+                                  onRailCollapsed: _restoreShellFocus,
                                 ),
                               ),
                               Positioned.fill(
@@ -1025,13 +958,21 @@ class _EvShellState extends State<EvShell> {
                       ),
                     ),
                   ),
-                ),
-              ),
-            );
+                );
         return hasFocusModality
             ? inner
             : EvFocusRoot(
                 isHeroContext: _evShellIsHeroContext,
+                fallbackScope: _shellScope,
+                initialFocusResolver: evShellInitialFocusTarget,
+                onBack: () => _handleBack(context),
+                onBackHold: _handleBackHold,
+                onBackKeyDownDismiss: _dismissImmediateOverlay,
+                shouldIgnoreBackKey: () =>
+                    _shell.screensaverActive || EvMenuChannel.instance.isRecordingShortcut,
+                onPrevZone: _handlePrevZone,
+                onNextZone: _handleNextZone,
+                onLeftEdge: widget.renderRail ? _handleLeftEdge : null,
                 child: inner,
               );
       },
@@ -1055,7 +996,7 @@ class _EvShellState extends State<EvShell> {
 bool _evShellIsHeroContext(BuildContext context) =>
     EvScope.maybeOf(context)?.stage.mode == EvStageMode.hero;
 
-FocusNode? _evShellInitialFocusTarget(FocusScopeNode scope) {
+FocusNode? evShellInitialFocusTarget(FocusScopeNode scope) {
   FocusNode? firstAny;
   FocusNode? firstCard;
   final scopeTop = scope.rect.top;

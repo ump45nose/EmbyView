@@ -150,12 +150,72 @@ class EvShellController extends ChangeNotifier {
   /// Shared navigation rules instance owned by the active shell host.
   NavLogic? navLogic;
 
+  final List<({Object owner, bool Function() isAtTop, VoidCallback scrollToTop})>
+      _wallScrollHooks = [];
+  final List<({Object owner, bool Function() handler})> _primaryActionHooks = [];
+  final List<({Object owner, bool Function() handler})> _topRightSearchHooks = [];
+  final List<({Object owner, bool Function() closer})> _pagePopoverHooks = [];
+
+  /// Registers the active wall page's U2 scroll-to-top hooks keyed by [owner]
+  /// so a transitioning/disposing wall never clobbers the newly mounted wall.
+  void registerWallScrollHooks(
+    Object owner, {
+    required bool Function() isAtTop,
+    required VoidCallback scrollToTop,
+  }) {
+    _wallScrollHooks.removeWhere((e) => identical(e.owner, owner));
+    _wallScrollHooks.add((owner: owner, isAtTop: isAtTop, scrollToTop: scrollToTop));
+  }
+
+  void unregisterWallScrollHooks(Object owner) {
+    _wallScrollHooks.removeWhere((e) => identical(e.owner, owner));
+  }
+
   /// Active wall page hooks for U2 (scroll to top before popping).
-  bool Function()? onCheckWallAtTop;
-  VoidCallback? onScrollWallToTop;
+  bool Function()? get onCheckWallAtTop =>
+      _wallScrollHooks.isEmpty ? null : _wallScrollHooks.last.isAtTop;
+  VoidCallback? get onScrollWallToTop =>
+      _wallScrollHooks.isEmpty ? null : _wallScrollHooks.last.scrollToTop;
+
+  /// Registers the active page's primary play button focus handler (top-right ↓).
+  void registerPrimaryActionFocus(Object owner, bool Function() handler) {
+    _primaryActionHooks.removeWhere((e) => identical(e.owner, owner));
+    _primaryActionHooks.add((owner: owner, handler: handler));
+  }
+
+  void unregisterPrimaryActionFocus(Object owner) {
+    _primaryActionHooks.removeWhere((e) => identical(e.owner, owner));
+  }
 
   /// Active page hook for jumping from top-right 3 buttons (↓) to primary play button.
-  bool Function()? onFocusPrimaryAction;
+  bool Function()? get onFocusPrimaryAction =>
+      _primaryActionHooks.isEmpty ? null : _primaryActionHooks.last.handler;
+
+  /// Registers the active top bar's Search button focus handler (detail ↑).
+  void registerTopRightSearchFocus(Object owner, bool Function() handler) {
+    _topRightSearchHooks.removeWhere((e) => identical(e.owner, owner));
+    _topRightSearchHooks.add((owner: owner, handler: handler));
+  }
+
+  void unregisterTopRightSearchFocus(Object owner) {
+    _topRightSearchHooks.removeWhere((e) => identical(e.owner, owner));
+  }
+
+  bool Function()? get onFocusTopRightSearch =>
+      _topRightSearchHooks.isEmpty ? null : _topRightSearchHooks.last.handler;
+
+  /// Registers the active page's popover dismiss hook keyed by [owner].
+  void registerPagePopoverCloser(Object owner, bool Function() closer) {
+    _pagePopoverHooks.removeWhere((e) => identical(e.owner, owner));
+    _pagePopoverHooks.add((owner: owner, closer: closer));
+  }
+
+  void unregisterPagePopoverCloser(Object owner) {
+    _pagePopoverHooks.removeWhere((e) => identical(e.owner, owner));
+  }
+
+  bool Function()? get onClosePagePopover =>
+      _pagePopoverHooks.isEmpty ? null : _pagePopoverHooks.last.closer;
 
   /// Routes collection cards to the collection page when registered, else detail.
   void openCard(MediaCard card) {
@@ -171,7 +231,6 @@ class EvShellController extends ChangeNotifier {
   FutureOr<void> Function()? onRetryConnection;
   bool Function()? onBack;
   bool Function()? onCloseAvatarMenu;
-  bool Function()? onClosePagePopover;
   ValueChanged<String>? onOpenZoneById;
   Future<void> Function()? onExportDiagnostics;
   EvPlayerMenuDelegate? Function()? activePlayerResolver;
@@ -288,6 +347,10 @@ class EvShellController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _wallScrollHooks.clear();
+    _primaryActionHooks.clear();
+    _topRightSearchHooks.clear();
+    _pagePopoverHooks.clear();
     homeCache.clear();
     _modalBlockTokens.clear();
     _modalBlocked.dispose();

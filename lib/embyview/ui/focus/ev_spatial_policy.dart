@@ -388,7 +388,11 @@ class EvSpatialFocusAction extends Action<DirectionalFocusIntent> {
       final scope = p is FocusScopeNode ? p : rootScope;
       final target =
           initialFocusResolver?.call(scope) ?? defaultInitialTarget(scope);
-      target?.requestFocus();
+      if (target != null) {
+        target.requestFocus();
+      } else if (intent.direction == TraversalDirection.left) {
+        onLeftEdge?.call();
+      }
       return;
     }
     final moved = EvSpatialTraversalPolicy.moveFrom(

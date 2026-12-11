@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/services.dart';
@@ -20,8 +21,13 @@ class EvFocusRoot extends StatefulWidget {
     this.initialKeyboardMode = false,
     this.modalityController,
     this.holdController,
+    this.fallbackScope,
+    this.initialFocusResolver,
     this.onBack,
     this.onBackHold,
+    this.onBackKeyDownDismiss,
+    this.shouldIgnoreBackKey,
+    this.backHoldDuration = const Duration(milliseconds: 600),
     this.onPrevZone,
     this.onNextZone,
     this.onMenu,
@@ -33,8 +39,21 @@ class EvFocusRoot extends StatefulWidget {
   final bool initialKeyboardMode;
   final EvFocusModalityController? modalityController;
   final EvKeyHoldController? holdController;
+  final FocusScopeNode? fallbackScope;
+  final EvInitialFocusResolver? initialFocusResolver;
   final VoidCallback? onBack;
   final VoidCallback? onBackHold;
+
+  /// Optional callback invoked on Back KeyDown when [onBackHold] is set.
+  /// Return `true` if an immediate overlay was dismissed (skipping the hold
+  /// timer and KeyUp short-press).
+  final bool Function()? onBackKeyDownDismiss;
+
+  /// Optional predicate suppressing Back key handling (e.g. while recording
+  /// a shortcut or while a screensaver is active).
+  final bool Function()? shouldIgnoreBackKey;
+
+  final Duration backHoldDuration;
   final VoidCallback? onPrevZone;
   final VoidCallback? onNextZone;
   final VoidCallback? onMenu;
@@ -47,9 +66,17 @@ class EvFocusRoot extends StatefulWidget {
 }
 
 class _EvFocusRootState extends State<EvFocusRoot> {
+  final FocusNode _backKeyHost = FocusNode(
+    skipTraversal: true,
+    canRequestFocus: false,
+    debugLabel: 'ev_focus_root_back_host',
+  );
   EvFocusModalityController? _ownedModality;
   EvKeyHoldController? _ownedHold;
   Offset? _lastPointerPos;
+  Timer? _backHoldTimer;
+  LogicalKeyboardKey? _heldBackKey;
+  bool _backHoldFired = false;
 
   EvFocusModalityController get _modality =>
       widget.modalityController ??
@@ -82,10 +109,54 @@ class _EvFocusRootState extends State<EvFocusRoot> {
 
   @override
   void dispose() {
+    _backHoldTimer?.cancel();
+    _backHoldTimer = null;
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
+    _backKeyHost.dispose();
     _ownedModality?.dispose();
     _ownedHold?.dispose();
     super.dispose();
+  }
+
+  KeyEventResult _handleBackKeyEvent(KeyEvent event) {
+    if (widget.onBackHold == null) return KeyEventResult.ignored;
+    if (widget.shouldIgnoreBackKey?.call() == true) {
+      return KeyEventResult.ignored;
+    }
+    final editing = EvKeyMapper.isTextInputFocused();
+    if (!EvKeyMapper.isBackKey(event.logicalKey, isEditingText: editing)) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) {
+      if (widget.onBackKeyDownDismiss?.call() == true) {
+        return KeyEventResult.handled;
+      }
+      _heldBackKey = event.logicalKey;
+      _backHoldFired = false;
+      _backHoldTimer?.cancel();
+      _backHoldTimer = Timer(widget.backHoldDuration, () {
+        _backHoldTimer = null;
+        if (!mounted || _heldBackKey == null) return;
+        _backHoldFired = true;
+        widget.onBackHold?.call();
+      });
+      return KeyEventResult.handled;
+    }
+    if (event is KeyRepeatEvent && _heldBackKey == event.logicalKey) {
+      return KeyEventResult.handled;
+    }
+    if (event is KeyUpEvent && _heldBackKey == event.logicalKey) {
+      _backHoldTimer?.cancel();
+      _backHoldTimer = null;
+      final fired = _backHoldFired;
+      _heldBackKey = null;
+      _backHoldFired = false;
+      if (!fired) {
+        widget.onBack?.call();
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   bool _onHardwareKey(KeyEvent event) {
@@ -93,6 +164,20 @@ class _EvFocusRootState extends State<EvFocusRoot> {
     if (event is KeyDownEvent || event is KeyRepeatEvent) {
       if (EvKeyMapper.isNavigationInputKey(event.logicalKey)) {
         _modality.enterKeyboardMode();
+      }
+    }
+    if (!mounted || widget.onBackHold == null) return false;
+    if (_heldBackKey == event.logicalKey &&
+        (event is KeyUpEvent || event is KeyRepeatEvent)) {
+      return _handleBackKeyEvent(event) == KeyEventResult.handled;
+    }
+    if (ModalRoute.of(context)?.isCurrent == false) return false;
+    if (widget.shouldIgnoreBackKey?.call() == true) return false;
+    final editing = EvKeyMapper.isTextInputFocused();
+    if (EvKeyMapper.isBackKey(event.logicalKey, isEditingText: editing)) {
+      final primary = FocusManager.instance.primaryFocus;
+      if (primary == null || _backKeyHost.ancestors.contains(primary)) {
+        return _handleBackKeyEvent(event) == KeyEventResult.handled;
       }
     }
     return false;
@@ -121,8 +206,11 @@ class _EvFocusRootState extends State<EvFocusRoot> {
 
   @override
   Widget build(BuildContext context) {
+    final useTimedBack = widget.onBackHold != null;
     final actions = <Type, Action<Intent>>{
       DirectionalFocusIntent: EvSpatialFocusAction(
+        fallbackScope: widget.fallbackScope,
+        initialFocusResolver: widget.initialFocusResolver,
         isHeroContext: widget.isHeroContext,
         onLeftEdge: widget.onLeftEdge,
       ),
@@ -162,14 +250,24 @@ class _EvFocusRootState extends State<EvFocusRoot> {
         child: EvKeyHoldScope(
           controller: _hold,
           child: Shortcuts(
-            shortcuts: evDefaultNavShortcuts,
+            shortcuts: useTimedBack
+                ? evNavShortcutsWithoutBack
+                : evDefaultNavShortcuts,
             child: Actions(
               actions: actions,
               child: FocusTraversalGroup(
                 policy: EvSpatialTraversalPolicy(
                   isHeroContext: widget.isHeroContext,
                 ),
-                child: widget.child,
+                child: Focus(
+                  focusNode: _backKeyHost,
+                  skipTraversal: true,
+                  canRequestFocus: false,
+                  onKeyEvent: useTimedBack
+                      ? (_, e) => _handleBackKeyEvent(e)
+                      : null,
+                  child: widget.child,
+                ),
               ),
             ),
           ),

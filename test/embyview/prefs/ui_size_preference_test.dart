@@ -53,4 +53,20 @@ void main() {
     expect(reopenedUnset.current.uiSize, isNull);
     await reopenedUnset.close();
   });
+
+  test('LocalPreferences equality and hashCode reflect uiSize changes', () {
+    const unset = LocalPreferences();
+    final desk = unset.copyWith(uiSize: UiSizePreference.desk);
+    final big = unset.copyWith(uiSize: UiSizePreference.big);
+    final big2 = unset.copyWith(uiSize: UiSizePreference.big);
+
+    expect(unset == desk, isFalse);
+    expect(unset == big, isFalse);
+    expect(desk == big, isFalse);
+    expect(unset.hashCode, isNot(desk.hashCode));
+    expect(unset.hashCode, isNot(big.hashCode));
+    expect(desk.hashCode, isNot(big.hashCode));
+    expect(big == big2, isTrue);
+    expect(big.hashCode, equals(big2.hashCode));
+  });
 }

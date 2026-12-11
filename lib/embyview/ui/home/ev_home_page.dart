@@ -116,11 +116,9 @@ class _EvHomePageState extends State<EvHomePage> {
       if (identical(_scope?.shell.onRetryHome, _handleNoticeRetry)) {
         _scope!.shell.onRetryHome = null;
       }
-      if (identical(_scope?.shell.onFocusPrimaryAction, _focusHeroPlay)) {
-        _scope!.shell.onFocusPrimaryAction = null;
-      }
+      _scope?.shell.unregisterPrimaryActionFocus(this);
       scope.shell.onRetryHome = _handleNoticeRetry;
-      scope.shell.onFocusPrimaryAction = _focusHeroPlay;
+      scope.shell.registerPrimaryActionFocus(this, _focusHeroPlay);
     }
     _scope = scope;
     final visible = TickerMode.valuesOf(context).enabled;
@@ -485,9 +483,7 @@ class _EvHomePageState extends State<EvHomePage> {
     if (identical(_scope?.shell.onRetryHome, _handleNoticeRetry)) {
       _scope!.shell.onRetryHome = null;
     }
-    if (identical(_scope?.shell.onFocusPrimaryAction, _focusHeroPlay)) {
-      _scope!.shell.onFocusPrimaryAction = null;
-    }
+    _scope?.shell.unregisterPrimaryActionFocus(this);
     if (_activeInteractionCardId != null) _scope?.immersion.onCardHoverEnd(cardId: _activeInteractionCardId);
     _scope?.immersion.syncBrowseBgm(owner: this, active: false);
     _scrollController

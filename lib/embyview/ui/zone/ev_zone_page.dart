@@ -24,6 +24,7 @@ class _EvZonePageState extends State<EvZonePage> {
   final ValueNotifier<MediaCard?> _previewCard = ValueNotifier<MediaCard?>(null);
   final ValueNotifier<bool> _hoverPaused = ValueNotifier<bool>(false);
   final FocusNode _heroFocusHost = FocusNode(skipTraversal: true, debugLabel: 'ev_zone_hero_host');
+  final FocusNode _heroPlayFocus = FocusNode(debugLabel: 'ev_zone_hero_play');
 
   EvScope? _scope;
   EmbyViewServices? _boundServices;
@@ -109,6 +110,10 @@ class _EvZonePageState extends State<EvZonePage> {
     super.didChangeDependencies();
     final scope = EvScope.of(context), theme = EvTheme.of(context);
     final changed = _scope == null || !identical(_boundServices, scope.services);
+    if (!identical(_scope?.shell, scope.shell)) {
+      _scope?.shell.unregisterPrimaryActionFocus(this);
+      scope.shell.registerPrimaryActionFocus(this, _focusHeroPlay);
+    }
     _scope = scope;
     final visible = TickerMode.valuesOf(context).enabled;
 
@@ -338,10 +343,18 @@ class _EvZonePageState extends State<EvZonePage> {
   }
 
   void _openDetail(MediaCard card) => _scope?.shell.openCard(card);
+
+  bool _focusHeroPlay() {
+    if (!mounted || !_heroPlayFocus.canRequestFocus) return false;
+    _heroPlayFocus.requestFocus();
+    return true;
+  }
+
   void _play(PlayTarget target, CardArtwork art, {Rect? origin}) => unawaited(EvPlayer.open(context, target, origin: origin, art: art));
 
   @override
   void dispose() {
+    _scope?.shell.unregisterPrimaryActionFocus(this);
     _logic?.removeListener(_onLogicChanged);
     _logic?.dispose();
     _clearInteractionTimer?.cancel();
@@ -354,6 +367,7 @@ class _EvZonePageState extends State<EvZonePage> {
       ..dispose();
     _hoverPaused.dispose();
     _heroFocusHost.dispose();
+    _heroPlayFocus.dispose();
     final scope = _scope, ambient = _appliedAmbientColor;
     if (scope != null && ambient != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -451,6 +465,7 @@ class _EvZonePageState extends State<EvZonePage> {
                               recommendations: recs,
                               previewCard: preview,
                               defaultReasonLabel: data != null ? '${data.zone.name}精选' : '分区精选',
+                              playFocusNode: _heroPlayFocus,
                               enableAutoRotate: widget.enableAnimations,
                               pauseAutoRotate: _hoverPaused,
                               onActiveChanged: (rec) {

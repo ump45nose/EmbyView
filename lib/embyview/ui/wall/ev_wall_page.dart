@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shell/nav_logic.dart';
 import 'package:moonfin/embyview/logic/wall/wall_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/wall/ev_alpha_bar.dart';
@@ -142,10 +143,26 @@ class _EvWallPageState extends State<EvWallPage> {
     _logic = logic;
   }
 
+  void _syncNavWallQuery(WallQuery query) {
+    final nav = _scope?.shell.navLogic;
+    if (nav == null) return;
+    final cur = nav.state.current;
+    final matchesScope = switch ((cur, query.scope)) {
+      (NavFavorites(), FavoritesWallScope()) => true,
+      (NavWall(query: final cq), _) => sameWallScope(cq.scope, query.scope),
+      _ => false,
+    };
+    if (!matchesScope) return;
+    if (cur is NavWall && sameWallQuery(cur.query, query)) return;
+    if (cur is NavFavorites && sameWallQuery(cur.query, query)) return;
+    nav.updateWallQuery(query, title: widget.title);
+  }
+
   void _onLogicChanged() {
     final logic = _logic;
     if (!mounted || logic == null) return;
     final state = logic.state;
+    _syncNavWallQuery(state.query);
     if (!identical(state.info, _lastInfo)) {
       _lastInfo = state.info;
       _stageSeeded = false;
@@ -172,14 +189,21 @@ class _EvWallPageState extends State<EvWallPage> {
     super.didChangeDependencies();
     final scope = EvScope.of(context);
     final first = _scope == null;
+    final shellChanged = _scope != null && !identical(_scope!.shell, scope.shell);
     final servicesChanged = !identical(_boundServices, scope.services);
-    if (_scope != null && !identical(_scope!.shell, scope.shell) && identical(_scope!.shell.onClosePagePopover, _closePopoverIfOpen)) {
-      _scope!.shell.onClosePagePopover = null;
+    if (shellChanged) {
+      _scope!.shell.unregisterPagePopoverCloser(this);
+      _scope!.shell.unregisterWallScrollHooks(this);
     }
     _scope = scope;
-    scope.shell.onClosePagePopover = _closePopoverIfOpen;
-    scope.shell.onCheckWallAtTop = _isWallAtTop;
-    scope.shell.onScrollWallToTop = _scrollWallToTop;
+    if (first || shellChanged) {
+      scope.shell.registerPagePopoverCloser(this, _closePopoverIfOpen);
+      scope.shell.registerWallScrollHooks(
+        this,
+        isAtTop: _isWallAtTop,
+        scrollToTop: _scrollWallToTop,
+      );
+    }
     if (!identical(_guardedStage, scope.stage)) {
       _guardedStage?.removeListener(_enforceAmbientStage);
       _guardedStage = scope.stage;
@@ -243,33 +267,32 @@ class _EvWallPageState extends State<EvWallPage> {
 
   void _scrollWallToTop() {
     if (!mounted) return;
-    if (_scrollController.hasClients && _scrollController.offset > 0) {
-      unawaited(
-        _scrollController.animateTo(
-          0.0,
-          duration: EvDurations.medium,
-          curve: EvCurves.out,
-        ),
-      );
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _sortFocusNode.canRequestFocus) {
+    void focusSort() {
+      if (!mounted) return;
+      if (_sortFocusNode.context != null && _sortFocusNode.canRequestFocus) {
         _sortFocusNode.requestFocus();
       }
-    });
+    }
+    if (_scrollController.hasClients && _scrollController.offset > 0) {
+      unawaited(
+        _scrollController
+            .animateTo(
+              0.0,
+              duration: EvDurations.medium,
+              curve: EvCurves.out,
+            )
+            .whenComplete(() {
+              WidgetsBinding.instance.addPostFrameCallback((_) => focusSort());
+            }),
+      );
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => focusSort());
   }
 
   @override
   void dispose() {
-    if (_scope != null && identical(_scope!.shell.onClosePagePopover, _closePopoverIfOpen)) {
-      _scope!.shell.onClosePagePopover = null;
-    }
-    if (_scope != null && identical(_scope!.shell.onCheckWallAtTop, _isWallAtTop)) {
-      _scope!.shell.onCheckWallAtTop = null;
-    }
-    if (_scope != null && identical(_scope!.shell.onScrollWallToTop, _scrollWallToTop)) {
-      _scope!.shell.onScrollWallToTop = null;
-    }
+    _scope?.shell.unregisterPagePopoverCloser(this);
+    _scope?.shell.unregisterWallScrollHooks(this);
     _sortFocusNode.dispose();
     _guardedStage?.removeListener(_enforceAmbientStage);
     _guardedStage = null;
@@ -344,7 +367,7 @@ class _EvWallPageState extends State<EvWallPage> {
     if (logic == null || sameWallQuery(logic.state.query, next)) return;
     _prepareQueryChange();
     unawaited(logic.applyQuery(next));
-    _scope?.shell.navLogic?.updateWallQuery(next, title: widget.title);
+    _syncNavWallQuery(next);
     if (deferChrome) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _syncShellChrome();

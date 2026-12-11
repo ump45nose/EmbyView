@@ -5,6 +5,7 @@ import 'package:flutter/material.dart' hide Page, ThemeMode;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/entry.dart' show buildStageFourTestShell;
 import 'package:moonfin/embyview/logic/shell/nav_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/wall/ev_wall_page.dart';
@@ -43,10 +44,69 @@ class _FakeAccounts implements EmbyViewAccounts {
 }
 
 class _FakeData implements EmbyViewData {
-  _FakeData({this.failRails = false, this.emptyGenres = false});
+  _FakeData({this.failRails = false, this.emptyGenres = false, this.wallItemCount = 0});
   final bool failRails;
   final bool emptyGenres;
+  final int wallItemCount;
+  final List<WallQuery> openedWallQueries = [];
+
+  static MediaCard _card(int i, {String prefix = 'm'}) => MediaCard(
+    id: '${prefix}_$i',
+    title: '影片 $i',
+    kind: MediaKind.movie,
+    art: const CardArtwork(),
+    year: 2020 + (i % 6),
+  );
+
   @override Future<List<ZoneTile>> zones() async => _kZones;
+  @override Future<HomeData> home({required ShelfSort seriesSort}) async {
+    final c = _card(1, prefix: 'home');
+    return HomeData(
+      recommendations: [HomeRecommendation(card: c, reason: RecommendationReason.daily)],
+      zones: _kZones,
+      continueWatching: [
+        ResumeCard(card: _card(2, prefix: 'cw'), target: const PlayTarget(itemId: 'cw_2'), position: const Duration(minutes: 10), duration: const Duration(minutes: 100)),
+      ],
+    );
+  }
+  @override Future<ZoneData> zone(String zoneId) async {
+    final tile = _kZones.firstWhere((z) => z.id == zoneId, orElse: () => _kZones.first);
+    final heroCard = _card(1, prefix: 'z_$zoneId');
+    return ZoneData(
+      zone: tile,
+      recommendations: [HomeRecommendation(card: heroCard, reason: RecommendationReason.daily)],
+      continueWatching: [
+        for (var i = 0; i < 4; i++)
+          ResumeCard(card: _card(i, prefix: 'zcw_$zoneId'), target: PlayTarget(itemId: 'zcw_${zoneId}_$i'), position: const Duration(minutes: 5), duration: const Duration(minutes: 90)),
+      ],
+      genres: const [],
+      genreCounts: const [],
+      collage: const [],
+      all: (
+        scope: WallScope.zone(zoneId),
+        sort: WallSort.title,
+        sortOrder: null,
+        watched: WatchFilter.all,
+        genreId: null,
+        years: null,
+        technology: null,
+      ),
+    );
+  }
+  @override Future<MediaDetail> detail(String itemId) async => MediaDetail(
+    card: _card(1, prefix: itemId),
+    genreRefs: const [NamedRef(id: 'g3', name: '科幻')],
+    playTarget: PlayTarget(itemId: itemId),
+  );
+  @override Future<List<PersonCredit>> people(String itemId) async => const [];
+  @override Future<List<MediaCard>> similar(String itemId, {int limit = 16}) async => [
+    for (var i = 0; i < 6; i++) _card(i, prefix: 'sim'),
+  ];
+  @override Future<MediaQuality?> quality(String itemId) async => null;
+  @override Future<List<ChapterMark>> chapters(String itemId, {String? mediaSourceId}) async => const [];
+  @override Future<ThemeMedia> themeMedia(String itemId) async => const ThemeMedia();
+  @override Future<List<SeasonSummary>> seasons(String seriesId) async => const [];
+  @override Future<List<SafeEpisodeStill>> safeEpisodeStills(String seriesId) async => const [];
   @override Future<ZoneRailInfo> zoneRail(String zoneId, {bool refresh = false}) async {
     if (failRails) throw StateError('offline');
     if (emptyGenres) return ZoneRailInfo(genres: const [], addedLast7Days: 0);
@@ -68,19 +128,39 @@ class _FakeData implements EmbyViewData {
     return out;
   }
   @override
-  Future<WallListing> openWall(WallQuery query) async => _FakeWallListing(query);
+  Future<WallListing> openWall(WallQuery query) async {
+    openedWallQueries.add(query);
+    return _FakeWallListing(query, count: wallItemCount);
+  }
+  @override
+  Future<WallFacets> wallFacets(WallQuery query) async => const WallFacets(
+    genres: [],
+    years: [],
+    sorts: [
+      FacetOption(value: WallSort.title, label: '名称'),
+      FacetOption(value: WallSort.score, label: '评分'),
+      FacetOption(value: WallSort.added, label: '最近添加'),
+    ],
+  );
   @override dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _FakeWallListing implements WallListing {
-  _FakeWallListing(this.query);
+  _FakeWallListing(this.query, {this.count = 0});
   final WallQuery query;
+  final int count;
   @override
-  WallInfo get info => const WallInfo(total: 0, letterOffsets: {});
+  WallInfo get info => WallInfo(total: count, letterOffsets: count > 0 ? const {'A': 0} : const {});
   Future<WallFacets> facets() async => const WallFacets(genres: [], years: []);
   @override
-  Future<Page<MediaCard>> page({required int offset, required int limit}) async =>
-      const Page<MediaCard>(items: [], total: 0);
+  Future<Page<MediaCard>> page({required int offset, required int limit}) async {
+    if (count == 0 || offset >= count) return Page<MediaCard>(items: const [], total: count);
+    final end = (offset + limit).clamp(0, count);
+    return Page<MediaCard>(
+      items: [for (var i = offset; i < end; i++) _FakeData._card(i, prefix: 'w')],
+      total: count,
+    );
+  }
   Future<void> dispose() async {}
 }
 
@@ -108,8 +188,12 @@ Future<({EvShellController shell, _FakePrefs prefs, _FakeAccounts accounts})> _p
     onOpenSearch: onOpenSearch,
     onOpenDownloads: onOpenDownloads,
   );
-  shell.onCheckWallAtTop = () => wallAtTop;
-  shell.onScrollWallToTop = onScrollWallToTop;
+  final wallHookOwner = Object();
+  shell.registerWallScrollHooks(
+    wallHookOwner,
+    isAtTop: () => wallAtTop,
+    scrollToTop: onScrollWallToTop ?? () {},
+  );
   addTearDown(() async {
     shell.dispose();
     await prefs.close();
@@ -192,7 +276,15 @@ void main() {
         atTop = true;
       },
     );
-    env.shell.onCheckWallAtTop = () => atTop;
+    final hookOwner = Object();
+    env.shell.registerWallScrollHooks(
+      hookOwner,
+      isAtTop: () => atTop,
+      scrollToTop: () {
+        scrollTopCalls++;
+        atTop = true;
+      },
+    );
 
     // Open panel wall on movie
     env.shell.navLogic!.openPanelWall((
@@ -448,5 +540,214 @@ void main() {
 
     await tester.pump(const Duration(milliseconds: 1600));
     await tester.pumpAndSettle();
+  });
+
+  group('Real host (_StageFourShellHost) navigation & focus fixes', () {
+    Future<void> settle(WidgetTester tester, [int ms = 350]) async {
+      await tester.pump();
+      await tester.pump(Duration(milliseconds: ms));
+    }
+
+    Future<({EvShellController shell, _FakeData data, _FakePrefs prefs, _FakeAccounts accounts})> pumpRealHost(
+      WidgetTester tester, {
+      bool showOnboardingOverlay = false,
+      int wallItemCount = 60,
+      String? initialDetailId,
+    }) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final prefs = _FakePrefs(LocalPreferences(
+        onboardingDismissed: !showOnboardingOverlay,
+        backgroundVideo: false,
+        themeMusic: false,
+        browseBgmMode: BrowseBgmMode.off,
+      ));
+      final accounts = _FakeAccounts();
+      final data = _FakeData(wallItemCount: wallItemCount);
+      final shell = EvShellController(zones: _kZones);
+      addTearDown(() async {
+        shell.dispose();
+        await prefs.close();
+        await accounts.close();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: buildStageFourTestShell(
+            services: EmbyViewServices(
+              preferences: prefs,
+              accounts: accounts,
+              sessionId: 's1',
+              data: data,
+            ),
+            shellController: shell,
+            showOnboardingOverlay: showOnboardingOverlay,
+            initialDetailId: initialDetailId,
+          ),
+        ),
+      );
+      await settle(tester, 400);
+      return (shell: shell, data: data, prefs: prefs, accounts: accounts);
+    }
+
+    testWidgets('1 & 2: Home Esc/Left rail toggle, onboarding focus restore, panel wall Esc back to zone', (tester) async {
+      final env = await pumpRealHost(tester, showOnboardingOverlay: true);
+      expect(find.byType(EvOnboardingCard), findsOneWidget);
+
+      // Esc dismisses onboarding and returns focus to page scope
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+      expect(find.byType(EvOnboardingCard), findsNothing);
+      expect(env.shell.navLogic!.state.railMode, NavRailMode.collapsed);
+
+      // First Esc on Home expands rail; second Esc collapses rail
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+      expect(env.shell.navLogic!.state.railMode, NavRailMode.expanded);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+      expect(env.shell.navLogic!.state.railMode, NavRailMode.collapsed);
+
+      // Leftmost arrowLeft on Home hero play button expands rail
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await settle(tester, 100);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await settle(tester, 100);
+      if (env.shell.navLogic!.state.railMode != NavRailMode.expanded) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await settle(tester, 100);
+      }
+      expect(env.shell.navLogic!.state.railMode, NavRailMode.expanded);
+
+      // Navigate via genre panel to 电影 · 科幻
+      // rows: 0=search, 1=home, 2=favorites, 3=anime, 4=movie
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown); // favorites
+      await settle(tester, 100);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown); // anime
+      await settle(tester, 100);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown); // movie
+      await settle(tester, 100);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight); // panel (0,0)
+      await settle(tester, 100);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown); // (1,0) 剧情
+      await settle(tester, 100);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight); // (1,1) 动作
+      await settle(tester, 100);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight); // (1,2) 科幻
+      await settle(tester, 100);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle(tester, 650);
+
+      expect(env.shell.current, isA<EvWallDestination>());
+      expect(env.shell.navLogic!.state.railMode, NavRailMode.dots);
+
+      // Directly pressing Esc (no mouse click) returns to 电影 zone
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester, 650);
+      expect(env.shell.current, const EvZoneDestination('movie'));
+    });
+
+    testWidgets('3 & 5: Deep wall first Esc scrolls to top & focuses sort; LB/RB preserves wall sort', (tester) async {
+      final env = await pumpRealHost(tester, wallItemCount: 60);
+      env.shell.navLogic!.openPanelWall(
+        const (
+          scope: ZoneWallScope('movie'),
+          sort: WallSort.title,
+          sortOrder: null,
+          watched: WatchFilter.all,
+          genreId: null,
+          years: null,
+          technology: null,
+        ),
+        title: '电影',
+      );
+      await settle(tester, 650);
+
+      // Scroll wall deep
+      final scrollable = find.byType(CustomScrollView).first;
+      final ctrl = tester.widget<CustomScrollView>(scrollable).controller!;
+      ctrl.jumpTo(1400.0);
+      await settle(tester, 200);
+      expect(ctrl.offset, greaterThan(400.0));
+
+      // First Esc scrolls to top and keeps us on the wall
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester, 600);
+      expect(env.shell.current, isA<EvWallDestination>());
+      expect(ctrl.offset, lessThanOrEqualTo(1.0));
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_wall_sort_focus');
+
+      // Change sort to 评分 via sort popover, then press [ to step to anime wall
+      await tester.tap(find.byKey(const Key('ev_wall_sort_button')));
+      await settle(tester, 250);
+      await tester.tap(find.byKey(const Key('ev_wall_sort_option_score')));
+      await settle(tester, 300);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
+      await settle(tester, 650);
+      expect(env.shell.current, isA<EvWallDestination>());
+      final stepped = (env.shell.current as EvWallDestination).query;
+      expect(stepped.scope, isA<ZoneWallScope>());
+      expect((stepped.scope as ZoneWallScope).zoneId, 'anime');
+      expect(stepped.sort, WallSort.score);
+    });
+
+    testWidgets('4: Long-press Esc (>= 600ms) from detail page clears stack and returns Home', (tester) async {
+      final env = await pumpRealHost(tester);
+      env.shell.navLogic!.selectChannel(const NavZone('movie'));
+      await settle(tester, 650);
+      env.shell.onOpenDetail?.call('movie_detail_1');
+      await settle(tester, 400);
+      expect(find.byKey(const Key('ev_detail_play_btn')), findsOneWidget);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 650));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+      await settle(tester, 650);
+
+      expect(env.shell.current, const EvHomeDestination());
+      expect(find.byKey(const Key('ev_detail_play_btn')), findsNothing);
+      expect(env.shell.navLogic!.state.railMode, NavRailMode.collapsed);
+    });
+
+    testWidgets('6: Zone & Detail top-right ↓ returns to primary play button; Detail play ↑ lands on Search', (tester) async {
+      final env = await pumpRealHost(tester);
+      env.shell.navLogic!.selectChannel(const NavZone('movie'));
+      await settle(tester, 650);
+
+      // Zone page: focus hero play button -> ↑ -> top-right -> ↓ -> hero play button
+      expect(env.shell.onFocusPrimaryAction?.call(), isTrue);
+      await settle(tester, 100);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await settle(tester, 100);
+      final searchCtx = FocusManager.instance.primaryFocus?.context;
+      expect(
+        searchCtx != null &&
+            find.descendant(of: find.byKey(const Key('ev_topbar_search')), matching: find.byWidget(searchCtx.widget)).evaluate().isNotEmpty,
+        isTrue,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await settle(tester, 100);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_zone_hero_play');
+
+      // Detail page: play ↑ -> Search (NOT back button), Search ↓ -> detail play
+      env.shell.onOpenDetail?.call('detail_1');
+      await settle(tester, 400);
+      expect(find.byKey(const Key('ev_detail_play_btn')), findsOneWidget);
+      expect(env.shell.onFocusPrimaryAction?.call(), isTrue);
+      await settle(tester, 100);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_detail_play');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await settle(tester, 100);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_stage4_topbar_search');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await settle(tester, 100);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_detail_play');
+    });
   });
 }

@@ -40,6 +40,7 @@ class EvTopBar extends StatelessWidget {
     this.onDownloadsTap,
     this.onAvatarTap,
     this.onDownToPrimary,
+    this.searchFocusNode,
   });
 
   final bool scrolled, showBack, hideAvatar, downloading, avatarMenuOpen, enableWindowDrag;
@@ -58,6 +59,7 @@ class EvTopBar extends StatelessWidget {
   /// directly to the page's primary play button (e.g. hero ▶). Returns `true`
   /// if focus was moved.
   final bool Function()? onDownToPrimary;
+  final FocusNode? searchFocusNode;
 
   @override
   Widget build(BuildContext context) {
@@ -169,6 +171,7 @@ class EvTopBar extends StatelessWidget {
                             enabled: onImageChrome,
                             child: _EvTopRightCircleButton(
                               key: const Key('ev_topbar_search'),
+                              focusNode: searchFocusNode,
                               icon: EvIcons.navSearch,
                               label: '搜索',
                               size: btnSize,
@@ -222,6 +225,7 @@ class _EvTopRightCircleButton extends StatefulWidget {
     this.active = false,
     this.downloading = false,
     this.onTap,
+    this.focusNode,
   });
 
   final EvIconData icon;
@@ -231,6 +235,7 @@ class _EvTopRightCircleButton extends StatefulWidget {
   final bool active;
   final bool downloading;
   final VoidCallback? onTap;
+  final FocusNode? focusNode;
 
   @override
   State<_EvTopRightCircleButton> createState() => _EvTopRightCircleButtonState();
@@ -291,6 +296,7 @@ class _EvTopRightCircleButtonState extends State<_EvTopRightCircleButton> {
       focused: _focused,
       label: widget.label,
       child: Focus(
+        focusNode: widget.focusNode,
         onFocusChange: (v) => setState(() => _focused = v),
         onKeyEvent: (_, e) {
           if (widget.onTap == null || !evIsActivateKey(e)) return KeyEventResult.ignored;
@@ -341,6 +347,7 @@ class _EvBackButtonState extends State<_EvBackButton> {
       button: true,
       label: '返回',
       child: Focus(
+        skipTraversal: true,
         onFocusChange: (v) => setState(() => _focused = v),
         onKeyEvent: (_, e) {
           if (widget.onTap == null || !evIsActivateKey(e)) return KeyEventResult.ignored;

@@ -69,6 +69,7 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
   Timer? _hoverCloseTimer;
   String? _lastGenreZoneId;
   bool _wasExpanded = false;
+  NavDestination? _destWhenExpanded;
   FocusNode? _returnFocus;
 
   static const int _maxVisibleGenres = 15;
@@ -133,6 +134,24 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
     });
   }
 
+  static bool _sameNavDest(NavDestination? a, NavDestination? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null || a.runtimeType != b.runtimeType) return false;
+    return switch ((a, b)) {
+      (NavHome(), NavHome()) => true,
+      (NavZone(zoneId: final za), NavZone(zoneId: final zb)) => za == zb,
+      (NavSearch(), NavSearch()) => true,
+      (NavFavorites(), NavFavorites()) => true,
+      (NavWall(query: final qa, title: final ta), NavWall(query: final qb, title: final tb)) =>
+        qa.scope == qb.scope && ta == tb,
+      (NavDetail(itemId: final da), NavDetail(itemId: final db)) => da == db,
+      (NavCollection(collectionId: final ca), NavCollection(collectionId: final cb)) => ca == cb,
+      (NavPerson(personId: final pa), NavPerson(personId: final pb)) => pa == pb,
+      (NavPage(key: final ka), NavPage(key: final kb)) => ka == kb,
+      _ => false,
+    };
+  }
+
   void _onNavChanged() {
     if (!mounted) return;
     final state = widget.navLogic.state;
@@ -140,6 +159,7 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
     _syncSpin();
 
     if (expanded && !_wasExpanded) {
+      _destWhenExpanded = state.current;
       final primary = FocusManager.instance.primaryFocus;
       if (primary != null &&
           primary != FocusManager.instance.rootScope &&
@@ -158,17 +178,21 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
       _hoverCloseTimer?.cancel();
       _hoverCloseTimer = null;
       final ret = _returnFocus;
+      final prevDest = _destWhenExpanded;
       _returnFocus = null;
-      widget.onRailCollapsed?.call();
-      if (ret != null && ret.canRequestFocus && ret.context != null) {
+      _destWhenExpanded = null;
+      final destChanged = !_sameNavDest(prevDest, state.current);
+      if (!destChanged && ret != null && ret.canRequestFocus && ret.context != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted &&
-              widget.navLogic.state.railMode != NavRailMode.expanded &&
-              ret.canRequestFocus &&
-              ret.context != null) {
+          if (!mounted || widget.navLogic.state.railMode == NavRailMode.expanded) return;
+          if (ret.canRequestFocus && ret.context != null && ret.context!.mounted) {
             ret.requestFocus();
+          } else {
+            widget.onRailCollapsed?.call();
           }
         });
+      } else {
+        widget.onRailCollapsed?.call();
       }
     }
     _wasExpanded = expanded;

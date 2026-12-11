@@ -474,6 +474,7 @@ class LocalPreferences {
       identical(this, other) ||
       (other is LocalPreferences &&
           other.theme == theme &&
+          other.uiSize == uiSize &&
           other.navigation == navigation &&
           other.seriesSort == seriesSort &&
           other.chooseUserOnStartup == chooseUserOnStartup &&
@@ -522,6 +523,7 @@ class LocalPreferences {
   @override
   int get hashCode => Object.hashAll([
     theme,
+    uiSize,
     navigation,
     seriesSort,
     chooseUserOnStartup,
