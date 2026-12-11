@@ -1752,8 +1752,10 @@ class Media3VideoView(
     }
 
     private var sourceErrorListener: SourceErrorListener? = null
+    private var sourceErrorPrepareRevision = 0L
 
     private fun retireSourceErrorListener() {
+        sourceErrorPrepareRevision++
         sourceErrorListener?.let {
             it.retire()
             player.removeAnalyticsListener(it)
@@ -1763,8 +1765,15 @@ class Media3VideoView(
 
     private fun bindSourceErrorListener() {
         retireSourceErrorListener()
+        val sourcePlayer = player
+        val sourceToken = embyViewSourceToken
+        val prepareRevision = sourceErrorPrepareRevision
         val bound = SourceErrorListener(
-            sourceToken = embyViewSourceToken,
+            sourceToken = sourceToken,
+            isCurrentSource = {
+                !isDisposed && !isPlayerReleased && player === sourcePlayer &&
+                    prepareRevision == sourceErrorPrepareRevision && sourceToken == embyViewSourceToken
+            },
             onError = ::onSourcePlayerError,
             onVideoCheck = ::reportUnsupportedVideoIfNeeded,
         )
@@ -3886,6 +3895,9 @@ class Media3VideoView(
     private fun setSource(arguments: Any?) {
         val args = arguments as? Map<*, *> ?: return
         retireSourceErrorListener()
+        // Leaving a scoped source also clears its queued errors before a
+        // legacy Moonfin source resumes the untagged error contract.
+        if (embyViewSourceToken != null && args["evSourceToken"] !is Number) player.stop()
         phoneNetworkPlayIntent.clear()
         secondarySubtitleOverlay.clear()
         secondarySubtitleTrackId = null
@@ -5875,7 +5887,6 @@ class Media3VideoView(
             mediaItemBuilder.setMimeType(mimeType)
         }
         val mediaItem = mediaItemBuilder.build()
-        bindSourceErrorListener()
         val tree = sourceTreeFor(
             isLive = currentIsLive,
             isPreview = currentIsPreview,
@@ -5885,21 +5896,24 @@ class Media3VideoView(
             hasEmbeddedWrapper = embeddedOffsetSource != null,
             hasSecondarySidecar = secondarySubtitleTrackId == null && secondarySubtitleUrl != null,
         )
-        when (tree) {
-            SourceTree.PLAYER_ITEM -> {
-                sidecarOffsetSources = emptyList()
-                embeddedOffsetSource = null
-                if (role == "main" && currentMediaType != "audio") {
-                    player.setMediaSource(createContentMediaSource(mediaItem), startPositionMs)
-                } else {
-                    player.setMediaItem(mediaItem, startPositionMs)
+        prepareSourceWithErrorOwnership(player, embyViewSourceToken) {
+            bindSourceErrorListener()
+            when (tree) {
+                SourceTree.PLAYER_ITEM -> {
+                    sidecarOffsetSources = emptyList()
+                    embeddedOffsetSource = null
+                    if (role == "main" && currentMediaType != "audio") {
+                        player.setMediaSource(createContentMediaSource(mediaItem), startPositionMs)
+                    } else {
+                        player.setMediaItem(mediaItem, startPositionMs)
+                    }
+                }
+                SourceTree.CUSTOM_TREE -> {
+                    player.setMediaSource(buildSourceTree(mediaItem), startPositionMs)
                 }
             }
-            SourceTree.CUSTOM_TREE -> {
-                player.setMediaSource(buildSourceTree(mediaItem), startPositionMs)
-            }
+            sourceErrorListener?.markPrepareRequested()
         }
-        player.prepare()
         if (rateSession.shouldPlayAfterPrepare(permittedPlay)) {
             player.playWhenReady = true
             player.play()
