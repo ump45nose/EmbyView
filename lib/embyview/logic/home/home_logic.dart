@@ -7,6 +7,7 @@ import '../../contracts/media.dart';
 import '../../contracts/playback.dart';
 import '../../contracts/preferences.dart';
 import '../../contracts/services.dart';
+import '../shared/playback_rules.dart';
 import 'browse_music_selection.dart';
 import 'home_state.dart';
 
@@ -107,6 +108,20 @@ final class HomeLogic extends ChangeNotifier {
   final Duration autoRetryInterval;
   late HomeState _state;
   HomeState get state => _state;
+
+  String resumeLine(ResumeCard? resume) => resumeCaption(resume);
+
+  PlayTarget? nextEpisodeAfter(
+    MediaCard current, {
+    required List<MediaCard> orderedEpisodes,
+    bool serverNextUpKnown = false,
+    MediaCard? serverNextUp,
+  }) => nextEpisodeTarget(
+    current: current,
+    orderedEpisodes: orderedEpisodes,
+    serverNextUpKnown: serverNextUpKnown,
+    serverNextUp: serverNextUp,
+  );
   late LocalPreferences _prefs;
   late String _zonesSig;
   StreamSubscription<AccountSnapshot>? _accounts;
