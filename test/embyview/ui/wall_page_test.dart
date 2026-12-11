@@ -349,7 +349,8 @@ void main() {
         expect(scrollView.cacheExtent, closeTo(900 * 0.18, 1.0));
         expect(shell.showBack, isTrue);
         expect(find.byKey(const Key('ev_topbar_back')), findsOneWidget);
-        expect(find.byKey(const Key('ev_wall_chrome_filter_button')), findsOneWidget);
+        expect(find.byKey(const Key('ev_wall_chrome_filter_button')), findsNothing);
+        expect(shell.rightActions, isEmpty);
 
         // Default title sort shows A-Z alpha bar and loads first page.
         expect(find.byKey(const Key('ev_alpha_bar')), findsOneWidget);
@@ -377,8 +378,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('2001太空漫游'), findsOneWidget);
 
-        // Open filter popover via top-bar chrome action even while scrolled near the bottom.
-        await tester.tap(find.byKey(const Key('ev_wall_chrome_filter_button')));
+        // Scroll back to top and open filter popover via the header toolbar filter button.
+        scrollController.jumpTo(0.0);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('ev_wall_filter_button')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('ev_wall_filter_popover')), findsOneWidget);
         expect(find.byKey(const Key('ev_wall_sort_menu')), findsNothing);
@@ -393,10 +396,8 @@ void main() {
         expect(find.byKey(const Key('ev_wall_facet_tech_hdr')), findsNothing);
         expect(find.byKey(const Key('ev_wall_facet_tech_surround51')), findsNothing);
 
-        // Close filter popover, scroll back to top, and open independent sort menu.
+        // Close filter popover and open independent sort menu.
         await tester.tap(find.byKey(const Key('ev_wall_popover_close')));
-        await tester.pumpAndSettle();
-        scrollController.jumpTo(0.0);
         await tester.pumpAndSettle();
 
         await tester.tap(find.byKey(const Key('ev_wall_sort_button')));
@@ -550,6 +551,73 @@ void main() {
         await tester.tap(find.byKey(const Key('ev_alpha_letter_Z')));
         await tester.pumpAndSettle();
         expect(selected, ['Z']);
+      },
+    );
+
+    testWidgets(
+      'EvAlphaIndexBar big-screen 1920x1080 compacts to alternating letters and dots with >=28 font and no overflow',
+      (tester) async {
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final selected = <String>[];
+        await tester.pumpWidget(
+          _app(
+            color: const Color(0xFFFAF9F5),
+            size: const Size(1920, 1080),
+            home: EvThemeScope(
+              themeMode: ThemeMode.paper,
+              sizeClass: EvSizeClass.big,
+              child: Builder(
+                builder: (context) {
+                  final scale = EvScale.of(context);
+                  return Stack(
+                    children: [
+                      Positioned(
+                        right: scale.rem(1.125),
+                        top: scale.rem(4.0),
+                        bottom: scale.rem(4.0),
+                        child: Center(
+                          child: EvAlphaIndexBar(
+                            letterOffsets: const {'#': 0, 'A': 5, 'B': 10, 'C': 15, 'D': 20, 'Z': 99},
+                            activeLetter: 'A',
+                            scrolling: false,
+                            onSelectLetter: selected.add,
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        final barRect = tester.getRect(find.byKey(const Key('ev_alpha_bar')));
+        // Top clears top-right 3-button row (~108px) and bottom stays symmetrically inside 1080px.
+        expect(barRect.top, greaterThanOrEqualTo(130.0));
+        expect(barRect.bottom, lessThanOrEqualTo(950.0));
+
+        // Active odd letter 'A' renders its glyph; non-active odd letter 'C' renders a dot.
+        expect(find.byKey(const Key('ev_alpha_dot_C')), findsOneWidget);
+        expect(find.byKey(const Key('ev_alpha_dot_B')), findsNothing);
+        expect(find.byKey(const Key('ev_alpha_dot_A')), findsNothing);
+
+        // Visible letter font size stays >= 28px (scale.fontAux).
+        final bText = tester.widget<Text>(
+          find.descendant(of: find.byKey(const Key('ev_alpha_letter_B')), matching: find.byType(Text)),
+        );
+        expect(bText.style!.fontSize!, greaterThanOrEqualTo(28.0));
+
+        // Tapping a dot cell still selects its underlying letter ('C').
+        await tester.tap(find.byKey(const Key('ev_alpha_letter_C')));
+        await tester.pumpAndSettle();
+        expect(selected, ['C']);
       },
     );
   });
@@ -772,7 +840,7 @@ void main() {
     );
 
     testWidgets(
-      'paper theme wall top bar filter capsule stays out of EvOnImage mode at topFade == 0 with visible capsule, icon, and count badge',
+      'wall top bar omits filter capsule while header toolbar filter button shows count badge and Escape closes popover without popping wall',
       (tester) async {
         tester.view.physicalSize = const Size(1440, 900);
         tester.view.devicePixelRatio = 1.0;
@@ -810,37 +878,19 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(shell.topFade, 0.0);
-        final chromeFilterFinder = find.byKey(const Key('ev_wall_chrome_filter_button'));
-        expect(chromeFilterFinder, findsOneWidget);
+        expect(shell.rightActions, isEmpty);
+        expect(find.byKey(const Key('ev_wall_chrome_filter_button')), findsNothing);
 
-        // Must NOT be wrapped in EvOnImage light-ink inversion on ambient paper background.
-        final btnCtx = tester.element(chromeFilterFinder);
-        final btnTheme = EvTheme.of(btnCtx);
-        expect(btnTheme.isPaper, isTrue);
-        expect(btnTheme.onImage, isFalse);
-
-        // Capsule glass uses visible paper white fill + crisp border; icon uses dark paper ink.
-        final glass = tester.widget<EvGlass>(
-          find.descendant(of: chromeFilterFinder, matching: find.byType(EvGlass)),
-        );
-        expect(glass.color, const Color(0xFFFFFFFF));
-        expect(glass.borderColor, const Color(0xFFD1CFC5));
-
-        final icon = tester.widget<EvIcon>(
-          find.descendant(of: chromeFilterFinder, matching: find.byType(EvIcon)),
-        );
-        expect(icon.color, EvTheme.paper.ink);
-
-        // Filter badge displays count '4' with paper terracotta primary fill and white text.
-        final badgeFinder = find.byKey(const Key('ev_wall_chrome_filter_badge'));
+        // Header toolbar filter button displays badge count '4'.
+        final filterBtnFinder = find.byKey(const Key('ev_wall_filter_button'));
+        expect(filterBtnFinder, findsOneWidget);
+        final badgeFinder = find.byKey(const Key('ev_wall_filter_badge'));
         expect(badgeFinder, findsOneWidget);
-        final badgeBox = tester.widget<Container>(badgeFinder);
-        expect((badgeBox.decoration as BoxDecoration).color, EvTheme.paper.priBg);
         expect(find.descendant(of: badgeFinder, matching: find.text('4')), findsOneWidget);
 
-        // Opening filter popover from top-bar chrome button and pressing Escape closes
+        // Opening filter popover from header toolbar button and pressing Escape closes
         // the popover without popping the Wall destination back to Home.
-        await tester.tap(chromeFilterFinder);
+        await tester.tap(filterBtnFinder);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('ev_wall_filter_popover')), findsOneWidget);
         expect(shell.current, isA<EvWallDestination>());

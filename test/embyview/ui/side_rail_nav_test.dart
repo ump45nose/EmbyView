@@ -418,4 +418,35 @@ void main() {
     expect(shell.showBack, isTrue);
     expect(find.byKey(const Key('ev_topbar_back')), findsOneWidget);
   });
+
+  testWidgets('Big-screen zone hint toast displays LB and RB keycaps with >=28 font size', (tester) async {
+    final env = await _pumpShell(
+      tester,
+      size: const Size(1920, 1080),
+      uiSize: UiSizePreference.big,
+    );
+    env.shell.navLogic!.selectChannel(const NavZone('anime'));
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(const Key('ev_zone_hint_toast')), findsOneWidget);
+
+    final lbFinder = find.descendant(
+      of: find.byKey(const Key('ev_zone_hint_toast')),
+      matching: find.text('LB'),
+    );
+    final rbFinder = find.descendant(
+      of: find.byKey(const Key('ev_zone_hint_toast')),
+      matching: find.text('RB'),
+    );
+    expect(lbFinder, findsOneWidget);
+    expect(rbFinder, findsOneWidget);
+    expect(tester.widget<Text>(lbFinder).style!.fontSize!, greaterThanOrEqualTo(28.0));
+    expect(tester.widget<Text>(rbFinder).style!.fontSize!, greaterThanOrEqualTo(28.0));
+
+    await tester.pump(const Duration(milliseconds: 1600));
+    await tester.pumpAndSettle();
+  });
 }

@@ -131,7 +131,7 @@ class _EvZoneHintToastState extends State<EvZoneHintToast> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (!scale.isBig) _KeyCap(label: 'LB', theme: theme, scale: scale),
+                      _KeyCap(label: 'LB', theme: theme, scale: scale),
                       for (var i = 0; i < zones.length; i++) ...[
                         if (i > 0) SizedBox(width: scale.rem(0.25)),
                         _ZoneChip(
@@ -142,7 +142,7 @@ class _EvZoneHintToastState extends State<EvZoneHintToast> {
                           disableAnimations: disableAnimations,
                         ),
                       ],
-                      if (!scale.isBig) _KeyCap(label: 'RB', theme: theme, scale: scale),
+                      _KeyCap(label: 'RB', theme: theme, scale: scale),
                     ],
                   ),
                 ),
