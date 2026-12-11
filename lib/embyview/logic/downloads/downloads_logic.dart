@@ -284,12 +284,12 @@ class DownloadsLogic extends ChangeNotifier
         final info = service.activeDownloads[row.itemId];
         final status = row.downloadStatus == 2
             ? PhoneDownloadStatus.complete
+            : info?.error != null || row.downloadStatus == 3
+            ? PhoneDownloadStatus.failed
             : transfer.isPaused(row.itemId) || raw[_pausedKey] == true
             ? PhoneDownloadStatus.paused
             : offline
             ? PhoneDownloadStatus.paused
-            : info?.error != null || row.downloadStatus == 3
-            ? PhoneDownloadStatus.failed
             : _waitForWifi(raw)
             ? PhoneDownloadStatus.waitingWifi
             : info?.isQueued == false

@@ -202,4 +202,33 @@ void main() {
       },
     );
   }
+
+  test(
+    'unreachable network still associated with Wi-Fi does not exhaust retries',
+    () async {
+      var attempts = 0;
+      final file = File('${root.path}/unreachable');
+      final plan = await prepare(
+        SegmentedTransfer(
+          partBytes: 12,
+          downloadPart:
+              (_, path, start, end, total, token, wifi, report) async {
+                if (attempts++ < 4)
+                  throw const SocketException('network unreachable');
+                await path.writeAsBytes(List.generate(12, (i) => i));
+              },
+        ),
+      );
+      // Connectivity continues reporting a Wi-Fi association throughout.
+      hook.refreshNetworkPolicy = () async {};
+      await plan.transfer(
+        file.path,
+        CancelToken(),
+        () => false,
+        (_, _, {bytesPerSecond}) {},
+      );
+      expect(attempts, 5);
+      expect(await file.length(), 12);
+    },
+  );
 }
