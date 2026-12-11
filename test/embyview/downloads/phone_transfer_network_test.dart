@@ -112,12 +112,43 @@ void main() {
     );
   }
 
-  for (final timing in [
-    'before completion callback',
-    'assembly',
-    'publishing file',
-    'after completion',
-  ]) {
+  test('four network failures before connectivity events do not exhaust the range retry budget', () async {
+    final offline = List.generate(4, (_) => Completer<void>());
+    var attempts = 0, outages = 0;
+    final plan = await prepare(
+      SegmentedTransfer(
+        partBytes: 4,
+        downloadPart: (_, file, start, end, total, token, wifi, report) async {
+          if (start == 0 && attempts++ < 4)
+            throw const SocketException('network unavailable');
+          await file.writeAsBytes(
+            List.generate(end - start + 1, (i) => start + i),
+          );
+        },
+      ),
+    );
+    hook.refreshNetworkPolicy = () async {
+      hook.setWifiPolicy('ep', needsWifi: false, blocked: true);
+      offline[outages++].complete();
+    };
+    final file = File('${root.path}/video');
+    final run = plan.transfer(
+      file.path,
+      CancelToken(),
+      () => false,
+      (_, _, {bytesPerSecond}) {},
+    );
+    for (var i = 0; i < 4; i++) {
+      await offline[i].future;
+      expect(attempts, i + 1);
+      hook.setWifiPolicy('ep', needsWifi: false, blocked: false);
+    }
+    await run;
+    expect(attempts, 5);
+    expect(await file.readAsBytes(), List.generate(12, (i) => i));
+  });
+
+  for (final timing in ['assembly', 'publishing file', 'after completion']) {
     test(
       'disconnect $timing permits local finalization without redownloading',
       () async {
@@ -132,13 +163,6 @@ void main() {
                   await file.writeAsBytes(
                     List.generate(end - start + 1, (i) => start + i),
                   );
-                  if (timing == 'before completion callback' &&
-                      end == total - 1) {
-                    report(4, 100);
-                    entered.complete();
-                    await release.future;
-                    expect(token.isCancelled, false);
-                  }
                 },
             writeChunk: (out, bytes) async {
               if (timing == 'assembly' && !entered.isCompleted) {

@@ -153,6 +153,8 @@ class _MediaDownloadContext {
   /// Whether the native task ever reported anything past enqueued. While this
   /// is false the task is still sitting in the scheduler.
   bool sawStart = false;
+  Timer? startWatchdog;
+  StreamSubscription<FileSystemEvent>? completionWatch;
   bool pauseRequested = false;
   bool paused = false;
   Future<void>? pauseChange;
@@ -1552,6 +1554,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         .then((_) async {
           if (identical(_pluginContexts[item.id], ctx) &&
               !ctx.completer.isCompleted) {
+            ctx.startWatchdog?.cancel();
+            if (File(ctx.savePath).existsSync()) return;
+            ctx.completer.completeError(cancelToken.cancelError!);
             debugPrint('[EmbyView:download] native_cancel origin=owner task=${ctx.currentTaskId}');
             await bgd.FileDownloader().cancelTaskWithId(ctx.currentTaskId);
           }
@@ -1577,6 +1582,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       unawaited(_syncPhonePluginPause(item.id));
       return await ctx.completer.future;
     } finally {
+      ctx.startWatchdog?.cancel();
+      unawaited(ctx.completionWatch?.cancel());
       if (identical(_pluginContexts[item.id], ctx)) {
         _pluginContexts.remove(item.id);
       }
@@ -1657,8 +1664,12 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     if (!PlatformDetection.isAndroid) return;
     // The scheduler starts a runnable task within seconds, so one still queued
     // after this is waiting on something that never arrives.
-    Timer(const Duration(seconds: 20), () async {
+    ctx.startWatchdog?.cancel();
+    ctx.startWatchdog = Timer(const Duration(seconds: 20), () async {
       if (ctx.completer.isCompleted || ctx.sawStart) return;
+      // The callback channel can lag behind the worker's atomic file move.
+      // Reconcile disk/native state before ever abandoning this attempt.
+      if (await _reconcileStartedDownload(ctx)) return;
       // Another download holds the concurrency slot, so this one is queued
       // behind it rather than blocked.
       if (_pluginContexts.values.any(
@@ -1669,22 +1680,78 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       }
       // Off WiFi in WiFi-only mode the task is waiting for the network the
       // user asked for, so leave it queued and look again later.
-      if (!await _checkWifiPolicy()) {
+      if (_phoneNetworkBlocked.contains(ctx.itemId) || !await _checkWifiPolicy()) {
         _armStartWatchdog(ctx);
         return;
       }
       if (ctx.completer.isCompleted || ctx.sawStart) return;
+      if (await _reconcileStartedDownload(ctx)) return;
       ctx.completer.completeError(_NeverStartedException());
       debugPrint('[EmbyView:download] native_cancel origin=start-watchdog task=${ctx.currentTaskId}');
       unawaited(bgd.FileDownloader().cancelTaskWithId(ctx.currentTaskId));
     });
   }
 
+  Future<bool> _reconcileStartedDownload(_MediaDownloadContext ctx) async {
+    if (!identical(_pluginContexts[ctx.itemId], ctx) || ctx.completer.isCompleted) return true;
+    final file = File(ctx.savePath);
+    if (await file.exists()) {
+      // This is a plugin destination, never its partial staging file.
+      try {
+        await _validateDownloadedFile(file, ctx.quality, bytesReceived: 0);
+      } catch (error, stack) {
+        if (!ctx.completer.isCompleted) ctx.completer.completeError(error, stack);
+        return true;
+      }
+      if (!identical(_pluginContexts[ctx.itemId], ctx) || ctx.completer.isCompleted) return true;
+      ctx.sawStart = true;
+      ctx.startWatchdog?.cancel();
+      if (!ctx.completer.isCompleted) {
+        ctx.completer.complete(Response(requestOptions: RequestOptions(path: ''), statusCode: 200));
+      }
+      return true;
+    }
+    final record = await bgd.FileDownloader().database.recordForId(ctx.currentTaskId);
+    if (!identical(_pluginContexts[ctx.itemId], ctx) || ctx.completer.isCompleted) return true;
+    if (record != null && phoneRepository != null &&
+        _phoneTaskServerId(record.task) != phoneRepository!.serverId) return true;
+    if (record != null && record.status != bgd.TaskStatus.enqueued) {
+      ctx.sawStart = true;
+      ctx.startWatchdog?.cancel();
+      _onTaskStatus(bgd.TaskStatusUpdate(record.task, record.status, record.exception));
+      return true;
+    }
+    return ctx.sawStart;
+  }
+
+  void _observeNativeCompletion(_MediaDownloadContext ctx) {
+    if (phoneTransferHook == null || ctx.completionWatch != null) return;
+    // Native publishes with an atomic move. Observe that publication as well
+    // as the method channel, so a missing final callback cannot strand 0.999.
+    try {
+      ctx.completionWatch = File(ctx.savePath).parent.watch().listen((event) {
+        final destination = event is FileSystemMoveEvent ? event.destination : null;
+        if (p.equals(event.path, ctx.savePath) ||
+            destination != null && p.equals(destination, ctx.savePath)) {
+          unawaited(_reconcileStartedDownload(ctx));
+        }
+      }, onError: (Object _) {});
+      unawaited(_reconcileStartedDownload(ctx));
+    } on FileSystemException {
+      // The native callback and start-watchdog reconciliation remain available.
+    }
+  }
+
   void _onTaskStatus(bgd.TaskStatusUpdate update) {
+    if (phoneRepository case final repo?) {
+      final owner = _phoneTaskServerId(update.task);
+      if (owner != null && owner != repo.serverId) return;
+    }
     final itemId = _itemIdForTask(update.task);
     if (itemId == null) return;
     final ctx = _pluginContexts[itemId];
     if (ctx == null || update.task.taskId != ctx.currentTaskId) {
+      if (phoneRepository != null && _phoneTaskServerId(update.task) != phoneRepository!.serverId) return;
       _handleUnattendedTaskUpdate(itemId, update);
       return;
     }
@@ -1698,7 +1765,11 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       _completePluginDownload(ctx, update);
       return;
     }
-    if (update.status != bgd.TaskStatus.enqueued) ctx.sawStart = true;
+    if (update.status != bgd.TaskStatus.enqueued) {
+      ctx.sawStart = true;
+      ctx.startWatchdog?.cancel();
+    }
+    if (!update.status.isFinalState) _observeNativeCompletion(ctx);
     switch (update.status) {
       case bgd.TaskStatus.complete:
         _completePluginDownload(ctx, update);
@@ -1742,6 +1813,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   }
 
   void _onTaskProgress(bgd.TaskProgressUpdate update) {
+    if (phoneRepository case final repo?) {
+      final owner = _phoneTaskServerId(update.task);
+      if (owner != null && owner != repo.serverId) return;
+    }
     final itemId = _itemIdForTask(update.task);
     if (itemId == null) return;
     final ctx = _pluginContexts[itemId];
@@ -1751,6 +1826,11 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     final progress = update.progress;
     // Negative values are the plugin's failed/paused/retrying sentinels.
     if (progress < 0 || progress > 1) return;
+    if (progress > 0) {
+      ctx.sawStart = true;
+      ctx.startWatchdog?.cancel();
+      _observeNativeCompletion(ctx);
+    }
     final expected = update.expectedFileSize;
     if (expected > 0) {
       ctx.onReceiveProgress(
@@ -1851,6 +1931,21 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   int? _phoneTaskGeneration(bgd.Task task) {
     try { return (jsonDecode(task.metaData) as Map)['EmbyViewJobGeneration'] as int?; }
     catch (_) { return null; }
+  }
+
+  String? _phoneTaskServerId(bgd.Task task) {
+    try { return (jsonDecode(task.metaData) as Map)['EmbyViewJobServerId'] as String?; }
+    catch (_) { return null; }
+  }
+
+  Future<bool> _phoneOwnsTask(bgd.Task task, Directory root) async {
+    final serverId = phoneRepository!.serverId;
+    final owner = _phoneTaskServerId(task);
+    if (owner != null) return owner == serverId;
+    // Old segment records had no metadata. Their private path still names
+    // the server; an unscoped legacy media task cannot safely be claimed.
+    if (task.group != SegmentedTransfer.group) return false;
+    return p.isWithin(p.join(root.path, 'EmbyViewPhone', Uri.encodeComponent(serverId)), await task.filePath());
   }
 
   void _handleLegacyUnattendedTaskUpdate(String itemId,bgd.TaskStatusUpdate update) {
@@ -3174,6 +3269,16 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
             usePluginEngine = false;
           }
         }
+        if (transferHook != null) {
+          return _legacyEngine.downloadResumable(downloadUrl, savePath!,
+            options: Options(headers: headers, method: 'GET'),
+            cancelToken: cancelToken, onReceiveProgress: onReceiveProgress,
+            pauseEvents: transferHook.pauseEventsFor(item.id),
+            isPaused: () => transferHook.isTransferPaused(item.id),
+            waitUntilResumed: () => transferHook.waitForNetwork(item.id, cancelToken),
+            refreshNetworkPolicy: transferHook.refreshNetworkPolicy,
+            clientCertificate: _clientCertificate);
+        }
         return _legacyEngine.downloadWithHangGuard(
           downloadUrl,
           savePath!,
@@ -3350,7 +3455,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         if (serverTicket != null) _forgetOnServer([item.id]);
       } else {
         final friendlyError = _friendlyDioError(e);
-        if (savePath != null && phonePlan == null) {
+        if (savePath != null && phonePlan == null && transferHook == null) {
           await _deleteFileArtifacts(savePath);
         }
         _activeDownloads[item.id] = DownloadProgress(
@@ -3372,7 +3477,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     } on TimeoutException catch (e) {
       if (phoneToken != null && (cancelToken.isCancelled || !ownsMemory())) return;
       final friendlyError = _friendlyGenericError(e);
-      if (savePath != null && phonePlan == null) {
+      if (savePath != null && phonePlan == null && transferHook == null) {
         await _deleteFileArtifacts(savePath);
       }
       _activeDownloads[item.id] = DownloadProgress(
@@ -3397,7 +3502,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
                 'Please reset the download location in Settings → Downloads, '
                 'or grant storage permissions.'
           : e.toString();
-      if (savePath != null && phonePlan == null) {
+      if (savePath != null && phonePlan == null && transferHook == null) {
         await _deleteFileArtifacts(savePath);
       }
       _activeDownloads[item.id] = DownloadProgress(
@@ -4594,7 +4699,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         pluginRecords = {
           for (final record in records)
             if (_itemIdForTask(record.task) != null &&
-                (phoneTransferHook == null || _phoneTaskGeneration(record.task) == null))
+                (phoneTransferHook == null ||
+                  (_phoneTaskGeneration(record.task) == null &&
+                   _phoneTaskServerId(record.task) == phoneRepository?.serverId)))
               _itemIdForTask(record.task)!: record,
         };
         refused.addAll(await _refuseKilledTasksThatCannotFit(pluginRecords));
@@ -4678,16 +4785,25 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     try {
       await _coordinator!.ensureInitialized();
       final downloader = bgd.FileDownloader();
-      final parts = [
+      final root = await _storagePath.getOfflineRoot();
+      final candidates = [
         ...await downloader.database.allRecords(group: SegmentedTransfer.group),
         ...(await downloader.database.allRecords(group: BackgroundDownloadCoordinator.mediaGroup))
           .where((r) => _phoneTaskGeneration(r.task) != null),
       ];
-      final live = [
+      final native = [
         ...await downloader.allTasks(group: SegmentedTransfer.group),
         ...(await downloader.allTasks(group: BackgroundDownloadCoordinator.mediaGroup))
           .where((t) => _phoneTaskGeneration(t) != null),
       ];
+      final parts = <bgd.TaskRecord>[];
+      for (final record in candidates) {
+        if (await _phoneOwnsTask(record.task, root)) parts.add(record);
+      }
+      final live = <bgd.Task>[];
+      for (final task in native) {
+        if (await _phoneOwnsTask(task, root)) live.add(task);
+      }
       final ids = {
         for (final part in parts) part.task.taskId,
         for (final task in live) task.taskId,
@@ -4743,9 +4859,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         }
         await downloader.database.deleteRecordWithId(id);
       }
-      final root = await _storagePath.getOfflineRoot();
       await SegmentedTransfer.sweepOrphanTemps(
-        Directory(p.join(root.path, 'EmbyViewPhone')), refs);
+        Directory(p.join(root.path, 'EmbyViewPhone')), refs,
+        serverId: phoneRepository!.serverId);
     } catch (_) {
       // If task records cannot be read, do not sweep referenced files.
     }
@@ -4938,6 +5054,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         .then((_) async {
           if (identical(_pluginContexts[itemId], ctx) &&
               !ctx.completer.isCompleted) {
+            if (File(ctx.savePath).existsSync()) return;
             debugPrint('[EmbyView:download] native_cancel origin=adopted-owner task=${ctx.currentTaskId}');
             await bgd.FileDownloader().cancelTaskWithId(ctx.currentTaskId);
           }

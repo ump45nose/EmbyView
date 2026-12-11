@@ -301,8 +301,8 @@ class PhoneDownloadsPage extends StatelessWidget {
                       ],
                     ),
                   ),
-                  // Active tasks (online only)
-                  if (!state.offline && state.activeTasks.isNotEmpty) ...[
+                  // Keep paused transfers visible while the device is offline.
+                  if (state.activeTasks.isNotEmpty) ...[
                     const PhoneListHeader(
                       title: '下载中',
                       margin: EdgeInsets.fromLTRB(32, 26, 20, 10),

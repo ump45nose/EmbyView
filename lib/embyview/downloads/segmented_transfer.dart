@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:playback_core/playback_core.dart';
 
 import '../../util/download_utils.dart';
+import 'scoped_offline_repository.dart';
 
 class StaleDownloadJob implements Exception {
   const StaleDownloadJob();
@@ -44,11 +45,20 @@ typedef PartDownload = Future<void> Function(
 // change during that cleanup must not turn a complete segment into a cancel.
 class _SegmentCancelToken extends CancelToken {
   bool complete = false;
-  bool receivedAllBytes = false;
+  Future<void> Function()? pauseTransfer;
+  Future<void> Function()? waitUntilResumed;
+  Future<void> Function()? refreshNetworkPolicy;
+  bool Function()? isPaused;
 
   @override
   void cancel([Object? reason]) {
-    if ((complete || receivedAllBytes) && reason == 'paused') return;
+    if (reason == 'paused') {
+      if (complete) return;
+      if (pauseTransfer != null) {
+        unawaited(pauseTransfer!());
+        return;
+      }
+    }
     super.cancel(reason);
   }
 }
@@ -106,8 +116,9 @@ class SegmentedTransfer {
   /// root. Committed segments, manifest, video and subtitles are never swept.
   static Future<void> sweepOrphanTemps(
     Directory phoneRoot,
-    Set<String> referencedPaths,
-  ) async {
+    Set<String> referencedPaths, {
+    String? serverId,
+  }) async {
     if (!await phoneRoot.exists()) return;
     final refs = referencedPaths.map(p.normalize).toSet();
     await for (final entity in phoneRoot.list(
@@ -119,6 +130,8 @@ class SegmentedTransfer {
           _activeTemps.contains(p.normalize(entity.path)))
         continue;
       final relative = p.split(p.relative(entity.path, from: phoneRoot.path));
+      if (serverId != null && relative.first != Uri.encodeComponent(serverId))
+        continue;
       final media = RegExp(r'^media\.(mkv|mp4|mov|avi|ts|webm|m4v)$');
       // Layout: server/item/[job-N]/media.ext[.embyview-parts]/filename.
       if (relative.length < 3) continue;
@@ -202,6 +215,7 @@ class SegmentedTransfer {
       });
       url = 'http://127.0.0.1:${fixture.port}/segment';
     }
+    final job = PhoneOfflineRepository.activeJobRepository?.job;
     final task = bgd.DownloadTask(
       // The plugin identity and its private output filename are one attempt.
       taskId: _attemptName.firstMatch(filename)!.group(1)!,
@@ -215,9 +229,18 @@ class SegmentedTransfer {
         'Range': 'bytes=$start-$end',
         'Accept-Encoding': 'identity',
       },
-      retries: 0,
-      allowPause: false,
+      // Keep the native resume data while its connectivity listener catches
+      // up with WorkManager. retries=0 clears that data on the first failure.
+      retries: 3,
+      allowPause: true,
       requiresWiFi: wifiOnly,
+      metaData: job == null
+          ? ''
+          : jsonEncode({
+              'itemId': job.itemId,
+              'EmbyViewJobGeneration': job.generation,
+              'EmbyViewJobServerId': job.serverId,
+            }),
       updates: bgd.Updates.statusAndProgress,
       displayName: 'EmbyView · 下载片段',
     );
@@ -225,6 +248,40 @@ class SegmentedTransfer {
     if (cancelToken.isCancelled) throw cancelToken.cancelError!;
     bgd.TaskStatusUpdate? update;
     var active = true;
+    var pauseRequested = false;
+    var resuming = false;
+    final resumeFailure = Completer<bgd.Batch>();
+    final control = cancelToken is _SegmentCancelToken ? cancelToken : null;
+    Future<void> pause() async {
+      // Native completion publishes the destination before posting status.
+      // Never cancel a task merely because 0.999 was its last progress event.
+      if (!active || pauseRequested || destination.existsSync()) return;
+      pauseRequested = true;
+      try {
+        if (!await downloader.pause(task)) pauseRequested = false;
+      } catch (_) {
+        pauseRequested = false;
+      }
+    }
+
+    if (control != null) control.pauseTransfer = pause;
+    Future<void> resumeWhenAllowed() async {
+      if (resuming) return;
+      resuming = true;
+      try {
+        await control?.waitUntilResumed?.call();
+        if (!active || cancelToken.isCancelled) return;
+        pauseRequested = false;
+        if (!await downloader.resume(task))
+          throw StateError('Native resume unavailable');
+      } catch (error, stack) {
+        if (active && !resumeFailure.isCompleted)
+          resumeFailure.completeError(error, stack);
+      } finally {
+        resuming = false;
+      }
+    }
+
     Future<void> cancel() async {
       if (active) {
         // Best effort only; the Dart owner has already abandoned this path.
@@ -244,34 +301,53 @@ class SegmentedTransfer {
       // The one-task batch API exposes full native progress updates, unlike
       // download()'s fractional-only callback. The transfer owner can abandon
       // this isolated filename immediately if the native task never stops.
-      await downloader.downloadBatch(
-        [task],
-        taskStatusCallback: (event) {
-          if (event.status.isFinalState) {
-            update = event;
-            active = false;
-            if (event.status == bgd.TaskStatus.complete &&
-                cancelToken is _SegmentCancelToken) {
-              cancelToken.complete = true;
+      await Future.any([
+        resumeFailure.future,
+        downloader.downloadBatch(
+          [task],
+          taskStatusCallback: (event) {
+            if (event.status.isFinalState) {
+              update = event;
+              active = false;
+              if (event.status == bgd.TaskStatus.complete &&
+                  cancelToken is _SegmentCancelToken) {
+                cancelToken.complete = true;
+              }
             }
-          }
-          if (cancelToken.isCancelled && !event.status.isFinalState)
-            unawaited(cancel());
-        },
-        taskProgressCallback: (event) {
-          if (!active ||
-              cancelToken.isCancelled ||
-              event.progress < 0 ||
-              event.progress > 1)
-            return;
-          final length = end - start + 1;
-          final bytes = (event.progress * length).round().clamp(0, length);
-          final rate = event.networkSpeed > 0
-              ? (event.networkSpeed * 1000000).round()
-              : null;
-          onProgress(bytes, rate);
-        },
-      );
+            if (event.status == bgd.TaskStatus.paused) {
+              unawaited(resumeWhenAllowed());
+            } else if (event.status == bgd.TaskStatus.waitingToRetry) {
+              unawaited(() async {
+                await control?.refreshNetworkPolicy?.call();
+                if (control?.isPaused?.call() == true) {
+                  // The plugin decrements after emitting waitingToRetry. Reset
+                  // its task object after refreshing policy, so offline time
+                  // cannot spend its transport retry budget either.
+                  event.task.retriesRemaining = event.task.retries;
+                }
+              }());
+            } else if (event.status == bgd.TaskStatus.running &&
+                control?.isPaused?.call() == true) {
+              unawaited(pause());
+            }
+            if (cancelToken.isCancelled && !event.status.isFinalState)
+              unawaited(cancel());
+          },
+          taskProgressCallback: (event) {
+            if (!active ||
+                cancelToken.isCancelled ||
+                event.progress < 0 ||
+                event.progress > 1)
+              return;
+            final length = end - start + 1;
+            final bytes = (event.progress * length).round().clamp(0, length);
+            final rate = event.networkSpeed > 0
+                ? (event.networkSpeed * 1000000).round()
+                : null;
+            onProgress(bytes, rate);
+          },
+        ),
+      ]);
       if (cancelToken.isCancelled) throw cancelToken.cancelError!;
       final result = update;
       if (result == null) throw StateError('Segment task did not complete');
@@ -279,15 +355,25 @@ class SegmentedTransfer {
           .where((e) => e.key.toLowerCase() == 'content-range')
           .firstOrNull
           ?.value;
+      final returnedRange = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$')
+          .firstMatch(range ?? '');
+      // A resumed native task appends its verified prefix, while the final
+      // response describes only the suffix. The assembled part must still
+      // have exactly the original range's length (checked by transfer()).
       if (result.status != bgd.TaskStatus.complete ||
           result.responseStatusCode != 206 ||
-          range != 'bytes $start-$end/$total') {
+          returnedRange == null ||
+          int.parse(returnedRange.group(1)!) < start ||
+          int.parse(returnedRange.group(1)!) > end ||
+          int.parse(returnedRange.group(2)!) != end ||
+          int.parse(returnedRange.group(3)!) != total) {
         throw StateError(
           'Segment response invalid (HTTP ${result.responseStatusCode ?? 0})',
         );
       }
     } finally {
       active = false;
+      if (control != null) control.pauseTransfer = null;
       await fixture?.close(force: true);
       await downloader.database.deleteRecordWithId(task.taskId);
       if (cancelToken.isCancelled) await _removeTemp(destination);
@@ -305,6 +391,7 @@ class SegmentedTransfer {
     bool Function()? wifiRequired,
     Future<void> Function()? waitUntilResumed,
     Future<void> Function()? waitUntilAssemblyAllowed,
+    Future<void> Function()? refreshNetworkPolicy,
     Stream<void>? pauseEvents,
     bool Function()? isPaused,
     PublishDownloadFile? publish,
@@ -355,6 +442,9 @@ class SegmentedTransfer {
           p.join(parts.path, '$start.${_attemptId()}.pending'),
         );
         final partToken = _SegmentCancelToken();
+        partToken.waitUntilResumed = waitUntilResumed;
+        partToken.refreshNetworkPolicy = refreshNetworkPolicy;
+        partToken.isPaused = isPaused;
         unawaited(
           cancelToken.whenCancel.then((e) => partToken.cancel(e.error)),
         );
@@ -385,9 +475,6 @@ class SegmentedTransfer {
               wifiRequired?.call() ?? wifiOnly,
               (received, rate) {
                 if (partToken.isCancelled) return;
-                // Let a fully received range flush and validate. Progress is
-                // not proof of success: size and HTTP range are still checked.
-                if (received >= length) partToken.receivedAllBytes = true;
                 final completed = start + received.clamp(0, length);
                 onProgress(completed, total, bytesPerSecond: rate);
                 if (completed - lastLog >= 16 * 1024 * 1024) {
@@ -431,15 +518,24 @@ class SegmentedTransfer {
           onProgress(end + 1, total);
           break;
         } catch (error) {
-          await _removeTemp(pending);
           if (error is StaleDownloadJob) rethrow;
           checkCancel();
+          // A transport error can precede connectivity_plus's event. Refresh
+          // policy once before deciding whether this consumes a retry.
+          if (partToken.cancelError?.error != 'paused') {
+            await Future<void>.delayed(const Duration(milliseconds: 250));
+            await refreshNetworkPolicy?.call();
+          }
+          final paused =
+              partToken.cancelError?.error == 'paused' ||
+              isPaused?.call() == true;
+          await _removeTemp(pending);
           debugPrint(
             '[EmbyView:download] segment failed bytes=$start-$end attempt=$attempt',
           );
           // Uncommitted bytes are lost on retry; show the durable checkpoint.
           onProgress(start, total, bytesPerSecond: 0);
-          if (partToken.cancelError?.error == 'paused') {
+          if (paused) {
             attempt--; // user action isn't a failed network attempt
             continue;
           }

@@ -305,7 +305,7 @@ void main() {
       expect(find.text('14.2 GB · 中 / 英字幕'), findsOneWidget);
       expect(find.text('看完 · 明天删'), findsOneWidget);
 
-      // 3. Switch to offline -> banner appears, active section hides, pending sync shown
+      // 3. Offline keeps transfers visible as paused while showing pending sync.
       port.offline = true;
       port.emit();
       await tester.pump();
@@ -313,7 +313,8 @@ void main() {
       expect(find.byKey(const Key('ev_phone_downloads_offline_banner')), findsOneWidget);
       expect(find.text('离线 · 只能看已下载'), findsOneWidget);
       expect(find.text('1 条进度待回写'), findsOneWidget);
-      expect(find.text('下载中'), findsNothing);
+      expect(find.text('下载中'), findsOneWidget);
+      expect(find.text('已暂停 · 等网络'), findsWidgets);
       expect(find.text('看到 1:12:40 · 待回写'), findsOneWidget);
     });
 

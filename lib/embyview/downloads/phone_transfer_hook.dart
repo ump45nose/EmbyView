@@ -26,12 +26,13 @@ class PhoneTransferHook {
   final AccountSubtitles subtitles;
   final bool? Function(Map<String, dynamic>) isAnime;
   final SegmentedTransfer? segmentedTransfer;
+  Future<void> Function()? refreshNetworkPolicy;
   final _paused = <String, Completer<void>>{};
   final _wifiBlocked = <String, Completer<void>>{};
   final _wifiPolicy = <String, bool>{};
 
-  /// Changing transport policy cancels only the active, uncommitted segment.
-  /// The next attempt uses the current policy; manual pause remains separate.
+  /// Native segments pause in place, retaining their resume data. Manual
+  /// pause remains separate from the network gate.
   void setWifiPolicy(
     String id, {
     required bool needsWifi,
@@ -57,6 +58,10 @@ class PhoneTransferHook {
   }
 
   final _pauseEvents = StreamController<String>.broadcast();
+  Stream<void> pauseEventsFor(String id) =>
+      _pauseEvents.stream.where((value) => value == id).map((_) {});
+  bool isTransferPaused(String id) =>
+      isPaused(id) || _wifiBlocked.containsKey(id);
   bool isPaused(String id) => _paused.containsKey(id);
   void pause(String id) {
     _paused.putIfAbsent(id, Completer<void>.new);
@@ -68,6 +73,15 @@ class PhoneTransferHook {
     resolver.dispose();
     unawaited(_pauseEvents.close());
   }
+
+  Future<void> waitForNetwork(String id, CancelToken token) => Future.any([
+    () async {
+      while (_paused.containsKey(id) || _wifiBlocked.containsKey(id)) {
+        await (_paused[id] ?? _wifiBlocked[id])!.future;
+      }
+    }(),
+    token.whenCancel.then<void>((e) => throw e),
+  ]);
 
   static String _container(String? value) {
     final container = value?.toLowerCase().split(',').first;
@@ -150,6 +164,7 @@ class PhoneTransferHook {
           await _paused[item.id]!.future;
         }
       },
+      refreshNetworkPolicy: () async => await refreshNetworkPolicy?.call(),
     );
   }
 }
@@ -168,6 +183,7 @@ class PhoneTransferPlan {
     required this.pauseEvents,
     required this.isPaused,
     this.waitUntilAssemblyAllowed,
+    this.refreshNetworkPolicy,
   });
   final String itemId;
   final String mediaSourceId;
@@ -181,6 +197,7 @@ class PhoneTransferPlan {
   final Stream<void> pauseEvents;
   final bool Function() isPaused;
   final Future<void> Function()? waitUntilAssemblyAllowed;
+  final Future<void> Function()? refreshNetworkPolicy;
   int get sizeBytes => total + subtitles.sizeBytes;
 
   Map<String, dynamic> metadata(Map<String, dynamic> raw) => {
@@ -218,6 +235,7 @@ class PhoneTransferPlan {
         (waitUntilAssemblyAllowed ?? waitUntilResumed)(),
         cancelToken.whenCancel.then<void>((e) => throw e),
       ]),
+      refreshNetworkPolicy: refreshNetworkPolicy,
     );
     return Response(requestOptions: RequestOptions(path: ''), statusCode: 200);
   }

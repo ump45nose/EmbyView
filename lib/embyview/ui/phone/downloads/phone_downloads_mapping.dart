@@ -370,11 +370,12 @@ PhoneDownloadsState mapPhoneDownloadsState({
   };
 
   final activeTasks = <PhoneDownloadTask>[];
-  if (!offline) {
+  {
     final indexed = <(int, PhoneDownloadTask)>[];
     for (var i = 0; i < active.length; i++) {
       final entry = active[i];
-      final status = switch (entry.status) {
+      final status = offline && entry.status != PhoneDownloadEntryStatus.failed
+          ? PhoneDownloadTaskStatus.paused : switch (entry.status) {
         PhoneDownloadEntryStatus.queued => PhoneDownloadTaskStatus.queued,
         PhoneDownloadEntryStatus.waitingWifi =>
           PhoneDownloadTaskStatus.waitingWifi,
@@ -387,6 +388,7 @@ PhoneDownloadsState mapPhoneDownloadsState({
         PhoneDownloadTaskStatus.queued => '排队中',
         PhoneDownloadTaskStatus.waitingWifi => '等 Wi-Fi',
         PhoneDownloadTaskStatus.failed => formatFailedSubtitle(entry),
+        PhoneDownloadTaskStatus.paused when offline => '已暂停 · 等网络',
         PhoneDownloadTaskStatus.active ||
         PhoneDownloadTaskStatus.paused => formatActiveProgressSubtitle(entry),
       };

@@ -182,6 +182,12 @@ class DownloadsLogic extends ChangeNotifier
   bool get wifiOnly => prefs.get(UserPreferences.downloadWifiOnly);
 
   Future<void> start() async {
+    transfer.refreshNetworkPolicy = () async {
+      final kind = await network.currentNetwork();
+      if (_closed || _closing) return;
+      _kind = kind;
+      _changed();
+    };
     _kind = await network.currentNetwork();
     if (_closed) return;
     if (_closing) return;
@@ -279,6 +285,8 @@ class DownloadsLogic extends ChangeNotifier
         final status = row.downloadStatus == 2
             ? PhoneDownloadStatus.complete
             : transfer.isPaused(row.itemId) || raw[_pausedKey] == true
+            ? PhoneDownloadStatus.paused
+            : offline
             ? PhoneDownloadStatus.paused
             : info?.error != null || row.downloadStatus == 3
             ? PhoneDownloadStatus.failed
@@ -639,6 +647,7 @@ class DownloadsLogic extends ChangeNotifier
 
   @override
   void dispose() {
+    transfer.refreshNetworkPolicy = null;
     _closed = true;
     if (removeWatched != null) WidgetsBinding.instance.removeObserver(this);
     service.removeListener(_changed);
