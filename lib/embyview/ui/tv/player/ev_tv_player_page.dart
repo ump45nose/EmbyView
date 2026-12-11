@@ -23,6 +23,9 @@ import 'package:moonfin/embyview/ui/tv/player/overlays/ev_tv_player_feedback.dar
 import 'package:moonfin/embyview/ui/tv/player/overlays/ev_tv_player_opening.dart';
 import 'package:moonfin/embyview/ui/tv/player/overlays/ev_tv_player_subtitle_layer.dart';
 import 'package:moonfin/embyview/ui/tv/player/overlays/ev_tv_skip_intro_overlay.dart';
+import 'package:moonfin/embyview/ui/tv/qa/ev_tv_qa.dart';
+import 'package:moonfin/embyview/ui/tv/saver/saver.dart';
+import 'package:moonfin/embyview/ui/tv/shell/ev_tv_gamepad_overlays.dart';
 import 'package:moonfin/embyview/ui/tv/shell/ev_tv_nav.dart';
 
 /// Full-screen TV player host with fixed 16-layer stack, slot registry,
@@ -76,6 +79,8 @@ class EvTvPlayerPage extends StatefulWidget {
 }
 
 class EvTvPlayerPageState extends State<EvTvPlayerPage> {
+  static const Duration _kDefaultScreensaverDelay = Duration(minutes: 5);
+
   final GlobalKey<EvTvPlayerControlsState> _controlsKey = GlobalKey();
   final GlobalKey<EvTvPlayerOpeningOverlayState> _openingKey = GlobalKey();
   final FocusScopeNode _pageScope = FocusScopeNode(debugLabel: 'ev_tv_player_scope');
@@ -84,27 +89,222 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
   late EvTvPlayerController _ctrl;
   late EvPlayerMenuDelegate _menuDelegate;
   bool _ownsController = false, _initialized = false, _wasOpeningVisible = false, _exiting = false;
+  bool _screensaverActive = false, _screensaverEnabled = false;
+  bool _lastGamepadConnected = false, _gamepadDisconnectToastVisible = false;
+  Duration _screensaverDelay = _kDefaultScreensaverDelay;
+  EmbyViewPreferences? _preferences;
+  EmbyViewHost? _host;
+  StreamSubscription<LocalPreferences>? _prefsSub;
+  StreamSubscription<EmbyViewHostSnapshot>? _hostSub;
+  Timer? _screensaverTimer;
+  FocusNode? _preScreensaverFocus;
+  LogicalKeyboardKey? _swallowWakeKeyUp;
   KeyEvent? _lastHandledKey;
   DateTime? _lastBackKeyDownAt;
   Object? _fallbackMenuToken;
 
   EvTvPlayerController get controller => _ctrl;
+  bool get isScreensaverActive => _screensaverActive;
+
+  static Duration _effectiveScreensaverDelay(Duration raw) =>
+      raw > Duration.zero ? raw : _kDefaultScreensaverDelay;
+
+  bool get _canRunPauseScreensaver {
+    if (!mounted || _exiting || !_initialized || !_screensaverEnabled) return false;
+    return _ctrl.snapshot.value.phase == PlaybackPhase.paused &&
+        !_ctrl.isOpeningOverlayActive &&
+        !_ctrl.isFailedPhase;
+  }
+
+  bool get _qaGamepadDisconnectPinned {
+    final run = EvTvQa.current.value;
+    return run != null &&
+        !run.ended &&
+        run.spec.visualOnly &&
+        run.launch.caseId == 'e3-pad-disconnected';
+  }
+
+  void _onQaRunChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _bindServices(EmbyViewServices? next) {
+    final nextPrefs = next?.preferences;
+    final nextHost = next?.host;
+    if (!identical(_host, nextHost)) {
+      unawaited(_hostSub?.cancel());
+      _hostSub = null;
+      _host = nextHost;
+      _lastGamepadConnected = nextHost?.gamepadConnected ?? false;
+      if (nextHost == null) {
+        _gamepadDisconnectToastVisible = false;
+      } else {
+        _hostSub = nextHost.changes.listen(_onHostChanged);
+      }
+    }
+    if (identical(_preferences, nextPrefs)) return;
+    unawaited(_prefsSub?.cancel());
+    _prefsSub = null;
+    _preferences = nextPrefs;
+    if (nextPrefs != null) {
+      final current = nextPrefs.current;
+      _screensaverEnabled = current.screensaverEnabled;
+      _screensaverDelay = _effectiveScreensaverDelay(current.screensaverDelay);
+      _prefsSub = nextPrefs.changes.listen(_onPreferencesChanged);
+    } else {
+      _screensaverEnabled = false;
+      _screensaverDelay = _kDefaultScreensaverDelay;
+    }
+    if (_initialized) _syncScreensaverState(forceReschedule: true);
+  }
+
+  void _onHostChanged(EmbyViewHostSnapshot next) {
+    final wasConnected = _lastGamepadConnected;
+    _lastGamepadConnected = next.gamepadConnected;
+    if (!mounted || _exiting) return;
+    if (next.gamepadPrimary && wasConnected && !next.gamepadConnected) {
+      final phase = _ctrl.snapshot.value.phase;
+      if (phase == PlaybackPhase.playing || phase == PlaybackPhase.buffering) {
+        unawaited(widget.session.pause());
+      }
+      if (!_gamepadDisconnectToastVisible) {
+        setState(() => _gamepadDisconnectToastVisible = true);
+      }
+    } else if (next.gamepadConnected && _gamepadDisconnectToastVisible) {
+      setState(() => _gamepadDisconnectToastVisible = false);
+    }
+  }
+
+  void _onPreferencesChanged(LocalPreferences next) {
+    if (!mounted || _exiting) return;
+    final nextEnabled = next.screensaverEnabled;
+    final nextDelay = _effectiveScreensaverDelay(next.screensaverDelay);
+    if (nextEnabled == _screensaverEnabled && nextDelay == _screensaverDelay) return;
+    _screensaverEnabled = nextEnabled;
+    _screensaverDelay = nextDelay;
+    _syncScreensaverState(forceReschedule: true);
+  }
+
+  void _onPlaybackStateChanged() {
+    if (!mounted || _exiting) return;
+    _syncScreensaverState();
+  }
+
+  void _syncScreensaverState({bool forceReschedule = false}) {
+    if (_screensaverActive) {
+      if (!_canRunPauseScreensaver) {
+        _dismissScreensaver(restartTimer: false);
+      }
+      return;
+    }
+    if (!_canRunPauseScreensaver) {
+      _cancelScreensaverTimer();
+      return;
+    }
+    if (forceReschedule || _screensaverTimer == null) {
+      _startScreensaverTimer();
+    }
+  }
+
+  void _startScreensaverTimer() {
+    _cancelScreensaverTimer();
+    if (!_canRunPauseScreensaver) return;
+    _screensaverTimer = Timer(_screensaverDelay, _activateScreensaver);
+  }
+
+  void _cancelScreensaverTimer() {
+    _screensaverTimer?.cancel();
+    _screensaverTimer = null;
+  }
+
+  void _resetScreensaverTimer() {
+    if (_screensaverActive) return;
+    if (_canRunPauseScreensaver) {
+      _startScreensaverTimer();
+    } else {
+      _cancelScreensaverTimer();
+    }
+  }
+
+  void _activateScreensaver() {
+    _screensaverTimer = null;
+    if (!_canRunPauseScreensaver || _screensaverActive) return;
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    _preScreensaverFocus = FocusManager.instance.primaryFocus;
+    setState(() => _screensaverActive = true);
+  }
+
+  void _dismissScreensaver({required bool restartTimer}) {
+    if (!_screensaverActive) return;
+    final restore = _preScreensaverFocus;
+    _preScreensaverFocus = null;
+    _ctrl.reportActivity();
+    setState(() => _screensaverActive = false);
+    if (restartTimer && _canRunPauseScreensaver) {
+      _startScreensaverTimer();
+    } else {
+      _cancelScreensaverTimer();
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _screensaverActive || _exiting) return;
+      if (evTvFocusUsable(restore) && restore!.context!.mounted && restore.parent != null) {
+        restore.requestFocus();
+      } else {
+        _focusDefaultForSurface(_ctrl.surface.value);
+      }
+    });
+  }
 
   bool _onHardwareKey(KeyEvent event) {
     if (!mounted || ModalRoute.of(context)?.isCurrent == false) return false;
-    if (event is KeyDownEvent &&
-        EvTvGamepadMapper.resolveEvent(event, isEditingText: EvTvGamepadMapper.isTextInputFocused()) == EvTvAction.back) {
+    final isBack = EvTvGamepadMapper.resolveEvent(
+          event,
+          isEditingText: EvTvGamepadMapper.isTextInputFocused(),
+        ) ==
+        EvTvAction.back;
+    if (_screensaverActive) {
+      if (event is KeyDownEvent || event is KeyRepeatEvent) {
+        if (isBack && event is KeyDownEvent) {
+          _lastBackKeyDownAt = DateTime.now();
+        }
+        if (event is KeyDownEvent) {
+          _swallowWakeKeyUp = event.logicalKey;
+        }
+        _dismissScreensaver(restartTimer: true);
+      }
+      return true;
+    }
+    if (event is KeyUpEvent && _swallowWakeKeyUp != null && event.logicalKey == _swallowWakeKeyUp) {
+      _swallowWakeKeyUp = null;
+      return true;
+    }
+    if (event is KeyDownEvent) {
+      _swallowWakeKeyUp = null;
+    }
+    if (event is KeyDownEvent || event is KeyRepeatEvent) {
+      _resetScreensaverTimer();
+    }
+    if (event is KeyDownEvent && isBack) {
       _lastBackKeyDownAt = DateTime.now();
     }
     return false;
   }
 
   @override
+  void didUpdateWidget(EvTvPlayerPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.services, widget.services)) {
+      _bindServices(widget.services ?? EvTvScope.maybeOf(context)?.services);
+    }
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final resolvedServices = widget.services ?? EvTvScope.maybeOf(context)?.services;
+    _bindServices(resolvedServices);
     if (_initialized) return;
     _initialized = true;
-    final resolvedServices = widget.services ?? EvTvScope.maybeOf(context)?.services;
     _ownsController = widget.controller == null;
     _ctrl = widget.controller ??
         EvTvPlayerController(
@@ -127,6 +327,8 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
     _ctrl.nav = widget.nav ?? EvTvScope.maybeOf(context)?.nav;
     _wasOpeningVisible = _ctrl.isOpeningOverlayActive;
     _ctrl.openingState.addListener(_onOpeningChanged);
+    _ctrl.snapshot.addListener(_onPlaybackStateChanged);
+    _syncScreensaverState(forceReschedule: true);
 
     _menuDelegate = EvPlayerMenuDelegate(
       togglePlayPause: () => unawaited(_ctrl.togglePlayPause()),
@@ -155,6 +357,7 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
     }
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
     FocusManager.instance.addLateKeyEventHandler(_handleKeyEvent);
+    EvTvQa.current.addListener(_onQaRunChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _ctrl.isOpeningOverlayActive || _ctrl.isCreditsActive) return;
       if (_ctrl.surface.value.kind == EvTvSurfaceKind.scrub) {
@@ -188,6 +391,7 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
       }
     }
     _wasOpeningVisible = visible;
+    _syncScreensaverState();
   }
 
   void _focusRoot() => WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -210,6 +414,10 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
 
   void handleBack({bool fromSystem = false}) {
     if (!mounted || _exiting) return;
+    if (_screensaverActive) {
+      _dismissScreensaver(restartTimer: true);
+      return;
+    }
     if (fromSystem &&
         _lastBackKeyDownAt != null &&
         DateTime.now().difference(_lastBackKeyDownAt!) < const Duration(milliseconds: 250)) {
@@ -242,12 +450,20 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
     if (!mounted || identical(event, _lastHandledKey) || ModalRoute.of(context)?.isCurrent == false) {
       return KeyEventResult.ignored;
     }
+    if (_screensaverActive) {
+      if (event is KeyDownEvent || event is KeyRepeatEvent) {
+        _lastHandledKey = event;
+        _dismissScreensaver(restartTimer: true);
+      }
+      return KeyEventResult.handled;
+    }
     final editing = EvTvGamepadMapper.isTextInputFocused();
     if (event is KeyUpEvent && EvTvGamepadMapper.resolve(event.logicalKey, isEditingText: editing) == EvTvAction.back) {
       return KeyEventResult.handled;
     }
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
     _ctrl.reportActivity();
+    _resetScreensaverTimer();
     final action = EvTvGamepadMapper.resolveEvent(event, isEditingText: editing, allowRepeat: true);
     if (action == null) return KeyEventResult.ignored;
 
@@ -365,6 +581,12 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
 
   @override
   void dispose() {
+    _cancelScreensaverTimer();
+    unawaited(_prefsSub?.cancel());
+    _prefsSub = null;
+    unawaited(_hostSub?.cancel());
+    _hostSub = null;
+    EvTvQa.current.removeListener(_onQaRunChanged);
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     FocusManager.instance.removeLateKeyEventHandler(_handleKeyEvent);
     if (_fallbackMenuToken != null) {
@@ -373,7 +595,10 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
     }
     if (_initialized) {
       EvPlayer.unregisterActivePlayer(_menuDelegate);
-      if (!_ctrl.isDisposed) _ctrl.openingState.removeListener(_onOpeningChanged);
+      if (!_ctrl.isDisposed) {
+        _ctrl.openingState.removeListener(_onOpeningChanged);
+        _ctrl.snapshot.removeListener(_onPlaybackStateChanged);
+      }
       if (_ctrl.onRequestFocusRoot == _focusRoot) _ctrl.onRequestFocusRoot = null;
       if (_ctrl.onRequestDefaultFocus == _focusDefaultForSurface) _ctrl.onRequestDefaultFocus = null;
       if (_ctrl.onRequestClosePlayer == _exitPlayer) _ctrl.onRequestClosePlayer = null;
@@ -432,7 +657,10 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
         },
         child: Listener(
           behavior: HitTestBehavior.translucent,
-          onPointerDown: (_) => _ctrl.reportActivity(),
+          onPointerDown: (_) {
+            _ctrl.reportActivity();
+            _resetScreensaverTimer();
+          },
           child: FocusScope(
             node: _pageScope,
             autofocus: true,
@@ -639,12 +867,31 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
                         valueListenable: _ctrl.surface,
                         builder: (ctx, surface, _) {
                           final custom = EvTvPlayerRegistry.builderFor(EvTvPlayerSlot.toast);
-                          if (custom != null) return custom(ctx, _ctrl, surface);
+                          final scale = EvTvScale.of(ctx);
                           return Stack(
                             fit: StackFit.expand,
                             children: [
-                              EvTvSeekFeedbackOverlay(controller: _ctrl),
-                              EvTvPlayerToast(controller: _ctrl),
+                              if (custom != null)
+                                custom(ctx, _ctrl, surface)
+                              else ...[
+                                EvTvSeekFeedbackOverlay(controller: _ctrl),
+                                EvTvPlayerToast(controller: _ctrl),
+                              ],
+                              Positioned(
+                                left: scale.safeHorizontal,
+                                right: scale.safeHorizontal,
+                                top: scale.px4k(330),
+                                child: IgnorePointer(
+                                  child: Center(
+                                    child: EvTvGamepadDisconnectToast(
+                                      key: const Key('ev_tv_player_gamepad_disconnect_toast'),
+                                      visible: (_gamepadDisconnectToastVisible || _qaGamepadDisconnectPinned) &&
+                                          !_screensaverActive,
+                                      subtitle: '已暂停 · 连上后继续',
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ],
                           );
                         },
@@ -708,6 +955,15 @@ class EvTvPlayerPageState extends State<EvTvPlayerPage> {
                         },
                       ),
                     ),
+                    if (_screensaverActive)
+                      Positioned.fill(
+                        key: const Key('ev_tv_player_layer_screensaver'),
+                        child: EvTvScreensaver(
+                          onWake: () => _dismissScreensaver(restartTimer: true),
+                          services: resolvedServices,
+                          clock: widget.clock,
+                        ),
+                      ),
                   ],
                 ),
               ),

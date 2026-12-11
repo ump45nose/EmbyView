@@ -95,6 +95,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   final _zoneCache = <String, Future<ZoneData>>{};
   final _facetCache = <Object, Future<WallFacets>>{};
   final _wallCache = <Object, Future<WallListing>>{};
+  final _homeInFlight = <(int, ShelfSort), Future<HomeData>>{};
   final _titleWalls = <Object, _Wall>{};
   final _requestWaiters = Queue<Completer<void>>();
   int _activeRequests = 0;
@@ -108,6 +109,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     _zoneCache.clear();
     _facetCache.clear();
     _wallCache.clear();
+    _homeInFlight.clear();
     _titleWalls.clear();
   }
 
@@ -186,6 +188,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   static const _indexRefreshInterval = Duration(minutes: 5);
 
   void _refreshIndexInBackground() {
+    if (_homeInFlight.isNotEmpty) return;
     if (_index == null || _indexedAt == null || _indexLoad != null) return;
     final last = _lastRefreshAttempt ?? _indexedAt!;
     if (_now().toUtc().difference(last) < _indexRefreshInterval) return;
@@ -1525,7 +1528,29 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   }
 
   @override
-  Future<HomeData> home({required ShelfSort seriesSort}) async {
+  Future<HomeData> home({required ShelfSort seriesSort}) {
+    try {
+      _check();
+    } catch (e, st) {
+      return Future<HomeData>.error(e, st);
+    }
+    final key = (_revision, seriesSort);
+    final existing = _homeInFlight[key];
+    if (existing != null) return existing;
+    late final Future<HomeData> future;
+    future = _loadHome(seriesSort: seriesSort).whenComplete(() {
+      if (identical(_homeInFlight[key], future)) {
+        _homeInFlight.remove(key);
+      }
+      if (!_disposed && _homeInFlight.isEmpty) {
+        _refreshIndexInBackground();
+      }
+    });
+    _homeInFlight[key] = future;
+    return future;
+  }
+
+  Future<HomeData> _loadHome({required ShelfSort seriesSort}) async {
     final initResults = await Future.wait<Object?>([
       _views(),
       _preferences(),

@@ -14,6 +14,8 @@ import 'package:flutter/widgets.dart'
         PageRoute,
         WidgetsBinding;
 
+import '../../embyview/entry.dart'
+    show EvLoginStep, embyViewLoginRoute, isEmbyViewPlatform;
 import '../../l10n/current_app_localizations.dart';
 import '../../ui/navigation/app_router.dart';
 import '../../ui/navigation/destinations.dart';
@@ -213,7 +215,15 @@ class SessionRepository {
   bool get hasCheckedWriteAccess => _hasCheckedWriteAccess;
   set hasCheckedWriteAccess(bool value) => _hasCheckedWriteAccess = value;
 
-  Future<bool> restoreSession() async {
+  Future<bool> restoreSession() =>
+      _restoreSessionInternal(backgroundValidateToken: false);
+
+  Future<bool> restoreSessionFast() =>
+      _restoreSessionInternal(backgroundValidateToken: true);
+
+  Future<bool> _restoreSessionInternal({
+    required bool backgroundValidateToken,
+  }) async {
     _setState(SessionState.restoring);
 
     final behavior = _authPrefs.loginBehavior;
@@ -238,10 +248,11 @@ class SessionRepository {
     }
 
     try {
-      return await switchCurrentSession(
+      return await _switchCurrentSessionInternal(
         serverId: serverId,
         userId: userId,
-        validateToken: true,
+        validateToken: !backgroundValidateToken,
+        backgroundValidateToken: backgroundValidateToken,
       );
     } catch (error) {
       // Secure storage refuses on a machine whose keychain the app cannot
@@ -259,6 +270,22 @@ class SessionRepository {
     String? username,
     String? password,
     bool validateToken = false,
+  }) => _switchCurrentSessionInternal(
+    serverId: serverId,
+    userId: userId,
+    username: username,
+    password: password,
+    validateToken: validateToken,
+    backgroundValidateToken: false,
+  );
+
+  Future<bool> _switchCurrentSessionInternal({
+    required String serverId,
+    required String userId,
+    String? username,
+    String? password,
+    bool validateToken = false,
+    bool backgroundValidateToken = false,
   }) async {
     if (serverId != _activeServerId || userId != _activeUserId) {
       await _stopPlaybackForSessionChange();
@@ -282,7 +309,10 @@ class SessionRepository {
       _setState(SessionState.ready);
       return false;
     }
-    final server = await _serverRepository.withCheckedType(stored);
+    final server =
+        (stored.serverType == ServerType.emby && backgroundValidateToken)
+        ? stored
+        : await _serverRepository.withCheckedType(stored);
 
     final users = _authStore.getUsers(serverId);
     final userIndex = users.indexWhere((u) => u.id == userId);
@@ -410,8 +440,27 @@ class SessionRepository {
     await _authPrefs.setLastServerId(serverId);
     await _authPrefs.setLastUserId(userId);
 
-    final shouldPrioritizeInitialSync = !_pluginSyncService
-        .isSyncInitializedForServer(client, serverId: serverId);
+    if (backgroundValidateToken && !validateToken) {
+      _setState(SessionState.ready);
+      unawaited(
+        _validateTokenInBackgroundAndSync(
+          client: client,
+          user: user,
+          serverId: serverId,
+          userId: userId,
+          username: username,
+          password: password,
+        ),
+      );
+      return true;
+    }
+
+    final shouldPrioritizeInitialSync =
+        server.serverType != ServerType.emby &&
+        !_pluginSyncService.isSyncInitializedForServer(
+          client,
+          serverId: serverId,
+        );
     final Future<void> postLoginSyncFuture = _postLoginSync(
       client,
       user,
@@ -435,6 +484,54 @@ class SessionRepository {
     _setState(SessionState.ready);
 
     return true;
+  }
+
+  Future<void> _validateTokenInBackgroundAndSync({
+    required MediaServerClient client,
+    required PrivateUser user,
+    required String serverId,
+    required String userId,
+    String? username,
+    String? password,
+  }) async {
+    ServerUser? validatedUser;
+    try {
+      validatedUser = await client.usersApi
+          .getCurrentUser()
+          .timeout(_tokenValidationTimeoutOverride ?? _tokenValidationTimeout);
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401) {
+        if (_activeServerId == serverId && _activeUserId == userId) {
+          _logger.w('Stored access token was rejected. Logging out.');
+          _forgetUnrememberedPinOfActive();
+          await destroyCurrentSession(tokenKnownInvalid: true);
+          try {
+            _router.go(
+              isEmbyViewPlatform && client.serverType == ServerType.emby
+                  ? embyViewLoginRoute(
+                      step: EvLoginStep.users,
+                      serverId: serverId,
+                    )
+                  : '${Destinations.login}?serverId=$serverId&username=${Uri.encodeComponent(user.name)}',
+            );
+          } catch (_) {}
+        }
+        return;
+      }
+    } catch (_) {}
+
+    if (_activeServerId != serverId || _activeUserId != userId) {
+      return;
+    }
+
+    await _postLoginSync(
+      client,
+      user,
+      serverId,
+      username,
+      password,
+      preFetchedServerUser: validatedUser,
+    ).catchError((_) {});
   }
 
   /// The best address a Plex server answers at right now, saved when it

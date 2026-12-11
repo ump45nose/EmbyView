@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/data/build_info.dart';
+import 'package:moonfin/embyview/logic/settings/settings_state.dart';
 import 'package:moonfin/embyview/ui/login/ev_login_models.dart';
 import 'package:moonfin/embyview/ui/tv/home/home.dart';
 import 'package:moonfin/embyview/ui/tv/kit/tv_kit.dart';
@@ -805,6 +807,64 @@ void main() {
       // 12. Vocab page: populated & empty
       await checkHostRoute(const EvTvVocabRoute(), vocabSvc: learning);
       await checkHostRoute(const EvTvVocabRoute(), vocabSvc: emptyLearning);
+
+      // 13. Living-room E1–E3 overlays (DS5 & Xbox profiles)
+      for (final profile in EvGamepadProfile.values) {
+        await tester.pumpWidget(wrapTvPlayerTest(
+          Stack(
+            fit: StackFit.expand,
+            children: [
+              Positioned(
+                top: 135,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: EvTvBackConfirmCapsule(profile: profile, launcherName: 'SOFALUD'),
+                ),
+              ),
+              Positioned(
+                top: 88,
+                left: 0,
+                right: 0,
+                child: const Center(
+                  child: EvTvGamepadDisconnectToast(visible: true, subtitle: '已暂停 · 连上后继续'),
+                ),
+              ),
+            ],
+          ),
+          themeMode: themeMode,
+        ));
+        await _settle(tester);
+        expectTvMinFont(tester);
+
+        await tester.pumpWidget(wrapTvPlayerTest(
+          EvTvGamepadGuideModal(profile: profile, onDismiss: () {}),
+          themeMode: themeMode,
+        ));
+        await _settle(tester);
+        expectTvMinFont(tester);
+      }
+
+      // 14. About pane with gamepad guide entry enabled
+      await tester.pumpWidget(wrapTvPlayerTest(
+        SingleChildScrollView(
+          child: EvTvAboutSettingsPane(
+            state: SettingsState(
+              prefs: const LocalPreferences(),
+              account: FakeTvAccounts().snapshot,
+              buildInfo: EvBuildInfo.current,
+              mediaStatus: const LocalPreferences().mediaFolder,
+            ),
+            showGamepadGuide: true,
+            onOpenGamepadGuide: () {},
+          ),
+        ),
+        themeMode: themeMode,
+      ));
+      await _settle(tester);
+      expectTvMinFont(tester);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
     });
 
     testWidgets('C8.1.2b all TV player overlays satisfy >= 28du effective font in ${themeMode.name}', (tester) async {

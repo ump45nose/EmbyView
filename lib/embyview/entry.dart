@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -24,6 +25,8 @@ import '../data/services/media_server_client_factory.dart';
 import '../data/services/theme_music_service.dart';
 import '../playback/aether_backend.dart';
 import '../playback/media3_player_backend.dart';
+import '../playback/media_kit_player_backend.dart';
+import '../util/app_exit.dart';
 import '../util/platform_detection.dart';
 import '../preference/user_preferences.dart';
 import 'data/accounts.dart';
@@ -35,13 +38,17 @@ import 'learning/ecdict_dictionary.dart';
 import 'learning/learning_service.dart';
 import 'logic/shell/shell_logic.dart';
 import 'playback/immersion.dart';
+import 'playback/media_kit_native_playback.dart';
 import 'playback/playback_events.dart';
 import 'playback/moonfin_playback.dart';
 import 'playback/native_playback.dart';
 import 'playback/mac_clip_capturer.dart';
 import 'playback/media3_native_playback.dart';
 import 'playback/android_immersion.dart';
+import 'playback/playback_wakelock.dart';
 import 'ui/tv/focus/ev_tv_hold_scroll.dart';
+import 'ui/tv/focus/ev_tv_keys.dart';
+import 'ui/tv/kit/ev_tv_scale.dart';
 import 'ui/tv/kit/ev_tv_shader_warmup.dart';
 import 'ui/tv/learning/learning.dart';
 import 'ui/tv/login/login.dart';
@@ -50,6 +57,7 @@ import 'ui/tv/player/panel/panel.dart';
 import 'ui/tv/qa/qa.dart';
 import 'ui/tv/shell/shell.dart';
 import 'prefs/account_idle.dart';
+import 'prefs/desktop_gamepad_bridge.dart';
 import 'prefs/machine_preferences.dart';
 import 'prefs/speech_voice_input.dart';
 import 'subtitles/store/subtitle_selection_store.dart';
@@ -161,11 +169,30 @@ final embyViewRegistration = _registerStageFive(
     ),
   ),
 );
+EmbyViewServices _qaServicesFor(EmbyViewServices base) {
+  final qa = EvTvQa.servicesFor(base) ?? base;
+  if (identical(qa, base) || qa.host != null || base.host == null) return qa;
+  return EmbyViewServices(
+    preferences: qa.preferences,
+    accounts: qa.accounts,
+    sessionId: qa.sessionId,
+    data: qa.data,
+    playback: qa.playback,
+    immersion: qa.immersion,
+    subtitles: qa.subtitles,
+    learning: qa.learning,
+    openPlayer: qa.openPlayer,
+    voice: qa.voice,
+    idle: qa.idle,
+    host: base.host,
+  );
+}
+
 final embyViewTvRegistration = _registerTv(
   EmbyViewRegistration()
     ..tvPlayer = ((context, session, {origin, art}) {
       final base = EvTvScope.maybeOf(context)?.services ?? installedEmbyViewEntry?.services;
-      final qa = base == null ? null : (EvTvQa.servicesFor(base) ?? base);
+      final qa = base == null ? null : _qaServicesFor(base);
       final subs = qa?.subtitles;
       final wrapped = qa == null || subs == null
           ? qa
@@ -181,6 +208,7 @@ final embyViewTvRegistration = _registerTv(
               openPlayer: qa.openPlayer,
               voice: qa.voice,
               idle: qa.idle,
+              host: qa.host,
             );
       return EvTvQaPlayerHost(
         session: session,
@@ -407,21 +435,31 @@ class _EmbyViewTvAppHostState extends State<_EmbyViewTvAppHost> {
   }
 
   @override
-  Widget build(BuildContext context) => EvTvAppHost(
-    key: _hostKey,
-    services: EvTvQa.servicesFor(widget.services) ?? widget.services,
-    initialRoute: widget.initialRoute,
-    navController: _nav,
-    loginBackendBuilder: _createTvLoginBackend,
-    onLoginSignedIn: _handleTvLoginSignedIn,
-    onCloseActivePlayer: () => _closeTvActivePlayer(context),
-    onColdStartUserSelected: (ctx) {
-      final router = GoRouter.maybeOf(ctx);
-      if (router == null) return false;
-      router.go(embyViewHomePath);
-      return true;
-    },
-  );
+  Widget build(BuildContext context) {
+    final host = widget.services.host;
+    final child = EvTvAppHost(
+      key: _hostKey,
+      services: _qaServicesFor(widget.services),
+      initialRoute: widget.initialRoute,
+      navController: _nav,
+      loginBackendBuilder: _createTvLoginBackend,
+      onLoginSignedIn: _handleTvLoginSignedIn,
+      onCloseActivePlayer: () => _closeTvActivePlayer(context),
+      onColdStartUserSelected: (ctx) {
+        final router = GoRouter.maybeOf(ctx);
+        if (router == null) return false;
+        router.go(embyViewHomePath);
+        return true;
+      },
+    );
+    return EmbyViewAutoHideCursor(
+      enabled: PlatformDetection.isWindows || host?.gamepadPrimary == true,
+      gamepadInputEvents: host is WindowsEmbyViewHost
+          ? host.gamepadInputEvents
+          : null,
+      child: child,
+    );
+  }
 }
 
 /// Hosts standalone [EvTvLoginPage] and wires Android TV system back via [EvMenuChannel].
@@ -448,22 +486,118 @@ class EmbyViewTvLoginHost extends StatefulWidget {
 class _EmbyViewTvLoginHostState extends State<EmbyViewTvLoginHost> {
   final _loginKey = GlobalKey<EvTvLoginPageState>();
   Object? _menuToken;
+  StreamSubscription<EmbyViewHostSnapshot>? _hostSub;
+  late EmbyViewHostSnapshot _hostSnapshot =
+      widget.services.host?.snapshot ?? const EmbyViewHostSnapshot();
+  bool _backConfirmVisible = false;
+  Timer? _backConfirmTimer;
 
   @override
   void initState() {
     super.initState();
     EvTvShaderWarmup.schedule();
     _menuToken = EvMenuChannel.instance.registerHandler(_handleMenuAction);
+    HardwareKeyboard.instance.addHandler(_onHardwareKey);
+    _attachHost(widget.services.host);
+  }
+
+  @override
+  void didUpdateWidget(EmbyViewTvLoginHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.services.host, widget.services.host)) {
+      _attachHost(widget.services.host);
+    }
+  }
+
+  void _attachHost(EmbyViewHost? host) {
+    unawaited(_hostSub?.cancel());
+    _hostSub = null;
+    _hostSnapshot = host?.snapshot ?? const EmbyViewHostSnapshot();
+    if (!_hostSnapshot.exitsToLauncher && _backConfirmVisible) {
+      _dismissBackConfirm();
+    }
+    if (host != null) {
+      _hostSub = host.changes.listen((next) {
+        if (!mounted) return;
+        setState(() => _hostSnapshot = next);
+        if (!next.exitsToLauncher && _backConfirmVisible) {
+          _dismissBackConfirm();
+        }
+      });
+    }
+  }
+
+  void _showBackConfirm() {
+    _backConfirmTimer?.cancel();
+    if (mounted) setState(() => _backConfirmVisible = true);
+    _backConfirmTimer = Timer(const Duration(seconds: 3), _dismissBackConfirm);
+  }
+
+  void _dismissBackConfirm() {
+    _backConfirmTimer?.cancel();
+    _backConfirmTimer = null;
+    if (mounted && _backConfirmVisible) {
+      setState(() => _backConfirmVisible = false);
+    }
+  }
+
+  bool _handleBack() {
+    if (_loginKey.currentState?.handleBack() ?? false) {
+      _dismissBackConfirm();
+      return true;
+    }
+    final host = widget.services.host;
+    if (host != null && host.exitsToLauncher) {
+      if (_backConfirmVisible) {
+        _dismissBackConfirm();
+        unawaited(host.exit());
+        return true;
+      }
+      _showBackConfirm();
+      return true;
+    }
+    return false;
   }
 
   bool _handleMenuAction(String action, EvMenuActionSource _) {
     if (action != EvMenuAction.back) return false;
-    _loginKey.currentState?.handleBack();
+    _handleBack();
     return true;
+  }
+
+  bool _onHardwareKey(KeyEvent event) {
+    if (!mounted || ModalRoute.of(context)?.isCurrent == false) return false;
+    final editing = EvTvGamepadMapper.isTextInputFocused();
+    if (event is KeyDownEvent &&
+        _backConfirmVisible &&
+        !EvTvGamepadMapper.isBackEvent(event, isEditingText: editing)) {
+      _dismissBackConfirm();
+    }
+    if (FocusManager.instance.primaryFocus == null &&
+        EvTvGamepadMapper.isBackEvent(event, isEditingText: false)) {
+      return _handleBack();
+    }
+    return false;
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode _, KeyEvent event) {
+    final editing = EvTvGamepadMapper.isTextInputFocused();
+    if (EvTvGamepadMapper.isBackEvent(event, isEditingText: editing)) {
+      return _handleBack() ? KeyEventResult.handled : KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent && _backConfirmVisible) {
+      _dismissBackConfirm();
+    }
+    return KeyEventResult.ignored;
   }
 
   @override
   void dispose() {
+    _backConfirmTimer?.cancel();
+    _backConfirmTimer = null;
+    HardwareKeyboard.instance.removeHandler(_onHardwareKey);
+    unawaited(_hostSub?.cancel());
+    _hostSub = null;
     if (_menuToken != null) {
       EvMenuChannel.instance.unregisterHandler(_menuToken!);
       _menuToken = null;
@@ -472,20 +606,62 @@ class _EmbyViewTvLoginHostState extends State<EmbyViewTvLoginHost> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: false,
-    onPopInvokedWithResult: (didPop, _) {
-      if (!didPop) _loginKey.currentState?.handleBack();
-    },
-    child: EvTvLoginPage(
-      key: _loginKey,
-      services: widget.services,
-      backend: widget.backend,
-      initialStep: widget.initialStep,
-      initialServerId: widget.initialServerId,
-      onSignedIn: widget.onSignedIn,
-    ),
-  );
+  Widget build(BuildContext context) {
+    final host = widget.services.host;
+    final child = Focus(
+      skipTraversal: true,
+      canRequestFocus: false,
+      onKeyEvent: _handleKeyEvent,
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _handleBack();
+        },
+        child: EvThemeScope(
+          preferences: widget.services.preferences,
+          child: Builder(
+            builder: (ctx) {
+              final scale = EvTvScale.of(ctx);
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  EvTvLoginPage(
+                    key: _loginKey,
+                    services: widget.services,
+                    backend: widget.backend,
+                    initialStep: widget.initialStep,
+                    initialServerId: widget.initialServerId,
+                    onSignedIn: widget.onSignedIn,
+                  ),
+                  if (_backConfirmVisible)
+                    Positioned(
+                      left: scale.safeHorizontal,
+                      right: scale.safeHorizontal,
+                      top: scale.px4k(270),
+                      child: IgnorePointer(
+                        child: Center(
+                          child: EvTvBackConfirmCapsule(
+                            profile: _hostSnapshot.gamepadProfile,
+                            launcherName: _hostSnapshot.launcherName,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    return EmbyViewAutoHideCursor(
+      enabled: PlatformDetection.isWindows || host?.gamepadPrimary == true,
+      gamepadInputEvents: host is WindowsEmbyViewHost
+          ? host.gamepadInputEvents
+          : null,
+      child: child,
+    );
+  }
 }
 
 Widget _buildTvAppHost(
@@ -1783,6 +1959,22 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
     chooseUserOnStartup: () => preferences.current.chooseUserOnStartup,
   );
   final tv = isEmbyViewTv;
+  final isWindows = PlatformDetection.isWindows;
+  late final EmbyViewHost? host;
+  if (isWindows) {
+    host = WindowsEmbyViewHost(
+      closeEntry: () => entry.close(),
+    )..start();
+  } else if (tv) {
+    host = const _StaticEmbyViewHost(
+      EmbyViewHostSnapshot(
+        exitsToLauncher: false,
+        gamepadPrimary: false,
+      ),
+    );
+  } else {
+    host = null;
+  }
   final voice = tv
       ? SpeechVoiceInput(
           beforeStart: () async {
@@ -1804,6 +1996,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
     accounts: accounts,
     registration: tv ? embyViewTvRegistration : embyViewRegistration,
     voice: voice,
+    host: host,
     createSession: (account) {
       final active = dependencies<MediaServerClient>();
       final client = active is ConnectivityAwareMediaServerClient
@@ -1818,7 +2011,9 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         throw const EmbyViewFailure('Emby 用户已变更，请重新打开。', retryable: true);
       }
       final manager = dependencies<PlaybackManager>();
-      final EmbyViewNativePlayback native = tv
+      final EmbyViewNativePlayback native = isWindows
+          ? MediaKitNativePlayback(dependencies<MediaKitPlayerBackend>())
+          : tv
           ? Media3NativePlayback(dependencies<Media3PlayerBackend>())
           : MacClipNativePlayback(dependencies<AetherBackend>());
       final data = EmbyMediaData(
@@ -1827,7 +2022,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         activeServerId: () => sessions.activeServerId,
         zonePreferences: () => preferences.current.zones,
       );
-      final ImmersionPlayback immersion = tv ? AndroidImmersionPlayback(
+      final ImmersionPlayback immersion = tv ? MediaKitImmersionPlayback(
         preferences: preferences,
         legacyThemeMusic: dependencies.isRegistered<ThemeMusicService>() ? dependencies<ThemeMusicService>() : null,
         mainPlaybackChanges: manager.state.playingStream,
@@ -1843,6 +2038,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         voice: voice,
         onIdle: immersion.stop,
       );
+      final wakelock = PlaybackWakelockBinding();
       final settings = preferences.current;
       final subtitleMemory = SubtitleSelectionMemory(profileScopeId: profileId);
       final playback = MoonfinPlaybackAdapter(
@@ -1853,7 +2049,10 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         activeServerId: () => sessions.activeServerId,
         data: data,
         beforeOpen: immersion.stop,
-        onSessionOpened: idle.watchPlayback,
+        onSessionOpened: (session) {
+          idle.watchPlayback(session);
+          wakelock.watch(session);
+        },
         supportsLocalAsr: !tv,
         preferences: () => preferences.current,
         preferenceChanges: preferences.changes,
@@ -1893,11 +2092,12 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         learning: learning,
         idle: idle,
         invalidate: () {
+          unawaited(wakelock.dispose().catchError((_) {}));
           unawaited(idle.close().catchError((_) {}));
           closingSubtitles ??= subtitles.close();
           closingLearning ??= learning.close();
           data.dispose();
-          stoppingImmersion ??= immersion is AndroidImmersionPlayback ? immersion.close() : immersion.stop();
+          stoppingImmersion ??= immersion is MediaKitImmersionPlayback ? immersion.close() : immersion.stop();
           // Observe errors immediately; dispose still awaits the original result.
           unawaited(stoppingImmersion!.catchError((_) {}));
           unawaited(closingSubtitles?.catchError((_) {}));
@@ -1905,6 +2105,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         },
         dispose: () async {
           try {
+            await wakelock.dispose();
             await idle.close();
             await playback.dispose();
             // The stage-one fallback page still opens the shared legacy player.
@@ -1920,7 +2121,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
                   await stoppingImmersion;
                   if (immersion is MacImmersionPlayback) {
                     await immersion.close();
-                  } else if (immersion is AndroidImmersionPlayback) {
+                  } else if (immersion is MediaKitImmersionPlayback) {
                     await immersion.close();
                   }
                 } finally {
@@ -1966,6 +2167,9 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
     entry,
     dispose: (value) async {
       await sessionChanges.cancel();
+      if (host is WindowsEmbyViewHost) {
+        await host.dispose();
+      }
       await value.close();
       await subtitleRuntime.close();
       await accounts.close();
@@ -1986,15 +2190,18 @@ class EmbyViewEntry extends ChangeNotifier {
     required EmbyViewAccounts accounts,
     required this.createSession,
     SpeechVoiceInput? voice,
+    EmbyViewHost? host,
     EmbyViewRegistration? registration,
   }) : _preferences = preferences,
        _accounts = accounts,
        _voice = voice,
+       _host = host,
        registration = registration ?? embyViewRegistration {
     _services = EmbyViewServices(
       preferences: preferences,
       accounts: accounts,
       voice: voice,
+      host: host,
     );
     _subscription = accounts.changes.listen((account) {
       unawaited(_bind(account));
@@ -2005,6 +2212,7 @@ class EmbyViewEntry extends ChangeNotifier {
   final EmbyViewPreferences _preferences;
   final EmbyViewAccounts _accounts;
   final SpeechVoiceInput? _voice;
+  final EmbyViewHost? _host;
   final EmbyViewSessionFactory createSession;
   final EmbyViewRegistration registration;
   late final StreamSubscription<AccountSnapshot> _subscription;
@@ -2041,6 +2249,7 @@ class EmbyViewEntry extends ChangeNotifier {
       preferences: _preferences,
       accounts: _accounts,
       voice: _voice,
+      host: _host,
     );
     notifyListeners();
     final released = _release.then((_) async {
@@ -2079,6 +2288,7 @@ class EmbyViewEntry extends ChangeNotifier {
       preferences: _preferences,
       accounts: _accounts,
       voice: _voice,
+      host: _host,
     );
     notifyListeners();
     // Serialize creation as well as teardown. A late factory must finish and
@@ -2113,6 +2323,7 @@ class EmbyViewEntry extends ChangeNotifier {
           learning: created.learning,
           voice: _voice,
           idle: created.idle,
+          host: _host,
         );
         try {
           final subtitles = registration.stageTwoSubtitles?.call(base);
@@ -2129,6 +2340,7 @@ class EmbyViewEntry extends ChangeNotifier {
             learning: created.learning,
             voice: _voice,
             idle: created.idle,
+            host: _host,
             openPlayer: registration.tvPlayer == null ? null :
                 (context, target, {origin, art}) async {
                   if (_closed || revision != _revision || !identical(_session, created)) return;
@@ -2224,6 +2436,7 @@ class EmbyViewEntry extends ChangeNotifier {
       preferences: _preferences,
       accounts: _accounts,
       voice: _voice,
+      host: _host,
     );
     await _release;
     final old = _session;
@@ -2258,10 +2471,17 @@ String embyViewLoginRoute({
       : Uri(path: embyViewLoginPath, queryParameters: params).toString();
 }
 
-bool isEmbyViewTvDevice({required bool isAndroid, required bool isTV, required String? flavor}) =>
-    isAndroid && isTV && flavor == 'embyview';
+bool isEmbyViewTvDevice({
+  required bool isAndroid,
+  required bool isTV,
+  required String? flavor,
+  bool isWindows = false,
+}) => isWindows || (isAndroid && isTV && flavor == 'embyview');
 bool get isEmbyViewTv => isEmbyViewTvDevice(
-  isAndroid: PlatformDetection.isAndroid, isTV: PlatformDetection.isTV && !PlatformDetection.canUsePhoneLayout, flavor: appFlavor,
+  isAndroid: PlatformDetection.isAndroid,
+  isTV: PlatformDetection.isTV && !PlatformDetection.canUsePhoneLayout,
+  flavor: appFlavor,
+  isWindows: PlatformDetection.isWindows,
 );
 bool get isEmbyViewPlatform => PlatformDetection.isMacOS || isEmbyViewTv;
 
@@ -2295,8 +2515,7 @@ bool isEmbyViewAppMode({
   ServerType? activeServerType,
 }) {
   if (isEmbyViewRoutePath(path)) return true;
-  if (isEmbyTV) return false; // TV stage one keeps legacy auth screens.
-  if (!isMacOS) return false;
+  if (!isMacOS && !isEmbyTV) return false;
   if (activeServerType != null) return activeServerType == ServerType.emby;
   if (embyServersOnly != null) return embyServersOnly;
   try {
@@ -2644,3 +2863,397 @@ Widget? buildEmbyViewPlayer(
   origin: origin,
   art: art,
 );
+
+/// Parsed CLI / secondary-launch arguments for Windows TV mode.
+@immutable
+class EmbyViewLaunchArgs {
+  const EmbyViewLaunchArgs({this.launcherName, this.tvQa});
+
+  final String? launcherName;
+  final EvTvQaLaunch? tvQa;
+}
+
+EvTvQaLaunch? _parseTvQaArgValue(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  final lower = trimmed.toLowerCase();
+  if (lower.startsWith('embyview://') || lower.startsWith('moonfin://')) {
+    final uri = Uri.tryParse(trimmed);
+    return uri == null ? null : EvTvQaLaunch.fromUri(uri);
+  }
+  final query = trimmed.startsWith('?') ? trimmed.substring(1) : trimmed;
+  if (query.isEmpty) return null;
+  try {
+    return EvTvQaLaunch.fromMap(Uri.splitQueryString(query));
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Parses `--launcher=<Name>` (or `--launcher <Name>`) and `--tv-qa=<query>`
+/// or `embyview://tv-qa?...` / `moonfin://tv-qa?...` from launch arguments.
+EmbyViewLaunchArgs parseEmbyViewLaunchArgs(List<String> args) {
+  String? launcherName;
+  EvTvQaLaunch? tvQa;
+  for (var i = 0; i < args.length; i++) {
+    final arg = args[i].trim();
+    if (arg.isEmpty) continue;
+    if (arg.startsWith('--launcher=')) {
+      final value = arg.substring('--launcher='.length).trim();
+      launcherName = value.isEmpty ? null : value;
+      continue;
+    }
+    if (arg == '--launcher') {
+      if (i + 1 < args.length && !args[i + 1].trim().startsWith('--')) {
+        final value = args[++i].trim();
+        launcherName = value.isEmpty ? null : value;
+      } else {
+        launcherName = null;
+      }
+      continue;
+    }
+    if (arg.startsWith('--tv-qa=')) {
+      final parsed = _parseTvQaArgValue(arg.substring('--tv-qa='.length));
+      if (parsed != null) tvQa = parsed;
+      continue;
+    }
+    if (arg == '--tv-qa') {
+      if (i + 1 < args.length && !args[i + 1].trim().startsWith('--')) {
+        final parsed = _parseTvQaArgValue(args[++i]);
+        if (parsed != null) tvQa = parsed;
+      }
+      continue;
+    }
+    final lower = arg.toLowerCase();
+    if (lower.startsWith('embyview://') || lower.startsWith('moonfin://')) {
+      final uri = Uri.tryParse(arg);
+      final parsed = uri == null ? null : EvTvQaLaunch.fromUri(uri);
+      if (parsed != null) tvQa = parsed;
+    }
+  }
+  return EmbyViewLaunchArgs(launcherName: launcherName, tvQa: tvQa);
+}
+
+class _StaticEmbyViewHost implements EmbyViewHost {
+  const _StaticEmbyViewHost(this.snapshot);
+
+  @override
+  final EmbyViewHostSnapshot snapshot;
+
+  @override
+  Stream<EmbyViewHostSnapshot> get changes => const Stream.empty();
+
+  @override
+  String? get launcherName => snapshot.launcherName;
+
+  @override
+  bool get exitsToLauncher => snapshot.exitsToLauncher;
+
+  @override
+  bool get gamepadPrimary => snapshot.gamepadPrimary;
+
+  @override
+  EvGamepadProfile get gamepadProfile => snapshot.gamepadProfile;
+
+  @override
+  bool get gamepadConnected => snapshot.gamepadConnected;
+
+  @override
+  Future<void> exit() => AppExit.closeApp();
+}
+
+/// Windows TV host coordinating `embyview/windows_host`, [DesktopGamepadBridge],
+/// `--launcher` / `--tv-qa` launch arguments, and graceful process exit.
+class WindowsEmbyViewHost implements EmbyViewHost {
+  WindowsEmbyViewHost({
+    MethodChannel? channel,
+    DesktopGamepadBridge Function(VoidCallback onGamepadInput)? bridgeFactory,
+    Future<void> Function()? closeActivePlayer,
+    Future<void> Function()? closeEntry,
+    Future<void> Function()? prepareForExit,
+    void Function(EvTvQaLaunch launch)? onTvQaLaunch,
+    VoidCallback? onNormalRelaunch,
+    Duration exitStepTimeout = const Duration(seconds: 3),
+  }) : _channel = channel ?? const MethodChannel(channelName),
+       _closeActivePlayer = closeActivePlayer ?? EvPlayer.closeActiveSession,
+       _closeEntry = closeEntry,
+       _prepareForExit = prepareForExit ?? AppExit.prepareForExit,
+       _onTvQaLaunch = onTvQaLaunch ?? EvTvQa.startLaunch,
+       _onNormalRelaunch = onNormalRelaunch ?? EvTvQa.handleNormalLaunch,
+       _exitStepTimeout = exitStepTimeout {
+    _bridge =
+        bridgeFactory?.call(notifyGamepadInput) ??
+        DesktopGamepadBridge(onGamepadInput: notifyGamepadInput);
+    _snapshot = EmbyViewHostSnapshot(
+      exitsToLauncher: true,
+      gamepadPrimary: true,
+      gamepadProfile: _bridge.state.profile,
+      gamepadConnected: _bridge.state.connected,
+    );
+  }
+
+  static const String channelName = 'embyview/windows_host';
+
+  final MethodChannel _channel;
+  late final DesktopGamepadBridge _bridge;
+  final Future<void> Function() _closeActivePlayer;
+  final Future<void> Function()? _closeEntry;
+  final Future<void> Function() _prepareForExit;
+  final void Function(EvTvQaLaunch launch) _onTvQaLaunch;
+  final VoidCallback _onNormalRelaunch;
+  final Duration _exitStepTimeout;
+
+  final StreamController<EmbyViewHostSnapshot> _changes =
+      StreamController<EmbyViewHostSnapshot>.broadcast();
+  final StreamController<void> _gamepadInputs =
+      StreamController<void>.broadcast(sync: true);
+
+  late EmbyViewHostSnapshot _snapshot;
+  StreamSubscription<DesktopGamepadState>? _bridgeSub;
+  Future<void>? _initialArgsFuture;
+  Future<void>? _exitFuture;
+  bool _started = false;
+  bool _disposed = false;
+
+  @override
+  EmbyViewHostSnapshot get snapshot => _snapshot;
+
+  @override
+  Stream<EmbyViewHostSnapshot> get changes => _changes.stream;
+
+  @override
+  String? get launcherName => _snapshot.launcherName;
+
+  @override
+  bool get exitsToLauncher => _snapshot.exitsToLauncher;
+
+  @override
+  bool get gamepadPrimary => _snapshot.gamepadPrimary;
+
+  @override
+  EvGamepadProfile get gamepadProfile => _snapshot.gamepadProfile;
+
+  @override
+  bool get gamepadConnected => _snapshot.gamepadConnected;
+
+  Stream<void> get gamepadInputEvents => _gamepadInputs.stream;
+
+  Future<void> get initialLaunchArgsReady =>
+      _initialArgsFuture ?? Future<void>.value();
+
+  void notifyGamepadInput() {
+    if (!_disposed && !_gamepadInputs.isClosed) {
+      _gamepadInputs.add(null);
+    }
+  }
+
+  void start() {
+    if (_started || _disposed) return;
+    _started = true;
+    _channel.setMethodCallHandler(_handleMethodCall);
+    _bridgeSub = _bridge.changes.listen(_onGamepadStateChanged);
+    _bridge.start();
+    _onGamepadStateChanged(_bridge.state);
+    _initialArgsFuture = _loadInitialLaunchArgs();
+    unawaited(_initialArgsFuture);
+  }
+
+  Future<void> _loadInitialLaunchArgs() async {
+    try {
+      final raw = await _channel.invokeMethod<Object?>('getLaunchArgs');
+      if (_disposed) return;
+      if (raw is List) {
+        final args = raw.whereType<String>().toList(growable: false);
+        applyLaunchArgs(args, isRelaunch: false);
+      }
+    } on MissingPluginException {
+      // Running in unit tests or non-Windows host without channel registration.
+    } on PlatformException {
+      // Ignore startup channel errors.
+    }
+  }
+
+  Future<Object?> _handleMethodCall(MethodCall call) async {
+    if (_disposed) return null;
+    if (call.method == 'onLaunchArgs' && call.arguments is List) {
+      final args = (call.arguments as List)
+          .whereType<String>()
+          .toList(growable: false);
+      applyLaunchArgs(args, isRelaunch: true);
+    }
+    return null;
+  }
+
+  void applyLaunchArgs(List<String> args, {required bool isRelaunch}) {
+    if (_disposed) return;
+    final parsed = parseEmbyViewLaunchArgs(args);
+    _bridge.updateLauncherName(parsed.launcherName);
+    _publish(
+      _snapshot.copyWith(
+        launcherName: parsed.launcherName,
+        clearLauncherName: parsed.launcherName == null,
+        gamepadProfile: _bridge.state.profile,
+        gamepadConnected: _bridge.state.connected,
+      ),
+    );
+    if (parsed.tvQa != null) {
+      _onTvQaLaunch(parsed.tvQa!);
+    } else if (isRelaunch) {
+      _onNormalRelaunch();
+    }
+  }
+
+  void _onGamepadStateChanged(DesktopGamepadState _) {
+    if (_disposed) return;
+    final current = _bridge.state;
+    _publish(
+      _snapshot.copyWith(
+        gamepadProfile: current.profile,
+        gamepadConnected: current.connected,
+      ),
+    );
+  }
+
+  void _publish(EmbyViewHostSnapshot next) {
+    if (next == _snapshot) return;
+    _snapshot = next;
+    if (!_disposed && !_changes.isClosed) {
+      _changes.add(next);
+    }
+  }
+
+  @override
+  Future<void> exit() => _exitFuture ??= _performExit();
+
+  Future<void> _performExit() async {
+    await _runExitStep(_closeActivePlayer);
+    final closeEntry = _closeEntry;
+    if (closeEntry != null) {
+      await _runExitStep(closeEntry);
+    }
+    await _runExitStep(_prepareForExit);
+    try {
+      await dispose();
+    } catch (_) {}
+    try {
+      await _channel.invokeMethod<void>('exitProcess', const <String, Object>{
+        'code': 0,
+      });
+    } on MissingPluginException {
+      // Unit tests without a native handler.
+    } on PlatformException {
+      // Best-effort exit invocation.
+    }
+  }
+
+  Future<void> _runExitStep(Future<void> Function() step) async {
+    try {
+      await step().timeout(_exitStepTimeout, onTimeout: () {});
+    } catch (_) {}
+  }
+
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    if (_started) {
+      _channel.setMethodCallHandler(null);
+    }
+    await _bridgeSub?.cancel();
+    _bridgeSub = null;
+    await _bridge.dispose();
+    await _changes.close();
+    await _gamepadInputs.close();
+  }
+}
+
+/// Auto-hides the mouse cursor in Windows TV mode: starts hidden, shows on
+/// mouse movement, hides again after [idleTimeout] (default 3s) or immediately
+/// upon receiving any gamepad input.
+class EmbyViewAutoHideCursor extends StatefulWidget {
+  const EmbyViewAutoHideCursor({
+    super.key,
+    required this.child,
+    this.enabled = true,
+    this.idleTimeout = const Duration(seconds: 3),
+    this.gamepadInputEvents,
+  });
+
+  final Widget child;
+  final bool enabled;
+  final Duration idleTimeout;
+  final Stream<void>? gamepadInputEvents;
+
+  @override
+  State<EmbyViewAutoHideCursor> createState() => _EmbyViewAutoHideCursorState();
+}
+
+class _EmbyViewAutoHideCursorState extends State<EmbyViewAutoHideCursor> {
+  bool _hidden = true;
+  Timer? _hideTimer;
+  StreamSubscription<void>? _gamepadSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _subscribeGamepad();
+  }
+
+  @override
+  void didUpdateWidget(covariant EmbyViewAutoHideCursor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.gamepadInputEvents, widget.gamepadInputEvents) ||
+        oldWidget.enabled != widget.enabled) {
+      unawaited(_gamepadSub?.cancel());
+      _gamepadSub = null;
+      if (!widget.enabled) {
+        _hideTimer?.cancel();
+        _hideTimer = null;
+      } else {
+        _subscribeGamepad();
+      }
+    }
+  }
+
+  void _subscribeGamepad() {
+    if (!widget.enabled) return;
+    _gamepadSub = widget.gamepadInputEvents?.listen((_) => _hideNow());
+  }
+
+  void _onPointerEvent(PointerEvent event) {
+    if (event.kind != PointerDeviceKind.mouse) return;
+    _hideTimer?.cancel();
+    if (_hidden) {
+      setState(() => _hidden = false);
+    }
+    _hideTimer = Timer(widget.idleTimeout, _hideNow);
+  }
+
+  void _hideNow() {
+    _hideTimer?.cancel();
+    _hideTimer = null;
+    if (!mounted || _hidden) return;
+    setState(() => _hidden = true);
+  }
+
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    unawaited(_gamepadSub?.cancel());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.enabled) return widget.child;
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerHover: _onPointerEvent,
+      onPointerMove: _onPointerEvent,
+      onPointerDown: _onPointerEvent,
+      child: MouseRegion(
+        cursor: _hidden ? SystemMouseCursors.none : SystemMouseCursors.basic,
+        child: widget.child,
+      ),
+    );
+  }
+}

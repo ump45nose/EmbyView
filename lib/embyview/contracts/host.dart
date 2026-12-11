@@ -1,0 +1,77 @@
+import 'package:flutter/foundation.dart';
+
+enum EvGamepadProfile { ds5, xbox }
+
+@immutable
+class EmbyViewHostSnapshot {
+  const EmbyViewHostSnapshot({
+    this.launcherName,
+    this.exitsToLauncher = false,
+    this.gamepadPrimary = false,
+    this.gamepadProfile = EvGamepadProfile.ds5,
+    this.gamepadConnected = false,
+  });
+
+  /// 启动器名称（由 `--launcher=<Name>` 传入，如 `SOFALUD`；独立启动时为 `null`）。
+  final String? launcherName;
+
+  /// 根页按返回是否走「再按 ○ 返回/退出」并退出进程（Windows 为 `true`，Android TV 为 `false`）。
+  final bool exitsToLauncher;
+
+  /// 当前宿主是否以手柄为主交互（Windows 为 `true`，Android TV 为 `false`）。
+  final bool gamepadPrimary;
+
+  /// 当前手柄键帽档案（DS5 显示 `×○□△ / L1 R1`，Xbox 显示 `A B X Y / LB RB`）。
+  final EvGamepadProfile gamepadProfile;
+
+  /// 当前是否至少连接了一支可用手柄。
+  final bool gamepadConnected;
+
+  EmbyViewHostSnapshot copyWith({
+    String? launcherName,
+    bool clearLauncherName = false,
+    bool? exitsToLauncher,
+    bool? gamepadPrimary,
+    EvGamepadProfile? gamepadProfile,
+    bool? gamepadConnected,
+  }) => EmbyViewHostSnapshot(
+    launcherName: clearLauncherName ? null : (launcherName ?? this.launcherName),
+    exitsToLauncher: exitsToLauncher ?? this.exitsToLauncher,
+    gamepadPrimary: gamepadPrimary ?? this.gamepadPrimary,
+    gamepadProfile: gamepadProfile ?? this.gamepadProfile,
+    gamepadConnected: gamepadConnected ?? this.gamepadConnected,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EmbyViewHostSnapshot &&
+          other.launcherName == launcherName &&
+          other.exitsToLauncher == exitsToLauncher &&
+          other.gamepadPrimary == gamepadPrimary &&
+          other.gamepadProfile == gamepadProfile &&
+          other.gamepadConnected == gamepadConnected;
+
+  @override
+  int get hashCode => Object.hash(
+    launcherName,
+    exitsToLauncher,
+    gamepadPrimary,
+    gamepadProfile,
+    gamepadConnected,
+  );
+}
+
+abstract interface class EmbyViewHost {
+  EmbyViewHostSnapshot get snapshot;
+  Stream<EmbyViewHostSnapshot> get changes;
+
+  String? get launcherName;
+  bool get exitsToLauncher;
+  bool get gamepadPrimary;
+  EvGamepadProfile get gamepadProfile;
+  bool get gamepadConnected;
+
+  /// 优雅关闭活跃播放会话、完成偏好与数据库收尾后，以退出码 0 结束进程。
+  Future<void> exit();
+}

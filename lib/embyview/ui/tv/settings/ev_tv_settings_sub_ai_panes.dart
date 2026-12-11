@@ -5,6 +5,7 @@ import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
 import 'package:moonfin/embyview/subtitles/ai/subtitle_ai.dart' show isSubtitleTranslationMetered;
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
+import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/kit/tv_kit.dart';
 import 'package:moonfin/embyview/ui/tv/settings/ev_tv_settings_widgets.dart';
@@ -555,13 +556,57 @@ class EvTvKeysSettingsPane extends StatelessWidget {
 
 /// 9. About pane (`about`).
 class EvTvAboutSettingsPane extends StatelessWidget {
-  const EvTvAboutSettingsPane({super.key, required this.state});
+  const EvTvAboutSettingsPane({super.key, required this.state, this.showGamepadGuide = false, this.onOpenGamepadGuide});
 
   final SettingsState state;
+  final bool showGamepadGuide;
+  final VoidCallback? onOpenGamepadGuide;
+
+  Widget _buildGamepadGuideRow(BuildContext context, EvTheme theme, EvTvTokens tokens, EvTvScale scale) {
+    final act = EvTvScope.maybeOf(context)?.reportActivity;
+    return EvTvFocusable(
+      key: const Key('ev_tv_about_gamepad_guide_row'),
+      kind: EvTvFocusKind.button,
+      enableScale: false,
+      onActivity: act,
+      onSelect: onOpenGamepadGuide,
+      semanticLabel: '手柄操作',
+      builder: (_, focused) {
+        final fg = focused ? tokens.focusFg : theme.ink;
+        final sub = focused ? tokens.focusFg.withValues(alpha: 0.78) : theme.ink3;
+        return AnimatedContainer(
+          duration: EvDurations.fast,
+          curve: EvCurves.out,
+          padding: EdgeInsets.symmetric(horizontal: scale.dp(26), vertical: scale.dp(20)),
+          decoration: BoxDecoration(
+            color: focused ? tokens.focusBg : const Color(0x00000000),
+            boxShadow: focused ? tokens.focusRing(scale) : null,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('手柄操作', style: theme.bodyStyle(scale.type.body, fontWeight: FontWeight.w600, color: fg)),
+                    SizedBox(height: scale.dp(6)),
+                    Text('查看手柄按键说明', style: theme.bodyStyle(scale.type.aux, color: sub, height: 1.38)),
+                  ],
+                ),
+              ),
+              SizedBox(width: scale.dp(20)),
+              EvIcon(EvIcons.right, size: scale.type.marker(scale.type.body), color: sub),
+            ],
+          ),
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = EvTheme.of(context), scale = EvTvScale.of(context);
+    final theme = EvTheme.of(context), tokens = EvTvTokens.of(context), scale = EvTvScale.of(context);
     final info = state.buildInfo;
     return Column(
       key: const Key('ev_tv_settings_pane_about'), crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -605,6 +650,11 @@ class EvTvAboutSettingsPane extends StatelessWidget {
             ),
           ],
         ),
+        if (showGamepadGuide)
+          EvTvSettingsGroup(
+            title: '操控',
+            children: [_buildGamepadGuideRow(context, theme, tokens, scale)],
+          ),
       ],
     );
   }

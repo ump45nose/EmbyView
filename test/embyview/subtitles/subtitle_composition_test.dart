@@ -138,6 +138,55 @@ void main() {
     expect(cue.translation, '中文字幕');
   });
 
+  test('strm and 115 sources skip automatic loadDocument for embedded tracks while keeping embyExternal and explicit translate', () async {
+    final fixture = await _Fixture.open(supportsLocalAsr: false);
+    addTearDown(fixture.close);
+    fixture.mount();
+    fixture.streams = [
+      {'Type': 'Subtitle', 'Index': 1, 'Language': 'en'},
+      {'Type': 'Subtitle', 'Index': 2, 'Language': 'ja'},
+      {'Type': 'Subtitle', 'Index': 3, 'Language': 'zh', 'Path': '/mnt/media/movie.zh.srt'},
+    ];
+    fixture.documents[1] = SubtitleDocument.parse(utf8.encode(_srt.replaceFirst('中文字幕', 'Hello')), format: 'srt');
+    fixture.documents[2] = SubtitleDocument.parse(utf8.encode(_srt.replaceFirst('中文字幕', 'こんにちは')), format: 'srt');
+    fixture.documents[3] = SubtitleDocument.parse(utf8.encode(_srt), format: 'srt');
+    fixture.aiRequest = (_) async => http.Response.bytes(
+      utf8.encode(jsonEncode({
+        'choices': [
+          {
+            'finish_reason': 'stop',
+            'message': {'content': '{"lines":[{"id":0,"text":"你好"}]}'},
+          },
+        ],
+      })),
+      200,
+      headers: {'content-type': 'application/json; charset=utf-8'},
+    );
+    fixture.playback.open(
+      _movie,
+      2,
+      address: Uri.https('cdnfhnfile.115cdn.net', '/video.mkv'),
+      subtitles: const [
+        PlaybackTrack(id: '2:1', name: 'English', language: 'en', source: PlaybackTrackSource.embedded, format: 'srt'),
+        PlaybackTrack(id: '2:2', name: 'Japanese', language: 'ja', source: PlaybackTrackSource.embedded, format: 'srt'),
+        PlaybackTrack(id: '2:3', name: 'Chinese', language: 'zh', source: PlaybackTrackSource.embyExternal, format: 'srt'),
+      ],
+    );
+    await fixture.playback.selectSubtitle('2:1');
+    await fixture.playback.selectSecondarySubtitle('2:2');
+    await pumpEventQueue(times: 20);
+    expect(fixture.loadedDocumentIndices, isEmpty);
+
+    await fixture.playback.selectSubtitle('2:3');
+    await pumpEventQueue(times: 20);
+    expect(fixture.loadedDocumentIndices, [3]);
+
+    await fixture.playback.selectSubtitle('2:1');
+    await fixture.panel.translate('2:1');
+    await pumpEventQueue(times: 20);
+    expect(fixture.loadedDocumentIndices, contains(1));
+  });
+
   for (final reopens in [false, true]) {
     test('C1.17 TV text translation preserves the original and saves after selection (reopen=$reopens)', () async {
       final fixture = await _Fixture.open(supportsLocalAsr: false);
@@ -968,6 +1017,7 @@ class _Fixture {
   late final SubtitleStore store;
   List<Map<String, dynamic>> streams = [];
   final documents = <int, SubtitleDocument>{};
+  final loadedDocumentIndices = <int>[];
   final audioBoundaries = StreamController<SubtitleAudioBoundary>.broadcast(sync: true);
   Future<http.Response> Function(http.Request)? aiRequest;
   bool get autoSelect => subtitleAutoMode != SubtitleAutoMode.off;
@@ -1003,7 +1053,11 @@ class _Fixture {
             duration: fixture.playback.snapshot.duration,
             audioIndex: null,
           ),
-      loadDocument: (_, stream) async => fixture.documents[stream['Index']],
+      loadDocument: (_, stream) async {
+        final index = stream['Index'];
+        if (index is int) fixture.loadedDocumentIndices.add(index);
+        return fixture.documents[index];
+      },
       sources: fixture.sources,
       processor: SubtitleAiProcessor(
         readTranslationKey: (_) async {
@@ -1086,6 +1140,7 @@ class _Playback implements PlaybackSession, PlaybackSubtitleInput {
     PlaybackPhase phase = PlaybackPhase.playing,
     List<PlaybackTrack> subtitles = const [],
     String? selectedSubtitleId,
+    String? secondarySubtitleId,
     List<PlaybackTrack> audio = const [],
     String? selectedAudioId,
     Duration duration = const Duration(seconds: 10),
@@ -1119,14 +1174,22 @@ class _Playback implements PlaybackSession, PlaybackSubtitleInput {
       position: position,
       subtitleTracks: subtitles,
       selectedSubtitleId: selectedSubtitleId,
+      secondarySubtitleId: secondarySubtitleId,
       audioTracks: audio,
       selectedAudioId: selectedAudioId,
     );
     events.add(snapshot);
   }
 
-  void _publish(String? selected, List<PlaybackTrack> tracks) {
+  void _publish(
+    String? selected,
+    List<PlaybackTrack> tracks, {
+    Object? secondary = _keepSecondary,
+  }) {
     rendered = registered[selected];
+    final nextSecondary = identical(secondary, _keepSecondary)
+        ? snapshot.secondarySubtitleId
+        : secondary as String?;
     snapshot = PlaybackSnapshot(
       generation: snapshot.generation,
       target: snapshot.target,
@@ -1136,11 +1199,19 @@ class _Playback implements PlaybackSession, PlaybackSubtitleInput {
       position: snapshot.position,
       subtitleTracks: tracks,
       selectedSubtitleId: selected,
+      secondarySubtitleId: nextSecondary,
       subtitleOverlayId: selected == liveTrack ? liveTrack : null,
       audioTracks: snapshot.audioTracks,
       selectedAudioId: snapshot.selectedAudioId,
     );
     events.add(snapshot);
+  }
+
+  static const _keepSecondary = Object();
+
+  @override
+  Future<void> selectSecondarySubtitle(String? trackId) async {
+    _publish(snapshot.selectedSubtitleId, snapshot.subtitleTracks, secondary: trackId);
   }
 
   @override
