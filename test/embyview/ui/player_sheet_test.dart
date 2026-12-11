@@ -345,6 +345,10 @@ void main() {
       expect(data.detailCalls, isEmpty);
       expect(data.peopleCalls, isEmpty);
 
+      // Show control bar first (controls start hidden during playback per G3).
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+
       // Open chapters directly via dedicated chapters button.
       await tester.tap(find.byKey(const Key('ev_player_chapters')));
       await tester.pumpAndSettle();
@@ -386,8 +390,10 @@ void main() {
       expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).panelOpen, isFalse);
       expect(data.detailCalls, hasLength(1));
 
-      // Opening stats popover closes bottom sheet; tapping scrim dismisses stats, then tapping chapters opens it.
-      await tester.tap(find.byKey(const Key('ev_player_tech_pill')));
+      // Opening stats popover via speed popover closes bottom sheet.
+      await tester.tap(find.byKey(const Key('ev_player_speed')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ev_pop_speed_stats')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('ev_stats_popover')), findsOneWidget);
       expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).sheetOpen, isFalse);
@@ -450,35 +456,9 @@ void main() {
       await tester.pump();
       expect(session.resumeCalls, 0);
 
-      // Favorite toggle succeeds directly on pause card without resuming.
-      expect(find.text('收藏'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('ev_pause_favorite_btn')));
-      await tester.pumpAndSettle();
-      expect(data.favoriteCalls, [('m_inception', true)]);
-      expect(find.text('已收藏'), findsOneWidget);
-      expect(find.text('已加入收藏'), findsOneWidget);
-      expect(session.resumeCalls, 0);
-
-      // Favorite toggle fails -> rolls back to 已收藏 and shows failure toast
-      data.failFavorite = true;
-      await tester.tap(find.byKey(const Key('ev_pause_favorite_btn')));
-      await tester.pumpAndSettle();
-      expect(data.favoriteCalls.last, ('m_inception', false));
-      expect(find.text('已收藏'), findsOneWidget);
-      expect(find.text('收藏同步失败'), findsOneWidget);
-
-      // Played toggle succeeds then fails with rollback
-      expect(find.text('标为已看'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('ev_pause_played_btn')));
-      await tester.pumpAndSettle();
-      expect(data.playedCalls, [('m_inception', true)]);
-      expect(find.text('已看'), findsOneWidget);
-
-      data.failPlayed = true;
-      await tester.tap(find.byKey(const Key('ev_pause_played_btn')));
-      await tester.pumpAndSettle();
-      expect(find.text('已看'), findsOneWidget);
-      expect(find.text('已看同步失败'), findsOneWidget);
+      // A4-2: info/pause card contains only metadata — no favorite/played buttons.
+      expect(find.byKey(const Key('ev_pause_favorite_btn')), findsNothing);
+      expect(find.byKey(const Key('ev_pause_played_btn')), findsNothing);
 
       // Space resumes playback and hides pause card cleanly
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
@@ -737,6 +717,8 @@ void main() {
 
       // Re-open after dismissing credits, then switch episode -> closes sheet & clears cache
       session.emit(session._copy(creditsPrompt: CreditsPromptState.dismissed));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('ev_player_cast')));
       await tester.pumpAndSettle();

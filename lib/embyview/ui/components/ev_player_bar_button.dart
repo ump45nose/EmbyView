@@ -18,6 +18,8 @@ class EvPlayerBarButton extends StatefulWidget {
     required this.icon,
     this.label,
     this.active = false,
+    this.primary = false,
+    this.highlighted = false,
     this.activeAccent = const Color(0xFFFFD57E),
     this.tooltip,
     this.semanticLabel,
@@ -29,6 +31,8 @@ class EvPlayerBarButton extends StatefulWidget {
   final EvIconData icon;
   final String? label;
   final bool active;
+  final bool primary;
+  final bool highlighted;
   final Color activeAccent;
   final String? tooltip;
   final String? semanticLabel;
@@ -86,15 +90,35 @@ class _EvPlayerBarButtonState extends State<EvPlayerBarButton> {
     final showFocused = _isFocusedVisible(context);
     final Color bg;
     final Color fg;
-    if (showFocused) {
+    final List<BoxShadow>? shadows;
+    if (widget.primary) {
       bg = const Color(0xFFF5F5F7);
       fg = const Color(0xFF0B0B0D);
+      shadows = showFocused
+          ? [
+              BoxShadow(
+                spreadRadius: s.rem(0.25),
+                blurRadius: 0,
+                color: const Color.fromRGBO(255, 255, 255, 0.35),
+              ),
+            ]
+          : null;
+    } else if (showFocused) {
+      bg = const Color(0xFFF5F5F7);
+      fg = const Color(0xFF0B0B0D);
+      shadows = null;
+    } else if (widget.highlighted) {
+      bg = const Color.fromRGBO(245, 245, 247, 0.16);
+      fg = widget.active ? widget.activeAccent : const Color(0xFFF5F5F7);
+      shadows = null;
     } else if (_hovered) {
       bg = const Color.fromRGBO(245, 245, 247, 0.14);
       fg = widget.active ? widget.activeAccent : const Color(0xFFF5F5F7);
+      shadows = null;
     } else {
       bg = const Color(0x00000000);
       fg = widget.active ? widget.activeAccent : const Color(0xFFF5F5F7);
+      shadows = null;
     }
 
     final scaleVal = _pressed ? 0.94 : (showFocused ? 1.06 : 1.0);
@@ -114,12 +138,13 @@ class _EvPlayerBarButtonState extends State<EvPlayerBarButton> {
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(999),
+          boxShadow: shadows,
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            EvIcon(widget.icon, size: icSize, color: fg),
+            EvIcon(widget.icon, size: icSize, color: fg, forcePaper: false),
             if (hasLabel) ...[
               SizedBox(width: s.rem(0.5)),
               Text(

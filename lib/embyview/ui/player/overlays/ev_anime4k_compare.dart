@@ -97,17 +97,24 @@ class _EvAnime4kCompareOverlayState extends State<EvAnime4kCompareOverlay> with 
   @override
   void dispose() { _autoEnd?.cancel(); _sweep.dispose(); super.dispose(); }
 
-  Widget _pill(EvTheme t, EvScale s, String text) => ClipRRect(
-    borderRadius: BorderRadius.circular(999),
-    child: BackdropFilter(
-      filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-      child: Container(
-        padding: EdgeInsets.symmetric(horizontal: s.rem(0.75), vertical: s.rem(0.375)),
-        color: const Color.fromRGBO(0, 0, 0, 0.5),
-        child: Text(text, maxLines: 1, softWrap: false, style: t.bodyStyle(s.rem(0.875), fontWeight: FontWeight.w600, color: _kWhite)),
+  Widget _pill(EvTheme t, EvScale s, String text) {
+    final inner = Container(
+      padding: EdgeInsets.symmetric(horizontal: s.rem(0.75), vertical: s.rem(0.375)),
+      decoration: BoxDecoration(
+        color: s.isBig ? const Color(0xF21A1A1F) : const Color.fromRGBO(0, 0, 0, 0.5),
+        borderRadius: BorderRadius.circular(999),
       ),
-    ),
-  );
+      child: Text(text, maxLines: 1, softWrap: false, style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w600, color: _kWhite)),
+    );
+    if (s.isBig) return inner;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(999),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+        child: inner,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

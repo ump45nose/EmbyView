@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/player/player_bar_logic.dart';
 import 'package:moonfin/embyview/logic/learning/learning_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/learning/ev_vocab_page.dart';
@@ -584,10 +585,12 @@ void main() {
     await tester.pumpAndSettle();
 
     // English subtitles enter Learning Mode automatically on open.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_player_learning')), findsOneWidget);
 
     expect(find.byKey(const Key('ev_learning_subtitle_overlay')), findsOneWidget);
-    expect(find.byKey(const Key('ev_player_learning_bar')), findsOneWidget);
+    expect(find.byKey(const Key('ev_player_learning_capsule')), findsOneWidget);
     expect(session.suppressions, contains(true));
     expect(find.text('恐惧是思维的杀手。'), findsOneWidget);
 
@@ -830,8 +833,8 @@ void main() {
     ));
     expect(wraps.length, 2);
 
-    // Gamepad A (`select`) enters word-focus mode, arrowRight steps word, select confirms lookup!
-    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    // Word-focus shortcut (`W`) enters word-focus mode, arrowRight steps word, select confirms lookup!
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_learning_word_focus_hint')), findsOneWidget);
 
@@ -907,6 +910,9 @@ void main() {
           session: session,
           subtitles: _FakeSubtitles(panel),
           learning: learning,
+          initialBarFocus: PlayerBarFocus.buttons,
+          initialMoreExpanded: true,
+          idleHideDelay: const Duration(days: 1),
         ),
       ),
     );
@@ -1243,6 +1249,9 @@ void main() {
       learning: _FakeLearning(),
       preferences: () => const LocalPreferences(learningAutoSaveWord: false),
       initialLearningEnabled: true,
+      initialBarFocus: PlayerBarFocus.buttons,
+      idleHideDelay: const Duration(days: 1),
+      pauseDelay: const Duration(days: 1),
     )));
     await tester.pumpAndSettle();
     if (find.byKey(const Key('ev_lock_top_bar')).evaluate().isEmpty) {
@@ -1280,6 +1289,9 @@ void main() {
       learning: _FakeLearning(),
       preferences: () => const LocalPreferences(learningAutoSaveWord: false),
       initialLearningEnabled: true,
+      initialBarFocus: PlayerBarFocus.buttons,
+      idleHideDelay: const Duration(days: 1),
+      pauseDelay: const Duration(days: 1),
     )));
     await tester.pumpAndSettle();
 
@@ -1964,6 +1976,9 @@ void main() {
           session: session,
           subtitles: _FakeSubtitles(panel),
           learning: learning,
+          initialBarFocus: PlayerBarFocus.buttons,
+          initialMoreExpanded: true,
+          idleHideDelay: const Duration(days: 1),
         ),
       ),
     );
@@ -2035,6 +2050,9 @@ void main() {
           session: session,
           subtitles: _FakeSubtitles(panel),
           learning: learning,
+          initialBarFocus: PlayerBarFocus.buttons,
+          initialMoreExpanded: true,
+          idleHideDelay: const Duration(days: 1),
         ),
       ),
     );
@@ -2046,7 +2064,9 @@ void main() {
 
     // Immediately enters foreign-only learning mode and requests hideNative: true
     // so the next embedded Chinese line will not flash natively.
-    expect(find.byKey(const Key('ev_player_learning_bar')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_player_learning_capsule')), findsOneWidget);
     expect(session.suppressions, contains(true));
     expect(session.suppressions.last, isTrue);
 
@@ -2056,7 +2076,7 @@ void main() {
     expect(find.byKey(const Key('ev_pop_learn_exit')), findsOneWidget);
     await tester.tap(find.byKey(const Key('ev_pop_learn_exit')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_player_learning_bar')), findsNothing);
+    expect(find.byKey(const Key('ev_player_learning_capsule')), findsNothing);
     expect(session.suppressions.last, isFalse);
   });
 
@@ -2091,10 +2111,11 @@ void main() {
       session: session,
       learning: _FakeLearning(),
       preferences: () => const LocalPreferences(),
+      initialBarFocus: PlayerBarFocus.progress,
     )));
     await tester.pumpAndSettle();
   }
-  Finder learningBar() => find.byKey(const Key('ev_player_learning_bar'));
+  Finder learningBar() => find.byKey(const Key('ev_player_learning_capsule'));
 
   testWidgets('English subtitles auto-enter learning mode on open with an exit hint', (tester) async {
     final session = _FakePlaybackSession(autoSnap(selected: 'en'));
@@ -2247,6 +2268,9 @@ void main() {
           subtitles: _FakeSubtitles(panel),
           learning: learning,
           initialLearningEnabled: true,
+          initialBarFocus: PlayerBarFocus.buttons,
+          idleHideDelay: const Duration(days: 1),
+          pauseDelay: const Duration(days: 1),
         ),
       ),
     );

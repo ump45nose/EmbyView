@@ -2,7 +2,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shared/media_spec_badges.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
+import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 
 const _kWhite = Color(0xFFFFFFFF);
 const _kBlack = Color(0xFF000000);
@@ -138,6 +140,8 @@ class EvPlayerOpeningOverlay extends StatefulWidget {
     super.key,
     required this.snapshot,
     this.art,
+    this.version,
+    this.specBadges,
     required this.uiFirstFrameLatency,
     required this.done,
     this.holdVisible = false,
@@ -151,6 +155,8 @@ class EvPlayerOpeningOverlay extends StatefulWidget {
 
   final PlaybackSnapshot snapshot;
   final CardArtwork? art;
+  final MediaVersion? version;
+  final List<MediaSpecBadge>? specBadges;
   final Duration? uiFirstFrameLatency;
   final bool done, holdVisible, autoTickRetry;
   final int retryAttempt, retryNonce, retryCountdownSeconds;
@@ -161,17 +167,30 @@ class EvPlayerOpeningOverlay extends StatefulWidget {
 }
 
 class _EvPlayerOpeningOverlayState extends State<EvPlayerOpeningOverlay>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final AnimationController _shimmer;
+  late final AnimationController _specCtrl;
   bool _logoFailed = false;
   bool get _hidden => widget.done && !widget.holdVisible;
   bool get _shouldShimmer => !_hidden && widget.snapshot.phase != PlaybackPhase.failed;
+
+  List<MediaSpecBadge> get _resolvedBadges {
+    if (widget.specBadges != null) return widget.specBadges!;
+    if (widget.version != null) return loadingSpecBadges(widget.version!);
+    final q = widget.snapshot.quality ?? widget.snapshot.item?.quality;
+    if (q != null) return mediaSpecBadges(q);
+    return const [];
+  }
 
   @override
   void initState() {
     super.initState();
     _shimmer = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
+    _specCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 2400));
     if (_shouldShimmer) _shimmer.repeat();
+    if (!_hidden && _resolvedBadges.isNotEmpty) {
+      _specCtrl.forward();
+    }
   }
 
   @override
@@ -181,6 +200,15 @@ class _EvPlayerOpeningOverlayState extends State<EvPlayerOpeningOverlay>
         (widget.art?.logo ?? widget.snapshot.item?.art.logo)?.cacheKey) {
       _logoFailed = false;
     }
+    if (old.snapshot.generation != widget.snapshot.generation ||
+        old.snapshot.target.itemId != widget.snapshot.target.itemId) {
+      _specCtrl.reset();
+      if (!_hidden && _resolvedBadges.isNotEmpty) {
+        _specCtrl.forward();
+      }
+    } else if (!_hidden && _resolvedBadges.isNotEmpty && _specCtrl.value == 0 && !_specCtrl.isAnimating) {
+      _specCtrl.forward();
+    }
     if (!_shouldShimmer) {
       if (_shimmer.isAnimating) _shimmer.stop();
     } else if (!_shimmer.isAnimating) {
@@ -189,7 +217,11 @@ class _EvPlayerOpeningOverlayState extends State<EvPlayerOpeningOverlay>
   }
 
   @override
-  void dispose() { _shimmer.dispose(); super.dispose(); }
+  void dispose() {
+    _shimmer.dispose();
+    _specCtrl.dispose();
+    super.dispose();
+  }
 
   ArtworkRef? _backdrop() =>
       widget.art?.stage.layers.firstOrNull?.source ??
@@ -211,13 +243,58 @@ class _EvPlayerOpeningOverlayState extends State<EvPlayerOpeningOverlay>
         : '正在准备播放…';
   }
 
+  Widget _buildSpecSequence(EvScale scale, List<MediaSpecBadge> badges) {
+    final disableAnimations = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    return AnimatedBuilder(
+      animation: _specCtrl,
+      builder: (_, _) {
+        final elapsedMs = disableAnimations ? 9999.0 : _specCtrl.value * 2400.0;
+        return Wrap(
+          key: const Key('ev_player_opening_specs'),
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: scale.rem(0.75),
+          runSpacing: scale.rem(0.5),
+          children: [
+            for (var i = 0; i < badges.length; i++)
+              _buildStaggeredBadge(badges[i], i, elapsedMs),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildStaggeredBadge(
+    MediaSpecBadge badge,
+    int index,
+    double elapsedMs,
+  ) {
+    final startMs = index * 380.0 + 350.0;
+    final t = ((elapsedMs - startMs) / 700.0).clamp(0.0, 1.0);
+    final eased = EvCurves.out.transform(t);
+    final opacity = 0.18 + 0.82 * eased;
+    return Opacity(
+      key: Key('ev_opening_spec_${badge.name}'),
+      opacity: opacity,
+      child: EvSpecBadge(badge: badge, onDark: true, scaleFactor: 1.25),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvScale.of(context);
+    final item = widget.snapshot.item;
     final bg = _backdrop();
-    final logo = widget.art?.logo ?? widget.snapshot.item?.art.logo;
-    final title = widget.snapshot.item?.title.trim().isNotEmpty == true
-        ? widget.snapshot.item!.title : widget.snapshot.target.itemId;
+    final logo = widget.art?.logo ?? item?.art.logo;
+    final episodeHeading = evFormatPauseEpisodeTitle(item, widget.snapshot.target);
+    final isEpisode = episodeHeading != null;
+    final seriesTitle = item?.seriesName?.trim() ?? '';
+    final itemTitle = item?.title.trim() ?? '';
+    final title = isEpisode
+        ? (seriesTitle.isNotEmpty
+            ? seriesTitle
+            : (itemTitle.isNotEmpty ? itemTitle : widget.snapshot.target.itemId))
+        : (itemTitle.isNotEmpty ? itemTitle : widget.snapshot.target.itemId);
     final failed = widget.snapshot.phase == PlaybackPhase.failed;
 
     Widget emblem = logo != null && !_logoFailed
@@ -276,17 +353,27 @@ class _EvPlayerOpeningOverlayState extends State<EvPlayerOpeningOverlay>
               if (bg != null)
                 ClipRect(
                   child: Opacity(
-                    opacity: 0.35,
+                    opacity: scale.isBig ? 0.22 : 0.35,
                     child: Transform.scale(
                       scale: 1.1,
-                      child: ImageFiltered(
-                        imageFilter: ui.ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-                        child: Image(
-                          key: ValueKey('ev_opening_bg_${bg.cacheKey}'),
-                          image: bg.image, fit: BoxFit.cover, filterQuality: FilterQuality.low,
-                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                        ),
-                      ),
+                      child: scale.isBig
+                          ? Image(
+                              key: ValueKey('ev_opening_bg_${bg.cacheKey}'),
+                              image: bg.image,
+                              fit: BoxFit.cover,
+                              filterQuality: FilterQuality.low,
+                              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                            )
+                          : ImageFiltered(
+                              imageFilter: ui.ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+                              child: Image(
+                                key: ValueKey('ev_opening_bg_${bg.cacheKey}'),
+                                image: bg.image,
+                                fit: BoxFit.cover,
+                                filterQuality: FilterQuality.low,
+                                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                              ),
+                            ),
                     ),
                   ),
                 ),
@@ -297,6 +384,25 @@ class _EvPlayerOpeningOverlayState extends State<EvPlayerOpeningOverlay>
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       emblem,
+                      if (!failed && isEpisode) ...[
+                        SizedBox(height: scale.rem(0.75)),
+                        Text(
+                          episodeHeading,
+                          key: const Key('ev_player_opening_episode'),
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.bodyStyle(
+                            scale.font(1.125),
+                            fontWeight: FontWeight.w500,
+                            color: const Color.fromRGBO(255, 255, 255, 0.78),
+                          ),
+                        ),
+                      ],
+                      if (!failed && _resolvedBadges.isNotEmpty) ...[
+                        SizedBox(height: scale.rem(1.25)),
+                        _buildSpecSequence(scale, _resolvedBadges),
+                      ],
                       if (failed) ...[
                         SizedBox(height: scale.rem(1.25)),
                         EvPlayerErrorCard(
@@ -309,13 +415,13 @@ class _EvPlayerOpeningOverlayState extends State<EvPlayerOpeningOverlay>
                           onBack: widget.onBack,
                         ),
                       ] else ...[
-                        SizedBox(height: scale.rem(1.5)),
+                        SizedBox(height: scale.rem(_resolvedBadges.isNotEmpty ? 1.0 : 1.5)),
                         Text(
                           _status(),
                           key: const Key('ev_player_opening_status'),
                           textAlign: TextAlign.center,
                           style: theme
-                              .bodyStyle(scale.rem(0.9375), color: const Color.fromRGBO(255, 255, 255, 0.72))
+                              .bodyStyle(scale.font(0.9375), color: const Color.fromRGBO(255, 255, 255, 0.72))
                               .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
                         ),
                       ],

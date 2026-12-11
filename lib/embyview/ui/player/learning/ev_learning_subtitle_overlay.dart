@@ -420,31 +420,22 @@ class _FloatingLookupCard extends StatelessWidget {
     final isSentence = st.showingSentenceAnalysis;
     final saved = word != null && controller.isWordSaved(word, currentItemOnly: true);
 
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: s.rem(34.0), maxHeight: maxHeight),
-      child: ClipRRect(
-        key: const Key('ev_learning_floating_lookup'),
+    final lookupCard = Container(
+      key: s.isBig ? const Key('ev_learning_floating_lookup') : null,
+      padding: EdgeInsets.all(s.rem(1.0)),
+      decoration: BoxDecoration(
+        color: s.isBig ? const Color(0xF51A1A1F) : bg,
         borderRadius: BorderRadius.circular(s.rem(1.25)),
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(
-            sigmaX: 38,
-            sigmaY: 38,
+        border: Border.all(color: border),
+        boxShadow: [
+          BoxShadow(
+            offset: Offset(0, s.rem(0.75)),
+            blurRadius: s.rem(2.5),
+            color: const Color.fromRGBO(0, 0, 0, 0.42),
           ),
-          child: Container(
-            padding: EdgeInsets.all(s.rem(1.0)),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(s.rem(1.25)),
-              border: Border.all(color: border),
-              boxShadow: [
-                BoxShadow(
-                  offset: Offset(0, s.rem(0.75)),
-                  blurRadius: s.rem(2.5),
-                  color: const Color.fromRGBO(0, 0, 0, 0.42),
-                ),
-              ],
-            ),
-            child: SingleChildScrollView(
+        ],
+      ),
+      child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -651,9 +642,22 @@ class _FloatingLookupCard extends StatelessWidget {
                 ],
               ),
             ),
-          ),
-        ),
-      ),
+    );
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: s.rem(34.0), maxHeight: maxHeight),
+      child: s.isBig
+          ? lookupCard
+          : ClipRRect(
+              key: const Key('ev_learning_floating_lookup'),
+              borderRadius: BorderRadius.circular(s.rem(1.25)),
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(
+                  sigmaX: 38,
+                  sigmaY: 38,
+                ),
+                child: lookupCard,
+              ),
+            ),
     );
   }
 }

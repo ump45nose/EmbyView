@@ -470,16 +470,22 @@ void main() {
     final openingOp = tester.widget<AnimatedOpacity>(find.byKey(const Key('ev_player_opening')));
     expect(openingOp.opacity, 0.0);
 
-    // 3. Idle 3.2s hides OSD controls; pointer move brings them back
-    await tester.pump(const Duration(milliseconds: 3300));
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(tester.widget<IgnorePointer>(find.ancestor(of: find.byKey(const Key('ev_player_play_pause')), matching: find.byType(IgnorePointer)).first).ignoring, isTrue);
+    // 3. Controls start hidden (G3); pointer move brings them up, idle 3.2s hides them again.
+    expect(tester.widget<EvPlayerControls>(find.byType(EvPlayerControls)).visible, isFalse);
 
     final pointer = await tester.createGesture();
     await pointer.addPointer(location: const Offset(400, 400));
     await pointer.moveTo(const Offset(500, 400));
     await tester.pump(const Duration(milliseconds: 500));
-    expect(tester.widget<IgnorePointer>(find.ancestor(of: find.byKey(const Key('ev_player_play_pause')), matching: find.byType(IgnorePointer)).first).ignoring, isFalse);
+    expect(tester.widget<EvPlayerControls>(find.byType(EvPlayerControls)).visible, isTrue);
+
+    await tester.pump(const Duration(milliseconds: 3300));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tester.widget<EvPlayerControls>(find.byType(EvPlayerControls)).visible, isFalse);
+
+    await pointer.moveTo(const Offset(520, 400));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tester.widget<EvPlayerControls>(find.byType(EvPlayerControls)).visible, isTrue);
 
     // 4. Space pauses -> after 1.5s pause card appears -> Space resumes & hides card
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
@@ -493,7 +499,7 @@ void main() {
     expect(session.resumeCalls, 1);
     expect(tester.widget<AnimatedOpacity>(find.ancestor(of: find.byKey(const Key('ev_player_pause_card')), matching: find.byType(AnimatedOpacity)).first).opacity, 0.0);
 
-    // 5. Keyboard shortcuts: Left/Right ±10s, Up/Down volume, M mute, F fullscreen, -/=/0 speed
+    // 5. Keyboard shortcuts: Left/Right seek (preview + commit on keyUp), Up/Down navigate bar (no volume), M mute, F fullscreen, -/=/0 speed
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
@@ -504,8 +510,8 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.minus);
     await tester.sendKeyEvent(LogicalKeyboardKey.digit0);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(session.seekByCalls, [const Duration(seconds: 10), const Duration(seconds: -10)]);
-    expect(session.volumeCalls.length, 2);
+    expect(session.seekCalls, isNotEmpty);
+    expect(session.volumeCalls, isEmpty);
     expect(session.muteCalls, [true]);
     expect(session.fullscreenCalls, [true]);
     expect(session.speedCalls, [1.25, 1.0, 1.0]);
@@ -574,7 +580,9 @@ void main() {
     expect(find.byType(EvPlayerPage), findsOneWidget);
     expect(session.closeCalls, 0);
 
-    // 10. Next Esc exits player, closes session & subtitle panel, restores play button focus
+    // 10. Next Esc hides bar, following Esc exits player, closes session & subtitle panel, restores play button focus
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.byType(EvPlayerPage), findsNothing);
@@ -659,6 +667,8 @@ void main() {
     expect(EvTheme.of(playerEl).isPaper, isTrue);
 
     // Verify player stays cinema-styled (#F5F5F7 play button) even when launched from paper theme.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump(const Duration(milliseconds: 300));
     final playBox = tester.widget<AnimatedContainer>(
       find.descendant(of: find.byKey(const Key('ev_player_play_pause')), matching: find.byType(AnimatedContainer)),
     );
@@ -674,7 +684,9 @@ void main() {
     expect(find.byKey(const Key('ev_ai_card')), findsOneWidget);
     expect(find.byKey(const Key('ev_sub_online_search')), findsOneWidget);
 
-    // Esc closes panel, second Esc exits player -> focus returns precisely to ev_detail_play_btn.
+    // Esc closes panel -> second Esc hides control bar -> third Esc exits player -> focus returns to ev_detail_play_btn.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump(const Duration(milliseconds: 300));
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -727,11 +739,13 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 800));
 
-    // Space and Esc must work immediately on the main player.
+    // Space and Esc must work immediately on the main player (first Esc hides bar, second exits).
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await tester.pump();
     expect(session.pauseCalls, 1);
 
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
     expect(closed, 1);
@@ -954,7 +968,9 @@ void main() {
     expect(closed, 0);
     expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).panelOpen, isFalse);
 
-    // Next Esc exits playback.
+    // Next Esc hides bar, following Esc exits playback.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
     expect(closed, 1);
@@ -1001,6 +1017,12 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 900));
 
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump(const Duration(milliseconds: 250));
+    if (find.byKey(const Key('ev_player_more')).evaluate().isNotEmpty) {
+      await tester.tap(find.byKey(const Key('ev_player_more')));
+      await tester.pump(const Duration(milliseconds: 200));
+    }
     await tester.tap(find.byKey(const Key('ev_player_chapters')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_player_bottom_sheet')), findsOneWidget);
@@ -1054,7 +1076,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 900));
 
-    // Engage screen lock via the player lock button.
+    // Engage screen lock via the left-center player lock button (show bar first).
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ev_player_lock')));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.byKey(const Key('ev_lock_top_bar')), findsOneWidget);
@@ -1128,7 +1152,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 900));
 
-    // 1. Quick speed button opens speed popover; tapping 1.25× sets speed and closes popover
+    // 1. Show bar -> quick speed button opens speed popover; tapping 1.25× sets speed and closes popover
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_player_speed')), findsOneWidget);
     await tester.tap(find.byKey(const Key('ev_player_speed')));
     await tester.pumpAndSettle();
@@ -1150,8 +1176,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_player_popover_audio')), findsNothing);
 
-    // 2. Top-right stats button opens stats popover; tapping blank area closes it WITHOUT pausing playback
-    await tester.tap(find.byKey(const Key('ev_player_tech_pill')));
+    // 2. Speed popover bottom row opens stats popover; tapping blank area closes it WITHOUT pausing playback
+    await tester.tap(find.byKey(const Key('ev_player_speed')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ev_pop_speed_stats')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_stats_popover')), findsOneWidget);
     expect(find.text('播放统计信息'), findsOneWidget);
@@ -1162,8 +1190,10 @@ void main() {
     expect(find.byKey(const Key('ev_stats_popover')), findsNothing);
     expect(session.pauseCalls, 0);
 
-    // Re-open stats popover -> Esc closes popover without exiting player
-    await tester.tap(find.byKey(const Key('ev_player_tech_pill')));
+    // Re-open stats popover via speed popover -> Esc closes popover without exiting player
+    await tester.tap(find.byKey(const Key('ev_player_speed')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ev_pop_speed_stats')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_stats_popover')), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -1339,13 +1369,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
 
-    // Record positions before enabling learning mode.
-    final playPosBefore = tester.getCenter(find.byKey(const Key('ev_player_play_pause')));
-    final subsPosBefore = tester.getCenter(find.byKey(const Key('ev_player_tab_subs')));
-    final learnPosBefore = tester.getCenter(find.byKey(const Key('ev_player_learning')));
+    // Show bar first, then click graduation cap -> enables learning mode, shows floating capsule, right group switches to icon-only.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_player_learning_capsule')), findsNothing);
 
-    // Click graduation cap -> enables learning mode, shows floating capsule, bottom bar buttons stay put.
     await tester.tap(find.byKey(const Key('ev_player_learning')));
     await tester.pumpAndSettle();
 
@@ -1354,13 +1382,7 @@ void main() {
     expect(find.byKey(const Key('ev_learn_osd_mask')), findsOneWidget);
     expect(find.byKey(const Key('ev_learn_osd_peek')), findsOneWidget);
     expect(find.byKey(const Key('ev_learn_osd_vocab')), findsOneWidget);
-
-    final playPosAfter = tester.getCenter(find.byKey(const Key('ev_player_play_pause')));
-    final subsPosAfter = tester.getCenter(find.byKey(const Key('ev_player_tab_subs')));
-    final learnPosAfter = tester.getCenter(find.byKey(const Key('ev_player_learning')));
-    expect((playPosAfter.dx - playPosBefore.dx).abs(), lessThan(1.0));
-    expect((subsPosAfter.dx - subsPosBefore.dx).abs(), lessThan(1.0));
-    expect((learnPosAfter.dx - learnPosBefore.dx).abs(), lessThan(1.0));
+    expect(find.byKey(const Key('ev_player_more')), findsOneWidget);
 
     // Clicking graduation cap again while enabled opens the learning menu popover.
     await tester.tap(find.byKey(const Key('ev_player_learning')));

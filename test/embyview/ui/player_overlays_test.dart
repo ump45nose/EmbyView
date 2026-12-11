@@ -143,7 +143,7 @@ void main() {
       expect(find.byKey(const Key('ev_player_pause_card')), findsOneWidget);
       expect(find.byType(Image), findsOneWidget);
       expect(find.text('已暂停'), findsOneWidget);
-      expect(find.text('E09 · 决战前夜'), findsOneWidget);
+      expect(find.text('E9 · 决战前夜'), findsOneWidget);
       expect(find.textContaining('城墙上的火把'), findsOneWidget);
       // Remaining & end time only shown on scrub bar, omitted from pause card.
       expect(find.textContaining('结束'), findsNothing);
@@ -160,7 +160,7 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(1440, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      // Generic episode title like "第 3 集" -> only "E03"
+      // Generic episode title like "第 3 集" -> only "E3"
       final genericEp = _sampleEpisode(id: 'ep-3', episodeNumber: 3, title: '第 3 集');
       await tester.pumpWidget(
         _wrap(
@@ -172,7 +172,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('E03'), findsOneWidget);
+      expect(find.text('E3'), findsOneWidget);
 
       // Movie without logo -> displays movie title
       const movieNoLogo = MediaCard(
@@ -868,7 +868,7 @@ void main() {
           matching: find.byType(Positioned),
         ).first,
       );
-      expect(pausePos.bottom, closeTo(scale.rem(12.0), 0.1));
+      expect(pausePos.bottom, closeTo(scale.rem(11.5), 0.1));
 
       // Stats popover stays dark cinema glass even under paper theme.
       await tester.pumpWidget(

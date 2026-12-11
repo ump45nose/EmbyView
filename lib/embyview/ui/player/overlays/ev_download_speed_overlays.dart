@@ -123,54 +123,59 @@ class _EvCollapsedDownloadSpeedPillState
     final pillRadius = BorderRadius.circular(999);
     final bg = _hovered ? pal.glassHoverBg : pal.glassBg;
 
+    final pillInner = AnimatedContainer(
+      duration: const Duration(milliseconds: 180),
+      height: s.rem(2.125),
+      padding: EdgeInsets.symmetric(horizontal: s.rem(0.625)),
+      decoration: BoxDecoration(
+        color: s.isBig
+            ? (_hovered ? const Color(0xF52A2A32) : const Color(0xF21A1A1F))
+            : bg,
+        borderRadius: pillRadius,
+        border: Border.all(color: pal.glassBorder, width: 1),
+      ),
+      child: Stack(
+        fit: StackFit.passthrough,
+        alignment: Alignment.center,
+        children: [
+          if (pal.glassEdgeTop.a > 0)
+            const Positioned(
+              left: 10,
+              right: 10,
+              top: 0,
+              height: 1,
+              child: IgnorePointer(
+                child: ColoredBox(color: Color.fromRGBO(255, 255, 255, 0.14)),
+              ),
+            ),
+          EvDownloadSpeedReadout(
+            bytesPerSec: speedBytes,
+            phase: widget.phase,
+            label: label,
+            iconSize: s.rem(0.9),
+            fontSize: s.font(0.8125),
+            spacing: s.rem(0.28),
+          ),
+        ],
+      ),
+    );
     final pill = DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: pillRadius,
         boxShadow: pal.softShadow(s),
       ),
-      child: ClipRRect(
-        borderRadius: pillRadius,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(
-            sigmaX: pal.blurSigma,
-            sigmaY: pal.blurSigma,
-          ),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            height: s.rem(2.125),
-            padding: EdgeInsets.symmetric(horizontal: s.rem(0.625)),
-            decoration: BoxDecoration(
-              color: bg,
+      child: s.isBig
+          ? pillInner
+          : ClipRRect(
               borderRadius: pillRadius,
-              border: Border.all(color: pal.glassBorder, width: 1),
-            ),
-            child: Stack(
-              fit: StackFit.passthrough,
-              alignment: Alignment.center,
-              children: [
-                if (pal.glassEdgeTop.a > 0)
-                  const Positioned(
-                    left: 10,
-                    right: 10,
-                    top: 0,
-                    height: 1,
-                    child: IgnorePointer(
-                      child: ColoredBox(color: Color.fromRGBO(255, 255, 255, 0.14)),
-                    ),
-                  ),
-                EvDownloadSpeedReadout(
-                  bytesPerSec: speedBytes,
-                  phase: widget.phase,
-                  label: label,
-                  iconSize: s.rem(0.9),
-                  fontSize: s.font(0.8125),
-                  spacing: s.rem(0.28),
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(
+                  sigmaX: pal.blurSigma,
+                  sigmaY: pal.blurSigma,
                 ),
-              ],
+                child: pillInner,
+              ),
             ),
-          ),
-        ),
-      ),
     );
 
     Widget interactive = MouseRegion(
@@ -310,44 +315,32 @@ class _EvBufferingPillState extends State<EvBufferingPill>
     final message = speedLabel != null ? '正在缓冲 · $speedLabel' : '正在缓冲';
     final cardRadius = BorderRadius.circular(scale.rem(1.125));
 
-    final surface = DecoratedBox(
+    final surfaceInner = DecoratedBox(
       decoration: BoxDecoration(
+        color: scale.isBig ? const Color(0xF51A1A1F) : const Color(0x7528282E),
         borderRadius: cardRadius,
-        boxShadow: pal.softShadow(scale),
+        border: Border.all(color: pal.glassBorder, width: 1),
       ),
-      child: ClipRRect(
-        borderRadius: cardRadius,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(
-            sigmaX: pal.blurSigma,
-            sigmaY: pal.blurSigma,
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          const Positioned(
+            left: 16,
+            right: 16,
+            top: 0,
+            height: 1,
+            child: ColoredBox(color: Color(0x24FFFFFF)),
           ),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: const Color(0x7528282E),
-              borderRadius: cardRadius,
-              border: Border.all(color: pal.glassBorder, width: 1),
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: scale.rem(1.25),
+              vertical: scale.rem(0.95),
             ),
-            child: Stack(
-              fit: StackFit.passthrough,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                const Positioned(
-                  left: 16,
-                  right: 16,
-                  top: 0,
-                  height: 1,
-                  child: ColoredBox(color: Color(0x24FFFFFF)),
-                ),
-                Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: scale.rem(1.25),
-                    vertical: scale.rem(0.95),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      SizedBox(
+                SizedBox(
                         width: scale.rem(1.85),
                         height: scale.rem(1.85),
                         child: AnimatedBuilder(
@@ -369,7 +362,7 @@ class _EvBufferingPillState extends State<EvBufferingPill>
                         overflow: TextOverflow.ellipsis,
                         style: theme
                             .bodyStyle(
-                              scale.rem(0.875),
+                              scale.font(0.875),
                               fontWeight: FontWeight.w500,
                               color: pal.ink,
                             )
@@ -380,9 +373,24 @@ class _EvBufferingPillState extends State<EvBufferingPill>
                 ),
               ],
             ),
-          ),
-        ),
+    );
+    final surface = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: cardRadius,
+        boxShadow: pal.softShadow(scale),
       ),
+      child: scale.isBig
+          ? surfaceInner
+          : ClipRRect(
+              borderRadius: cardRadius,
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(
+                  sigmaX: pal.blurSigma,
+                  sigmaY: pal.blurSigma,
+                ),
+                child: surfaceInner,
+              ),
+            ),
     );
 
     return IgnorePointer(
