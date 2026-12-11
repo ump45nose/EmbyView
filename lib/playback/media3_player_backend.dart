@@ -100,6 +100,9 @@ class Media3PlayerBackend extends PlayerBackend
     _evAdditionalSubtitles = subtitles;
   }
   int? _nextEvGeneration, _evGeneration, _evSourceToken;
+  // Keep rejecting untagged errors through configure/stop/clear. Only an
+  // explicit legacy play switches back to Moonfin's untagged error contract.
+  bool _evErrorsRequireToken = false;
   bool _evTunnelingEnabledByDefault = false;
   String _evFrameRateMode = 'off';
   Future<void> setEmbyViewFrameRateMode(String mode) async {
@@ -115,6 +118,7 @@ class Media3PlayerBackend extends PlayerBackend
     bool tunnelingEnabledByDefault = false,
   }) {
     _nextEvGeneration = generation;
+    _evErrorsRequireToken = true;
     _evTunnelingEnabledByDefault = tunnelingEnabledByDefault;
     _evFrameRateMode = 'off';
     _evGeneration = null;
@@ -355,9 +359,13 @@ class Media3PlayerBackend extends PlayerBackend
     final token = event['evSourceToken'];
     // Recheck at delivery too: an event queued during stop/replacement may
     // no longer belong to the current source by the time a listener runs.
-    return token == null ||
-        (token == _evSourceToken && event['sourceGeneration'] == _evGeneration);
+    return !_disposed && _acceptsErrorToken(token) &&
+        (token == null || event['sourceGeneration'] == _evGeneration);
   });
+
+  bool _acceptsErrorToken(Object? token) => token == null
+      ? !_evErrorsRequireToken
+      : _evSourceToken != null && token == _evSourceToken && _evGeneration != null;
 
   @override
   bool? get playWhenReady => _playWhenReady;
@@ -408,7 +416,7 @@ class Media3PlayerBackend extends PlayerBackend
     final token = map['evSourceToken'];
     final isError = eventType == 'error' || eventType == 'playerError';
     // Never let an old EmbyView source's terminal error pause the new one.
-    if (isError && token != null && token != _evSourceToken) return;
+    if (isError && !_acceptsErrorToken(token)) return;
     if (token != null && token == _evSourceToken && _evGeneration != null) {
       map['sourceGeneration'] = _evGeneration;
       _evNativeFacts.add(map);
@@ -1429,6 +1437,7 @@ class Media3PlayerBackend extends PlayerBackend
     _evGeneration = _nextEvGeneration;
     _nextEvGeneration = null;
     _evSourceToken = _evGeneration != null ? ++_evSourceSequence : null;
+    _evErrorsRequireToken = _evGeneration != null;
     final declared = <Map<String, dynamic>>[
       for (final sub in (payload['externalSubtitles'] as List? ?? const []))
         if (sub is Map) sub.cast<String, dynamic>(),

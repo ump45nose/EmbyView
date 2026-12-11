@@ -163,6 +163,7 @@ class EvMenuChannel {
   bool _attached = false;
   bool _recordingShortcut = false;
   final _handlers = <Object, EvMenuActionHandler>{};
+  Object? _rootToken;
   DateTime Function() _clock = DateTime.now;
   String? _lastAction;
   EvMenuActionSource? _lastSource;
@@ -195,20 +196,24 @@ class EvMenuChannel {
 
   /// Registers the active menu action receiver. A temporary child (phone
   /// player or downloads) can retain the mounted shell underneath it.
-  /// A new root still replaces the whole binding, as before.
+  /// A new root replaces only the root binding, below all live children.
   Object registerHandler(
     EvMenuActionHandler handler, {
     bool restorePrevious = false,
   }) {
     _ensureAttached();
-    if (!restorePrevious) _handlers.clear();
     final token = Object();
+    if (!restorePrevious) {
+      _handlers.remove(_rootToken);
+      _rootToken = token;
+    }
     _handlers[token] = handler;
     return token;
   }
 
   void unregisterHandler(Object token) {
     _handlers.remove(token);
+    if (identical(token, _rootToken)) _rootToken = null;
   }
 
   bool get hasHandler => _handlers.isNotEmpty;
@@ -243,7 +248,7 @@ class EvMenuChannel {
     return _clock().difference(lastAt) < defaultDedupeWindow;
   }
 
-  /// Dispatches [action] to the currently registered shell handler.
+  /// Dispatches from the top child down to the root until handled.
   /// Returns `true` if handled or intentionally deduplicated.
   bool dispatchAction(
     String action, {
@@ -259,8 +264,15 @@ class EvMenuChannel {
       _lastAt = _clock();
       _lastKeyEvent = keyEvent;
     }
-    if (_handlers.isEmpty) return false;
-    return _handlers.values.last(action, source);
+    final tokens = [
+      ..._handlers.keys.where((token) => token != _rootToken).toList().reversed,
+      ?_rootToken,
+    ];
+    for (final token in tokens) {
+      // A handler can unregister another layer while handling an action.
+      if (_handlers[token]?.call(action, source) == true) return true;
+    }
+    return false;
   }
 
   Future<dynamic> _onMethodCall(MethodCall call) async {

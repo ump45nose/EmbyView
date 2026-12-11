@@ -4,19 +4,20 @@ import 'package:flutter/services.dart';
 
 /// The standalone login and signed-in phone shell share the portrait lock.
 abstract final class PhonePortraitOrientation {
-  static Object? _owner;
+  static final _owners = Set<Object>.identity();
 
   static void acquire(Object owner) {
-    _owner = owner;
-    unawaited(SystemChrome.setPreferredOrientations(const [
-      DeviceOrientation.portraitUp,
-    ]));
+    if (!_owners.add(owner) || _owners.length != 1) return;
+    unawaited(
+      SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.portraitUp,
+      ]),
+    );
   }
 
   static void release(Object owner) {
-    // Flutter can mount the next host before disposing the previous one.
-    if (!identical(_owner, owner)) return;
-    _owner = null;
+    // Hosts can overlap and dispose in either order during navigation.
+    if (!_owners.remove(owner) || _owners.isNotEmpty) return;
     unawaited(SystemChrome.setPreferredOrientations(const []));
   }
 }

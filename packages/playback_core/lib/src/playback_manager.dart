@@ -2681,7 +2681,8 @@ class PlaybackManager implements AudioOwnable {
     // The old player is being stopped for a track-switch/recovery restart.
     // A source-scoped backend has already rejected events from retired
     // sources, so accept its replacement's errors even during re-resolve.
-    final sourceScoped = event['sourceGeneration'] is int;
+    final sourceScoped = event['sourceGeneration'] is int &&
+        event['evSourceToken'] is int;
     if (_teardownForReResolve &&
         (_reResolveStoppingOldPlayer ||
             (!sourceScoped &&

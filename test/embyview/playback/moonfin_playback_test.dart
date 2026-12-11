@@ -2147,6 +2147,7 @@ void main() {
     backend.openErrorEvent = {
       'event': 'error',
       'sourceGeneration': session.snapshot.generation + 1,
+      'evSourceToken': 2,
       'errorCodeName': 'ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED',
       'message': 'UnrecognizedInputFormatException',
     };

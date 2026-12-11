@@ -1448,7 +1448,6 @@ class Media3VideoView(
                     player.playWhenReady = true
                 }
             }
-            if (playbackState == Player.STATE_READY) reportUnsupportedVideoIfNeeded()
             emitState()
             if (playbackState == Player.STATE_ENDED &&
                 Media3Bridge.isActive(this@Media3VideoView)
@@ -1542,82 +1541,6 @@ class Media3VideoView(
             syncTicker()
         }
 
-        override fun onPlayerError(error: PlaybackException) {
-            when (classifyVideoDecoderStartupFailure(error)) {
-                VideoDecoderStartupFailure.Action.REPORT_TERMINAL -> {
-                    val eventId = VideoDecoderStartupFailure.nextTerminalEventId(
-                        rateSession.sourceToken ?: frameTiming.generationToken,
-                    )
-                    val message = error.localizedMessage ?: ""
-                    val cause = describeCauseChain(error)
-                    Media3Bridge.emitEvent(
-                        VideoDecoderStartupFailure.terminalEvent(
-                            decoderFailureEventId = eventId,
-                            errorCode = error.errorCode,
-                            errorCodeName = error.errorCodeName,
-                            message = message,
-                            cause = cause,
-                        ) + ("evSourceToken" to embyViewSourceToken),
-                    )
-                    // Keep the paired generic event for the shared handler's
-                    // once-only suppression contract.
-                    Media3Bridge.emitEvent(
-                        VideoDecoderStartupFailure.pairedGenericErrorEvent(
-                            decoderFailureEventId = eventId,
-                            errorCodeName = error.errorCodeName,
-                            message = error.localizedMessage ?: "Unknown Media3 playback error",
-                            cause = cause,
-                        ) + ("evSourceToken" to embyViewSourceToken),
-                    )
-                    emitState()
-                    return
-                }
-                VideoDecoderStartupFailure.Action.IGNORE -> Unit
-            }
-
-            // Recovery order matters: an error while a display mode switch is
-            // in flight is most likely the dropped surface, so that retry gets
-            // the first look. A reclaimed decoder is next, since nothing else
-            // answers that code. An init failure under tunneling is retried
-            // untunneled before any downmix so a tunnel failure can't stick
-            // the whole session to stereo. A failure on an IEC-packed track is
-            // retried with IEC disabled (raw/decode return) before anything
-            // condemns the session to stereo. The downmix retry stays last and
-            // handles 7.1 PCM that the device can't open as an 8-channel
-            // AudioTrack.
-            val nativeRetryTriggered = retryPlaybackOnDisplayModeSwitchErrorIfNeeded(error) ||
-                retryPlaybackOnReclaimedDecoderIfNeeded(error) ||
-                retryAudioWithoutOffloadIfNeeded(error) ||
-                retryAudioWithoutTunnelingIfNeeded(error) ||
-                retryAudioWithoutIecIfNeeded(error) ||
-                retryAudioWithStereoDownmixIfNeeded(error)
-            if (nativeRetryTriggered) {
-                Media3Bridge.emitEvent(
-                    mapOf(
-                        "event" to "nativeErrorRetry",
-                        "errorCodeName" to error.errorCodeName,
-                        "message" to (error.localizedMessage ?: ""),
-                    ),
-                )
-                return
-            }
-            emitRecoverablePlayerError(error, nativeRetryTriggered)
-            Media3Bridge.emitEvent(
-                mapOf(
-                    "event" to "error",
-                    "evSourceToken" to embyViewSourceToken,
-                    "errorCode" to error.errorCode,
-                    "message" to (error.localizedMessage ?: "Unknown Media3 playback error"),
-                    "errorCodeName" to error.errorCodeName,
-                    "httpStatus" to httpStatusOf(error),
-                    // The top level message is often empty, so a report needs
-                    // the cause chain and the frame the failure came from.
-                    "cause" to describeCauseChain(error),
-                ),
-            )
-            emitState()
-        }
-
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
             retimeTextTrack()
             pendingSubtitleIndex?.let { index ->
@@ -1656,7 +1579,6 @@ class Media3VideoView(
                 releaseRateStartup(frameTiming.generationToken)
             }
             emitTracksChanged()
-            reportUnsupportedVideoIfNeeded()
             emitState()
         }
 
@@ -1746,11 +1668,108 @@ class Media3VideoView(
         }
     }
 
+    private fun onSourcePlayerError(error: PlaybackException, sourceToken: Int?) {
+        when (classifyVideoDecoderStartupFailure(error)) {
+            VideoDecoderStartupFailure.Action.REPORT_TERMINAL -> {
+                val eventId = VideoDecoderStartupFailure.nextTerminalEventId(
+                    rateSession.sourceToken ?: frameTiming.generationToken,
+                )
+                val message = error.localizedMessage ?: ""
+                val cause = describeCauseChain(error)
+                Media3Bridge.emitEvent(
+                    VideoDecoderStartupFailure.terminalEvent(
+                        decoderFailureEventId = eventId,
+                        errorCode = error.errorCode,
+                        errorCodeName = error.errorCodeName,
+                        message = message,
+                        cause = cause,
+                    ) + ("evSourceToken" to sourceToken),
+                )
+                // Keep the paired generic event for the shared handler's
+                // once-only suppression contract.
+                Media3Bridge.emitEvent(
+                    VideoDecoderStartupFailure.pairedGenericErrorEvent(
+                        decoderFailureEventId = eventId,
+                        errorCodeName = error.errorCodeName,
+                        message = error.localizedMessage ?: "Unknown Media3 playback error",
+                        cause = cause,
+                    ) + ("evSourceToken" to sourceToken),
+                )
+                emitState()
+                return
+            }
+            VideoDecoderStartupFailure.Action.IGNORE -> Unit
+        }
+
+        // Recovery order matters: an error while a display mode switch is
+        // in flight is most likely the dropped surface, so that retry gets
+        // the first look. A reclaimed decoder is next, since nothing else
+        // answers that code. An init failure under tunneling is retried
+        // untunneled before any downmix so a tunnel failure can't stick
+        // the whole session to stereo. A failure on an IEC-packed track is
+        // retried with IEC disabled (raw/decode return) before anything
+        // condemns the session to stereo. The downmix retry stays last and
+        // handles 7.1 PCM that the device can't open as an 8-channel
+        // AudioTrack.
+        val nativeRetryTriggered = retryPlaybackOnDisplayModeSwitchErrorIfNeeded(error) ||
+            retryPlaybackOnReclaimedDecoderIfNeeded(error) ||
+            retryAudioWithoutOffloadIfNeeded(error) ||
+            retryAudioWithoutTunnelingIfNeeded(error) ||
+            retryAudioWithoutIecIfNeeded(error) ||
+            retryAudioWithStereoDownmixIfNeeded(error)
+        if (nativeRetryTriggered) {
+            Media3Bridge.emitEvent(
+                mapOf(
+                    "event" to "nativeErrorRetry",
+                    "errorCodeName" to error.errorCodeName,
+                    "message" to (error.localizedMessage ?: ""),
+                ),
+            )
+            return
+        }
+        emitRecoverablePlayerError(error, nativeRetryTriggered, sourceToken)
+        Media3Bridge.emitEvent(
+            mapOf(
+                "event" to "error",
+                "evSourceToken" to sourceToken,
+                "errorCode" to error.errorCode,
+                "message" to (error.localizedMessage ?: "Unknown Media3 playback error"),
+                "errorCodeName" to error.errorCodeName,
+                "httpStatus" to httpStatusOf(error),
+                // The top level message is often empty, so a report needs
+                // the cause chain and the frame the failure came from.
+                "cause" to describeCauseChain(error),
+            ),
+        )
+        emitState()
+    }
+
     private fun embyViewTokenOf(eventTime: AnalyticsListener.EventTime): Int? {
         val timeline = eventTime.timeline
         if (timeline.isEmpty || eventTime.windowIndex !in 0 until timeline.windowCount) return null
         val mediaId = timeline.getWindow(eventTime.windowIndex, Timeline.Window()).mediaItem.mediaId
         return mediaId.takeIf { it.startsWith("embyview:") }?.substringAfter(':')?.toIntOrNull()
+    }
+
+    private var sourceErrorListener: SourceErrorListener? = null
+
+    private fun retireSourceErrorListener() {
+        sourceErrorListener?.let {
+            it.retire()
+            player.removeAnalyticsListener(it)
+        }
+        sourceErrorListener = null
+    }
+
+    private fun bindSourceErrorListener() {
+        retireSourceErrorListener()
+        val bound = SourceErrorListener(
+            sourceToken = embyViewSourceToken,
+            onError = ::onSourcePlayerError,
+            onVideoCheck = ::reportUnsupportedVideoIfNeeded,
+        )
+        sourceErrorListener = bound
+        player.addAnalyticsListener(bound)
     }
 
     private val analyticsListener = object : AnalyticsListener {
@@ -2074,6 +2093,7 @@ class Media3VideoView(
     fun forceReleasePlayer() {
         phoneNetworkPlayIntent.clear()
         originalAudioClip.releaseTap()
+        retireSourceErrorListener()
         if (isPlayerReleased) return
         evAudioRoute?.end()
         cancelRateStartup()
@@ -3313,6 +3333,7 @@ class Media3VideoView(
     // setSource, the only caller, has already settled the display mode for the
     // next source, so the rebuild leaves the window alone.
     private fun rebuildPlayerForDecoderPreference() {
+        retireSourceErrorListener()
         cancelPendingRetime()
         closeExternalAudioEffectSessionIfOpen()
         currentAudioSessionId = C.AUDIO_SESSION_ID_UNSET
@@ -3864,6 +3885,7 @@ class Media3VideoView(
 
     private fun setSource(arguments: Any?) {
         val args = arguments as? Map<*, *> ?: return
+        retireSourceErrorListener()
         phoneNetworkPlayIntent.clear()
         secondarySubtitleOverlay.clear()
         secondarySubtitleTrackId = null
@@ -4361,6 +4383,7 @@ class Media3VideoView(
     }
 
     private fun stopPlaybackAndRestoreDisplayMode() {
+        retireSourceErrorListener()
         phoneNetworkPlayIntent.clear()
         cancelRateStartup()
         frameTiming.reset()
@@ -5793,6 +5816,7 @@ class Media3VideoView(
      * when its source is built, before any loader can create an extractor.
      */
     private fun prepareCurrentSource(startPositionMs: Long, playWhenReady: Boolean) {
+        retireSourceErrorListener()
         correctionProgress.reset()
         val url = currentUrl ?: return
         val decision = phonePlaybackDecision()
@@ -5851,6 +5875,7 @@ class Media3VideoView(
             mediaItemBuilder.setMimeType(mimeType)
         }
         val mediaItem = mediaItemBuilder.build()
+        bindSourceErrorListener()
         val tree = sourceTreeFor(
             isLive = currentIsLive,
             isPreview = currentIsPreview,
@@ -6878,6 +6903,7 @@ class Media3VideoView(
     private fun emitRecoverablePlayerError(
         error: PlaybackException,
         audioOffloadRetryTriggered: Boolean,
+        sourceToken: Int?,
     ) {
         val recoverableKind = when (error.errorCode) {
             PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
@@ -6942,7 +6968,7 @@ class Media3VideoView(
         Media3Bridge.emitEvent(
             mapOf(
                 "event" to "playerError",
-                "evSourceToken" to embyViewSourceToken,
+                "evSourceToken" to sourceToken,
                 "recoverable" to true,
                 "kind" to recoverableKind,
                 "code" to error.errorCode,
@@ -7344,7 +7370,7 @@ class Media3VideoView(
     // drops it, it just plays the audio over a black screen. Reporting it here
     // lets the Dart side try the item again as a transcode, or stop if it
     // already is one.
-    private fun reportUnsupportedVideoIfNeeded() {
+    private fun reportUnsupportedVideoIfNeeded(sourceToken: Int?) {
         val tracks = player.currentTracks
         val hasVideoTrack = tracks.containsType(C.TRACK_TYPE_VIDEO)
         val report = shouldReportUnsupportedVideo(
@@ -7366,7 +7392,7 @@ class Media3VideoView(
                 "event" to "playerError",
                 "recoverable" to true,
                 "kind" to "unsupported_video",
-                "evSourceToken" to embyViewSourceToken,
+                "evSourceToken" to sourceToken,
                 "message" to if (hasVideoTrack) {
                     "No renderer took the video track"
                 } else {

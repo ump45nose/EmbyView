@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:moonfin/embyview/contracts/accounts.dart';
+import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/contracts/services.dart';
@@ -185,6 +186,29 @@ Widget _wrapPhone(Widget child, {Size size = const Size(390, 844)}) {
 }
 
 void main() {
+  testWidgets('downloads without an overlay passes back to the shell', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final menu = EvMenuChannel.instance;
+    var backs = 0;
+    final root = menu.registerHandler((action, _) {
+      if (action != EvMenuAction.back) return false;
+      backs++;
+      return true;
+    });
+    addTearDown(() => menu.unregisterHandler(root));
+    final port = _FakeDownloadsPort();
+    await tester.pumpWidget(_wrapPhone(PhoneDownloadsView(port: port)));
+    await tester.pumpAndSettle();
+    expect(menu.dispatchAction(EvMenuAction.back), isTrue);
+    expect(backs, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(menu.dispatchAction(EvMenuAction.back), isTrue);
+    expect(backs, 2);
+    port.dispose();
+  });
+
   group('C5.5 下载页状态、操作与离线面板', () {
     testWidgets('空状态、默认状态、离线状态随逻辑状态切换', (tester) async {
       final port = _FakeDownloadsPort();

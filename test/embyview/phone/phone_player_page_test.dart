@@ -8,6 +8,7 @@ import 'package:moonfin/embyview/contracts/playback.dart';
 import 'package:moonfin/embyview/contracts/services.dart';
 import 'package:moonfin/embyview/contracts/subtitles.dart';
 import 'package:moonfin/embyview/entry.dart';
+import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_controls.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_page.dart';
 import 'package:moonfin/embyview/ui/phone/preview/phone_player_previews.dart';
@@ -445,6 +446,47 @@ void main() {
       expect(entry!.landscape, isTrue, reason: '$key must be landscape');
     }
     clearPhonePreviewRegistryForTesting();
+  });
+
+  testWidgets('live player keeps back priority when root shell registers again', (tester) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final menu = EvMenuChannel.instance;
+    var rootBacks = 0;
+    final oldRoot = menu.registerHandler((_, _) { rootBacks++; return true; });
+    final session = _FakePlaybackSession(_playingSnapshot());
+    final coordinator = PhonePlayerPlatformCoordinator();
+    final navKey = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(wrapLandscape(Navigator(
+      key: navKey,
+      onGenerateRoute: (_) => PageRouteBuilder<void>(
+        pageBuilder: (_, _, _) => const SizedBox.expand(),
+      ),
+    )));
+    navKey.currentState!.push(PageRouteBuilder<void>(
+      pageBuilder: (_, _, _) => PhonePlayerPage(
+        session: session,
+        services: EmbyViewServices(preferences: FakeTvPreferences(), accounts: FakeTvAccounts()),
+        platformBridge: _FakePlatformBridge(),
+        platformCoordinator: coordinator,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byType(PhonePlayerPage), findsOneWidget);
+    final newRoot = menu.registerHandler((_, _) { rootBacks++; return true; });
+    menu.unregisterHandler(oldRoot);
+    addTearDown(() => menu.unregisterHandler(newRoot));
+
+    expect(menu.dispatchAction(EvMenuAction.back), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.byType(PhonePlayerPage), findsNothing);
+    expect(rootBacks, 0);
+    expect(menu.dispatchAction(EvMenuAction.back), isTrue);
+    expect(rootBacks, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await coordinator.idle;
+    await session.close();
   });
 
   testWidgets('C3.2.1 控制层 3 秒无操作自动隐藏，退出时恢复方向与亮度', (tester) async {

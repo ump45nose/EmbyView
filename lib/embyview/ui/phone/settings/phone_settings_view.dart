@@ -12,6 +12,7 @@ import '../../../contracts/services.dart';
 import '../../../contracts/subtitles.dart';
 import '../../../logic/downloads/downloads_logic.dart';
 import '../../../logic/settings/settings_logic.dart';
+import '../../shell/ev_menu_channel.dart';
 import '../downloads/phone_downloads_mapping.dart';
 import 'phone_anki_page.dart';
 import 'phone_settings_mapping.dart';
@@ -80,12 +81,17 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
   String? _localNotice;
   BackButtonDispatcher? _parentBackDispatcher;
   ChildBackButtonDispatcher? _backDispatcher;
+  Object? _menuToken;
 
   @override
   void initState() {
     super.initState();
     _initLogic();
     InlineBackInterceptor.push(_handleInlineBack);
+    _menuToken = EvMenuChannel.instance.registerHandler(
+      (action, _) => action == EvMenuAction.back ? _handleInlineBack() : false,
+      restorePrevious: true,
+    );
   }
 
   bool _handleInlineBack() {
@@ -164,6 +170,9 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
 
   @override
   void dispose() {
+    if (_menuToken != null) {
+      EvMenuChannel.instance.unregisterHandler(_menuToken!);
+    }
     InlineBackInterceptor.remove(_handleInlineBack);
     _detachBackDispatcher();
     if (_ownsLogic) _logic.dispose();

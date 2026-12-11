@@ -702,7 +702,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(PhoneSettingsPage), findsOneWidget);
 
+    await tester.tap(find.text('默认字幕'));
+    await tester.pumpAndSettle();
     final menu = EvMenuChannel.instance;
+    expect(menu.dispatchAction(EvMenuAction.back), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.byType(PhoneSettingsPage), findsOneWidget);
     final temporary = menu.registerHandler((_, _) => true, restorePrevious: true);
     menu.unregisterHandler(temporary);
     expect(menu.dispatchAction(EvMenuAction.back), isTrue);
