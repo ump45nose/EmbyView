@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart' show Tooltip;
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/ui/focus/ev_focus_modality.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
@@ -173,7 +174,11 @@ class _EvPlayerBarButtonState extends State<EvPlayerBarButton> {
         canRequestFocus: _enabled,
         onFocusChange: (v) => setState(() => _focused = v),
         onKeyEvent: (_, e) {
-          if (!_enabled || !evIsActivateKey(e)) return KeyEventResult.ignored;
+          if (!_enabled ||
+              e.logicalKey == LogicalKeyboardKey.space ||
+              !evIsActivateKey(e)) {
+            return KeyEventResult.ignored;
+          }
           widget.onPressed!();
           return KeyEventResult.handled;
         },

@@ -345,6 +345,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _boundServices = services;
       _flowLogic = PlayerFlowLogic(services: services, session: widget.session);
       _flowLogic!.addListener(_onFlowChanged);
+      unawaited(_flowLogic!.probePeople());
     }
     if (tracksNeedsRebind) {
       _tracksLogic?.removeListener(_onTracksChanged);
@@ -431,7 +432,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     return versions.first;
   }
 
-  bool get _hasPeople => _flowState?.people.isNotEmpty ?? false;
+  bool get _hasPeople => _flowState?.hasPeople ?? false;
 
   PlayerBarButtons _computeBarButtons(EvSizeClass sizeClass) {
     final item = _snap.item;
@@ -504,7 +505,9 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
           unawaited(logic.keyDown(PlayerBarKey.right));
         }
       }
-      if (widget.initialPopover != null) {
+      if (_creditsActive) {
+        logic.openOverlay(PlayerBarOverlay.nextEpisode);
+      } else if (widget.initialPopover != null) {
         logic.openOverlay(PlayerBarOverlay.popup);
       } else if (widget.initialInfoOpen) {
         logic.openOverlay(PlayerBarOverlay.information);
@@ -579,6 +582,24 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
           _suppressBarOverlayClose = false;
           _toggleLearningMode();
         }
+      case PlayerBarButtonId.learningAutoPause:
+        _learningLogic?.toggleAutoPause();
+        _pokeControls();
+      case PlayerBarButtonId.learningMask:
+        _learningLogic?.cycleMaskMode();
+        _pokeControls();
+      case PlayerBarButtonId.learningPeek:
+        final ctrl = _learningLogic;
+        if (ctrl != null) {
+          if (ctrl.state.maskMode == LearningMaskMode.bilingual) {
+            ctrl.beginPeek();
+          } else {
+            ctrl.togglePeeking();
+          }
+        }
+        _pokeControls();
+      case PlayerBarButtonId.learningVocab:
+        _openNotebook();
       case PlayerBarButtonId.anime4k:
         unawaited(widget.session.setAnime4k(!_snap.anime4k.requested));
       case PlayerBarButtonId.speed:
@@ -686,6 +707,25 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     return _buttonFocusNodes[id];
   }
 
+  FocusNode? _returnFocusForSheet(String tab) {
+    final id = switch (tab) {
+      'episodes' => PlayerBarButtonId.episodes,
+      'cast' => PlayerBarButtonId.people,
+      _ => PlayerBarButtonId.chapters,
+    };
+    return _buttonFocusNodes[id];
+  }
+
+  FocusNode? _returnFocusForPanel(String tab) {
+    final id = switch (tab) {
+      'audio' => PlayerBarButtonId.audio,
+      'video' || 'pic' => PlayerBarButtonId.speed,
+      'learn' => PlayerBarButtonId.learning,
+      _ => PlayerBarButtonId.subtitles,
+    };
+    return _buttonFocusNodes[id];
+  }
+
   void _onFlowChanged() {
     if (!mounted) return;
     _syncBarButtons();
@@ -763,6 +803,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     if (msg == null || st.noticeRevision == _lastLearningNoticeRev) return;
     _lastLearningNoticeRev = st.noticeRevision;
     logic.clearNotice();
+    if (_creditsActive || _sheetOpen || _panelOpen) return;
     final icon = (msg.startsWith('上一句') || msg.startsWith('已经是第一句') || msg.startsWith('重播本句'))
         ? EvIcons.prevCue
         : (msg.startsWith('下一句') || msg.startsWith('已经是最后一句'))
@@ -974,7 +1015,17 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       if (next.anime4k.state != Anime4kState.active && _compareActive && widget.initialCompareSplit == null) _compareActive = false;
     });
     _syncBarButtons();
-    if (closedPanel) _reclaimPlayerFocus();
+    if (itemChanged || genChanged) {
+      unawaited(_flowLogic?.probePeople());
+    }
+    if (!wasCredits && nowCredits) {
+      if (_barLogic?.state.overlay != PlayerBarOverlay.nextEpisode) {
+        _barLogic?.openOverlay(PlayerBarOverlay.nextEpisode);
+      }
+    } else if (wasCredits && !nowCredits) {
+      _popBarOverlayIfMatches(PlayerBarOverlay.nextEpisode);
+    }
+    if (closedPanel && !nowCredits) _reclaimPlayerFocus();
     if (!genChanged) {
       _handleAnime4kTransition(prev.anime4k, next.anime4k);
       final notice = next.subtitleSelectionNotice;
@@ -1208,7 +1259,9 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   void _closePanel() {
     if (_panelOpen) setState(() => _panelOpen = false);
     _popBarOverlayIfMatches(PlayerBarOverlay.sidePanel);
-    _reclaimPlayerFocus();
+    if (_barLogic == null || _barLogic!.state.focus == PlayerBarFocus.hidden) {
+      _reclaimPlayerFocus();
+    }
   }
 
   void _togglePanelTab(String tab) {
@@ -1254,7 +1307,9 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   void _closeSheet() {
     if (_sheetOpen) setState(() => _sheetOpen = false);
     _popBarOverlayIfMatches(PlayerBarOverlay.drawer);
-    _reclaimPlayerFocus();
+    if (_barLogic == null || _barLogic!.state.focus == PlayerBarFocus.hidden) {
+      _reclaimPlayerFocus();
+    }
     _syncPauseState(_snap);
   }
 
@@ -1580,7 +1635,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                 evIsModifierKey(key))) ||
         shortcuts.matches(ShortcutAction.learningPeek, event) ||
         shortcuts.matches(ShortcutAction.toggleLearningMode, event);
-    if ((_panelOpen || _sheetOpen || _activePopover != null) &&
+    if ((_panelOpen || _sheetOpen || _activePopover != null || _creditsActive) &&
         !allowWhenPanelOpen) {
       return false;
     }
@@ -1721,6 +1776,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       if (logic != null) {
         if (barKey == PlayerBarKey.space) {
           if (isDown) {
+            _lastHandledKeyEvent = event;
             if (learn != null &&
                 learn.state.wordFocusActive &&
                 !learn.state.hasLookupOpen) {
@@ -1915,6 +1971,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   }
 
   void _dismissCredits() {
+    _popBarOverlayIfMatches(PlayerBarOverlay.nextEpisode);
     unawaited(_flow.dismissCreditsPrompt(creditsRun: _flow.state.creditsRun));
     _pokeControls();
   }
@@ -1928,7 +1985,12 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   Widget build(BuildContext context) {
     final scale = EvScale.of(context), creditsActive = _creditsActive, failed = _failed;
     final openingDone = _isOpeningDone, isLocked = _screenLocked && !scale.isBig;
-    final showControls = _barState.visible && openingDone && !creditsActive && !isLocked;
+    final showControls =
+        _barState.visible &&
+        openingDone &&
+        !creditsActive &&
+        !isLocked &&
+        !(scale.isBig && _panelOpen);
     final effectivePreview = _barState.previewPosition ?? widget.initialPreviewPosition;
     final downloadSpeedDisplay =
         _resolvePreferences(EvScope.maybeOf(context)?.services)().downloadSpeedDisplay;
@@ -1980,12 +2042,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         child: ColoredBox(
           key: const Key('ev_player_page'), color: const Color(0xFF000000),
           child: Stack(key: _playerStackKey, fit: StackFit.expand, children: [
-            if (creditsActive && !failed || !scale.isBig)
-              Positioned.fill(child: EvCreditsOverlay(
-                visible: creditsActive && !failed, snapshot: _snap, autoTick: widget.autoTickCredits,
-                onPlayNext: () => unawaited(_flow.playNext(creditsRun: _flow.state.creditsRun)),
-                onStay: _dismissCredits,
-              )),
             Positioned.fill(child: AnimatedBuilder(
               animation: _openCtrl,
               builder: (_, child) => EvPlayerOpeningClip(origin: widget.origin, expandProgress: EvCurves.out.transform(_openCtrl.value), cornerRadius: scale.rem(1.25), child: child!),
@@ -2098,16 +2154,12 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               ),
             ),
             if (_compareActive && !creditsActive || !scale.isBig)
-              Positioned.fill(child: AnimatedPadding(
-                duration: const Duration(milliseconds: 600), curve: EvCurves.out,
-                padding: _panelOpen && !creditsActive ? EdgeInsets.fromLTRB(scale.rem(1), scale.rem(1), scale.rem(30), scale.rem(1)) : EdgeInsets.zero,
-                child: EvAnime4kCompareOverlay(
-                  active: _compareActive && !creditsActive, anime4k: _snap.anime4k, split: _compareSplit,
-                  sweepNonce: _compareSweepNonce, persistent: _comparePersistent,
-                  onManualDrag: () => setState(() => _comparePersistent = true),
-                  onSplitChanged: (s) { if (!_compareActive) return; _compareSplit = s; unawaited(widget.session.setAnime4kComparison(s)); },
-                  onEnd: _endCompare,
-                ),
+              Positioned.fill(child: EvAnime4kCompareOverlay(
+                active: _compareActive && !creditsActive, anime4k: _snap.anime4k, split: _compareSplit,
+                sweepNonce: _compareSweepNonce, persistent: _comparePersistent,
+                onManualDrag: () => setState(() => _comparePersistent = true),
+                onSplitChanged: (s) { if (!_compareActive) return; _compareSplit = s; unawaited(widget.session.setAnime4kComparison(s)); },
+                onEnd: _endCompare,
               )),
             Positioned.fill(child: EvSeekFeedbackOverlay(leftNonce: _seekLeftNonce, rightNonce: _seekRightNonce)),
             if (statsPopoverOpen)
@@ -2189,6 +2241,15 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               )
             else if (_panelOpen && !creditsActive && !isLocked || !scale.isBig)
               _buildPlayerPanel(_snap, creditsActive: creditsActive, isLocked: isLocked),
+            if (creditsActive && !failed || !scale.isBig)
+              Positioned.fill(child: EvCreditsOverlay(
+                visible: creditsActive && !failed,
+                snapshot: _snap,
+                autoTick: widget.autoTickCredits,
+                returnFocusNode: _focusNode,
+                onPlayNext: () => unawaited(_flow.playNext(creditsRun: _flow.state.creditsRun)),
+                onStay: _dismissCredits,
+              )),
             if (_personVisit case final visit?)
               EvPlayerPersonOverlay(
                 key: ValueKey('ev_person_overlay_${visit.credit.id}'),
@@ -2218,7 +2279,9 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                       ),
               ),
             Positioned.fill(child: EvPlayerToast(
-              visible: _toastVisible, message: _toastMessage, icon: _toastIcon,
+              visible: _toastVisible && !creditsActive,
+              message: _toastMessage,
+              icon: _toastIcon,
             )),
           ]),
         ),
@@ -2279,8 +2342,10 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       loadingEpisodes: st?.loadingEpisodes ?? false,
       people: st?.people ?? const [],
       loadingPeople: st?.loadingPeople ?? false,
+      returnFocusNode: _returnFocusForSheet(_sheetTab),
       onSelectTab: _selectSheetTab,
       onClose: _closeSheet,
+      onDismiss: _handleEscapeOrBack,
       onSelectSeason: _selectSheetSeason,
       onSelectEpisode: (ep) => unawaited(_selectSheetEpisode(ep)),
       onSeekChapter: _seekToChapter,
@@ -2444,9 +2509,11 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         subtitlePanel: _tracksLogic?.panel, subtitles: _boundSubtitles, initialLowerTab: _panelLowerTabOverride ?? widget.initialLowerTab,
         learningController: _learningLogic,
         shortcuts: _shortcuts,
+        returnFocusNode: _returnFocusForPanel(_panelTab),
         onOpenVocab: _openNotebook,
         onStartAiSubtitles: (_tracksLogic?.state.hasSubtitlePanel ?? false) ? _triggerAiSubtitleFromMenu : null,
-        onSelectTab: (tab) => setState(() => _panelTab = tab), onClose: _closePanel,
+        onOpenSubtitlesPanel: () => _openPanelTab('subs'), onClose: _closePanel,
+        onDismiss: _handleEscapeOrBack,
         onSelectSubtitle: (id) => unawaited(_selectTrack(id)),
         onSelectSecondarySubtitle: (id) => unawaited(_selectTrack(id, secondary: true)), onSelectAudio: (id) => unawaited(_selectTrack(id, audio: true)),
         onSeek: (p) => unawaited(widget.session.seek(p)), onToggleAnime4k: () => unawaited(widget.session.setAnime4k(!snap.anime4k.requested)),

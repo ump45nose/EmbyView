@@ -14,19 +14,19 @@ import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
 const _kClear = Color(0x00000000);
 const _kOnVideoInk = Color(0xFFF5F5F7);
-const _kTabular = [FontFeature.tabularFigures()];
 const _kMs180 = Duration(milliseconds: 180);
 const _kMs300 = Duration(milliseconds: 300);
 const _kMs350 = Duration(milliseconds: 350);
 const _kMs400 = Duration(milliseconds: 400);
 const _kEaseOut = Cubic(0.2, 0.8, 0.2, 1.0);
 
-/// Unified single-row player OSD control bar (A4-2):
+/// Unified single-row player OSD control bar (A4-2 / A4-3):
 /// - Top-left: Back button + Title logo (fallback text title; fades out when paused / info card open).
 /// - Left-center (desktop only, fades out when paused): Floating lock button.
-/// - Bottom: Episode meta line (episodes only: `S1E9 · 集名`), learning capsule (retained until A4-3),
+/// - Bottom: Episode meta line (episodes only: `S1E9 · 集名`),
 ///   full-width scrub bar with chapter ticks + hold-seek thumbnail preview, and a single flat row of
-///   [EvPlayerBarButton] controls driven by [PlayerBarButtons].
+///   [EvPlayerBarButton] controls driven by [PlayerBarButtons] (with inline learning tools expanding
+///   right after the learning button when learning mode is active).
 class EvPlayerControls extends StatefulWidget {
   const EvPlayerControls({
     super.key,
@@ -128,6 +128,10 @@ class EvPlayerControls extends StatefulWidget {
     PlayerBarButtonId.people => const Key('ev_player_cast'),
     PlayerBarButtonId.more => const Key('ev_player_more'),
     PlayerBarButtonId.learning => const Key('ev_player_learning'),
+    PlayerBarButtonId.learningAutoPause => const Key('ev_learn_osd_autopause'),
+    PlayerBarButtonId.learningMask => const Key('ev_learn_osd_mask'),
+    PlayerBarButtonId.learningPeek => const Key('ev_learn_osd_peek'),
+    PlayerBarButtonId.learningVocab => const Key('ev_learn_osd_vocab'),
     PlayerBarButtonId.anime4k => const Key('ev_player_a4k'),
     PlayerBarButtonId.speed => const Key('ev_player_speed'),
     PlayerBarButtonId.subtitles => const Key('ev_player_tab_subs'),
@@ -383,89 +387,9 @@ class _EvPlayerControlsState extends State<EvPlayerControls> {
     );
   }
 
-  Widget _buildLearningCapsule(
-    EvTheme t,
-    EvScale s,
-    EvPanelPalette pal,
-    LearningLogic ctrl,
-    ShortcutBindings sc,
-  ) {
-    final st = ctrl.state;
-    final maskSecondary = switch (st.maskMode) {
-      LearningMaskMode.bilingual => null,
-      LearningMaskMode.foreignOnly => '译文',
-      LearningMaskMode.blind => '盲听',
-    };
-    return _SurfacePill(
-      key: const Key('ev_player_learning_capsule'),
-      height: s.rem(2.875),
-      padding: EdgeInsets.symmetric(horizontal: s.rem(0.35)),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        spacing: s.rem(0.12),
-        children: [
-          _CapsuleChip(
-            key: const Key('ev_learn_osd_autopause'),
-            label: '句末自动暂停',
-            tooltip: s.isBig
-                ? null
-                : sc.tooltipDotKey('句末自动暂停', ShortcutAction.learningAutoPause),
-            icon: EvIcons.endpause,
-            text: '句末停',
-            active: st.autoPause,
-            onTap: ctrl.toggleAutoPause,
-          ),
-          _CapsuleChip(
-            key: const Key('ev_learn_osd_mask'),
-            label: '字幕遮罩',
-            tooltip: s.isBig
-                ? null
-                : sc.tooltipDotKey('字幕遮罩', ShortcutAction.learningCycleMask),
-            icon: EvIcons.mask,
-            text: '遮罩',
-            text2: maskSecondary,
-            active: st.maskMode != LearningMaskMode.bilingual,
-            onTap: ctrl.cycleMaskMode,
-          ),
-          _CapsuleChip(
-            key: const Key('ev_learn_osd_peek'),
-            label: '偷看译文',
-            tooltip: s.isBig
-                ? null
-                : sc.tooltipDotKey('偷看译文', ShortcutAction.learningPeek),
-            icon: EvIcons.eye,
-            text: '偷看',
-            active: st.peeking,
-            onTap: () {
-              if (st.maskMode == LearningMaskMode.bilingual) {
-                ctrl.beginPeek();
-              } else {
-                ctrl.togglePeeking();
-              }
-            },
-          ),
-          Container(
-            width: 1,
-            height: s.rem(1.375),
-            margin: EdgeInsets.symmetric(horizontal: s.rem(0.25)),
-            color: pal.line,
-          ),
-          _CapsuleChip(
-            key: const Key('ev_learn_osd_vocab'),
-            label: '生词本 ${widget.vocabCount}',
-            tooltip: s.isBig ? null : '生词本',
-            icon: EvIcons.book,
-            text: '${widget.vocabCount}',
-            tabular: true,
-            onTap: widget.onOpenVocab,
-          ),
-        ],
-      ),
-    );
-  }
-
   void _fallbackActivate(PlayerBarButton button, bool isLearning) {
     final snap = widget.snapshot;
+    final ctrl = widget.learningController;
     switch (button.id) {
       case PlayerBarButtonId.playPause:
         widget.onTogglePlay?.call();
@@ -488,6 +412,20 @@ class _EvPlayerControlsState extends State<EvPlayerControls> {
           (widget.onToggleLearning ??
               () => widget.learningController?.toggleEnabled())();
         }
+      case PlayerBarButtonId.learningAutoPause:
+        ctrl?.toggleAutoPause();
+      case PlayerBarButtonId.learningMask:
+        ctrl?.cycleMaskMode();
+      case PlayerBarButtonId.learningPeek:
+        if (ctrl != null) {
+          if (ctrl.state.maskMode == LearningMaskMode.bilingual) {
+            ctrl.beginPeek();
+          } else {
+            ctrl.togglePeeking();
+          }
+        }
+      case PlayerBarButtonId.learningVocab:
+        widget.onOpenVocab?.call();
       case PlayerBarButtonId.anime4k:
         widget.onToggleAnime4k?.call();
       case PlayerBarButtonId.speed:
@@ -596,6 +534,35 @@ class _EvPlayerControlsState extends State<EvPlayerControls> {
         );
         active = isLearning && widget.activePopover != EvPlayerPopoverKind.learn;
         highlighted = widget.activePopover == EvPlayerPopoverKind.learn;
+      case PlayerBarButtonId.learningAutoPause:
+        final learnSt = widget.learningController?.state;
+        icon = EvIcons.endpause;
+        semanticLabel = '句末自动暂停';
+        tooltip = sc.tooltipDotKey('句末自动暂停', ShortcutAction.learningAutoPause);
+        active = learnSt?.autoPause == true;
+      case PlayerBarButtonId.learningMask:
+        final learnSt = widget.learningController?.state;
+        icon = EvIcons.mask;
+        label = switch (learnSt?.maskMode) {
+          LearningMaskMode.foreignOnly => '译文',
+          LearningMaskMode.blind => '盲听',
+          _ => null,
+        };
+        semanticLabel = '字幕遮罩';
+        tooltip = sc.tooltipDotKey('字幕遮罩', ShortcutAction.learningCycleMask);
+        active =
+            learnSt != null && learnSt.maskMode != LearningMaskMode.bilingual;
+      case PlayerBarButtonId.learningPeek:
+        final learnSt = widget.learningController?.state;
+        icon = EvIcons.eye;
+        semanticLabel = '偷看译文';
+        tooltip = sc.tooltipDotKey('偷看译文', ShortcutAction.learningPeek);
+        active = learnSt?.peeking == true;
+      case PlayerBarButtonId.learningVocab:
+        icon = EvIcons.book;
+        label = '${widget.vocabCount}';
+        semanticLabel = '生词本 ${widget.vocabCount}';
+        tooltip = '生词本';
       case PlayerBarButtonId.anime4k:
         icon = EvIcons.a4k;
         semanticLabel = 'Anime4K 画质增强';
@@ -852,13 +819,6 @@ class _EvPlayerControlsState extends State<EvPlayerControls> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (widget.visible && isLearning && ctrl != null) ...[
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: _buildLearningCapsule(t, s, pal, ctrl, sc),
-                        ),
-                        SizedBox(height: s.rem(0.5)),
-                      ],
                       if (widget.visible && epMeta != null)
                         AnimatedOpacity(
                           opacity: hideMeta ? 0.0 : 1.0,
@@ -917,9 +877,14 @@ class _EvPlayerControlsState extends State<EvPlayerControls> {
                                 mainAxisAlignment:
                                     MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: leftChildren,
+                                  AnimatedSize(
+                                    duration: _kMs300,
+                                    curve: _kEaseOut,
+                                    alignment: Alignment.centerLeft,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: leftChildren,
+                                    ),
                                   ),
                                   SizedBox(width: s.rem(1.0)),
                                   Row(
@@ -1041,153 +1006,5 @@ class _RoundBtnState extends State<_RoundBtn> {
       );
     }
     return Semantics(button: true, label: widget.label, child: child);
-  }
-}
-
-class _SurfacePill extends StatelessWidget {
-  const _SurfacePill({
-    super.key,
-    this.height,
-    this.padding,
-    required this.child,
-  });
-
-  final double? height;
-  final EdgeInsetsGeometry? padding;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = EvScale.of(context);
-    final pal = EvPanelPalette.of(EvTheme.of(context));
-    final r = BorderRadius.circular(999);
-    final inner = Container(
-      height: height,
-      padding: padding,
-      decoration: BoxDecoration(
-        color: s.isBig ? const Color(0xF51A1A1F) : pal.glassBg,
-        borderRadius: r,
-        border: Border.all(color: pal.glassBorder),
-      ),
-      child: child,
-    );
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: r,
-        boxShadow: pal.softShadow(s),
-      ),
-      child: s.isBig
-          ? inner
-          : ClipRRect(
-              borderRadius: r,
-              child: BackdropFilter(
-                filter: ui.ImageFilter.blur(
-                  sigmaX: pal.blurSigma,
-                  sigmaY: pal.blurSigma,
-                ),
-                child: inner,
-              ),
-            ),
-    );
-  }
-}
-
-class _CapsuleChip extends StatefulWidget {
-  const _CapsuleChip({
-    super.key,
-    required this.label,
-    this.tooltip,
-    required this.icon,
-    this.text,
-    this.text2,
-    this.tabular = false,
-    this.active = false,
-    this.onTap,
-  });
-
-  final String label;
-  final String? tooltip, text, text2;
-  final EvIconData icon;
-  final bool tabular, active;
-  final VoidCallback? onTap;
-
-  @override
-  State<_CapsuleChip> createState() => _CapsuleChipState();
-}
-
-class _CapsuleChipState extends State<_CapsuleChip> {
-  bool _hov = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = EvTheme.of(context);
-    final s = EvScale.of(context);
-    final pal = EvPanelPalette.of(t);
-    final bg = widget.active
-        ? pal.selectedChipBg
-        : (_hov ? pal.fill2 : _kClear);
-    final fg = widget.active ? pal.selectedChipFg : pal.ink;
-    final fg2 = widget.active ? pal.selectedChipFg : pal.ink2;
-
-    Widget child = MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hov = true),
-      onExit: (_) => setState(() => _hov = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: _kMs180,
-          height: s.rem(2.4),
-          padding: EdgeInsets.symmetric(horizontal: s.rem(0.7)),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: s.rem(0.4),
-            children: [
-              EvIcon(widget.icon, size: s.rem(1.15), color: fg, forcePaper: false),
-              if (widget.text != null && widget.text!.isNotEmpty)
-                Text(
-                  widget.text!,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: t
-                      .bodyStyle(
-                        s.font(0.9375),
-                        fontWeight: FontWeight.w500,
-                        color: fg,
-                      )
-                      .copyWith(fontFeatures: widget.tabular ? _kTabular : null),
-                ),
-              if (widget.text2 != null && widget.text2!.isNotEmpty)
-                Text(
-                  widget.text2!,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: t.bodyStyle(
-                    s.font(0.875),
-                    fontWeight: FontWeight.w500,
-                    color: fg2,
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (widget.tooltip != null &&
-        widget.tooltip!.isNotEmpty &&
-        Overlay.maybeOf(context) != null) {
-      child = Tooltip(message: widget.tooltip!, child: child);
-    }
-    return Semantics(
-      button: true,
-      selected: widget.active,
-      label: widget.label,
-      child: child,
-    );
   }
 }

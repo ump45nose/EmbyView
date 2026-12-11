@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
-/// Transforms the player video frame between full-bleed playback, side-panel
-/// inset (`.player.paneled .pic`), bottom-sheet reflow (`.player.sheeted .pic`),
-/// and bottom-left credits mini-view (`.player.credits .pic`).
+/// Full-bleed player video frame container.
+///
+/// Under the unified player layout (A4-3), video always stays full-screen:
+/// neither the side panel, bottom drawer, nor credits next-episode card
+/// shrinks or clips the video frame.
 class EvCreditsVideoFrame extends StatelessWidget {
   const EvCreditsVideoFrame({
     super.key,
@@ -28,130 +31,73 @@ class EvCreditsVideoFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scale = EvScale.of(context);
-    final insetForPanel = !creditsActive && panelOpen;
-    final duration = Duration(milliseconds: creditsActive ? 900 : 600);
-    final ar = (videoAspectRatio.isFinite && videoAspectRatio > 0) ? videoAspectRatio : (16 / 9);
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final w = constraints.hasBoundedWidth ? constraints.maxWidth : scale.size.width;
-        final h = constraints.hasBoundedHeight ? constraints.maxHeight : scale.size.height;
-
-        var left = 0.0;
-        var top = 0.0;
-        var right = 0.0;
-        var bottom = 0.0;
-
-        if (insetForPanel) {
-          final availLeft = scale.rem(1);
-          final availTop = scale.rem(1);
-          final availRight = scale.rem(30);
-          final availBottom = scale.rem(1);
-          final availW = math.max(0.0, w - availLeft - availRight);
-          final availH = math.max(0.0, h - availTop - availBottom);
-          if (availW > 0 && availH > 0) {
-            final double fittedW;
-            final double fittedH;
-            if (availW / availH > ar) {
-              fittedH = availH;
-              fittedW = availH * ar;
-            } else {
-              fittedW = availW;
-              fittedH = availW / ar;
-            }
-            final dx = (availW - fittedW) / 2;
-            final dy = (availH - fittedH) / 2;
-            left = availLeft + dx;
-            top = availTop + dy;
-            right = availRight + dx;
-            bottom = availBottom + dy;
-          } else {
-            left = availLeft;
-            top = availTop;
-            right = availRight;
-            bottom = availBottom;
-          }
-        }
-
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            Positioned.fill(
-              child: IgnorePointer(
-                child: ColoredBox(
-                  color: insetForPanel
-                      ? const Color(0xFF000000)
-                      : const Color(0x00000000),
-                ),
-              ),
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        AnimatedPositioned(
+          key: const ValueKey('ev_credits_video_frame_pos'),
+          duration: const Duration(milliseconds: 300),
+          curve: EvCurves.out,
+          left: 0,
+          top: 0,
+          right: 0,
+          bottom: 0,
+          child: AnimatedContainer(
+            key: const Key('ev_credits_video_frame_box'),
+            duration: const Duration(milliseconds: 300),
+            curve: EvCurves.out,
+            transform: Matrix4.identity(),
+            transformAlignment: Alignment.bottomLeft,
+            clipBehavior: Clip.hardEdge,
+            decoration: const BoxDecoration(
+              color: Color(0xFF000000),
+              borderRadius: BorderRadius.zero,
             ),
-            AnimatedPositioned(
-              key: const ValueKey('ev_credits_video_frame_pos'),
-              duration: duration,
-              curve: EvCurves.out,
-              left: left,
-              top: top,
-              right: right,
-              bottom: bottom,
-              child: AnimatedContainer(
-                key: const Key('ev_credits_video_frame_box'),
-                duration: duration,
-                curve: EvCurves.out,
-                transform: creditsActive
-                    ? (Matrix4.translationValues(scale.gutter - scale.vw(2), -scale.vh(4), 0)
-                        ..multiply(Matrix4.diagonal3Values(0.36, 0.36, 1)))
-                    : Matrix4.identity(),
-                transformAlignment: Alignment.bottomLeft,
-                clipBehavior: creditsActive ? Clip.antiAlias : Clip.hardEdge,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF000000),
-                  borderRadius: creditsActive
-                      ? BorderRadius.circular(scale.rem(2.5))
-                      : BorderRadius.zero,
-                  boxShadow: creditsActive
-                      ? [BoxShadow(offset: Offset(0, scale.rem(1.5)), blurRadius: scale.rem(4), color: const Color.fromRGBO(0, 0, 0, 0.6))]
-                      : const [],
-                ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    child,
-                    if (creditsActive && onTapMiniVideo != null)
-                      Positioned.fill(
-                        child: MouseRegion(
-                          cursor: SystemMouseCursors.click,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque, onTap: onTapMiniVideo,
-                            child: Semantics(button: true, label: '返回全屏观看片尾', child: const SizedBox.expand()),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        );
-      },
+            child: child,
+          ),
+        ),
+      ],
     );
   }
 }
 
-/// Credits next-episode overlay mirroring `.nextup` and `credits()`.
+/// Credits next-episode floating card anchored at bottom-right (`.nextup` in
+/// `proto.css` lines 2536–2547). Video remains full-screen and subtitles shift
+/// left of this card. Wrapped in [EvFocusFence] while visible so directional
+/// keys stay inside the card.
 class EvCreditsOverlay extends StatefulWidget {
   const EvCreditsOverlay({
-    super.key, required this.visible, required this.snapshot,
-    required this.onPlayNext, required this.onStay,
-    this.countdownSeconds = 5, this.autoTick = true,
+    super.key,
+    required this.visible,
+    required this.snapshot,
+    required this.onPlayNext,
+    required this.onStay,
+    this.returnFocusNode,
+    this.countdownSeconds = 5,
+    this.autoTick = true,
   });
 
   final bool visible;
   final PlaybackSnapshot snapshot;
   final VoidCallback onPlayNext;
   final VoidCallback onStay;
+  final FocusNode? returnFocusNode;
   final int countdownSeconds;
   final bool autoTick;
+
+  /// Width of the bottom-right next-episode card for the active viewport
+  /// (`min(30rem, 34%)` per `proto.css` line 2538, enforced on both desktop and big-screen).
+  static double cardWidth(EvScale s) =>
+      math.min(s.rem(30.0), s.size.width * 0.34);
+
+  /// Horizontal margin from the right edge of the viewport to the card.
+  static double cardRightMargin(EvScale s) =>
+      s.isBig ? s.rem(5.75) : s.rem(3.0);
+
+  /// Right inset applied to subtitles while the credits card is visible so
+  /// subtitles shift cleanly to the left of the card.
+  static double subtitleRightOffset(EvScale s) =>
+      cardWidth(s) + cardRightMargin(s) + s.rem(1.5);
 
   @override
   State<EvCreditsOverlay> createState() => _EvCreditsOverlayState();
@@ -268,112 +214,289 @@ class _EvCreditsOverlayState extends State<EvCreditsOverlay> {
     final next = widget.snapshot.nextEpisode;
     final active = _isActive;
     final ringProgress = (_remaining / math.max(1, widget.countdownSeconds)).clamp(0.0, 1.0);
-    final curEp = widget.snapshot.item?.episodeNumber ?? widget.snapshot.target.episodeNumber;
     final eyebrowSize = scale.font(0.875);
-    final ringSize = scale.rem(3.25);
+    final ringSize = scale.rem(scale.isBig ? 2.5 : 3.25);
     final backdrop = next != null ? _pickBackdrop(next.art) : null;
     final overview = next?.overview?.trim();
+    final cardW = EvCreditsOverlay.cardWidth(scale);
+    final rightMargin = EvCreditsOverlay.cardRightMargin(scale);
+    final radiusVal = scale.rem(1.0);
+    final topRadius = BorderRadius.vertical(top: Radius.circular(radiusVal));
+    final bottomRadius = BorderRadius.vertical(bottom: Radius.circular(radiusVal));
+    final cardRadius = BorderRadius.circular(radiusVal);
 
-    return IgnorePointer(
-      key: const Key('ev_player_credits_overlay'),
-      ignoring: !active,
-      child: AnimatedOpacity(
-        opacity: active ? 1.0 : 0.0,
-        duration: const Duration(milliseconds: 900),
-        curve: EvCurves.soft,
-        child: next == null
-            ? const SizedBox.expand()
-            : Stack(
-                fit: StackFit.expand,
+    Widget buildCard(MediaCard nextEp) {
+      final infoBoxContent = Container(
+        padding: EdgeInsets.fromLTRB(
+          scale.rem(1.25),
+          scale.rem(1.0),
+          scale.rem(1.25),
+          scale.rem(1.25),
+        ),
+        decoration: BoxDecoration(
+          color: scale.isBig
+              ? const Color(0xF5121214)
+              : const Color.fromRGBO(18, 18, 20, 0.92),
+          borderRadius: bottomRadius,
+        ),
+        child: EvOnImage(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                nextEp.episodeNumber != null ? '下一集 · 第 ${nextEp.episodeNumber} 集' : '下一集',
+                style: theme
+                    .bodyStyle(
+                      eyebrowSize,
+                      fontWeight: FontWeight.w600,
+                      color: const Color.fromRGBO(255, 255, 255, 0.62),
+                    )
+                    .copyWith(letterSpacing: eyebrowSize * 0.12),
+              ),
+              SizedBox(height: scale.rem(0.375)),
+              Text(
+                nextEp.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.bodyStyle(
+                  scale.font(1.25),
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFFFFFFFF),
+                  height: 1.25,
+                ),
+              ),
+              if (overview != null && overview.isNotEmpty)
+                Padding(
+                  padding: EdgeInsets.only(top: scale.rem(0.375)),
+                  child: Text(
+                    overview,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.bodyStyle(
+                      scale.font(0.9375),
+                      color: const Color.fromRGBO(255, 255, 255, 0.78),
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+              SizedBox(height: scale.rem(1.0)),
+              Wrap(
+                spacing: scale.rem(scale.isBig ? 0.5 : 0.75),
+                runSpacing: scale.rem(0.625),
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  const ColoredBox(color: Color(0xFF000000)),
-                  if (backdrop != null)
-                    Opacity(
-                      opacity: 0.5,
-                      child: EvArtwork(plan: backdrop, overrideFit: BoxFit.cover, animateFade: false, showFallbackTitle: false),
-                    ),
-                  const DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.centerLeft, end: Alignment.centerRight, stops: [0.0, 0.6, 1.0],
-                        colors: [Color.fromRGBO(0, 0, 0, 0.25), Color.fromRGBO(0, 0, 0, 0.85), Color.fromRGBO(0, 0, 0, 0.85)],
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: scale.gutter, bottom: scale.vh(41) + scale.rem(0.75),
-                    child: Text(
-                      curEp != null ? '片尾 · 第 $curEp 集' : '片尾',
-                      style: theme.bodyStyle(scale.font(0.875), color: const Color.fromRGBO(255, 255, 255, 0.72)),
-                    ),
-                  ),
-                  Positioned(
-                    right: scale.gutter, top: 0, bottom: 0,
-                    width: math.min(scale.rem(32), scale.size.width * 0.42),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: EvOnImage(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              next.episodeNumber != null ? '下一集 · 第 ${next.episodeNumber} 集' : '下一集',
-                              style: theme.bodyStyle(eyebrowSize, fontWeight: FontWeight.w600, color: const Color.fromRGBO(255, 255, 255, 0.62))
-                                  .copyWith(letterSpacing: eyebrowSize * 0.12),
-                            ),
-                            SizedBox(height: scale.rem(0.75)),
-                            Text(
-                              next.title, maxLines: 2, overflow: TextOverflow.ellipsis,
-                              style: theme.bodyStyle(scale.rem(2.375), fontWeight: FontWeight.w700, color: const Color(0xFFFFFFFF), height: 1.2),
-                            ),
-                            if (overview != null && overview.isNotEmpty)
-                              Padding(
-                                padding: EdgeInsets.only(top: scale.rem(0.75)),
-                                child: Text(
-                                  overview, maxLines: 4, overflow: TextOverflow.ellipsis,
-                                  style: theme.bodyStyle(scale.rem(1.0625), color: const Color.fromRGBO(255, 255, 255, 0.78), height: 1.62),
-                                ),
+                  SizedBox(
+                    key: const Key('ev_credits_countdown'),
+                    width: ringSize,
+                    height: ringSize,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Positioned.fill(
+                          child: TweenAnimationBuilder<double>(
+                            key: ValueKey(_runId),
+                            tween: Tween(begin: 1.0, end: ringProgress),
+                            duration: const Duration(seconds: 1),
+                            curve: Curves.linear,
+                            builder: (_, v, _) => CustomPaint(
+                              painter: _CountdownRingPainter(
+                                progress: v,
+                                strokeWidth: scale.rem(0.16),
                               ),
-                            SizedBox(height: scale.rem(1.5)),
-                            Wrap(
-                              spacing: scale.rem(0.75), runSpacing: scale.rem(0.75),
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                SizedBox(
-                                  key: const Key('ev_credits_countdown'), width: ringSize, height: ringSize,
-                                  child: Stack(
-                                    alignment: Alignment.center,
-                                    children: [
-                                      Positioned.fill(
-                                        child: TweenAnimationBuilder<double>(
-                                          key: ValueKey(_runId), tween: Tween(begin: 1.0, end: ringProgress),
-                                          duration: const Duration(seconds: 1), curve: Curves.linear,
-                                          builder: (_, v, _) => CustomPaint(
-                                            painter: _CountdownRingPainter(progress: v, strokeWidth: scale.rem(0.1875)),
-                                          ),
-                                        ),
-                                      ),
-                                      Text(
-                                        '$_remaining',
-                                        style: theme.bodyStyle(scale.rem(1.125), fontWeight: FontWeight.w700, color: const Color(0xFFFFFFFF))
-                                            .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                EvButton.primary(key: const Key('ev_credits_play_next'), icon: EvIcons.play, label: '立即播放', onPressed: _handlePlayNextTap),
-                                EvButton.ghost(key: const Key('ev_credits_stay'), label: '看完片尾', onPressed: _handleStayTap),
-                              ],
                             ),
-                          ],
+                          ),
+                        ),
+                        Text(
+                          '$_remaining',
+                          style: theme
+                              .bodyStyle(
+                                scale.font(scale.isBig ? 0.9375 : 1.125),
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFFFFFFFF),
+                              )
+                              .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                        ),
+                      ],
+                    ),
+                  ),
+                  EvFocusFenceSelected(
+                    child: scale.isBig
+                        ? EvInteractive(
+                            key: const Key('ev_credits_play_next'),
+                            label: '立即播放',
+                            onTap: _handlePlayNextTap,
+                            builder: (_, hov, foc) => Container(
+                              height: scale.buttonHeight,
+                              padding: EdgeInsets.symmetric(horizontal: scale.rem(0.9)),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF5F5F7),
+                                borderRadius: BorderRadius.circular(999),
+                                boxShadow: foc
+                                    ? [
+                                        BoxShadow(
+                                          spreadRadius: scale.rem(0.18),
+                                          color: const Color.fromRGBO(255, 255, 255, 0.35),
+                                        ),
+                                      ]
+                                    : null,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                spacing: scale.rem(0.35),
+                                children: [
+                                  EvIcon(EvIcons.play, size: scale.rem(1.0), color: const Color(0xFF0B0B0D), active: true),
+                                  Text(
+                                    '立即播放',
+                                    style: theme.bodyStyle(
+                                      scale.font(0.9375),
+                                      fontWeight: FontWeight.w600,
+                                      color: const Color(0xFF0B0B0D),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        : EvButton.primary(
+                            key: const Key('ev_credits_play_next'),
+                            icon: EvIcons.play,
+                            label: '立即播放',
+                            onPressed: _handlePlayNextTap,
+                          ),
+                  ),
+                  if (scale.isBig)
+                    EvInteractive(
+                      key: const Key('ev_credits_stay'),
+                      label: '看完片尾',
+                      onTap: _handleStayTap,
+                      builder: (_, hov, foc) => Container(
+                        height: scale.buttonHeight,
+                        padding: EdgeInsets.symmetric(horizontal: scale.rem(0.9)),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: foc
+                              ? const Color(0xFFF5F5F7)
+                              : (hov
+                                  ? const Color.fromRGBO(255, 255, 255, 0.22)
+                                  : const Color.fromRGBO(255, 255, 255, 0.14)),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '看完片尾',
+                          style: theme.bodyStyle(
+                            scale.font(0.9375),
+                            fontWeight: FontWeight.w600,
+                            color: foc
+                                ? const Color(0xFF0B0B0D)
+                                : const Color(0xFFF5F5F7),
+                          ),
                         ),
                       ),
+                    )
+                  else
+                    EvButton.ghost(
+                      key: const Key('ev_credits_stay'),
+                      label: '看完片尾',
+                      onPressed: _handleStayTap,
                     ),
-                  ),
                 ],
               ),
-      ),
+            ],
+          ),
+        ),
+      );
+
+      Widget card = Container(
+        key: const Key('ev_credits_card'),
+        width: cardW,
+        decoration: BoxDecoration(
+          borderRadius: cardRadius,
+          border: Border.all(color: const Color.fromRGBO(255, 255, 255, 0.12)),
+          boxShadow: [
+            BoxShadow(
+              offset: Offset(0, scale.rem(0.75)),
+              blurRadius: scale.rem(2.5),
+              color: const Color.fromRGBO(0, 0, 0, 0.55),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: cardRadius,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AspectRatio(
+                aspectRatio: 16 / 9,
+                child: ClipRRect(
+                  borderRadius: topRadius,
+                  child: backdrop != null
+                      ? EvArtwork(
+                          plan: backdrop,
+                          overrideFit: BoxFit.cover,
+                          animateFade: false,
+                          showFallbackTitle: false,
+                        )
+                      : const ColoredBox(color: Color(0xFF18181D)),
+                ),
+              ),
+              if (scale.isBig)
+                infoBoxContent
+              else
+                ClipRRect(
+                  borderRadius: bottomRadius,
+                  child: BackdropFilter(
+                    filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                    child: infoBoxContent,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+
+      if (active) {
+        card = EvFocusFence(
+          key: const ValueKey('ev_credits_focus_fence'),
+          onDismiss: _handleStayTap,
+          returnFocusNode: widget.returnFocusNode,
+          debugLabel: 'ev_credits_card',
+          child: card,
+        );
+      }
+      return card;
+    }
+
+    return Stack(
+      key: const Key('ev_player_credits_overlay'),
+      fit: StackFit.expand,
+      children: [
+        if (next != null)
+          Positioned(
+            right: rightMargin,
+            bottom: scale.rem(1.75),
+            width: cardW,
+            child: ExcludeFocus(
+              excluding: !active,
+              child: IgnorePointer(
+                ignoring: !active,
+                child: AnimatedSlide(
+                  offset: active ? Offset.zero : const Offset(0, 0.08),
+                  duration: const Duration(milliseconds: 600),
+                  curve: EvCurves.out,
+                  child: AnimatedOpacity(
+                    opacity: active ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 500),
+                    curve: EvCurves.soft,
+                    child: buildCard(next),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

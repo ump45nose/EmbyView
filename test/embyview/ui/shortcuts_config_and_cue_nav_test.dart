@@ -602,13 +602,13 @@ void main() {
         ),
       );
       await tester.pump();
-      // English subtitles auto-enter learning mode; show bar to verify learning capsule, then exit by hand.
+      // English subtitles auto-enter learning mode; show bar to verify inline learning tools, then exit by hand.
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
-      expect(find.byKey(const Key('ev_player_learning_capsule')), findsOneWidget);
+      expect(find.byKey(const Key('ev_learn_osd_autopause')), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
       await tester.pump();
-      expect(find.byKey(const Key('ev_player_learning_capsule')), findsNothing);
+      expect(find.byKey(const Key('ev_learn_osd_autopause')), findsNothing);
 
       // 1. Inside c1 at 17s (>1.2s from start 15s) -> '[' replays c1 from 15s
       await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);

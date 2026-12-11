@@ -590,7 +590,7 @@ void main() {
     expect(find.byKey(const Key('ev_player_learning')), findsOneWidget);
 
     expect(find.byKey(const Key('ev_learning_subtitle_overlay')), findsOneWidget);
-    expect(find.byKey(const Key('ev_player_learning_capsule')), findsOneWidget);
+    expect(find.byKey(const Key('ev_learn_osd_autopause')), findsOneWidget);
     expect(session.suppressions, contains(true));
     expect(find.text('恐惧是思维的杀手。'), findsOneWidget);
 
@@ -2066,7 +2066,7 @@ void main() {
     // so the next embedded Chinese line will not flash natively.
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_player_learning_capsule')), findsOneWidget);
+    expect(find.byKey(const Key('ev_learn_osd_autopause')), findsOneWidget);
     expect(session.suppressions, contains(true));
     expect(session.suppressions.last, isTrue);
 
@@ -2076,7 +2076,7 @@ void main() {
     expect(find.byKey(const Key('ev_pop_learn_exit')), findsOneWidget);
     await tester.tap(find.byKey(const Key('ev_pop_learn_exit')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_player_learning_capsule')), findsNothing);
+    expect(find.byKey(const Key('ev_learn_osd_autopause')), findsNothing);
     expect(session.suppressions.last, isFalse);
   });
 
@@ -2115,7 +2115,7 @@ void main() {
     )));
     await tester.pumpAndSettle();
   }
-  Finder learningBar() => find.byKey(const Key('ev_player_learning_capsule'));
+  Finder learningBar() => find.byKey(const Key('ev_learn_osd_autopause'));
 
   testWidgets('English subtitles auto-enter learning mode on open with an exit hint', (tester) async {
     final session = _FakePlaybackSession(autoSnap(selected: 'en'));

@@ -10,6 +10,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/player/player_bar_logic.dart';
+import 'package:moonfin/embyview/logic/player/player_gallery_preview_loader.dart';
 import 'package:moonfin/embyview/logic/shared/media_spec_badges.dart';
 import 'package:moonfin/embyview/ui/focus/focus.dart';
 import 'package:moonfin/embyview/ui/gallery/ev_component_gallery_page.dart';
@@ -127,6 +128,7 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
   final ScrollController _scrollController = ScrollController();
   bool _snapshotStarted = false;
   VoidCallback? _prepareFocusSnapshot;
+  Completer<void>? _previewReady;
 
   late LocalPreferences _prefs = LocalPreferences(
     theme: widget.config.themeMode,
@@ -141,6 +143,9 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
         !kIsWeb &&
         defaultTargetPlatform == TargetPlatform.macOS) {
       unawaited(_applyMacWindowSize(targetSize));
+    }
+    if (widget.config.view.startsWith('player_')) {
+      _previewReady = Completer<void>();
     }
     if (widget.config.snapshotPath != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -274,6 +279,13 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
     if (_snapshotStarted) return;
     _snapshotStarted = true;
     try {
+      if (_previewReady != null) {
+        await _previewReady!.future.timeout(
+          const Duration(seconds: 20),
+          onTimeout: () {},
+        );
+        if (!mounted) return;
+      }
       await Future<void>.delayed(const Duration(milliseconds: 600));
       if (!mounted) return;
       if (widget.config.view == 'focus_button' ||
@@ -361,7 +373,24 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
           globalBelow28['${entry['font_size']}|${entry['text']}'] = entry;
         }
 
-        final image = await activeBoundary.toImage(pixelRatio: dpr);
+        final imageCompleter = Completer<ui.Image>();
+        void captureOnFrame(Duration _) {
+          if (!mounted) {
+            if (!imageCompleter.isCompleted) {
+              imageCompleter.completeError(StateError('unmounted'));
+            }
+            return;
+          }
+          if (activeBoundary.debugNeedsPaint) {
+            SchedulerBinding.instance.scheduleFrame();
+            SchedulerBinding.instance.addPostFrameCallback(captureOnFrame);
+            return;
+          }
+          imageCompleter.complete(activeBoundary.toImage(pixelRatio: dpr));
+        }
+        SchedulerBinding.instance.scheduleFrame();
+        SchedulerBinding.instance.addPostFrameCallback(captureOnFrame);
+        final image = await imageCompleter.future.timeout(const Duration(seconds: 10));
         final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
         image.dispose();
         if (byteData == null) {
@@ -408,7 +437,11 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
             widget.config.view == 'player_bar_buttons' ||
             widget.config.view == 'player_popover_subs' ||
             widget.config.view == 'player_popover_speed' ||
-            widget.config.view == 'player_learning_folded');
+            widget.config.view == 'player_learning_folded' ||
+            widget.config.view == 'player_learning_expanded' ||
+            widget.config.view.startsWith('player_drawer_') ||
+            widget.config.view.startsWith('player_panel_') ||
+            widget.config.view == 'player_credits_nextup');
     final Widget page = switch (widget.config.view) {
       'settings_look' => _EvSettingsLookPreview(
         prefs: _prefs,
@@ -427,7 +460,14 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
         focusDemoOnly: true,
         onRegisterFocusSnapshotPrep: (cb) => _prepareFocusSnapshot = cb,
       ),
-      final v when v.startsWith('player_') => _EvPlayerGalleryPreview(view: v),
+      final v when v.startsWith('player_') => _EvPlayerGalleryPreview(
+        view: v,
+        onReady: () {
+          if (_previewReady != null && !_previewReady!.isCompleted) {
+            _previewReady!.complete();
+          }
+        },
+      ),
       _ => EvComponentGalleryPage(scrollController: _scrollController),
     };
 
@@ -553,22 +593,62 @@ class _GalleryMemArt implements ArtworkRef {
 }
 
 class _EvPlayerGalleryPreview extends StatefulWidget {
-  const _EvPlayerGalleryPreview({required this.view});
+  const _EvPlayerGalleryPreview({required this.view, this.onReady});
   final String view;
+  final VoidCallback? onReady;
 
   @override
   State<_EvPlayerGalleryPreview> createState() => _EvPlayerGalleryPreviewState();
 }
 
 class _EvPlayerGalleryPreviewState extends State<_EvPlayerGalleryPreview> {
-  late final _GalleryPlaybackSession _session;
+  _GalleryPlaybackSession? _session;
+  PlayerGalleryPreviewBundle? _liveBundle;
+  bool _readySignaled = false;
+
+  void _signalReady() {
+    if (_readySignaled) return;
+    _readySignaled = true;
+    widget.onReady?.call();
+  }
 
   @override
   void initState() {
     super.initState();
+    unawaited(_initPreview());
+  }
+
+  Future<void> _initPreview() async {
+    final live = await loadLivePlayerGalleryPreview(view: widget.view);
+    if (!mounted) {
+      live?.dispose();
+      return;
+    }
+    if (live != null) {
+      _liveBundle = live;
+      _session = _GalleryPlaybackSession(
+        live.snapshot,
+        backdropRef: live.backdropRef,
+      );
+      setState(() {});
+      // Precache real artwork & allow drawers/panels to load live seasons/cast.
+      await Future.wait([
+        for (final ref in live.precacheRefs)
+          precacheImage(ref.image, context).catchError((_) {}),
+      ]).timeout(const Duration(seconds: 6), onTimeout: () => const []);
+      if (!mounted) return;
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      if (!mounted) return;
+      _signalReady();
+      return;
+    }
+
     final isLoading = widget.view == 'player_loading';
     final isInfo = widget.view == 'player_info_card';
-    final isLearning = widget.view == 'player_learning_folded';
+    final isCredits = widget.view == 'player_credits_nextup';
+    final isLearning = widget.view == 'player_learning_folded' ||
+        widget.view == 'player_learning_expanded' ||
+        widget.view == 'player_panel_learn';
     _session = _GalleryPlaybackSession(
       PlaybackSnapshot(
         generation: 1,
@@ -664,24 +744,43 @@ class _EvPlayerGalleryPreviewState extends State<_EvPlayerGalleryPreview> {
           seriesName: '葬送的芙莉莲',
           seasonNumber: 1,
           episodeNumber: 10,
+          overview: '为了帮同伴找回失去的魔力，芙莉莲展开了新的试炼。',
         ),
+        creditsPrompt: isCredits
+            ? CreditsPromptState.countingDown
+            : CreditsPromptState.hidden,
         anime4k: const Anime4kSnapshot(supported: true, state: Anime4kState.off),
       ),
     );
+    setState(() {});
+    _signalReady();
   }
 
   @override
   void dispose() {
-    unawaited(_session.close());
+    unawaited(_session?.close());
+    _liveBundle?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final session = _session;
+    if (session == null) {
+      return const ColoredBox(color: Color(0xFF0A0D14));
+    }
     final v = widget.view;
+    final isDrawer = v.startsWith('player_drawer_');
+    final isPanel = v.startsWith('player_panel_');
+    final isLearning = v == 'player_learning_folded' ||
+        v == 'player_learning_expanded' ||
+        v == 'player_panel_learn';
     return EvPlayerPage(
-      session: _session,
+      session: session,
+      art: _liveBundle?.art,
+      services: _liveBundle?.services,
       holdOpening: v == 'player_loading',
+      autoTickCredits: false,
       initialSpecBadges: v == 'player_loading'
           ? const [
               MediaSpecBadge.uhd4k,
@@ -690,8 +789,10 @@ class _EvPlayerGalleryPreviewState extends State<_EvPlayerGalleryPreview> {
             ]
           : null,
       initialBarFocus: switch (v) {
-        'player_bar_hidden' || 'player_hold_preview' || 'player_loading' =>
-          PlayerBarFocus.hidden,
+        'player_bar_hidden' ||
+        'player_hold_preview' ||
+        'player_loading' ||
+        'player_credits_nextup' => PlayerBarFocus.hidden,
         'player_bar_progress' || 'player_info_card' => PlayerBarFocus.progress,
         _ => PlayerBarFocus.buttons,
       },
@@ -701,11 +802,25 @@ class _EvPlayerGalleryPreviewState extends State<_EvPlayerGalleryPreview> {
         'player_popover_speed' => EvPlayerPopoverKind.speed,
         _ => null,
       },
+      initialSheetOpen: isDrawer,
+      initialSheetTab: switch (v) {
+        'player_drawer_episodes' => 'episodes',
+        'player_drawer_cast' => 'cast',
+        _ => 'chapters',
+      },
+      initialPanelOpen: isPanel,
+      initialPanelTab: switch (v) {
+        'player_panel_audio' => 'audio',
+        'player_panel_video' => 'video',
+        'player_panel_learn' => 'learn',
+        _ => 'subs',
+      },
       initialInfoOpen: v == 'player_info_card',
       initialPreviewPosition:
           v == 'player_hold_preview' ? const Duration(minutes: 14, seconds: 10) : null,
-      initialMoreExpanded: v == 'player_learning_folded',
-      initialLearningEnabled: v == 'player_learning_folded',
+      initialMoreExpanded:
+          v == 'player_learning_folded' || v == 'player_learning_expanded',
+      initialLearningEnabled: isLearning,
       idleHideDelay: const Duration(days: 1),
       pauseDelay: const Duration(days: 1),
     );
@@ -713,8 +828,9 @@ class _EvPlayerGalleryPreviewState extends State<_EvPlayerGalleryPreview> {
 }
 
 class _GalleryPlaybackSession implements PlaybackSession {
-  _GalleryPlaybackSession(this._snap);
+  _GalleryPlaybackSession(this._snap, {this.backdropRef});
   final PlaybackSnapshot _snap;
+  final ArtworkRef? backdropRef;
   final _changes = StreamController<PlaybackSnapshot>.broadcast();
 
   @override
@@ -722,17 +838,30 @@ class _GalleryPlaybackSession implements PlaybackSession {
   @override
   Stream<PlaybackSnapshot> get changes => _changes.stream;
   @override
-  Widget videoSurface({Key? key}) => DecoratedBox(
+  Widget videoSurface({Key? key}) {
+    final bg = backdropRef;
+    if (bg != null) {
+      return Stack(
         key: key,
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF141B29), Color(0xFF0A0D14), Color(0xFF1A141D)],
-          ),
-        ),
-        child: const SizedBox.expand(),
+        fit: StackFit.expand,
+        children: [
+          Image(image: bg.image, fit: BoxFit.cover, gaplessPlayback: true),
+          const ColoredBox(color: Color(0x33000000)),
+        ],
       );
+    }
+    return DecoratedBox(
+      key: key,
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF141B29), Color(0xFF0A0D14), Color(0xFF1A141D)],
+        ),
+      ),
+      child: const SizedBox.expand(),
+    );
+  }
 
   @override
   Future<void> pause() async {}

@@ -23,6 +23,10 @@ enum PlayerBarButtonId {
   people,
   more,
   learning,
+  learningAutoPause,
+  learningMask,
+  learningPeek,
+  learningVocab,
   anime4k,
   speed,
   subtitles,
@@ -99,6 +103,12 @@ PlayerBarButtons playerBarButtons({
       else
         ...drawers,
       const PlayerBarButton(PlayerBarButtonId.learning, popup),
+      if (learningMode) ...const [
+        PlayerBarButton(PlayerBarButtonId.learningAutoPause, action),
+        PlayerBarButton(PlayerBarButtonId.learningMask, action),
+        PlayerBarButton(PlayerBarButtonId.learningPeek, action),
+        PlayerBarButton(PlayerBarButtonId.learningVocab, action),
+      ],
     ],
     right: [
       if (isAnime && anime4kAvailable)
@@ -238,11 +248,14 @@ final class PlayerBarLogic {
     if (_disposed) return;
     final previous = buttons.elementAtOrNull(state.buttonIndex)?.id;
     _buttons = value;
-    final index = buttons.indexWhere((b) => b.id == previous);
+    final nextExpanded = value.folded.isEmpty ? false : state.moreExpanded;
+    final nextVisible = value.visible(expanded: nextExpanded);
+    final index = nextVisible.indexWhere((b) => b.id == previous);
     _set(
+      expanded: nextExpanded,
       buttonIndex: index >= 0
           ? index
-          : state.buttonIndex.clamp(0, buttons.length - 1),
+          : state.buttonIndex.clamp(0, nextVisible.length - 1),
       activity: false,
     );
   }

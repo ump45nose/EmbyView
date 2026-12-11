@@ -301,7 +301,7 @@ void main() {
     expect(tester.widget<EvPlayerControls>(find.byType(EvPlayerControls)).barFocus, PlayerBarFocus.buttons);
 
     final visited = <String>[];
-    for (var i = 0; i < 12; i++) {
+    for (var i = 0; i < 20; i++) {
       final label = FocusManager.instance.primaryFocus?.debugLabel ?? '';
       if (visited.isEmpty || visited.last != label) visited.add(label);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);

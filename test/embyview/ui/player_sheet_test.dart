@@ -341,9 +341,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 900));
 
-      // Data must be lazy-loaded ONLY when sheet opens.
+      // Detail remains lazy-loaded on open, while people is probed lightly on startup
+      // so the cast button is immediately visible in the control bar.
       expect(data.detailCalls, isEmpty);
-      expect(data.peopleCalls, isEmpty);
+      expect(data.peopleCalls, ['m_inception']);
 
       // Show control bar first (controls start hidden during playback per G3).
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);

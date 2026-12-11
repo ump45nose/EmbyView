@@ -65,7 +65,8 @@ final class PlayerFlowLogic extends ChangeNotifier {
   bool get hasData => _data != null;
   bool _disposed = false;
   int _epoch = 0, _episodesToken = 0, _castToken = 0, _personToken = 0;
-  bool _episodesOpened = false, _castOpened = false, _castLoadDetail = true, _detailAttempted = false;
+  bool _episodesOpened = false, _castOpened = false, _castLoadDetail = true, _detailAttempted = false, _peopleProbed = false;
+  Future<void>? _probeFuture;
   String? _seriesId;
   final _seasonCache = <String, List<EpisodeCard>>{};
   // Like intro dismissal, identify a segment by its start. Keep this across
@@ -109,7 +110,8 @@ final class PlayerFlowLogic extends ChangeNotifier {
       _episodesToken++;
       _castToken++;
       _personToken++;
-      _episodesOpened = _castOpened = _detailAttempted = false;
+      _episodesOpened = _castOpened = _detailAttempted = _peopleProbed = false;
+      _probeFuture = null;
       _seriesId = null;
       _seasonCache.clear();
       _emit(
@@ -457,11 +459,48 @@ final class PlayerFlowLogic extends ChangeNotifier {
     }
   }
 
+  /// Lightweight startup probe so the player bar can display the cast button
+  /// immediately without eagerly loading full item details.
+  Future<void> probePeople() {
+    if (!_current(_epoch) || _peopleProbed || _castOpened) {
+      return _probeFuture ?? Future<void>.value();
+    }
+    final data = _data;
+    if (data == null || state.itemId.isEmpty) return Future<void>.value();
+    _peopleProbed = true;
+    final token = ++_castToken, epoch = _epoch, itemId = state.itemId;
+    bool valid() => _current(epoch) && token == _castToken;
+    final future = () async {
+      try {
+        var people = await data.people(itemId);
+        if (!valid()) return;
+        if (people.isEmpty) {
+          final series = state.seriesId;
+          if (series != null && series.isNotEmpty && series != itemId) {
+            people = await data.people(series);
+          }
+        }
+        if (valid() && people.isNotEmpty) {
+          _emit(state.copyWith(people: people));
+        }
+      } catch (_) {
+        if (valid()) _peopleProbed = false;
+      }
+    }();
+    _probeFuture = future;
+    return future;
+  }
+
   Future<void> loadCast({bool refresh = false, bool loadDetail = true}) async {
     if (!_current(_epoch)) return;
+    if (!refresh && _probeFuture != null) {
+      await _probeFuture;
+      if (!_current(_epoch)) return;
+    }
     if (!refresh && _castOpened && state.peopleError == null) {
       if (!loadDetail || _detailAttempted) return;
     }
+    final skipPeopleFetch = !refresh && _peopleProbed && state.people.isNotEmpty;
     _castOpened = true;
     _castLoadDetail = loadDetail;
     if (loadDetail) _detailAttempted = true;
@@ -469,7 +508,9 @@ final class PlayerFlowLogic extends ChangeNotifier {
     if (data == null) return;
     final token = ++_castToken, epoch = _epoch, itemId = state.itemId;
     bool valid() => _current(epoch) && token == _castToken;
-    _emit(state.copyWith(loadingPeople: true, peopleError: null));
+    if (!skipPeopleFetch) {
+      _emit(state.copyWith(loadingPeople: true, peopleError: null));
+    }
     // Mac loads detail independently: a detail failure must not hide cast.
     // TV cast drawer does not display detail, so it passes loadDetail: false
     // and only fetches detail if people is empty and seriesId is missing.
@@ -485,32 +526,34 @@ final class PlayerFlowLogic extends ChangeNotifier {
         }
       }();
     }
-    try {
-      var people = await data.people(itemId);
-      if (!valid()) return;
-      if (people.isEmpty) {
-        var series = state.seriesId;
-        if (series == null || series.isEmpty) {
-          series = (detailFuture != null
-                  ? await detailFuture
-                  : await data.detail(itemId))
-              ?.card
-              .seriesId;
-        }
+    if (!skipPeopleFetch) {
+      try {
+        var people = await data.people(itemId);
         if (!valid()) return;
-        if (series != null && series.isNotEmpty && series != itemId) {
-          people = await data.people(series);
+        if (people.isEmpty) {
+          var series = state.seriesId;
+          if (series == null || series.isEmpty) {
+            series = (detailFuture != null
+                    ? await detailFuture
+                    : await data.detail(itemId))
+                ?.card
+                .seriesId;
+          }
+          if (!valid()) return;
+          if (series != null && series.isNotEmpty && series != itemId) {
+            people = await data.people(series);
+          }
         }
-      }
-      if (valid()) _emit(state.copyWith(people: people, loadingPeople: false));
-    } catch (error) {
-      if (valid()) {
-        _emit(
-          state.copyWith(
-            loadingPeople: false,
-            peopleError: _message(error, '加载演职人员信息失败'),
-          ),
-        );
+        if (valid()) _emit(state.copyWith(people: people, loadingPeople: false));
+      } catch (error) {
+        if (valid()) {
+          _emit(
+            state.copyWith(
+              loadingPeople: false,
+              peopleError: _message(error, '加载演职人员信息失败'),
+            ),
+          );
+        }
       }
     }
     if (detailFuture != null) await detailFuture;

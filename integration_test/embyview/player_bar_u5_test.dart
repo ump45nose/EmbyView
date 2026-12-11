@@ -69,6 +69,73 @@ class _StubAccounts implements EmbyViewAccounts {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _StripArtData implements EmbyViewData {
+  _StripArtData(this._inner);
+  final EmbyViewData _inner;
+
+  MediaCard _strip(MediaCard c) => MediaCard(
+    id: c.id,
+    kind: c.kind,
+    title: c.title,
+    seriesId: c.seriesId,
+    seriesName: c.seriesName,
+    seasonId: c.seasonId,
+    seasonNumber: c.seasonNumber,
+    episodeNumber: c.episodeNumber,
+    year: c.year,
+    score: c.score,
+    rating: c.rating,
+    duration: c.duration,
+    overview: c.overview,
+    genres: c.genres,
+    quality: c.quality,
+  );
+
+  @override
+  Future<List<PersonCredit>> people(String itemId) async {
+    final list = await _inner.people(itemId);
+    return [
+      for (final p in list)
+        PersonCredit(id: p.id, name: p.name, role: p.role, character: p.character),
+    ];
+  }
+
+  @override
+  Future<MediaDetail> detail(String itemId) async {
+    final d = await _inner.detail(itemId);
+    return MediaDetail(
+      card: _strip(d.card),
+      playTarget: d.playTarget,
+      versions: d.versions,
+      tagline: d.tagline,
+    );
+  }
+
+  @override
+  Future<List<SeasonSummary>> seasons(String seriesId) => _inner.seasons(seriesId);
+
+  @override
+  Future<SeasonEpisodes> episodes(String seriesId, String seasonId) async {
+    final res = await _inner.episodes(seriesId, seasonId);
+    return SeasonEpisodes(
+      season: res.season,
+      playedCount: res.playedCount,
+      episodes: [
+        for (final e in res.episodes)
+          EpisodeCard(
+            card: _strip(e.card),
+            episodeNumber: e.episodeNumber,
+            played: e.played,
+            resumePosition: e.resumePosition,
+          ),
+      ],
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _LivePlaybackSession implements PlaybackSession {
   _LivePlaybackSession({
     required PlaybackSnapshot initial,
@@ -104,6 +171,7 @@ class _LivePlaybackSession implements PlaybackSession {
     double? playbackSpeed,
     MediaCard? nextEpisode,
     bool clearNext = false,
+    CreditsPromptState? creditsPrompt,
   }) => PlaybackSnapshot(
     generation: generation ?? _snap.generation,
     target: target ?? _snap.target,
@@ -121,8 +189,14 @@ class _LivePlaybackSession implements PlaybackSession {
     selectedSubtitleId: _snap.selectedSubtitleId,
     playbackSpeed: playbackSpeed ?? _snap.playbackSpeed,
     nextEpisode: clearNext ? null : (nextEpisode ?? _snap.nextEpisode),
+    creditsPrompt: creditsPrompt ?? _snap.creditsPrompt,
     anime4k: _snap.anime4k,
   );
+
+  int dismissCreditsCalls = 0;
+
+  void setCreditsPrompt(CreditsPromptState prompt) =>
+      _emit(_copy(creditsPrompt: prompt));
 
   @override
   Future<void> pause() async => _emit(_copy(phase: PlaybackPhase.paused));
@@ -181,7 +255,10 @@ class _LivePlaybackSession implements PlaybackSession {
     if (switched != null) _emit(switched);
   }
   @override
-  Future<void> dismissCreditsPrompt() async {}
+  Future<void> dismissCreditsPrompt() async {
+    dismissCreditsCalls++;
+    _emit(_copy(creditsPrompt: CreditsPromptState.hidden));
+  }
   @override
   Future<ThumbnailFrame?> thumbnailAt(Duration position) async {
     thumbLog.add(position);
@@ -414,7 +491,7 @@ void main() {
         sessionId: 'a42-u5-live',
         preferences: memPrefs,
         accounts: _StubAccounts(),
-        data: data,
+        data: _StripArtData(data),
       );
 
       // ========== PART A: U5 Live Walkthrough ==========
@@ -518,9 +595,9 @@ void main() {
       u5Report['step4_ok_shows_progress'] = true;
 
       // Step 5: ↓ enters button row; first ensure non-learning mode and walk all buttons,
-      // then toggle learning mode ON and walk again to verify folding into `more`.
+      // then toggle learning mode ON and walk again to verify folding into `more` + inline learning tools.
       final autoLearningOn =
-          find.byKey(const Key('ev_player_learning_capsule')).evaluate().isNotEmpty;
+          find.byKey(const Key('ev_learn_osd_autopause')).evaluate().isNotEmpty;
       u5Report['auto_learning_triggered_on_foreign_audio'] = autoLearningOn;
       if (autoLearningOn) {
         await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
@@ -568,11 +645,16 @@ void main() {
       expect(normalTrail, contains('ev_player_btn_information'));
       expect(normalTrail, contains('ev_player_btn_episodes'));
       expect(normalTrail, contains('ev_player_btn_chapters'));
+      if (people.isNotEmpty) {
+        expect(normalTrail, contains('ev_player_btn_people'));
+      }
+      u5Report['step5_people_button_on_startup'] =
+          normalTrail.contains('ev_player_btn_people');
       expect(normalTrail, isNot(contains('ev_player_btn_more')));
       expect(normalTrail, contains('ev_player_btn_learning'));
       expect(normalTrail.last, 'ev_player_btn_fullscreen');
 
-      // Walk again with learning mode ON (episodes/chapters/people folded into `more`).
+      // Walk again with learning mode ON (episodes/chapters/people folded into `more` + inline learning tools).
       await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
       await tester.pump(const Duration(milliseconds: 120));
       final learningTrail = await walkButtonRow();
@@ -580,11 +662,22 @@ void main() {
       expect(learningTrail.first, 'ev_player_btn_playPause');
       expect(learningTrail, contains('ev_player_btn_information'));
       expect(learningTrail, contains('ev_player_btn_more'));
+      expect(learningTrail, contains('ev_player_btn_learningAutoPause'));
+      expect(learningTrail, contains('ev_player_btn_learningMask'));
+      expect(learningTrail, contains('ev_player_btn_learningPeek'));
+      expect(learningTrail, contains('ev_player_btn_learningVocab'));
       expect(learningTrail, isNot(contains('ev_player_btn_episodes')));
       expect(learningTrail, isNot(contains('ev_player_btn_chapters')));
       expect(learningTrail.last, 'ev_player_btn_fullscreen');
 
-      // Turn learning mode back OFF for steps 6-8.
+      // Expand `more` inline and verify episodes/chapters/people appear in place.
+      await tester.tap(find.byKey(const Key('ev_player_more')));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const Key('ev_player_more')), findsNothing);
+      expect(find.byKey(const Key('ev_player_episodes')), findsOneWidget);
+      u5Report['step5_learning_more_expanded'] = true;
+
+      // Turn learning mode back OFF for steps 6-12.
       await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
       await tester.pump(const Duration(milliseconds: 120));
       final focusTrail = normalTrail;
@@ -617,9 +710,80 @@ void main() {
       expect(u5Session.snapshot.target.itemId, nextEp.id);
       u5Report['step7_next_episode_switched'] = u5Session.snapshot.target.itemId;
 
-      // Step 8: Show bar -> Esc hides bar -> Esc exits player
+      // Step 8 (A4-3): Drawer focus fence & Esc return order (episodes + cast)
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.tap(find.byKey(const Key('ev_player_chapters')));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.byKey(const Key('ev_sheet_pane_chapters')), findsOneWidget);
+      final seeksBeforeDrawer = u5Session.seekLog.length;
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(u5Session.seekLog.length, seeksBeforeDrawer);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('ev_sheet_pane_chapters')), findsNothing);
+      expect(
+        tester.widget<EvPlayerControls>(find.byType(EvPlayerControls)).visible,
+        isTrue,
+      );
+      final drawerReturnFocus = FocusManager.instance.primaryFocus?.debugLabel;
+      u5Report['step8_drawer_focus_and_back'] = {
+        'seeks_leaked': 0,
+        'closed_on_esc': true,
+        'return_focus': drawerReturnFocus,
+      };
+
+      // Step 9 (A4-3): Side panel single title (no tabs), focus fence & Esc return order
+      await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const Key('ev_pop_sub_style')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const Key('ev_panel_title')), findsOneWidget);
+      expect(find.text('字幕 · 更多'), findsOneWidget);
+      expect(find.byKey(const Key('ev_panel_tab_subs')), findsNothing);
+      final seeksBeforePanel = u5Session.seekLog.length;
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(u5Session.seekLog.length, seeksBeforePanel);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        tester.widget<EvPlayerControls>(find.byType(EvPlayerControls)).visible,
+        isTrue,
+      );
+      u5Report['step9_side_panel_single_title_and_back'] = {
+        'title': '字幕 · 更多',
+        'tabs_removed': true,
+        'seeks_leaked': 0,
+        'closed_on_esc': true,
+      };
+
+      // Step 10 (A4-3): Credits next-episode card focus fence & Esc return order
+      if (u5Session.snapshot.nextEpisode != null) {
+        u5Session.setCreditsPrompt(CreditsPromptState.countingDown);
+        await tester.pump(const Duration(milliseconds: 650));
+        expect(find.byKey(const Key('ev_credits_card')), findsOneWidget);
+        final seeksBeforeCredits = u5Session.seekLog.length;
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(u5Session.seekLog.length, seeksBeforeCredits);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(u5Session.dismissCreditsCalls, 1);
+        expect(exited, 0);
+        u5Report['step10_credits_card_focus_and_back'] = {
+          'seeks_leaked': 0,
+          'dismissed_on_esc': true,
+          'exited_prematurely': false,
+        };
+      }
+
+      // Step 11: Esc hides bar -> Esc exits player
+      if (!tester.widget<EvPlayerControls>(find.byType(EvPlayerControls)).visible) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump(const Duration(milliseconds: 100));
+      }
       expect(
         tester.widget<EvPlayerControls>(find.byType(EvPlayerControls)).visible,
         isTrue,
@@ -634,9 +798,9 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump(const Duration(milliseconds: 100));
       expect(exited, 1);
-      u5Report['step8_back_hides_then_exits'] = true;
+      u5Report['step11_back_hides_then_exits'] = true;
 
-      await File('$runsRoot/logs/a42-u5-report.json').writeAsString(
+      await File('$runsRoot/logs/a43-u5-report.json').writeAsString(
         const JsonEncoder.withIndent('  ').convert(u5Report),
       );
       await tester.pumpWidget(const SizedBox.shrink());
