@@ -9,6 +9,10 @@ import 'subtitles.dart';
 
 enum ThemeMode { cinema, paper, automatic }
 
+/// User override for interface size class; `null` on [LocalPreferences.uiSize]
+/// means unset (resolved automatically by device).
+enum UiSizePreference { desk, big }
+
 enum NavigationStyle { icon, iconAndText, text }
 
 enum SecretKind { openAi, assrt, openSubtitles }
@@ -212,6 +216,7 @@ const Object _keepPreferenceField = Object();
 class LocalPreferences {
   const LocalPreferences({
     this.theme = ThemeMode.cinema,
+    this.uiSize,
     this.navigation = NavigationStyle.icon,
     this.seriesSort = ShelfSort.added,
     this.chooseUserOnStartup = true,
@@ -264,6 +269,9 @@ class LocalPreferences {
   });
 
   final ThemeMode theme;
+
+  /// Explicit interface size override (`desk` / `big`); `null` means unset (device default).
+  final UiSizePreference? uiSize;
   final NavigationStyle navigation;
   final ShelfSort seriesSort;
   final bool chooseUserOnStartup;
@@ -331,6 +339,7 @@ class LocalPreferences {
 
   LocalPreferences copyWith({
     ThemeMode? theme,
+    Object? uiSize = _keepPreferenceField,
     NavigationStyle? navigation,
     ShelfSort? seriesSort,
     bool? chooseUserOnStartup,
@@ -375,6 +384,9 @@ class LocalPreferences {
     List<ZonePreference>? zones,
   }) => LocalPreferences(
     theme: theme ?? this.theme,
+    uiSize: identical(uiSize, _keepPreferenceField)
+        ? this.uiSize
+        : uiSize as UiSizePreference?,
     navigation: navigation ?? this.navigation,
     seriesSort: seriesSort ?? this.seriesSort,
     chooseUserOnStartup: chooseUserOnStartup ?? this.chooseUserOnStartup,
