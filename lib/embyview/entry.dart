@@ -1965,6 +1965,8 @@ String embyViewWallRoute(WallQuery query, {String? title}) {
       params['scope'] = 'studio';
       params['scopeId'] = studioId;
       if (name != null && name.trim().isNotEmpty) params['scopeName'] = name.trim();
+    case FavoritesWallScope():
+      params['scope'] = 'favorites';
   }
   if (query.sort != WallSort.title) params['sort'] = query.sort.name;
   if (query.sort.supportsOrder && query.effectiveSortOrder != query.sort.defaultOrder) {
@@ -2004,7 +2006,9 @@ EvWallDestination evWallDestinationFromUri(Uri uri, {Object? extra}) {
   final explicitStudioScopeId = (qp['studio'] ?? qp['studioId'])?.trim();
 
   final WallScope scope;
-  if (scopeType == 'genre' && scopeId != null && scopeId.isNotEmpty) {
+  if (scopeType == 'favorites') {
+    scope = const WallScope.favorites();
+  } else if (scopeType == 'genre' && scopeId != null && scopeId.isNotEmpty) {
     scope = WallScope.genre(scopeId, name: scopeName);
   } else if (scopeType == 'studio' && scopeId != null && scopeId.isNotEmpty) {
     scope = WallScope.studio(scopeId, name: scopeName);
@@ -2040,6 +2044,7 @@ EvWallDestination evWallDestinationFromUri(Uri uri, {Object? extra}) {
 
   final effectiveTitle = title ??
       switch (scope) {
+        FavoritesWallScope() => '收藏',
         GenreWallScope(:final name) => name,
         StudioWallScope(:final name) => name,
         ZoneWallScope() || FeatureWallScope() => null,

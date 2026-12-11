@@ -5,6 +5,7 @@ import 'package:moonfin/embyview/ui/kit.dart';
 
 /// Value equality for [WallScope] (contracts do not override `==`).
 bool evSameWallScope(WallScope a, WallScope b) => switch ((a, b)) {
+  (FavoritesWallScope(), FavoritesWallScope()) => true,
   (ZoneWallScope(zoneId: final x), ZoneWallScope(zoneId: final y)) => x == y,
   (FeatureWallScope(feature: final x), FeatureWallScope(feature: final y)) => x == y,
   (GenreWallScope(genreId: final x), GenreWallScope(genreId: final y)) => x == y,

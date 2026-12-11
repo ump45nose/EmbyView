@@ -39,6 +39,7 @@ final class EvWallDestination extends EvShellDestination {
   final String? title;
   @override String? get activeTabId => switch (query.scope) {
     ZoneWallScope(:final zoneId) => zoneId,
+    FavoritesWallScope() => null,
     FeatureWallScope() || GenreWallScope() || StudioWallScope() => null,
   };
   static String _scopeKey(WallScope scope) => switch (scope) {
@@ -46,8 +47,10 @@ final class EvWallDestination extends EvShellDestination {
     FeatureWallScope(:final feature) => 'feature:${feature.name}',
     GenreWallScope(:final genreId) => 'genre:$genreId',
     StudioWallScope(:final studioId) => 'studio:$studioId',
+    FavoritesWallScope() => 'favorites',
   };
   @override String get viewKey =>
+      query.scope is FavoritesWallScope ? 'favorites' :
       'wall:${_scopeKey(query.scope)}:${query.sort.name}:${query.effectiveSortOrder.name}:${query.watched.name}:${query.genreId ?? ''}:${query.years?.from ?? ''}-${query.years?.to ?? ''}:${query.technology?.name ?? ''}:${title ?? ''}';
   @override bool operator ==(Object other) =>
       other is EvWallDestination &&
