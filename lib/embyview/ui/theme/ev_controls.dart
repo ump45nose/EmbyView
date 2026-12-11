@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart' show Tooltip;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:moonfin/embyview/ui/focus/ev_focus_modality.dart';
+import 'package:moonfin/embyview/ui/focus/ev_spatial_policy.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_primitives.dart';
@@ -95,10 +97,11 @@ class _EvInteractiveState extends State<EvInteractive> {
   @override
   Widget build(BuildContext context) {
     final disableAnimations = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final showFocus = EvFocusModality.isKeyboardMode(context);
     final built = widget.builder(
       context,
       _active && _hovered,
-      _active && _focused,
+      _active && _focused && showFocus,
     );
     final scaled = widget.pressScale != 1.0
         ? AnimatedScale(
@@ -676,31 +679,40 @@ class _EvTextFieldState extends State<EvTextField> {
                               style: t.bodyStyle(phSize, color: sub),
                             ),
                           ),
-                        EditableText(
-                          key: widget.inputKey,
-                          controller: widget.controller,
-                          focusNode: _node,
-                          obscureText: widget.obscureText,
-                          keyboardType: widget.keyboardType,
-                          textInputAction: widget.textInputAction,
-                          maxLines: 1,
-                          inputFormatters: [
-                            if (widget.maxLength != null)
-                              LengthLimitingTextInputFormatter(
-                                widget.maxLength,
-                              ),
-                          ],
-                          onChanged: widget.onChanged,
-                          onSubmitted: widget.onSubmitted,
-                          style: t.bodyStyle(fSize, color: ink),
-                          cursorColor:
-                              widget.accentColor ??
-                              (t.isPaper ? const Color(0xFFB5532F) : ink),
-                          backgroundCursorColor: t.ink4,
-                          selectionColor:
-                              (widget.accentColor ??
-                                      (t.isPaper ? t.brand : t.ink))
-                                  .withValues(alpha: 0.26),
+                        Focus(
+                          canRequestFocus: false,
+                          skipTraversal: true,
+                          onKeyEvent: (_, event) => evHandleTextFieldDirectionalKey(
+                            _node,
+                            event,
+                            value: widget.controller.value,
+                          ),
+                          child: EditableText(
+                            key: widget.inputKey,
+                            controller: widget.controller,
+                            focusNode: _node,
+                            obscureText: widget.obscureText,
+                            keyboardType: widget.keyboardType,
+                            textInputAction: widget.textInputAction,
+                            maxLines: 1,
+                            inputFormatters: [
+                              if (widget.maxLength != null)
+                                LengthLimitingTextInputFormatter(
+                                  widget.maxLength,
+                                ),
+                            ],
+                            onChanged: widget.onChanged,
+                            onSubmitted: widget.onSubmitted,
+                            style: t.bodyStyle(fSize, color: ink),
+                            cursorColor:
+                                widget.accentColor ??
+                                (t.isPaper ? const Color(0xFFB5532F) : ink),
+                            backgroundCursorColor: t.ink4,
+                            selectionColor:
+                                (widget.accentColor ??
+                                        (t.isPaper ? t.brand : t.ink))
+                                    .withValues(alpha: 0.26),
+                          ),
                         ),
                       ],
                     ),

@@ -7,6 +7,7 @@ import '../../contracts/media.dart';
 import '../../contracts/playback.dart';
 import '../../contracts/services.dart';
 import '../../contracts/subtitles.dart';
+import '../shared/playback_rules.dart';
 import 'detail_state.dart';
 
 export 'detail_state.dart';
@@ -593,38 +594,36 @@ final class DetailLogic extends ChangeNotifier {
     );
   }
 
-  EpisodeCard? get nextUpEpisode {
+  DetailNextUp get _nextUp {
     final detail = state.detail;
-    if (detail?.card.kind != MediaKind.series) return null;
-    final id = detail?.resume?.target.itemId ?? detail?.playTarget?.itemId;
-    final hit = state.episodesBySeason.values
-        .expand((s) => s.episodes)
-        .where((e) => e.card.id == id)
-        .firstOrNull;
-    if (hit != null) return hit;
-    final eps = state.currentEpisodes?.episodes ?? const <EpisodeCard>[];
-    return eps
-            .where(
-              (e) =>
-                  (e.resumePosition ?? Duration.zero) > Duration.zero &&
-                  e.played != true,
-            )
-            .firstOrNull ??
-        eps.where((e) => e.played != true).firstOrNull ??
-        eps.firstOrNull;
+    if (detail?.card.kind != MediaKind.series) {
+      return DetailNextUp(seasonNumber: detail?.resume?.card.seasonNumber);
+    }
+    return selectDetailNextUp(
+      seasons: state.episodesBySeason.values,
+      currentSeasonId: state.currentSeason?.id,
+      preferredEpisodeId:
+          detail?.resume?.target.itemId ?? detail?.playTarget?.itemId,
+      fallbackSeasonNumber: detail?.resume?.card.seasonNumber,
+    );
   }
 
-  int? get nextUpSeasonNumber {
-    final ep = nextUpEpisode;
-    for (final season in state.episodesBySeason.values) {
-      if (season.episodes.any((e) => e.card.id == ep?.card.id)) {
-        return season.season.number ??
-            ep?.card.seasonNumber ??
-            state.detail?.resume?.card.seasonNumber;
-      }
-    }
-    return state.detail?.resume?.card.seasonNumber;
-  }
+  EpisodeCard? get nextUpEpisode => _nextUp.episode;
+  int? get nextUpSeasonNumber => _nextUp.seasonNumber;
+
+  String get resumeLine => resumeCaption(state.detail?.resume);
+
+  PlayTarget? nextEpisodeAfter(
+    MediaCard current, {
+    required List<MediaCard> orderedEpisodes,
+    bool serverNextUpKnown = false,
+    MediaCard? serverNextUp,
+  }) => nextEpisodeTarget(
+    current: current,
+    orderedEpisodes: orderedEpisodes,
+    serverNextUpKnown: serverNextUpKnown,
+    serverNextUp: serverNextUp,
+  );
 
   String? get nextUpCode {
     final season = nextUpSeasonNumber;

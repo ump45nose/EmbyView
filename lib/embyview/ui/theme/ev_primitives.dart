@@ -1,19 +1,18 @@
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart' hide ThemeMode;
 import 'package:flutter/services.dart';
+import 'package:moonfin/embyview/ui/focus/ev_focus_keys.dart';
+import 'package:moonfin/embyview/ui/focus/ev_focus_modality.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 
-/// Returns `true` when [event] is a key-down Enter, NumpadEnter, or Space event.
+/// Returns `true` when [event] is a key-down activation event (Enter, Space,
+/// remote Select, or gamepad A).
 bool evIsActivateKey(KeyEvent event) =>
-    event is KeyDownEvent &&
-    (event.logicalKey == LogicalKeyboardKey.enter ||
-        event.logicalKey == LogicalKeyboardKey.numpadEnter ||
-        event.logicalKey == LogicalKeyboardKey.space);
+    event is KeyDownEvent && EvKeyMapper.isActivateKey(event.logicalKey);
 
 final RegExp _kCountThousandsRe = RegExp(r'\B(?=(\d{3})+(?!\d))');
 
@@ -153,7 +152,8 @@ class _EvButtonState extends State<EvButton> {
   FocusNode? _ownedFocusNode;
   bool _hovered = false, _focused = false, _pressed = false, _focusFromPointer = false;
   bool get _enabled => widget.onPressed != null;
-  bool get _highlighted => _hovered || (_focused && !_focusFromPointer);
+  bool _isHighlighted(bool keyboardMode) =>
+      _hovered || (_focused && keyboardMode && !_focusFromPointer);
   FocusNode get _focusNode {
     final node = widget.focusNode ?? (_ownedFocusNode ??= FocusNode(debugLabel: 'ev_button'));
     evMarkInteractiveFocusNode(node);
@@ -180,9 +180,10 @@ class _EvButtonState extends State<EvButton> {
     final theme = EvTheme.of(context);
     final scale = EvScale.of(context);
     final disableAnimations = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final highlighted = _isHighlighted(EvFocusModality.isKeyboardMode(context));
     final height = scale.rem(widget.small ? 2.375 : 3.25);
     final hPad = widget.round ? 0.0 : scale.rem(widget.small ? 1.0625 : 1.625);
-    final fontSize = scale.rem(widget.small ? 0.9375 : 1.0625);
+    final fontSize = scale.font(widget.small ? 0.9375 : 1.0625);
     final radius = BorderRadius.circular(theme.isPaper ? scale.rem(0.625) : 999.0);
     final isPrimary = widget.variant == EvButtonVariant.primary;
     final useCinemaGlass = !isPrimary && widget.glass && !theme.isPaper;
@@ -193,19 +194,19 @@ class _EvButtonState extends State<EvButton> {
     List<BoxShadow>? shadows;
     if (isPrimary) {
       fgColor = theme.priFg;
-      bgColor = _highlighted && theme.isPaper ? const Color(0xFF9F4829) : theme.priBg;
-      if (_highlighted && !theme.isPaper) shadows = [BoxShadow(color: theme.fill2, spreadRadius: 4)];
+      bgColor = highlighted && theme.isPaper ? const Color(0xFF9F4829) : theme.priBg;
+      if (highlighted && !theme.isPaper) shadows = [BoxShadow(color: theme.fill2, spreadRadius: 4)];
     } else if (theme.isPaper && theme.onImage) {
       fgColor = Colors.white;
-      bgColor = Color.fromRGBO(255, 255, 255, _highlighted ? 0.24 : 0.14);
+      bgColor = Color.fromRGBO(255, 255, 255, highlighted ? 0.24 : 0.14);
       borderColor = const Color.fromRGBO(255, 255, 255, 0.28);
     } else if (theme.isPaper) {
       fgColor = theme.ink;
-      bgColor = _highlighted ? const Color(0xFFF0EEE6) : Colors.white;
+      bgColor = highlighted ? const Color(0xFFF0EEE6) : Colors.white;
       borderColor = const Color(0xFFD1CFC5);
     } else {
       fgColor = theme.ink;
-      bgColor = _highlighted ? theme.fill3 : (widget.glass ? theme.glass : Colors.transparent);
+      bgColor = highlighted ? theme.fill3 : (widget.glass ? theme.glass : Colors.transparent);
       if (widget.glass) {
         borderColor = theme.glassBorder;
         shadows = theme.glassShadow;
@@ -282,7 +283,7 @@ class _EvButtonState extends State<EvButton> {
                   height: 1,
                   child: IgnorePointer(
                     child: AnimatedOpacity(
-                      opacity: _highlighted ? 0.0 : 1.0,
+                      opacity: highlighted ? 0.0 : 1.0,
                       duration: fastDuration,
                       curve: EvCurves.soft,
                       child: ColoredBox(color: theme.glassEdge),
@@ -344,7 +345,7 @@ class _EvButtonState extends State<EvButton> {
                 }
               : null,
           child: AnimatedScale(
-            scale: !_enabled ? 1.0 : _pressed ? 0.96 : _highlighted ? 1.04 : 1.0,
+            scale: !_enabled ? 1.0 : _pressed ? 0.96 : highlighted ? 1.04 : 1.0,
             duration: disableAnimations ? Duration.zero : EvDurations.normal,
             curve: EvCurves.spring,
             child: Opacity(opacity: _enabled ? 1.0 : 0.45, child: surface),
@@ -382,7 +383,7 @@ class EvScoreBadge extends StatelessWidget {
           Text(
             score.toStringAsFixed(1),
             style: theme.bodyStyle(
-              math.max(scale.minFontSize, scale.rem(0.9375)),
+              scale.font(0.9375),
               fontWeight: FontWeight.w700, color: theme.ink,
             ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
           ),
@@ -425,7 +426,9 @@ class EvQualityBadge extends StatelessWidget {
               width: 1.25,
             ),
           );
-    final fontSize = scale.rem(isSrc ? 0.8125 : 0.75);
+    final fontSize = scale.isBig
+        ? scale.fontAux
+        : scale.rem(isSrc ? 0.8125 : 0.75);
     return DecoratedBox(
       decoration: decoration,
       child: SizedBox(

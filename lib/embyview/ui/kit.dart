@@ -1,6 +1,8 @@
 /// Public UI kit export barrel for EmbyView pages.
 library;
 
+export 'components/components.dart';
+export 'focus/focus.dart';
 export 'home/ev_home_state_card.dart';
 export 'icons/ev_icons.dart';
 export 'login/ev_login_models.dart';

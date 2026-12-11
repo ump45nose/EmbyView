@@ -122,6 +122,7 @@ abstract final class EvPlayer {
               if (scope != null && EvScope.maybeOf(ctx) == null) {
                 return EvThemeScope(
                   preferences: scope.services.preferences,
+                  host: scope.services.host,
                   child: EvScope(
                     services: scope.services,
                     stage: scope.stage,

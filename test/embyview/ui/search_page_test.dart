@@ -943,4 +943,77 @@ void main() {
       expect(tester.widget<AnimatedOpacity>(opacityFinder).opacity, 0.0);
     },
   );
+
+  testWidgets('arrow down exits ev_search_input to content below; left/right exit only at caret boundary', (
+    tester,
+  ) async {
+    await setViewport(tester, const Size(1440, 900));
+    final data = _FakeData(
+      landing: SearchLanding(
+        recentTerms: const ['星际穿越', '沙丘'],
+        shelves: [
+          HomeShelf(
+            id: 'hot',
+            title: '热门推荐',
+            items: _sampleCatalog().map((c) => c.card).toList(),
+          ),
+        ],
+      ),
+      catalog: _sampleCatalog(),
+    );
+    final h = _Harness(data: data);
+    addTearDown(h.dispose);
+
+    await tester.pumpWidget(
+      h.wrap(
+        EvFocusRoot(
+          initialKeyboardMode: true,
+          child: EvSearchPage(
+            onOpenItem: (_) {},
+            onOpenPalette: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Search input starts focused.
+    final inputEl = tester.element(find.byKey(const Key('ev_search_input')));
+    final inputWidget = inputEl.widget as EditableText;
+    expect(inputWidget.focusNode.hasFocus, isTrue);
+
+    // Type text and put caret in the middle -> Right stays in input.
+    inputWidget.controller.value = const TextEditingValue(
+      text: 'ab',
+      selection: TextSelection.collapsed(offset: 1),
+    );
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(inputWidget.focusNode.hasFocus, isTrue);
+
+    // Put caret at end -> Right exits to clear / palette button.
+    inputWidget.controller.value = const TextEditingValue(
+      text: 'ab',
+      selection: TextSelection.collapsed(offset: 2),
+    );
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(inputWidget.focusNode.hasFocus, isFalse);
+
+    // Re-focus search input with empty text (landing mode) -> Down exits to
+    // recent term chip / content below.
+    inputWidget.controller.clear();
+    inputWidget.focusNode.requestFocus();
+    await tester.pumpAndSettle();
+    expect(inputWidget.focusNode.hasFocus, isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(inputWidget.focusNode.hasFocus, isFalse);
+    final primary = FocusManager.instance.primaryFocus;
+    expect(primary, isNotNull);
+    expect(primary!.rect.top, greaterThan(inputWidget.focusNode.rect.bottom));
+  });
 }

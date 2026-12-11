@@ -76,6 +76,7 @@ import 'subtitles/store/subtitle_selection_store.dart';
 import 'subtitles/subtitle_service.dart';
 import 'ui/collection/ev_collection_page.dart';
 import 'ui/detail/ev_detail_page.dart';
+import 'ui/gallery/ev_gallery_host.dart';
 import 'ui/home/ev_home_page.dart';
 import 'ui/kit.dart';
 import 'ui/learning/ev_vocab_page.dart';
@@ -800,6 +801,7 @@ class _EmbyViewTvLoginHostState extends State<EmbyViewTvLoginHost> {
         },
         child: EvThemeScope(
           preferences: widget.services.preferences,
+          host: widget.services.host,
           child: Builder(
             builder: (ctx) {
               final scale = EvTvScale.of(ctx);
@@ -1558,21 +1560,32 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
   void _resetHeroStage() => _runtime.stage..setMode(EvStageMode.hero)..setScrollProgress(0.0)..setVeilLifted(false)..clearPreviewBackdrop()..setAmbientColor(null);
   void _focusStageFourLater() => WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && _s4Stack.isNotEmpty && !_s4Scope.hasFocus) _s4Scope.requestFocus(); });
 
+  static bool _isAliveFocusable(FocusNode? target) {
+    if (target == null || !target.canRequestFocus) return false;
+    final ctx = target.context;
+    if (ctx == null || !ctx.mounted) return false;
+    if (target is FocusScopeNode && target.traversalDescendants.isEmpty) {
+      return false;
+    }
+    return true;
+  }
+
   void _restoreFocusLater(FocusNode? target, {required bool backToShell}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      final alive = _isAliveFocusable(target);
       if (backToShell) {
         if (_s4Stack.isNotEmpty) return;
-        if (target != null && target.context != null && target.canRequestFocus) {
-          target.requestFocus();
+        if (alive) {
+          target!.requestFocus();
         } else if (_shellScope.canRequestFocus && !_shellScope.hasFocus) {
           _shellScope.requestFocus();
         }
         return;
       }
       if (_s4Stack.isEmpty) return;
-      if (target != null && target.context != null && target.canRequestFocus) {
-        target.requestFocus();
+      if (alive) {
+        target!.requestFocus();
       } else if (!_s4Scope.hasFocus) {
         _s4Scope.requestFocus();
       }
@@ -1740,9 +1753,12 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     final showOnboarding = _isShowingOnboarding;
     final activeNotice = _shell.notice;
     final shortcutsOpen = _shell.shortcutsOpen;
-    return EvThemeScope(
-      preferences: widget.services.preferences,
-      child: EvScope(
+    return EvFocusRoot(
+      isHeroContext: (ctx) => EvScope.maybeOf(ctx)?.stage.mode == EvStageMode.hero,
+      child: EvThemeScope(
+        preferences: widget.services.preferences,
+        host: widget.services.host,
+        child: EvScope(
         services: widget.services, stage: _runtime.stage, immersion: _runtime.immersion, shell: _shell,
         child: EvScreensaverHost(
           services: widget.services, shell: _shell, immersion: _runtime.immersion,
@@ -1814,6 +1830,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
             ),
         ]),
         ),
+      ),
       ),
     );
   }
@@ -2053,6 +2070,9 @@ class _EmbyViewRouteHost extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (EvGalleryLaunchConfig.isEnabled) {
+      return EvGalleryHost(config: EvGalleryLaunchConfig.fromEnvironment());
+    }
     return ValueListenableBuilder<EmbyViewEntry?>(
       valueListenable: _installedEntry,
       builder: (context, entry, _) {
@@ -2877,9 +2897,13 @@ class _EmbyViewSplashHostState extends State<EmbyViewSplashHost> {
 
   @override
   Widget build(BuildContext context) {
+    if (EvGalleryLaunchConfig.isEnabled) {
+      return EvGalleryHost(config: EvGalleryLaunchConfig.fromEnvironment());
+    }
     final prefs = _effectivePrefs;
     return EvThemeScope(
       preferences: prefs,
+      host: installedEmbyViewEntry?.services.host,
       themeMode: prefs == null ? ThemeMode.cinema : null,
       child: Stack(
         fit: StackFit.expand,
@@ -3009,17 +3033,23 @@ class _EmbyViewLoginHostState extends State<EmbyViewLoginHost> {
 
   @override
   Widget build(BuildContext context) {
+    if (EvGalleryLaunchConfig.isEnabled) {
+      return EvGalleryHost(config: EvGalleryLaunchConfig.fromEnvironment());
+    }
     final prefs = _effectivePrefs;
-    return EvThemeScope(
-      preferences: prefs,
-      themeMode: prefs == null ? ThemeMode.cinema : null,
-      child: EvLoginPage(
-        key: _loginKey,
-        backend: _backend,
-        initialStep: widget.initialStep,
-        initialServerId: widget.initialServerId,
-        windowDragBuilder: _buildMacWindowDragArea,
-        onSignedIn: () => unawaited(_handleSignedIn()),
+    return EvFocusRoot(
+      child: EvThemeScope(
+        preferences: prefs,
+        host: installedEmbyViewEntry?.services.host,
+        themeMode: prefs == null ? ThemeMode.cinema : null,
+        child: EvLoginPage(
+          key: _loginKey,
+          backend: _backend,
+          initialStep: widget.initialStep,
+          initialServerId: widget.initialServerId,
+          windowDragBuilder: _buildMacWindowDragArea,
+          onSignedIn: () => unawaited(_handleSignedIn()),
+        ),
       ),
     );
   }
@@ -3068,6 +3098,9 @@ class _EmbyViewHome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (EvGalleryLaunchConfig.isEnabled) {
+      return EvGalleryHost(config: EvGalleryLaunchConfig.fromEnvironment());
+    }
     return ValueListenableBuilder<EmbyViewEntry?>(
       valueListenable: _installedEntry,
       builder: (context, entry, _) {

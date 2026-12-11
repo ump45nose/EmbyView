@@ -3,6 +3,7 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart' hide ThemeMode;
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 
 /// Complete EmbyView visual theme mirroring `:root`, `[data-theme="anthropic"]`,
 /// and `.onimage` variables from `.spec/mockups/proto.css`.
@@ -337,6 +338,10 @@ class EvThemeScope extends StatefulWidget {
     super.key,
     this.preferences,
     this.themeMode,
+    this.sizeClass,
+    this.host,
+    this.isAndroidTv = false,
+    this.exitsToLauncher,
     this.clock = DateTime.now,
     required this.child,
   }) : assert(preferences != null || themeMode != null,
@@ -344,6 +349,10 @@ class EvThemeScope extends StatefulWidget {
 
   final EmbyViewPreferences? preferences;
   final ThemeMode? themeMode;
+  final EvSizeClass? sizeClass;
+  final EmbyViewHost? host;
+  final bool isAndroidTv;
+  final bool? exitsToLauncher;
   final DateTime Function() clock;
   final Widget child;
 
@@ -377,8 +386,10 @@ class EvThemeScope extends StatefulWidget {
 
 class _EvThemeScopeState extends State<EvThemeScope> {
   StreamSubscription<LocalPreferences>? _sub;
+  StreamSubscription<EmbyViewHostSnapshot>? _hostSub;
   Timer? _boundaryTimer;
   late ThemeMode _mode;
+  late EvSizeClass _sizeClass;
 
   @override
   void initState() {
@@ -391,22 +402,59 @@ class _EvThemeScopeState extends State<EvThemeScope> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.preferences != widget.preferences ||
         oldWidget.themeMode != widget.themeMode ||
+        oldWidget.sizeClass != widget.sizeClass ||
+        oldWidget.host != widget.host ||
+        oldWidget.isAndroidTv != widget.isAndroidTv ||
+        oldWidget.exitsToLauncher != widget.exitsToLauncher ||
         oldWidget.clock != widget.clock) {
       _sub?.cancel();
       _sub = null;
+      _hostSub?.cancel();
+      _hostSub = null;
       _syncSource();
     }
   }
 
+  EvSizeClass _resolveSize(UiSizePreference? pref, {bool? exitsToLauncher}) =>
+      widget.sizeClass ??
+      EvSizeClass.resolve(
+        pref,
+        isAndroidTv: widget.isAndroidTv,
+        exitsToLauncher:
+            exitsToLauncher ??
+            widget.exitsToLauncher ??
+            widget.host?.exitsToLauncher ??
+            false,
+      );
+
   void _syncSource() {
     _mode = widget.themeMode ?? widget.preferences!.current.theme;
-    if (widget.themeMode == null && widget.preferences != null) {
+    _sizeClass = _resolveSize(widget.preferences?.current.uiSize);
+    if (widget.preferences != null &&
+        (widget.themeMode == null || widget.sizeClass == null)) {
       _sub = widget.preferences!.changes.listen((prefs) {
-        if (!mounted || prefs.theme == _mode) return;
+        if (!mounted) return;
+        final nextMode = widget.themeMode ?? prefs.theme;
+        final nextSize = _resolveSize(prefs.uiSize);
+        if (nextMode == _mode && nextSize == _sizeClass) return;
         setState(() {
-          _mode = prefs.theme;
+          _mode = nextMode;
+          _sizeClass = nextSize;
           _scheduleBoundary();
         });
+      });
+    }
+    if (widget.host != null &&
+        widget.sizeClass == null &&
+        widget.exitsToLauncher == null) {
+      _hostSub = widget.host!.changes.listen((snap) {
+        if (!mounted) return;
+        final nextSize = _resolveSize(
+          widget.preferences?.current.uiSize,
+          exitsToLauncher: snap.exitsToLauncher,
+        );
+        if (nextSize == _sizeClass) return;
+        setState(() => _sizeClass = nextSize);
       });
     }
     _scheduleBoundary();
@@ -427,6 +475,7 @@ class _EvThemeScopeState extends State<EvThemeScope> {
   @override
   void dispose() {
     _sub?.cancel();
+    _hostSub?.cancel();
     _boundaryTimer?.cancel();
     super.dispose();
   }
@@ -435,9 +484,12 @@ class _EvThemeScopeState extends State<EvThemeScope> {
   Widget build(BuildContext context) {
     final evTheme = EvThemeScope.resolveTheme(_mode, widget.clock());
     final mq = MediaQuery.maybeOf(context);
-    Widget content = Theme(
-      data: evTheme.toThemeData(),
-      child: DefaultTextStyle(style: evTheme.bodyStyle(15), child: widget.child),
+    Widget content = EvScaleScope(
+      sizeClass: _sizeClass,
+      child: Theme(
+        data: evTheme.toThemeData(),
+        child: DefaultTextStyle(style: evTheme.bodyStyle(15), child: widget.child),
+      ),
     );
     if (mq != null && mq.textScaler != TextScaler.noScaling) {
       content = MediaQuery(

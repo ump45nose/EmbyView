@@ -473,21 +473,24 @@ _pumpSettings(
         settings: settings,
         pageBuilder: (context, _, _) => builder(context),
       ),
-      home: EvThemeScope(
-        preferences: prefs,
-        child: EvScope(
-          services: services,
-          stage: stage,
-          immersion: immersion,
-          shell: shell,
-          child: Builder(
-            builder: (context) => ColoredBox(
-              color: EvTheme.of(context).bg,
-              child: EvSettingsPage(
-                initialSection: initialSection,
-                openZoneEditorOnMount: openZoneEditorOnMount,
-                editZoneId: editZoneId,
-                onOpenUsers: onOpenUsers,
+      home: EvFocusRoot(
+        initialKeyboardMode: true,
+        child: EvThemeScope(
+          preferences: prefs,
+          child: EvScope(
+            services: services,
+            stage: stage,
+            immersion: immersion,
+            shell: shell,
+            child: Builder(
+              builder: (context) => ColoredBox(
+                color: EvTheme.of(context).bg,
+                child: EvSettingsPage(
+                  initialSection: initialSection,
+                  openZoneEditorOnMount: openZoneEditorOnMount,
+                  editZoneId: editZoneId,
+                  onOpenUsers: onOpenUsers,
+                ),
               ),
             ),
           ),
@@ -1668,17 +1671,24 @@ void main() {
       expect(find.byKey(const Key('ev_settings_pane_switcher')), findsOneWidget);
 
       // 2. EvSegmentedControl renders sliding pill indicator with clear Cinema contrast and slides on tap.
-      final segInd = find.byKey(const Key('ev_segmented_indicator'));
-      expect(segInd, findsWidgets);
-      final navSegLeftBefore = tester.getTopLeft(segInd.first).dx;
-      final segBox = tester.widget<DecoratedBox>(segInd.first).decoration as BoxDecoration;
+      final navSeg = find.ancestor(
+        of: find.byKey(const Key('ev_nav_style_text')),
+        matching: find.byType(EvSegmentedControl<NavigationStyle>),
+      );
+      final segInd = find.descendant(
+        of: navSeg,
+        matching: find.byKey(const Key('ev_segmented_indicator')),
+      );
+      expect(segInd, findsOneWidget);
+      final navSegLeftBefore = tester.getTopLeft(segInd).dx;
+      final segBox = tester.widget<DecoratedBox>(segInd).decoration as BoxDecoration;
       expect(segBox.color, isNotNull);
       expect(segBox.color!.a, greaterThan(0.9));
 
       // Tap another option in the navigation segmented control.
       await tester.tap(find.byKey(const Key('ev_nav_style_text')));
       await tester.pumpAndSettle();
-      final navSegLeftAfter = tester.getTopLeft(segInd.first).dx;
+      final navSegLeftAfter = tester.getTopLeft(segInd).dx;
       expect(navSegLeftAfter, greaterThan(navSegLeftBefore));
 
       // 3. EvToggle reacts to press down (thumb stretches) and releases smoothly on mouse click.
@@ -1825,6 +1835,62 @@ void main() {
       await tester.pumpAndSettle();
       expect(env.prefs.current.screensaverEnabled, isTrue);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('look pane cinema card arrow down lands on ui size row instead of left sidebar', (
+      tester,
+    ) async {
+      await _pumpSettings(
+        tester,
+        initialSection: EvSettingsSection.look,
+      );
+
+      final cinemaFocus = tester.widget<Focus>(
+        find.descendant(
+          of: find.byKey(const Key('ev_theme_card_cinema')),
+          matching: find.byType(Focus),
+        ),
+      );
+      final uiSizeDeskFocus = tester.widget<Focus>(
+        find.descendant(
+          of: find.byKey(const Key('ev_ui_size_desk')),
+          matching: find.byType(Focus),
+        ),
+      );
+      final uiSizeBigFocus = tester.widget<Focus>(
+        find.descendant(
+          of: find.byKey(const Key('ev_ui_size_big')),
+          matching: find.byType(Focus),
+        ),
+      );
+      final navPlayFocus = tester.widget<Focus>(
+        find.descendant(
+          of: find.byKey(const Key('ev_settings_nav_play')),
+          matching: find.byType(Focus),
+        ),
+      );
+
+      cinemaFocus.focusNode!.requestFocus();
+      await tester.pump();
+      expect(cinemaFocus.focusNode!.hasFocus, isTrue);
+
+      // Down from 「影院」 must land on 「界面尺寸」 row, never left sidebar 「播放」.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(navPlayFocus.focusNode!.hasFocus, isFalse);
+      expect(
+        uiSizeDeskFocus.focusNode!.hasFocus || uiSizeBigFocus.focusNode!.hasFocus,
+        isTrue,
+      );
+
+      // Up returns to theme cards; Left from 「影院」 enters left sidebar group.
+      cinemaFocus.focusNode!.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      final primary = FocusManager.instance.primaryFocus;
+      expect(primary, isNotNull);
+      expect(primary!.rect.right, lessThan(cinemaFocus.focusNode!.rect.left));
     });
   });
 }

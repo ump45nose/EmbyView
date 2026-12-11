@@ -195,9 +195,12 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
           Padding(
             padding: EdgeInsets.fromLTRB(s.gutter, s.rem(6.0), s.gutter, 0),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              SizedBox(width: s.rem(15.5), child: _sidebar(scope, t, s, disableAnimations, logic, state)),
+              EvFocusGroup(
+                child: SizedBox(width: s.rem(15.5), child: _sidebar(scope, t, s, disableAnimations, logic, state)),
+              ),
               SizedBox(width: s.rem(2.5)),
-              Expanded(child: Align(alignment: Alignment.topLeft, child: ConstrainedBox(
+              Expanded(child: EvFocusGroup(
+                child: Align(alignment: Alignment.topLeft, child: ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: s.rem(48.0)),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -249,7 +252,8 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
                     ),
                   ],
                 ),
-              ))),
+              )),
+              )),
             ]),
           ),
           if (_zoneEditorOpen)
