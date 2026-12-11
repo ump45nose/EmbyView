@@ -1,6 +1,7 @@
 import '../../contracts/accounts.dart';
 import '../../contracts/media.dart';
 import '../../contracts/playback.dart';
+import '../shared/playback_rules.dart';
 
 const _unchanged = Object();
 
@@ -103,6 +104,18 @@ final class PlayerFlowState {
       favoriteOverride ?? detail?.card.favorite ?? playback.item?.favorite ?? false;
   bool get isPlayed =>
       playedOverride ?? detail?.card.played ?? playback.item?.played ?? false;
+
+  PlayTarget? get nextEpisodeTargetInQueue {
+    final current = playback.item;
+    if (current == null) return null;
+    return nextEpisodeTarget(
+      current: current,
+      orderedEpisodes: [
+        current,
+        if (playback.nextEpisode != null) playback.nextEpisode!,
+      ],
+    );
+  }
 
   String get itemId => playback.target.itemId;
   String? get seriesId =>
