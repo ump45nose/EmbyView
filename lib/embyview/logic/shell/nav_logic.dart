@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../contracts/media.dart';
+import '../../contracts/services.dart';
 
 /// Page descriptions only; hosts render these using their existing routes.
 /// Use [NavLogic.selectChannel] for left-rail channels, [NavLogic.openPanelWall]
@@ -163,6 +164,7 @@ final class NavState {
   final Set<String> downloadingZoneIds;
   NavDestination get current => stack.last;
   bool get canPop => stack.length > 1;
+  bool get isQuiet => current is! NavHome && current is! NavZone;
   List<NavRailRow> get rows => List.unmodifiable([
     const NavRailRow(NavRowKind.search),
     const NavRailRow(NavRowKind.home),
@@ -219,9 +221,14 @@ final class NavState {
 /// Supply zones in Settings -> Zones order and call [setZones] after reordering.
 /// Data failures never prevent expanding, focusing or collapsing the rail.
 final class NavLogic extends ChangeNotifier {
-  NavLogic({List<ZoneTile> zones = const [], this._data}) {
+  NavLogic({List<ZoneTile> zones = const [], EmbyViewData? data}) : _data = data {
     _zones = List.of(zones);
   }
+
+  /// Creates a [NavLogic] bound to [services]'s session-scoped data facade.
+  factory NavLogic.forServices(EmbyViewServices services, {List<ZoneTile> zones = const []}) =>
+      NavLogic(zones: zones, data: services.data);
+
   final EmbyViewData? _data;
   final _stack = <NavDestination>[const NavHome()];
   late List<ZoneTile> _zones;
@@ -496,6 +503,16 @@ final class NavLogic extends ChangeNotifier {
   /// Call after the home page becomes idle. Per-zone failures stay separate,
   /// so one unavailable zone does not hide other panels or block navigation.
   Future<void> prefetchZoneRails() => Future.wait([for (final zone in _zones) loadZoneRail(zone.id)]);
+
+  /// Picks one random item from [zoneId] for the genre panel's 🔀 shuffle button.
+  Future<MediaCard?> randomInZone(String zoneId) async {
+    if (_disposed || _data == null) return null;
+    try {
+      return await _data.randomInZone(zoneId);
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// A5 hook only; this class never starts or observes a download itself.
   void setDownloadActivity({required bool active, Set<String> zoneIds = const {}}) {

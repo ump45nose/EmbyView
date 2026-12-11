@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/zone/zone_logic.dart';
@@ -39,7 +38,6 @@ class _EvZonePageState extends State<EvZonePage> {
   bool _heroFocused = false;
   bool _wasHeroVisible = true;
 
-  List<Widget>? _appliedRightActions;
   Color? _appliedAmbientColor;
   bool _ownedZoneDest = false;
 
@@ -90,8 +88,6 @@ class _EvZonePageState extends State<EvZonePage> {
               : null) ??
           recs.firstOrNull;
       final ambient = EvTheme.of(context).zoneColor(result.zone.colorSlot);
-      final actions = List<Widget>.unmodifiable(_buildRightActions(result));
-      _appliedRightActions = actions;
       _appliedAmbientColor = ambient;
       _activeHero = nextHero;
       _previewCard.value = null;
@@ -100,7 +96,9 @@ class _EvZonePageState extends State<EvZonePage> {
           ..setMode(nextHero != null ? EvStageMode.hero : EvStageMode.ambient)
           ..setAmbientColor(ambient)
           ..setBaseBackdrop(nextHero?.card.art.stage);
-        scope.shell.updateChrome(clearTitlePlate: true, rightActions: actions);
+        if (scope.shell.current is! EvWallDestination) {
+          scope.shell.updateChrome(clearTitlePlate: true, rightActions: const [], showBack: false);
+        }
       }
       _syncBrowseBgm(scope);
     }
@@ -241,34 +239,10 @@ class _EvZonePageState extends State<EvZonePage> {
   }
 
   void _clearOwnedChrome(EvScope scope) {
-    final actions = _appliedRightActions;
-    _appliedRightActions = null;
-    if (actions != null && listEquals(scope.shell.rightActions, actions)) {
-      scope.shell.updateChrome(clearTitlePlate: true, rightActions: const []);
-    }
+    scope.shell.updateChrome(clearTitlePlate: true, rightActions: const [], showBack: false);
   }
-
-  List<Widget> _buildRightActions(ZoneData data) => [
-    EvButton.ghost(key: const Key('ev_zone_action_all'), small: true, glass: true, icon: EvIcons.grid, label: '浏览全部', onPressed: () => _openAll(data)),
-    EvButton.ghost(key: const Key('ev_zone_action_random'), small: true, glass: true, icon: EvIcons.shuffle, label: '随便看看', onPressed: _openRandom),
-    EvButton.ghost(key: const Key('ev_zone_action_search'), small: true, round: true, glass: true, icon: EvIcons.search, tooltip: '搜索 ⌘F', onPressed: () => _scope?.shell.onOpenSearch?.call()),
-  ];
 
   void _openAll(ZoneData data) => _scope?.shell.openWall(data.all, title: data.zone.name);
-
-  Future<void> _openRandom() async {
-    final scope = _scope, logic = _logic;
-    if (scope == null || logic == null) return;
-    await logic.openRandom();
-    if (!mounted || !identical(_logic, logic)) return;
-    final card = logic.state.randomCard;
-    if (card == null) return;
-    if (scope.shell.onOpenDetail != null || scope.shell.onOpenCollection != null) {
-      scope.shell.openCard(card);
-    } else {
-      unawaited(EvPlayer.open(context, PlayTarget(itemId: card.id), art: card.art));
-    }
-  }
 
   bool get _isHeroVisible {
     if (!_scrollController.hasClients) return true;
@@ -380,11 +354,10 @@ class _EvZonePageState extends State<EvZonePage> {
       ..dispose();
     _hoverPaused.dispose();
     _heroFocusHost.dispose();
-    final scope = _scope, actions = _appliedRightActions, ambient = _appliedAmbientColor;
-    if (scope != null && (actions != null || ambient != null)) {
+    final scope = _scope, ambient = _appliedAmbientColor;
+    if (scope != null && ambient != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        try { if (actions != null && listEquals(scope.shell.rightActions, actions)) scope.shell.updateChrome(clearTitlePlate: true, rightActions: const []); } catch (_) {}
-        try { if (ambient != null && scope.stage.ambientColor == ambient) scope.stage.setAmbientColor(null); } catch (_) {}
+        try { if (scope.stage.ambientColor == ambient) scope.stage.setAmbientColor(null); } catch (_) {}
       });
     }
     super.dispose();
@@ -439,7 +412,7 @@ class _EvZonePageState extends State<EvZonePage> {
         final state = logic.state;
         final data = state.zone;
         final recs = state.recommendations;
-        final showBanner = (state.error != null && data != null) || state.randomError != null;
+        final showBanner = state.error != null && data != null;
 
         return Stack(
           fit: StackFit.expand,
@@ -545,9 +518,8 @@ class _EvZonePageState extends State<EvZonePage> {
   );
 
   Widget _buildErrorBanner(EvTheme theme, EvScale scale, ZoneState state) {
-    final isRefreshError = state.error != null && state.zone != null;
-    final message = isRefreshError ? '刷新分区失败：${state.error}' : '随便看看失败：${state.randomError}';
-    final onRetry = isRefreshError ? () => unawaited(_logic?.load()) : () => unawaited(_openRandom());
+    final message = '刷新分区失败：${state.error}';
+    void onRetry() => unawaited(_logic?.load());
     return EvGlass(
       key: const Key('ev_zone_error_banner'),
       solid: true,

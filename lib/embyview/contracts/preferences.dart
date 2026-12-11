@@ -13,6 +13,8 @@ enum ThemeMode { cinema, paper, automatic }
 /// means unset (resolved automatically by device).
 enum UiSizePreference { desk, big }
 
+/// Legacy top-bar navigation style; kept temporarily for `lib/embyview/ui/tv/`.
+@Deprecated('电视端删除 ui/tv/ 时一并删掉')
 enum NavigationStyle { icon, iconAndText, text }
 
 enum SecretKind { openAi, assrt, openSubtitles }
@@ -277,6 +279,7 @@ class LocalPreferences {
 
   /// Explicit interface size override (`desk` / `big`); `null` means unset (device default).
   final UiSizePreference? uiSize;
+  @Deprecated('电视端删除 ui/tv/ 时一并删掉')
   final NavigationStyle navigation;
   final ShelfSort seriesSort;
   final bool chooseUserOnStartup;

@@ -1014,7 +1014,6 @@ class _EvDetailPageState extends State<EvDetailPage> {
             onRetrySeason: () => unawaited(logic.retrySeason()),
             loadingEpisodes: state.loadingEpisodes,
             hideUnwatchedOverview: _prefs.hideUnwatchedOverview,
-            navigationStyle: _prefs.navigation,
             subtitlesEnabled: subsOn,
             availabilityByEpisode: state.episodeAvailability,
             activeSeasonJob: _curJob,

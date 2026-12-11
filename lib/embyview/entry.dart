@@ -47,6 +47,7 @@ import 'embyview.dart';
 import 'anki/anki_push_service.dart';
 import 'learning/ecdict_dictionary.dart';
 import 'learning/learning_service.dart';
+import 'logic/shell/nav_logic.dart';
 import 'logic/shell/shell_logic.dart';
 import 'playback/immersion.dart';
 import 'playback/media_kit_native_playback.dart';
@@ -1185,7 +1186,15 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
   late _StageThreeRuntime _runtime;
   late EvShellController _shell;
   late bool _ownsShell;
+  NavLogic? _nav;
+  bool _syncingNav = false;
+  List<NavDestination> _lastNavStack = const [];
+  final ValueNotifier<int> _railWake = ValueNotifier<int>(0);
+  Timer? _backHoldTimer;
+  LogicalKeyboardKey? _heldBackKey;
+  bool _backHoldFired = false;
   late EvShellDestination _lastShellDest;
+  late List<ZoneTile> _lastShellZones;
   late bool _lastShortcutsOpen;
   EvNoticeState? _lastNotice;
   String? _lastSignedInSessionId;
@@ -1221,6 +1230,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
       _shell.showShortcuts();
     }
     _lastShellDest = _shell.current;
+    _lastShellZones = _shell.zones;
     _lastShortcutsOpen = _shell.shortcutsOpen;
     _lastNotice = _shell.notice;
     _shell.addListener(_onShellChanged);
@@ -1228,6 +1238,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     _palette.addListener(_onHostOverlayChanged);
     if (widget.initialEntry != null) { _s4Stack.add((entry: widget.initialEntry!, saved: null, savedFocus: null)); _shellMounted = false; }
     _attachServices(widget.services);
+    _recreateNav(widget.services);
     HardwareKeyboard.instance.addHandler(_onGlobalHardwareKey);
     _menuToken = EvMenuChannel.instance.registerHandler(
       (action, _) => _shell.handleMenuAction(action),
@@ -1251,6 +1262,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     shell.onOpenPerson = _openPerson;
     shell.onOpenWall = _openWall;
     shell.onOpenSearch = _openSearch;
+    shell.onOpenDownloads = () {};
     shell.onOpenSettings = _openSettings;
     shell.onOpenPlaySettings = () => _openSettings(section: EvSettingsSection.play);
     shell.onOpenAbout = () => _openSettings(section: EvSettingsSection.about);
@@ -1301,6 +1313,175 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
       _shell.handleConnectionNotice,
     );
     if (!_shellMounted && _shell.zones.isEmpty) unawaited(_loadZones(services, force: false));
+  }
+
+  void _recreateNav(EmbyViewServices services) {
+    _nav?.removeListener(_onNavChanged);
+    _nav?.dispose();
+    final nav = NavLogic.forServices(services, zones: _shell.zones);
+    _seedNavFromCurrent(nav);
+    _nav = nav;
+    _shell.navLogic = nav;
+    _lastNavStack = nav.state.stack;
+    nav.addListener(_onNavChanged);
+  }
+
+  static bool _isSameWallScope(WallScope a, WallScope b) => switch ((a, b)) {
+    (ZoneWallScope(zoneId: final za), ZoneWallScope(zoneId: final zb)) => za == zb,
+    (FavoritesWallScope(), FavoritesWallScope()) => true,
+    (FeatureWallScope(feature: final fa), FeatureWallScope(feature: final fb)) => fa == fb,
+    (GenreWallScope(genreId: final ga), GenreWallScope(genreId: final gb)) => ga == gb,
+    (StudioWallScope(studioId: final sa), StudioWallScope(studioId: final sb)) => sa == sb,
+    _ => false,
+  };
+
+  static bool _sameNavRouteStack(List<NavDestination> a, List<NavDestination> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      final x = a[i], y = b[i];
+      if (x.runtimeType != y.runtimeType) return false;
+      final same = switch ((x, y)) {
+        (NavHome(), NavHome()) => true,
+        (NavZone(zoneId: final za), NavZone(zoneId: final zb)) => za == zb,
+        (NavSearch(), NavSearch()) => true,
+        (NavFavorites(), NavFavorites()) => true,
+        (NavWall(query: final qa, title: final ta), NavWall(query: final qb, title: final tb)) =>
+          _isSameWallScope(qa.scope, qb.scope) && ta == tb,
+        (NavDetail(itemId: final da), NavDetail(itemId: final db)) => da == db,
+        (NavCollection(collectionId: final ca), NavCollection(collectionId: final cb)) => ca == cb,
+        (NavPerson(personId: final pa), NavPerson(personId: final pb)) => pa == pb,
+        (NavPage(key: final ka), NavPage(key: final kb)) => ka == kb,
+        _ => false,
+      };
+      if (!same) return false;
+    }
+    return true;
+  }
+
+  void _safeSetState() {
+    if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+    } else {
+      setState(() {});
+    }
+  }
+
+  void _seedNavFromCurrent(NavLogic nav) {
+    switch (_shell.current) {
+      case EvHomeDestination():
+        break;
+      case EvZoneDestination(:final zoneId):
+        nav.selectChannel(NavZone(zoneId));
+      case EvWallDestination(:final query, :final title):
+        if (query.scope is FavoritesWallScope) {
+          nav.selectChannel(NavFavorites(query: query));
+        } else if (query.scope is ZoneWallScope) {
+          nav.openPanelWall(query, title: title);
+        } else {
+          nav.push(NavWall(query, title: title));
+        }
+    }
+    for (final item in _s4Stack) {
+      nav.push(_navDestForS4(item.entry));
+    }
+  }
+
+  NavDestination _navDestForS4(_S4Entry entry) => switch (entry) {
+    _S4Detail(:final itemId) => NavDetail(itemId),
+    _S4Collection(:final collectionId) => NavCollection(collectionId),
+    _S4Person(:final personId, :final name, :final roleHint, :final sourceItem) =>
+      NavPerson(personId, name: name, roleHint: roleHint, sourceItem: sourceItem),
+    _S4Search() => const NavSearch(),
+    _S4Wall(:final query, :final title) =>
+      query.scope is FavoritesWallScope ? NavFavorites(query: query) : NavWall(query, title: title),
+    _S4Settings() => const NavPage('settings'),
+    _S4Users() => const NavPage('users'),
+    _S4Vocab() => const NavPage('vocab'),
+  };
+
+  void _onNavChanged() {
+    if (!mounted) return;
+    final nav = _nav;
+    if (nav == null) return;
+    final stack = nav.state.stack;
+    if (_syncingNav) {
+      _lastNavStack = stack;
+      _safeSetState();
+      return;
+    }
+    final stackChanged = !_sameNavRouteStack(_lastNavStack, stack);
+    _lastNavStack = stack;
+    if (!stackChanged) {
+      _safeSetState();
+      return;
+    }
+    final cur = stack.last;
+
+    if (cur is NavSearch && stack.length == 1) {
+      _closeOverlays(rebuild: false);
+      if (_s4Stack.length != 1 || _s4Stack.last.entry is! _S4Search) {
+        _s4Stack
+          ..clear()
+          ..add((entry: _S4Search(_nextEntryId++), saved: null, savedFocus: null));
+        _shellMounted = false;
+      }
+      _safeSetState();
+      _focusStageFourLater();
+      return;
+    }
+
+    final allShell = stack.every(
+      (d) => d is NavHome || d is NavZone || d is NavFavorites || d is NavWall,
+    );
+    if (allShell) {
+      final mapped = <EvShellDestination>[
+        for (final d in stack)
+          switch (d) {
+            NavHome() => const EvHomeDestination(),
+            NavZone(:final zoneId) => EvZoneDestination(zoneId),
+            NavFavorites(:final query) => EvWallDestination(query, title: '收藏'),
+            NavWall(:final query, :final title) => EvWallDestination(query, title: title),
+            _ => const EvHomeDestination(),
+          },
+      ];
+      _closeOverlays(rebuild: false);
+      final wasS4 = _s4Stack.isNotEmpty;
+      if (wasS4) {
+        _s4Stack.clear();
+        _shellMounted = true;
+      }
+      _syncingNav = true;
+      try {
+        _shell.replaceStack(mapped);
+      } finally {
+        _syncingNav = false;
+      }
+      if (cur is NavHome) _resetHeroStage();
+      _safeSetState();
+      if (wasS4) _restoreFocusLater(null, backToShell: true);
+      return;
+    }
+
+    // Wall pushed on top of a stage-4 page switched via LB/RB
+    if (cur is NavWall && _s4Stack.isNotEmpty && _s4Stack.last.entry is _S4Wall) {
+      final top = _s4Stack.last;
+      _s4Stack[_s4Stack.length - 1] = (
+        entry: _S4Wall(_nextEntryId++, cur.query, title: cur.title),
+        saved: top.saved,
+        savedFocus: top.savedFocus,
+      );
+      _safeSetState();
+      return;
+    }
+
+    _safeSetState();
+  }
+
+  void _wakeRail() {
+    if (mounted) _railWake.value++;
   }
 
   Future<void> _loadZones(EmbyViewServices services, {required bool force}) async {
@@ -1357,6 +1538,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
         _shell.goHome();
       }
       _attachServices(widget.services);
+      _recreateNav(widget.services);
     } else if (old.services.sessionId != nextSessionId) {
       final prev = _runtime;
       _runtime = _StageThreeRuntime.acquire(widget.services);
@@ -1371,6 +1553,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
         ..setZones(const [])
         ..goHome();
       _attachServices(widget.services);
+      _recreateNav(widget.services);
     } else if (!identical(old.services, widget.services)) {
       _scheduleImmersionRebind(widget.services);
       _attachServices(widget.services);
@@ -1379,11 +1562,18 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
 
   @override
   void dispose() {
+    _backHoldTimer?.cancel();
+    _backHoldTimer = null;
     HardwareKeyboard.instance.removeHandler(_onGlobalHardwareKey);
     if (_menuToken != null) {
       EvMenuChannel.instance.unregisterHandler(_menuToken!);
       _menuToken = null;
     }
+    _nav?.removeListener(_onNavChanged);
+    if (identical(_shell.navLogic, _nav)) _shell.navLogic = null;
+    _nav?.dispose();
+    _nav = null;
+    _railWake.dispose();
     _shellLogic?.dispose();
     _shellLogic = null;
     unawaited(_prefsSub?.cancel());
@@ -1404,10 +1594,30 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
   void _onShellChanged() {
     if (!mounted) return;
     final destChanged = _shell.current != _lastShellDest;
+    final zonesChanged = !identical(_shell.zones, _lastShellZones);
     final shortcutsChanged = _shell.shortcutsOpen != _lastShortcutsOpen;
     final noticeChanged = _shell.notice != _lastNotice;
+    if (zonesChanged) {
+      _lastShellZones = _shell.zones;
+      _syncingNav = true;
+      try {
+        _nav?.setZones(_shell.zones);
+        if (_nav != null) _lastNavStack = _nav!.state.stack;
+      } finally {
+        _syncingNav = false;
+      }
+    }
     if (destChanged) {
       _lastShellDest = _shell.current;
+      if (!_syncingNav && _nav != null && _s4Stack.isEmpty) {
+        _syncingNav = true;
+        try {
+          _seedNavFromCurrent(_nav!);
+          _lastNavStack = _nav!.state.stack;
+        } finally {
+          _syncingNav = false;
+        }
+      }
       _closeOverlays();
     }
     if (shortcutsChanged || noticeChanged) {
@@ -1493,6 +1703,36 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
       setState(() => _onboardingDismissedLocally = true);
       return true;
     }
+    final nav = _nav;
+    if (nav != null) {
+      final isWall = _s4Stack.isNotEmpty
+          ? _s4Stack.last.entry is _S4Wall
+          : _shell.current is EvWallDestination;
+      final atTop = !isWall || (_shell.onCheckWallAtTop?.call() ?? true);
+      final hadS4 = _s4Stack.isNotEmpty;
+      if (hadS4 && nav.state.railMode != NavRailMode.expanded && (!isWall || atTop) && nav.state.canPop) {
+        _syncingNav = true;
+        try {
+          nav.back(wallAtTop: atTop);
+        } finally {
+          _syncingNav = false;
+        }
+        _popStageFour();
+        return true;
+      }
+      final res = nav.back(wallAtTop: atTop);
+      switch (res) {
+        case NavBackResult.scrollWallToTop:
+          _shell.onScrollWallToTop?.call();
+          return true;
+        case NavBackResult.railCollapsed:
+        case NavBackResult.railExpanded:
+        case NavBackResult.popped:
+          return true;
+        case NavBackResult.none:
+          break;
+      }
+    }
     if (_s4Stack.isNotEmpty) {
       _popStageFour();
       return true;
@@ -1504,30 +1744,154 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
       unawaited(Navigator.maybePop(context));
       return true;
     }
-    // At Home with no overlays open: intentionally do nothing (never show exit dialog).
     return false;
   }
 
+  void _handleUnifiedBackHold() {
+    if (_shell.shortcutsOpen) { _shell.closeShortcuts(); return; }
+    if (_palette.isOpen) { _palette.close(); return; }
+    if (_quickLook.isOpen) { _quickLook.close(); return; }
+    if (_avatarMenuOpen) { setState(() => _avatarMenuOpen = false); return; }
+    if (_shell.onCloseAvatarMenu?.call() == true) return;
+    if (_shell.onClosePagePopover?.call() == true) return;
+    _nav?.holdBack();
+  }
+
+  void _handlePrevZone() {
+    if (_avatarMenuOpen || _palette.isOpen || _quickLook.isOpen || _shell.shortcutsOpen || _isShowingOnboarding) return;
+    _nav?.previousZone();
+  }
+
+  void _handleNextZone() {
+    if (_avatarMenuOpen || _palette.isOpen || _quickLook.isOpen || _shell.shortcutsOpen || _isShowingOnboarding) return;
+    _nav?.nextZone();
+  }
+
+  void _handleLeftEdge() {
+    if (_avatarMenuOpen || _palette.isOpen || _quickLook.isOpen || _shell.shortcutsOpen || _isShowingOnboarding) return;
+    if (_s4Stack.lastOrNull?.entry is _S4Users) return;
+    _wakeRail();
+    _nav?.expandRail();
+  }
+
+  void _handleRailSelectRow(NavRailRow row) {
+    _closeOverlays(rebuild: false);
+    final nav = _nav;
+    switch (row.kind) {
+      case NavRowKind.home:
+        nav?.selectChannel(const NavHome());
+      case NavRowKind.zone:
+        if (row.zoneId != null) nav?.selectChannel(NavZone(row.zoneId!));
+      case NavRowKind.favorites:
+        nav?.selectChannel(const NavFavorites());
+      case NavRowKind.search:
+        nav?.selectChannel(const NavSearch());
+      case NavRowKind.downloads:
+        nav?.collapseRail();
+        _shell.onOpenDownloads?.call();
+      case NavRowKind.avatar:
+        nav?.collapseRail();
+        _toggleAvatarMenu();
+    }
+  }
+
+  void _handleRailOpenAllZone(ZoneTile zone) {
+    _closeOverlays(rebuild: false);
+    final query = (
+      scope: WallScope.zone(zone.id),
+      sort: WallSort.title,
+      sortOrder: null,
+      watched: WatchFilter.all,
+      genreId: null,
+      years: null,
+      technology: null,
+    );
+    _nav?.openPanelWall(query, title: zone.name);
+  }
+
+  void _handleRailOpenGenre(ZoneTile zone, NamedRef genre) {
+    _closeOverlays(rebuild: false);
+    final query = (
+      scope: WallScope.zone(zone.id),
+      sort: WallSort.title,
+      sortOrder: null,
+      watched: WatchFilter.all,
+      genreId: genre.id,
+      years: null,
+      technology: null,
+    );
+    _nav?.openPanelWall(query, title: '${zone.name} · ${genre.name}');
+  }
+
+  Future<void> _handleRailShuffleZone(ZoneTile zone) async {
+    _closeOverlays(rebuild: false);
+    _nav?.collapseRail();
+    final card = await _nav?.randomInZone(zone.id);
+    if (!mounted || card == null) return;
+    _shell.openCard(card);
+  }
+
+  KeyEventResult _handleHostBackKeyEvent(KeyEvent event) {
+    final editing = evIsTextInputFocused();
+    if (!EvKeyMapper.isBackKey(event.logicalKey, isEditingText: editing)) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) {
+      if (_shell.shortcutsOpen || _palette.isOpen || _quickLook.isOpen || _avatarMenuOpen || _isShowingOnboarding) {
+        _handleUnifiedBack();
+        return KeyEventResult.handled;
+      }
+      if (_shell.onCloseAvatarMenu?.call() == true || _shell.onClosePagePopover?.call() == true) {
+        return KeyEventResult.handled;
+      }
+      _heldBackKey = event.logicalKey;
+      _backHoldFired = false;
+      _backHoldTimer?.cancel();
+      _backHoldTimer = Timer(const Duration(milliseconds: 600), () {
+        _backHoldTimer = null;
+        if (!mounted || _heldBackKey == null) return;
+        _backHoldFired = true;
+        _handleUnifiedBackHold();
+      });
+      return KeyEventResult.handled;
+    }
+    if (event is KeyRepeatEvent && _heldBackKey == event.logicalKey) {
+      return KeyEventResult.handled;
+    }
+    if (event is KeyUpEvent && _heldBackKey == event.logicalKey) {
+      _backHoldTimer?.cancel();
+      _backHoldTimer = null;
+      final fired = _backHoldFired;
+      _heldBackKey = null;
+      _backHoldFired = false;
+      if (!fired) {
+        _handleUnifiedBack();
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   bool _onGlobalHardwareKey(KeyEvent event) {
-    if (!mounted || event is! KeyDownEvent) return false;
+    if (!mounted) return false;
     if (_shell.screensaverActive) return false;
     if (EvMenuChannel.instance.isRecordingShortcut) return false;
     if (ModalRoute.of(context)?.isCurrent == false) return false;
-    if (event.logicalKey == LogicalKeyboardKey.escape) {
-      if (_shell.shortcutsOpen) {
-        _shell.closeShortcuts();
-        return true;
-      }
+    final editing = evIsTextInputFocused();
+    if (event is KeyDownEvent && EvKeyMapper.isDirectionalKey(event.logicalKey)) {
+      _wakeRail();
+    }
+    if (EvKeyMapper.isBackKey(event.logicalKey, isEditingText: editing)) {
       final primary = FocusManager.instance.primaryFocus;
-      if (primary == null || primary == FocusManager.instance.rootScope) {
-        _handleUnifiedBack();
-        return true;
+      if (primary == null || primary == FocusManager.instance.rootScope || (_heldBackKey == event.logicalKey && event is KeyUpEvent)) {
+        return _handleHostBackKeyEvent(event) == KeyEventResult.handled;
       }
       return false;
     }
+    if (event is! KeyDownEvent) return false;
     final action = evResolveShellMenuAction(
       event,
-      isEditingText: evIsTextInputFocused(),
+      isEditingText: editing,
       shortcuts: _prefs.shortcuts,
     );
     if (action == null) return false;
@@ -1598,6 +1962,12 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     _closeOverlays(rebuild: false); _runtime.immersion.onCardHoverEnd();
     final saved = _captureSnap();
     _shell.updateChrome(scrolled: false, topFade: 0.0, rightActions: const []);
+    _syncingNav = true;
+    try {
+      _nav?.push(_navDestForS4(next));
+    } finally {
+      _syncingNav = false;
+    }
     setState(() => _s4Stack.add((entry: next, saved: saved, savedFocus: savedFocus)));
     _focusStageFourLater();
   }
@@ -1725,10 +2095,6 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     _popStageFour();
   }
 
-  void _selectStageFourTab(String id) => id == 'home'
-      ? _returnToShell(const EvHomeDestination(), _shell.goHome, resetHero: true)
-      : id == 'search' ? _openSearch() : _returnToShell(EvZoneDestination(id), () => _shell.openZone(id));
-
   void _toggleAvatarMenu() {
     setState(() => _avatarMenuOpen = !_avatarMenuOpen);
     if (_avatarMenuOpen) WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && _avatarMenuOpen) _s4MenuScope.requestFocus(); });
@@ -1753,8 +2119,15 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     final showOnboarding = _isShowingOnboarding;
     final activeNotice = _shell.notice;
     final shortcutsOpen = _shell.shortcutsOpen;
+    final railExpanded = _nav?.state.railMode == NavRailMode.expanded;
+    final hideRail = showOnboarding || _s4Stack.lastOrNull?.entry is _S4Users;
     return EvFocusRoot(
       isHeroContext: (ctx) => EvScope.maybeOf(ctx)?.stage.mode == EvStageMode.hero,
+      onBack: _handleUnifiedBack,
+      onBackHold: _handleUnifiedBackHold,
+      onPrevZone: _handlePrevZone,
+      onNextZone: _handleNextZone,
+      onLeftEdge: _handleLeftEdge,
       child: EvThemeScope(
         preferences: widget.services.preferences,
         host: widget.services.host,
@@ -1762,93 +2135,127 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
         services: widget.services, stage: _runtime.stage, immersion: _runtime.immersion, shell: _shell,
         child: EvScreensaverHost(
           services: widget.services, shell: _shell, immersion: _runtime.immersion,
-          modalBlocked: _avatarMenuOpen || _palette.isOpen || _quickLook.isOpen || showOnboarding,
-          child: Stack(fit: StackFit.expand, children: [
-          EvQuickLookHost(
-            controller: _quickLook,
-            isSuppressed: () => showOnboarding || _palette.isOpen || shortcutsOpen || ModalRoute.of(context)?.isCurrent == false,
-            resolveFocusTarget: _resolveEpisodeQuickLook, onOpenDetail: _openDetail,
-            child: EvCommandPaletteHost(
-              controller: _palette, onBeforeOpen: () { _quickLook.close(); _shell.closeShortcuts(); },
-              onOpenDetail: _openDetail, onOpenSearch: _openSearch, onOpenSettings: _openSettings, onOpenUsers: _openUsers,
-              onAddZone: () => _openSettings(section: EvSettingsSection.zones, openZoneEditor: true),
-              onOpenZone: (z) => _returnToShell(EvZoneDestination(z), () => _shell.openZone(z)),
+          modalBlocked: _avatarMenuOpen || _palette.isOpen || _quickLook.isOpen || showOnboarding || railExpanded,
+          child: Focus(
+            skipTraversal: true,
+            canRequestFocus: false,
+            onKeyEvent: (_, e) => _handleHostBackKeyEvent(e),
+            child: Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerHover: (e) {
+                if (e.localPosition.dx < 160.0) _wakeRail();
+              },
               child: Stack(fit: StackFit.expand, children: [
-                if (_shellMounted)
-                  ExcludeFocus(
-                    excluding: showingStageFour || showOnboarding || shortcutsOpen,
-                    child: Offstage(
-                      offstage: showingStageFour,
-                      child: TickerMode(
-                        enabled: !showingStageFour,
-                        child: EvShell(
-                          services: widget.services, initialDestination: widget.initialDestination,
-                          controller: _shell, stage: _runtime.stage, immersion: _runtime.immersion,
-                          focusScopeNode: _shellScope,
-                          renderGlobalOverlays: false,
-                          onConfigureWindow: () => _macWin(() => windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: true)),
-                          windowDragBuilder: _buildMacWindowDragArea,
-                          homeBuilder: (_) => const EvHomePage(), zoneBuilder: (_, z) => EvZonePage(zoneId: z),
-                          wallBuilder: (_, q, t) => EvWallPage(initialQuery: q, title: t),
+            EvQuickLookHost(
+              controller: _quickLook,
+              isSuppressed: () => showOnboarding || _palette.isOpen || shortcutsOpen || railExpanded || ModalRoute.of(context)?.isCurrent == false,
+              resolveFocusTarget: _resolveEpisodeQuickLook, onOpenDetail: _openDetail,
+              child: EvCommandPaletteHost(
+                controller: _palette, onBeforeOpen: () { _quickLook.close(); _shell.closeShortcuts(); _nav?.collapseRail(); },
+                onOpenDetail: _openDetail, onOpenSearch: _openSearch, onOpenSettings: _openSettings, onOpenUsers: _openUsers,
+                onAddZone: () => _openSettings(section: EvSettingsSection.zones, openZoneEditor: true),
+                onOpenZone: (z) => _nav?.selectChannel(NavZone(z)),
+                child: Stack(fit: StackFit.expand, children: [
+                  if (_shellMounted)
+                    ExcludeFocus(
+                      excluding: showingStageFour || showOnboarding || shortcutsOpen || railExpanded,
+                      child: Offstage(
+                        offstage: showingStageFour,
+                        child: TickerMode(
+                          enabled: !showingStageFour,
+                          child: NotificationListener<ScrollNotification>(
+                            onNotification: (n) {
+                              if (n.depth == 0 && n.metrics.axis == Axis.vertical) _wakeRail();
+                              return false;
+                            },
+                            child: EvShell(
+                              services: widget.services, initialDestination: widget.initialDestination,
+                              controller: _shell, navLogic: _nav, renderRail: false,
+                              stage: _runtime.stage, immersion: _runtime.immersion,
+                              focusScopeNode: _shellScope,
+                              renderGlobalOverlays: false,
+                              onConfigureWindow: () => _macWin(() => windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: true)),
+                              windowDragBuilder: _buildMacWindowDragArea,
+                              homeBuilder: (_) => const EvHomePage(), zoneBuilder: (_, z) => EvZonePage(zoneId: z),
+                              wallBuilder: (_, q, t) => EvWallPage(initialQuery: q, title: t),
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                if (showOnboarding)
-                  Positioned.fill(
-                    child: EvOnboardingCard(
-                      preferences: widget.services.preferences,
-                      profile: _account.current,
-                      onDismissed: () {
-                        if (mounted) setState(() => _onboardingDismissedLocally = true);
-                      },
-                      onOpenAiSettings: () => _openSettings(section: EvSettingsSection.ai),
+                  if (showOnboarding)
+                    Positioned.fill(
+                      child: EvOnboardingCard(
+                        preferences: widget.services.preferences,
+                        profile: _account.current,
+                        onDismissed: () {
+                          if (mounted) setState(() => _onboardingDismissedLocally = true);
+                        },
+                        onOpenAiSettings: () => _openSettings(section: EvSettingsSection.ai),
+                      ),
                     ),
-                  ),
-                if (showingStageFour) Positioned.fill(child: _buildStageFourFrame(context, _s4Stack.last.entry)),
-                if (activeNotice != null)
-                  Positioned.fill(
-                    child: EvNoticeCapsule(
-                      notice: activeNotice,
-                      onRetry: _shell.triggerConnectionRetry,
-                      onOpenServerSettings: () {
-                        _shell.dismissNotice();
-                        _openSettings(section: EvSettingsSection.account);
-                      },
-                      onDismiss: _shell.dismissNotice,
+                  if (showingStageFour)
+                    Positioned.fill(
+                      child: ExcludeFocus(
+                        excluding: railExpanded,
+                        child: NotificationListener<ScrollNotification>(
+                          onNotification: (n) {
+                            if (n.depth == 0 && n.metrics.axis == Axis.vertical) _wakeRail();
+                            return false;
+                          },
+                          child: _buildStageFourFrame(context, _s4Stack.last.entry),
+                        ),
+                      ),
                     ),
-                  ),
-              ]),
-            ),
-          ),
-          if (shortcutsOpen)
-            Positioned.fill(
-              child: EvShortcutsOverlay(
-                onClose: _shell.closeShortcuts,
-                shortcuts: _prefs.shortcuts,
+                  if (!hideRail && _nav != null) ...[
+                    Positioned.fill(
+                      child: EvSideRail(
+                        navLogic: _nav!,
+                        currentProfile: _account.current,
+                        awakeSignal: _railWake,
+                        onSelectRow: _handleRailSelectRow,
+                        onOpenAllZone: _handleRailOpenAllZone,
+                        onOpenGenre: _handleRailOpenGenre,
+                        onShuffleZone: (z) => unawaited(_handleRailShuffleZone(z)),
+                        onOpenAvatarMenu: _toggleAvatarMenu,
+                      ),
+                    ),
+                    Positioned.fill(
+                      child: EvZoneHintToast(navLogic: _nav!),
+                    ),
+                  ],
+                  if (activeNotice != null)
+                    Positioned.fill(
+                      child: EvNoticeCapsule(
+                        notice: activeNotice,
+                        onRetry: _shell.triggerConnectionRetry,
+                        onOpenServerSettings: () {
+                          _shell.dismissNotice();
+                          _openSettings(section: EvSettingsSection.account);
+                        },
+                        onDismiss: _shell.dismissNotice,
+                      ),
+                    ),
+                ]),
               ),
             ),
-        ]),
+            if (shortcutsOpen)
+              Positioned.fill(
+                child: EvShortcutsOverlay(
+                  onClose: _shell.closeShortcuts,
+                  shortcuts: _prefs.shortcuts,
+                ),
+              ),
+          ]),
+            ),
+          ),
         ),
       ),
       ),
     );
   }
 
-  String? _stageFourActiveTabId() {
-    for (var i = _s4Stack.length - 1; i >= 0; i--) {
-      final e = _s4Stack[i].entry;
-      if (e is _S4Search) return 'search';
-      if (e is _S4Wall) {
-        final scope = e.query.scope;
-        if (scope is ZoneWallScope) return scope.zoneId;
-      }
-    }
-    return _shell.activeTabId;
-  }
-
   Widget _buildStageFourFrame(BuildContext context, _S4Entry entry) {
-    final activeTabId = _stageFourActiveTabId();
     final page = switch (entry) {
       _S4Detail(:final id, :final itemId, :final openVersionPopover) => EvDetailPage(
         key: ValueKey('s4_detail_${id}_$itemId'), itemId: itemId,
@@ -1907,14 +2314,19 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                   Positioned(left: 0, right: 0, top: 0, child: ListenableBuilder(
                     listenable: Listenable.merge([_shell, _runtime.stage]),
                     builder: (_, _) => EvTopBar(
-                      zones: _shell.zones, activeTabId: activeTabId,
-                      navigationStyle: _prefs.navigation, scrolled: _shell.scrolled, topFade: _shell.topFade,
-                      onImageBackdrop: _runtime.stage.mode != EvStageMode.ambient && _runtime.stage.mode != EvStageMode.person, showBack: true,
-                      rightActions: entry is _S4Wall ? _shell.rightActions : const [],
-                      hideTabs: false, hideAvatar: false, showSearchTab: true,
+                      scrolled: _shell.scrolled, topFade: _shell.topFade,
+                      onImageBackdrop: _runtime.stage.mode != EvStageMode.ambient && _runtime.stage.mode != EvStageMode.person,
+                      showBack: true,
+                      rightActions: entry is _S4Wall || entry is _S4Detail ? _shell.rightActions : const [],
+                      hideAvatar: false,
+                      activeTopRight: entry is _S4Search ? 'search' : null,
+                      downloading: _nav?.state.downloading ?? false,
                       currentProfile: _account.current, avatarMenuOpen: _avatarMenuOpen,
-                      windowDragBuilder: _buildMacWindowDragArea, onSelectTab: _selectStageFourTab,
-                      onBack: _popStageFour, onAvatarTap: _toggleAvatarMenu,
+                      windowDragBuilder: _buildMacWindowDragArea,
+                      onBack: _handleUnifiedBack,
+                      onSearchTap: _openSearch,
+                      onDownloadsTap: _shell.onOpenDownloads,
+                      onAvatarTap: _toggleAvatarMenu,
                     ),
                   )),
                 if (_avatarMenuOpen && entry is! _S4Users) ...[
@@ -1924,8 +2336,9 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                       onDismiss: () => setState(() => _avatarMenuOpen = false),
                     ),
                   ),
-                  Positioned(right: scale.rem(1.5), top: scale.rem(4.0), child: FocusScope(
-                    node: _s4MenuScope,
+                  Positioned(right: scale.rem(1.5), top: scale.rem(4.0), child: EvFocusFence(
+                    scopeNode: _s4MenuScope,
+                    onDismiss: () => setState(() => _avatarMenuOpen = false),
                     child: EvAvatarMenu(
                       logic: _shellLogic,
                       themeMode: _prefs.theme,

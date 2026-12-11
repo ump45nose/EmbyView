@@ -295,7 +295,6 @@ class _EvCommandPaletteOverlayState extends State<EvCommandPaletteOverlay>
   }
 
   List<_PaletteItem> _buildCommands(EvScope? scope, EvTheme theme, List<ZoneTile> zones) {
-    final nextNav = _nextNavigationStyle(_prefs.navigation);
     final nextTheme = theme.isPaper ? ThemeMode.cinema : ThemeMode.paper;
     _PaletteItem cmd(String id, String title, EvIconData icon, VoidCallback run, {String? hint, String kw = ''}) =>
         _PaletteItem(id: id, title: title, icon: icon, hint: hint, keywords: kw, run: run);
@@ -306,9 +305,6 @@ class _EvCommandPaletteOverlayState extends State<EvCommandPaletteOverlay>
       cmd('cmd_add_zone', '添加分区', EvIcons.zones, hint: '分区',
         kw: '添加分区 分区 管理 tianjiafenqu fenqu tjfq fq zone add',
         _closeThen(widget.onAddZone ?? scope?.shell.onManageZones)),
-      cmd('cmd_nav', '导航样式改为「${_navLabel(nextNav)}」', EvIcons.grid, hint: '外观',
-        kw: '导航样式 顶栏 导航 外观 图标 文字 daohangyangshi daohang dhys dh nav',
-        _closeThen(() { if (scope != null) unawaited(scope.services.preferences.update(scope.services.preferences.current.copyWith(navigation: nextNav))); })),
       cmd('cmd_search', '搜索片库', EvIcons.search,
         hint: _prefs.shortcuts.keycapSpecFor(ShortcutAction.openSearch).isEmpty
             ? null
@@ -533,13 +529,6 @@ class _PaletteItem {
   final VoidCallback run;
   bool matches(String q) => title.toLowerCase().contains(q) || keywords.toLowerCase().contains(q) || (hint?.toLowerCase().contains(q) ?? false);
 }
-
-NavigationStyle _nextNavigationStyle(NavigationStyle c) =>
-    c == NavigationStyle.icon ? NavigationStyle.iconAndText : c == NavigationStyle.iconAndText ? NavigationStyle.text : NavigationStyle.icon;
-
-String _navLabel(NavigationStyle s) => switch (s) {
-  NavigationStyle.icon => '图标', NavigationStyle.iconAndText => '图标 + 文字', NavigationStyle.text => '文字',
-};
 
 String _zoneKeywords(ZoneTile z) => switch (z.id.toLowerCase()) {
   'anime' => 'fanju fj 番剧', 'movie' || 'movies' => 'dianying dy 电影',

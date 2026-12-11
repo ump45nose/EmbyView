@@ -25,6 +25,7 @@ class EvFocusRoot extends StatefulWidget {
     this.onPrevZone,
     this.onNextZone,
     this.onMenu,
+    this.onLeftEdge,
     this.isHeroContext,
     required this.child,
   });
@@ -37,6 +38,7 @@ class EvFocusRoot extends StatefulWidget {
   final VoidCallback? onPrevZone;
   final VoidCallback? onNextZone;
   final VoidCallback? onMenu;
+  final VoidCallback? onLeftEdge;
   final EvHeroContextPredicate? isHeroContext;
   final Widget child;
 
@@ -122,6 +124,7 @@ class _EvFocusRootState extends State<EvFocusRoot> {
     final actions = <Type, Action<Intent>>{
       DirectionalFocusIntent: EvSpatialFocusAction(
         isHeroContext: widget.isHeroContext,
+        onLeftEdge: widget.onLeftEdge,
       ),
       if (widget.onBack != null)
         EvBackIntent: CallbackAction<EvBackIntent>(

@@ -320,10 +320,10 @@ void main() {
         final accounts = _FakeAccounts();
         final openedDetails = <String>[];
         final shell = EvShellController(
-          initial: EvWallDestination(_defaultQuery(), title: '电影'),
+          initial: const EvHomeDestination(),
           zones: const [ZoneTile(id: 'movie', name: '电影', iconKey: 'nav_movie', colorSlot: 1, total: 150, unit: '部')],
           onOpenDetail: openedDetails.add,
-        );
+        )..openWall(_defaultQuery(), title: '电影');
         final scrollController = ScrollController();
         addTearDown(() async {
           scrollController.dispose();

@@ -348,11 +348,13 @@ class EvSpatialFocusAction extends Action<DirectionalFocusIntent> {
     this.fallbackScope,
     this.initialFocusResolver,
     this.isHeroContext,
+    this.onLeftEdge,
   });
 
   final FocusScopeNode? fallbackScope;
   final EvInitialFocusResolver? initialFocusResolver;
   final EvHeroContextPredicate? isHeroContext;
+  final VoidCallback? onLeftEdge;
 
   @override
   bool isEnabled(DirectionalFocusIntent intent) {
@@ -389,12 +391,15 @@ class EvSpatialFocusAction extends Action<DirectionalFocusIntent> {
       target?.requestFocus();
       return;
     }
-    EvSpatialTraversalPolicy.moveFrom(
+    final moved = EvSpatialTraversalPolicy.moveFrom(
       p,
       p.enclosingScope ?? rootScope,
       intent.direction,
       isHeroContext: isHeroContext,
     );
+    if (!moved && intent.direction == TraversalDirection.left) {
+      onLeftEdge?.call();
+    }
   }
 }
 

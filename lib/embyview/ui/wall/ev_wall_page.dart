@@ -81,6 +81,7 @@ class _EvWallPageState extends State<EvWallPage> {
   final GlobalKey _headerKey = GlobalKey();
   final GlobalKey _sortButtonKey = GlobalKey();
   final GlobalKey _filterButtonKey = GlobalKey();
+  final FocusNode _sortFocusNode = FocusNode(debugLabel: 'ev_wall_sort_focus');
   late ScrollController _scrollController;
   late bool _ownsScrollController;
 
@@ -185,6 +186,8 @@ class _EvWallPageState extends State<EvWallPage> {
     }
     _scope = scope;
     scope.shell.onClosePagePopover = _closePopoverIfOpen;
+    scope.shell.onCheckWallAtTop = _isWallAtTop;
+    scope.shell.onScrollWallToTop = _scrollWallToTop;
     if (!identical(_guardedStage, scope.stage)) {
       _guardedStage?.removeListener(_enforceAmbientStage);
       _guardedStage = scope.stage;
@@ -244,11 +247,38 @@ class _EvWallPageState extends State<EvWallPage> {
     }
   }
 
+  bool _isWallAtTop() => !_scrollController.hasClients || _scrollController.offset <= 400.0;
+
+  void _scrollWallToTop() {
+    if (!mounted) return;
+    if (_scrollController.hasClients && _scrollController.offset > 0) {
+      unawaited(
+        _scrollController.animateTo(
+          0.0,
+          duration: EvDurations.medium,
+          curve: EvCurves.out,
+        ),
+      );
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _sortFocusNode.canRequestFocus) {
+        _sortFocusNode.requestFocus();
+      }
+    });
+  }
+
   @override
   void dispose() {
     if (_scope != null && identical(_scope!.shell.onClosePagePopover, _closePopoverIfOpen)) {
       _scope!.shell.onClosePagePopover = null;
     }
+    if (_scope != null && identical(_scope!.shell.onCheckWallAtTop, _isWallAtTop)) {
+      _scope!.shell.onCheckWallAtTop = null;
+    }
+    if (_scope != null && identical(_scope!.shell.onScrollWallToTop, _scrollWallToTop)) {
+      _scope!.shell.onScrollWallToTop = null;
+    }
+    _sortFocusNode.dispose();
     _guardedStage?.removeListener(_enforceAmbientStage);
     _guardedStage = null;
     _logic?.removeListener(_onLogicChanged);
@@ -295,10 +325,12 @@ class _EvWallPageState extends State<EvWallPage> {
   void _syncShellChrome() {
     final scope = _scope, logic = _logic;
     if (scope == null || logic == null || !mounted) return;
+    if (scope.shell.current is! EvWallDestination) return;
     final count = activeWallFilterCount(logic.state.query);
     _lastChromeFilterCount = count;
+    final hasPrevious = scope.shell.canPop || (Navigator.maybeOf(context)?.canPop() ?? false);
     scope.shell.updateChrome(
-      showBack: true,
+      showBack: hasPrevious,
       clearTitlePlate: true,
       rightActions: [
         _EvChromeFilterAction(
@@ -328,6 +360,7 @@ class _EvWallPageState extends State<EvWallPage> {
     if (logic == null || sameWallQuery(logic.state.query, next)) return;
     _prepareQueryChange();
     unawaited(logic.applyQuery(next));
+    _scope?.shell.navLogic?.updateWallQuery(next, title: widget.title);
     if (deferChrome) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _syncShellChrome();
@@ -796,6 +829,7 @@ class _EvWallPageState extends State<EvWallPage> {
               key: _sortButtonKey,
               child: _EvWallToolButton(
                 key: const Key('ev_wall_sort_button'),
+                focusNode: _sortFocusNode,
                 icon: evWallSortIcon(query.sort),
                 label: _sortLabel(state),
                 active: _openPopover == _WallPopover.sort,
@@ -1146,6 +1180,7 @@ class _EvWallToolButton extends StatefulWidget {
     this.badgeCount = 0,
     this.active = false,
     this.animateContent = false,
+    this.focusNode,
     required this.onTap,
   });
   final EvIconData icon;
@@ -1154,6 +1189,7 @@ class _EvWallToolButton extends StatefulWidget {
   final int badgeCount;
   final bool active;
   final bool animateContent;
+  final FocusNode? focusNode;
   final VoidCallback onTap;
 
   @override
@@ -1185,6 +1221,7 @@ class _EvWallToolButtonState extends State<_EvWallToolButton> {
     return Semantics(
       button: true, focused: _focused, selected: widget.active, label: widget.label,
       child: Focus(
+        focusNode: widget.focusNode,
         onFocusChange: (v) => setState(() => _focused = v),
         onKeyEvent: (_, e) {
           if (!evIsActivateKey(e)) return KeyEventResult.ignored;

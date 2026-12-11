@@ -865,15 +865,6 @@ class EvLookSettingsPane extends StatelessWidget {
             ),
           ),
         ]),
-      EvSettingsGroup(title: '顶栏导航', children: [
-        EvSettingsRow(title: '导航样式', subtitle: '图标：平时只显示图标，当前页展开名称，悬停显示提示',
-          trailing: EvSegmentedControl<NavigationStyle>(value: prefs.navigation, onChanged: (v) => onUpdatePrefs(prefs.copyWith(navigation: v)),
-            options: const [
-              EvSegmentOption(key: Key('ev_nav_style_icon'), value: NavigationStyle.icon, label: '图标'),
-              EvSegmentOption(key: Key('ev_nav_style_iconAndText'), value: NavigationStyle.iconAndText, label: '图标 + 文字'),
-              EvSegmentOption(key: Key('ev_nav_style_text'), value: NavigationStyle.text, label: '文字'),
-            ])),
-      ]),
       EvSettingsGroup(title: '首页', children: [
         EvSettingsRow(title: '番剧、剧集两排的顺序', subtitle: '默认最近添加，新番和新剧一入库就排在最前',
           trailing: EvSegmentedControl<ShelfSort>(value: prefs.seriesSort, onChanged: (v) => onUpdatePrefs(prefs.copyWith(seriesSort: v)),

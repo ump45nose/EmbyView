@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/home/home_logic.dart';
+import 'package:moonfin/embyview/logic/shell/nav_logic.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 import 'package:moonfin/embyview/ui/shell/ev_notice_capsule.dart';
 import 'package:moonfin/embyview/ui/shell/ev_player.dart';
@@ -100,6 +101,7 @@ class EvShellController extends ChangeNotifier {
     this.onOpenPerson,
     this.onOpenWall,
     this.onOpenSearch,
+    this.onOpenDownloads,
     this.onOpenSettings,
     this.onOpenPlaySettings,
     this.onOpenAbout,
@@ -143,7 +145,17 @@ class EvShellController extends ChangeNotifier {
   ValueChanged<String>? onOpenCollection;
   void Function(String personId, {String? name, String? roleHint, MediaCard? sourceItem})? onOpenPerson;
   void Function(WallQuery query, {String? title})? onOpenWall;
-  VoidCallback? onOpenSearch, onOpenSettings, onOpenPlaySettings, onOpenAbout, onOpenServerSettings;
+  VoidCallback? onOpenSearch, onOpenDownloads, onOpenSettings, onOpenPlaySettings, onOpenAbout, onOpenServerSettings;
+
+  /// Shared navigation rules instance owned by the active shell host.
+  NavLogic? navLogic;
+
+  /// Active wall page hooks for U2 (scroll to top before popping).
+  bool Function()? onCheckWallAtTop;
+  VoidCallback? onScrollWallToTop;
+
+  /// Active page hook for jumping from top-right 3 buttons (↓) to primary play button.
+  bool Function()? onFocusPrimaryAction;
 
   /// Routes collection cards to the collection page when registered, else detail.
   void openCard(MediaCard card) {
@@ -234,6 +246,21 @@ class EvShellController extends ChangeNotifier {
     final dest = EvWallDestination(query, title: title);
     if (current == dest) return;
     _stack.add(dest); _resetChrome(); notifyListeners();
+  }
+
+  /// Replaces the shell's destination stack (used when [NavLogic] drives
+  /// channel switches, panel walls, and LB/RB adjacent-zone steps).
+  void replaceStack(List<EvShellDestination> destinations) {
+    if (destinations.isEmpty) return;
+    if (_stack.length == destinations.length &&
+        Iterable.generate(_stack.length).every((i) => _stack[i] == destinations[i])) {
+      return;
+    }
+    _stack
+      ..clear()
+      ..addAll(destinations);
+    _resetChrome();
+    notifyListeners();
   }
 
   bool pop() {
