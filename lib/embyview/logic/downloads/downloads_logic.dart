@@ -230,17 +230,16 @@ class DownloadsLogic extends ChangeNotifier
     for (final id in _policyIds.difference(activeIds)) {
       service.phoneWifiRequired.remove(id);
       transfer.clearWifiPolicy(id);
+      service.setPhoneNetworkBlocked(id, false);
     }
     _policyIds
       ..clear()
       ..addAll(activeIds);
     for (final id in activeIds) {
       final needsWifi = wifiOnly || service.phoneWifiRequired.contains(id);
-      transfer.setWifiPolicy(
-        id,
-        needsWifi: needsWifi,
-        blocked: needsWifi && _kind != PhoneNetworkKind.wifi,
-      );
+      final blocked = offline || needsWifi && _kind != PhoneNetworkKind.wifi;
+      transfer.setWifiPolicy(id, needsWifi: needsWifi, blocked: blocked);
+      service.setPhoneNetworkBlocked(id, blocked);
     }
     unawaited(refresh());
     unawaited(_drain());
@@ -497,6 +496,7 @@ class DownloadsLogic extends ChangeNotifier
             service.phoneWifiRequired.remove(row.itemId);
             _policyIds.remove(row.itemId);
             transfer.clearWifiPolicy(row.itemId);
+            service.setPhoneNetworkBlocked(row.itemId, false);
             if (!_closed) _changed();
           }),
         );
@@ -570,6 +570,7 @@ class DownloadsLogic extends ChangeNotifier
       service.phoneWifiRequired.remove(id);
       _policyIds.remove(id);
       transfer.clearWifiPolicy(id);
+      service.setPhoneNetworkBlocked(id, false);
       _deleting.remove(id);
     }
   }

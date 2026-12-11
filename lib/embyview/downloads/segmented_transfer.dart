@@ -40,6 +40,19 @@ typedef PartDownload = Future<void> Function(
   PartProgress onProgress,
 );
 
+// The native completion callback precedes its database cleanup. A policy
+// change during that cleanup must not turn a complete segment into a cancel.
+class _SegmentCancelToken extends CancelToken {
+  bool complete = false;
+  bool receivedAllBytes = false;
+
+  @override
+  void cancel([Object? reason]) {
+    if ((complete || receivedAllBytes) && reason == 'paused') return;
+    super.cancel(reason);
+  }
+}
+
 /// Owns the checkpoint files, not the network engine. Each byte-range is
 /// downloaded by background_downloader; only verified segments are committed.
 class SegmentedTransfer {
@@ -69,6 +82,8 @@ class SegmentedTransfer {
   // A replacement session can recover while a previous Dart owner is
   // still assembling. These private paths are not plugin records.
   static final _activeTemps = <String>{};
+  static bool hasActiveWriter(String path) =>
+      _activeTemps.contains(p.normalize(path));
 
   static Directory partsFor(String path) => Directory('$path.embyview-parts');
   static String _attemptId() =>
@@ -232,7 +247,14 @@ class SegmentedTransfer {
       await downloader.downloadBatch(
         [task],
         taskStatusCallback: (event) {
-          if (event.status.isFinalState) update = event;
+          if (event.status.isFinalState) {
+            update = event;
+            active = false;
+            if (event.status == bgd.TaskStatus.complete &&
+                cancelToken is _SegmentCancelToken) {
+              cancelToken.complete = true;
+            }
+          }
           if (cancelToken.isCancelled && !event.status.isFinalState)
             unawaited(cancel());
         },
@@ -282,6 +304,7 @@ class SegmentedTransfer {
     required SegmentProgress onProgress,
     bool Function()? wifiRequired,
     Future<void> Function()? waitUntilResumed,
+    Future<void> Function()? waitUntilAssemblyAllowed,
     Stream<void>? pauseEvents,
     bool Function()? isPaused,
     PublishDownloadFile? publish,
@@ -331,7 +354,7 @@ class SegmentedTransfer {
         final pending = File(
           p.join(parts.path, '$start.${_attemptId()}.pending'),
         );
-        final partToken = CancelToken();
+        final partToken = _SegmentCancelToken();
         unawaited(
           cancelToken.whenCancel.then((e) => partToken.cancel(e.error)),
         );
@@ -362,6 +385,9 @@ class SegmentedTransfer {
               wifiRequired?.call() ?? wifiOnly,
               (received, rate) {
                 if (partToken.isCancelled) return;
+                // Let a fully received range flush and validate. Progress is
+                // not proof of success: size and HTTP range are still checked.
+                if (received >= length) partToken.receivedAllBytes = true;
                 final completed = start + received.clamp(0, length);
                 onProgress(completed, total, bytesPerSecond: rate);
                 if (completed - lastLog >= 16 * 1024 * 1024) {
@@ -378,6 +404,7 @@ class SegmentedTransfer {
             work.then<void>(
               (_) async {
                 settled = true;
+                partToken.complete = true;
                 if (partToken.isCancelled) {
                   _activeTemps.remove(p.normalize(pending.path));
                   await _removeTemp(pending);
@@ -437,19 +464,19 @@ class SegmentedTransfer {
         await for (final chunk in File(
           p.join(parts.path, '$start.part'),
         ).openRead()) {
-          await waitUntilResumed?.call();
+          await (waitUntilAssemblyAllowed ?? waitUntilResumed)?.call();
           checkCancel();
           await writeChunk(output, chunk);
         }
       }
-      await waitUntilResumed?.call();
+      await (waitUntilAssemblyAllowed ?? waitUntilResumed)?.call();
       checkCancel();
       await output.flush();
       await output.close();
       output = null;
       if (await draft.length() != total)
         throw StateError('Download size mismatch');
-      await waitUntilResumed?.call();
+      await (waitUntilAssemblyAllowed ?? waitUntilResumed)?.call();
       checkCancel();
       if (publish == null) {
         draft.renameSync(destination.path);

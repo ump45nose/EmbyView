@@ -1,0 +1,181 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
+import 'package:moonfin/data/models/aggregated_item.dart';
+import 'package:moonfin/embyview/downloads/download_source.dart';
+import 'package:moonfin/embyview/downloads/phone_transfer_hook.dart';
+import 'package:moonfin/embyview/downloads/segmented_transfer.dart';
+import 'package:moonfin/embyview/subtitles/store/media_directory_paths.dart';
+import 'package:moonfin/embyview/subtitles/subtitle_service.dart';
+import 'package:playback_core/playback_core.dart';
+
+class _Resolver extends Mock implements PhoneDownloadSourceResolver {}
+
+class _Subtitles extends Mock implements AccountSubtitles {}
+
+void main() {
+  late Directory root;
+  late PhoneTransferHook hook;
+  late HttpServer server;
+  late StreamResolutionResult address;
+  final item = AggregatedItem(
+    id: 'ep',
+    serverId: 's',
+    rawData: const {'Type': 'Movie'},
+  );
+
+  setUp(() async {
+    root = await Directory.current.createTemp('.phone-policy-');
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      request.response.statusCode = 206;
+      request.response.headers.set('content-range', 'bytes 0-0/12');
+      request.response.add([0]);
+      await request.response.close();
+    });
+    address = StreamResolutionResult(
+      streamUrl: 'http://127.0.0.1:${server.port}/media',
+      mediaSourceId: 'source',
+      playMethod: StreamPlayMethod.directPlay,
+    );
+  });
+  tearDown(() async {
+    hook.dispose();
+    await server.close(force: true);
+    await root.delete(recursive: true);
+  });
+
+  Future<PhoneTransferPlan> prepare(SegmentedTransfer transfer) async {
+    final resolver = _Resolver(), subtitles = _Subtitles();
+    when(
+      () => resolver.resolve(any(), mediaSourceId: any(named: 'mediaSourceId')),
+    ).thenAnswer((_) async => address);
+    when(() => subtitles.library).thenThrow(folderUnavailable);
+    hook = PhoneTransferHook(
+      resolver: resolver,
+      subtitles: subtitles,
+      isAnime: (_) => false,
+      segmentedTransfer: transfer,
+    );
+    return (await hook.prepare(item, null))!;
+  }
+
+  for (final needsWifi in [false, true]) {
+    test(
+      'network pause keeps checkpoints and resumes ranges, Wi-Fi only=$needsWifi',
+      () async {
+        final entered = Completer<void>(), paused = Completer<void>();
+        final ranges = <int>[];
+        final plan = await prepare(
+          SegmentedTransfer(
+            partBytes: 4,
+            downloadPart:
+                (_, file, start, end, total, token, wifi, report) async {
+                  expect(wifi, needsWifi);
+                  ranges.add(start);
+                  if (start == 4 && ranges.length == 2) {
+                    await file.writeAsBytes([4]);
+                    report(1, 100);
+                    entered.complete();
+                    throw await token.whenCancel;
+                  }
+                  await file.writeAsBytes(
+                    List.generate(end - start + 1, (i) => start + i),
+                  );
+                },
+          ),
+        );
+        hook.setWifiPolicy('ep', needsWifi: needsWifi, blocked: false);
+        final file = File('${root.path}/video');
+        final run = plan.transfer(file.path, CancelToken(), () => needsWifi, (
+          received,
+          total, {
+          bytesPerSecond,
+        }) {
+          if (received == 4 && bytesPerSecond == 0) paused.complete();
+        });
+        await entered.future;
+        // needsWifi=false models airplane mode; true models Wi-Fi -> cellular.
+        hook.setWifiPolicy('ep', needsWifi: needsWifi, blocked: true);
+        await paused.future;
+        expect(await SegmentedTransfer.committedBytes(file.path), 4);
+        expect(ranges, [0, 4]);
+        expect(await file.exists(), false);
+        hook.setWifiPolicy('ep', needsWifi: needsWifi, blocked: false);
+        await run;
+        expect(ranges, [0, 4, 4, 8]);
+        expect(await file.readAsBytes(), List.generate(12, (i) => i));
+      },
+    );
+  }
+
+  for (final timing in [
+    'before completion callback',
+    'assembly',
+    'publishing file',
+    'after completion',
+  ]) {
+    test(
+      'disconnect $timing permits local finalization without redownloading',
+      () async {
+        final entered = Completer<void>(), release = Completer<void>();
+        var downloads = 0;
+        final plan = await prepare(
+          SegmentedTransfer(
+            partBytes: 4,
+            downloadPart:
+                (_, file, start, end, total, token, wifi, report) async {
+                  downloads++;
+                  await file.writeAsBytes(
+                    List.generate(end - start + 1, (i) => start + i),
+                  );
+                  if (timing == 'before completion callback' &&
+                      end == total - 1) {
+                    report(4, 100);
+                    entered.complete();
+                    await release.future;
+                    expect(token.isCancelled, false);
+                  }
+                },
+            writeChunk: (out, bytes) async {
+              if (timing == 'assembly' && !entered.isCompleted) {
+                entered.complete();
+                await release.future;
+              }
+              await out.writeFrom(bytes);
+            },
+          ),
+        );
+        hook.setWifiPolicy('ep', needsWifi: true, blocked: false);
+        final file = File('${root.path}/video');
+        final run = plan.transfer(
+          file.path,
+          CancelToken(),
+          () => true,
+          (_, _, {bytesPerSecond}) {},
+          publish: (draft, target) async {
+            if (timing == 'publishing file' && target.path == file.path) {
+              entered.complete();
+              await release.future;
+            }
+            draft.renameSync(target.path);
+            return true;
+          },
+        );
+        if (timing == 'after completion') {
+          await run;
+        } else {
+          await entered.future;
+        }
+        hook.setWifiPolicy('ep', needsWifi: true, blocked: true);
+        if (!release.isCompleted) release.complete();
+        await run.timeout(const Duration(seconds: 3));
+        expect(downloads, 3);
+        expect(await file.readAsBytes(), List.generate(12, (i) => i));
+      },
+    );
+  }
+}

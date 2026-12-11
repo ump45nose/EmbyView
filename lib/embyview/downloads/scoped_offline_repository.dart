@@ -564,17 +564,24 @@ class PhoneOfflineRepository extends OfflineRepository {
     int status, {
     double? progress,
     String? error,
-  }) => _write(
-    itemId,
-    DownloadedItemsCompanion(
-      downloadStatus: Value(status),
-      downloadProgress: progress == null
-          ? const Value.absent()
-          : Value(progress),
-      errorMessage: Value(error),
-      downloadedAt: status == 2 ? Value(DateTime.now()) : const Value.absent(),
-    ),
-  );
+  }) => mutateJob(() async {
+    // A delayed progress callback belongs to this generation, but must not
+    // put an already completed row back into the recoverable download queue.
+    if (status == 1 && (await _rawItem(itemId))?.downloadStatus == 2) return;
+    await _write(
+      itemId,
+      DownloadedItemsCompanion(
+        downloadStatus: Value(status),
+        downloadProgress: progress == null
+            ? const Value.absent()
+            : Value(progress),
+        errorMessage: Value(error),
+        downloadedAt: status == 2
+            ? Value(DateTime.now())
+            : const Value.absent(),
+      ),
+    );
+  });
 
   @override
   Future<void> setLocalFilePath(String itemId, String path, {int? fileSize}) =>

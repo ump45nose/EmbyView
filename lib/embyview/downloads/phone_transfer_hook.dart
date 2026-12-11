@@ -145,6 +145,11 @@ class PhoneTransferHook {
           await (_paused[item.id] ?? _wifiBlocked[item.id])!.future;
         }
       },
+      waitUntilAssemblyAllowed: () async {
+        while (_paused.containsKey(item.id)) {
+          await _paused[item.id]!.future;
+        }
+      },
     );
   }
 }
@@ -162,6 +167,7 @@ class PhoneTransferPlan {
     required this.waitUntilResumed,
     required this.pauseEvents,
     required this.isPaused,
+    this.waitUntilAssemblyAllowed,
   });
   final String itemId;
   final String mediaSourceId;
@@ -174,6 +180,7 @@ class PhoneTransferPlan {
   final Future<void> Function() waitUntilResumed;
   final Stream<void> pauseEvents;
   final bool Function() isPaused;
+  final Future<void> Function()? waitUntilAssemblyAllowed;
   int get sizeBytes => total + subtitles.sizeBytes;
 
   Map<String, dynamic> metadata(Map<String, dynamic> raw) => {
@@ -205,6 +212,10 @@ class PhoneTransferPlan {
       isPaused: isPaused,
       waitUntilResumed: () => Future.any([
         waitUntilResumed(),
+        cancelToken.whenCancel.then<void>((e) => throw e),
+      ]),
+      waitUntilAssemblyAllowed: () => Future.any([
+        (waitUntilAssemblyAllowed ?? waitUntilResumed)(),
         cancelToken.whenCancel.then<void>((e) => throw e),
       ]),
     );
