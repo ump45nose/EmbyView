@@ -1379,21 +1379,32 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
   void _resetHeroStage() => _runtime.stage..setMode(EvStageMode.hero)..setScrollProgress(0.0)..setVeilLifted(false)..clearPreviewBackdrop()..setAmbientColor(null);
   void _focusStageFourLater() => WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && _s4Stack.isNotEmpty && !_s4Scope.hasFocus) _s4Scope.requestFocus(); });
 
+  static bool _isAliveFocusable(FocusNode? target) {
+    if (target == null || !target.canRequestFocus) return false;
+    final ctx = target.context;
+    if (ctx == null || !ctx.mounted) return false;
+    if (target is FocusScopeNode && target.traversalDescendants.isEmpty) {
+      return false;
+    }
+    return true;
+  }
+
   void _restoreFocusLater(FocusNode? target, {required bool backToShell}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      final alive = _isAliveFocusable(target);
       if (backToShell) {
         if (_s4Stack.isNotEmpty) return;
-        if (target != null && target.context != null && target.canRequestFocus) {
-          target.requestFocus();
+        if (alive) {
+          target!.requestFocus();
         } else if (_shellScope.canRequestFocus && !_shellScope.hasFocus) {
           _shellScope.requestFocus();
         }
         return;
       }
       if (_s4Stack.isEmpty) return;
-      if (target != null && target.context != null && target.canRequestFocus) {
-        target.requestFocus();
+      if (alive) {
+        target!.requestFocus();
       } else if (!_s4Scope.hasFocus) {
         _s4Scope.requestFocus();
       }

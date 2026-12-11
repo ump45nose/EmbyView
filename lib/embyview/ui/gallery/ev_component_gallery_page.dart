@@ -317,14 +317,14 @@ class _EvComponentGalleryPageState extends State<EvComponentGalleryPage> {
           if (widget.focusDemoOnly) ...[
             Text(
               '焦点与浮层',
-              style: t.displayStyle(s.rem(2.75), color: t.ink),
+              style: t.displayStyle(s.font(2.75), color: t.ink),
             ),
             SizedBox(height: s.rem(0.75)),
             _buildFocusDemoSection(context),
           ] else ...[
             Text(
               '组件',
-              style: t.displayStyle(s.rem(2.75), color: t.ink),
+              style: t.displayStyle(s.font(2.75), color: t.ink),
             ),
             SizedBox(height: s.rem(0.75)),
             ConstrainedBox(

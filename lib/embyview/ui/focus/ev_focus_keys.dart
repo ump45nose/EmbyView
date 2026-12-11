@@ -177,8 +177,8 @@ abstract final class EvKeyMapper {
 
   static bool isTextInputFocused() {
     final ctx = FocusManager.instance.primaryFocus?.context;
-    return ctx != null &&
-        (ctx.widget is EditableText ||
-            ctx.findAncestorWidgetOfExactType<EditableText>() != null);
+    if (ctx == null || !ctx.mounted) return false;
+    return ctx.widget is EditableText ||
+        ctx.findAncestorWidgetOfExactType<EditableText>() != null;
   }
 }

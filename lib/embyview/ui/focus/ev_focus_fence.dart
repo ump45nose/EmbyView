@@ -140,11 +140,13 @@ class _EvFocusFenceState extends State<EvFocusFence> {
     _restored = true;
     final target = _previousFocus;
     if (target == null) return;
-    if (target.canRequestFocus && target.context != null) {
+    final ctx = target.context;
+    if (target.canRequestFocus && ctx != null && ctx.mounted) {
       target.requestFocus();
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (target.canRequestFocus && target.context != null) {
+        final nextCtx = target.context;
+        if (target.canRequestFocus && nextCtx != null && nextCtx.mounted) {
           target.requestFocus();
         }
       });

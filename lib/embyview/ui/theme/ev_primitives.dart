@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart' hide ThemeMode;
@@ -184,7 +183,7 @@ class _EvButtonState extends State<EvButton> {
     final highlighted = _isHighlighted(EvFocusModality.isKeyboardMode(context));
     final height = scale.rem(widget.small ? 2.375 : 3.25);
     final hPad = widget.round ? 0.0 : scale.rem(widget.small ? 1.0625 : 1.625);
-    final fontSize = scale.rem(widget.small ? 0.9375 : 1.0625);
+    final fontSize = scale.font(widget.small ? 0.9375 : 1.0625);
     final radius = BorderRadius.circular(theme.isPaper ? scale.rem(0.625) : 999.0);
     final isPrimary = widget.variant == EvButtonVariant.primary;
     final useCinemaGlass = !isPrimary && widget.glass && !theme.isPaper;
@@ -384,7 +383,7 @@ class EvScoreBadge extends StatelessWidget {
           Text(
             score.toStringAsFixed(1),
             style: theme.bodyStyle(
-              math.max(scale.minFontSize, scale.rem(0.9375)),
+              scale.font(0.9375),
               fontWeight: FontWeight.w700, color: theme.ink,
             ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
           ),
@@ -427,7 +426,9 @@ class EvQualityBadge extends StatelessWidget {
               width: 1.25,
             ),
           );
-    final fontSize = scale.rem(isSrc ? 0.8125 : 0.75);
+    final fontSize = scale.isBig
+        ? scale.fontAux
+        : scale.rem(isSrc ? 0.8125 : 0.75);
     return DecoratedBox(
       decoration: decoration,
       child: SizedBox(

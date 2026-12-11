@@ -320,7 +320,7 @@ class EvMenuChannel {
 /// Returns `true` when the primary focus is inside an [EditableText] field.
 bool evIsTextInputFocused() {
   final ctx = FocusManager.instance.primaryFocus?.context;
-  if (ctx == null) return false;
+  if (ctx == null || !ctx.mounted) return false;
   if (ctx.widget is EditableText) return true;
   return ctx.findAncestorWidgetOfExactType<EditableText>() != null;
 }

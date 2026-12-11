@@ -1,5 +1,7 @@
 import 'package:flutter/gestures.dart';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart' hide ThemeMode;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
@@ -280,10 +282,12 @@ void main() {
         tester.view.resetDevicePixelRatio();
       });
 
+      final sidebarPlay = FocusNode(debugLabel: 'sidebar_play');
       final cinemaCard = FocusNode(debugLabel: 'cinema_card');
       final middleRowCtrl = FocusNode(debugLabel: 'middle_row_ctrl');
       final bottomRowBtn = FocusNode(debugLabel: 'bottom_row_btn');
       addTearDown(() {
+        sidebarPlay.dispose();
         cinemaCard.dispose();
         middleRowCtrl.dispose();
         bottomRowBtn.dispose();
@@ -293,6 +297,19 @@ void main() {
         _harness(
           child: Stack(
             children: [
+              // Side-by-side left sidebar item overlapping cinemaCard vertically
+              // (edgeGap == 0) at [72, 328, 248, 46]
+              Positioned(
+                left: 72,
+                top: 328,
+                width: 248,
+                height: 46,
+                child: EvInteractive(
+                  focusNode: sidebarPlay,
+                  onTap: () {},
+                  builder: (_, _, _) => const SizedBox.expand(),
+                ),
+              ),
               // Row 1: "影院" card at [379, 229, 233, 179]
               Positioned(
                 left: 379,
@@ -317,11 +334,11 @@ void main() {
                   builder: (_, _, _) => const SizedBox.expand(),
                 ),
               ),
-              // Row 3: "1 分钟" aligned closer in X at [450, 820, 80, 30]
+              // Row 3: "1 分钟" at real A1-0 coordinates [762, 842, 64, 30]
               Positioned(
-                left: 450,
-                top: 820,
-                width: 80,
+                left: 762,
+                top: 842,
+                width: 64,
                 height: 30,
                 child: EvInteractive(
                   focusNode: bottomRowBtn,
@@ -338,9 +355,11 @@ void main() {
       await tester.pump();
       expect(cinemaCard.hasFocus, isTrue);
 
-      // Press Down -> MUST land on middleRowCtrl, NOT skip to bottomRowBtn!
+      // Press Down -> MUST land on middleRowCtrl, NOT sideways to sidebarPlay
+      // and NOT skip to bottomRowBtn!
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
+      expect(sidebarPlay.hasFocus, isFalse);
       expect(middleRowCtrl.hasFocus, isTrue);
 
       // Press Down again -> lands on bottomRowBtn.
@@ -627,6 +646,160 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.byKey(const Key('gallery_focus_fence')), findsNothing);
+    });
+  });
+
+  group('A1 acceptance fixes: big-screen font floor & unmounted focus guard', () {
+    testWidgets('home hero metadata row (EvQualityBadge, EvScoreBadge, EvButton) stays >= 28px at 1920w big and unchanged on desk', (
+      tester,
+    ) async {
+      List<double> collectParagraphFontSizes(RenderObject root) {
+        final sizes = <double>[];
+        void visitSpan(InlineSpan span, double inherited) {
+          final eff = span.style?.fontSize ?? inherited;
+          if (span is TextSpan) {
+            if (span.text != null && span.text!.trim().isNotEmpty) {
+              sizes.add(eff);
+            }
+            for (final child in span.children ?? const <InlineSpan>[]) {
+              visitSpan(child, eff);
+            }
+          }
+        }
+        void visit(RenderObject obj) {
+          if (obj is RenderParagraph) {
+            visitSpan(obj.text, obj.text.style?.fontSize ?? 14.0);
+          }
+          obj.visitChildren(visit);
+        }
+        visit(root);
+        return sizes;
+      }
+
+      Widget buildHeroMetaRow() => Center(
+        child: Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            const EvScoreBadge(score: 8.6),
+            const EvQualityBadge(label: '5.1'),
+            const EvQualityBadge(label: '4K'),
+            const EvQualityBadge(label: 'DV', kind: EvQualityBadgeKind.dolbyVision),
+            const EvQualityBadge(label: 'REMUX', kind: EvQualityBadgeKind.source),
+            EvButton.primary(label: '播放', onPressed: () {}),
+          ],
+        ),
+      );
+
+      // 1920x1080 big-screen: every rendered paragraph must be >= 28.0 px.
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(
+        _harness(sizeClass: EvSizeClass.big, child: buildHeroMetaRow()),
+      );
+      await tester.pump();
+
+      final bigSizes = collectParagraphFontSizes(
+        tester.renderObject(find.byType(Wrap)),
+      );
+      expect(bigSizes, isNotEmpty);
+      for (final sz in bigSizes) {
+        expect(sz, greaterThanOrEqualTo(28.0));
+      }
+
+      // 1440x900 desktop: EvQualityBadge('5.1') keeps original 12.0 px size.
+      tester.view.physicalSize = const Size(1440, 900);
+      await tester.pumpWidget(
+        _harness(sizeClass: EvSizeClass.desk, child: buildHeroMetaRow()),
+      );
+      await tester.pump();
+
+      final badgeText = tester.widget<Text>(find.text('5.1'));
+      expect(badgeText.style?.fontSize, closeTo(12.0, 0.01));
+    });
+
+    testWidgets('unmounted focus target is never restored and text-input checks stay safe', (
+      tester,
+    ) async {
+      final triggerNode = FocusNode(debugLabel: 'unmounting_trigger');
+      final fallbackNode = FocusNode(debugLabel: 'fallback_btn');
+      addTearDown(() {
+        triggerNode.dispose();
+        fallbackNode.dispose();
+      });
+
+      var showTrigger = true;
+      var fenceOpen = false;
+      late StateSetter setHostState;
+
+      await tester.pumpWidget(
+        _harness(
+          child: StatefulBuilder(
+            builder: (_, setState) {
+              setHostState = setState;
+              return Stack(
+                children: [
+                  Row(
+                    children: [
+                      if (showTrigger)
+                        EvChip(
+                          label: '临时触发钮',
+                          focusNode: triggerNode,
+                          onPressed: () {},
+                        ),
+                      EvChip(
+                        label: '常驻按钮',
+                        focusNode: fallbackNode,
+                        onPressed: () {},
+                      ),
+                    ],
+                  ),
+                  if (fenceOpen)
+                    Center(
+                      child: EvFocusFence(
+                        onDismiss: () => setState(() => fenceOpen = false),
+                        child: EvChip(label: '弹层项', onPressed: () {}),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      );
+
+      // Focus the temporary trigger, open the fence, then unmount the trigger
+      // before closing the fence.
+      triggerNode.requestFocus();
+      await tester.pump();
+      expect(triggerNode.hasFocus, isTrue);
+
+      setHostState(() => fenceOpen = true);
+      await tester.pump();
+      await tester.pump();
+
+      setHostState(() {
+        showTrigger = false;
+        fenceOpen = false;
+      });
+      await tester.pump();
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(triggerNode.hasFocus, isFalse);
+      expect(evIsTextInputFocused(), isFalse);
+      expect(EvKeyMapper.isTextInputFocused(), isFalse);
+
+      // Arrow key still recovers cleanly to the remaining mounted button.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(fallbackNode.hasFocus, isTrue);
     });
   });
 }

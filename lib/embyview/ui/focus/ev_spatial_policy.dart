@@ -43,7 +43,7 @@ bool evShouldExitTextField(
 /// Inspects the active [EditableTextState] for [node], if any.
 EditableTextState? evEditableTextStateFor(FocusNode? node) {
   final ctx = node?.context;
-  if (ctx == null) return null;
+  if (ctx == null || !ctx.mounted) return null;
   if (ctx is StatefulElement && ctx.state is EditableTextState) {
     return ctx.state as EditableTextState;
   }
@@ -138,28 +138,47 @@ class EvSpatialTraversalPolicy extends ReadingOrderTraversalPolicy {
     }
 
     // Vertical movement:
-    // 1) Collect all candidates strictly in the requested vertical direction.
-    // 2) Prefer candidates intersecting the horizontal viewport over off-screen
+    // 1) Respect sibling EvFocusGroup boundaries (left/right cross between
+    //    panels; up/down stay out of sibling groups like a settings sidebar).
+    // 2) Exclude horizontally adjacent items that overlap vertically with `cur`
+    //    but have no horizontal overlap (prevents a tall card's edgeGap == 0
+    //    from jumping sideways into a neighboring column).
+    // 3) Prefer candidates intersecting the horizontal viewport over off-screen
     //    items in horizontal carousels.
-    // 3) Identify the nearest vertical row band so intermediate visible rows
-    //    are never skipped even when horizontally offset (e.g. Settings rows).
-    // 4) Within that row band, prefer column-aligned candidates (overlapping
-    //    current X range, then smallest horizontal center delta).
-    final inViewport = <({FocusNode node, Rect rect, double edgeGap, double dy})>[];
-    final offViewport = <({FocusNode node, Rect rect, double edgeGap, double dy})>[];
+    // 4) First pick the nearest row among candidates that horizontally overlap
+    //    `cur`; only if none overlap horizontally, fall back to all vertical
+    //    candidates (e.g. a left-aligned card moving down to a right-aligned
+    //    segmented control).
+    // 5) Within that nearest row band, pick the most column-aligned candidate.
+    final curGroup = _enclosingFocusGroup(cur);
+    final inViewport = <({FocusNode node, Rect rect, double edgeGap, double dy, bool overlapsX})>[];
+    final offViewport = <({FocusNode node, Rect rect, double edgeGap, double dy, bool overlapsX})>[];
 
     for (final n in scope.traversalDescendants) {
       if (n == cur || !n.canRequestFocus || n.skipTraversal) continue;
+      final nGroup = _enclosingFocusGroup(n);
+      if (nGroup != null && nGroup != curGroup) continue;
       final b = n.rect;
       if (b.isEmpty || b.width <= 0 || b.height <= 0) continue;
       final dy = b.center.dy - ay;
       if (dy * sign <= 1.0 || dy.abs() <= math.min(a.height, b.height) * 0.45) {
         continue;
       }
+      final overlapsX = b.left <= a.right && b.right >= a.left;
+      if (!overlapsX) {
+        if (dir == TraversalDirection.down && b.top < a.bottom - 1.0) continue;
+        if (dir == TraversalDirection.up && b.bottom > a.top + 1.0) continue;
+      }
       final edgeGap = dir == TraversalDirection.down
           ? math.max(0.0, b.top - a.bottom)
           : math.max(0.0, a.top - b.bottom);
-      final entry = (node: n, rect: b, edgeGap: edgeGap, dy: dy.abs());
+      final entry = (
+        node: n,
+        rect: b,
+        edgeGap: edgeGap,
+        dy: dy.abs(),
+        overlapsX: overlapsX,
+      );
       final visibleHoriz = b.right > scopeLeft && b.left < scopeRight;
       if (visibleHoriz) {
         inViewport.add(entry);
@@ -168,8 +187,11 @@ class EvSpatialTraversalPolicy extends ReadingOrderTraversalPolicy {
       }
     }
 
-    final pool = inViewport.isNotEmpty ? inViewport : offViewport;
-    if (pool.isEmpty) return null;
+    final viewportPool = inViewport.isNotEmpty ? inViewport : offViewport;
+    if (viewportPool.isEmpty) return null;
+
+    final overlappingPool = viewportPool.where((c) => c.overlapsX).toList();
+    final pool = overlappingPool.isNotEmpty ? overlappingPool : viewportPool;
 
     var nearest = pool.first;
     for (final c in pool.skip(1)) {
@@ -197,22 +219,35 @@ class EvSpatialTraversalPolicy extends ReadingOrderTraversalPolicy {
 
     for (final c in band) {
       final b = c.rect;
-      final overlapsX = b.left <= a.right && b.right >= a.left;
       final dx = (b.center.dx - ax).abs();
       final better =
           best == null ||
-          (overlapsX && !bestOverlapsX) ||
-          (overlapsX == bestOverlapsX &&
+          (c.overlapsX && !bestOverlapsX) ||
+          (c.overlapsX == bestOverlapsX &&
               (dx < bestDx - 0.5 ||
                   ((dx - bestDx).abs() <= 0.5 && c.dy < bestDy)));
       if (better) {
         best = c.node;
-        bestOverlapsX = overlapsX;
+        bestOverlapsX = c.overlapsX;
         bestDx = dx;
         bestDy = c.dy;
       }
     }
     return best;
+  }
+
+  static Element? _enclosingFocusGroup(FocusNode node) {
+    final ctx = node.context;
+    if (ctx == null || !ctx.mounted) return null;
+    Element? found;
+    ctx.visitAncestorElements((el) {
+      if (el.widget is EvFocusGroup) {
+        found = el;
+        return false;
+      }
+      return true;
+    });
+    return found;
   }
 
   static bool moveFrom(
@@ -226,7 +261,7 @@ class EvSpatialTraversalPolicy extends ReadingOrderTraversalPolicy {
     best.requestFocus();
     final horiz =
         dir == TraversalDirection.left || dir == TraversalDirection.right;
-    if (!horiz && best.context != null) {
+    if (!horiz && best.context != null && best.context!.mounted) {
       _scrollVerticallyForFocus(
         best.context!,
         best.rect,

@@ -220,12 +220,21 @@ class _EvSearchPageState extends State<EvSearchPage> {
           Expanded(child: Stack(alignment: Alignment.centerLeft, children: [
             if (!hasText) IgnorePointer(child: Text('电影、剧集、番剧、演员', maxLines: 1, overflow: TextOverflow.ellipsis,
               style: t.bodyStyle(s.font(1.5), fontWeight: FontWeight.w500, color: t.ink3))),
-            EditableText(
-              key: const Key('ev_search_input'), controller: _controller, focusNode: _inputFocus, autofocus: true,
-              maxLines: 1, textInputAction: TextInputAction.search, onChanged: _onQueryChanged, onSubmitted: (_) => _submitNow(),
-              style: t.bodyStyle(s.font(1.5), fontWeight: FontWeight.w500, color: t.ink),
-              cursorColor: t.isPaper ? t.brand : t.ink, backgroundCursorColor: t.ink4,
-              selectionColor: (t.isPaper ? t.brand : t.accent).withValues(alpha: 0.28),
+            Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
+              onKeyEvent: (_, event) => evHandleTextFieldDirectionalKey(
+                _inputFocus,
+                event,
+                value: _controller.value,
+              ),
+              child: EditableText(
+                key: const Key('ev_search_input'), controller: _controller, focusNode: _inputFocus, autofocus: true,
+                maxLines: 1, textInputAction: TextInputAction.search, onChanged: _onQueryChanged, onSubmitted: (_) => _submitNow(),
+                style: t.bodyStyle(s.font(1.5), fontWeight: FontWeight.w500, color: t.ink),
+                cursorColor: t.isPaper ? t.brand : t.ink, backgroundCursorColor: t.ink4,
+                selectionColor: (t.isPaper ? t.brand : t.accent).withValues(alpha: 0.28),
+              ),
             ),
           ])),
           if (hasText) ...[
