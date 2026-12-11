@@ -263,13 +263,14 @@ class _Items extends Fake implements ItemsApi {
   Completer<Map<String, dynamic>>? gate;
   final metadata = <String, Map<String, dynamic>>{};
   List<Map<String, dynamic>> episodes = [];
+  bool failEpisodes = false;
   final segments = <String, Future<List<Map<String, dynamic>>>>{};
   @override
   Future<List<Map<String, dynamic>>> getMediaSegments(String itemId) async =>
       segments[itemId] ?? const [];
   @override
   Future<Map<String, dynamic>> getEpisodes(String seriesId, {String? seasonId, String? fields}) async =>
-      {'Items': episodes};
+      failEpisodes ? throw StateError('episode list unavailable') : {'Items': episodes};
 
   @override
   Future<Map<String, dynamic>> getItems({
@@ -473,8 +474,109 @@ class _RecordingDiagnosticsLog extends EvDiagnosticsLog {
   }
 }
 
+class _AdjacentData extends Fake implements EmbyViewData, AdjacentEpisodeSource {
+  final calls = <String>[];
+  final results = <String, Future<AdjacentEpisodes>>{};
+  @override
+  Future<AdjacentEpisodes> adjacentEpisodes(String episodeId) {
+    calls.add(episodeId);
+    return results[episodeId] ?? Future.value(AdjacentEpisodes(current:
+      MediaCard(id: episodeId, kind: MediaKind.episode, title: episodeId, seriesId: 'series')));
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  group('A4-1 server next episode supplements the queue', () {
+    const first = MediaCard(id: 'first', kind: MediaKind.episode, title: 'First',
+      seriesId: 'series', seasonNumber: 1, episodeNumber: 10);
+    const next = MediaCard(id: 'next', kind: MediaKind.episode, title: 'Next',
+      seriesId: 'series', seasonNumber: 2, episodeNumber: 1);
+    late _Backend backend;
+    late _Client client;
+    late _Native native;
+    late PlaybackManager manager;
+    late _AdjacentData data;
+    late MoonfinPlaybackAdapter adapter;
+    setUp(() {
+      backend = _Backend()..emitPositions = true;
+      client = _Client();
+      manager = PlaybackManager()..setBackend(backend);
+      native = _Native(backend);
+      data = _AdjacentData();
+      for (final c in [first, next]) {
+        client.itemsApi.metadata[c.id] = {'Type': 'Episode', 'SeriesId': 'series',
+          'ParentIndexNumber': c.seasonNumber, 'IndexNumber': c.episodeNumber};
+      }
+      adapter = MoonfinPlaybackAdapter(manager: manager, client: client, native: native,
+        audioInput: _Audio(), data: data, redirectCache: PlaybackRedirectCache(
+          request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.test/video'))));
+    });
+    tearDown(() async { await adapter.dispose(); await native.events.close(); manager.dispose(); });
+
+    test('a normal queued next requires no adjacency request', () async {
+      client.itemsApi.episodes = [
+        {'Id':'first', 'Type':'Episode', 'SeriesId':'series'},
+        {'Id':'next', 'Type':'Episode', 'SeriesId':'series'},
+      ];
+      final session=adapter.open(const PlayTarget(itemId:'first',seriesId:'series'));
+      await pumpEventQueue(times:30);
+      expect(session.snapshot.nextEpisode?.id,'next');
+      expect(data.calls,isEmpty);
+    });
+
+    for (final finished in [false, true]) {
+      test('failed full queue supplements cross-season next and preserves reporting finished=$finished', () async {
+        client.itemsApi.failEpisodes=true;
+        data.results['first']=Future.value(const AdjacentEpisodes(current:first,next:next));
+        final session=adapter.open(const PlayTarget(itemId:'first',seriesId:'series'));
+        await pumpEventQueue(times:30);
+        expect(manager.queueService.length,1);
+        expect(session.snapshot.nextEpisode?.seasonNumber,2);
+        expect(data.calls,['first']);
+        await session.seek(const Duration(seconds:42));
+        await Future.wait([session.playNext(finishCurrent:finished), session.playNext(finishCurrent:finished)]);
+        await pumpEventQueue(times:30);
+        expect(session.snapshot.target.itemId,'next');
+        expect(client.playbackApi.starts.map((s)=>s['ItemId']),['first','next']);
+        expect(client.playbackApi.stops,hasLength(1));
+        expect(client.playbackApi.stops.single['ItemId'],'first');
+        expect(client.playbackApi.stops.single['PositionTicks'],finished ? 18000000000 : 420000000);
+        expect(backend.urls,hasLength(2));
+        expect(session.snapshot.nextEpisode,isNull);
+      });
+    }
+
+    test('last episode has no next and next action does not seek to the end', () async {
+      data.results['first']=Future.value(const AdjacentEpisodes(current:first));
+      final session=adapter.open(const PlayTarget(itemId:'first',seriesId:'series'));
+      await pumpEventQueue(times:30);
+      expect(session.snapshot.nextEpisode,isNull);
+      await session.playNext();
+      expect(backend.urls,hasLength(1)); expect(backend.seeks,isEmpty);
+      expect(data.calls,['first']);
+    });
+
+    test('late neighbour result cannot overwrite a newer queued item', () async {
+      final gate=Completer<AdjacentEpisodes>(); data.results['first']=gate.future;
+      final session=adapter.open(const PlayTarget(itemId:'first',seriesId:'series'));
+      await pumpEventQueue(times:30);
+      manager.queueService.addToQueue(await client.itemsApi.getItem('next'));
+      await pumpEventQueue();
+      await session.playNext(); await pumpEventQueue(times:30);
+      gate.complete(const AdjacentEpisodes(current:first,next:next));
+      await pumpEventQueue();
+      expect(session.snapshot.target.itemId,'next'); expect(session.snapshot.nextEpisode,isNull);
+    });
+
+    test('failed and mismatched server neighbours cannot invent a next episode', () async {
+      data.results['first']=Future.value(const AdjacentEpisodes(current:next,next:first));
+      final session=adapter.open(const PlayTarget(itemId:'first',seriesId:'series'));
+      await pumpEventQueue(times:30);
+      expect(session.snapshot.nextEpisode,isNull);
+      expect(session.snapshot.failure,isNull);
+    });
+  });
   test('C1.25 session lifecycle hook runs synchronously before open and stream ends on close', () async {
     final backend = _Backend();
     final client = _Client();

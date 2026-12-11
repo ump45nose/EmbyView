@@ -19,7 +19,7 @@ import 'title_index.dart';
 
 /// One instance belongs to exactly one authorized server/user session.
 /// Its owner disposes it before replacing the authenticated client.
-class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
+class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpisodeSource {
   EmbyMediaData({
     required EmbyMediaServerClient client,
     String? serverId,
@@ -91,6 +91,8 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   late final MediaMapper _mapper;
   bool _disposed = false;
   int _revision = 0;
+  final _adjacentCache = <String, Future<AdjacentEpisodes>>{};
+  final _episodeSeries = <String, String>{};
   final _zonesCache = <String, Future<List<ZoneTile>>>{};
   final _zoneCache = <String, Future<ZoneData>>{};
   final _facetCache = <Object, Future<WallFacets>>{};
@@ -107,6 +109,8 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
 
   void _invalidateBrowse() {
     _revision++;
+    _adjacentCache.clear();
+    _episodeSeries.clear();
     _zonesCache.clear();
     _zoneCache.clear();
     _facetCache.clear();
@@ -861,12 +865,24 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       [item.id, item.library, item.raw['ParentId'], item.raw['SeriesId']].any(_forbiddenScopes.contains);
 
   String? _library(String id) => _index?.where((e) => e.id == id).firstOrNull?.library;
-  MediaCard _card(Json raw, {String? library, Json? parent, List<Json> collection = const []}) => _mapper.card(
-    raw,
-    library: library ?? _library(raw['Id'].toString()),
-    parent: parent,
-    collection: collection.isEmpty ? _collectionArt[raw['Id']] ?? const [] : collection,
-  );
+  MediaCard _card(Json raw, {String? library, Json? parent, List<Json> collection = const []}) {
+    _rememberEpisodeSeries(raw);
+    return _mapper.card(
+      raw,
+      library: library ?? _library(raw['Id'].toString()),
+      parent: parent,
+      collection: collection.isEmpty ? _collectionArt[raw['Id']] ?? const [] : collection,
+    );
+  }
+
+  void _rememberEpisodeSeries(Json raw) {
+    final id = raw['Id']?.toString(), series = raw['SeriesId']?.toString();
+    if (raw['Type'] != 'Episode' || id == null || series == null || series.isEmpty) return;
+    if (_episodeSeries.length >= 512 && !_episodeSeries.containsKey(id)) {
+      _episodeSeries.remove(_episodeSeries.keys.first);
+    }
+    _episodeSeries[id] = series;
+  }
 
   int _collectionOrder(Json a, Json b) {
     final order = (a['SortName'] ?? a['Name']).toString().toLowerCase().compareTo(
@@ -1765,9 +1781,12 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     return (await _cards([row])).single;
   }
 
-  Future<Json> _item(String id, {String? mediaSourceId}) async =>
-      (await _get('item', id: id, params: {'Fields': '$_fields,Chapters,Collections,Path,ExternalUrls', 'MediaSourceId': ?mediaSourceId}) as Map)
-          .cast<String, dynamic>();
+  Future<Json> _item(String id, {String? mediaSourceId}) async {
+    final raw = (await _get('item', id: id, params: {'Fields': '$_fields,Chapters,Collections,Path,ExternalUrls', 'MediaSourceId': ?mediaSourceId}) as Map)
+        .cast<String, dynamic>();
+    _rememberEpisodeSeries(raw);
+    return raw;
+  }
 
   Future<void> _ensureVersionPicksLoaded() => _versionPicksLoad ??= _readVersionPicks();
 
@@ -2299,6 +2318,65 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     if (bitrate != null && bitrate > 0) return bitrate;
     final sourceBitrate = integer(records(item['MediaSources']).firstOrNull?['Bitrate']);
     return sourceBitrate != null && sourceBitrate > 0 ? sourceBitrate : null;
+  }
+
+  /// Emby 4.10.3 ignores AdjacentTo on Shows/{id}/Episodes. Its tested
+  /// bounded alternative is StartItemId + Limit=2 in each explicit sort order.
+  /// Known browse/detail context avoids a metadata read; cold IDs need one.
+  /// Futures coalesce per episode within this server/user-owned facade.
+  @override
+  Future<AdjacentEpisodes> adjacentEpisodes(String episodeId) async {
+    _check();
+    if (episodeId.isEmpty) throw ArgumentError.value(episodeId, 'episodeId');
+    final cached = _adjacentCache[episodeId];
+    if (cached != null) {
+      final value = await cached;
+      _check();
+      return value;
+    }
+    final future = _loadAdjacentEpisodes(episodeId);
+    if (_adjacentCache.length >= 64) _adjacentCache.remove(_adjacentCache.keys.first);
+    _adjacentCache[episodeId] = future;
+    try {
+      final value = await future;
+      _check();
+      return value;
+    } catch (_) {
+      if (identical(_adjacentCache[episodeId], future)) _adjacentCache.remove(episodeId);
+      rethrow;
+    }
+  }
+
+  Future<AdjacentEpisodes> _loadAdjacentEpisodes(String episodeId) async {
+    var seriesId = _episodeSeries[episodeId];
+    if (seriesId == null) {
+      final current = await _item(episodeId);
+      if (current['Type'] != 'Episode') {
+        throw const EmbyViewFailure('这一条目不是剧集', code: 'not_episode');
+      }
+      seriesId = _episodeSeries[episodeId];
+    }
+    if (seriesId == null) {
+      throw const EmbyViewFailure('这一集缺少所属剧集信息', code: 'episode_series_missing');
+    }
+    Future<List<Json>> window(String order) async => itemRecords(await _get('episodes', id: seriesId,
+      params: {'StartItemId': episodeId, 'Limit': 2, 'SortBy': 'ParentIndexNumber,IndexNumber',
+        'SortOrder': order, 'EnableTotalRecordCount': false, 'EnableUserData': false,
+        'Fields': 'SeriesId,SeasonId,ParentIndexNumber,IndexNumber,RunTimeTicks'}));
+    // Both directions must succeed. A missing or ignored StartItemId must
+    // never masquerade as a known last episode or choose another series.
+    final windows = await Future.wait([window('Ascending'), window('Descending')]);
+    _check();
+    for (final rows in windows) {
+      if (rows.isEmpty || rows.length > 2 || rows.first['Id']?.toString() != episodeId ||
+          rows.any((r) => r['Type'] != 'Episode' || r['SeriesId']?.toString() != seriesId) ||
+          rows.map((r) => r['Id']?.toString()).toSet().length != rows.length) {
+        throw const EmbyViewFailure('服务器未返回这一集的相邻剧集', code: 'adjacent_invalid');
+      }
+    }
+    return AdjacentEpisodes(current: _card(windows[0].first),
+      previous: windows[1].length > 1 ? _card(windows[1][1]) : null,
+      next: windows[0].length > 1 ? _card(windows[0][1]) : null);
   }
 
   @override

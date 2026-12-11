@@ -16,6 +16,7 @@ import '../contracts/playback.dart';
 import '../contracts/preferences.dart';
 import '../data/diagnostics_exporter.dart';
 import '../data/media_mapper.dart';
+import '../logic/shared/playback_rules.dart';
 import '../subtitles/store/subtitle_selection_store.dart';
 import '../contracts/internal/playback_kernel.dart';
 import 'native_playback.dart' show AetherNativePlayback, NativePlaybackAudioInput;
@@ -614,6 +615,11 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
   MediaCard? _item;
   MediaCard? _previous;
   MediaCard? _next;
+  String? _adjacentItemId;
+  AdjacentEpisodes? _adjacent;
+  Future<void>? _adjacentLoad;
+  int _adjacentEpoch = 0;
+  Future<void>? _nextSwitch;
   MediaQuality? _quality;
   VideoZoomMode _zoomMode = VideoZoomMode.fit;
   PlaybackStats? _stats;
@@ -835,6 +841,10 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
     final raw = playbackItemData(_manager.queueService.currentItem);
     final id = playbackItemId(raw);
     if (id.isNotEmpty && id != _target.itemId) {
+      ++_adjacentEpoch;
+      _adjacentItemId = null;
+      _adjacent = null;
+      _adjacentLoad = null;
       _target = PlayTarget(
         itemId: id,
         seriesId: raw['SeriesId'] as String?,
@@ -893,7 +903,40 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
     _previous = prevRaw.isEmpty ? null : _owner._mapper.card(prevRaw);
     final next = playbackItemData(_manager.queueService.peekNext);
     _next = next.isEmpty ? null : _owner._mapper.card(next);
+    _applyAdjacent();
     _emit();
+    if (_next == null) unawaited(_loadAdjacent());
+  }
+
+  void _applyAdjacent() {
+    final adjacent = _adjacent, current = _item;
+    if (adjacent == null || current == null || adjacent.current.id != current.id) return;
+    if (_next == null && nextEpisodeTarget(current: current,
+        serverNextUpKnown: true, serverNextUp: adjacent.next) != null) {
+      _next = adjacent.next;
+    }
+  }
+
+  Future<void> _loadAdjacent() {
+    final current = _item, data = _owner.data;
+    if (!_current || current?.kind != MediaKind.episode || data is! AdjacentEpisodeSource) {
+      return Future.value();
+    }
+    if (_adjacentItemId == current!.id) return _adjacentLoad ?? Future.value();
+    _adjacentItemId = current.id;
+    final epoch = _adjacentEpoch;
+    return _adjacentLoad = () async {
+      try {
+        final adjacent = await data!.adjacentEpisodes(current.id);
+        if (!_current || epoch != _adjacentEpoch || _target.itemId != current.id) return;
+        _adjacent = adjacent;
+        _applyAdjacent();
+        _emit();
+      } catch (_) {
+        // Playback remains usable when the optional server neighbour lookup
+        // fails. Do not turn an unavailable lookup into a known final episode.
+      }
+    }();
   }
 
   void _resolved(
@@ -2214,8 +2257,36 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
   });
 
   @override
-  Future<void> playNext({bool finishCurrent = false}) =>
-      _control(finishCurrent ? _manager.nextInQueueAsFinished : _manager.nextInQueue);
+  Future<void> playNext({bool finishCurrent = false}) {
+    final pending = _nextSwitch;
+    if (pending != null) return pending;
+    final task = _control(() async {
+      final itemId = _target.itemId;
+      final epoch = _adjacentEpoch;
+      if (_manager.queueService.peekNext == null) {
+        await _loadAdjacent();
+        if (!_current || epoch != _adjacentEpoch || itemId != _target.itemId) return;
+        final next = _next;
+        if (next == null) {
+          if (_item?.kind != MediaKind.episode) {
+            await (finishCurrent ? _manager.nextInQueueAsFinished() : _manager.nextInQueue());
+          }
+          return;
+        }
+        // Rejoin the manager's normal queue path. It owns track carry-over,
+        // fresh source resolution and stop/progress reports for the old item.
+        final raw = await _owner.client.itemsApi.getItem(next.id);
+        if (!_current || epoch != _adjacentEpoch || itemId != _target.itemId) return;
+        if (playbackItemId(raw) != next.id) return;
+        if (_manager.queueService.peekNext == null) _manager.queueService.insertNext(raw);
+      }
+      await (finishCurrent ? _manager.nextInQueueAsFinished() : _manager.nextInQueue());
+    });
+    _nextSwitch = task;
+    return task.whenComplete(() {
+      if (identical(_nextSwitch, task)) _nextSwitch = null;
+    });
+  }
 
   @override
   Future<bool> playEpisode(String itemId) async {
