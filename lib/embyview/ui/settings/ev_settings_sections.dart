@@ -820,9 +820,15 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
 
 /// 2. Appearance pane (`look`).
 class EvLookSettingsPane extends StatelessWidget {
-  const EvLookSettingsPane({super.key, required this.prefs, required this.onUpdatePrefs});
+  const EvLookSettingsPane({
+    super.key,
+    required this.prefs,
+    required this.onUpdatePrefs,
+    this.showUiSize = true,
+  });
   final LocalPreferences prefs;
   final ValueChanged<LocalPreferences> onUpdatePrefs;
+  final bool showUiSize;
 
   @override
   Widget build(BuildContext context) {
@@ -840,6 +846,25 @@ class EvLookSettingsPane extends StatelessWidget {
             for (var i = 0; i < cards.length; i++) ...[if (i > 0) SizedBox(width: s.rem(1.0)), Expanded(child: _themeCard(t, s, cards[i].$1, cards[i].$2, cards[i].$3))],
           ]))),
       ]),
+      if (showUiSize)
+        EvSettingsGroup(title: '布局', children: [
+          EvSettingsRow(
+            title: '界面尺寸',
+            subtitle: '桌面：鼠标、触控板，近看；大屏：遥控器、手柄，3 米外看。电视和 Windows 客厅默认大屏，Mac 默认桌面',
+            trailing: EvSegmentedControl<EvSizeClass>(
+              value: switch (prefs.uiSize) {
+                UiSizePreference.desk => EvSizeClass.desk,
+                UiSizePreference.big => EvSizeClass.big,
+                null => s.sizeClass,
+              },
+              onChanged: (v) => onUpdatePrefs(prefs.copyWith(uiSize: v.toPreference())),
+              options: const [
+                EvSegmentOption(key: Key('ev_ui_size_desk'), value: EvSizeClass.desk, label: '桌面'),
+                EvSegmentOption(key: Key('ev_ui_size_big'), value: EvSizeClass.big, label: '大屏'),
+              ],
+            ),
+          ),
+        ]),
       EvSettingsGroup(title: '顶栏导航', children: [
         EvSettingsRow(title: '导航样式', subtitle: '图标：平时只显示图标，当前页展开名称，悬停显示提示',
           trailing: EvSegmentedControl<NavigationStyle>(value: prefs.navigation, onChanged: (v) => onUpdatePrefs(prefs.copyWith(navigation: v)),

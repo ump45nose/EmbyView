@@ -439,6 +439,7 @@ class MachinePreferences implements EmbyViewPreferences {
       'directory': config.directory, 'embyRoot': config.embyRoot, 'identity': _smbIdentity,
     },
     'theme': p.theme.name,
+    'uiSize': p.uiSize?.name,
     'navigation': p.navigation.name,
     'seriesSort': p.seriesSort.name,
     'chooseUser': p.chooseUserOnStartup,
@@ -494,6 +495,7 @@ class MachinePreferences implements EmbyViewPreferences {
     final p = {..._encode(d), ...stored};
     return LocalPreferences(
       theme: _enum(ThemeMode.values, p['theme'], d.theme),
+      uiSize: _nullableEnum(UiSizePreference.values, p['uiSize']),
       navigation: _enum(NavigationStyle.values, p['navigation'], d.navigation),
       seriesSort: _enum(ShelfSort.values, p['seriesSort'], d.seriesSort),
       chooseUserOnStartup: p['chooseUser'] as bool,
@@ -698,6 +700,9 @@ class MachinePreferences implements EmbyViewPreferences {
 
   T _enum<T extends Enum>(List<T> values, Object? name, T fallback) =>
       values.where((v) => v.name == name).firstOrNull ?? fallback;
+
+  T? _nullableEnum<T extends Enum>(List<T> values, Object? name) =>
+      name is String ? values.where((v) => v.name == name).firstOrNull : null;
 
   Future<void> close() async {
     await _write;

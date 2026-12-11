@@ -629,6 +629,7 @@ class _EvShellState extends State<EvShell> {
         );
     return EvThemeScope(
       preferences: widget.services.preferences,
+      host: widget.services.host,
       child: Material(
         type: MaterialType.transparency,
         child: EvScope(

@@ -64,6 +64,7 @@ import 'subtitles/store/subtitle_selection_store.dart';
 import 'subtitles/subtitle_service.dart';
 import 'ui/collection/ev_collection_page.dart';
 import 'ui/detail/ev_detail_page.dart';
+import 'ui/gallery/ev_gallery_host.dart';
 import 'ui/home/ev_home_page.dart';
 import 'ui/kit.dart';
 import 'ui/learning/ev_vocab_page.dart';
@@ -619,6 +620,7 @@ class _EmbyViewTvLoginHostState extends State<EmbyViewTvLoginHost> {
         },
         child: EvThemeScope(
           preferences: widget.services.preferences,
+          host: widget.services.host,
           child: Builder(
             builder: (ctx) {
               final scale = EvTvScale.of(ctx);
@@ -1561,6 +1563,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     final shortcutsOpen = _shell.shortcutsOpen;
     return EvThemeScope(
       preferences: widget.services.preferences,
+      host: widget.services.host,
       child: EvScope(
         services: widget.services, stage: _runtime.stage, immersion: _runtime.immersion, shell: _shell,
         child: EvScreensaverHost(
@@ -1872,6 +1875,9 @@ class _EmbyViewRouteHost extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (EvGalleryLaunchConfig.isEnabled) {
+      return EvGalleryHost(config: EvGalleryLaunchConfig.fromEnvironment());
+    }
     return ValueListenableBuilder<EmbyViewEntry?>(
       valueListenable: _installedEntry,
       builder: (context, entry, _) {
@@ -2615,9 +2621,13 @@ class _EmbyViewSplashHostState extends State<EmbyViewSplashHost> {
 
   @override
   Widget build(BuildContext context) {
+    if (EvGalleryLaunchConfig.isEnabled) {
+      return EvGalleryHost(config: EvGalleryLaunchConfig.fromEnvironment());
+    }
     final prefs = _effectivePrefs;
     return EvThemeScope(
       preferences: prefs,
+      host: installedEmbyViewEntry?.services.host,
       themeMode: prefs == null ? ThemeMode.cinema : null,
       child: Stack(
         fit: StackFit.expand,
@@ -2747,9 +2757,13 @@ class _EmbyViewLoginHostState extends State<EmbyViewLoginHost> {
 
   @override
   Widget build(BuildContext context) {
+    if (EvGalleryLaunchConfig.isEnabled) {
+      return EvGalleryHost(config: EvGalleryLaunchConfig.fromEnvironment());
+    }
     final prefs = _effectivePrefs;
     return EvThemeScope(
       preferences: prefs,
+      host: installedEmbyViewEntry?.services.host,
       themeMode: prefs == null ? ThemeMode.cinema : null,
       child: EvLoginPage(
         key: _loginKey,
@@ -2791,6 +2805,9 @@ class _EmbyViewHome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (EvGalleryLaunchConfig.isEnabled) {
+      return EvGalleryHost(config: EvGalleryLaunchConfig.fromEnvironment());
+    }
     return ValueListenableBuilder<EmbyViewEntry?>(
       valueListenable: _installedEntry,
       builder: (context, entry, _) {

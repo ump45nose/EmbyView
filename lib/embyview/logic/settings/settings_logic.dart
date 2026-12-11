@@ -299,6 +299,10 @@ final class SettingsLogic extends ChangeNotifier {
         await _prefs.update(_freeze(next));
       }, persistAfterDispose: true);
 
+  /// Updates the interface size preference (`desk` / `big` / `null` for device default).
+  Future<bool> setUiSize(UiSizePreference? size) =>
+      update((p) => p.copyWith(uiSize: size));
+
   /// The language editor may clear audio priority, but must keep at least
   /// one subtitle language. The input order is the matching order.
   Future<bool> setLanguages(List<String> languages, {required bool subtitles}) {

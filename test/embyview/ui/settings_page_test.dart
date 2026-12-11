@@ -1668,17 +1668,24 @@ void main() {
       expect(find.byKey(const Key('ev_settings_pane_switcher')), findsOneWidget);
 
       // 2. EvSegmentedControl renders sliding pill indicator with clear Cinema contrast and slides on tap.
-      final segInd = find.byKey(const Key('ev_segmented_indicator'));
-      expect(segInd, findsWidgets);
-      final navSegLeftBefore = tester.getTopLeft(segInd.first).dx;
-      final segBox = tester.widget<DecoratedBox>(segInd.first).decoration as BoxDecoration;
+      final navSeg = find.ancestor(
+        of: find.byKey(const Key('ev_nav_style_text')),
+        matching: find.byType(EvSegmentedControl<NavigationStyle>),
+      );
+      final segInd = find.descendant(
+        of: navSeg,
+        matching: find.byKey(const Key('ev_segmented_indicator')),
+      );
+      expect(segInd, findsOneWidget);
+      final navSegLeftBefore = tester.getTopLeft(segInd).dx;
+      final segBox = tester.widget<DecoratedBox>(segInd).decoration as BoxDecoration;
       expect(segBox.color, isNotNull);
       expect(segBox.color!.a, greaterThan(0.9));
 
       // Tap another option in the navigation segmented control.
       await tester.tap(find.byKey(const Key('ev_nav_style_text')));
       await tester.pumpAndSettle();
-      final navSegLeftAfter = tester.getTopLeft(segInd.first).dx;
+      final navSegLeftAfter = tester.getTopLeft(segInd).dx;
       expect(navSegLeftAfter, greaterThan(navSegLeftBefore));
 
       // 3. EvToggle reacts to press down (thumb stretches) and releases smoothly on mouse click.
