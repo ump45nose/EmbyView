@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart' show Tooltip;
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/ui/components/ev_component_glyphs.dart';
+import 'package:moonfin/embyview/ui/focus/ev_focus_modality.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_primitives.dart';
@@ -81,7 +82,9 @@ class _EvIconButtonState extends State<EvIconButton> {
   bool _pressed = false;
 
   bool get _enabled => widget.onPressed != null;
-  bool get _showFocused => widget.previewFocused || (_enabled && _focused);
+  bool _isFocusedVisible(BuildContext context) =>
+      widget.previewFocused ||
+      (_enabled && _focused && EvFocusModality.isKeyboardMode(context));
 
   FocusNode get _node {
     final node = widget.focusNode ?? (_ownedNode ??= FocusNode(debugLabel: 'ev_icon_button'));
@@ -116,12 +119,13 @@ class _EvIconButtonState extends State<EvIconButton> {
     final radius = BorderRadius.circular(t.isPaper ? s.rem(0.625) : 999.0);
     final focus = evComponentFocusColors(t, onImage: onImage);
 
+    final showFocused = _isFocusedVisible(context);
     final Color bg;
     final Color fg;
     Color? border;
     List<BoxShadow>? shadows;
 
-    if (_showFocused) {
+    if (showFocused) {
       bg = focus.bg;
       fg = focus.fg;
       border = null;
@@ -153,7 +157,7 @@ class _EvIconButtonState extends State<EvIconButton> {
 
     final scaleVal = _pressed
         ? 0.96
-        : (_showFocused ? 1.06 : 1.0);
+        : (showFocused ? 1.06 : 1.0);
 
     final glyph = widget.iconBuilder != null
         ? widget.iconBuilder!(context, fg, icSize)

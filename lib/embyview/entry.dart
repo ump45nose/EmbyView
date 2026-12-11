@@ -1561,10 +1561,12 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     final showOnboarding = _isShowingOnboarding;
     final activeNotice = _shell.notice;
     final shortcutsOpen = _shell.shortcutsOpen;
-    return EvThemeScope(
-      preferences: widget.services.preferences,
-      host: widget.services.host,
-      child: EvScope(
+    return EvFocusRoot(
+      isHeroContext: (ctx) => EvScope.maybeOf(ctx)?.stage.mode == EvStageMode.hero,
+      child: EvThemeScope(
+        preferences: widget.services.preferences,
+        host: widget.services.host,
+        child: EvScope(
         services: widget.services, stage: _runtime.stage, immersion: _runtime.immersion, shell: _shell,
         child: EvScreensaverHost(
           services: widget.services, shell: _shell, immersion: _runtime.immersion,
@@ -1636,6 +1638,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
             ),
         ]),
         ),
+      ),
       ),
     );
   }
@@ -2761,17 +2764,19 @@ class _EmbyViewLoginHostState extends State<EmbyViewLoginHost> {
       return EvGalleryHost(config: EvGalleryLaunchConfig.fromEnvironment());
     }
     final prefs = _effectivePrefs;
-    return EvThemeScope(
-      preferences: prefs,
-      host: installedEmbyViewEntry?.services.host,
-      themeMode: prefs == null ? ThemeMode.cinema : null,
-      child: EvLoginPage(
-        key: _loginKey,
-        backend: _backend,
-        initialStep: widget.initialStep,
-        initialServerId: widget.initialServerId,
-        windowDragBuilder: _buildMacWindowDragArea,
-        onSignedIn: () => unawaited(_handleSignedIn()),
+    return EvFocusRoot(
+      child: EvThemeScope(
+        preferences: prefs,
+        host: installedEmbyViewEntry?.services.host,
+        themeMode: prefs == null ? ThemeMode.cinema : null,
+        child: EvLoginPage(
+          key: _loginKey,
+          backend: _backend,
+          initialStep: widget.initialStep,
+          initialServerId: widget.initialServerId,
+          windowDragBuilder: _buildMacWindowDragArea,
+          onSignedIn: () => unawaited(_handleSignedIn()),
+        ),
       ),
     );
   }

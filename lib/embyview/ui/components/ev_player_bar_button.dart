@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart' show Tooltip;
 import 'package:flutter/widgets.dart';
+import 'package:moonfin/embyview/ui/focus/ev_focus_modality.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_primitives.dart';
@@ -46,7 +47,9 @@ class _EvPlayerBarButtonState extends State<EvPlayerBarButton> {
   bool _pressed = false;
 
   bool get _enabled => widget.onPressed != null;
-  bool get _showFocused => widget.previewFocused || (_enabled && _focused);
+  bool _isFocusedVisible(BuildContext context) =>
+      widget.previewFocused ||
+      (_enabled && _focused && EvFocusModality.isKeyboardMode(context));
 
   FocusNode get _node {
     final node =
@@ -80,9 +83,10 @@ class _EvPlayerBarButtonState extends State<EvPlayerBarButton> {
     final icSize = s.playerBarIconSize;
     final hasLabel = widget.label != null && widget.label!.isNotEmpty;
 
+    final showFocused = _isFocusedVisible(context);
     final Color bg;
     final Color fg;
-    if (_showFocused) {
+    if (showFocused) {
       bg = const Color(0xFFF5F5F7);
       fg = const Color(0xFF0B0B0D);
     } else if (_hovered) {
@@ -93,7 +97,7 @@ class _EvPlayerBarButtonState extends State<EvPlayerBarButton> {
       fg = widget.active ? widget.activeAccent : const Color(0xFFF5F5F7);
     }
 
-    final scaleVal = _pressed ? 0.94 : (_showFocused ? 1.06 : 1.0);
+    final scaleVal = _pressed ? 0.94 : (showFocused ? 1.06 : 1.0);
 
     final visual = AnimatedScale(
       scale: scaleVal,

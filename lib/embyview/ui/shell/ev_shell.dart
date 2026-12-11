@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart' hide ThemeMode;
@@ -7,6 +6,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/shell/shell_logic.dart';
+import 'package:moonfin/embyview/ui/focus/ev_spatial_policy.dart';
 import 'package:moonfin/embyview/ui/shelf/ev_card.dart';
 import 'package:moonfin/embyview/ui/shell/ev_avatar_menu.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
@@ -485,7 +485,11 @@ class _EvShellState extends State<EvShell> {
               },
               child: Actions(
                 actions: <Type, Action<Intent>>{
-                  DirectionalFocusIntent: _EvSpatialAction(_shellScope),
+                  DirectionalFocusIntent: EvSpatialFocusAction(
+                    fallbackScope: _shellScope,
+                    initialFocusResolver: _evShellInitialFocusTarget,
+                    isHeroContext: _evShellIsHeroContext,
+                  ),
                   _EvEscapeIntent: CallbackAction<_EvEscapeIntent>(
                     onInvoke: (_) {
                       _handleBack(context);
@@ -497,7 +501,9 @@ class _EvShellState extends State<EvShell> {
                   node: _shellScope,
                   autofocus: true,
                   child: FocusTraversalGroup(
-                    policy: _EvSpatialPolicy(),
+                    policy: EvSpatialTraversalPolicy(
+                      isHeroContext: _evShellIsHeroContext,
+                    ),
                     child: ColoredBox(
                       color: theme.bg,
                       child: Stack(
@@ -647,135 +653,25 @@ class _EvEscapeIntent extends Intent {
   const _EvEscapeIntent();
 }
 
-class _EvSpatialPolicy extends ReadingOrderTraversalPolicy {
-  @override
-  bool inDirection(FocusNode current, TraversalDirection dir) =>
-      current.enclosingScope == null ? super.inDirection(current, dir) : moveFrom(current, current.enclosingScope!, dir);
+bool _evShellIsHeroContext(BuildContext context) =>
+    EvScope.maybeOf(context)?.stage.mode == EvStageMode.hero;
 
-  static bool moveFrom(FocusNode cur, FocusScopeNode scope, TraversalDirection dir) {
-    final a = cur.rect;
-    if (a.isEmpty) return false;
-    final ax = a.center.dx, ay = a.center.dy;
-    final horiz = dir == TraversalDirection.left || dir == TraversalDirection.right;
-    final sign = (dir == TraversalDirection.right || dir == TraversalDirection.down) ? 1.0 : -1.0;
-    final vw = scope.rect.width > 0 ? scope.rect.width : 1440.0;
-
-    FocusNode? best;
-    var bestScore = double.infinity;
-    for (final n in scope.traversalDescendants) {
-      if (n == cur || !n.canRequestFocus || n.skipTraversal) continue;
-      final b = n.rect;
-      if (b.isEmpty || b.width <= 0 || b.height <= 0) continue;
-      final dx = b.center.dx - ax, dy = b.center.dy - ay;
-      final double score;
-      if (horiz) {
-        if (dx * sign <= 1.0 || dy.abs() > math.max(a.height, b.height) * 0.65) continue;
-        score = dx.abs() + dy.abs() * 3.0;
-      } else {
-        if (dy * sign <= 1.0 || dy.abs() <= math.min(a.height, b.height) * 0.45) continue;
-        score = dy.abs() + dx.abs() * 0.6 + ((b.right <= 0 || b.left >= vw) ? 1000.0 : 0.0);
-      }
-      if (score < bestScore) { bestScore = score; best = n; }
+FocusNode? _evShellInitialFocusTarget(FocusScopeNode scope) {
+  FocusNode? firstAny;
+  FocusNode? firstCard;
+  final scopeTop = scope.rect.top;
+  final vh = scope.rect.height > 0 ? scope.rect.height : 900.0;
+  for (final n in scope.traversalDescendants) {
+    if (!n.canRequestFocus || n.skipTraversal) continue;
+    final r = n.rect;
+    if (r.isEmpty || r.width <= 0 || r.height <= 0) continue;
+    firstAny ??= n;
+    final ctx = n.context;
+    if (ctx != null && ctx.findAncestorWidgetOfExactType<EvCard>() != null) {
+      final top = r.top - scopeTop;
+      if (top >= 0 && top < vh + 400) return n;
+      firstCard ??= n;
     }
-    if (best == null) return false;
-    best.requestFocus();
-    if (!horiz && best.context != null) {
-      _scrollVerticallyForFocus(best.context!, best.rect, scope.rect, dir);
-    }
-    return true;
   }
-
-  static ScrollableState? _findVerticalScrollable(BuildContext context) {
-    ScrollableState? found;
-    context.visitAncestorElements((el) {
-      if (el is StatefulElement && el.state is ScrollableState) {
-        final s = el.state as ScrollableState;
-        if (s.widget.axisDirection == AxisDirection.down ||
-            s.widget.axisDirection == AxisDirection.up) {
-          found = s;
-          return false;
-        }
-      }
-      return true;
-    });
-    return found;
-  }
-
-  static void _scrollVerticallyForFocus(
-    BuildContext context,
-    Rect targetRect,
-    Rect scopeRect,
-    TraversalDirection dir,
-  ) {
-    final vScroll = _findVerticalScrollable(context);
-    if (vScroll != null) {
-      final pos = vScroll.position;
-      final vh = pos.hasViewportDimension && pos.viewportDimension > 0
-          ? pos.viewportDimension
-          : (scopeRect.height > 0 ? scopeRect.height : 900.0);
-      final scrollPixels = pos.pixels;
-      final topInViewport = targetRect.top - scopeRect.top;
-      final bottomInViewport = targetRect.bottom - scopeRect.top;
-      final topInDoc = scrollPixels + topInViewport;
-      final isHeroPage = EvScope.maybeOf(context)?.stage.mode == EvStageMode.hero;
-
-      if (dir == TraversalDirection.up &&
-          scrollPixels > 0.5 &&
-          topInDoc < vh &&
-          (isHeroPage || topInDoc + targetRect.height <= vh)) {
-        try {
-          unawaited(pos.animateTo(0.0, duration: EvDurations.normal, curve: EvCurves.out));
-        } catch (_) {}
-        return;
-      }
-      if (scrollPixels < vh * 0.25 &&
-          topInViewport >= 0 &&
-          topInViewport < vh &&
-          (isHeroPage || bottomInViewport <= vh)) {
-        return;
-      }
-    }
-    try {
-      Scrollable.ensureVisible(context, alignment: 0.5, duration: EvDurations.normal, curve: EvCurves.out);
-    } catch (_) {}
-  }
-}
-
-class _EvSpatialAction extends Action<DirectionalFocusIntent> {
-  _EvSpatialAction(this.shellScope);
-  final FocusScopeNode shellScope;
-
-  @override
-  bool isEnabled(DirectionalFocusIntent intent) => FocusManager.instance.primaryFocus?.context?.widget is! EditableText;
-
-  static FocusNode? _firstInitialTarget(FocusScopeNode scope) {
-    FocusNode? firstAny;
-    FocusNode? firstCard;
-    final scopeTop = scope.rect.top;
-    final vh = scope.rect.height > 0 ? scope.rect.height : 900.0;
-    for (final n in scope.traversalDescendants) {
-      if (!n.canRequestFocus || n.skipTraversal) continue;
-      final r = n.rect;
-      if (r.isEmpty || r.width <= 0 || r.height <= 0) continue;
-      firstAny ??= n;
-      final ctx = n.context;
-      if (ctx != null && ctx.findAncestorWidgetOfExactType<EvCard>() != null) {
-        final top = r.top - scopeTop;
-        if (top >= 0 && top < vh + 400) return n;
-        firstCard ??= n;
-      }
-    }
-    return firstCard ?? firstAny;
-  }
-
-  @override
-  void invoke(DirectionalFocusIntent intent) {
-    final p = FocusManager.instance.primaryFocus;
-    if (p == null || p == shellScope || p is FocusScopeNode) {
-      final scope = p is FocusScopeNode ? p : shellScope;
-      _firstInitialTarget(scope)?.requestFocus();
-      return;
-    }
-    _EvSpatialPolicy.moveFrom(p, p.enclosingScope ?? shellScope, intent.direction);
-  }
+  return firstCard ?? firstAny;
 }

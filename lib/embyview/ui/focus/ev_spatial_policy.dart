@@ -1,0 +1,392 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:moonfin/embyview/ui/focus/ev_focus_keys.dart';
+import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
+
+/// Optional predicate telling [EvSpatialTraversalPolicy] whether the current
+/// scrollable context is a hero-backdrop page whose top snap differs slightly
+/// from plain scrollable pages.
+typedef EvHeroContextPredicate = bool Function(BuildContext context);
+
+/// Optional resolver picking the initial focus target when an arrow key is
+/// pressed while no leaf control has focus yet.
+typedef EvInitialFocusResolver = FocusNode? Function(FocusScopeNode scope);
+
+/// Returns `true` if a directional key [dir] should exit a text field with
+/// [value] instead of moving the caret inside it:
+/// - `up` / `down`: exits single-line inputs immediately.
+/// - `left`: exits only when the text is empty or the collapsed caret is at 0.
+/// - `right`: exits only when the text is empty or the collapsed caret is at
+///   the end of the text.
+bool evShouldExitTextField(
+  TextEditingValue value,
+  TraversalDirection dir, {
+  bool isSingleLine = true,
+}) {
+  switch (dir) {
+    case TraversalDirection.up:
+    case TraversalDirection.down:
+      return isSingleLine;
+    case TraversalDirection.left:
+      if (value.text.isEmpty) return true;
+      return value.selection.isCollapsed && value.selection.baseOffset <= 0;
+    case TraversalDirection.right:
+      if (value.text.isEmpty) return true;
+      return value.selection.isCollapsed &&
+          value.selection.baseOffset >= value.text.length;
+  }
+}
+
+/// Inspects the active [EditableTextState] for [node], if any.
+EditableTextState? evEditableTextStateFor(FocusNode? node) {
+  final ctx = node?.context;
+  if (ctx == null) return null;
+  if (ctx is StatefulElement && ctx.state is EditableTextState) {
+    return ctx.state as EditableTextState;
+  }
+  return ctx.findAncestorStateOfType<EditableTextState>();
+}
+
+/// Handles directional exit from an [EvTextField] / [EditableText].
+/// Returns [KeyEventResult.handled] when focus moved out of the text field,
+/// otherwise [KeyEventResult.ignored] so normal caret movement runs.
+KeyEventResult evHandleTextFieldDirectionalKey(
+  FocusNode textNode,
+  KeyEvent event, {
+  required TextEditingValue value,
+  bool isSingleLine = true,
+  EvHeroContextPredicate? isHeroContext,
+}) {
+  if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+    return KeyEventResult.ignored;
+  }
+  final dir = EvKeyMapper.directionFor(event.logicalKey);
+  if (dir == null) return KeyEventResult.ignored;
+  if (!evShouldExitTextField(value, dir, isSingleLine: isSingleLine)) {
+    return KeyEventResult.ignored;
+  }
+  final scope = textNode.enclosingScope;
+  if (scope == null) return KeyEventResult.ignored;
+  final moved = EvSpatialTraversalPolicy.moveFrom(
+    textNode,
+    scope,
+    dir,
+    isHeroContext: isHeroContext,
+  );
+  return moved ? KeyEventResult.handled : KeyEventResult.ignored;
+}
+
+/// Shared spatial nearest-neighbor directional traversal policy extracted from
+/// `EvShell` and upgraded so vertical movement aligns by column within the
+/// nearest row band without skipping intermediate on-screen rows.
+class EvSpatialTraversalPolicy extends ReadingOrderTraversalPolicy {
+  EvSpatialTraversalPolicy({this.isHeroContext});
+
+  final EvHeroContextPredicate? isHeroContext;
+
+  @override
+  bool inDirection(FocusNode currentNode, TraversalDirection direction) {
+    final scope = currentNode.enclosingScope;
+    if (scope == null) return super.inDirection(currentNode, direction);
+    return moveFrom(currentNode, scope, direction, isHeroContext: isHeroContext);
+  }
+
+  /// Picks the next focusable node inside [scope] starting from [cur] along
+  /// [dir], without mutating focus. Exposed for deterministic unit testing.
+  static FocusNode? findTarget(
+    FocusNode cur,
+    FocusScopeNode scope,
+    TraversalDirection dir,
+  ) {
+    final a = cur.rect;
+    if (a.isEmpty) return null;
+    final ax = a.center.dx;
+    final ay = a.center.dy;
+    final horiz =
+        dir == TraversalDirection.left || dir == TraversalDirection.right;
+    final sign =
+        (dir == TraversalDirection.right || dir == TraversalDirection.down)
+        ? 1.0
+        : -1.0;
+
+    final scopeRect = scope.rect;
+    final scopeLeft = scopeRect.width > 0 ? scopeRect.left : 0.0;
+    final scopeRight = scopeRect.width > 0 ? scopeRect.right : 1440.0;
+
+    if (horiz) {
+      FocusNode? best;
+      var bestScore = double.infinity;
+      for (final n in scope.traversalDescendants) {
+        if (n == cur || !n.canRequestFocus || n.skipTraversal) continue;
+        final b = n.rect;
+        if (b.isEmpty || b.width <= 0 || b.height <= 0) continue;
+        final dx = b.center.dx - ax;
+        final dy = b.center.dy - ay;
+        if (dx * sign <= 1.0 || dy.abs() > math.max(a.height, b.height) * 0.65) {
+          continue;
+        }
+        final score = dx.abs() + dy.abs() * 3.0;
+        if (score < bestScore) {
+          bestScore = score;
+          best = n;
+        }
+      }
+      return best;
+    }
+
+    // Vertical movement:
+    // 1) Collect all candidates strictly in the requested vertical direction.
+    // 2) Prefer candidates intersecting the horizontal viewport over off-screen
+    //    items in horizontal carousels.
+    // 3) Identify the nearest vertical row band so intermediate visible rows
+    //    are never skipped even when horizontally offset (e.g. Settings rows).
+    // 4) Within that row band, prefer column-aligned candidates (overlapping
+    //    current X range, then smallest horizontal center delta).
+    final inViewport = <({FocusNode node, Rect rect, double edgeGap, double dy})>[];
+    final offViewport = <({FocusNode node, Rect rect, double edgeGap, double dy})>[];
+
+    for (final n in scope.traversalDescendants) {
+      if (n == cur || !n.canRequestFocus || n.skipTraversal) continue;
+      final b = n.rect;
+      if (b.isEmpty || b.width <= 0 || b.height <= 0) continue;
+      final dy = b.center.dy - ay;
+      if (dy * sign <= 1.0 || dy.abs() <= math.min(a.height, b.height) * 0.45) {
+        continue;
+      }
+      final edgeGap = dir == TraversalDirection.down
+          ? math.max(0.0, b.top - a.bottom)
+          : math.max(0.0, a.top - b.bottom);
+      final entry = (node: n, rect: b, edgeGap: edgeGap, dy: dy.abs());
+      final visibleHoriz = b.right > scopeLeft && b.left < scopeRight;
+      if (visibleHoriz) {
+        inViewport.add(entry);
+      } else {
+        offViewport.add(entry);
+      }
+    }
+
+    final pool = inViewport.isNotEmpty ? inViewport : offViewport;
+    if (pool.isEmpty) return null;
+
+    var nearest = pool.first;
+    for (final c in pool.skip(1)) {
+      if (c.edgeGap < nearest.edgeGap - 1.0 ||
+          ((c.edgeGap - nearest.edgeGap).abs() <= 1.0 && c.dy < nearest.dy)) {
+        nearest = c;
+      }
+    }
+
+    final refRect = nearest.rect;
+    final band = pool.where((c) {
+      final b = c.rect;
+      final overlapY =
+          math.min(b.bottom, refRect.bottom) - math.max(b.top, refRect.top);
+      final minH = math.min(b.height, refRect.height);
+      final maxH = math.max(b.height, refRect.height);
+      if (overlapY > minH * 0.35) return true;
+      return (b.center.dy - refRect.center.dy).abs() <= maxH * 0.5;
+    });
+
+    FocusNode? best;
+    var bestOverlapsX = false;
+    var bestDx = double.infinity;
+    var bestDy = double.infinity;
+
+    for (final c in band) {
+      final b = c.rect;
+      final overlapsX = b.left <= a.right && b.right >= a.left;
+      final dx = (b.center.dx - ax).abs();
+      final better =
+          best == null ||
+          (overlapsX && !bestOverlapsX) ||
+          (overlapsX == bestOverlapsX &&
+              (dx < bestDx - 0.5 ||
+                  ((dx - bestDx).abs() <= 0.5 && c.dy < bestDy)));
+      if (better) {
+        best = c.node;
+        bestOverlapsX = overlapsX;
+        bestDx = dx;
+        bestDy = c.dy;
+      }
+    }
+    return best;
+  }
+
+  static bool moveFrom(
+    FocusNode cur,
+    FocusScopeNode scope,
+    TraversalDirection dir, {
+    EvHeroContextPredicate? isHeroContext,
+  }) {
+    final best = findTarget(cur, scope, dir);
+    if (best == null) return false;
+    best.requestFocus();
+    final horiz =
+        dir == TraversalDirection.left || dir == TraversalDirection.right;
+    if (!horiz && best.context != null) {
+      _scrollVerticallyForFocus(
+        best.context!,
+        best.rect,
+        scope.rect,
+        dir,
+        isHeroContext: isHeroContext,
+      );
+    }
+    return true;
+  }
+
+  static ScrollableState? _findVerticalScrollable(BuildContext context) {
+    ScrollableState? found;
+    context.visitAncestorElements((el) {
+      if (el is StatefulElement && el.state is ScrollableState) {
+        final s = el.state as ScrollableState;
+        if (s.widget.axisDirection == AxisDirection.down ||
+            s.widget.axisDirection == AxisDirection.up) {
+          found = s;
+          return false;
+        }
+      }
+      return true;
+    });
+    return found;
+  }
+
+  static void _scrollVerticallyForFocus(
+    BuildContext context,
+    Rect targetRect,
+    Rect scopeRect,
+    TraversalDirection dir, {
+    EvHeroContextPredicate? isHeroContext,
+  }) {
+    final vScroll = _findVerticalScrollable(context);
+    if (vScroll != null) {
+      final pos = vScroll.position;
+      final vh = pos.hasViewportDimension && pos.viewportDimension > 0
+          ? pos.viewportDimension
+          : (scopeRect.height > 0 ? scopeRect.height : 900.0);
+      final scrollPixels = pos.pixels;
+      final topInViewport = targetRect.top - scopeRect.top;
+      final bottomInViewport = targetRect.bottom - scopeRect.top;
+      final topInDoc = scrollPixels + topInViewport;
+      final isHeroPage = isHeroContext?.call(context) ?? false;
+
+      if (dir == TraversalDirection.up &&
+          scrollPixels > 0.5 &&
+          topInDoc < vh &&
+          (isHeroPage || topInDoc + targetRect.height <= vh)) {
+        try {
+          unawaited(
+            pos.animateTo(
+              0.0,
+              duration: EvDurations.normal,
+              curve: EvCurves.out,
+            ),
+          );
+        } catch (_) {}
+        return;
+      }
+      if (scrollPixels < vh * 0.25 &&
+          topInViewport >= 0 &&
+          topInViewport < vh &&
+          (isHeroPage || bottomInViewport <= vh)) {
+        return;
+      }
+    }
+    try {
+      Scrollable.ensureVisible(
+        context,
+        alignment: 0.5,
+        duration: EvDurations.normal,
+        curve: EvCurves.out,
+      );
+    } catch (_) {}
+  }
+}
+
+/// [Action] handling [DirectionalFocusIntent] via [EvSpatialTraversalPolicy],
+/// with first-focus fallback and single-line text-field exit support.
+class EvSpatialFocusAction extends Action<DirectionalFocusIntent> {
+  EvSpatialFocusAction({
+    this.fallbackScope,
+    this.initialFocusResolver,
+    this.isHeroContext,
+  });
+
+  final FocusScopeNode? fallbackScope;
+  final EvInitialFocusResolver? initialFocusResolver;
+  final EvHeroContextPredicate? isHeroContext;
+
+  @override
+  bool isEnabled(DirectionalFocusIntent intent) {
+    final primary = FocusManager.instance.primaryFocus;
+    final editable = evEditableTextStateFor(primary);
+    if (editable != null) {
+      return evShouldExitTextField(
+        editable.textEditingValue,
+        intent.direction,
+        isSingleLine: editable.widget.maxLines == 1,
+      );
+    }
+    return true;
+  }
+
+  static FocusNode? defaultInitialTarget(FocusScopeNode scope) {
+    for (final n in scope.traversalDescendants) {
+      if (!n.canRequestFocus || n.skipTraversal) continue;
+      final r = n.rect;
+      if (r.isEmpty || r.width <= 0 || r.height <= 0) continue;
+      return n;
+    }
+    return null;
+  }
+
+  @override
+  void invoke(DirectionalFocusIntent intent) {
+    final p = FocusManager.instance.primaryFocus;
+    final rootScope = fallbackScope ?? FocusManager.instance.rootScope;
+    if (p == null || p == rootScope || p is FocusScopeNode) {
+      final scope = p is FocusScopeNode ? p : rootScope;
+      final target =
+          initialFocusResolver?.call(scope) ?? defaultInitialTarget(scope);
+      target?.requestFocus();
+      return;
+    }
+    EvSpatialTraversalPolicy.moveFrom(
+      p,
+      p.enclosingScope ?? rootScope,
+      intent.direction,
+      isHeroContext: isHeroContext,
+    );
+  }
+}
+
+/// Structural focus grouping wrapper (row / column / panel) so pages express
+/// layout hierarchy using [EvSpatialTraversalPolicy] instead of hand-coding
+/// left/right jump tables.
+class EvFocusGroup extends StatelessWidget {
+  const EvFocusGroup({
+    super.key,
+    this.descendantsAreFocusable = true,
+    this.descendantsAreTraversable = true,
+    this.isHeroContext,
+    required this.child,
+  });
+
+  final bool descendantsAreFocusable;
+  final bool descendantsAreTraversable;
+  final EvHeroContextPredicate? isHeroContext;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return FocusTraversalGroup(
+      policy: EvSpatialTraversalPolicy(isHeroContext: isHeroContext),
+      descendantsAreFocusable: descendantsAreFocusable,
+      descendantsAreTraversable: descendantsAreTraversable,
+      child: child,
+    );
+  }
+}

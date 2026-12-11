@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart' show Tooltip;
 import 'package:flutter/widgets.dart';
+import 'package:moonfin/embyview/ui/focus/ev_focus_modality.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_primitives.dart';
@@ -45,7 +46,10 @@ class _EvPlayButtonState extends State<EvPlayButton> {
   bool _pressed = false;
 
   bool get _enabled => widget.onPressed != null;
-  bool get _highlighted => widget.previewFocused || (_enabled && (_hovered || _focused));
+  bool _isHighlighted(BuildContext context) =>
+      widget.previewFocused ||
+      (_enabled &&
+          (_hovered || (_focused && EvFocusModality.isKeyboardMode(context))));
 
   FocusNode get _node {
     final node = widget.focusNode ?? (_ownedNode ??= FocusNode(debugLabel: 'ev_play_button'));
@@ -91,9 +95,10 @@ class _EvPlayButtonState extends State<EvPlayButton> {
         ? const Color.fromRGBO(20, 20, 19, 0.16)
         : const Color.fromRGBO(255, 255, 255, 0.22);
 
+    final highlighted = _isHighlighted(context);
     final scaleVal = _pressed
         ? 0.96
-        : (_highlighted ? 1.08 : 1.0);
+        : (highlighted ? 1.08 : 1.0);
 
     final visual = SizedBox(
       width: outerSize,
@@ -127,7 +132,7 @@ class _EvPlayButtonState extends State<EvPlayButton> {
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: t.priBg,
-                boxShadow: _highlighted
+                boxShadow: highlighted
                     ? [
                         BoxShadow(
                           color: haloColor,

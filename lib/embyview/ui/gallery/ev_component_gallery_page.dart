@@ -1,38 +1,327 @@
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/ui/components/components.dart';
+import 'package:moonfin/embyview/ui/focus/focus.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
+import 'package:moonfin/embyview/ui/theme/ev_controls.dart';
 import 'package:moonfin/embyview/ui/theme/ev_primitives.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
+
+/// Initial state for the 「焦点与浮层」 demo inside [EvComponentGalleryPage].
+enum EvGalleryFocusDemoMode { none, button, fence }
 
 /// Debug-only component gallery mirroring `vComps` in `mockups/proto/proto.js`.
 /// Displays every shared component across normal / focused / active states so
 /// Cinema/Paper × Desktop/Big-screen can be verified side by side against the
 /// mockup.
-class EvComponentGalleryPage extends StatelessWidget {
-  const EvComponentGalleryPage({super.key, this.scrollController});
+class EvComponentGalleryPage extends StatefulWidget {
+  const EvComponentGalleryPage({
+    super.key,
+    this.scrollController,
+    this.focusDemoMode = EvGalleryFocusDemoMode.none,
+    this.focusDemoOnly = false,
+    this.onRegisterFocusSnapshotPrep,
+  });
 
   final ScrollController? scrollController;
+  final EvGalleryFocusDemoMode focusDemoMode;
+  final bool focusDemoOnly;
+  final ValueChanged<VoidCallback>? onRegisterFocusSnapshotPrep;
+
+  @override
+  State<EvComponentGalleryPage> createState() => _EvComponentGalleryPageState();
+}
+
+class _EvComponentGalleryPageState extends State<EvComponentGalleryPage> {
+  final FocusNode _openFenceBtnNode = FocusNode(debugLabel: 'gallery_open_fence_btn');
+  final FocusNode _demoPlayNode = FocusNode(debugLabel: 'gallery_demo_play_btn');
+  final FocusNode _demoFavNode = FocusNode(debugLabel: 'gallery_demo_fav_btn');
+  final FocusNode _demoMenuNode = FocusNode(debugLabel: 'gallery_demo_menu_btn');
+  final FocusNode _selectedFenceOptionNode = FocusNode(
+    debugLabel: 'gallery_fence_selected_option',
+  );
+
+  bool _fenceOpen = false;
+  bool _demoFavorite = true;
+  int _selectedSortIndex = 1;
+  String _lastIntentText = '方向键移动焦点 · 鼠标移动隐藏焦点框';
+
+  static const List<String> _sortOptions = [
+    '默认排序',
+    '最新上映',
+    '高分优先',
+    '片名排序',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _fenceOpen = widget.focusDemoMode == EvGalleryFocusDemoMode.fence;
+    widget.onRegisterFocusSnapshotPrep?.call(_assertDemoFocus);
+    if (widget.focusDemoMode != EvGalleryFocusDemoMode.none) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _assertDemoFocus();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _assertDemoFocus();
+        });
+      });
+    }
+  }
+
+  void _assertDemoFocus() {
+    if (!mounted) return;
+    EvFocusModality.maybeControllerOf(context)?.enterKeyboardMode();
+    if (widget.focusDemoMode == EvGalleryFocusDemoMode.button) {
+      _openFenceBtnNode.requestFocus();
+    } else if (widget.focusDemoMode == EvGalleryFocusDemoMode.fence) {
+      _selectedFenceOptionNode.requestFocus();
+    }
+  }
+
+  @override
+  void dispose() {
+    _openFenceBtnNode.dispose();
+    _demoPlayNode.dispose();
+    _demoFavNode.dispose();
+    _demoMenuNode.dispose();
+    _selectedFenceOptionNode.dispose();
+    super.dispose();
+  }
+
+  void _openFence() {
+    setState(() {
+      _fenceOpen = true;
+      _lastIntentText = '围栏弹层已打开：焦点落在当前选中项，按 Esc 返回';
+    });
+  }
+
+  void _closeFence() {
+    if (!_fenceOpen) return;
+    setState(() {
+      _fenceOpen = false;
+      _lastIntentText = '围栏弹层已关闭：焦点已还给打开按钮';
+    });
+  }
+
+  void _recordIntent(String label) {
+    setState(() => _lastIntentText = label);
+  }
+
+  Widget _buildFocusDemoSection(BuildContext context) {
+    final t = EvTheme.of(context);
+    final s = EvScale.of(context);
+    final isKeyboard = EvFocusModality.isKeyboardMode(context);
+
+    return _GallerySpecSection(
+      title: '焦点与浮层',
+      codeName: 'EvFocusRoot · EvFocusFence',
+      description:
+          '鼠标移动时隐藏焦点框，按方向键或遥控器立即显示。打开围栏弹层后，焦点自动落到当前选中项，方向键锁在弹层内不漏出，按 Esc 关闭并把焦点还给打开按钮。',
+      wideContent: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: s.rem(0.75),
+            runSpacing: s.rem(0.75),
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              EvPlayButton(
+                key: const Key('gallery_focus_demo_play'),
+                progress: 0.45,
+                tooltip: '演示播放钮',
+                focusNode: _demoPlayNode,
+                onPressed: () => _recordIntent('已触发：播放'),
+              ),
+              EvToggleIconButton.favorite(
+                key: const Key('gallery_focus_demo_fav'),
+                value: _demoFavorite,
+                focusNode: _demoFavNode,
+                onChanged: (v) {
+                  setState(() {
+                    _demoFavorite = v;
+                    _lastIntentText = v ? '已触发：收藏' : '已触发：取消收藏';
+                  });
+                },
+              ),
+              EvChip(
+                key: const Key('gallery_focus_demo_menu'),
+                label: '筛选菜单 (F)',
+                focusNode: _demoMenuNode,
+                onPressed: () => _recordIntent('已触发：菜单（海报墙筛选）'),
+              ),
+              EvChip(
+                key: const Key('gallery_focus_demo_open_fence'),
+                label: '打开围栏弹层',
+                selected: _fenceOpen,
+                focusNode: _openFenceBtnNode,
+                onPressed: _openFence,
+              ),
+            ],
+          ),
+          SizedBox(height: s.rem(1.0)),
+          Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: s.rem(1.0),
+              vertical: s.rem(0.75),
+            ),
+            decoration: BoxDecoration(
+              color: t.fill,
+              borderRadius: BorderRadius.circular(s.rem(0.75)),
+              border: Border.all(color: t.line, width: 1),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '当前输入模式：${isKeyboard ? '键盘 / 遥控器（显示焦点）' : '鼠标（隐藏焦点）'} · 当前排序：${_sortOptions[_selectedSortIndex]}',
+                  style: t.bodyStyle(
+                    s.isBig ? s.fontAux : s.fontBody,
+                    fontWeight: FontWeight.w600,
+                    color: t.ink,
+                  ),
+                ),
+                SizedBox(height: s.rem(0.375)),
+                Text(
+                  _lastIntentText,
+                  style: t.bodyStyle(
+                    s.isBig ? s.fontAux : s.font(0.875),
+                    color: t.ink2,
+                  ),
+                ),
+                SizedBox(height: s.rem(0.5)),
+                Text(
+                  '按键意图：返回 (Esc / Back / B) · 长按返回 (回首页) · 切分区 ([ ] / PageUp·Down / LB·RB / 频道±) · 菜单 (F / Menu / Y)',
+                  style: t.bodyStyle(
+                    s.isBig ? s.fontAux : s.font(0.875),
+                    color: t.ink3,
+                    height: 1.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFenceOverlay(BuildContext context) {
+    final t = EvTheme.of(context);
+    final s = EvScale.of(context);
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Positioned.fill(
+          child: EvModalScrim(
+            key: const Key('gallery_focus_fence_scrim'),
+            color: t.isPaper
+                ? const Color.fromRGBO(20, 20, 19, 0.24)
+                : const Color.fromRGBO(0, 0, 0, 0.56),
+            onDismiss: _closeFence,
+          ),
+        ),
+        Center(
+          child: EvFocusFence(
+            key: const Key('gallery_focus_fence'),
+            returnFocusNode: _openFenceBtnNode,
+            onDismiss: _closeFence,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: s.rem(s.isBig ? 28.0 : 26.0),
+              ),
+              child: EvGlass(
+                borderRadius: BorderRadius.circular(s.rem(1.25)),
+                padding: EdgeInsets.all(s.rem(1.5)),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '排序方式（围栏弹层）',
+                      style: t.bodyStyle(
+                        s.fontTitle,
+                        fontWeight: FontWeight.w600,
+                        color: t.ink,
+                      ),
+                    ),
+                    SizedBox(height: s.rem(0.375)),
+                    Text(
+                      '打开时焦点落到当前选中项；方向键锁在弹层内，按 Esc 关闭并还焦点。',
+                      style: t.bodyStyle(
+                        s.isBig ? s.fontAux : s.font(0.875),
+                        color: t.ink3,
+                        height: 1.5,
+                      ),
+                    ),
+                    SizedBox(height: s.rem(1.0)),
+                    Wrap(
+                      spacing: s.rem(0.625),
+                      runSpacing: s.rem(0.625),
+                      children: [
+                        for (var i = 0; i < _sortOptions.length; i++)
+                          EvChip(
+                            key: Key('gallery_fence_option_$i'),
+                            label: _sortOptions[i],
+                            selected: i == _selectedSortIndex,
+                            focusNode: i == _selectedSortIndex
+                                ? _selectedFenceOptionNode
+                                : null,
+                            onPressed: () {
+                              setState(() {
+                                _selectedSortIndex = i;
+                                _fenceOpen = false;
+                                _lastIntentText =
+                                    '已选「${_sortOptions[i]}」，焦点已还给打开按钮';
+                              });
+                            },
+                          ),
+                      ],
+                    ),
+                    SizedBox(height: s.rem(1.25)),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: EvChip(
+                        key: const Key('gallery_fence_close'),
+                        label: '关闭 (Esc)',
+                        onPressed: _closeFence,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
 
-    return ColoredBox(
-      color: t.bg,
-      child: SingleChildScrollView(
-        key: const Key('ev_component_gallery_scroll'),
-        controller: scrollController,
-        padding: EdgeInsets.fromLTRB(
-          s.gutter,
-          s.rem(s.isBig ? 4.5 : 6.0),
-          s.gutter,
-          s.rem(5.0),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+    final mainContent = SingleChildScrollView(
+      key: const Key('ev_component_gallery_scroll'),
+      controller: widget.scrollController,
+      padding: EdgeInsets.fromLTRB(
+        s.gutter,
+        s.rem(s.isBig ? 4.5 : 6.0),
+        s.gutter,
+        s.rem(5.0),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.focusDemoOnly) ...[
+            Text(
+              '焦点与浮层',
+              style: t.displayStyle(s.rem(2.75), color: t.ink),
+            ),
+            SizedBox(height: s.rem(0.75)),
+            _buildFocusDemoSection(context),
+          ] else ...[
             Text(
               '组件',
               style: t.displayStyle(s.rem(2.75), color: t.ink),
@@ -201,7 +490,7 @@ class EvComponentGalleryPage extends StatelessWidget {
               title: '媒体操作行',
               codeName: 'MediaActions',
               description:
-                  '首页大图、空格一瞥共用：► ↺（有进度才有）ⓘ ♥ ⬇。遥控器 ← → 依次走，► 上再按 ← 开左栏。大图不轮播，显示第一排焦点那部片：↓ 到第一排 ← → 换片，↑ 回这排按钮。',
+                  '首页大图、空格一瞥共用：► ↺（有进度才有）ⓘ ♥ 下载。遥控器 ← → 依次走，► 上再按 ← 开左栏。大图不轮播，显示第一排焦点那部片：↓ 到第一排 ← → 换片，↑ 回这排按钮。',
               wideContent: _MediaActionsBackdropPreview(
                 child: EvMediaActions(
                   progress: 0.62,
@@ -313,7 +602,7 @@ class EvComponentGalleryPage extends StatelessWidget {
               title: '类型面板项',
               codeName: 'GenreItem',
               description:
-                  '侧栏旁边单独一块毛玻璃，间距 8px；三列等宽。顶行「全部××」加粗带箭头，右边一颗 🔀 随便看看；焦点实心胶囊、深色字。',
+                  '侧栏旁边单独一块毛玻璃，间距 8px；三列等宽。顶行「全部××」加粗带箭头，右边一颗「随便看看」随机钮；焦点实心胶囊、深色字。',
               wideContent: EvGenrePanel(
                 allItem: EvGenreItem.all(
                   label: '全部电影',
@@ -332,6 +621,49 @@ class EvComponentGalleryPage extends StatelessWidget {
                 ],
               ),
             ),
+            _buildFocusDemoSection(context),
+          ],
+        ],
+      ),
+    );
+
+    return Actions(
+      actions: <Type, Action<Intent>>{
+        EvPrevZoneIntent: CallbackAction<EvPrevZoneIntent>(
+          onInvoke: (_) {
+            _recordIntent('已触发意图：切换上一个分区');
+            return null;
+          },
+        ),
+        EvNextZoneIntent: CallbackAction<EvNextZoneIntent>(
+          onInvoke: (_) {
+            _recordIntent('已触发意图：切换下一个分区');
+            return null;
+          },
+        ),
+        EvMenuIntent: CallbackAction<EvMenuIntent>(
+          onInvoke: (_) {
+            _recordIntent('已触发意图：菜单（海报墙筛选）');
+            return null;
+          },
+        ),
+        EvBackHoldIntent: CallbackAction<EvBackHoldIntent>(
+          onInvoke: (_) {
+            _recordIntent('已触发意图：长按返回（回首页）');
+            return null;
+          },
+        ),
+      },
+      child: ColoredBox(
+        color: t.bg,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ExcludeFocus(
+              excluding: _fenceOpen,
+              child: mainContent,
+            ),
+            if (_fenceOpen) _buildFenceOverlay(context),
           ],
         ),
       ),

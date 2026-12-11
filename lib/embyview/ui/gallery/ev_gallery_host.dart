@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
+import 'package:moonfin/embyview/ui/focus/focus.dart';
 import 'package:moonfin/embyview/ui/gallery/ev_component_gallery_page.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_sections.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
@@ -23,7 +24,7 @@ import 'package:window_manager/window_manager.dart';
 /// - `EV_THEME`: `cinema` | `paper`
 /// - `EV_SIZE_CLASS`: `desk` | `big`
 /// - `EV_WINDOW_SIZE`: `<width>x<height>` (e.g. `1440x900`, `1920x1080`)
-/// - `EV_GALLERY_VIEW`: `gallery` | `settings_look`
+/// - `EV_GALLERY_VIEW`: `gallery` | `settings_look` | `focus_button` | `focus_fence`
 /// - `EV_SNAPSHOT`: output PNG path; when set, captures every scroll page of the
 ///   view via [RepaintBoundary.toImage] at logical size × devicePixelRatio,
 ///   audits all [RenderParagraph] font sizes, emits JSON metadata to stdout, and exits.
@@ -121,6 +122,7 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
   final GlobalKey _boundaryKey = GlobalKey();
   final ScrollController _scrollController = ScrollController();
   bool _snapshotStarted = false;
+  VoidCallback? _prepareFocusSnapshot;
 
   late LocalPreferences _prefs = LocalPreferences(
     theme: widget.config.themeMode,
@@ -153,6 +155,11 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
     try {
       await windowManager.setSize(size);
       await windowManager.center();
+      if (widget.config.view == 'focus_button' ||
+          widget.config.view == 'focus_fence') {
+        await windowManager.show();
+        await windowManager.focus();
+      }
     } catch (_) {}
   }
 
@@ -246,6 +253,10 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
     try {
       await Future<void>.delayed(const Duration(milliseconds: 600));
       if (!mounted) return;
+      if (widget.config.view == 'focus_button' ||
+          widget.config.view == 'focus_fence') {
+        _prepareFocusSnapshot?.call();
+      }
       await SchedulerBinding.instance.endOfFrame;
       await Future<void>.delayed(const Duration(milliseconds: 150));
       if (!mounted) return;
@@ -346,6 +357,7 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
         'files': writtenFiles,
         'pages': writtenFiles.length,
         'dpr': dpr,
+        'primary_focus': FocusManager.instance.primaryFocus?.debugLabel,
         'min_font_size': globalMinFont,
         'min_font_text': globalMinText,
         'below_28': globalBelow28.values.toList(),
@@ -362,13 +374,28 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
   @override
   Widget build(BuildContext context) {
     final sizeClass = EvSizeClass.resolve(_prefs.uiSize);
-    final page = widget.config.view == 'settings_look'
-        ? _EvSettingsLookPreview(
-            prefs: _prefs,
-            scrollController: _scrollController,
-            onUpdatePrefs: (next) => setState(() => _prefs = next),
-          )
-        : EvComponentGalleryPage(scrollController: _scrollController);
+    final isFocusButton = widget.config.view == 'focus_button';
+    final isFocusFence = widget.config.view == 'focus_fence';
+    final Widget page = switch (widget.config.view) {
+      'settings_look' => _EvSettingsLookPreview(
+        prefs: _prefs,
+        scrollController: _scrollController,
+        onUpdatePrefs: (next) => setState(() => _prefs = next),
+      ),
+      'focus_button' => EvComponentGalleryPage(
+        scrollController: _scrollController,
+        focusDemoMode: EvGalleryFocusDemoMode.button,
+        focusDemoOnly: true,
+        onRegisterFocusSnapshotPrep: (cb) => _prepareFocusSnapshot = cb,
+      ),
+      'focus_fence' => EvComponentGalleryPage(
+        scrollController: _scrollController,
+        focusDemoMode: EvGalleryFocusDemoMode.fence,
+        focusDemoOnly: true,
+        onRegisterFocusSnapshotPrep: (cb) => _prepareFocusSnapshot = cb,
+      ),
+      _ => EvComponentGalleryPage(scrollController: _scrollController),
+    };
 
     final targetSize = widget.config.snapshotPath != null
         ? widget.config.windowSize
@@ -381,40 +408,43 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
         builder: (context) => MaterialApp(
           debugShowCheckedModeBanner: false,
           theme: EvTheme.of(context).toThemeData(),
-          home: Builder(
-            builder: (innerCtx) {
-              Widget content = EvScaleScope(
-                sizeClass: sizeClass,
-                child: page,
-              );
-              if (targetSize != null) {
-                final mq = MediaQuery.of(innerCtx);
-                content = OverflowBox(
-                  alignment: Alignment.topLeft,
-                  minWidth: targetSize.width,
-                  maxWidth: targetSize.width,
-                  minHeight: targetSize.height,
-                  maxHeight: targetSize.height,
-                  child: RepaintBoundary(
-                    key: _boundaryKey,
-                    child: MediaQuery(
-                      data: mq.copyWith(size: targetSize),
-                      child: SizedBox(
-                        width: targetSize.width,
-                        height: targetSize.height,
-                        child: content,
+          home: EvFocusRoot(
+            initialKeyboardMode: isFocusButton || isFocusFence,
+            child: Builder(
+              builder: (innerCtx) {
+                Widget content = EvScaleScope(
+                  sizeClass: sizeClass,
+                  child: page,
+                );
+                if (targetSize != null) {
+                  final mq = MediaQuery.of(innerCtx);
+                  content = OverflowBox(
+                    alignment: Alignment.topLeft,
+                    minWidth: targetSize.width,
+                    maxWidth: targetSize.width,
+                    minHeight: targetSize.height,
+                    maxHeight: targetSize.height,
+                    child: RepaintBoundary(
+                      key: _boundaryKey,
+                      child: MediaQuery(
+                        data: mq.copyWith(size: targetSize),
+                        child: SizedBox(
+                          width: targetSize.width,
+                          height: targetSize.height,
+                          child: content,
+                        ),
                       ),
                     ),
-                  ),
-                );
-              } else {
-                content = RepaintBoundary(
-                  key: _boundaryKey,
-                  child: content,
-                );
-              }
-              return content;
-            },
+                  );
+                } else {
+                  content = RepaintBoundary(
+                    key: _boundaryKey,
+                    child: content,
+                  );
+                }
+                return content;
+              },
+            ),
           ),
         ),
       ),

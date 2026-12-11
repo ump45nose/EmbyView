@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/ui/components/ev_component_glyphs.dart';
+import 'package:moonfin/embyview/ui/focus/ev_focus_modality.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_controls.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
@@ -58,7 +59,9 @@ class _EvGenreItemState extends State<EvGenreItem> {
   bool _pressed = false;
 
   bool get _enabled => widget.onPressed != null;
-  bool get _showFocused => widget.previewFocused || (_enabled && _focused);
+  bool _isFocusedVisible(BuildContext context) =>
+      widget.previewFocused ||
+      (_enabled && _focused && EvFocusModality.isKeyboardMode(context));
 
   FocusNode get _node {
     final node = widget.focusNode ?? (_ownedNode ??= FocusNode(debugLabel: 'ev_genre_item'));
@@ -92,10 +95,11 @@ class _EvGenreItemState extends State<EvGenreItem> {
     final isShuffle = widget.kind == EvGenreItemKind.shuffle;
     final h = s.rem(isAll || isShuffle ? 2.75 : 2.5);
 
-    final bg = _showFocused
+    final showFocused = _isFocusedVisible(context);
+    final bg = showFocused
         ? focus.bg
         : (_hovered ? t.fill : evTransparent);
-    final fg = _showFocused
+    final fg = showFocused
         ? focus.fg
         : (isAll ? t.ink : t.ink2);
 
@@ -141,7 +145,7 @@ class _EvGenreItemState extends State<EvGenreItem> {
             EvIcon(
               EvIcons.right,
               size: s.rem(0.875),
-              color: _showFocused ? fg : fg.withValues(alpha: fg.a * 0.6),
+              color: showFocused ? fg : fg.withValues(alpha: fg.a * 0.6),
             ),
           ],
         ),
