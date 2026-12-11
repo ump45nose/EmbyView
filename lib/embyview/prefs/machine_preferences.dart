@@ -69,7 +69,7 @@ class MachinePreferences implements EmbyViewPreferences {
       List.unmodifiable(defaultZones),
       loadDefaultZones,
       smbChannel,
-      useSmb ?? Platform.isAndroid,
+      useSmb ?? (Platform.isAndroid || Platform.isWindows),
     );
     if (result._useSmb || result._smbConfig != null) {
       await result._openSmb(connect: false);
@@ -464,6 +464,7 @@ class MachinePreferences implements EmbyViewPreferences {
     'seriesSort': p.seriesSort.name,
     'chooseUser': p.chooseUserOnStartup,
     'onboardingDismissed': p.onboardingDismissed,
+    'gamepadGuideSeen': p.gamepadGuideSeen,
     'autoSwitchServerAddress': p.autoSwitchServerAddress,
     'serverAddresses': {
       for (final entry in p.serverAddresses.entries)
@@ -522,6 +523,9 @@ class MachinePreferences implements EmbyViewPreferences {
       onboardingDismissed: p['onboardingDismissed'] is bool
           ? p['onboardingDismissed'] as bool
           : d.onboardingDismissed,
+      gamepadGuideSeen: p['gamepadGuideSeen'] is bool
+          ? p['gamepadGuideSeen'] as bool
+          : d.gamepadGuideSeen,
       autoSwitchServerAddress: p['autoSwitchServerAddress'] is bool
           ? p['autoSwitchServerAddress'] as bool
           : d.autoSwitchServerAddress,

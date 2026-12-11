@@ -923,6 +923,42 @@ void main() {
         ),
         isTrue,
       );
+      expect(
+        isEmbyViewAppMode(
+          path: '/startup',
+          isMacOS: false,
+          isEmbyTV: true,
+          embyServersOnly: true,
+        ),
+        isTrue,
+      );
+      expect(
+        isEmbyViewAppMode(
+          path: '/startup',
+          isMacOS: false,
+          isEmbyTV: true,
+          embyServersOnly: false,
+        ),
+        isFalse,
+      );
+      expect(
+        isEmbyViewAppMode(
+          path: '/home',
+          isMacOS: false,
+          isEmbyTV: true,
+          activeServerType: ServerType.emby,
+        ),
+        isTrue,
+      );
+      expect(
+        isEmbyViewAppMode(
+          path: '/home',
+          isMacOS: false,
+          isEmbyTV: true,
+          activeServerType: ServerType.jellyfin,
+        ),
+        isFalse,
+      );
     });
 
     testWidgets('buildStageFourTestShell mounts cleanly with initialNotice and initialShortcutsOpen without LateInitializationError', (tester) async {

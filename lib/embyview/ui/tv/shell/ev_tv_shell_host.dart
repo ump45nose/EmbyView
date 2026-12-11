@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/ui/shell/ev_player.dart';
 import 'package:moonfin/embyview/logic/shell/shell_logic.dart';
 import 'package:moonfin/embyview/logic/shell/shell_saver_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
@@ -15,7 +16,9 @@ import 'package:moonfin/embyview/ui/tv/focus/ev_tv_keys.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_scale.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_artwork.dart';
 import 'package:moonfin/embyview/ui/tv/kit/ev_tv_shared.dart';
+import 'package:moonfin/embyview/ui/tv/qa/ev_tv_qa.dart';
 import 'package:moonfin/embyview/ui/tv/shell/ev_tv_avatar_menu.dart';
+import 'package:moonfin/embyview/ui/tv/shell/ev_tv_gamepad_overlays.dart';
 import 'package:moonfin/embyview/ui/tv/shell/ev_tv_nav.dart';
 import 'package:moonfin/embyview/ui/tv/shell/ev_tv_states.dart';
 import 'package:moonfin/embyview/ui/tv/shell/ev_tv_top_bar.dart';
@@ -86,10 +89,25 @@ class EvTvShellHostState extends State<EvTvShellHost> {
   Object? _avatarToken;
   bool _qaSaverActive = false;
   bool _wasLogicSaverActive = false;
+  EmbyViewHostSnapshot _hostSnapshot = const EmbyViewHostSnapshot();
+  bool _lastGamepadConnected = false;
+  StreamSubscription<EmbyViewHostSnapshot>? _hostSub;
+  Object? _gamepadGuideToken;
+  bool _backConfirmVisible = false;
+  bool _qaBackConfirmPinned = false;
+  String? _qaBackConfirmLauncher;
+  EvGamepadProfile? _qaBackConfirmProfile;
+  bool _qaGamepadGuidePinned = false;
+  EvGamepadProfile? _qaGamepadGuideProfile;
+  bool _autoGuideAttempted = false;
+  bool _disconnectToastVisible = false;
+  Timer? _backConfirmTimer;
+  Timer? _disconnectToastTimer;
   FocusNode? _preSaverFocus;
   late int _lastTopId = _nav.currentEntry.id;
 
   bool get _avatarOpen => _avatarToken != null;
+  bool get _gamepadGuideOpen => _gamepadGuideToken != null || _qaGamepadGuidePinned;
   bool get _saverActive => _qaSaverActive || _saverLogic.state.active;
 
   @override
@@ -102,6 +120,7 @@ class EvTvShellHostState extends State<EvTvShellHost> {
       ..addListener(_onFocusChanged)
       ..addLateKeyEventHandler(_onLateKey);
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowGamepadGuide());
   }
 
   @override
@@ -113,12 +132,17 @@ class EvTvShellHostState extends State<EvTvShellHost> {
         !identical(oldWidget.saverLogic, widget.saverLogic);
     if (sessionChanged) {
       unawaited(oldWidget.services.immersion?.stop());
-      _avatarToken = null; _qaSaverActive = false; _wasLogicSaverActive = false; _preSaverFocus = null;
+      _dismissBackConfirm();
+      _dismissDisconnectToast();
+      _avatarToken = null; _gamepadGuideToken = null; _qaSaverActive = false; _wasLogicSaverActive = false; _preSaverFocus = null;
+      _autoGuideAttempted = false;
       _nav..attachIdle(widget.services.idle)..resetForAccountSwitch(initial: widget.initialRoute);
       _attachLogics(initial: false);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowGamepadGuide());
     } else if (servicesChanged || logicChanged) {
       _nav.attachIdle(widget.services.idle);
       _attachLogics(initial: false);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowGamepadGuide());
     }
   }
 
@@ -141,7 +165,15 @@ class EvTvShellHostState extends State<EvTvShellHost> {
     }
     _shellLogic.addListener(_onShellLogicChanged);
     _saverLogic.addListener(_onSaverLogicChanged);
+    _attachHost(widget.services);
     unawaited(_shellLogic.loadZones());
+  }
+
+  void _attachHost(EmbyViewServices svc) {
+    unawaited(_hostSub?.cancel());
+    _hostSnapshot = svc.host?.snapshot ?? const EmbyViewHostSnapshot();
+    _lastGamepadConnected = _hostSnapshot.gamepadConnected;
+    _hostSub = svc.host?.changes.listen(_onHostChanged);
   }
 
   void _onShellLogicChanged() {
@@ -161,6 +193,176 @@ class EvTvShellHostState extends State<EvTvShellHost> {
       _nav.setZones(state.zones);
     }
     setState(() {});
+  }
+
+  void _onHostChanged(EmbyViewHostSnapshot next) {
+    final wasConnected = _lastGamepadConnected;
+    final becamePrimary = !_hostSnapshot.gamepadPrimary && next.gamepadPrimary;
+    _lastGamepadConnected = next.gamepadConnected;
+    _hostSnapshot = next;
+    if (!mounted) return;
+    if (next.gamepadPrimary && wasConnected && !next.gamepadConnected) {
+      if (!EvPlayer.isOpening && ModalRoute.of(context)?.isCurrent != false) {
+        _showDisconnectToast();
+      }
+    } else if (next.gamepadConnected && _disconnectToastVisible) {
+      _dismissDisconnectToast();
+    }
+    if (becamePrimary) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowGamepadGuide());
+    }
+    setState(() {});
+  }
+
+  void _showDisconnectToast() {
+    _disconnectToastTimer?.cancel();
+    if (mounted) setState(() => _disconnectToastVisible = true);
+    _disconnectToastTimer = Timer(const Duration(seconds: 5), _dismissDisconnectToast);
+  }
+
+  void _dismissDisconnectToast() {
+    _disconnectToastTimer?.cancel();
+    _disconnectToastTimer = null;
+    if (mounted && _disconnectToastVisible) {
+      setState(() => _disconnectToastVisible = false);
+    }
+  }
+
+  void _showBackConfirm() {
+    _backConfirmTimer?.cancel();
+    _nav.setTopBarHidden(false);
+    if (mounted) setState(() => _backConfirmVisible = true);
+    if (_nav.current.showsTopBar) {
+      if (_topBarKey.currentState != null) {
+        _topBarKey.currentState!.focusActiveTab();
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _nav.current.showsTopBar && _backConfirmVisible) {
+            _topBarKey.currentState?.focusActiveTab();
+          }
+        });
+      }
+    }
+    _backConfirmTimer = Timer(const Duration(seconds: 3), _dismissBackConfirm);
+  }
+
+  void _dismissBackConfirm() {
+    _backConfirmTimer?.cancel();
+    _backConfirmTimer = null;
+    if (_qaBackConfirmPinned) return;
+    if (mounted && _backConfirmVisible) {
+      setState(() => _backConfirmVisible = false);
+    }
+  }
+
+  /// Opens the E2 gamepad guide modal (used on first launch and from Settings → About).
+  void openGamepadGuide({bool markSeenOnClose = true}) {
+    if (!mounted || _gamepadGuideOpen) return;
+    _dismissBackConfirm();
+    final opener = FocusManager.instance.primaryFocus;
+    setState(() {
+      _gamepadGuideToken = _nav.openModal(
+        openerFocus: opener,
+        onClose: () {
+          if (mounted && _gamepadGuideToken != null) {
+            setState(() => _gamepadGuideToken = null);
+            if (markSeenOnClose) _markGamepadGuideSeen();
+          }
+        },
+      );
+    });
+  }
+
+  void _closeGamepadGuide({bool markSeen = true}) {
+    if (_qaGamepadGuidePinned) {
+      setState(() {
+        _qaGamepadGuidePinned = false;
+        _qaGamepadGuideProfile = null;
+      });
+    }
+    final token = _gamepadGuideToken;
+    if (token != null) {
+      setState(() => _gamepadGuideToken = null);
+      _nav.closeModal(token: token, restoreFocus: true);
+      if (markSeen) _markGamepadGuideSeen();
+    }
+  }
+
+  void _markGamepadGuideSeen() {
+    final current = widget.services.preferences.current;
+    if (!current.gamepadGuideSeen) {
+      unawaited(widget.services.preferences.update(current.copyWith(gamepadGuideSeen: true)));
+    }
+  }
+
+  void _maybeShowGamepadGuide() {
+    if (!mounted || _gamepadGuideOpen || _autoGuideAttempted || _saverActive || _avatarOpen) return;
+    if (_nav.current is! EvTvHomeRoute) return;
+    if (widget.services.host?.gamepadPrimary != true) return;
+    if (widget.services.preferences.current.gamepadGuideSeen) return;
+    final qaRun = EvTvQa.current.value;
+    if (qaRun != null && !qaRun.ended && qaRun.launch.caseId != 'e2-pad-guide') return;
+    _autoGuideAttempted = true;
+    openGamepadGuide(markSeenOnClose: true);
+  }
+
+  /// Activates or clears the E1 back-confirm capsule for visual-only QA presets (`e1-back-confirm`).
+  void setQaBackConfirmActive(bool active, {String? launcherName, EvGamepadProfile profile = EvGamepadProfile.ds5}) {
+    if (!mounted) return;
+    _backConfirmTimer?.cancel();
+    _backConfirmTimer = null;
+    if (active) {
+      _nav.setTopBarHidden(false);
+      setState(() {
+        _qaBackConfirmPinned = true;
+        _backConfirmVisible = true;
+        _qaBackConfirmLauncher = launcherName;
+        _qaBackConfirmProfile = profile;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _nav.current.showsTopBar && _qaBackConfirmPinned) {
+          _topBarKey.currentState?.focusActiveTab();
+        }
+      });
+    } else if (_qaBackConfirmPinned) {
+      setState(() {
+        _qaBackConfirmPinned = false;
+        _backConfirmVisible = false;
+        _qaBackConfirmLauncher = null;
+        _qaBackConfirmProfile = null;
+      });
+    }
+  }
+
+  /// Activates or clears the E2 gamepad guide modal for visual-only QA presets (`e2-pad-guide`).
+  void setQaGamepadGuideActive(bool active, {EvGamepadProfile profile = EvGamepadProfile.ds5}) {
+    if (!mounted) return;
+    if (active) {
+      _dismissBackConfirm();
+      setState(() {
+        _qaGamepadGuidePinned = true;
+        _qaGamepadGuideProfile = profile;
+      });
+      if (_gamepadGuideToken == null) {
+        final opener = FocusManager.instance.primaryFocus;
+        setState(() {
+          _gamepadGuideToken = _nav.openModal(
+            openerFocus: opener,
+            onClose: () {
+              if (mounted) {
+                setState(() {
+                  _gamepadGuideToken = null;
+                  _qaGamepadGuidePinned = false;
+                  _qaGamepadGuideProfile = null;
+                });
+              }
+            },
+          );
+        });
+      }
+    } else if (_qaGamepadGuidePinned) {
+      _closeGamepadGuide(markSeen: false);
+    }
   }
 
   void _onSaverLogicChanged() {
@@ -188,16 +390,29 @@ class EvTvShellHostState extends State<EvTvShellHost> {
   }
 
   void _onNavChanged() {
-    if (_lastTopId != _nav.currentEntry.id) { _lastTopId = _nav.currentEntry.id; _hold.resetHold(); unawaited(widget.services.immersion?.stop()); }
+    final routeChanged = _lastTopId != _nav.currentEntry.id;
+    if (routeChanged) {
+      _lastTopId = _nav.currentEntry.id;
+      _hold.resetHold();
+      unawaited(widget.services.immersion?.stop());
+    }
+    if (_backConfirmVisible && !_qaBackConfirmPinned && (routeChanged || _nav.hasOpenModal)) {
+      _dismissBackConfirm();
+    }
     final stack = _nav.stack;
     for (var i = 0; i < stack.length - _maxKeptAliveLayers; i++) {
       stack[i]..savedFocus = null..lastContentFocus = null;
     }
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {});
+      if (routeChanged && _nav.current is EvTvHomeRoute) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowGamepadGuide());
+      }
+    }
   }
 
   void _onFocusChanged() {
-    if (!mounted || _saverActive || _avatarOpen) return;
+    if (!mounted || _saverActive || _avatarOpen || _gamepadGuideOpen) return;
     final p = FocusManager.instance.primaryFocus, entry = _nav.currentEntry;
     if (p != null && p != entry.scopeNode && entry.scopeNode.hasFocus) _nav.recordContentFocus(entry.id, p);
   }
@@ -236,6 +451,13 @@ class EvTvShellHostState extends State<EvTvShellHost> {
     if (!mounted || ModalRoute.of(context)?.isCurrent == false) return false;
     if (_saverActive) { if (e is KeyDownEvent || e is KeyRepeatEvent) _wakeSaver(); return true; }
     if (e is KeyDownEvent || e is KeyRepeatEvent) _saverLogic.activity();
+    if (e is KeyDownEvent && _disconnectToastVisible) {
+      _dismissDisconnectToast();
+    }
+    if (e is KeyDownEvent && _backConfirmVisible && !_qaBackConfirmPinned &&
+        !EvTvGamepadMapper.isBackEvent(e, isEditingText: EvTvGamepadMapper.isTextInputFocused())) {
+      _dismissBackConfirm();
+    }
     _hold.handleKeyEvent(e);
     if (FocusManager.instance.primaryFocus == null && EvTvGamepadMapper.isBackEvent(e, isEditingText: false)) {
       handleBack(); return true;
@@ -262,7 +484,18 @@ class EvTvShellHostState extends State<EvTvShellHost> {
       _closeAvatar(restoreFocus: true);
       return true;
     }
-    return _nav.handleBack();
+    if (_nav.handleBack()) return true;
+    final host = widget.services.host;
+    if (host != null && host.exitsToLauncher) {
+      if (_backConfirmVisible && !_qaBackConfirmPinned) {
+        _dismissBackConfirm();
+        unawaited(host.exit());
+        return true;
+      }
+      _showBackConfirm();
+      return true;
+    }
+    return false;
   }
 
   void _focusContent() {
@@ -306,6 +539,9 @@ class EvTvShellHostState extends State<EvTvShellHost> {
 
   @override
   void dispose() {
+    _backConfirmTimer?.cancel();
+    _disconnectToastTimer?.cancel();
+    unawaited(_hostSub?.cancel());
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     FocusManager.instance
       ..removeListener(_onFocusChanged)
@@ -369,10 +605,16 @@ class EvTvShellHostState extends State<EvTvShellHost> {
     final notice = _shellLogic.state.notice;
     return ColoredBox(color: theme.bg, child: Stack(fit: StackFit.expand, children: [
       for (var i = startIdx; i < stack.length; i++) () {
-        final isTop = i == stack.length - 1, active = isTop && !_avatarOpen && !_saverActive;
+        final isTop = i == stack.length - 1, active = isTop && !_avatarOpen && !_saverActive && !_gamepadGuideOpen;
         return Offstage(key: ValueKey('ev_tv_layer_${stack[i].id}_${stack[i].route.routeKey}'), offstage: !isTop,
-          child: RepaintBoundary(child: TickerMode(enabled: isTop && !_saverActive, child: FocusScope(
-            node: stack[i].scopeNode, canRequestFocus: active, descendantsAreFocusable: active, child: _buildPage(context, stack[i].route),
+          child: RepaintBoundary(child: TickerMode(enabled: isTop && !_saverActive, child: AnimatedOpacity(
+            key: ValueKey('ev_tv_shell_content_opacity_${stack[i].id}'),
+            opacity: (isTop && _backConfirmVisible) ? 0.55 : 1.0,
+            duration: EvDurations.fast,
+            curve: EvCurves.out,
+            child: FocusScope(
+              node: stack[i].scopeNode, canRequestFocus: active, descendantsAreFocusable: active, child: _buildPage(context, stack[i].route),
+            ),
           ))));
       }(),
       if (top.route.showsTopBar) Positioned(
@@ -390,13 +632,13 @@ class EvTvShellHostState extends State<EvTvShellHost> {
                 child: Focus(
                   skipTraversal: true,
                   canRequestFocus: false,
-                  descendantsAreFocusable: !_avatarOpen && !_saverActive && !hidden,
+                  descendantsAreFocusable: !_avatarOpen && !_saverActive && !_gamepadGuideOpen && !hidden,
                   child: EvTvTopBar(
                     key: _topBarKey,
                     zones: _nav.zones,
                     activeTabId: top.route.topTabId,
                     profile: _shellLogic.state.account.current,
-                    forceLit: _avatarOpen,
+                    forceLit: _avatarOpen || _backConfirmVisible,
                     navigationStyle: navStyle,
                     showBackButton: showBackButton,
                     onBackPressed: handleBack,
@@ -411,6 +653,7 @@ class EvTvShellHostState extends State<EvTvShellHost> {
                     onActivity: () => _saverLogic.activity(),
                     onAvatarPressed: () {
                       if (!_avatarOpen) {
+                        _dismissBackConfirm();
                         setState(() => _avatarToken = _nav.openModal(
                           openerFocus: _avatarNode,
                           onClose: () { if (mounted && _avatarOpen) setState(() => _avatarToken = null); },
@@ -424,9 +667,32 @@ class EvTvShellHostState extends State<EvTvShellHost> {
           ),
         ),
       ),
+      if (_backConfirmVisible && !_saverActive) Positioned(
+        left: scale.safeHorizontal, right: scale.safeHorizontal, top: scale.px4k(270),
+        child: IgnorePointer(
+          child: Center(
+            child: EvTvBackConfirmCapsule(
+              profile: _qaBackConfirmProfile ?? _hostSnapshot.gamepadProfile,
+              launcherName: _qaBackConfirmPinned ? _qaBackConfirmLauncher : _hostSnapshot.launcherName,
+            ),
+          ),
+        ),
+      ),
       if (notice != null && !_saverActive) Positioned(
         left: scale.safeHorizontal, right: scale.safeHorizontal, top: scale.dp(120),
         child: Center(child: EvTvConnectionBanner(event: notice, onDismiss: _shellLogic.dismissNotice)),
+      ),
+      Positioned(
+        left: scale.safeHorizontal, right: scale.safeHorizontal, top: scale.px4k(270),
+        child: IgnorePointer(
+          child: Center(
+            child: EvTvGamepadDisconnectToast(
+              key: const Key('ev_tv_shell_gamepad_disconnect_toast'),
+              visible: _disconnectToastVisible && !_saverActive,
+              subtitle: '键盘也能操作',
+            ),
+          ),
+        ),
       ),
       if (_avatarOpen && !_saverActive) ...[
         Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _closeAvatar(restoreFocus: true), child: const ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.28)))),
@@ -444,6 +710,13 @@ class EvTvShellHostState extends State<EvTvShellHost> {
           onSignOut: () { _closeAvatar(restoreFocus: false); widget.onSignOut != null ? widget.onSignOut!() : unawaited(_shellLogic.signOut()); },
         )),
       ],
+      if (_gamepadGuideOpen && !_saverActive) Positioned.fill(
+        child: EvTvGamepadGuideModal(
+          profile: _qaGamepadGuideProfile ?? _hostSnapshot.gamepadProfile,
+          onActivity: () => widget.services.idle?.activity(),
+          onDismiss: () => _closeGamepadGuide(markSeen: !_qaGamepadGuidePinned),
+        ),
+      ),
       if (_saverActive) Positioned.fill(
         key: const Key('ev_tv_screensaver_overlay'),
         child: widget.slots.screensaver?.call(context, _wakeSaver) ??

@@ -38,6 +38,7 @@ import 'util/silo_image_hooks.dart';
 import 'util/webview_environment.dart';
 import 'data/services/theme_store_service.dart';
 import 'di/injection.dart';
+import 'embyview/entry.dart' show isEmbyViewTv;
 import 'playback/appletv_audio_now_playing_feeder.dart';
 import 'playback/native_apple_player_backend.dart';
 import 'playback/audio_capability_probe.dart';
@@ -895,31 +896,18 @@ void main() async {
   ScrollSensitivityBinding.ensureInitialized();
   MacosTouchInput.install();
 
+  final skipDesktopChromeStartup = isEmbyViewTv && PlatformDetection.isWindows;
+
   // Pre-warms the liquid_glass_widgets shader programs so the first glass
   // pane doesn't white-flash. Cheap no-op on tiers where the package
   // renderer is disabled, and the Impeller pipeline warm-up is deferred
   // past the first frame internally.
-  await LiquidGlassWidgets.initialize();
+  if (!skipDesktopChromeStartup) {
+    await LiquidGlassWidgets.initialize();
+  }
 
   registerGameCoreLicenses();
   registerEpubJsLicenses();
-
-  if (!PlatformDetection.isWeb && PlatformDetection.isWindows) {
-    try {
-      final appDataDir = await getApplicationSupportDirectory();
-      final customPath = '${appDataDir.path}\\WebView2Data';
-      gWebViewEnvironment = await WebViewEnvironment.create(
-        settings: WebViewEnvironmentSettings(
-          userDataFolder: customPath,
-          // mediaPlaybackRequiresUserGesture doesn't lift WebView2's audio
-          // block, so N64 in EmulatorJS sits on a black screen until a click,
-          // which a controller never sends.
-          additionalBrowserArguments:
-              '--autoplay-policy=no-user-gesture-required',
-        ),
-      );
-    } catch (_) {}
-  }
 
   if (PlatformDetection.isAppleTV) {
     ErrorWidget.builder = (FlutterErrorDetails details) {
@@ -1042,11 +1030,13 @@ void main() async {
 
   // Register Theme Store themes before the active theme is resolved so a
   // store-saved theme applies on launch.
-  await ThemeStoreService(
-    GetIt.instance<StoragePathService>(),
-  ).loadAndRegister();
+  if (!skipDesktopChromeStartup) {
+    await ThemeStoreService(
+      GetIt.instance<StoragePathService>(),
+    ).loadAndRegister();
+  }
 
-  if (PlatformDetection.isDesktop) {
+  if (PlatformDetection.isDesktop && !skipDesktopChromeStartup) {
     await _restoreWindowGeometry();
   }
 
@@ -1088,6 +1078,25 @@ void main() async {
 /// Startup work that runs after the first frame. The internal order matters:
 /// the Android audio session configuration must follow initAudioService.
 Future<void> _initDeferredStartupServices(UserPreferences prefs) async {
+  if (!PlatformDetection.isWeb &&
+      PlatformDetection.isWindows &&
+      !isEmbyViewTv) {
+    try {
+      final appDataDir = await getApplicationSupportDirectory();
+      final customPath = '${appDataDir.path}\\WebView2Data';
+      gWebViewEnvironment = await WebViewEnvironment.create(
+        settings: WebViewEnvironmentSettings(
+          userDataFolder: customPath,
+          // mediaPlaybackRequiresUserGesture doesn't lift WebView2's audio
+          // block, so N64 in EmulatorJS sits on a black screen until a click,
+          // which a controller never sends.
+          additionalBrowserArguments:
+              '--autoplay-policy=no-user-gesture-required',
+        ),
+      );
+    } catch (_) {}
+  }
+
   if (PlatformDetection.isMobile ||
       PlatformDetection.isMacOS ||
       (PlatformDetection.isAndroid && PlatformDetection.isTV)) {

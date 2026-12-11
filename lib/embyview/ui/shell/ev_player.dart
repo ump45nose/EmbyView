@@ -109,7 +109,9 @@ abstract final class EvPlayer {
               !PlatformDetection.canUsePhoneLayout;
           final route = PageRouteBuilder<PlayTarget>(
             opaque: true,
-            barrierColor: layeredTv ? const Color(0x00000000) : const Color(0xFF000000),
+            barrierColor: (PlatformDetection.isWindows || layeredTv)
+                ? null
+                : const Color(0xFF000000),
             transitionDuration: EvDurations.normal, reverseTransitionDuration: EvDurations.normal,
             pageBuilder: (ctx, _, _) {
               Widget buildPage(BuildContext innerCtx) =>
