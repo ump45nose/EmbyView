@@ -1206,6 +1206,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
   final _shellScope = FocusScopeNode(debugLabel: 'ev_shell_scope');
   final _s4Scope = FocusScopeNode(debugLabel: 'ev_stage4_scope'), _s4MenuScope = FocusScopeNode(debugLabel: 'ev_stage4_menu_scope');
   final _s4TopBarSearchFocus = FocusNode(debugLabel: 'ev_stage4_topbar_search');
+  final _fences = EvFocusFenceRegistry();
   final List<({_S4Entry entry, _StageSnap? saved, FocusNode? savedFocus})> _s4Stack = [];
   bool _shellMounted = true, _avatarMenuOpen = false, _onboardingDismissedLocally = false;
   int _nextEntryId = 1, _zonesToken = 0;
@@ -1680,37 +1681,8 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
       !_prefs.onboardingDismissed &&
       _shell.current is EvHomeDestination;
 
-  bool _dismissImmediateBackOverlay() {
-    if (_shell.shortcutsOpen) {
-      _shell.closeShortcuts();
-      _restoreActiveContentFocus();
-      return true;
-    }
-    if (_palette.isOpen) {
-      _palette.close();
-      _restoreActiveContentFocus();
-      return true;
-    }
-    if (_quickLook.isOpen) {
-      _quickLook.close();
-      _restoreActiveContentFocus();
-      return true;
-    }
-    if (_avatarMenuOpen) {
-      setState(() => _avatarMenuOpen = false);
-      _restoreActiveContentFocus();
-      return true;
-    }
-    if (_shell.onCloseAvatarMenu?.call() == true) {
-      _restoreActiveContentFocus();
-      return true;
-    }
-    if ((_s4Stack.isEmpty || _s4Stack.lastOrNull?.entry is _S4Wall) &&
-        _shell.onClosePagePopover?.call() == true) {
-      return true;
-    }
-    if (_isShowingOnboarding) {
-      setState(() => _onboardingDismissedLocally = true);
+  bool _dismissTopOverlay() {
+    if (_fences.dismissTop()) {
       _restoreActiveContentFocus();
       return true;
     }
@@ -1721,9 +1693,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (_nav?.state.railMode == NavRailMode.expanded) return;
-      if (_avatarMenuOpen || _palette.isOpen || _quickLook.isOpen || _shell.shortcutsOpen || _isShowingOnboarding) {
-        return;
-      }
+      if (_fences.hasActiveFence) return;
       final targetScope = _s4Stack.isNotEmpty ? _s4Scope : _shellScope;
       if (!targetScope.hasFocus && targetScope.canRequestFocus) {
         targetScope.requestFocus();
@@ -1732,7 +1702,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
   }
 
   bool _handleUnifiedBack() {
-    if (_dismissImmediateBackOverlay()) {
+    if (_dismissTopOverlay()) {
       return true;
     }
     final nav = _nav;
@@ -1789,27 +1759,22 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
   }
 
   void _handleUnifiedBackHold() {
-    if (_shell.shortcutsOpen) { _shell.closeShortcuts(); return; }
-    if (_palette.isOpen) { _palette.close(); return; }
-    if (_quickLook.isOpen) { _quickLook.close(); return; }
-    if (_avatarMenuOpen) { setState(() => _avatarMenuOpen = false); return; }
-    if (_shell.onCloseAvatarMenu?.call() == true) return;
-    if (_shell.onClosePagePopover?.call() == true) return;
+    if (_dismissTopOverlay()) return;
     _nav?.holdBack();
   }
 
   void _handlePrevZone() {
-    if (_avatarMenuOpen || _palette.isOpen || _quickLook.isOpen || _shell.shortcutsOpen || _isShowingOnboarding) return;
+    if (_fences.hasActiveFence) return;
     _nav?.previousZone();
   }
 
   void _handleNextZone() {
-    if (_avatarMenuOpen || _palette.isOpen || _quickLook.isOpen || _shell.shortcutsOpen || _isShowingOnboarding) return;
+    if (_fences.hasActiveFence) return;
     _nav?.nextZone();
   }
 
   void _handleLeftEdge() {
-    if (_avatarMenuOpen || _palette.isOpen || _quickLook.isOpen || _shell.shortcutsOpen || _isShowingOnboarding) return;
+    if (_fences.hasActiveFence) return;
     if (_s4Stack.lastOrNull?.entry is _S4Users) return;
     _wakeRail();
     _nav?.expandRail();
@@ -2121,11 +2086,12 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     final hideRail = showOnboarding || _s4Stack.lastOrNull?.entry is _S4Users;
     return EvFocusRoot(
       isHeroContext: (ctx) => EvScope.maybeOf(ctx)?.stage.mode == EvStageMode.hero,
+      fenceRegistry: _fences,
       fallbackScope: showingStageFour ? _s4Scope : _shellScope,
       initialFocusResolver: showingStageFour ? null : evShellInitialFocusTarget,
       onBack: _handleUnifiedBack,
       onBackHold: _handleUnifiedBackHold,
-      onBackKeyDownDismiss: _dismissImmediateBackOverlay,
+      onBackKeyDownDismiss: _dismissTopOverlay,
       shouldIgnoreBackKey: () =>
           _shell.screensaverActive || EvMenuChannel.instance.isRecordingShortcut,
       onPrevZone: _handlePrevZone,
@@ -2184,16 +2150,25 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                     ),
                   if (showOnboarding)
                     Positioned.fill(
-                      child: EvOnboardingCard(
-                        preferences: widget.services.preferences,
-                        profile: _account.current,
-                        onDismissed: () {
+                      child: EvFocusFence(
+                        debugLabel: 'ev_onboarding_fence',
+                        onDismiss: () {
                           if (mounted) {
                             setState(() => _onboardingDismissedLocally = true);
                             _restoreActiveContentFocus();
                           }
                         },
-                        onOpenAiSettings: () => _openSettings(section: EvSettingsSection.ai),
+                        child: EvOnboardingCard(
+                          preferences: widget.services.preferences,
+                          profile: _account.current,
+                          onDismissed: () {
+                            if (mounted) {
+                              setState(() => _onboardingDismissedLocally = true);
+                              _restoreActiveContentFocus();
+                            }
+                          },
+                          onOpenAiSettings: () => _openSettings(section: EvSettingsSection.ai),
+                        ),
                       ),
                     ),
                   if (showingStageFour)
@@ -2244,9 +2219,19 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
             ),
             if (shortcutsOpen)
               Positioned.fill(
-                child: EvShortcutsOverlay(
-                  onClose: _shell.closeShortcuts,
-                  shortcuts: _prefs.shortcuts,
+                child: EvFocusFence(
+                  debugLabel: 'ev_shortcuts_fence',
+                  onDismiss: () {
+                    _shell.closeShortcuts();
+                    _restoreActiveContentFocus();
+                  },
+                  child: EvShortcutsOverlay(
+                    onClose: () {
+                      _shell.closeShortcuts();
+                      _restoreActiveContentFocus();
+                    },
+                    shortcuts: _prefs.shortcuts,
+                  ),
                 ),
               ),
           ]),

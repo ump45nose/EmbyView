@@ -480,6 +480,109 @@ void main() {
             'wall-deep-back-top-cinema-$tierSuffix.png',
           );
 
+          // Wall popovers (both desk & big): sort & filter fences trap ← and LB/RB,
+          // focus the currently selected item on open, and Esc restores trigger focus.
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await _pumpWait(
+            tester,
+            () => find
+                .byKey(const Key('ev_wall_sort_menu'))
+                .evaluate()
+                .isNotEmpty,
+            timeout: const Duration(seconds: 5),
+          );
+          await _settle(tester, 300);
+          expect(
+            FocusManager.instance.primaryFocus?.debugLabel,
+            'ev_wall_sort_option_title',
+          );
+          await _capturePng(
+            tester,
+            boundaryKey,
+            'sort-popover-open-cinema-$tierSuffix.png',
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+          await _settle(tester, 200);
+          expect(nav.state.railMode, isNot(NavRailMode.expanded));
+          await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+          await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
+          await _settle(tester, 200);
+          expect(
+            ((shell.current as EvWallDestination).query.scope as ZoneWallScope)
+                .zoneId,
+            movieZone.id,
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await _settle(tester, 350);
+          expect(find.byKey(const Key('ev_wall_sort_menu')), findsNothing);
+          expect(
+            FocusManager.instance.primaryFocus?.debugLabel,
+            'ev_wall_sort_focus',
+          );
+
+          // Move right to filter trigger, open filter popover, verify fence & selected focus.
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+          await _settle(tester, 150);
+          expect(
+            FocusManager.instance.primaryFocus?.debugLabel,
+            'ev_wall_filter_focus',
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await _pumpWait(
+            tester,
+            () => find
+                .byKey(const Key('ev_wall_filter_popover'))
+                .evaluate()
+                .isNotEmpty,
+            timeout: const Duration(seconds: 5),
+          );
+          await _settle(tester, 300);
+          final filterFocusedCtx = FocusManager.instance.primaryFocus?.context;
+          expect(
+            filterFocusedCtx != null &&
+                find
+                    .descendant(
+                      of: find.byKey(const Key('ev_wall_facet_watched_all')),
+                      matching: find.byWidget(filterFocusedCtx.widget),
+                    )
+                    .evaluate()
+                    .isNotEmpty,
+            isTrue,
+          );
+          await _capturePng(
+            tester,
+            boundaryKey,
+            'filter-popover-open-cinema-$tierSuffix.png',
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+          await _settle(tester, 200);
+          expect(nav.state.railMode, isNot(NavRailMode.expanded));
+          await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+          await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
+          await _settle(tester, 200);
+          expect(
+            ((shell.current as EvWallDestination).query.scope as ZoneWallScope)
+                .zoneId,
+            movieZone.id,
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await _settle(tester, 350);
+          expect(find.byKey(const Key('ev_wall_filter_popover')), findsNothing);
+          expect(
+            FocusManager.instance.primaryFocus?.debugLabel,
+            'ev_wall_filter_focus',
+          );
+          // Move back to sort button so Path 5 opens sort menu cleanly.
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+          await _settle(tester, 150);
+          expect(
+            FocusManager.instance.primaryFocus?.debugLabel,
+            'ev_wall_sort_focus',
+          );
+          debugPrint('[A2_NAV] tier=$tierSuffix wall_popover_fences PASS');
+
           if (runFullChecks) {
             // Path 5: Open sort menu via keyboard (ev_wall_sort_focus is focused),
             // select 评分, then press ] (RB) -> next zone wall keeps WallSort.score.
@@ -506,7 +609,10 @@ void main() {
               'ev_wall_sort_option_score',
             );
             await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-            await _settle(tester, 450);
+            await _settle(tester, 350);
+            // Close sort popover before pressing RB (fence blocks LB/RB while open).
+            await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+            await _settle(tester, 350);
 
             final movieIdx = shell.zones.indexWhere((z) => z.id == movieZone.id);
             final stepKey = movieIdx + 1 < shell.zones.length

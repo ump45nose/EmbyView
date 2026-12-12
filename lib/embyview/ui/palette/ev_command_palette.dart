@@ -119,11 +119,18 @@ class _EvCommandPaletteHostState extends State<EvCommandPaletteHost> {
       child: widget.child,
     ),
     if (_controller.isOpen)
-      Positioned.fill(child: EvCommandPaletteOverlay(
-        onClose: _controller.close, onOpenDetail: widget.onOpenDetail, onOpenSearch: widget.onOpenSearch,
-        onOpenSettings: widget.onOpenSettings, onOpenUsers: widget.onOpenUsers,
-        onAddZone: widget.onAddZone, onOpenZone: widget.onOpenZone, onPlayTarget: widget.onPlayTarget,
-      )),
+      Positioned.fill(
+        child: EvFocusFence(
+          debugLabel: 'ev_command_palette_fence',
+          autofocus: false,
+          onDismiss: _controller.close,
+          child: EvCommandPaletteOverlay(
+            onClose: _controller.close, onOpenDetail: widget.onOpenDetail, onOpenSearch: widget.onOpenSearch,
+            onOpenSettings: widget.onOpenSettings, onOpenUsers: widget.onOpenUsers,
+            onAddZone: widget.onAddZone, onOpenZone: widget.onOpenZone, onPlayTarget: widget.onPlayTarget,
+          ),
+        ),
+      ),
   ]);
 }
 

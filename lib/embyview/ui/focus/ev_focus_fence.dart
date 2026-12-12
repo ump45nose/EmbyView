@@ -3,6 +3,58 @@ import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/ui/focus/ev_focus_keys.dart';
 import 'package:moonfin/embyview/ui/focus/ev_spatial_policy.dart';
 
+/// Shared stack of currently open [EvFocusFence] overlays under an [EvFocusRoot].
+///
+/// Every mounted [EvFocusFence] automatically registers itself here on mount and
+/// unregisters on dispose, so hosts and [EvFocusRoot] can check [hasActiveFence]
+/// or call [dismissTop] without per-overlay whitelists.
+class EvFocusFenceRegistry {
+  final List<({Object token, VoidCallback? onDismiss})> _stack = [];
+
+  bool get hasActiveFence => _stack.isNotEmpty;
+
+  void register(Object token, VoidCallback? onDismiss) {
+    final idx = _stack.indexWhere((e) => identical(e.token, token));
+    if (idx >= 0) {
+      _stack[idx] = (token: token, onDismiss: onDismiss);
+      return;
+    }
+    _stack.add((token: token, onDismiss: onDismiss));
+  }
+
+  void unregister(Object token) {
+    _stack.removeWhere((e) => identical(e.token, token));
+  }
+
+  /// Dismisses the topmost active fence, if any. Returns `true` if a fence was
+  /// active (consuming the Back action even if its [onDismiss] is null).
+  bool dismissTop() {
+    if (_stack.isEmpty) return false;
+    final top = _stack.last;
+    top.onDismiss?.call();
+    return true;
+  }
+
+  static EvFocusFenceRegistry? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<EvFocusFenceRegistryScope>()
+      ?.registry;
+}
+
+/// Inherited scope exposing an [EvFocusFenceRegistry] to descendant [EvFocusFence]s.
+class EvFocusFenceRegistryScope extends InheritedWidget {
+  const EvFocusFenceRegistryScope({
+    super.key,
+    required this.registry,
+    required super.child,
+  });
+
+  final EvFocusFenceRegistry registry;
+
+  @override
+  bool updateShouldNotify(EvFocusFenceRegistryScope oldWidget) =>
+      !identical(registry, oldWidget.registry);
+}
+
 /// Marks a descendant control inside an [EvFocusFence] as the currently
 /// selected initial focus target when [EvFocusFence.initialFocusNode] is not
 /// explicitly provided.
@@ -38,6 +90,7 @@ class EvFocusFence extends StatefulWidget {
     this.returnFocusNode,
     this.scopeNode,
     this.autofocus = true,
+    this.active = true,
     this.trapDirections = true,
     this.debugLabel,
     required this.child,
@@ -48,6 +101,7 @@ class EvFocusFence extends StatefulWidget {
   final FocusNode? returnFocusNode;
   final FocusScopeNode? scopeNode;
   final bool autofocus;
+  final bool active;
   final bool trapDirections;
   final String? debugLabel;
   final Widget child;
@@ -57,6 +111,8 @@ class EvFocusFence extends StatefulWidget {
 }
 
 class _EvFocusFenceState extends State<EvFocusFence> {
+  final Object _registryToken = Object();
+  EvFocusFenceRegistry? _registry;
   FocusScopeNode? _ownedScope;
   FocusNode? _previousFocus;
   bool _restored = false;
@@ -90,6 +146,19 @@ class _EvFocusFenceState extends State<EvFocusFence> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = EvFocusFenceRegistry.maybeOf(context);
+    if (!identical(next, _registry)) {
+      _registry?.unregister(_registryToken);
+      _registry = next;
+      if (widget.active) {
+        _registry?.register(_registryToken, widget.onDismiss);
+      }
+    }
+  }
+
+  @override
   void didUpdateWidget(EvFocusFence oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.scopeNode == null && widget.scopeNode != null) {
@@ -98,6 +167,20 @@ class _EvFocusFenceState extends State<EvFocusFence> {
     }
     if (widget.returnFocusNode != null) {
       _previousFocus = widget.returnFocusNode;
+    }
+    if (oldWidget.active != widget.active) {
+      if (widget.active) {
+        _registry?.register(_registryToken, widget.onDismiss);
+      } else {
+        _registry?.unregister(_registryToken);
+      }
+    } else if (widget.active && oldWidget.onDismiss != widget.onDismiss) {
+      _registry?.register(_registryToken, widget.onDismiss);
+    }
+    if (widget.active && widget.autofocus && !_scope.hasFocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.active && !_scope.hasFocus) _focusInitialTarget();
+      });
     }
   }
 
@@ -154,6 +237,7 @@ class _EvFocusFenceState extends State<EvFocusFence> {
   }
 
   KeyEventResult _handleKeyEvent(FocusNode _, KeyEvent event) {
+    if (!widget.active) return KeyEventResult.ignored;
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
@@ -192,6 +276,8 @@ class _EvFocusFenceState extends State<EvFocusFence> {
 
   @override
   void dispose() {
+    _registry?.unregister(_registryToken);
+    _registry = null;
     _restorePreviousFocus();
     _ownedScope?.dispose();
     super.dispose();
@@ -207,6 +293,8 @@ class _EvFocusFenceState extends State<EvFocusFence> {
             return null;
           },
         ),
+        EvPrevZoneIntent: CallbackAction<EvPrevZoneIntent>(onInvoke: (_) => null),
+        EvNextZoneIntent: CallbackAction<EvNextZoneIntent>(onInvoke: (_) => null),
         DirectionalFocusIntent: _EvFenceDirectionalAction(this),
       },
       child: FocusScope(

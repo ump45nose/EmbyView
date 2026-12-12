@@ -3,6 +3,7 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:moonfin/embyview/ui/focus/ev_focus_fence.dart';
 import 'package:moonfin/embyview/ui/focus/ev_focus_keys.dart';
 import 'package:moonfin/embyview/ui/focus/ev_focus_modality.dart';
 import 'package:moonfin/embyview/ui/focus/ev_hold_repeat.dart';
@@ -21,6 +22,7 @@ class EvFocusRoot extends StatefulWidget {
     this.initialKeyboardMode = false,
     this.modalityController,
     this.holdController,
+    this.fenceRegistry,
     this.fallbackScope,
     this.initialFocusResolver,
     this.onBack,
@@ -39,6 +41,7 @@ class EvFocusRoot extends StatefulWidget {
   final bool initialKeyboardMode;
   final EvFocusModalityController? modalityController;
   final EvKeyHoldController? holdController;
+  final EvFocusFenceRegistry? fenceRegistry;
   final FocusScopeNode? fallbackScope;
   final EvInitialFocusResolver? initialFocusResolver;
   final VoidCallback? onBack;
@@ -73,6 +76,7 @@ class _EvFocusRootState extends State<EvFocusRoot> {
   );
   EvFocusModalityController? _ownedModality;
   EvKeyHoldController? _ownedHold;
+  EvFocusFenceRegistry? _ownedFences;
   Offset? _lastPointerPos;
   Timer? _backHoldTimer;
   LogicalKeyboardKey? _heldBackKey;
@@ -86,6 +90,9 @@ class _EvFocusRootState extends State<EvFocusRoot> {
 
   EvKeyHoldController get _hold =>
       widget.holdController ?? (_ownedHold ??= EvKeyHoldController());
+
+  EvFocusFenceRegistry get _fences =>
+      widget.fenceRegistry ?? (_ownedFences ??= EvFocusFenceRegistry());
 
   @override
   void initState() {
@@ -128,6 +135,9 @@ class _EvFocusRootState extends State<EvFocusRoot> {
       return KeyEventResult.ignored;
     }
     if (event is KeyDownEvent) {
+      if (_fences.dismissTop()) {
+        return KeyEventResult.handled;
+      }
       if (widget.onBackKeyDownDismiss?.call() == true) {
         return KeyEventResult.handled;
       }
@@ -212,11 +222,17 @@ class _EvFocusRootState extends State<EvFocusRoot> {
         fallbackScope: widget.fallbackScope,
         initialFocusResolver: widget.initialFocusResolver,
         isHeroContext: widget.isHeroContext,
-        onLeftEdge: widget.onLeftEdge,
+        onLeftEdge: widget.onLeftEdge == null
+            ? null
+            : () {
+                if (_fences.hasActiveFence) return;
+                widget.onLeftEdge!();
+              },
       ),
       if (widget.onBack != null)
         EvBackIntent: CallbackAction<EvBackIntent>(
           onInvoke: (_) {
+            if (_fences.dismissTop()) return null;
             widget.onBack!();
             return null;
           },
@@ -224,18 +240,21 @@ class _EvFocusRootState extends State<EvFocusRoot> {
       if (widget.onBackHold != null)
         EvBackHoldIntent: CallbackAction<EvBackHoldIntent>(
           onInvoke: (_) {
+            if (_fences.dismissTop()) return null;
             widget.onBackHold!();
             return null;
           },
         ),
       if (widget.onPrevZone != null)
-        EvPrevZoneIntent: _EvNonTextCallbackAction<EvPrevZoneIntent>(
-          widget.onPrevZone!,
-        ),
+        EvPrevZoneIntent: _EvNonTextCallbackAction<EvPrevZoneIntent>(() {
+          if (_fences.hasActiveFence) return;
+          widget.onPrevZone!();
+        }),
       if (widget.onNextZone != null)
-        EvNextZoneIntent: _EvNonTextCallbackAction<EvNextZoneIntent>(
-          widget.onNextZone!,
-        ),
+        EvNextZoneIntent: _EvNonTextCallbackAction<EvNextZoneIntent>(() {
+          if (_fences.hasActiveFence) return;
+          widget.onNextZone!();
+        }),
       if (widget.onMenu != null)
         EvMenuIntent: _EvNonTextCallbackAction<EvMenuIntent>(widget.onMenu!),
     };
@@ -245,28 +264,31 @@ class _EvFocusRootState extends State<EvFocusRoot> {
       onPointerHover: _onPointerHover,
       onPointerMove: _onPointerMove,
       onPointerDown: _onPointerDown,
-      child: EvFocusModality(
-        controller: _modality,
-        child: EvKeyHoldScope(
-          controller: _hold,
-          child: Shortcuts(
-            shortcuts: useTimedBack
-                ? evNavShortcutsWithoutBack
-                : evDefaultNavShortcuts,
-            child: Actions(
-              actions: actions,
-              child: FocusTraversalGroup(
-                policy: EvSpatialTraversalPolicy(
-                  isHeroContext: widget.isHeroContext,
-                ),
-                child: Focus(
-                  focusNode: _backKeyHost,
-                  skipTraversal: true,
-                  canRequestFocus: false,
-                  onKeyEvent: useTimedBack
-                      ? (_, e) => _handleBackKeyEvent(e)
-                      : null,
-                  child: widget.child,
+      child: EvFocusFenceRegistryScope(
+        registry: _fences,
+        child: EvFocusModality(
+          controller: _modality,
+          child: EvKeyHoldScope(
+            controller: _hold,
+            child: Shortcuts(
+              shortcuts: useTimedBack
+                  ? evNavShortcutsWithoutBack
+                  : evDefaultNavShortcuts,
+              child: Actions(
+                actions: actions,
+                child: FocusTraversalGroup(
+                  policy: EvSpatialTraversalPolicy(
+                    isHeroContext: widget.isHeroContext,
+                  ),
+                  child: Focus(
+                    focusNode: _backKeyHost,
+                    skipTraversal: true,
+                    canRequestFocus: false,
+                    onKeyEvent: useTimedBack
+                        ? (_, e) => _handleBackKeyEvent(e)
+                        : null,
+                    child: widget.child,
+                  ),
                 ),
               ),
             ),

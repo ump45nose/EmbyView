@@ -423,12 +423,18 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
         ),
         if (target != null)
           Positioned.fill(
-            child: _logic == null
-                ? _buildOverlay(context, target, const QuickLookState())
-                : ListenableBuilder(
-                    listenable: _logic!,
-                    builder: (ctx, _) => _buildOverlay(ctx, target, _logic!.state),
-                  ),
+            child: EvFocusFence(
+              debugLabel: 'ev_quicklook_fence',
+              autofocus: false,
+              active: !_controller.isClosing,
+              onDismiss: _controller.close,
+              child: _logic == null
+                  ? _buildOverlay(context, target, const QuickLookState())
+                  : ListenableBuilder(
+                      listenable: _logic!,
+                      builder: (ctx, _) => _buildOverlay(ctx, target, _logic!.state),
+                    ),
+            ),
           ),
       ],
     );

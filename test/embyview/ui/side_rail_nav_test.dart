@@ -134,6 +134,10 @@ class _FakeData implements EmbyViewData {
   }
   @override
   Future<WallFacets> wallFacets(WallQuery query) async => const WallFacets(
+    watched: [
+      FacetOption(value: WatchFilter.all, label: '全部', count: 30),
+      FacetOption(value: WatchFilter.unplayed, label: '未看', count: 12),
+    ],
     genres: [],
     years: [],
     sorts: [
@@ -680,10 +684,12 @@ void main() {
       expect(ctrl.offset, lessThanOrEqualTo(1.0));
       expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_wall_sort_focus');
 
-      // Change sort to 评分 via sort popover, then press [ to step to anime wall
+      // Change sort to 评分 via sort popover, close popover, then press [ to step to anime wall
       await tester.tap(find.byKey(const Key('ev_wall_sort_button')));
       await settle(tester, 250);
       await tester.tap(find.byKey(const Key('ev_wall_sort_option_score')));
+      await settle(tester, 300);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await settle(tester, 300);
 
       await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
@@ -748,6 +754,185 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await settle(tester, 100);
       expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_detail_play');
+    });
+
+    testWidgets('Wall sort & filter popovers are fenced: selected focus, Left/LB/RB trapped, Esc restores trigger', (tester) async {
+      final env = await pumpRealHost(tester, wallItemCount: 30);
+      env.shell.navLogic!.openPanelWall(
+        const (
+          scope: ZoneWallScope('movie'),
+          sort: WallSort.title,
+          sortOrder: null,
+          watched: WatchFilter.all,
+          genreId: null,
+          years: null,
+          technology: null,
+        ),
+        title: '电影',
+      );
+      await settle(tester, 650);
+
+      // Focus sort button and open sort popover via Enter
+      final sortBtn = tester.widget<Focus>(
+        find.descendant(
+          of: find.byKey(const Key('ev_wall_sort_button')),
+          matching: find.byType(Focus),
+        ).first,
+      );
+      sortBtn.focusNode!.requestFocus();
+      await settle(tester, 100);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle(tester, 300);
+      expect(find.byKey(const Key('ev_wall_sort_menu')), findsOneWidget);
+      // Opens directly on currently selected sort option (title)
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_wall_sort_option_title');
+
+      // Left at left edge must NOT expand rail; LB/RB must NOT switch zones
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await settle(tester, 150);
+      expect(env.shell.navLogic!.state.railMode, isNot(NavRailMode.expanded));
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+      await settle(tester, 200);
+      expect(((env.shell.current as EvWallDestination).query.scope as ZoneWallScope).zoneId, 'movie');
+
+      // Esc closes only the sort popover and restores focus to sort trigger
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester, 300);
+      expect(find.byKey(const Key('ev_wall_sort_menu')), findsNothing);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_wall_sort_focus');
+
+      // Move right to filter button and open filter popover via Enter
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await settle(tester, 100);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_wall_filter_focus');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle(tester, 300);
+      expect(find.byKey(const Key('ev_wall_filter_popover')), findsOneWidget);
+      // Opens directly on currently selected chip (watched: all)
+      final focusedCtx = FocusManager.instance.primaryFocus?.context;
+      expect(
+        focusedCtx != null &&
+            find.descendant(
+              of: find.byKey(const Key('ev_wall_facet_watched_all')),
+              matching: find.byWidget(focusedCtx.widget),
+            ).evaluate().isNotEmpty,
+        isTrue,
+      );
+
+      // Left at left edge must NOT expand rail; LB/RB must NOT switch zones
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await settle(tester, 150);
+      expect(env.shell.navLogic!.state.railMode, isNot(NavRailMode.expanded));
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+      await settle(tester, 200);
+      expect(((env.shell.current as EvWallDestination).query.scope as ZoneWallScope).zoneId, 'movie');
+
+      // Esc closes only the filter popover and restores focus to filter trigger
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester, 300);
+      expect(find.byKey(const Key('ev_wall_filter_popover')), findsNothing);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_wall_filter_focus');
+    });
+
+    testWidgets('Any new overlay wrapped in EvFocusFence is automatically fenced without host wiring', (tester) async {
+      var leftEdgeCalls = 0;
+      var prevZoneCalls = 0;
+      var nextZoneCalls = 0;
+      var hostBackCalls = 0;
+      var hostBackHoldCalls = 0;
+      var overlayOpen = false;
+      final triggerFocus = FocusNode(debugLabel: 'test_trigger');
+      final optAFocus = FocusNode(debugLabel: 'new_overlay_opt_a');
+      final optBFocus = FocusNode(debugLabel: 'new_overlay_opt_b');
+      addTearDown(() {
+        triggerFocus.dispose();
+        optAFocus.dispose();
+        optBFocus.dispose();
+      });
+
+      late StateSetter setHostState;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              setHostState = setState;
+              return EvFocusRoot(
+                onLeftEdge: () => leftEdgeCalls++,
+                onPrevZone: () => prevZoneCalls++,
+                onNextZone: () => nextZoneCalls++,
+                onBack: () => hostBackCalls++,
+                onBackHold: () => hostBackHoldCalls++,
+                child: Stack(
+                  children: [
+                    Center(
+                      child: Focus(
+                        focusNode: triggerFocus,
+                        autofocus: true,
+                        child: const SizedBox(width: 120, height: 40),
+                      ),
+                    ),
+                    if (overlayOpen)
+                      Center(
+                        child: EvFocusFence(
+                          onDismiss: () => setState(() => overlayOpen = false),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Semantics(
+                                selected: false,
+                                child: Focus(focusNode: optAFocus, child: const SizedBox(width: 100, height: 36)),
+                              ),
+                              Semantics(
+                                selected: true,
+                                child: Focus(focusNode: optBFocus, child: const SizedBox(width: 100, height: 36)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(triggerFocus.hasFocus, isTrue);
+
+      // Open unknown new overlay wrapped only in EvFocusFence
+      setHostState(() => overlayOpen = true);
+      await tester.pumpAndSettle();
+      // Fence automatically focuses the Semantics(selected: true) item (optB, not optA)
+      expect(optBFocus.hasFocus, isTrue);
+
+      // Left edge, LB/RB must NOT leak to EvFocusRoot host callbacks
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+      await tester.pumpAndSettle();
+      expect(leftEdgeCalls, 0);
+      expect(prevZoneCalls, 0);
+      expect(nextZoneCalls, 0);
+
+      // Esc only dismisses the fence, does NOT trigger host onBack / onBackHold, and restores triggerFocus
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(overlayOpen, isFalse);
+      expect(hostBackCalls, 0);
+      expect(hostBackHoldCalls, 0);
+      expect(triggerFocus.hasFocus, isTrue);
+
+      // Once closed, host callbacks work again
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(leftEdgeCalls, 1);
+      expect(nextZoneCalls, 1);
+      expect(hostBackCalls, 1);
     });
   });
 }

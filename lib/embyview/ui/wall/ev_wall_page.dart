@@ -83,6 +83,7 @@ class _EvWallPageState extends State<EvWallPage> {
   final GlobalKey _sortButtonKey = GlobalKey();
   final GlobalKey _filterButtonKey = GlobalKey();
   final FocusNode _sortFocusNode = FocusNode(debugLabel: 'ev_wall_sort_focus');
+  final FocusNode _filterFocusNode = FocusNode(debugLabel: 'ev_wall_filter_focus');
   late ScrollController _scrollController;
   late bool _ownsScrollController;
 
@@ -192,12 +193,10 @@ class _EvWallPageState extends State<EvWallPage> {
     final shellChanged = _scope != null && !identical(_scope!.shell, scope.shell);
     final servicesChanged = !identical(_boundServices, scope.services);
     if (shellChanged) {
-      _scope!.shell.unregisterPagePopoverCloser(this);
       _scope!.shell.unregisterWallScrollHooks(this);
     }
     _scope = scope;
     if (first || shellChanged) {
-      scope.shell.registerPagePopoverCloser(this, _closePopoverIfOpen);
       scope.shell.registerWallScrollHooks(
         this,
         isAtTop: _isWallAtTop,
@@ -291,9 +290,9 @@ class _EvWallPageState extends State<EvWallPage> {
 
   @override
   void dispose() {
-    _scope?.shell.unregisterPagePopoverCloser(this);
     _scope?.shell.unregisterWallScrollHooks(this);
     _sortFocusNode.dispose();
+    _filterFocusNode.dispose();
     _guardedStage?.removeListener(_enforceAmbientStage);
     _guardedStage = null;
     _logic?.removeListener(_onLogicChanged);
@@ -495,12 +494,6 @@ class _EvWallPageState extends State<EvWallPage> {
   void _toggleFilterPopover() => setState(() {
     _openPopover = _openPopover == _WallPopover.filter ? _WallPopover.none : _WallPopover.filter;
   });
-
-  bool _closePopoverIfOpen() {
-    if (_openPopover == _WallPopover.none) return false;
-    _closePopover();
-    return true;
-  }
 
   void _closePopover() {
     if (_openPopover != _WallPopover.none) {
@@ -768,6 +761,7 @@ class _EvWallPageState extends State<EvWallPage> {
                   _EvWallPopoverOverlay(
                     openPopover: _openPopover,
                     anchor: _openPopover == _WallPopover.sort ? sortAnchor : filterAnchor,
+                    returnFocusNode: _openPopover == _WallPopover.sort ? _sortFocusNode : _filterFocusNode,
                     onDismiss: _closePopover,
                     popoverBuilder: (popover) => switch (popover) {
                       _WallPopover.sort => EvWallSortMenu(
@@ -867,6 +861,7 @@ class _EvWallPageState extends State<EvWallPage> {
               key: _filterButtonKey,
               child: _EvWallToolButton(
                 key: const Key('ev_wall_filter_button'),
+                focusNode: _filterFocusNode,
                 icon: EvIcons.filter,
                 label: '筛选',
                 active: _openPopover == _WallPopover.filter,
@@ -1042,12 +1037,14 @@ class _EvWallPopoverOverlay extends StatefulWidget {
   const _EvWallPopoverOverlay({
     required this.openPopover,
     required this.anchor,
+    this.returnFocusNode,
     required this.onDismiss,
     required this.popoverBuilder,
   });
 
   final _WallPopover openPopover;
   final ({double right, double top})? anchor;
+  final FocusNode? returnFocusNode;
   final VoidCallback onDismiss;
   final Widget Function(_WallPopover popover) popoverBuilder;
 
@@ -1157,10 +1154,17 @@ class _EvWallPopoverOverlayState extends State<_EvWallPopoverOverlay> with Singl
                     ),
                   );
                 },
-                child: FocusScope(
-                  autofocus: isOpen,
-                  child: widget.popoverBuilder(_visiblePopover),
-                ),
+                child: isOpen
+                    ? EvFocusFence(
+                        key: ValueKey('ev_wall_popover_fence_$_visiblePopover'),
+                        debugLabel: 'ev_wall_popover_fence_$_visiblePopover',
+                        onDismiss: widget.onDismiss,
+                        returnFocusNode: widget.returnFocusNode,
+                        child: widget.popoverBuilder(_visiblePopover),
+                      )
+                    : ExcludeFocus(
+                        child: widget.popoverBuilder(_visiblePopover),
+                      ),
               ),
             ),
           ),
