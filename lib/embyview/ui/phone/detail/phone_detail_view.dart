@@ -6,9 +6,33 @@ import '../../../contracts/media.dart';
 import '../../../contracts/services.dart';
 import '../../../logic/detail/detail_logic.dart';
 import '../../../logic/downloads/downloads_logic.dart';
+import '../../../logic/shared/playback_rules.dart';
+import '../../components/components.dart';
 import '../network/phone_mobile_network.dart';
 import 'phone_detail_mapping.dart';
 import 'phone_detail_page.dart';
+
+({EvDownloadPhase phase, double progress}) _detailDownloadInfo(
+  PhoneDownloadedEntry? record,
+) {
+  if (record == null) {
+    return (phase: EvDownloadPhase.idle, progress: 0.0);
+  }
+  return switch (record.status) {
+    PhoneDownloadStatus.complete => (
+      phase: EvDownloadPhase.downloaded,
+      progress: 1.0,
+    ),
+    PhoneDownloadStatus.downloading ||
+    PhoneDownloadStatus.queued ||
+    PhoneDownloadStatus.paused ||
+    PhoneDownloadStatus.waitingWifi => (
+      phase: EvDownloadPhase.downloading,
+      progress: record.progress.clamp(0.0, 1.0),
+    ),
+    PhoneDownloadStatus.failed => (phase: EvDownloadPhase.idle, progress: 0.0),
+  };
+}
 
 /// Stateful wiring view connecting [DetailLogic] to [PhoneDetailPage].
 class PhoneDetailView extends StatefulWidget {
@@ -16,9 +40,13 @@ class PhoneDetailView extends StatefulWidget {
     super.key,
     required this.services,
     required this.itemId,
+    this.initialScrollOffset = 0,
     this.onBack,
     this.onPlayTarget,
+    this.onOpenDetail,
+    this.onOpenCollection,
     this.onOpenPerson,
+    this.onOpenDownloads,
     this.networkMonitor,
     this.downloadQueue,
     this.downloadsLogic,
@@ -26,10 +54,14 @@ class PhoneDetailView extends StatefulWidget {
 
   final EmbyViewServices services;
   final String itemId;
+  final double initialScrollOffset;
   final VoidCallback? onBack;
   final Future<void> Function(PlayTarget target, {CardArtwork? art})? onPlayTarget;
+  final ValueChanged<String>? onOpenDetail;
+  final ValueChanged<String>? onOpenCollection;
   final void Function(String personId, {String? name, String? roleHint})?
       onOpenPerson;
+  final VoidCallback? onOpenDownloads;
   final PhoneNetworkMonitor? networkMonitor;
   final PhoneDownloadQueue? downloadQueue;
   final DownloadsLogic? downloadsLogic;
@@ -129,16 +161,27 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
     _showNotice(msg);
   }
 
-  void _onAction(String actionId) {
-    switch (actionId) {
-      case 'watchlist':
-        unawaited(_logic.toggleFavorite());
-      case 'played':
-        unawaited(_logic.togglePlayed());
-      case 'download':
-        final target = _logic.primaryTarget();
-        unawaited(_handleDownloadTarget(target.itemId, target));
-    }
+  Future<void> _deletePrimaryDownload() async {
+    final downloads = _downloads;
+    if (downloads == null) return;
+    final target = _logic.primaryTarget();
+    await downloads.delete(target.itemId);
+    _showNotice('已删除离线文件');
+  }
+
+  PlayTarget _restartTarget() {
+    final base = _logic.primaryTarget();
+    return PlayTarget(
+      itemId: base.itemId,
+      startAt: Duration.zero,
+      seriesId: base.seriesId,
+      seasonId: base.seasonId,
+      episodeNumber: base.episodeNumber,
+      mediaSourceId: base.mediaSourceId,
+      queueItemIds: base.queueItemIds,
+      preferredSubtitleStreamIndex: base.preferredSubtitleStreamIndex,
+      preferredSubtitleOff: base.preferredSubtitleOff,
+    );
   }
 
   int? _resolveBitrateBps(PlayTarget target) {
@@ -148,7 +191,8 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
       return _logic.state.episodesBySeason.values
           .expand((season) => season.episodes)
           .where((episode) => episode.card.id == target.itemId)
-          .firstOrNull?.bitrateBps;
+          .firstOrNull
+          ?.bitrateBps;
     }
     if (detail.versions.isNotEmpty) {
       final byId = target.mediaSourceId == null
@@ -316,6 +360,15 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
       builder: (context, _) {
         final s = _logic.state;
         final nextEp = _logic.nextUpEpisode;
+        final primaryTarget = s.detail != null ? _logic.primaryTarget() : null;
+        final primaryDl = primaryTarget != null
+            ? _detailDownloadInfo(downloads?.statusFor(primaryTarget.itemId))
+            : null;
+        final subMode = switch (s.subtitleSelection.mode) {
+          DetailSubtitleMode.auto => PhoneDetailSubtitleMode.auto,
+          DetailSubtitleMode.track => PhoneDetailSubtitleMode.track,
+          DetailSubtitleMode.off => PhoneDetailSubtitleMode.off,
+        };
         final baseState = mapPhoneDetailState(
           detail: s.detail,
           loading: s.loading,
@@ -329,15 +382,29 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
           favorite: s.favorite,
           played: s.played,
           subtitleChipLabel: s.subtitleSelection.chipLabel,
+          subtitleMode: subMode,
+          subtitleStreamIndex: s.subtitleSelection.streamIndex,
+          sampleEpisodeDetail: s.sampleEpisodeDetail,
+          similar: s.similar,
+          resumeLine: _logic.resumeLine,
+          episodeResumeLineOf: (ep) => resumeCaption(
+            ResumeCard(
+              card: ep.card,
+              target: PlayTarget(itemId: ep.card.id),
+              position: ep.resumePosition ?? Duration.zero,
+              duration: ep.card.duration,
+            ),
+          ),
           actionError: s.actionError,
           nextUpEpisodeId: nextEp?.card.id,
-          nextUpSeasonNumber: _logic.nextUpSeasonNumber,
-          nextUpEpisodeNumber: nextEp?.episodeNumber ??
-              s.detail?.resume?.target.episodeNumber ??
-              s.detail?.playTarget?.episodeNumber,
-          nextUpResumePosition: nextEp?.resumePosition ?? s.detail?.resume?.position,
-          nextUpDuration: nextEp?.card.duration ?? s.detail?.resume?.duration,
+          nextUpDuration:
+              (nextEp?.card.duration != null &&
+                      nextEp!.card.duration! > Duration.zero)
+                  ? nextEp.card.duration
+                  : s.detail?.resume?.duration,
           downloadStatuses: _collectDownloadStatuses(s),
+          primaryDownloadPhase: primaryDl?.phase,
+          primaryDownloadProgress: primaryDl?.progress ?? 0.0,
           downloadBadge: downloads?.active.length ?? 0,
           devicePixelRatio: dpr,
         );
@@ -350,17 +417,32 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
                 card: baseState.card,
                 backdrop: baseState.backdrop,
                 logo: baseState.logo,
+                tagline: baseState.tagline,
+                score: baseState.score,
                 metaLine: baseState.metaLine,
+                metaItems: baseState.metaItems,
+                contentRating: baseState.contentRating,
                 techTags: baseState.techTags,
-                primaryLabel: baseState.primaryLabel,
+                resumeLine: baseState.resumeLine,
                 primaryProgress: baseState.primaryProgress,
-                actions: baseState.actions,
+                favorite: baseState.favorite,
+                played: baseState.played,
+                downloadPhase: baseState.downloadPhase,
+                downloadProgress: baseState.downloadProgress,
+                subtitleChipLabel: baseState.subtitleChipLabel,
+                subtitleOptions: baseState.subtitleOptions,
                 overview: baseState.overview,
                 seasons: baseState.seasons,
                 selectedSeasonIndex: baseState.selectedSeasonIndex,
+                nextUpIndexInSeason: baseState.nextUpIndexInSeason,
                 loadingEpisodes: baseState.loadingEpisodes,
                 episodes: baseState.episodes,
+                collection: baseState.collection,
+                collectionItems: baseState.collectionItems,
+                similar: baseState.similar,
                 cast: baseState.cast,
+                infoRows: baseState.infoRows,
+                languageRows: baseState.languageRows,
                 actionError: baseState.actionError,
                 toastMessage: _downloadNotice,
                 wifiAsk: _pendingWifiAsk,
@@ -368,6 +450,7 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
               );
         return PhoneDetailPage(
           state: pageState,
+          initialScrollOffset: widget.initialScrollOffset,
           onBack: widget.onBack,
           onPlay: () => unawaited(
             _requestPlay(
@@ -375,10 +458,45 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
               art: s.detail?.card.art,
             ),
           ),
-          onAction: _onAction,
+          onRestart: () => unawaited(
+            _requestPlay(
+              _restartTarget(),
+              art: s.detail?.card.art,
+            ),
+          ),
+          onToggleFavorite: (_) => unawaited(_logic.toggleFavorite()),
+          onTogglePlayed: (_) => unawaited(_logic.togglePlayed()),
+          onStartDownload: () {
+            final target = _logic.primaryTarget();
+            unawaited(_handleDownloadTarget(target.itemId, target));
+          },
+          onDownloadingTap: widget.onOpenDownloads ??
+              () {
+                final target = _logic.primaryTarget();
+                unawaited(_handleDownloadTarget(target.itemId, target));
+              },
+          onConfirmDeleteDownload: () => unawaited(_deletePrimaryDownload()),
+          onSelectSubtitle: (opt) {
+            final sel = switch (opt.mode) {
+              PhoneDetailSubtitleMode.auto =>
+                const DetailSubtitleSelection.auto(),
+              PhoneDetailSubtitleMode.off =>
+                const DetailSubtitleSelection.off(),
+              PhoneDetailSubtitleMode.track => DetailSubtitleSelection.track(
+                streamIndex: opt.streamIndex ?? 0,
+                chipLabel: opt.chipLabel,
+              ),
+            };
+            _logic.selectSubtitle(sel);
+          },
           onSelectSeason: (index) => unawaited(_logic.selectSeason(index)),
           onTapEpisode: _onTapEpisode,
           onDownloadEpisode: _onDownloadEpisode,
+          onTapCollection: s.detail?.collection == null
+              ? null
+              : () => widget.onOpenCollection?.call(s.detail!.collection!.id),
+          onTapCard: (card) =>
+              widget.onOpenDetail?.call(card.seriesId ?? card.id),
           onTapCast: (member) => widget.onOpenPerson?.call(
             member.id,
             name: member.name,

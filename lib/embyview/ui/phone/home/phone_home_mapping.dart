@@ -1,20 +1,14 @@
 import 'dart:math' as math;
 
-import 'package:flutter/painting.dart';
-
 import '../../../contracts/accounts.dart';
 import '../../../contracts/common.dart';
 import '../../../contracts/media.dart';
+import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../kit/phone_widgets.dart';
 import 'phone_home_page.dart';
 
-String _formatRemaining(Duration position, Duration? duration) {
-  if (duration == null || duration <= Duration.zero) return '';
-  final rem = duration - position;
-  final mins = math.max(1, (rem.inSeconds / 60).ceil());
-  return '剩 $mins 分';
-}
+typedef PhoneHeroDownloadInfo = ({EvDownloadPhase phase, double progress});
 
 double _progressFraction(Duration position, Duration? duration) {
   if (duration == null || duration <= Duration.zero || position <= Duration.zero) {
@@ -23,43 +17,130 @@ double _progressFraction(Duration position, Duration? duration) {
   return (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0);
 }
 
-String _formatCardMeta(MediaCard card) {
-  final parts = <String>[];
-  if (card.score != null && card.score! > 0) {
-    final s = card.score!;
-    final formatted = s == s.roundToDouble() ? s.toInt().toString() : s.toStringAsFixed(1);
-    parts.add('★ $formatted');
-  }
+String? _formatScore(double? score) {
+  if (score == null || score <= 0) return null;
+  return score == score.roundToDouble()
+      ? score.toInt().toString()
+      : score.toStringAsFixed(1);
+}
+
+String _formatRuntimeShort(Duration d) {
+  final mins = math.max(1, (d.inSeconds / 60).round());
+  return '$mins 分钟';
+}
+
+List<String> _heroMetaItems(MediaCard card) {
+  final items = <String>[];
   if (card.year != null && card.year! > 0) {
-    parts.add('${card.year}');
+    items.add('${card.year}');
   }
   if (card.genres.isNotEmpty) {
-    parts.add(card.genres.take(2).join(' / '));
+    items.add(card.genres.take(2).join(' / '));
   }
-  return parts.join(' · ');
+  if (card.kind == MediaKind.series &&
+      card.childCount != null &&
+      card.childCount! > 0) {
+    items.add('${card.childCount} 季');
+  } else if (card.kind == MediaKind.movie &&
+      card.duration != null &&
+      card.duration! > Duration.zero) {
+    items.add(_formatRuntimeShort(card.duration!));
+  }
+  if (card.rating != null && card.rating!.trim().isNotEmpty) {
+    items.add(card.rating!.trim());
+  }
+  return items;
 }
 
-String _formatResumeSubtitle(ResumeCard r) {
-  final parts = <String>[];
-  final card = r.card;
-  final s = card.seasonNumber;
-  final e = card.episodeNumber ?? r.target.episodeNumber;
-  if (s != null && e != null) {
-    parts.add('S$s:E$e');
-  } else if (e != null) {
-    parts.add('E$e');
-  }
-  final rem = _formatRemaining(r.position, r.duration ?? card.duration);
-  if (rem.isNotEmpty) parts.add(rem);
-  return parts.join(' · ');
-}
+/// Selects the hero item for Home / Zone homepage:
+/// - Always picks `continueWatching.first` when available (and enriches metadata
+///   from a matching recommendation card if present).
+/// - Otherwise picks `recommendations.first` (or [fallbackCard]).
+/// Returns the built [PhoneHomeHero] and the deduplicated [continueWatching] list.
+({PhoneHomeHero? hero, List<ResumeCard> remainingContinue}) selectPhoneHero({
+  required List<ResumeCard> continueWatching,
+  required List<HomeRecommendation> recommendations,
+  MediaCard? fallbackCard,
+  required String Function(ResumeCard?) resumeLineOf,
+  required double devicePixelRatio,
+  Map<String, bool> favoriteOverrides = const {},
+  PhoneHeroDownloadInfo Function(String itemId)? downloadStatusFor,
+}) {
+  final posterWidth = math.max(390, (390 * devicePixelRatio).round());
+  final logoWidth = math.max(260, (260 * devicePixelRatio).round());
 
-ImageProvider<Object>? _heroBackdrop(MediaCard card, int physicalWidth) {
-  if (card.art.backdrops.isNotEmpty) {
-    return card.art.backdrops.first.imageForWidth(physicalWidth);
+  MediaCard? heroCard;
+  ResumeCard? heroResume;
+  PlayTarget? heroTarget;
+  final remaining = <ResumeCard>[];
+
+  if (continueWatching.isNotEmpty) {
+    final first = continueWatching.first;
+    heroResume = first;
+    heroTarget = first.target;
+    final matchKey = first.card.seriesId ?? first.card.id;
+    final recMatch = recommendations
+        .where((r) => (r.card.seriesId ?? r.card.id) == matchKey)
+        .firstOrNull;
+    heroCard = recMatch?.card ?? first.card;
+    for (var i = 1; i < continueWatching.length; i++) {
+      final item = continueWatching[i];
+      final itemKey = item.card.seriesId ?? item.card.id;
+      if (item.card.id == first.card.id || itemKey == matchKey) continue;
+      remaining.add(item);
+    }
+  } else if (recommendations.isNotEmpty) {
+    final first = recommendations.first;
+    heroCard = first.card;
+    heroResume = first.resume;
+    heroTarget = first.resume?.target ?? PlayTarget(itemId: first.card.id);
+  } else if (fallbackCard != null) {
+    heroCard = fallbackCard;
+    heroTarget = PlayTarget(itemId: fallbackCard.id);
   }
-  return resolveArtworkImage(card.art.stage, physicalWidth: physicalWidth) ??
-      resolveArtworkImage(card.art.landscape, physicalWidth: physicalWidth);
+
+  if (heroCard == null) {
+    return (hero: null, remainingContinue: remaining);
+  }
+
+  final displayTitle = (heroCard.seriesName?.isNotEmpty ?? false)
+      ? heroCard.seriesName!
+      : heroCard.title;
+  final favKey = heroCard.seriesId ?? heroCard.id;
+  final isFav = favoriteOverrides[favKey] ?? (heroCard.favorite == true);
+  final dl = (heroTarget != null ? downloadStatusFor?.call(heroTarget.itemId) : null) ??
+      (phase: EvDownloadPhase.idle, progress: 0.0);
+  final resumeDur = heroResume?.duration ?? heroCard.duration;
+  final progress = heroResume != null
+      ? _progressFraction(heroResume.position, resumeDur)
+      : 0.0;
+
+  final poster =
+      resolvePhoneHeroPoster(heroCard, physicalWidth: posterWidth) ??
+      (heroResume != null && !identical(heroResume.card, heroCard)
+          ? resolvePhoneHeroPoster(heroResume.card, physicalWidth: posterWidth)
+          : null);
+  final logo =
+      heroCard.art.logo?.imageForWidth(logoWidth) ??
+      heroResume?.card.art.logo?.imageForWidth(logoWidth);
+
+  final hero = PhoneHomeHero(
+    card: heroCard,
+    target: heroTarget,
+    title: displayTitle,
+    score: _formatScore(heroCard.score),
+    metaItems: _heroMetaItems(heroCard),
+    overview: (heroCard.overview ?? heroResume?.card.overview ?? '').trim(),
+    resumeLine: resumeLineOf(heroResume),
+    progress: progress,
+    backdrop: poster,
+    logo: logo,
+    isFavorite: isFav,
+    showDownload: heroCard.kind != MediaKind.collection,
+    downloadPhase: dl.phase,
+    downloadProgress: dl.progress,
+  );
+  return (hero: hero, remainingContinue: remaining);
 }
 
 /// Pure mapping from shared home data/status fields to [PhoneHomeState].
@@ -73,8 +154,11 @@ PhoneHomeState mapPhoneHomeState({
   required AccountSnapshot account,
   required List<ZoneTile> zones,
   required int triedAddressCount,
-  int heroIndex = 0,
   double devicePixelRatio = 2.0,
+  required String Function(ResumeCard?) resumeLineOf,
+  Map<String, bool> favoriteOverrides = const {},
+  PhoneHeroDownloadInfo Function(String itemId)? downloadStatusFor,
+  String? toastMessage,
 }) {
   final profileId = account.current?.id ?? 'sfw';
   final userName = account.current?.displayName ?? '';
@@ -125,54 +209,33 @@ PhoneHomeState mapPhoneHomeState({
       ),
   ];
 
-  final backdropWidth = math.max(390, (390 * devicePixelRatio).round());
-  final logoWidth = math.max(250, (250 * devicePixelRatio).round());
   final thumbWidth = math.max(200, (200 * devicePixelRatio).round());
 
-  PhoneHomeHero? hero;
-  final recs = home.recommendations;
-  final clampedHeroIndex = recs.isEmpty ? 0 : heroIndex.clamp(0, recs.length - 1);
-  if (recs.isNotEmpty) {
-    final rec = recs[clampedHeroIndex];
-    final resume = rec.resume;
-    final rem = resume != null
-        ? _formatRemaining(resume.position, resume.duration ?? rec.card.duration)
-        : '';
-    final actionLabel = resume != null && resume.position > Duration.zero
-        ? (rem.isNotEmpty ? '继续 · $rem' : '继续播放')
-        : '播放';
-    hero = PhoneHomeHero(
-      card: rec.card,
-      metaLine: _formatCardMeta(rec.card),
-      actionLabel: actionLabel,
-      progress: resume != null
-          ? _progressFraction(resume.position, resume.duration ?? rec.card.duration)
-          : 0,
-      backdrop: _heroBackdrop(rec.card, backdropWidth),
-      logo: rec.card.art.logo?.imageForWidth(logoWidth),
-      inWatchlist: rec.card.favorite == true,
-    );
-  } else if (home.continueWatching.isNotEmpty) {
-    final first = home.continueWatching.first;
-    final rem = _formatRemaining(first.position, first.duration ?? first.card.duration);
-    hero = PhoneHomeHero(
-      card: first.card,
-      metaLine: _formatCardMeta(first.card),
-      actionLabel: rem.isNotEmpty ? '继续 · $rem' : '继续播放',
-      progress: _progressFraction(first.position, first.duration ?? first.card.duration),
-      backdrop: _heroBackdrop(first.card, backdropWidth),
-      logo: first.card.art.logo?.imageForWidth(logoWidth),
-      inWatchlist: first.card.favorite == true,
-    );
-  }
+  final fallbackCard =
+      home.anime?.items.firstOrNull ??
+      home.recentMovies?.items.firstOrNull ??
+      home.series?.items.firstOrNull ??
+      home.documentaries?.items.firstOrNull;
+
+  final selection = selectPhoneHero(
+    continueWatching: home.continueWatching,
+    recommendations: home.recommendations,
+    fallbackCard: fallbackCard,
+    resumeLineOf: resumeLineOf,
+    devicePixelRatio: devicePixelRatio,
+    favoriteOverrides: favoriteOverrides,
+    downloadStatusFor: downloadStatusFor,
+  );
 
   final continueItems = [
-    for (final r in home.continueWatching)
+    for (final r in selection.remainingContinue)
       PhoneHomeResumeItem(
         card: MediaCard(
           id: r.card.id,
           kind: r.card.kind,
-          title: (r.card.seriesName?.isNotEmpty ?? false) ? r.card.seriesName! : r.card.title,
+          title: (r.card.seriesName?.isNotEmpty ?? false)
+              ? r.card.seriesName!
+              : r.card.title,
           libraryId: r.card.libraryId,
           year: r.card.year,
           score: r.card.score,
@@ -185,15 +248,21 @@ PhoneHomeState mapPhoneHomeState({
           seasonNumber: r.card.seasonNumber,
           episodeNumber: r.card.episodeNumber,
         ),
-        subtitle: _formatResumeSubtitle(r),
+        subtitle: resumeLineOf(r),
         progress: _progressFraction(r.position, r.duration ?? r.card.duration),
-        thumb: resolveArtworkImage(r.card.art.landscape, physicalWidth: thumbWidth) ??
+        thumb:
+            resolveArtworkImage(r.card.art.landscape, physicalWidth: thumbWidth) ??
             resolveArtworkImage(r.card.art.stage, physicalWidth: thumbWidth),
       ),
   ];
 
   final shelves = <PhoneHomeShelf>[];
-  void addShelf(HomeShelf? shelf, String fallbackId, String defaultTitle, EvIconData icon) {
+  void addShelf(
+    HomeShelf? shelf,
+    String fallbackId,
+    String defaultTitle,
+    EvIconData icon,
+  ) {
     if (shelf == null || shelf.items.isEmpty) return;
     shelves.add(
       PhoneHomeShelf(
@@ -214,11 +283,10 @@ PhoneHomeState mapPhoneHomeState({
   return PhoneHomeState(
     profileId: profileId,
     zones: zoneChips,
-    hero: hero,
-    heroCount: recs.isNotEmpty ? math.min(recs.length, 5) : 1,
-    heroIndex: clampedHeroIndex,
+    hero: selection.hero,
     continueWatching: continueItems,
     shelves: shelves,
     downloadBadge: 0,
+    toastMessage: toastMessage,
   );
 }

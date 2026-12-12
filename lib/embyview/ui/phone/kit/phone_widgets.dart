@@ -17,6 +17,252 @@ Widget withPhoneComponentScale(BuildContext context, Widget child) {
   );
 }
 
+/// Wraps A1 icon/media action components (`EvMediaActions`, `EvPlayButton`,
+/// `EvIconButton`, `EvToggleIconButton`, `EvDownloadButton`) so their button
+/// size resolves to 44pt (2.75rem at 16pt) on phone viewports.
+Widget withPhoneActionScale(BuildContext context, Widget child) {
+  final mq = MediaQuery.of(context);
+  return MediaQuery(
+    data: mq.copyWith(size: Size(750, mq.size.height)),
+    child: child,
+  );
+}
+
+/// Linear stroke play triangle matching the stroke weight of other list icons
+/// in both cinema and paper themes (unlike solid [EvIcons.play]).
+const EvIconData phoneLinearPlayIcon = EvIconData(
+  'play_outline',
+  'B 7,4.6 19.6,12 7,19.4',
+);
+
+/// Resolves the vertical poster image for full-bleed phone hero/detail backdrops,
+/// falling back to stage / backdrop / landscape when a poster is unavailable.
+ImageProvider<Object>? resolvePhoneHeroPoster(
+  MediaCard card, {
+  required int physicalWidth,
+}) =>
+    resolveArtworkImage(card.art.poster, physicalWidth: physicalWidth) ??
+    resolveArtworkImage(card.art.stage, physicalWidth: physicalWidth) ??
+    (card.art.backdrops.isNotEmpty
+        ? card.art.backdrops.first.imageForWidth(physicalWidth)
+        : null) ??
+    resolveArtworkImage(card.art.landscape, physicalWidth: physicalWidth);
+
+/// Full-bleed vertical poster backdrop pinned behind phone home, zone, detail,
+/// collection, and person screens:
+/// - Covers the viewport (`BoxFit.cover`), slightly cropped horizontally,
+///   aligned toward the top (`Alignment(0, -0.58)`) so portraits/faces stay visible.
+/// - Fades smoothly into `theme.bg` at the bottom.
+/// - Progressively blurs and increases background fog as [scrollOffset] grows
+///   (in paper theme, fog ramps to near-solid so dark ink never sits over dark imagery).
+class PhonePosterBackdrop extends StatelessWidget {
+  const PhonePosterBackdrop({
+    super.key,
+    required this.image,
+    this.scrollOffset = 0,
+    this.paperFadeStart = 0.28,
+    this.paperFadeEnd = 0.56,
+    this.cinemaFadeStart = 0.36,
+    this.cinemaFadeEnd = 0.78,
+    this.alignment = const Alignment(0, -0.58),
+    this.blurMax = 22.0,
+    this.baseBlur = 0.0,
+  });
+
+  final ImageProvider<Object>? image;
+  final double scrollOffset;
+  final double paperFadeStart;
+  final double paperFadeEnd;
+  final double cinemaFadeStart;
+  final double cinemaFadeEnd;
+  final Alignment alignment;
+  final double blurMax;
+  final double baseBlur;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    if (image == null) {
+      return const PhoneAmbient();
+    }
+    final progress = (scrollOffset / 260.0).clamp(0.0, 1.0);
+    final sigma = baseBlur + progress * blurMax;
+    final topScrimAlpha = theme.isPaper
+        ? (0.30 * (1.0 - (scrollOffset / 80.0).clamp(0.0, 1.0)))
+        : 0.42;
+    final fadeStart = theme.isPaper ? paperFadeStart : cinemaFadeStart;
+    final fadeEnd = theme.isPaper ? paperFadeEnd : cinemaFadeEnd;
+    final fadeMid = fadeStart + (fadeEnd - fadeStart) * 0.55;
+    final fogAlpha = theme.isPaper ? (progress * 0.94) : (progress * 0.64);
+
+    Widget poster = Image(
+      key: const Key('ev_phone_poster_backdrop_img'),
+      image: image!,
+      fit: BoxFit.cover,
+      alignment: alignment,
+      errorBuilder: (_, _, _) => ColoredBox(color: PhoneColors.muted(theme)),
+    );
+    if (sigma > 0.1) {
+      poster = ImageFiltered(
+        imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+        child: poster,
+      );
+    }
+
+    return Positioned.fill(
+      key: const Key('ev_phone_poster_backdrop'),
+      child: IgnorePointer(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            poster,
+            // Subtle top scrim for status bar legibility over bright posters.
+            if (topScrimAlpha > 0.01)
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: const [0.0, 0.14],
+                    colors: [
+                      Color.fromRGBO(11, 11, 13, topScrimAlpha),
+                      const Color(0x00000000),
+                    ],
+                  ),
+                ),
+              ),
+            // Bottom fade into theme.bg.
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: [fadeStart, fadeMid, fadeEnd, 1.0],
+                  colors: [
+                    theme.bg.withValues(alpha: 0.0),
+                    theme.bg.withValues(alpha: theme.isPaper ? 0.78 : 0.70),
+                    theme.bg,
+                    theme.bg,
+                  ],
+                ),
+              ),
+            ),
+            // Progressive scroll fog.
+            if (fogAlpha > 0.01)
+              ColoredBox(color: theme.bg.withValues(alpha: fogAlpha)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Top status-bar + floating top-bar backdrop shield that fades in once the
+/// user scrolls past the home/zone hero poster, preventing scrolled content
+/// from bleeding between top-bar buttons while keeping status-bar icons crisp.
+class PhoneTopBarBackdropShield extends StatelessWidget {
+  const PhoneTopBarBackdropShield({
+    super.key,
+    required this.scrollOffset,
+    this.rampStart = 16.0,
+    this.rampDistance = 80.0,
+  });
+
+  final double scrollOffset;
+  final double rampStart;
+  final double rampDistance;
+
+  @override
+  Widget build(BuildContext context) {
+    final opacity = ((scrollOffset - rampStart) / rampDistance).clamp(0.0, 1.0);
+    if (opacity <= 0.01) return const SizedBox.shrink();
+    final theme = EvTheme.of(context);
+    final topInset = MediaQuery.paddingOf(context).top;
+    final barTop = topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop;
+    final totalHeight = barTop + 52.0 + 18.0;
+
+    return Positioned(
+      key: const Key('ev_phone_topbar_shield'),
+      left: 0,
+      right: 0,
+      top: 0,
+      height: totalHeight,
+      child: IgnorePointer(
+        child: Opacity(
+          opacity: opacity,
+          child: ClipRect(
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: const [0.0, 0.78, 1.0],
+                    colors: [
+                      theme.bg.withValues(alpha: theme.isPaper ? 0.96 : 0.92),
+                      theme.bg.withValues(alpha: theme.isPaper ? 0.92 : 0.86),
+                      theme.bg.withValues(alpha: 0.0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Top status-bar background shield that fades in once the user scrolls past
+/// the hero poster, keeping status-bar text crisp over scrolled content.
+class PhoneStatusBarShield extends StatelessWidget {
+  const PhoneStatusBarShield({
+    super.key,
+    required this.scrollOffset,
+    this.rampDistance = 72.0,
+  });
+
+  final double scrollOffset;
+  final double rampDistance;
+
+  @override
+  Widget build(BuildContext context) {
+    final topInset = MediaQuery.paddingOf(context).top;
+    if (topInset <= 0) return const SizedBox.shrink();
+    final opacity = (scrollOffset / rampDistance).clamp(0.0, 1.0);
+    if (opacity <= 0.01) return const SizedBox.shrink();
+    final theme = EvTheme.of(context);
+    final totalHeight = topInset + 16;
+    return Positioned(
+      left: 0,
+      right: 0,
+      top: 0,
+      height: totalHeight,
+      child: IgnorePointer(
+        child: Opacity(
+          opacity: opacity,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: [0.0, topInset / totalHeight, 1.0],
+                colors: [
+                  theme.bg,
+                  theme.bg,
+                  theme.bg.withValues(alpha: 0.0),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Resolves solid media icons (`play`, `pause`, `next`) to hand-drawn doodle
 /// strokes in paper theme (`proto.js` DSPEC), keeping solid geometry in cinema.
 EvIconData resolvePhoneIcon(EvIconData icon, {required bool isPaper}) {

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/contracts/accounts.dart';
 import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
+import 'package:moonfin/embyview/logic/shared/playback_rules.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/phone/detail/phone_detail_mapping.dart';
 import 'package:moonfin/embyview/ui/phone/home/phone_home_mapping.dart';
@@ -65,6 +66,7 @@ void main() {
         account: _account(),
         zones: const [],
         triedAddressCount: 1,
+        resumeLineOf: resumeCaption,
       );
       expect(loading.loading, isTrue);
 
@@ -78,6 +80,7 @@ void main() {
         account: _account(),
         zones: const [],
         triedAddressCount: 2,
+        resumeLineOf: resumeCaption,
       );
       expect(connErr.showingError, isTrue);
       expect(connErr.errorTitle, '连不上家里的 Emby');
@@ -93,6 +96,7 @@ void main() {
         account: _account(),
         zones: const [],
         triedAddressCount: 1,
+        resumeLineOf: resumeCaption,
       );
       expect(otherErr.errorTitle, '首页没加载出来');
       expect(otherErr.errorDetails, '500 错误');
@@ -107,6 +111,7 @@ void main() {
         account: _account(),
         zones: const [],
         triedAddressCount: 1,
+        resumeLineOf: resumeCaption,
       );
       expect(empty.emptyLibraries, isTrue);
       expect(empty.emptySubtitle, contains('家里的 Emby'));
@@ -202,20 +207,18 @@ void main() {
         zones: home.zones,
         triedAddressCount: 1,
         devicePixelRatio: 2.0,
+        resumeLineOf: resumeCaption,
       );
 
       expect(mapped.zones.single.label, '电影');
       expect(mapped.zones.single.icon, EvIcons.navMovie);
+      // Hero = continueWatching.first (ep1 / 绝命毒师), deduplicated from continueWatching shelf.
       expect(mapped.hero, isNotNull);
-      expect(mapped.hero!.metaLine, '★ 8.8 · 2010 · 动作 / 科幻');
-      expect(mapped.hero!.actionLabel, '继续 · 剩 41 分');
-      expect(mapped.hero!.progress, closeTo(107 / 148, 0.01));
-      expect(bdRef.requestedWidths, contains(780));
-      expect(logoRef.requestedWidths, contains(500));
-      expect(mapped.continueWatching.single.card.title, '绝命毒师');
-      expect(mapped.continueWatching.single.subtitle, 'S3:E5 · 剩 31 分');
-      expect(mapped.continueWatching.single.progress, closeTo(17 / 48, 1e-6));
-      expect(thumbRef.requestedWidths, contains(400));
+      expect(mapped.hero!.displayTitle, '绝命毒师');
+      expect(mapped.hero!.resumeLine, 'S3 E5 · 剩 31 分钟');
+      expect(mapped.hero!.progress, closeTo(17 / 48, 0.01));
+      expect(mapped.continueWatching, isEmpty);
+      expect(thumbRef.requestedWidths, contains(780));
 
       expect(mapped.shelves.length, 5);
       expect(mapped.shelves[0].icon, EvIcons.navAnime);
@@ -311,9 +314,22 @@ void main() {
         played: false,
         resumePosition: Duration(minutes: 17),
       );
+      const seriesResume = ResumeCard(
+        card: MediaCard(
+          id: 'ep5',
+          kind: MediaKind.episode,
+          title: '重操旧业',
+          seasonNumber: 3,
+          episodeNumber: 5,
+          duration: Duration(minutes: 48),
+        ),
+        target: PlayTarget(itemId: 'ep5', seriesId: 's1', seasonId: 'sea3', episodeNumber: 5),
+        position: Duration(minutes: 17),
+        duration: Duration(minutes: 48),
+      );
 
       final mapped = mapPhoneDetailState(
-        detail: const MediaDetail(card: seriesCard),
+        detail: const MediaDetail(card: seriesCard, resume: seriesResume),
         loading: false,
         error: null,
         people: const [],
@@ -326,20 +342,29 @@ void main() {
         loadingEpisodes: false,
         favorite: true,
         played: false,
+        resumeLine: resumeCaption(seriesResume),
+        episodeResumeLineOf: (ep) => resumeCaption(
+          ResumeCard(
+            card: ep.card,
+            target: PlayTarget(itemId: ep.card.id),
+            position: ep.resumePosition ?? Duration.zero,
+            duration: ep.card.duration,
+          ),
+        ),
         actionError: '收藏保存失败',
         nextUpEpisodeId: 'ep5',
-        nextUpSeasonNumber: 3,
-        nextUpEpisodeNumber: 5,
-        nextUpResumePosition: const Duration(minutes: 17),
         nextUpDuration: const Duration(minutes: 48),
       );
 
       expect(mapped.isMovie, isFalse);
-      expect(mapped.primaryLabel, '第 3 季第 5 集 · 剩 31 分');
+      expect(mapped.resumeLine, 'S3 E5 · 剩 31 分钟');
       expect(mapped.primaryProgress, closeTo(17 / 48, 0.01));
-      expect(mapped.seasons.single.progressText, '4 / 13');
+      expect(mapped.seasons.single.label, 'S3');
+      // SeasonSummary does not expose watched count yet; do not aggregate locally.
+      expect(mapped.seasons.single.completed, isFalse);
+      expect(mapped.seasons.single.progressText, isNull);
       expect(mapped.episodes.single.isCurrent, isTrue);
-      expect(mapped.episodes.single.meta, '剩 31 分');
+      expect(mapped.episodes.single.meta, '剩 31 分钟');
       expect(mapped.episodes.single.progress, closeTo(17 / 48, 0.01));
       expect(mapped.actionError, '收藏保存失败');
     });
@@ -355,15 +380,16 @@ void main() {
         duration: Duration(minutes: 148),
         rating: 'PG-13',
       );
+      const movieResume = ResumeCard(
+        card: movieCard,
+        target: PlayTarget(itemId: 'm1', startAt: Duration(minutes: 107)),
+        position: Duration(minutes: 107),
+        duration: Duration(minutes: 148),
+      );
       final mapped = mapPhoneDetailState(
         detail: const MediaDetail(
           card: movieCard,
-          resume: ResumeCard(
-            card: movieCard,
-            target: PlayTarget(itemId: 'm1', startAt: Duration(minutes: 107)),
-            position: Duration(minutes: 107),
-            duration: Duration(minutes: 148),
-          ),
+          resume: movieResume,
         ),
         loading: false,
         error: null,
@@ -377,12 +403,14 @@ void main() {
         loadingEpisodes: false,
         favorite: false,
         played: false,
+        resumeLine: resumeCaption(movieResume),
       );
 
       expect(mapped.isMovie, isTrue);
-      expect(mapped.metaLine, '★ 8.8 · 2010 · 动作 / 科幻 · 2 时 28 分 · PG-13');
+      expect(mapped.metaLine, '★ 8.8 · 2010 · 动作 / 科幻 · 148 分钟 · 剩 41 分钟');
+      expect(mapped.contentRating, 'PG-13');
       expect(mapped.techTags, ['1080p', '5.1']);
-      expect(mapped.primaryLabel, '继续 · 剩 41 分');
+      expect(mapped.primaryProgress, closeTo(107 / 148, 0.01));
       expect(mapped.cast.single.name, '迪卡普里奥');
       expect(mapped.cast.single.role, 'Cobb');
     });

@@ -197,7 +197,7 @@ class PhoneSettingsPage extends StatelessWidget {
                       ),
                       PhoneSettingsRow(
                         key: const Key('ev_phone_settings_sec_playback'),
-                        icon: EvIcons.play,
+                        icon: phoneLinearPlayIcon,
                         label: '播放',
                         onTap: () =>
                             onOpenSection?.call(PhoneSettingsSection.playback),

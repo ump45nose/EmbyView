@@ -80,8 +80,7 @@ void main() {
             zones: [PhoneHomeZoneChip(id: 'z-1', label: '番剧', icon: EvIcons.byKey('anime'))],
             hero: PhoneHomeHero(
               card: heroCard,
-              metaLine: '2026',
-              actionLabel: '播放',
+              metaItems: const ['2026'],
             ),
             continueWatching: [
               PhoneHomeResumeItem(card: cwCard, subtitle: 'E1 · 剩 20 分', progress: 0.3),

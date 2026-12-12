@@ -9,6 +9,7 @@ import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/contracts/services.dart';
 import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
+import 'package:moonfin/embyview/ui/components/components.dart';
 import 'package:moonfin/embyview/ui/phone/detail/phone_detail_mapping.dart';
 import 'package:moonfin/embyview/ui/phone/detail/phone_detail_page.dart';
 import 'package:moonfin/embyview/ui/phone/detail/phone_detail_view.dart';
@@ -749,7 +750,7 @@ void main() {
         networkMonitor: _StaticNetworkMonitor(PhoneNetworkKind.cellular),
       )));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('第 1 季第 1 集').first);
+      await tester.tap(find.byKey(const Key('ev_phone_detail_play')));
       await tester.pumpAndSettle();
       expect(find.text('这次照样播 · 约 3.6 GB / 时'), findsOneWidget);
       expect(find.textContaining('流量未知'), findsNothing);
@@ -797,7 +798,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('播放').first);
+      await tester.tap(find.byKey(const Key('ev_phone_detail_play')));
       await tester.pump();
       expect(find.text('这一集的文件不在手机上了'), findsOneWidget);
       expect(played.map((t) => t.itemId), ['m_detail_1']);
@@ -818,7 +819,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('播放').first);
+      await tester.tap(find.byKey(const Key('ev_phone_detail_play')));
       await tester.pump();
       expect(find.text('这一集的文件不在手机上了'), findsOneWidget);
       expect(played, isEmpty);
@@ -921,8 +922,8 @@ void main() {
         },
       );
       expect(
-        movieDetail.actions.where((a) => a.id == 'download').single.label,
-        '排队中',
+        movieDetail.downloadPhase,
+        EvDownloadPhase.downloading,
       );
     });
 

@@ -4,9 +4,31 @@ import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
 import '../../../contracts/services.dart';
+import '../../../logic/downloads/downloads_logic.dart';
 import '../../../logic/home/home_logic.dart';
+import '../../components/components.dart';
 import 'phone_home_mapping.dart';
 import 'phone_home_page.dart';
+
+PhoneHeroDownloadInfo _downloadInfo(PhoneDownloadedEntry? record) {
+  if (record == null) {
+    return (phase: EvDownloadPhase.idle, progress: 0.0);
+  }
+  return switch (record.status) {
+    PhoneDownloadStatus.complete => (
+      phase: EvDownloadPhase.downloaded,
+      progress: 1.0,
+    ),
+    PhoneDownloadStatus.downloading ||
+    PhoneDownloadStatus.queued ||
+    PhoneDownloadStatus.paused ||
+    PhoneDownloadStatus.waitingWifi => (
+      phase: EvDownloadPhase.downloading,
+      progress: record.progress.clamp(0.0, 1.0),
+    ),
+    PhoneDownloadStatus.failed => (phase: EvDownloadPhase.idle, progress: 0.0),
+  };
+}
 
 /// Stateful wiring view connecting [HomeLogic] to [PhoneHomePage].
 class PhoneHomeView extends StatefulWidget {
@@ -14,6 +36,8 @@ class PhoneHomeView extends StatefulWidget {
     super.key,
     required this.services,
     required this.homeCache,
+    this.initialScrollOffset = 0,
+    this.downloadsLogic,
     this.onSelectTabId,
     this.onOpenZone,
     this.onOpenWallQuery,
@@ -24,11 +48,14 @@ class PhoneHomeView extends StatefulWidget {
     this.onProfileLoaded,
     this.onOpenSettings,
     this.onOpenUsers,
+    this.onOpenDownloads,
     this.onTapUser,
   });
 
   final EmbyViewServices services;
   final HomeCache homeCache;
+  final double initialScrollOffset;
+  final DownloadsLogic? downloadsLogic;
   final ValueChanged<String>? onSelectTabId;
   final ValueChanged<ZoneTile>? onOpenZone;
   final void Function(WallQuery query, String title, String iconKey, String unit)? onOpenWallQuery;
@@ -39,6 +66,7 @@ class PhoneHomeView extends StatefulWidget {
   final ValueChanged<String>? onProfileLoaded;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenUsers;
+  final VoidCallback? onOpenDownloads;
   final VoidCallback? onTapUser;
 
   @override
@@ -47,9 +75,14 @@ class PhoneHomeView extends StatefulWidget {
 
 class _PhoneHomeViewState extends State<PhoneHomeView> {
   late HomeLogic _logic;
-  int _heroIndex = 0;
   List<ZoneTile> _lastNotifiedZones = const [];
   String? _lastNotifiedProfileId;
+  final Map<String, bool> _favoriteOverrides = {};
+  String? _toast;
+  Timer? _toastTimer;
+
+  DownloadsLogic? get _downloads =>
+      widget.downloadsLogic ?? DownloadsLogic.current;
 
   @override
   void initState() {
@@ -77,7 +110,7 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
     if (oldWidget.services.sessionId != widget.services.sessionId) {
       _logic.removeListener(_onLogicChanged);
       _logic.dispose();
-      _heroIndex = 0;
+      _favoriteOverrides.clear();
       _initLogic();
     }
   }
@@ -110,38 +143,77 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
     });
   }
 
+  void _showToast(String msg) {
+    if (!mounted) return;
+    _toastTimer?.cancel();
+    setState(() => _toast = msg);
+    _toastTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _toast = null);
+    });
+  }
+
   @override
   void dispose() {
+    _toastTimer?.cancel();
     _logic.removeListener(_onLogicChanged);
     _logic.dispose();
     super.dispose();
   }
 
-  void _playHero(HomeState s) {
-    final recs = s.home?.recommendations ?? const <HomeRecommendation>[];
-    if (recs.isNotEmpty) {
-      final rec = recs[_heroIndex.clamp(0, recs.length - 1)];
-      final target = rec.resume?.target ?? PlayTarget(itemId: rec.card.id);
-      unawaited(widget.onPlayTarget?.call(target, art: rec.card.art));
-      return;
-    }
-    final cw = s.home?.continueWatching ?? const <ResumeCard>[];
-    if (cw.isNotEmpty) {
-      unawaited(widget.onPlayTarget?.call(cw.first.target, art: cw.first.card.art));
+  void _playHero(PhoneHomeHero? hero, {bool restart = false}) {
+    if (hero == null) return;
+    final base = hero.target ?? PlayTarget(itemId: hero.card.id);
+    final target = restart
+        ? PlayTarget(
+            itemId: base.itemId,
+            startAt: Duration.zero,
+            seriesId: base.seriesId,
+            seasonId: base.seasonId,
+            episodeNumber: base.episodeNumber,
+            mediaSourceId: base.mediaSourceId,
+            queueItemIds: base.queueItemIds,
+          )
+        : base;
+    unawaited(widget.onPlayTarget?.call(target, art: hero.card.art));
+  }
+
+  void _openHeroDetail(PhoneHomeHero? hero) {
+    if (hero == null) return;
+    widget.onOpenDetail?.call(hero.card.seriesId ?? hero.card.id);
+  }
+
+  Future<void> _toggleHeroFavorite(PhoneHomeHero? hero, bool next) async {
+    if (hero == null) return;
+    final id = hero.card.seriesId ?? hero.card.id;
+    final prev = _favoriteOverrides[id] ?? hero.isFavorite;
+    setState(() => _favoriteOverrides[id] = next);
+    final ok = await _logic.setFavorite(id, next);
+    if (!mounted) return;
+    if (!ok) {
+      setState(() => _favoriteOverrides[id] = prev);
+      _showToast(next ? '收藏失败' : '取消收藏失败');
     }
   }
 
-  void _openHeroDetail(HomeState s) {
-    final recs = s.home?.recommendations ?? const <HomeRecommendation>[];
-    if (recs.isNotEmpty) {
-      final rec = recs[_heroIndex.clamp(0, recs.length - 1)];
-      widget.onOpenDetail?.call(rec.card.seriesId ?? rec.card.id);
+  Future<void> _startHeroDownload(PhoneHomeHero? hero) async {
+    if (hero == null) return;
+    final downloads = _downloads;
+    if (downloads == null) {
+      _showToast('下载服务未就绪');
       return;
     }
-    final cw = s.home?.continueWatching ?? const <ResumeCard>[];
-    if (cw.isNotEmpty) {
-      widget.onOpenDetail?.call(cw.first.card.seriesId ?? cw.first.card.id);
-    }
+    final target = hero.target ?? PlayTarget(itemId: hero.card.id);
+    final msg = await downloads.download(target);
+    _showToast(msg);
+  }
+
+  Future<void> _deleteHeroDownload(PhoneHomeHero? hero) async {
+    if (hero == null) return;
+    final downloads = _downloads;
+    if (downloads == null) return;
+    final target = hero.target ?? PlayTarget(itemId: hero.card.id);
+    await downloads.delete(target.itemId);
+    _showToast('已删除离线文件');
   }
 
   void _openZoneById(HomeState s, String zoneId) {
@@ -176,8 +248,12 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
   @override
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
+    final downloads = _downloads;
+    final listenable = downloads == null
+        ? _logic
+        : Listenable.merge([_logic, downloads]);
     return ListenableBuilder(
-      listenable: _logic,
+      listenable: listenable,
       builder: (context, _) {
         final s = _logic.state;
         final pageState = mapPhoneHomeState(
@@ -190,16 +266,29 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
           account: s.account,
           zones: s.zones,
           triedAddressCount: s.triedAddressCount,
-          heroIndex: _heroIndex,
           devicePixelRatio: dpr,
+          resumeLineOf: _logic.resumeLine,
+          favoriteOverrides: _favoriteOverrides,
+          downloadStatusFor: downloads == null
+              ? null
+              : (id) => _downloadInfo(downloads.statusFor(id)),
+          toastMessage: _toast,
         );
+        final hero = pageState.hero;
         return PhoneHomePage(
           state: pageState,
+          initialScrollOffset: widget.initialScrollOffset,
           onSelectTabId: widget.onSelectTabId,
           onSelectZone: (zoneId) => _openZoneById(s, zoneId),
-          onPlayHero: () => _playHero(s),
-          onTapHero: () => _openHeroDetail(s),
-          onSelectHeroIndex: (i) => setState(() => _heroIndex = i),
+          onPlayHero: () => _playHero(hero),
+          onRestartHero: () => _playHero(hero, restart: true),
+          onTapHero: () => _openHeroDetail(hero),
+          onToggleHeroFavorite: (next) =>
+              unawaited(_toggleHeroFavorite(hero, next)),
+          onStartHeroDownload: () => unawaited(_startHeroDownload(hero)),
+          onHeroDownloadingTap: widget.onOpenDownloads,
+          onConfirmDeleteHeroDownload: () =>
+              unawaited(_deleteHeroDownload(hero)),
           onTapResumeItem: (card) => widget.onOpenDetail?.call(card.seriesId ?? card.id),
           onTapShelf: (id) => _openShelf(s, id),
           onTapCard: (card) {
@@ -210,6 +299,7 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
             }
           },
           onTapUser: widget.onTapUser ?? widget.onOpenSettings,
+          onOpenDownloads: widget.onOpenDownloads,
           onSwitchUser: widget.onOpenUsers,
           onRetry: () => unawaited(_logic.retry()),
         );

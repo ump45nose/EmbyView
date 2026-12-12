@@ -109,8 +109,7 @@ void main() {
                   title: 'Test Movie',
                   kind: MediaKind.movie,
                 ),
-                metaLine: '2024',
-                actionLabel: '播放',
+                metaItems: const ['2024'],
                 backdrop: _fakeBackdrop,
               ),
             ),
@@ -234,6 +233,13 @@ void main() {
                 ),
                 backdrop: _fakeBackdrop,
                 episodes: episodes,
+                cast: const [
+                  PhoneDetailCastMember(id: 'c1', name: '演员 A', role: '主角'),
+                ],
+                infoRows: const [
+                  PhoneDetailInfoRow(label: '类型', value: '剧情 · 犯罪'),
+                  PhoneDetailInfoRow(label: '出品', value: 'AMC'),
+                ],
               ),
             ),
           ),
@@ -242,12 +248,14 @@ void main() {
         expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
 
         final detailScroll = tester.state<ScrollableState>(
-          find.descendant(
-            of: find.byType(SingleChildScrollView),
-            matching: find.byType(Scrollable),
-          ),
+          find
+              .descendant(
+                of: find.byKey(const Key('ev_phone_detail_scroll')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
         );
-        detailScroll.position.jumpTo(300);
+        detailScroll.position.jumpTo(160);
         await tester.pumpAndSettle();
         expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.dark);
 
@@ -421,9 +429,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final scrollFinder = find.byType(SingleChildScrollView);
+      final epRailFinder = find.byKey(const Key('ev_phone_detail_episodes'));
       final scrollable = tester.state<ScrollableState>(
-        find.descendant(of: scrollFinder, matching: find.byType(Scrollable)),
+        find.descendant(of: epRailFinder, matching: find.byType(Scrollable)),
       );
       scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
       await tester.pumpAndSettle();
@@ -433,11 +441,13 @@ void main() {
         findsNothing,
         reason: 'Detail is a pushed secondary page and hides the bottom tab bar',
       );
-      final lastEpRect = tester.getRect(find.textContaining('第 12 集标题'));
+      final lastEpRect = tester.getRect(
+        find.byKey(const Key('ev_phone_ep_card_ep_12')),
+      );
       expect(
         lastEpRect.bottom,
         lessThan(844),
-        reason: 'Last episode row must be fully visible inside viewport',
+        reason: 'Last episode card must be fully visible inside viewport',
       );
     });
   });

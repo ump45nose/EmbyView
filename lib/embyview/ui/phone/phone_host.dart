@@ -171,6 +171,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   String _profileId = 'sfw';
   bool _drawerOpen = false;
   ThemeMode? _routeThemeOverride;
+  double _routeScrollOffset = 0;
   Object? _menuToken;
   PlayTarget? _pendingWifiTarget;
   CardArtwork? _pendingWifiArt;
@@ -316,6 +317,11 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
 
     if (uri.queryParameters['drawer'] == '1') {
       _drawerOpen = true;
+    }
+
+    final scrollParam = double.tryParse(uri.queryParameters['scroll'] ?? '');
+    if (scrollParam != null && scrollParam > 0) {
+      _routeScrollOffset = scrollParam;
     }
 
     final segs = uri.pathSegments;
@@ -782,10 +788,14 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
             key: ValueKey('detail_${itemId}_${_stack.length}'),
             services: widget.services,
             itemId: itemId,
+            initialScrollOffset: _stack.length == 1 ? _routeScrollOffset : 0,
             onBack: _handleBack,
             onPlayTarget: (t, {art}) =>
                 _openPlayer(t, art: art, bypassWifiCheck: true),
+            onOpenDetail: _openDetail,
+            onOpenCollection: _openCollection,
             onOpenPerson: _openPerson,
+            onOpenDownloads: () => _selectNavId(PhoneNavIds.downloads),
             networkMonitor: _networkMonitor,
             downloadQueue: _downloadQueue,
           ),
@@ -922,6 +932,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       _PhoneHomeRoot() => PhoneHomeView(
           services: widget.services,
           homeCache: _homeCache,
+          initialScrollOffset: _routeScrollOffset,
           onSelectTabId: _selectNavId,
           onOpenZone: _openZoneWall,
           onOpenWallQuery: _openWallQuery,
@@ -930,6 +941,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
           onPlayTarget: _openPlayer,
           onOpenSettings: _openSettings,
           onOpenUsers: _openUsers,
+          onOpenDownloads: () => _selectNavId(PhoneNavIds.downloads),
           onTapUser: _openSettings,
           onZonesLoaded: _onZonesLoaded,
           onProfileLoaded: (id) {
@@ -1013,12 +1025,14 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       key: ValueKey('zone_home_$effectiveId'),
       services: widget.services,
       zoneId: effectiveId,
+      initialScrollOffset: _routeScrollOffset,
       onOpenWallQuery: _openWallQuery,
       onOpenDetail: _openDetail,
       onOpenCollection: _openCollection,
       onPlayTarget: _openPlayer,
       onOpenSettings: _openSettings,
       onOpenUsers: _openUsers,
+      onOpenDownloads: () => _selectNavId(PhoneNavIds.downloads),
     );
   }
 

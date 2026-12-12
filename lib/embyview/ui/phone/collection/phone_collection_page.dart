@@ -176,22 +176,34 @@ class _CollectionContentBodyState extends State<_CollectionContentBody> {
     final state = widget.state;
     final theme = EvTheme.of(context);
     final topInset = MediaQuery.paddingOf(context).top;
+    final screenH = MediaQuery.sizeOf(context).height;
+    final backTop = math.max(PhoneMetrics.topBarPaddingTop, topInset + 8.0);
     final hasActions =
         state.nextActionLabel != null || state.allPlayedLabel != null;
-    final backdropThreshold = math.max(30.0, 110.0 - topInset);
-    final hasDarkTopBackdrop =
-        state.backdrop != null && _scrollOffset < backdropThreshold;
+    final hasDarkTopBackdrop = state.backdrop != null && _scrollOffset < 56.0;
+    final topSpacer = (screenH * (theme.isPaper ? 0.34 : 0.30)).clamp(210.0, 310.0);
+    final pillRadius = BorderRadius.circular(theme.isPaper ? 10 : 22);
+    final pillBg = theme.isPaper ? const Color(0xFFFFFFFF) : theme.glass;
+    final pillBorder = theme.isPaper ? const Color(0xFFD1CFC5) : theme.glassBorder;
+
     return PhoneSystemUiRegion(
       hasDarkTopBackdrop: hasDarkTopBackdrop,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          PhoneAmbientImage(image: state.backdrop, top: 0, height: 700, opacity: 0.50),
+          PhonePosterBackdrop(
+            image: state.backdrop,
+            scrollOffset: _scrollOffset,
+            paperFadeStart: 0.24,
+            paperFadeEnd: 0.44,
+            cinemaFadeStart: 0.28,
+            cinemaFadeEnd: 0.66,
+          ),
           NotificationListener<ScrollNotification>(
             onNotification: (n) {
               if (n.metrics.axis == Axis.vertical) {
-                final next = n.metrics.pixels.clamp(0.0, 240.0);
-                if ((next - _scrollOffset).abs() > 1.0) {
+                final next = math.max(0.0, n.metrics.pixels);
+                if ((next - _scrollOffset).abs() > 0.5) {
                   setState(() => _scrollOffset = next);
                 }
               }
@@ -204,160 +216,174 @@ class _CollectionContentBodyState extends State<_CollectionContentBody> {
                     MediaQuery.paddingOf(context).bottom,
               ),
               child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                height: 236,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (state.backdrop != null)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        top: 0,
-                        height: 219,
-                        child: Image(
-                          image: state.backdrop!,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => ColoredBox(color: PhoneColors.muted(theme)),
-                        ),
-                      ),
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      top: 80,
-                      height: 140,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [theme.bg.withValues(alpha: 0.0), theme.bg],
-                          ),
-                        ),
-                      ),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(height: topSpacer),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: PhoneMetrics.pagePadding,
                     ),
-                    Positioned(
-                      left: PhoneMetrics.topBarPaddingHorizontal,
-                      right: PhoneMetrics.topBarPaddingHorizontal,
-                      top: PhoneMetrics.topBarPaddingTop,
-                      child: Row(
-                        children: [
-                          EvIconButton(
-                            key: const Key('ev_phone_collection_back'),
-                            icon: EvIcons.left,
-                            size: PhoneMetrics.iconBtnSize,
-                            iconSize: 22,
-                            semanticLabel: '返回',
-                            onPressed: widget.onBack,
-                          ),
-                          const Spacer(),
-                          if (state.entries.isNotEmpty)
-                            EvIconButton(
-                              key: const Key('ev_phone_collection_shuffle'),
-                              icon: EvIcons.shuffle,
-                              size: PhoneMetrics.iconBtnSize,
-                              iconSize: 22,
-                              semanticLabel: '随机播放',
-                              onPressed: widget.onShuffle,
-                            ),
-                        ],
-                      ),
-                    ),
-                    Positioned(
-                      left: PhoneMetrics.pagePadding,
-                      right: PhoneMetrics.pagePadding,
-                      top: 164,
-                      height: 62,
-                      child: Align(
-                        alignment: Alignment.bottomLeft,
-                        child: state.logo != null
-                            ? Image(
+                    child: Align(
+                      alignment: Alignment.bottomLeft,
+                      child: !theme.isPaper && state.logo != null
+                          ? ConstrainedBox(
+                              constraints: const BoxConstraints(
+                                maxWidth: 260,
+                                maxHeight: 68,
+                              ),
+                              child: Image(
                                 image: state.logo!,
-                                height: 62,
+                                height: 64,
                                 fit: BoxFit.contain,
                                 alignment: Alignment.bottomLeft,
                                 errorBuilder: (_, _, _) =>
                                     _CollectionTitleFallback(title: state.title),
-                              )
-                            : _CollectionTitleFallback(title: state.title),
+                              ),
+                            )
+                          : _CollectionTitleFallback(title: state.title),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: PhoneMetrics.pagePadding,
+                    ),
+                    child: Text(
+                      state.metaLine,
+                      style: PhoneText.meta(theme, size: 15),
+                    ),
+                  ),
+                  if (hasActions) ...[
+                    const SizedBox(height: 14),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: PhoneMetrics.pagePadding,
+                      ),
+                      child: Row(
+                        children: [
+                          if (state.nextActionLabel != null) ...[
+                            withPhoneActionScale(
+                              context,
+                              EvPlayButton(
+                                key: const Key('ev_phone_collection_play_next'),
+                                onImage: !theme.isPaper,
+                                onPressed: widget.onPlayNext,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            GestureDetector(
+                              key: const Key('ev_phone_collection_next'),
+                              behavior: HitTestBehavior.opaque,
+                              onTap: widget.onPlayNext,
+                              child: Container(
+                                height: PhoneMetrics.iconBtnSize,
+                                padding: const EdgeInsets.symmetric(horizontal: 16),
+                                decoration: BoxDecoration(
+                                  color: pillBg,
+                                  borderRadius: pillRadius,
+                                  border: Border.all(color: pillBorder, width: 1),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    EvIcon(
+                                      EvIcons.stack,
+                                      size: 18,
+                                      color: theme.ink,
+                                      active: false,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      state.nextActionLabel!,
+                                      style: PhoneText.body(
+                                        theme,
+                                        size: 15,
+                                        weight: FontWeight.w600,
+                                        color: theme.ink,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                          if (state.nextActionLabel != null &&
+                              state.allPlayedLabel != null)
+                            const SizedBox(width: 10),
+                          if (state.allPlayedLabel != null)
+                            withPhoneActionScale(
+                              context,
+                              EvToggleIconButton.watched(
+                                key: const Key('ev_phone_collection_all_played'),
+                                value: state.allPlayed,
+                                tooltip: state.saving
+                                    ? '处理中…'
+                                    : state.allPlayedLabel!,
+                                onImage: !theme.isPaper,
+                                onChanged: state.saving
+                                    ? null
+                                    : (_) => widget.onToggleAllPlayed?.call(),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   ],
-                ),
+                  const SizedBox(height: 18),
+                  if (state.entries.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 64),
+                      child: PhoneEmptyState(
+                        illustration: EvIcons.illEmpty,
+                        illustrationSize: 88,
+                        title: '这个合集里还没有影片',
+                      ),
+                    )
+                  else
+                    for (var i = 0; i < state.entries.length; i++)
+                      _CollectionRow(
+                        index: i + 1,
+                        entry: state.entries[i],
+                        onTap: () => widget.onTapEntry?.call(state.entries[i].card),
+                        onPlay: widget.onPlayEntry == null
+                            ? null
+                            : () => widget.onPlayEntry!.call(state.entries[i].card),
+                      ),
+                ],
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: PhoneMetrics.pagePadding),
-                child: Text(
-                  state.metaLine,
-                  style: PhoneText.meta(theme, size: 15),
-                ),
-              ),
-              if (hasActions) ...[
-                const SizedBox(height: 14),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: PhoneMetrics.pagePadding,
-                  ),
-                  child: Row(
-                    children: [
-                      if (state.nextActionLabel != null)
-                        Expanded(
-                          child: PhoneButton(
-                            key: const Key('ev_phone_collection_next'),
-                            label: state.nextActionLabel!,
-                            icon: EvIcons.play,
-                            height: 44,
-                            expand: true,
-                            style: PhoneButtonStyle.primary,
-                            onTap: widget.onPlayNext,
-                          ),
-                        ),
-                      if (state.nextActionLabel != null &&
-                          state.allPlayedLabel != null)
-                        const SizedBox(width: 10),
-                      if (state.allPlayedLabel != null)
-                        PhoneButton(
-                          key: const Key('ev_phone_collection_all_played'),
-                          label: state.saving ? '处理中…' : state.allPlayedLabel!,
-                          icon: state.allPlayed ? EvIcons.ok : EvIcons.check,
-                          height: 44,
-                          style: PhoneButtonStyle.secondary,
-                          textColor: state.allPlayed
-                              ? PhoneColors.success(theme)
-                              : null,
-                          onTap: state.saving ? null : widget.onToggleAllPlayed,
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-              const SizedBox(height: 16),
-              if (state.entries.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.only(top: 64),
-                  child: PhoneEmptyState(
-                    illustration: EvIcons.illEmpty,
-                    illustrationSize: 88,
-                    title: '这个合集里还没有影片',
-                  ),
-                )
-              else
-                for (var i = 0; i < state.entries.length; i++)
-                  _CollectionRow(
-                    index: i + 1,
-                    entry: state.entries[i],
-                    onTap: () => widget.onTapEntry?.call(state.entries[i].card),
-                    onPlay: widget.onPlayEntry == null
-                        ? null
-                        : () => widget.onPlayEntry!.call(state.entries[i].card),
-                  ),
-            ],
+            ),
           ),
-        ),
-        ),
-      ],
+          PhoneStatusBarShield(scrollOffset: _scrollOffset),
+          Positioned(
+            left: PhoneMetrics.topBarPaddingHorizontal,
+            right: PhoneMetrics.topBarPaddingHorizontal,
+            top: backTop,
+            child: Row(
+              children: [
+                EvIconButton(
+                  key: const Key('ev_phone_collection_back'),
+                  icon: EvIcons.left,
+                  size: PhoneMetrics.iconBtnSize,
+                  iconSize: 22,
+                  semanticLabel: '返回',
+                  onImage: !theme.isPaper,
+                  onPressed: widget.onBack,
+                ),
+                const Spacer(),
+                if (state.entries.isNotEmpty)
+                  EvIconButton(
+                    key: const Key('ev_phone_collection_shuffle'),
+                    icon: EvIcons.shuffle,
+                    size: PhoneMetrics.iconBtnSize,
+                    iconSize: 22,
+                    semanticLabel: '随机播放',
+                    onImage: !theme.isPaper,
+                    onPressed: widget.onShuffle,
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

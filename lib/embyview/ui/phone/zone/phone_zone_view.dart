@@ -6,10 +6,34 @@ import 'package:flutter/widgets.dart';
 import '../../../contracts/common.dart';
 import '../../../contracts/media.dart';
 import '../../../contracts/services.dart';
+import '../../../logic/downloads/downloads_logic.dart';
+import '../../../logic/shared/playback_rules.dart';
 import '../../../logic/zone/zone_logic.dart';
+import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
+import '../home/phone_home_mapping.dart';
 import '../home/phone_home_page.dart';
 import '../kit/phone_widgets.dart';
+
+PhoneHeroDownloadInfo _zoneDownloadInfo(PhoneDownloadedEntry? record) {
+  if (record == null) {
+    return (phase: EvDownloadPhase.idle, progress: 0.0);
+  }
+  return switch (record.status) {
+    PhoneDownloadStatus.complete => (
+      phase: EvDownloadPhase.downloaded,
+      progress: 1.0,
+    ),
+    PhoneDownloadStatus.downloading ||
+    PhoneDownloadStatus.queued ||
+    PhoneDownloadStatus.paused ||
+    PhoneDownloadStatus.waitingWifi => (
+      phase: EvDownloadPhase.downloading,
+      progress: record.progress.clamp(0.0, 1.0),
+    ),
+    PhoneDownloadStatus.failed => (phase: EvDownloadPhase.idle, progress: 0.0),
+  };
+}
 
 /// Stateful wiring view for a phone zone homepage (`主页` segment of a zone),
 /// driven by shared [ZoneLogic].
@@ -18,16 +42,21 @@ class PhoneZoneView extends StatefulWidget {
     super.key,
     required this.services,
     required this.zoneId,
+    this.initialScrollOffset = 0,
+    this.downloadsLogic,
     this.onOpenWallQuery,
     this.onOpenDetail,
     this.onOpenCollection,
     this.onPlayTarget,
     this.onOpenSettings,
     this.onOpenUsers,
+    this.onOpenDownloads,
   });
 
   final EmbyViewServices services;
   final String zoneId;
+  final double initialScrollOffset;
+  final DownloadsLogic? downloadsLogic;
   final void Function(WallQuery query, String title, String iconKey, String unit)?
       onOpenWallQuery;
   final ValueChanged<String>? onOpenDetail;
@@ -36,6 +65,7 @@ class PhoneZoneView extends StatefulWidget {
       onPlayTarget;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenUsers;
+  final VoidCallback? onOpenDownloads;
 
   @override
   State<PhoneZoneView> createState() => _PhoneZoneViewState();
@@ -43,7 +73,12 @@ class PhoneZoneView extends StatefulWidget {
 
 class _PhoneZoneViewState extends State<PhoneZoneView> {
   late ZoneLogic _logic;
-  int _heroIndex = 0;
+  final Map<String, bool> _favoriteOverrides = {};
+  String? _toast;
+  Timer? _toastTimer;
+
+  DownloadsLogic? get _downloads =>
+      widget.downloadsLogic ?? DownloadsLogic.current;
 
   @override
   void initState() {
@@ -62,42 +97,81 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
     if (oldWidget.services.sessionId != widget.services.sessionId ||
         oldWidget.zoneId != widget.zoneId) {
       _logic.dispose();
-      _heroIndex = 0;
+      _favoriteOverrides.clear();
       _initLogic();
     }
   }
 
   @override
   void dispose() {
+    _toastTimer?.cancel();
     _logic.dispose();
     super.dispose();
   }
 
-  void _playHero(ZoneState s) {
-    final recs = s.recommendations;
-    if (recs.isNotEmpty) {
-      final rec = recs[_heroIndex.clamp(0, recs.length - 1)];
-      final target = rec.resume?.target ?? PlayTarget(itemId: rec.card.id);
-      unawaited(widget.onPlayTarget?.call(target, art: rec.card.art));
-      return;
-    }
-    final cw = s.zone?.continueWatching ?? const <ResumeCard>[];
-    if (cw.isNotEmpty) {
-      unawaited(widget.onPlayTarget?.call(cw.first.target, art: cw.first.card.art));
+  void _showToast(String msg) {
+    if (!mounted) return;
+    _toastTimer?.cancel();
+    setState(() => _toast = msg);
+    _toastTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _toast = null);
+    });
+  }
+
+  void _playHero(PhoneHomeHero? hero, {bool restart = false}) {
+    if (hero == null) return;
+    final base = hero.target ?? PlayTarget(itemId: hero.card.id);
+    final target = restart
+        ? PlayTarget(
+            itemId: base.itemId,
+            startAt: Duration.zero,
+            seriesId: base.seriesId,
+            seasonId: base.seasonId,
+            episodeNumber: base.episodeNumber,
+            mediaSourceId: base.mediaSourceId,
+            queueItemIds: base.queueItemIds,
+          )
+        : base;
+    unawaited(widget.onPlayTarget?.call(target, art: hero.card.art));
+  }
+
+  void _openHeroDetail(PhoneHomeHero? hero) {
+    if (hero == null) return;
+    widget.onOpenDetail?.call(hero.card.seriesId ?? hero.card.id);
+  }
+
+  Future<void> _toggleHeroFavorite(PhoneHomeHero? hero, bool next) async {
+    if (hero == null) return;
+    final id = hero.card.seriesId ?? hero.card.id;
+    final prev = _favoriteOverrides[id] ?? hero.isFavorite;
+    setState(() => _favoriteOverrides[id] = next);
+    final ok = await _logic.setFavorite(id, next);
+    if (!mounted) return;
+    if (!ok) {
+      setState(() => _favoriteOverrides[id] = prev);
+      _showToast(next ? '收藏失败' : '取消收藏失败');
     }
   }
 
-  void _openHeroDetail(ZoneState s) {
-    final recs = s.recommendations;
-    if (recs.isNotEmpty) {
-      final rec = recs[_heroIndex.clamp(0, recs.length - 1)];
-      widget.onOpenDetail?.call(rec.card.seriesId ?? rec.card.id);
+  Future<void> _startHeroDownload(PhoneHomeHero? hero) async {
+    if (hero == null) return;
+    final downloads = _downloads;
+    if (downloads == null) {
+      _showToast('下载服务未就绪');
       return;
     }
-    final cw = s.zone?.continueWatching ?? const <ResumeCard>[];
-    if (cw.isNotEmpty) {
-      widget.onOpenDetail?.call(cw.first.card.seriesId ?? cw.first.card.id);
-    }
+    final target = hero.target ?? PlayTarget(itemId: hero.card.id);
+    final msg = await downloads.download(target);
+    _showToast(msg);
+  }
+
+  Future<void> _deleteHeroDownload(PhoneHomeHero? hero) async {
+    if (hero == null) return;
+    final downloads = _downloads;
+    if (downloads == null) return;
+    final target = hero.target ?? PlayTarget(itemId: hero.card.id);
+    await downloads.delete(target.itemId);
+    _showToast('已删除离线文件');
   }
 
   void _openShelf(ZoneState s, String shelfId) {
@@ -126,7 +200,7 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
     const profileId = 'sfw';
     final zone = s.zone;
     if (s.loading && zone == null) {
-      return PhoneHomeState(loading: true, profileId: profileId, downloadBadge: 0);
+      return const PhoneHomeState(loading: true, profileId: profileId, downloadBadge: 0);
     }
     if (s.error != null && zone == null) {
       return PhoneHomeState(
@@ -139,7 +213,7 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
       );
     }
     if (zone == null) {
-      return PhoneHomeState(
+      return const PhoneHomeState(
         emptyLibraries: true,
         emptySubtitle: '这个分区暂时没有内容',
         profileId: profileId,
@@ -147,47 +221,48 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
       );
     }
 
-    final heroW = math.max(390, (390 * dpr).round());
     final thumbW = math.max(220, (220 * dpr).round());
-    final recs = s.recommendations;
-
-    PhoneHomeHero? hero;
-    if (recs.isNotEmpty) {
-      final idx = _heroIndex.clamp(0, recs.length - 1);
-      final rec = recs[idx];
-      final card = rec.card;
-      final resume = rec.resume;
-      final backdrop = card.art.backdrops.isNotEmpty
-          ? card.art.backdrops.first.imageForWidth(heroW)
-          : (resolveArtworkImage(card.art.stage, physicalWidth: heroW) ??
-              resolveArtworkImage(card.art.landscape, physicalWidth: heroW));
-      final metaParts = <String>[
-        if (card.score != null && card.score! > 0)
-          '★ ${card.score == card.score!.roundToDouble() ? card.score!.toInt() : card.score!.toStringAsFixed(1)}',
-        if (card.year != null && card.year! > 0) '${card.year}',
-        if (card.genres.isNotEmpty) card.genres.take(2).join(' / '),
-      ];
-      final dur = resume?.duration ?? card.duration;
-      final progress = (resume != null && dur != null && dur > Duration.zero)
-          ? (resume.position.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0)
-          : 0.0;
-      hero = PhoneHomeHero(
-        card: card,
-        metaLine: metaParts.join(' · '),
-        actionLabel: resume != null ? '继续播放' : '播放',
-        backdrop: backdrop,
-        logo: card.art.logo?.imageForWidth(math.max(250, (250 * dpr).round())),
-        progress: progress,
-      );
-    }
+    final fallbackCard =
+        zone.latest?.items.firstOrNull ??
+        zone.highRated?.items.firstOrNull ??
+        zone.genres.expand((g) => g.items).firstOrNull;
+    final selection = selectPhoneHero(
+      continueWatching: zone.continueWatching,
+      recommendations: s.recommendations,
+      fallbackCard: fallbackCard,
+      resumeLineOf: resumeCaption,
+      devicePixelRatio: dpr,
+      favoriteOverrides: _favoriteOverrides,
+      downloadStatusFor: _downloads == null
+          ? null
+          : (id) => _zoneDownloadInfo(_downloads!.statusFor(id)),
+    );
 
     final continueItems = [
-      for (final r in zone.continueWatching)
+      for (final r in selection.remainingContinue)
         PhoneHomeResumeItem(
-          card: r.card,
-          subtitle: _resumeSubtitle(r),
+          card: MediaCard(
+            id: r.card.id,
+            kind: r.card.kind,
+            title: (r.card.seriesName?.isNotEmpty ?? false)
+                ? r.card.seriesName!
+                : r.card.title,
+            libraryId: r.card.libraryId,
+            year: r.card.year,
+            score: r.card.score,
+            genres: r.card.genres,
+            duration: r.duration ?? r.card.duration,
+            art: r.card.art,
+            seriesId: r.card.seriesId,
+            seriesName: r.card.seriesName,
+            seasonId: r.card.seasonId,
+            seasonNumber: r.card.seasonNumber,
+            episodeNumber: r.card.episodeNumber,
+          ),
+          subtitle: resumeCaption(r),
           progress: _progressFraction(r.position, r.duration ?? r.card.duration),
-          thumb: resolveArtworkImage(r.card.art.landscape, physicalWidth: thumbW) ??
+          thumb:
+              resolveArtworkImage(r.card.art.landscape, physicalWidth: thumbW) ??
               resolveArtworkImage(r.card.art.stage, physicalWidth: thumbW),
         ),
     ];
@@ -213,13 +288,13 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
     }
 
     return PhoneHomeState(
-      hero: hero,
-      heroCount: recs.length,
-      heroIndex: recs.isEmpty ? 0 : _heroIndex.clamp(0, recs.length - 1),
+      hero: selection.hero,
+      continueWatchingTitle: zone.zone.iconKey == 'nav_anime' ? '继续追番' : '继续观看',
       continueWatching: continueItems,
       shelves: shelves,
       profileId: profileId,
       downloadBadge: 0,
+      toastMessage: _toast,
     );
   }
 
@@ -230,39 +305,34 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
     return (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0);
   }
 
-  static String _resumeSubtitle(ResumeCard r) {
-    final parts = <String>[];
-    final s = r.card.seasonNumber;
-    final e = r.card.episodeNumber ?? r.target.episodeNumber;
-    if (s != null && e != null) {
-      parts.add('S$s:E$e');
-    } else if (e != null) {
-      parts.add('E$e');
-    }
-    final dur = r.duration ?? r.card.duration;
-    if (dur != null && dur > Duration.zero) {
-      final mins = math.max(1, ((dur - r.position).inSeconds / 60).ceil());
-      parts.add('剩 $mins 分');
-    }
-    return parts.join(' · ');
-  }
-
   @override
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
+    final downloads = _downloads;
+    final listenable = downloads == null
+        ? _logic
+        : Listenable.merge([_logic, downloads]);
     return ListenableBuilder(
-      listenable: _logic,
+      listenable: listenable,
       builder: (context, _) {
         final s = _logic.state;
         final pageState = _mapZoneState(s, dpr);
+        final hero = pageState.hero;
         return PhoneHomePage(
           key: Key('ev_phone_zone_page_${widget.zoneId}'),
           state: pageState,
           activeTabId: widget.zoneId,
           showTopBar: true,
-          onPlayHero: () => _playHero(s),
-          onTapHero: () => _openHeroDetail(s),
-          onSelectHeroIndex: (i) => setState(() => _heroIndex = i),
+          initialScrollOffset: widget.initialScrollOffset,
+          onPlayHero: () => _playHero(hero),
+          onRestartHero: () => _playHero(hero, restart: true),
+          onTapHero: () => _openHeroDetail(hero),
+          onToggleHeroFavorite: (next) =>
+              unawaited(_toggleHeroFavorite(hero, next)),
+          onStartHeroDownload: () => unawaited(_startHeroDownload(hero)),
+          onHeroDownloadingTap: widget.onOpenDownloads,
+          onConfirmDeleteHeroDownload: () =>
+              unawaited(_deleteHeroDownload(hero)),
           onTapResumeItem: (card) =>
               widget.onOpenDetail?.call(card.seriesId ?? card.id),
           onTapShelf: (id) => _openShelf(s, id),
@@ -274,6 +344,7 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
             }
           },
           onTapUser: widget.onOpenSettings,
+          onOpenDownloads: widget.onOpenDownloads,
           onSwitchUser: widget.onOpenUsers,
           onRetry: () => unawaited(_logic.load()),
         );

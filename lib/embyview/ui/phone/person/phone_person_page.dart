@@ -106,7 +106,7 @@ class PhonePersonPage extends StatelessWidget {
   }
 }
 
-class _PersonContentBody extends StatelessWidget {
+class _PersonContentBody extends StatefulWidget {
   const _PersonContentBody({
     required this.state,
     this.onBack,
@@ -122,190 +122,231 @@ class _PersonContentBody extends StatelessWidget {
   final ValueChanged<MediaCard>? onTapWork;
 
   @override
+  State<_PersonContentBody> createState() => _PersonContentBodyState();
+}
+
+class _PersonContentBodyState extends State<_PersonContentBody> {
+  double _scrollOffset = 0;
+
+  @override
   Widget build(BuildContext context) {
+    final state = widget.state;
     final theme = EvTheme.of(context);
     final r = PhoneMetrics.cardRadius(theme);
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final posterWidth = math.max(120, (112 * dpr).round());
+    final topInset = MediaQuery.paddingOf(context).top;
+    final backTop = math.max(PhoneMetrics.topBarPaddingTop, topInset + 8.0);
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        if (state.portrait != null)
-          PhoneAmbientImage(image: state.portrait, top: -40, height: 560, opacity: 0.55)
-        else
-          const PhoneAmbient(),
-        SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: PhoneMetrics.tabBarClearance),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                height: 304,
-                child: Stack(
-                  children: [
-                    Positioned(
-                      left: PhoneMetrics.topBarPaddingHorizontal,
-                      right: PhoneMetrics.topBarPaddingHorizontal,
-                      top: PhoneMetrics.topBarPaddingTop,
-                      child: Row(
-                        children: [
-                          EvIconButton(
-                            key: const Key('ev_phone_person_back'),
-                            icon: EvIcons.left,
-                            size: PhoneMetrics.iconBtnSize,
-                            iconSize: 22,
-                            semanticLabel: '返回',
-                            onPressed: onBack,
-                          ),
-                          const Spacer(),
-                          if (state.sortLabel != null)
-                            withPhoneComponentScale(
-                              context,
-                              EvChip(
-                                key: const Key('ev_phone_person_sort'),
-                                label: state.sortLabel!,
-                                onPressed: onToggleSort,
-                              ),
+    return PhoneSystemUiRegion(
+      hasDarkTopBackdrop: false,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (state.portrait != null)
+            PhonePosterBackdrop(
+              image: state.portrait,
+              scrollOffset: _scrollOffset,
+              baseBlur: 28,
+              blurMax: 16,
+              paperFadeStart: 0.0,
+              paperFadeEnd: 0.36,
+              cinemaFadeStart: 0.0,
+              cinemaFadeEnd: 0.52,
+            )
+          else
+            const PhoneAmbient(),
+          NotificationListener<ScrollNotification>(
+            onNotification: (n) {
+              if (n.metrics.axis == Axis.vertical) {
+                final next = math.max(0.0, n.metrics.pixels);
+                if ((next - _scrollOffset).abs() > 0.5) {
+                  setState(() => _scrollOffset = next);
+                }
+              }
+              return false;
+            },
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(bottom: PhoneMetrics.tabBarClearance),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    height: 304,
+                    child: Stack(
+                      children: [
+                        Positioned(
+                          left: PhoneMetrics.pagePadding,
+                          top: backTop + 56,
+                          width: 120,
+                          height: 180,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(r),
+                            child: Container(
+                              color: PhoneColors.muted(theme),
+                              alignment: Alignment.center,
+                              child: state.portrait != null
+                                  ? Image(
+                                      image: state.portrait!,
+                                      width: 120,
+                                      height: 180,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, _, _) => EvIcon(
+                                        EvIcons.user,
+                                        size: 56,
+                                        color: PhoneColors.mutedFg(theme),
+                                        active: false,
+                                      ),
+                                    )
+                                  : EvIcon(
+                                      EvIcons.user,
+                                      size: 56,
+                                      color: PhoneColors.mutedFg(theme),
+                                      active: false,
+                                    ),
                             ),
-                        ],
-                      ),
-                    ),
-                    Positioned(
-                      left: PhoneMetrics.pagePadding,
-                      top: 100,
-                      width: 120,
-                      height: 180,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(r),
-                        child: Container(
-                          color: PhoneColors.muted(theme),
-                          alignment: Alignment.center,
-                          child: state.portrait != null
-                              ? Image(
-                                  image: state.portrait!,
-                                  width: 120,
-                                  height: 180,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, _, _) => EvIcon(
-                                    EvIcons.user,
-                                    size: 56,
-                                    color: PhoneColors.mutedFg(theme),
-                                    active: false,
-                                  ),
-                                )
-                              : EvIcon(
-                                  EvIcons.user,
-                                  size: 56,
-                                  color: PhoneColors.mutedFg(theme),
-                                  active: false,
-                                ),
+                          ),
                         ),
+                        Positioned(
+                          left: 156,
+                          right: PhoneMetrics.pagePadding,
+                          top: backTop + 106,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                state.name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: PhoneText.title(theme, size: 26),
+                              ),
+                              if (state.metaLine.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                Text(
+                                  state.metaLine,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: PhoneText.meta(theme, size: 15),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  // Role chips
+                  if (state.roleChips.isNotEmpty)
+                    SizedBox(
+                      height: 36,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.only(
+                          left: PhoneMetrics.pagePadding,
+                          right: 16,
+                        ),
+                        itemCount: state.roleChips.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (context, index) {
+                          final chip = state.roleChips[index];
+                          return withPhoneComponentScale(
+                            context,
+                            EvChip(
+                              key: Key('ev_phone_person_role_${chip.id}'),
+                              label: chip.label,
+                              count: chip.count,
+                              selected: chip.selected,
+                              onPressed: () => widget.onSelectRole?.call(chip.id),
+                            ),
+                          );
+                        },
                       ),
                     ),
-                    Positioned(
-                      left: 156,
-                      right: PhoneMetrics.pagePadding,
-                      top: 150,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            state.name,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: PhoneText.title(theme, size: 26),
-                          ),
-                          if (state.metaLine.isNotEmpty) ...[
-                            const SizedBox(height: 8),
-                            Text(
-                              state.metaLine,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: PhoneText.meta(theme, size: 15),
+                  const SizedBox(height: 18),
+                  if (state.works.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 64),
+                      child: PhoneEmptyState(
+                        illustration: EvIcons.illEmpty,
+                        illustrationSize: 88,
+                        title: '片库里还没有相关作品',
+                      ),
+                    )
+                  else
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: PhoneMetrics.pagePadding,
+                      ),
+                      child: GridView.builder(
+                        padding: EdgeInsets.zero,
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          mainAxisSpacing: 14,
+                          crossAxisSpacing: 10,
+                          childAspectRatio: 2 / 3,
+                        ),
+                        itemCount: state.works.length,
+                        itemBuilder: (context, index) {
+                          final work = state.works[index];
+                          return PhonePoster(
+                            key: Key('ev_phone_person_work_${work.id}'),
+                            image: resolveArtworkImage(
+                              work.art.poster,
+                              physicalWidth: posterWidth,
                             ),
-                          ],
-                        ],
+                            fallbackTitle: work.title,
+                            onTap: () => widget.onTapWork?.call(work),
+                          );
+                        },
+                      ),
+                    ),
+                  if (state.singleWorkHint != null) ...[
+                    const SizedBox(height: 36),
+                    Center(
+                      child: Text(
+                        state.singleWorkHint!,
+                        style: PhoneText.meta(theme, size: 15),
                       ),
                     ),
                   ],
-                ),
+                ],
               ),
-              // Role chips
-              if (state.roleChips.isNotEmpty)
-                SizedBox(
-                  height: 36,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.only(left: PhoneMetrics.pagePadding, right: 16),
-                    itemCount: state.roleChips.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 8),
-                    itemBuilder: (context, index) {
-                      final chip = state.roleChips[index];
-                      return withPhoneComponentScale(
-                        context,
-                        EvChip(
-                          key: Key('ev_phone_person_role_${chip.id}'),
-                          label: chip.label,
-                          count: chip.count,
-                          selected: chip.selected,
-                          onPressed: () => onSelectRole?.call(chip.id),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              const SizedBox(height: 18),
-              if (state.works.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.only(top: 64),
-                  child: PhoneEmptyState(
-                    illustration: EvIcons.illEmpty,
-                    illustrationSize: 88,
-                    title: '片库里还没有相关作品',
-                  ),
-                )
-              else
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: PhoneMetrics.pagePadding),
-                  child: GridView.builder(
-                    padding: EdgeInsets.zero,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 3,
-                      mainAxisSpacing: 14,
-                      crossAxisSpacing: 10,
-                      childAspectRatio: 2 / 3,
-                    ),
-                    itemCount: state.works.length,
-                    itemBuilder: (context, index) {
-                      final work = state.works[index];
-                      return PhonePoster(
-                        key: Key('ev_phone_person_work_${work.id}'),
-                        image: resolveArtworkImage(
-                          work.art.poster,
-                          physicalWidth: posterWidth,
-                        ),
-                        fallbackTitle: work.title,
-                        onTap: () => onTapWork?.call(work),
-                      );
-                    },
-                  ),
-                ),
-              if (state.singleWorkHint != null) ...[
-                const SizedBox(height: 36),
-                Center(
-                  child: Text(
-                    state.singleWorkHint!,
-                    style: PhoneText.meta(theme, size: 15),
-                  ),
-                ),
-              ],
-            ],
+            ),
           ),
-        ),
-      ],
+          PhoneStatusBarShield(scrollOffset: _scrollOffset),
+          Positioned(
+            left: PhoneMetrics.topBarPaddingHorizontal,
+            right: PhoneMetrics.topBarPaddingHorizontal,
+            top: backTop,
+            child: Row(
+              children: [
+                EvIconButton(
+                  key: const Key('ev_phone_person_back'),
+                  icon: EvIcons.left,
+                  size: PhoneMetrics.iconBtnSize,
+                  iconSize: 22,
+                  semanticLabel: '返回',
+                  onImage: !theme.isPaper,
+                  onPressed: widget.onBack,
+                ),
+                const Spacer(),
+                if (state.sortLabel != null)
+                  withPhoneComponentScale(
+                    context,
+                    EvChip(
+                      key: const Key('ev_phone_person_sort'),
+                      label: state.sortLabel!,
+                      onPressed: widget.onToggleSort,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
