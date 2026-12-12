@@ -52,7 +52,7 @@ class EvAudioTab extends StatelessWidget {
           padding: EdgeInsets.all(s.rem(0.25)),
           decoration: BoxDecoration(color: pal.cardBg, borderRadius: BorderRadius.circular(s.rem(1.0)), border: Border.all(color: pal.cardBorder)),
           child: tracks.isEmpty
-              ? Padding(padding: EdgeInsets.all(s.rem(0.875)), child: Text('无可选音轨', style: t.bodyStyle(s.rem(0.875), color: pal.subInk)))
+              ? Padding(padding: EdgeInsets.all(s.rem(0.875)), child: Text('无可选音轨', style: t.bodyStyle(s.font(0.875), color: pal.subInk)))
               : Column(mainAxisSize: MainAxisSize.min, children: [
                   for (var i = 0; i < tracks.length; i++) ...[
                     Builder(builder: (_) {
@@ -181,9 +181,9 @@ class EvVideoTab extends StatelessWidget {
         padding: EdgeInsets.symmetric(horizontal: s.rem(0.75), vertical: s.rem(0.625)),
         decoration: BoxDecoration(color: const Color.fromRGBO(255, 255, 255, 0.06), borderRadius: BorderRadius.circular(s.rem(0.75))),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.rem(0.8125), color: pal.subInk)),
+          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.font(0.8125), color: pal.subInk)),
           SizedBox(height: s.rem(0.125)),
-          Text(val, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.rem(0.9375), fontWeight: FontWeight.w700, color: pal.ink).copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+          Text(val, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w700, color: pal.ink).copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
         ]),
       ),
     );
@@ -236,14 +236,14 @@ class EvVideoTab extends StatelessWidget {
               SizedBox(width: s.rem(0.75)),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Anime4K', style: t.bodyStyle(s.rem(1.0625), fontWeight: FontWeight.w700, color: pal.ink)),
-                  Text(stateLabel(a4k.state), style: t.bodyStyle(s.rem(0.8125), color: pal.subInk)),
+                  Text('Anime4K', style: t.bodyStyle(s.font(1.0625), fontWeight: FontWeight.w700, color: pal.ink)),
+                  Text(stateLabel(a4k.state), style: t.bodyStyle(s.font(0.8125), color: pal.subInk)),
                 ]),
               ),
               _PanelToggle(key: const Key('ev_video_a4k_toggle'), value: a4k.requested, onTap: onToggleAnime4k, pal: pal),
             ]),
             SizedBox(height: s.rem(0.75)),
-            Text('线条重建放大，1080p 番剧在 4K 显示器上更清晰。只在 Mac 上提供。', style: t.bodyStyle(s.rem(0.875), color: pal.subInk, height: 1.5)),
+            Text('线条重建放大，1080p 番剧在 4K 显示器上更清晰。只在 Mac 上提供。', style: t.bodyStyle(s.font(0.875), color: pal.subInk, height: 1.5)),
             if (showReason) ...[
               SizedBox(height: s.rem(0.75)),
               Container(
@@ -254,7 +254,7 @@ class EvVideoTab extends StatelessWidget {
                   borderRadius: BorderRadius.circular(s.rem(0.75)),
                   border: Border.all(color: const Color.fromRGBO(255, 159, 10, 0.35)),
                 ),
-                child: Text(reasonText, style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w500, color: const Color(0xFFFFD57E), height: 1.45)),
+                child: Text(reasonText, style: t.bodyStyle(s.font(0.8125), fontWeight: FontWeight.w500, color: const Color(0xFFFFD57E), height: 1.45)),
               ),
             ],
             SizedBox(height: s.rem(0.875)),

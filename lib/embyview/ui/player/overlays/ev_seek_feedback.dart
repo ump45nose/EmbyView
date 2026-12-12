@@ -62,10 +62,15 @@ class _EvSeekFeedbackOverlayState extends State<EvSeekFeedbackOverlay> with Tick
           }
           Widget bubble = Container(
             width: diameter, height: diameter, alignment: Alignment.center,
-            decoration: const BoxDecoration(shape: BoxShape.circle, color: Color.fromRGBO(255, 255, 255, 0.12)),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: scale.isBig
+                  ? const Color(0xEB1A1A1F)
+                  : const Color.fromRGBO(255, 255, 255, 0.12),
+            ),
             child: child,
           );
-          if (opacity > 0.001) {
+          if (opacity > 0.001 && !scale.isBig) {
             bubble = ClipOval(child: BackdropFilter(filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16), child: bubble));
           }
           return Opacity(opacity: opacity.clamp(0.0, 1.0), child: Transform.scale(scale: bubbleScale, child: bubble));

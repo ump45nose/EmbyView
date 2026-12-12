@@ -1240,6 +1240,32 @@ abstract interface class EmbyViewData {
   Future<void> rememberMediaVersion(String itemId, MediaVersion version);
 }
 
+/// Neighbours in the server's episode order, independent of watched state.
+/// A successful null next means this episode is the last available episode.
+class AdjacentEpisodes {
+  const AdjacentEpisodes({required this.current, this.previous, this.next});
+  final MediaCard current;
+  final MediaCard? previous;
+  final MediaCard? next;
+}
+
+/// Additive capability: existing data facades and their test doubles retain
+/// their original contract. Implementations that offer adjacency implement
+/// this interface explicitly; unsupported does not mean "last episode".
+abstract interface class AdjacentEpisodeSource {
+  Future<AdjacentEpisodes> adjacentEpisodes(String episodeId);
+}
+
+extension EmbyViewAdjacentEpisodes on EmbyViewData {
+  Future<AdjacentEpisodes> adjacentEpisodes(String episodeId) {
+    final source = this;
+    if (source is AdjacentEpisodeSource) {
+      return (source as AdjacentEpisodeSource).adjacentEpisodes(episodeId);
+    }
+    return Future.error(UnsupportedError('This data facade has no adjacent episode source'));
+  }
+}
+
 abstract interface class BrowseCacheInvalidator {
   void invalidateBrowseCache();
 }

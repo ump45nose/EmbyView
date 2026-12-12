@@ -400,13 +400,14 @@ class _EvLearningTabState extends State<EvLearningTab> {
             ctrl.toggleAutoPause();
           },
         ),
-        tile(
-          'ev_learn_chip_hoverpause',
-          EvIcons.eye,
-          '悬停暂停',
-          st.hoverPause,
-          ctrl.toggleHoverPause,
-        ),
+        if (!s.isBig)
+          tile(
+            'ev_learn_chip_hoverpause',
+            EvIcons.eye,
+            '悬停暂停',
+            st.hoverPause,
+            ctrl.toggleHoverPause,
+          ),
       ],
     );
   }

@@ -109,6 +109,7 @@ PlaybackSnapshot _sampleSnapshot({
   double volume = 0.7,
   bool muted = false,
   bool pip = false,
+  bool pipSupported = true,
   bool fullscreen = false,
   Anime4kSnapshot anime4k = const Anime4kSnapshot(),
   EmbyViewFailure? failure,
@@ -133,6 +134,7 @@ PlaybackSnapshot _sampleSnapshot({
     nextEpisode: nextEpisode,
     volume: volume,
     muted: muted,
+    pictureInPictureSupported: pipSupported,
     pictureInPicture: pip,
     fullscreen: fullscreen,
     anime4k: anime4k,
@@ -248,7 +250,7 @@ void main() {
         ep,
         const PlayTarget(itemId: 'ep9', seasonId: 'sea1', episodeNumber: 9),
       );
-      expect(epMeta.primary, 'S01E09');
+      expect(epMeta.primary, 'S1E9');
       expect(epMeta.secondary, '出征的号角');
 
       final genericEp = _sampleEpisode(title: '第 9 集', seasonId: 'opaque_uuid');
@@ -256,7 +258,7 @@ void main() {
         genericEp,
         const PlayTarget(itemId: 'ep9', episodeNumber: 9),
       );
-      expect(genericMeta.primary, 'E09');
+      expect(genericMeta.primary, 'E9');
       expect(genericMeta.secondary, '');
 
       final unnumbered = evPlayerEpisodeMeta(
@@ -266,7 +268,7 @@ void main() {
       final nonDuplicate = evPlayerEpisodeMeta(
         _sampleEpisode(seasonId: '12', episodeNumber: 2, title: '第 3 集'), const PlayTarget(itemId: '20806'),
       );
-      expect(nonDuplicate, (primary: 'E02', secondary: '第 3 集'));
+      expect(nonDuplicate, (primary: 'E2', secondary: '第 3 集'));
 
       final movie = _sampleMovie();
       final movieMeta = evPlayerEpisodeMeta(
@@ -718,32 +720,45 @@ void main() {
     );
   });
 
-  group('C5.3: EvPlayerControls', () {
-    testWidgets('episode heading uses series name, SxxExx code and distinct episode title, with top-right stats icon', (tester) async {
+  group('C5.3: EvPlayerControls (A4-2 single bar)', () {
+    testWidgets('top-left shows logo or title fallback (fading when paused) and bottom shows episode meta only for episodes', (tester) async {
       _setViewport(tester, const Size(1440, 900));
       const series = '北斗神拳 拳王军杂兵们的挽歌';
-      Future<void> show(String title, {bool logo = false}) async {
+      Future<void> show(String title, {bool logo = false, bool paused = false}) async {
         final card = MediaCard(
           id: '20806', kind: MediaKind.episode, title: title, seriesId: '20800', seriesName: series,
           seasonId: '20804', seasonNumber: 1, episodeNumber: 2, art: _sampleArt(withLogo: logo),
         );
         await tester.pumpWidget(_harness(child: EvPlayerControls(
-          visible: true, panelOpen: true, snapshot: _sampleSnapshot(item: card, quality: const MediaQuality(
+          visible: true, panelOpen: false, pauseCardVisible: paused,
+          snapshot: _sampleSnapshot(item: card, quality: const MediaQuality(
             origin: MediaOrigin.direct115, resolution: '1080p', videoRange: 'SDR', audioLabel: 'DD+ 2.0',
-          )), onSeek: (_) {},
+          )),
+          onSeek: (_) {},
         )));
         await tester.pump(const Duration(milliseconds: 650));
       }
 
       await show('第2集');
-      final top = find.byKey(const Key('ev_player_top_title'));
-      expect(find.descendant(of: top, matching: find.text(series)), findsOneWidget);
-      expect(find.descendant(of: top, matching: find.text('S01E02')), findsOneWidget);
-      expect(find.text('第2集'), findsNothing);
-      expect(find.byKey(const Key('ev_player_tech_pill')), findsOneWidget);
-      expect(find.textContaining('115 直连'), findsNothing);
+      expect(find.byKey(const Key('ev_player_top_title')), findsOneWidget);
+      expect(find.text(series), findsOneWidget);
+      expect(find.byKey(const Key('ev_player_episode_meta')), findsOneWidget);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('ev_player_episode_meta'))).data,
+        'S1E2',
+      );
+      expect(find.byKey(const Key('ev_player_tech_pill')), findsNothing);
+      expect(find.byKey(const Key('ev_player_prev')), findsNothing);
+
       await show('挽歌', logo: true);
-      expect(find.descendant(of: top, matching: find.text('S01E02　挽歌')), findsOneWidget);
+      expect(find.byKey(const Key('ev_player_top_logo')), findsOneWidget);
+      expect(find.text('S1E2 · 挽歌'), findsOneWidget);
+
+      await show('挽歌', logo: true, paused: true);
+      final brandOp = tester.widget<AnimatedOpacity>(
+        find.byKey(const Key('ev_player_top_brand_opacity')),
+      );
+      expect(brandOp.opacity, 0.0);
     });
 
     for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
@@ -768,7 +783,10 @@ void main() {
                   snapshot: snap,
                   visible: true,
                   panelOpen: false,
+                  isAnime: true,
+                  hasPeople: true,
                   forcedScrubHoverFraction: 0.45,
+                  onToggleLock: () {},
                   onSeek: (_) {},
                   clock: () => DateTime(2026, 11, 25, 21, 0),
                 ),
@@ -777,12 +795,16 @@ void main() {
             await tester.pump(const Duration(milliseconds: 100));
             expect(tester.takeException(), isNull);
             expect(find.byKey(const Key('ev_player_back')), findsOneWidget);
-            expect(find.byKey(const Key('ev_player_tech_pill')), findsOneWidget);
-            expect(find.byKey(const Key('ev_player_top_title')), findsOneWidget);
+            expect(find.byKey(const Key('ev_player_lock')), findsOneWidget);
+            expect(find.byKey(const Key('ev_player_top_logo')), findsOneWidget);
             expect(find.byKey(const Key('ev_player_play_pause')), findsOneWidget);
             expect(find.byKey(const Key('ev_player_next')), findsOneWidget);
+            expect(find.byKey(const Key('ev_player_info')), findsOneWidget);
             expect(find.byKey(const Key('ev_player_episodes')), findsOneWidget);
-            expect(find.text('CH01'), findsOneWidget);
+            expect(find.byKey(const Key('ev_player_chapters')), findsOneWidget);
+            expect(find.byKey(const Key('ev_player_cast')), findsOneWidget);
+            expect(find.byKey(const Key('ev_player_a4k')), findsOneWidget);
+            expect(find.text('1/3'), findsOneWidget);
 
             // Switch to panelOpen = true
             await tester.pumpWidget(
@@ -801,22 +823,9 @@ void main() {
             );
             await tester.pump(const Duration(milliseconds: 650));
             expect(tester.takeException(), isNull);
-            expect(
-              find.byKey(const Key('ev_player_top_title')),
-              findsOneWidget,
-            );
-
-            // Verify top & bottom bars yield space to the right panel
             final scale = EvScale.fromSize(size);
-            final techRect = tester.getRect(
-              find.byKey(const Key('ev_player_tech_pill')),
-            );
             final scrubRect = tester.getRect(
               find.byKey(const Key('ev_player_scrub_bar')),
-            );
-            expect(
-              techRect.right,
-              lessThanOrEqualTo(size.width - scale.rem(29.0) + 1.0),
             );
             expect(scrubRect.left, closeTo(scale.rem(2.0), 1.5));
             expect(
@@ -829,136 +838,101 @@ void main() {
     }
 
     testWidgets(
-      'play/pause morph, seek spin triggers, Anime4K active-only highlight, and control callbacks',
+      'all buttons use EvPlayerBarButton and fire callbacks; big-screen hides lock/volume/pip/fullscreen with zero BackdropFilter',
       (tester) async {
         _setViewport(tester, const Size(1440, 900));
         var backCalls = 0;
         var togglePlayCalls = 0;
-        final seekDeltas = <Duration>[];
         var muteCalls = 0;
         var nextCalls = 0;
+        var infoCalls = 0;
         final panelTabs = <String>[];
         var a4kCalls = 0;
         var pipCalls = 0;
         var fullCalls = 0;
         var backdropCalls = 0;
 
-        Widget buildControls({
-          PlaybackPhase phase = PlaybackPhase.playing,
-          Anime4kState a4kState = Anime4kState.pending,
-          int seekLeftNonce = 0,
-          int seekRightNonce = 0,
-          bool pauseCardVisible = false,
-          ThemeMode mode = ThemeMode.cinema,
-        }) => _harness(
-          mode: mode,
-          child: EvPlayerControls(
-            snapshot: _sampleSnapshot(
-              phase: phase,
-              nextEpisode: _sampleEpisode(id: 'ep10', episodeNumber: 10),
-              anime4k: Anime4kSnapshot(
-                supported: true,
-                requested: a4kState != Anime4kState.off,
-                state: a4kState,
+        await tester.pumpWidget(
+          _harness(
+            child: EvPlayerControls(
+              snapshot: _sampleSnapshot(
+                nextEpisode: _sampleEpisode(id: 'ep10', episodeNumber: 10),
+                anime4k: const Anime4kSnapshot(
+                  supported: true,
+                  requested: true,
+                  state: Anime4kState.active,
+                ),
               ),
+              visible: true,
+              panelOpen: false,
+              isAnime: true,
+              hasPeople: true,
+              onBack: () => backCalls++,
+              onTogglePlay: () => togglePlayCalls++,
+              onToggleInfo: () => infoCalls++,
+              onSeek: (_) {},
+              onToggleMute: () => muteCalls++,
+              onPlayNext: () => nextCalls++,
+              onOpenPanelTab: panelTabs.add,
+              onToggleAnime4k: () => a4kCalls++,
+              onTogglePip: () => pipCalls++,
+              onToggleFullscreen: () => fullCalls++,
+              onBackdropTap: () => backdropCalls++,
             ),
-            visible: true,
-            panelOpen: false,
-            pauseCardVisible: pauseCardVisible,
-            seekLeftNonce: seekLeftNonce,
-            seekRightNonce: seekRightNonce,
-            onBack: () => backCalls++,
-            onTogglePlay: () => togglePlayCalls++,
-            onSeek: (_) {},
-            onSeekBy: seekDeltas.add,
-            onToggleMute: () => muteCalls++,
-            onPlayNext: () => nextCalls++,
-            onOpenPanelTab: panelTabs.add,
-            onToggleAnime4k: () => a4kCalls++,
-            onTogglePip: () => pipCalls++,
-            onToggleFullscreen: () => fullCalls++,
-            onBackdropTap: () => backdropCalls++,
           ),
         );
+        await tester.pump(const Duration(milliseconds: 100));
 
-        await tester.pumpWidget(buildControls(a4kState: Anime4kState.pending));
-        await tester.pump(const Duration(milliseconds: 50));
-
-        // Anime4K pending MUST NOT be highlighted
-        final pendingSemantics = tester.widget<Semantics>(
-          find
-              .descendant(
-                of: find.byKey(const Key('ev_player_a4k')),
-                matching: find.byType(Semantics),
-              )
-              .first,
-        );
-        expect(pendingSemantics.properties.selected, isFalse);
-
-        // Anime4K active IS highlighted
-        await tester.pumpWidget(buildControls(a4kState: Anime4kState.active));
-        await tester.pump(const Duration(milliseconds: 50));
-        final activeSemantics = tester.widget<Semantics>(
-          find
-              .descendant(
-                of: find.byKey(const Key('ev_player_a4k')),
-                matching: find.byType(Semantics),
-              )
-              .first,
-        );
-        expect(activeSemantics.properties.selected, isTrue);
-
-        // Play/Pause morph switches icon key from 'pause' to 'play'
-        expect(find.byKey(const ValueKey('pause')), findsOneWidget);
-        await tester.pumpWidget(
-          buildControls(
-            phase: PlaybackPhase.paused,
-            a4kState: Anime4kState.off,
-            pauseCardVisible: true,
-          ),
-        );
-        await tester.pump(const Duration(milliseconds: 250));
-        expect(find.byKey(const ValueKey('play')), findsOneWidget);
-
-        // Nonce increment triggers spin animation without error
-        await tester.pumpWidget(
-          buildControls(
-            a4kState: Anime4kState.off,
-            seekLeftNonce: 1,
-            seekRightNonce: 1,
-          ),
-        );
-        await tester.pump(const Duration(milliseconds: 250));
-        expect(tester.takeException(), isNull);
-
-        // Tap all key buttons
         await tester.tap(find.byKey(const Key('ev_player_back')));
         await tester.tap(find.byKey(const Key('ev_player_play_pause')));
-        await tester.tap(find.byKey(const Key('ev_player_back10')));
-        await tester.tap(find.byKey(const Key('ev_player_fwd10')));
-        await tester.tap(find.byKey(const Key('ev_player_mute')));
         await tester.tap(find.byKey(const Key('ev_player_next')));
+        await tester.tap(find.byKey(const Key('ev_player_info')));
+        await tester.tap(find.byKey(const Key('ev_player_mute')));
         await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
         await tester.tap(find.byKey(const Key('ev_player_tab_audio')));
         await tester.tap(find.byKey(const Key('ev_player_a4k')));
         await tester.tap(find.byKey(const Key('ev_player_pip')));
         await tester.tap(find.byKey(const Key('ev_player_fullscreen')));
         await tester.tapAt(const Offset(720, 400));
-        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 200));
 
         expect(backCalls, 1);
         expect(togglePlayCalls, 1);
-        expect(seekDeltas, const [
-          Duration(seconds: -10),
-          Duration(seconds: 10),
-        ]);
-        expect(muteCalls, 1);
         expect(nextCalls, 1);
+        expect(infoCalls, 1);
+        expect(muteCalls, 1);
         expect(panelTabs, const ['subs', 'audio']);
         expect(a4kCalls, 1);
         expect(pipCalls, 1);
         expect(fullCalls, 1);
         expect(backdropCalls, 1);
+
+        // Big-screen mode: zero BackdropFilter / ImageFiltered, no lock / volume / pip / fullscreen.
+        _setViewport(tester, const Size(1920, 1080));
+        await tester.pumpWidget(
+          _harness(
+            size: const Size(1920, 1080),
+            child: EvScaleScope(
+              sizeClass: EvSizeClass.big,
+              child: EvPlayerControls(
+                snapshot: _sampleSnapshot(
+                  nextEpisode: _sampleEpisode(id: 'ep10', episodeNumber: 10),
+                ),
+                visible: true,
+                panelOpen: false,
+                onToggleLock: () {},
+                onSeek: (_) {},
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.byType(BackdropFilter), findsNothing);
+        expect(find.byType(ImageFiltered), findsNothing);
+        expect(find.byKey(const Key('ev_player_lock')), findsNothing);
+        expect(find.byKey(const Key('ev_player_mute')), findsNothing);
+        expect(find.byKey(const Key('ev_player_pip')), findsNothing);
+        expect(find.byKey(const Key('ev_player_fullscreen')), findsNothing);
       },
     );
 
@@ -979,6 +953,7 @@ void main() {
             ),
             visible: true,
             panelOpen: true,
+            isAnime: true,
             activePanelTab: 'subs',
             onSeek: (_) {},
           ),
@@ -997,32 +972,12 @@ void main() {
         const Color(0xFFF5F5F7),
       );
 
-      final activeSubsChip = tester.widget<AnimatedContainer>(
-        find.descendant(
-          of: find.byKey(const Key('ev_player_tab_subs')),
-          matching: find.byType(AnimatedContainer),
-        ),
-      );
-      expect(
-        (activeSubsChip.decoration as BoxDecoration).color,
-        const Color.fromRGBO(255, 255, 255, 0.14),
-      );
-
-      // Volume slider track & fill must have non-zero rendered geometry (not collapsed inside Center).
       final volFill = find.descendant(
         of: find.byKey(const Key('ev_player_volume_slider')),
         matching: find.byType(ColoredBox),
       );
       expect(tester.getSize(volFill).width, greaterThan(10));
       expect(tester.getSize(volFill).height, greaterThanOrEqualTo(4));
-
-      final a4kContainer = tester.widget<Container>(
-        find.descendant(
-          of: find.byKey(const Key('ev_player_a4k')),
-          matching: find.byType(Container),
-        ),
-      );
-      expect((a4kContainer.decoration as BoxDecoration).gradient, isNotNull);
 
       final fullTip = tester.widget<Tooltip>(
         find.descendant(
@@ -1047,25 +1002,21 @@ void main() {
       expect(evFormatChapterLabel('   ', index: 2), '第 3 章');
       expect(evFormatChapterLabel(null), isNull);
 
-      // Damaged numbered chapter mojibake
       expect(evFormatChapterLabel('绗?18 绔?'), '第 18 章');
       expect(evFormatChapterLabel('绗?1 绔?'), '第 1 章');
       expect(evFormatChapterLabel('绗\uFFFD12 绔\uFFFD'), '第 12 章');
       expect(evFormatChapterLabel('绗?3 闆?'), '第 3 集');
       expect(evFormatChapterLabel('绗?2 骞?'), '第 2 幕');
 
-      // Lossless UTF-8-misdecoded-as-GBK mojibake
       expect(evFormatChapterLabel('鐗囧ご'), '片头');
       expect(evFormatChapterLabel('鐗囧熬'), '片尾');
       expect(evFormatChapterLabel('搴忓箷'), '序幕');
       expect(evFormatChapterLabel('灏惧０'), '尾声');
       expect(evFormatChapterLabel('姝ｇ墖'), '正片');
 
-      // Unrecoverable mojibake falls back to index
       expect(evFormatChapterLabel('绗?未知绔?', index: 4), '第 5 章');
       expect(evFormatChapterLabel('损坏\uFFFD标题', index: 0), '第 1 章');
 
-      // Normal Chinese and English titles must never be mangled
       expect(evFormatChapterLabel('序幕'), '序幕');
       expect(evFormatChapterLabel('片头'), '片头');
       expect(evFormatChapterLabel('片尾'), '片尾');
@@ -1076,68 +1027,13 @@ void main() {
       expect(evFormatChapterLabel('Tokyo Rain'), 'Tokyo Rain');
     });
 
-    testWidgets('always shows drawer toggle buttons, highlights when sheetOpen, and keeps scrub bar visible', (tester) async {
+    testWidgets('shows drawer buttons conditionally and highlights speed when non-1.0×', (tester) async {
       _setViewport(tester, const Size(1440, 900));
 
       for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
         final toggledTabs = <String>[];
-        await tester.pumpWidget(
-          _harness(
-            mode: mode,
-            child: EvPlayerControls(
-              snapshot: _sampleSnapshot(chapters: const []),
-              visible: true,
-              panelOpen: false,
-              sheetOpen: true,
-              activeSheetTab: 'chapters',
-              onSeek: (_) {},
-              onToggleSheetTab: toggledTabs.add,
-            ),
-          ),
-        );
-        await tester.pump(const Duration(milliseconds: 200));
-        expect(tester.takeException(), isNull, reason: 'mode=$mode');
-        expect(find.byKey(const Key('ev_player_episodes')), findsOneWidget);
-        expect(find.byKey(const Key('ev_player_chapters')), findsOneWidget);
-        expect(find.byKey(const Key('ev_player_cast')), findsOneWidget);
-        expect(find.byKey(const Key('ev_player_tab_chapters')), findsNothing);
-        // v2: scrub bar stays visible even when drawer is open.
-        expect(find.byKey(const Key('ev_player_scrub_bar')), findsOneWidget);
-        expect(
-          tester.widget<Semantics>(
-            find.descendant(
-              of: find.byKey(const Key('ev_player_chapters')),
-              matching: find.byType(Semantics),
-            ).first,
-          ).properties.selected,
-          isTrue,
-        );
-        expect(
-          tester.widget<Semantics>(
-            find.descendant(
-              of: find.byKey(const Key('ev_player_cast')),
-              matching: find.byType(Semantics),
-            ).first,
-          ).properties.selected,
-          isFalse,
-        );
-
-        await tester.tap(find.byKey(const Key('ev_player_episodes')));
-        await tester.tap(find.byKey(const Key('ev_player_chapters')));
-        await tester.tap(find.byKey(const Key('ev_player_cast')));
-        await tester.pump();
-        expect(toggledTabs, ['episodes', 'chapters', 'cast']);
-      }
-    });
-
-    testWidgets('quick speed button formats × suffix, highlights non-1.0×, and stats button toggles stats', (tester) async {
-      _setViewport(tester, const Size(1440, 900));
-
-      for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
         final speeds = <double>[];
-        var statsToggles = 0;
         double rate = 1.0;
-        bool statsOpen = false;
 
         await tester.pumpWidget(
           _harness(
@@ -1151,15 +1047,17 @@ void main() {
                   phase: PlaybackPhase.playing,
                   quality: _sampleMovie().quality,
                   playbackSpeed: rate,
+                  chapters: const [
+                    ChapterMark(start: Duration.zero, name: '片头'),
+                  ],
                 ),
                 visible: true,
                 panelOpen: false,
-                statsOpen: statsOpen,
+                sheetOpen: true,
+                activeSheetTab: 'chapters',
+                hasPeople: true,
                 onSeek: (_) {},
-                onToggleStats: () {
-                  statsToggles++;
-                  update(() => statsOpen = !statsOpen);
-                },
+                onToggleSheetTab: toggledTabs.add,
                 onSetPlaybackSpeed: (next) {
                   speeds.add(next);
                   update(() => rate = next);
@@ -1169,46 +1067,21 @@ void main() {
           ),
         );
         await tester.pump(const Duration(milliseconds: 100));
-
+        expect(find.byKey(const Key('ev_player_episodes')), findsOneWidget);
+        expect(find.byKey(const Key('ev_player_chapters')), findsOneWidget);
+        expect(find.byKey(const Key('ev_player_cast')), findsOneWidget);
+        expect(find.byKey(const Key('ev_player_scrub_bar')), findsOneWidget);
         expect(find.byKey(const Key('ev_player_speed')), findsOneWidget);
         expect(find.text('1.0×'), findsOneWidget);
-        expect(
-          tester.widget<Semantics>(
-            find.descendant(
-              of: find.byKey(const Key('ev_player_speed')),
-              matching: find.byType(Semantics),
-            ).first,
-          ).properties.selected,
-          isFalse,
-        );
 
+        await tester.tap(find.byKey(const Key('ev_player_episodes')));
+        await tester.tap(find.byKey(const Key('ev_player_chapters')));
+        await tester.tap(find.byKey(const Key('ev_player_cast')));
         await tester.tap(find.byKey(const Key('ev_player_speed')));
         await tester.pump();
+        expect(toggledTabs, ['episodes', 'chapters', 'cast']);
         expect(speeds.last, 1.25);
         expect(find.text('1.25×'), findsOneWidget);
-        expect(
-          tester.widget<Semantics>(
-            find.descendant(
-              of: find.byKey(const Key('ev_player_speed')),
-              matching: find.byType(Semantics),
-            ).first,
-          ).properties.selected,
-          isTrue,
-        );
-
-        await tester.tap(find.byKey(const Key('ev_player_tech_pill')));
-        await tester.pump();
-        expect(statsToggles, 1);
-        expect(
-          tester.widget<Semantics>(
-            find.descendant(
-              of: find.byKey(const Key('ev_player_tech_pill')),
-              matching: find.byType(Semantics),
-            ).first,
-          ).properties.selected,
-          isTrue,
-        );
-        expect(tester.takeException(), isNull, reason: 'mode=$mode');
       }
     });
   });

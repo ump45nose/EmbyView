@@ -165,7 +165,7 @@ class EvPanelHairlineTag extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context);
     return Container(
-      height: s.rem(1.0625),
+      height: s.rem(s.isBig ? 1.25 : 1.0625),
       padding: EdgeInsets.symmetric(horizontal: s.rem(0.35)),
       decoration: BoxDecoration(
         color: const Color(0x00000000),
@@ -417,20 +417,45 @@ class _EvPanelButtonState extends State<EvPanelButton> {
 }
 
 /// Right-hand player side panel (`.panel` in `proto.css`) with animated spring
-/// slide-in, 4 adaptive tabs (`字幕` / `音频` / `画面` / `学习` — active
-/// tab expands icon+label, inactive tabs show icon + hover tooltip), keyboard
-/// focus rings, and dual themes.
+/// slide-in, single contextual title (`字幕 · 更多` / `音画同步` / `画面` /
+/// `外语学习`) without a tab bar, [EvFocusFence], and solid high-opacity
+/// surface (zero BackdropFilter in big-screen mode).
 class EvPlayerPanel extends StatefulWidget {
   const EvPlayerPanel({
-    super.key, required this.open, required this.activeTab, required this.snapshot,
-    this.subtitleSnapshot, this.subtitlePanel, this.subtitles, this.initialLowerTab,
-    this.learningController, this.shortcuts = const ShortcutBindings.defaults(),
-    this.onStartAiSubtitles, this.onOpenVocab,
-    required this.onSelectTab, required this.onClose, required this.onSelectSubtitle,
+    super.key,
+    required this.open,
+    required this.activeTab,
+    required this.snapshot,
+    this.subtitleSnapshot,
+    this.subtitlePanel,
+    this.subtitles,
+    this.initialLowerTab,
+    this.learningController,
+    this.shortcuts = const ShortcutBindings.defaults(),
+    this.returnFocusNode,
+    this.onStartAiSubtitles,
+    this.onOpenVocab,
+    this.onOpenSubtitlesPanel,
+    required this.onClose,
+    this.onDismiss,
+    required this.onSelectSubtitle,
     this.onSelectSecondarySubtitle,
-    required this.onSelectAudio, required this.onSeek, required this.onToggleAnime4k,
-    required this.onStartCompare, this.onSetPlaybackSpeed, this.onSetZoomMode, this.onToast,
+    required this.onSelectAudio,
+    required this.onSeek,
+    required this.onToggleAnime4k,
+    required this.onStartCompare,
+    this.onSetPlaybackSpeed,
+    this.onSetZoomMode,
+    this.onToast,
   });
+
+  /// Canonical single-title header for each side panel view.
+  static String titleForTab(String tab) => switch (tab) {
+    'audio' => '音画同步',
+    'video' || 'pic' => '画面',
+    'learn' => '外语学习',
+    _ => '字幕 · 更多',
+  };
 
   final bool open;
   final String activeTab;
@@ -441,158 +466,87 @@ class EvPlayerPanel extends StatefulWidget {
   final String? initialLowerTab;
   final LearningLogic? learningController;
   final ShortcutBindings shortcuts;
-  final VoidCallback? onStartAiSubtitles, onOpenVocab;
-  final ValueChanged<String> onSelectTab, onSelectAudio;
+  final FocusNode? returnFocusNode;
+  final VoidCallback? onStartAiSubtitles, onOpenVocab, onOpenSubtitlesPanel;
+  final ValueChanged<String> onSelectAudio;
   final ValueChanged<String?> onSelectSubtitle;
   final ValueChanged<String?>? onSelectSecondarySubtitle;
   final ValueChanged<Duration> onSeek;
   final ValueChanged<double>? onSetPlaybackSpeed;
   final ValueChanged<VideoZoomMode>? onSetZoomMode;
   final VoidCallback onClose, onToggleAnime4k, onStartCompare;
+  final VoidCallback? onDismiss;
   final void Function(String message, {EvIconData? icon})? onToast;
 
   @override State<EvPlayerPanel> createState() => _EvPlayerPanelState();
 }
 
 class _EvPlayerPanelState extends State<EvPlayerPanel> {
-  static const _tabs = [
-    ('subs', '字幕', EvIcons.cc, Key('ev_panel_tab_subs')),
-    ('audio', '音频', EvIcons.audio, Key('ev_panel_tab_audio')),
-    ('video', '画面', EvIcons.image, Key('ev_panel_tab_video')),
-    ('learn', '学习', EvIcons.book, Key('ev_panel_tab_learn')),
-  ];
-
   String get _tab => widget.activeTab == 'pic' ? 'video' : widget.activeTab;
 
   Widget _header(EvTheme t, EvScale s, EvPanelPalette pal) {
-    const dimFg = Color.fromRGBO(255, 255, 255, 0.62);
+    final title = EvPlayerPanel.titleForTab(_tab);
     return Padding(
-      padding: EdgeInsets.fromLTRB(s.rem(1.125), s.rem(1.125), s.rem(1.125), s.rem(0.75)),
-      child: Row(children: [
-        Expanded(
-          child: Container(
-            padding: EdgeInsets.all(s.rem(0.2)),
-            decoration: BoxDecoration(
-              color: const Color.fromRGBO(255, 255, 255, 0.07),
-              borderRadius: BorderRadius.circular(s.rem(0.8125)),
-            ),
-            child: Row(
-              spacing: s.rem(0.15),
-              children: [
-                for (final (id, label, icon, key) in _tabs)
-                  if (_tab == id)
-                    Expanded(
-                      child: EvInteractive(
-                        key: key,
-                        selected: true,
-                        label: label,
-                        onTap: () => widget.onSelectTab(id),
-                        builder: (_, _, focused) => AnimatedContainer(
-                          duration: EvDurations.fast,
-                          curve: EvCurves.soft,
-                          height: s.rem(2.125),
-                          padding: EdgeInsets.symmetric(horizontal: s.rem(0.55)),
-                          decoration: BoxDecoration(
-                            color: const Color.fromRGBO(255, 255, 255, 0.16),
-                            borderRadius: BorderRadius.circular(s.rem(0.625)),
-                            border: focused ? Border.all(color: t.focusColor, width: 1.5) : null,
-                            boxShadow: const [
-                              BoxShadow(
-                                offset: Offset(0, 1),
-                                blurRadius: 4,
-                                color: Color.fromRGBO(0, 0, 0, 0.25),
-                              ),
-                            ],
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            spacing: s.rem(0.32),
-                            children: [
-                              EvIcon(icon, size: s.rem(0.9375), color: pal.ink),
-                              Flexible(
-                                child: Text(
-                                  label,
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: t.bodyStyle(
-                                    s.font(0.8125),
-                                    fontWeight: FontWeight.w600,
-                                    color: pal.ink,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    )
-                  else
-                    EvInteractive(
-                      key: key,
-                      selected: false,
-                      label: label,
-                      tooltip: label,
-                      onTap: () => widget.onSelectTab(id),
-                      builder: (_, hovered, focused) => AnimatedContainer(
-                        duration: EvDurations.fast,
-                        curve: EvCurves.soft,
-                        width: s.rem(2.5),
-                        height: s.rem(2.125),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: hovered
-                              ? const Color.fromRGBO(255, 255, 255, 0.08)
-                              : evTransparent,
-                          borderRadius: BorderRadius.circular(s.rem(0.625)),
-                          border: focused ? Border.all(color: t.focusColor, width: 1.5) : null,
-                        ),
-                        child: EvIcon(
-                          icon,
-                          size: s.rem(0.9375),
-                          color: (hovered || focused) ? pal.ink : dimFg,
-                        ),
-                      ),
-                    ),
-              ],
-            ),
-          ),
-        ),
-        SizedBox(width: s.rem(0.45)),
-        EvInteractive(
-          key: const Key('ev_panel_close'),
-          label: '关闭',
-          tooltip: '关闭',
-          onTap: widget.onClose,
-          builder: (_, hov, foc) => AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            width: s.rem(2.25),
-            height: s.rem(2.25),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: hov
-                  ? const Color.fromRGBO(255, 255, 255, 0.12)
-                  : evTransparent,
-              border: foc ? Border.all(color: t.focusColor, width: 1.5) : null,
-            ),
-            child: Center(
-              child: AnimatedRotation(
-                turns: hov ? 0.25 : 0.0,
-                duration: const Duration(milliseconds: 300),
-                curve: EvCurves.spring,
-                child: EvIcon(EvIcons.x, size: s.rem(0.9375), color: pal.ink),
+      padding: EdgeInsets.fromLTRB(s.rem(1.125), s.rem(1.0), s.rem(1.125), s.rem(0.5)),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              key: const Key('ev_panel_title'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.bodyStyle(
+                s.font(1.0625),
+                fontWeight: FontWeight.w600,
+                color: pal.ink,
               ),
             ),
           ),
-        ),
-      ]),
+          SizedBox(width: s.rem(0.5)),
+          EvInteractive(
+            key: const Key('ev_panel_close'),
+            label: '关闭',
+            tooltip: s.isBig ? null : '关闭',
+            onTap: widget.onClose,
+            builder: (_, hov, foc) => AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              width: s.rem(2.25),
+              height: s.rem(2.25),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: foc
+                    ? const Color(0xFFF5F5F7)
+                    : (hov
+                        ? const Color.fromRGBO(255, 255, 255, 0.12)
+                        : evTransparent),
+                border: foc ? Border.all(color: t.focusColor, width: 1.5) : null,
+              ),
+              child: Center(
+                child: AnimatedRotation(
+                  turns: hov ? 0.25 : 0.0,
+                  duration: const Duration(milliseconds: 300),
+                  curve: EvCurves.spring,
+                  child: EvIcon(
+                    EvIcons.x,
+                    size: s.rem(0.9375),
+                    color: foc ? const Color(0xFF0B0B0D) : pal.ink,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context), pal = EvPanelPalette.of(t);
-    final panelW = s.rem(28.0), radius = BorderRadius.circular(s.rem(1.75));
+    final panelW = s.rem(s.isBig ? 22.0 : 28.0);
+    final radius = BorderRadius.circular(s.rem(1.75));
     final body = switch (_tab) {
       'audio' => EvAudioTab(snapshot: widget.snapshot, onSelectAudio: widget.onSelectAudio),
       'video' => EvVideoTab(
@@ -606,7 +560,7 @@ class _EvPlayerPanelState extends State<EvPlayerPanel> {
           controller: widget.learningController!,
           shortcuts: widget.shortcuts,
           onSeek: widget.onSeek,
-          onOpenSubtitlesTab: () => widget.onSelectTab('subs'),
+          onOpenSubtitlesTab: widget.onOpenSubtitlesPanel,
           onStartAiSubtitles: widget.onStartAiSubtitles,
           onOpenVocab: widget.onOpenVocab,
         ),
@@ -618,53 +572,97 @@ class _EvPlayerPanelState extends State<EvPlayerPanel> {
     };
     final isFixedLayoutTab = _tab == 'learn' && widget.learningController != null;
 
+    final innerBox = DecoratedBox(
+      decoration: BoxDecoration(
+        color: s.isBig
+            ? const Color(0xF5121214)
+            : const Color.fromRGBO(18, 18, 20, 0.94),
+        borderRadius: radius,
+        border: Border.all(color: const Color.fromRGBO(255, 255, 255, 0.08)),
+      ),
+      child: Stack(children: [
+        const Positioned(
+          left: 1,
+          right: 1,
+          top: 0,
+          height: 1,
+          child: IgnorePointer(
+            child: ColoredBox(color: Color.fromRGBO(255, 255, 255, 0.14)),
+          ),
+        ),
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          _header(t, s, pal),
+          Expanded(
+            child: isFixedLayoutTab
+                ? Padding(
+                    padding: EdgeInsets.fromLTRB(s.rem(1.125), s.rem(0.25), s.rem(1.125), s.rem(1.0)),
+                    child: body,
+                  )
+                : ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+                    child: SingleChildScrollView(
+                      padding: EdgeInsets.fromLTRB(s.rem(1.125), s.rem(0.25), s.rem(1.125), s.rem(1.5)),
+                      child: body,
+                    ),
+                  ),
+          ),
+        ]),
+      ]),
+    );
+
+    Widget panelSurface = AnimatedContainer(
+      key: const Key('ev_player_panel'),
+      duration: const Duration(milliseconds: 700),
+      curve: EvCurves.spring,
+      transformAlignment: Alignment.center,
+      transform: widget.open
+          ? Matrix4.identity()
+          : (Matrix4.translationValues(panelW + s.rem(2.0), 0, 0)
+              ..multiply(Matrix4.diagonal3Values(0.98, 0.98, 1.0))),
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [
+          BoxShadow(
+            offset: Offset(0, s.rem(1.0)),
+            blurRadius: s.rem(3.0),
+            color: const Color.fromRGBO(0, 0, 0, 0.45),
+          ),
+        ],
+      ),
+      child: TickerMode(
+        enabled: widget.open,
+        child: s.isBig
+            ? innerBox
+            : ClipRRect(
+                borderRadius: radius,
+                child: BackdropFilter(
+                  filter: ui.ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+                  child: innerBox,
+                ),
+              ),
+      ),
+    );
+
+    if (widget.open) {
+      panelSurface = EvFocusFence(
+        key: ValueKey('ev_player_panel_fence_$_tab'),
+        onDismiss: widget.onDismiss ?? widget.onClose,
+        returnFocusNode: widget.returnFocusNode,
+        debugLabel: 'ev_player_panel_$_tab',
+        child: panelSurface,
+      );
+    }
+
     return Positioned(
-      top: s.rem(1.0), right: s.rem(1.0), bottom: s.rem(1.0), width: panelW,
+      top: s.rem(1.0),
+      right: s.rem(1.0),
+      bottom: s.rem(1.0),
+      width: panelW,
       child: ExcludeFocus(
         excluding: !widget.open,
         child: IgnorePointer(
           ignoring: !widget.open,
-          child: AnimatedContainer(
-            key: const Key('ev_player_panel'), duration: const Duration(milliseconds: 700), curve: EvCurves.spring, transformAlignment: Alignment.center,
-            transform: widget.open ? Matrix4.identity() : (Matrix4.translationValues(panelW + s.rem(2.0), 0, 0)..multiply(Matrix4.diagonal3Values(0.98, 0.98, 1.0))),
-            decoration: BoxDecoration(
-              borderRadius: radius,
-              boxShadow: [BoxShadow(offset: Offset(0, s.rem(1.0)), blurRadius: s.rem(3.0), color: const Color.fromRGBO(0, 0, 0, 0.40))],
-            ),
-            child: TickerMode(
-              enabled: widget.open,
-              child: ClipRRect(
-                borderRadius: radius,
-                child: BackdropFilter(
-                  filter: ui.ImageFilter.blur(sigmaX: 40, sigmaY: 40),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: const Color.fromRGBO(26, 26, 31, 0.78),
-                      borderRadius: radius,
-                      border: Border.all(color: const Color.fromRGBO(255, 255, 255, 0.07)),
-                    ),
-                    child: Stack(children: [
-                      const Positioned(left: 1, right: 1, top: 0, height: 1, child: IgnorePointer(child: ColoredBox(color: Color.fromRGBO(255, 255, 255, 0.14)))),
-                      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                        _header(t, s, pal),
-                        Expanded(
-                          child: isFixedLayoutTab
-                              ? Padding(
-                                  padding: EdgeInsets.fromLTRB(s.rem(1.125), s.rem(0.25), s.rem(1.125), s.rem(1.0)),
-                                  child: body,
-                                )
-                              : ScrollConfiguration(
-                                  behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-                                  child: SingleChildScrollView(padding: EdgeInsets.fromLTRB(s.rem(1.125), s.rem(0.25), s.rem(1.125), s.rem(1.5)), child: body),
-                                ),
-                        ),
-                      ]),
-                    ]),
-                  ),
-                ),
-              ),
-            ),
-          ),
+          child: panelSurface,
         ),
       ),
     );

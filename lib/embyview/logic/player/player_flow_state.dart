@@ -35,6 +35,7 @@ final class PlayerFlowState {
     this.playedBusy = false,
     this.serverAddress,
     this.connectionState,
+    this.isAnime = false,
   }) : seasons = List.unmodifiable(seasons),
        episodes = List.unmodifiable(episodes),
        people = List.unmodifiable(people),
@@ -69,6 +70,7 @@ final class PlayerFlowState {
     required this.playedBusy,
     required this.serverAddress,
     required this.connectionState,
+    required this.isAnime,
     required this.chapters,
   });
 
@@ -98,6 +100,7 @@ final class PlayerFlowState {
   final bool favoriteBusy, playedBusy;
   final String? serverAddress;
   final ConnectionState? connectionState;
+  final bool isAnime;
   final List<ChapterMark> chapters;
 
   bool get isFavorite =>
@@ -130,6 +133,7 @@ final class PlayerFlowState {
       playback.previousEpisode != null ||
       playback.nextEpisode != null ||
       seasons.isNotEmpty;
+  bool get hasPeople => people.isNotEmpty;
   bool get creditsActive =>
       playback.phase != PlaybackPhase.failed &&
       playback.creditsPrompt == CreditsPromptState.countingDown &&
@@ -187,6 +191,7 @@ final class PlayerFlowState {
     bool? playedBusy,
     Object? serverAddress = _unchanged,
     Object? connectionState = _unchanged,
+    bool? isAnime,
   }) => PlayerFlowState._(
     playback: playback ?? this.playback,
     creditsRun: creditsRun ?? this.creditsRun,
@@ -244,6 +249,7 @@ final class PlayerFlowState {
     connectionState: identical(connectionState, _unchanged)
         ? this.connectionState
         : connectionState as ConnectionState?,
+    isAnime: isAnime ?? this.isAnime,
     chapters:
         playback != null && !identical(playback.chapters, this.playback.chapters)
         ? List.unmodifiable(playback.chapters)

@@ -15,11 +15,25 @@ const _kDarkBg = Color(0xFF111111);
 /// chapter ticks, buffer bar, hover/drag thumbnail preview, and AI aurora stream.
 class EvPlayerScrubBar extends StatefulWidget {
   const EvPlayerScrubBar({
-    super.key, required this.position, required this.duration, required this.bufferedUntil,
-    this.chapters = const [], this.aiRun, this.loopRange, this.flashAuroraTip = false,
-    this.visible = true, this.generation = 0,
-    this.onThumbnailAt, required this.onSeek, this.onHoverChanged, this.onScrubbingChanged,
-    this.forcedHoverFraction, this.clock = DateTime.now,
+    super.key,
+    required this.position,
+    required this.duration,
+    required this.bufferedUntil,
+    this.chapters = const [],
+    this.aiRun,
+    this.loopRange,
+    this.flashAuroraTip = false,
+    this.visible = true,
+    this.generation = 0,
+    this.focused = false,
+    this.focusNode,
+    this.previewPosition,
+    this.onThumbnailAt,
+    required this.onSeek,
+    this.onHoverChanged,
+    this.onScrubbingChanged,
+    this.forcedHoverFraction,
+    this.clock = DateTime.now,
   });
 
   final Duration position, bufferedUntil;
@@ -27,7 +41,9 @@ class EvPlayerScrubBar extends StatefulWidget {
   final List<ChapterMark> chapters;
   final AiRun? aiRun;
   final TimeRange? loopRange;
-  final bool flashAuroraTip, visible;
+  final bool flashAuroraTip, visible, focused;
+  final FocusNode? focusNode;
+  final Duration? previewPosition;
   final int generation;
   final Future<ThumbnailFrame?> Function(Duration position)? onThumbnailAt;
   final ValueChanged<Duration> onSeek;
@@ -83,7 +99,17 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
     if (widget.forcedHoverFraction != null && _hasDur) {
       _lastHoverFrac = widget.forcedHoverFraction!.clamp(0.0, 1.0);
       _requestThumb(widget.forcedHoverFraction!, immediate: true);
+    } else if (widget.previewPosition != null && _hasDur) {
+      final f = _fracForPos(widget.previewPosition!);
+      _lastHoverFrac = f;
+      _requestThumb(f, immediate: true);
     }
+  }
+
+  double _fracForPos(Duration pos) {
+    final total = widget.duration?.inMilliseconds ?? 0;
+    if (total <= 0) return 0.0;
+    return (pos.inMilliseconds / total).clamp(0.0, 1.0);
   }
 
   @override
@@ -107,6 +133,11 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
         (genChanged || widget.forcedHoverFraction != old.forcedHoverFraction || widget.onThumbnailAt != old.onThumbnailAt)) {
       _lastHoverFrac = widget.forcedHoverFraction!.clamp(0.0, 1.0);
       _requestThumb(widget.forcedHoverFraction!, immediate: true);
+    } else if (widget.previewPosition != null && _hasDur &&
+        (genChanged || widget.previewPosition != old.previewPosition || widget.onThumbnailAt != old.onThumbnailAt)) {
+      final f = _fracForPos(widget.previewPosition!);
+      _lastHoverFrac = f;
+      _requestThumb(f, immediate: _thumb == null);
     }
   }
 
@@ -191,37 +222,39 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
   }
 
   Widget _tipPill(EvTheme t, EvScale s, String text) {
-    const bg = Color(0xC71E1A32);
+    final bg = s.isBig ? const Color(0xF21E1A32) : const Color(0xC71E1A32);
     const fg = Color(0xFFDCD0FF);
+    final inner = Container(
+      key: const Key('ev_player_aurora_tip'),
+      padding: EdgeInsets.symmetric(horizontal: s.rem(0.6875), vertical: s.rem(0.375)),
+      decoration: BoxDecoration(
+        color: bg, borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min, spacing: s.rem(0.375),
+        children: [
+          EvIcon(EvIcons.aisub, size: s.rem(0.9375), color: fg),
+          Text(
+            text, maxLines: 1, softWrap: false,
+            style: t.bodyStyle(s.font(0.8125), fontWeight: FontWeight.w600, color: fg)
+                .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+          ),
+        ],
+      ),
+    );
+    if (s.isBig) return inner;
     return ClipRRect(
       borderRadius: BorderRadius.circular(999),
       child: BackdropFilter(
         filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-        child: Container(
-          key: const Key('ev_player_aurora_tip'),
-          padding: EdgeInsets.symmetric(horizontal: s.rem(0.6875), vertical: s.rem(0.375)),
-          decoration: BoxDecoration(
-            color: bg, borderRadius: BorderRadius.circular(999),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min, spacing: s.rem(0.375),
-            children: [
-              EvIcon(EvIcons.aisub, size: s.rem(0.9375), color: fg),
-              Text(
-                text, maxLines: 1, softWrap: false,
-                style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w600, color: fg)
-                    .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-              ),
-            ],
-          ),
-        ),
+        child: inner,
       ),
     );
   }
 
   Widget _compactPreviewPill(EvTheme t, EvScale s, Duration pos, String? chapter) {
     final r = BorderRadius.circular(s.rem(0.7));
-    const bg = Color(0xC71A1A20);
+    final bg = s.isBig ? const Color(0xF51A1A20) : const Color(0xC71A1A20);
     const border = Color(0x26FFFFFF);
     const timeFg = _kWhite;
     const chapFg = Color(0xBFFFFFFF);
@@ -244,7 +277,7 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
             maxLines: 1,
             style: t
                 .bodyStyle(
-                  s.rem(0.9375),
+                  s.font(0.9375),
                   fontWeight: FontWeight.w700,
                   color: timeFg,
                 )
@@ -258,7 +291,7 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: t.bodyStyle(
-                  s.rem(0.8125),
+                  s.font(0.8125),
                   fontWeight: FontWeight.w500,
                   color: chapFg,
                 ),
@@ -278,13 +311,15 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
           ),
         ],
       ),
-      child: ClipRRect(
-        borderRadius: r,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-          child: content,
-        ),
-      ),
+      child: s.isBig
+          ? content
+          : ClipRRect(
+              borderRadius: r,
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                child: content,
+              ),
+            ),
     );
   }
 
@@ -331,13 +366,13 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
           SizedBox(height: s.rem(0.5)),
           Text(
             evFormatPlayerTime(pos), maxLines: 1,
-            style: t.bodyStyle(s.rem(0.9375), fontWeight: FontWeight.w600, color: _kWhite)
+            style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w600, color: _kWhite)
                 .copyWith(fontFeatures: const [FontFeature.tabularFigures()], shadows: sh),
           ),
           if (chapter != null && chapter.isNotEmpty)
             Text(
               chapter, maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w500, color: const Color(0xBFFFFFFF)).copyWith(shadows: sh),
+              style: t.bodyStyle(s.font(0.8125), fontWeight: FontWeight.w500, color: const Color(0xBFFFFFFF)).copyWith(shadows: sh),
             ),
         ],
       );
@@ -357,12 +392,18 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvScale.of(context), pal = EvPanelPalette.of(theme);
     final total = widget.duration?.inMilliseconds ?? 0, hasDur = total > 0;
-    final pos = _scrubbing && _scrubFrac != null && hasDur ? _posFor(_scrubFrac!) : widget.position;
+    final previewFrac = widget.previewPosition != null && hasDur
+        ? _fracForPos(widget.previewPosition!)
+        : null;
+    final pos = _scrubbing && _scrubFrac != null && hasDur
+        ? _posFor(_scrubFrac!)
+        : (widget.previewPosition ?? widget.position);
     final prog = hasDur ? (pos.inMilliseconds / total).clamp(0.0, 1.0) : 0.0;
     final buf = hasDur ? (widget.bufferedUntil.inMilliseconds / total).clamp(0.0, 1.0) : 0.0;
     final hover = widget.forcedHoverFraction?.clamp(0.0, 1.0) ??
+        previewFrac ??
         (_scrubbing ? _scrubFrac : (_hovered ? _hoverFrac : null));
-    final expanded = _hovered || _scrubbing || widget.forcedHoverFraction != null;
+    final expanded = _hovered || _scrubbing || widget.focused || previewFrac != null || widget.forcedHoverFraction != null;
     final trackH = scale.rem(1.4), barH = expanded ? 8.0 : 5.0, knob = scale.rem(1.0);
     final segs = _auroraOn ? EvPlayerScrubBar.computeAuroraSegments(widget.aiRun, widget.position, widget.duration) : const <(double, double)>[];
     final tip = _auroraOn ? _auroraTip() : null;
@@ -375,10 +416,10 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
             (widget.loopRange!.end.inMilliseconds / total).clamp(0.0, 1.0),
           )
         : null;
-    final timeStyle = theme.bodyStyle(scale.rem(0.875), color: const Color(0xC7FFFFFF))
+    final timeStyle = theme.bodyStyle(scale.font(0.875), color: const Color(0xC7FFFFFF))
         .copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
 
-    return Column(
+    final content = Column(
       key: const Key('ev_player_scrub_bar'),
       mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -436,16 +477,23 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
                             top: (trackH - knob) / 2,
                             child: IgnorePointer(
                               child: AnimatedScale(
-                                scale: expanded ? 1.2 : 1.0, duration: const Duration(milliseconds: 150), curve: EvCurves.out,
+                                scale: widget.focused ? 1.4 : (expanded ? 1.2 : 1.0),
+                                duration: const Duration(milliseconds: 150),
+                                curve: EvCurves.out,
                                 child: Container(
-                                  width: knob, height: knob,
+                                  key: const Key('ev_player_scrub_knob'),
+                                  width: knob,
+                                  height: knob,
                                   decoration: BoxDecoration(
-                                    shape: BoxShape.circle, color: pal.scrubKnobBg,
+                                    shape: BoxShape.circle,
+                                    color: pal.scrubKnobBg,
                                     boxShadow: [
                                       BoxShadow(
-                                        spreadRadius: scale.rem(0.25),
+                                        spreadRadius: scale.rem(widget.focused ? 0.375 : 0.25),
                                         blurRadius: 0,
-                                        color: pal.scrubKnobHalo,
+                                        color: widget.focused
+                                            ? const Color.fromRGBO(255, 255, 255, 0.28)
+                                            : pal.scrubKnobHalo,
                                       ),
                                     ],
                                   ),
@@ -495,6 +543,9 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
         ),
       ],
     );
+    return widget.focusNode != null
+        ? Focus(focusNode: widget.focusNode, child: content)
+        : content;
   }
 }
 

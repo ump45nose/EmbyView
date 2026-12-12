@@ -5,7 +5,6 @@ import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
-import 'package:moonfin/embyview/ui/player/panel/ev_chapters_tab.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
 const _kTabular = [FontFeature.tabularFigures()];
@@ -53,8 +52,10 @@ class EvPlayerBottomSheet extends StatefulWidget {
     this.loadingEpisodes = false,
     this.people = const [],
     this.loadingPeople = false,
+    this.returnFocusNode,
     required this.onSelectTab,
     required this.onClose,
+    this.onDismiss,
     this.onSelectSeason,
     this.onSelectEpisode,
     required this.onSeekChapter,
@@ -71,15 +72,17 @@ class EvPlayerBottomSheet extends StatefulWidget {
   final bool loadingEpisodes;
   final List<PersonCredit> people;
   final bool loadingPeople;
+  final FocusNode? returnFocusNode;
   final ValueChanged<String> onSelectTab;
   final VoidCallback onClose;
+  final VoidCallback? onDismiss;
   final ValueChanged<int>? onSelectSeason;
   final ValueChanged<EpisodeCard>? onSelectEpisode;
   final ValueChanged<ChapterMark> onSeekChapter;
   final ValueChanged<PersonCredit>? onSelectPerson;
 
-  /// Distance from viewport bottom to drawer bottom (above scrub bar + control row).
-  static double bottomOffset(EvScale s) => s.rem(10.25);
+  /// Distance from viewport bottom to drawer bottom (above scrub bar + episode meta + control row).
+  static double bottomOffset(EvScale s) => s.rem(s.isBig ? 10.25 : 11.5);
 
   /// Responsive drawer height tailored to each pane and clamped for compact windows.
   static double resolveHeightForTab(
@@ -89,11 +92,12 @@ class EvPlayerBottomSheet extends StatefulWidget {
     bool hasMultiSeason = true,
   }) {
     final desired = switch (tab) {
-      'episodes' => s.rem(hasMultiSeason ? 17.5 : 14.0),
+      'episodes' => s.rem(hasMultiSeason ? (s.isBig ? 16.0 : 17.5) : (s.isBig ? 13.0 : 14.0)),
       'cast' => s.rem(11.1),
       _ => s.rem(12.4),
     };
-    final maxAllowed = math.max(s.rem(10.5), viewportHeight - bottomOffset(s) - s.rem(12.0));
+    final topReserve = s.rem(s.isBig ? 4.5 : 12.0);
+    final maxAllowed = math.max(s.rem(10.5), viewportHeight - bottomOffset(s) - topReserve);
     return math.min(desired, maxAllowed);
   }
 
@@ -203,12 +207,72 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
     );
     final radius = BorderRadius.circular(s.rem(pal.drawerRadiusRem));
     final slideDist = s.rem(2.0);
+    final pgx = s.isBig ? s.rem(5.75) : s.rem(3.0);
+
+    final innerSurface = DecoratedBox(
+      decoration: BoxDecoration(
+        color: s.isBig ? const Color(0xF51A1A1F) : pal.solidBg,
+        borderRadius: radius,
+        border: Border.all(color: pal.solidBorder, width: 1),
+      ),
+      child: Stack(
+        children: [
+          if (pal.glassEdgeTop.a > 0)
+            Positioned(
+              left: 1,
+              right: 1,
+              top: 0,
+              height: 1,
+              child: IgnorePointer(child: ColoredBox(color: pal.glassEdgeTop)),
+            ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              s.rem(1.25),
+              s.rem(1.0),
+              s.rem(1.25),
+              s.rem(1.1),
+            ),
+            child: _buildBody(t, s, pal, tab),
+          ),
+        ],
+      ),
+    );
+
+    Widget drawerCard = Container(
+      key: const Key('ev_player_bottom_sheet'),
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: pal.softShadow(s),
+      ),
+      child: TickerMode(
+        enabled: widget.open,
+        child: s.isBig
+            ? innerSurface
+            : ClipRRect(
+                borderRadius: radius,
+                child: BackdropFilter(
+                  filter: ui.ImageFilter.blur(sigmaX: pal.blurSigma, sigmaY: pal.blurSigma),
+                  child: innerSurface,
+                ),
+              ),
+      ),
+    );
+
+    if (widget.open) {
+      drawerCard = EvFocusFence(
+        key: ValueKey('ev_player_bottom_sheet_fence_$tab'),
+        onDismiss: widget.onDismiss ?? widget.onClose,
+        returnFocusNode: widget.returnFocusNode,
+        debugLabel: 'ev_player_bottom_sheet_$tab',
+        child: drawerCard,
+      );
+    }
 
     return AnimatedPositioned(
       duration: const Duration(milliseconds: 260),
       curve: _kEaseOut,
-      left: s.rem(3.0),
-      right: s.rem(3.0),
+      left: pgx,
+      right: pgx,
       bottom: EvPlayerBottomSheet.bottomOffset(s),
       height: sheetH,
       child: ExcludeFocus(
@@ -233,50 +297,7 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
                 ),
               );
             },
-            child: Container(
-              key: const Key('ev_player_bottom_sheet'),
-              decoration: BoxDecoration(
-                borderRadius: radius,
-                boxShadow: pal.softShadow(s),
-              ),
-              child: TickerMode(
-                enabled: widget.open,
-                child: ClipRRect(
-                  borderRadius: radius,
-                  child: BackdropFilter(
-                    filter: ui.ImageFilter.blur(sigmaX: pal.blurSigma, sigmaY: pal.blurSigma),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: pal.solidBg,
-                        borderRadius: radius,
-                        border: Border.all(color: pal.solidBorder, width: 1),
-                      ),
-                      child: Stack(
-                        children: [
-                          if (pal.glassEdgeTop.a > 0)
-                            Positioned(
-                              left: 1,
-                              right: 1,
-                              top: 0,
-                              height: 1,
-                              child: IgnorePointer(child: ColoredBox(color: pal.glassEdgeTop)),
-                            ),
-                          Padding(
-                            padding: EdgeInsets.fromLTRB(
-                              s.rem(1.25),
-                              s.rem(1.0),
-                              s.rem(1.25),
-                              s.rem(1.1),
-                            ),
-                            child: _buildBody(t, s, pal, tab),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            child: drawerCard,
           ),
         ),
       ),
@@ -416,7 +437,7 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
       );
     }
 
-    final activeIdx = EvChaptersTab.activeChapterIndex(chapters, widget.snapshot.position);
+    final activeIdx = evActiveChapterInfo(chapters, widget.snapshot.position)?.index ?? -1;
     final fallbackStill = _resolveFallbackStill();
 
     return LayoutBuilder(
@@ -481,7 +502,7 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
       key: const Key('ev_sheet_pane_cast'),
       builder: (_, constraints) {
         final availH = constraints.maxHeight > 0 ? constraints.maxHeight : s.rem(8.8);
-        final avatarSize = math.min(s.rem(6.0), math.max(s.rem(4.2), availH - s.rem(2.9)));
+        final avatarSize = math.min(s.rem(6.0), math.max(s.rem(4.0), availH - s.rem(3.4)));
         final colW = math.max(s.rem(6.5), avatarSize + s.rem(1.0));
 
         return _withRightFade(
@@ -542,17 +563,17 @@ class _SeasonPillTab extends StatelessWidget {
         padding: EdgeInsets.symmetric(horizontal: s.rem(1.0)),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: active ? pal.seasonActiveBg : (hov ? pal.fill2 : const Color(0x00000000)),
+          color: (active || foc) ? pal.seasonActiveBg : (hov ? pal.fill2 : const Color(0x00000000)),
           borderRadius: BorderRadius.circular(999),
-          border: foc ? Border.all(color: t.focusColor, width: 1.5) : null,
+          border: foc ? Border.all(color: t.focusColor, width: 2.0) : null,
         ),
         child: Text(
           label,
           maxLines: 1,
           style: t.bodyStyle(
-            s.rem(0.9375),
+            s.font(0.9375),
             fontWeight: FontWeight.w500,
-            color: active ? pal.seasonActiveFg : pal.ink2,
+            color: (active || foc) ? pal.seasonActiveFg : pal.ink2,
           ),
         ),
       ),
@@ -659,10 +680,12 @@ class _SheetEpisodeCardState extends State<_SheetEpisodeCard> {
                   color: pal.drawerThumbBg,
                   borderRadius: r,
                   border: Border.all(
-                    color: widget.isCurrent
+                    color: foc
                         ? pal.drawerActiveFrame
-                        : (foc ? t.focusColor : (hov ? pal.drawerThumbHoverBorder : pal.drawerThumbBorder)),
-                    width: widget.isCurrent ? 2.0 : (foc ? 1.5 : 1.0),
+                        : (widget.isCurrent
+                            ? pal.drawerActiveFrame
+                            : (hov ? pal.drawerThumbHoverBorder : pal.drawerThumbBorder)),
+                    width: foc ? 2.5 : (widget.isCurrent ? 2.0 : 1.0),
                   ),
                 ),
                 child: ClipRRect(
@@ -695,7 +718,7 @@ class _SheetEpisodeCardState extends State<_SheetEpisodeCard> {
                           left: s.rem(0.5),
                           top: s.rem(0.5),
                           child: Container(
-                            height: s.rem(1.5),
+                            height: s.rem(s.isBig ? 1.75 : 1.5),
                             padding: EdgeInsets.symmetric(horizontal: s.rem(0.55)),
                             decoration: BoxDecoration(
                               color: pal.seasonActiveBg,
@@ -705,11 +728,11 @@ class _SheetEpisodeCardState extends State<_SheetEpisodeCard> {
                               mainAxisSize: MainAxisSize.min,
                               spacing: s.rem(0.25),
                               children: [
-                                EvIcon(EvIcons.play, size: s.rem(0.7), color: pal.seasonActiveFg, active: true),
+                                EvIcon(EvIcons.play, size: s.rem(0.75), color: pal.seasonActiveFg, active: true),
                                 Text(
                                   '正在播放',
                                   style: t.bodyStyle(
-                                    s.rem(0.75),
+                                    s.font(0.75),
                                     fontWeight: FontWeight.w700,
                                     color: pal.seasonActiveFg,
                                   ),
@@ -769,7 +792,7 @@ class _SheetEpisodeCardState extends State<_SheetEpisodeCard> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: t.bodyStyle(
-                  s.rem(0.9),
+                  s.font(0.9),
                   fontWeight: FontWeight.w600,
                   color: pal.ink,
                 ),
@@ -781,7 +804,7 @@ class _SheetEpisodeCardState extends State<_SheetEpisodeCard> {
                     sub,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: t.bodyStyle(s.rem(0.78), color: pal.ink3).copyWith(fontFeatures: _kTabular),
+                    style: t.bodyStyle(s.font(0.8125), color: pal.ink3).copyWith(fontFeatures: _kTabular),
                   ),
                 ),
             ],
@@ -862,10 +885,12 @@ class _SheetChapterCardState extends State<_SheetChapterCard> {
                 color: pal.drawerThumbBg,
                 borderRadius: r,
                 border: Border.all(
-                  color: widget.active
+                  color: foc
                       ? pal.drawerActiveFrame
-                      : (foc ? t.focusColor : (hov ? pal.drawerThumbHoverBorder : pal.drawerThumbBorder)),
-                  width: widget.active ? 2.0 : (foc ? 1.5 : 1.0),
+                      : (widget.active
+                          ? pal.drawerActiveFrame
+                          : (hov ? pal.drawerThumbHoverBorder : pal.drawerThumbBorder)),
+                  width: foc ? 2.5 : (widget.active ? 2.0 : 1.0),
                 ),
               ),
               child: ClipRRect(
@@ -905,7 +930,7 @@ class _SheetChapterCardState extends State<_SheetChapterCard> {
                           timeStr,
                           style: t
                               .bodyStyle(
-                                s.rem(0.75),
+                                s.font(0.75),
                                 fontWeight: FontWeight.w700,
                                 color: const Color(0xFFFFFFFF),
                               )
@@ -923,7 +948,7 @@ class _SheetChapterCardState extends State<_SheetChapterCard> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: t.bodyStyle(
-                s.rem(0.9),
+                s.font(0.9),
                 fontWeight: FontWeight.w500,
                 color: pal.ink,
               ),
@@ -942,13 +967,9 @@ class _SheetChapterCardState extends State<_SheetChapterCard> {
       fit: StackFit.expand,
       children: [
         if (hasStill)
-          ClipRect(
-            child: Transform.scale(
-              scale: 1.12,
-              child: ImageFiltered(
-                imageFilter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                child: Opacity(
-                  opacity: 0.45,
+          s.isBig
+              ? Opacity(
+                  opacity: 0.35,
                   child: Image(
                     image: still.image,
                     fit: BoxFit.cover,
@@ -961,10 +982,30 @@ class _SheetChapterCardState extends State<_SheetChapterCard> {
                       return ColoredBox(color: pal.drawerThumbBg);
                     },
                   ),
-                ),
-              ),
-            ),
-          )
+                )
+              : ClipRect(
+                  child: Transform.scale(
+                    scale: 1.12,
+                    child: ImageFiltered(
+                      imageFilter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                      child: Opacity(
+                        opacity: 0.45,
+                        child: Image(
+                          image: still.image,
+                          fit: BoxFit.cover,
+                          gaplessPlayback: true,
+                          filterQuality: FilterQuality.low,
+                          errorBuilder: (_, _, _) {
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (mounted && !_stillFailed) setState(() => _stillFailed = true);
+                            });
+                            return ColoredBox(color: pal.drawerThumbBg);
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                )
         else
           ColoredBox(color: pal.drawerThumbBg),
       ],
@@ -1039,9 +1080,9 @@ class _SheetCastAvatarState extends State<_SheetCastAvatar> {
                 shape: BoxShape.circle,
                 border: Border.all(
                   color: foc
-                      ? t.focusColor
+                      ? pal.drawerActiveFrame
                       : (hov ? pal.drawerThumbHoverBorder : pal.solidBorder),
-                  width: foc || hov ? 1.5 : 1.0,
+                  width: foc ? 2.5 : (hov ? 1.5 : 1.0),
                 ),
               ),
               child: ClipOval(
@@ -1060,7 +1101,7 @@ class _SheetCastAvatarState extends State<_SheetCastAvatar> {
                           return Center(
                             child: Text(
                               _initial(),
-                              style: t.displayStyle(s.rem(1.6), color: pal.ink3),
+                              style: t.displayStyle(s.font(1.6), color: pal.ink3),
                             ),
                           );
                         },
@@ -1068,7 +1109,7 @@ class _SheetCastAvatarState extends State<_SheetCastAvatar> {
                     : Center(
                         child: Text(
                           _initial(),
-                          style: t.displayStyle(s.rem(1.6), color: pal.ink3),
+                          style: t.displayStyle(s.font(1.6), color: pal.ink3),
                         ),
                       ),
               ),
@@ -1080,7 +1121,7 @@ class _SheetCastAvatarState extends State<_SheetCastAvatar> {
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
               style: t.bodyStyle(
-                s.rem(0.875),
+                s.font(0.875),
                 fontWeight: FontWeight.w500,
                 color: pal.ink,
               ),
@@ -1091,7 +1132,7 @@ class _SheetCastAvatarState extends State<_SheetCastAvatar> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: t.bodyStyle(s.rem(0.78), color: pal.ink3),
+                style: t.bodyStyle(s.font(0.8125), color: pal.ink3),
               ),
           ],
         ),

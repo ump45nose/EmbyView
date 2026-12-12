@@ -6,6 +6,7 @@ import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/learning/learning_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/learning/ev_word_details.dart';
+import 'package:moonfin/embyview/ui/player/overlays/ev_credits_overlay.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
 const _kWhite = Color(0xFFFFFFFF);
@@ -46,7 +47,7 @@ class EvLearningSubtitleOverlay extends StatelessWidget {
       builder: (context, _) {
         final ctrl = controller;
         final st = ctrl.state;
-        if (!st.enabled || creditsActive || scrubHovering || hidden) {
+        if (!st.enabled || scrubHovering || hidden) {
           return const SizedBox.shrink();
         }
         final cue = st.displayCue;
@@ -65,16 +66,23 @@ class EvLearningSubtitleOverlay extends StatelessWidget {
         }
         final theme = EvTheme.of(context);
         final scale = EvScale.of(context);
-        final resolvedBottom =
-            bottomOffset ??
-            (controlsVisible ? scale.rem(10.5) : scale.rem(4.25));
+        final resolvedBottom = creditsActive
+            ? scale.rem(4.5)
+            : (panelOpen && scale.isBig
+                ? scale.rem(4.5)
+                : (bottomOffset ?? (controlsVisible ? scale.rem(10.5) : scale.rem(4.25))));
+        final rightInset = creditsActive
+            ? EvCreditsOverlay.subtitleRightOffset(scale)
+            : (panelOpen
+                ? scale.rem(scale.isBig ? 23.0 : 30.5)
+                : scale.rem(1.5));
 
         return AnimatedPositioned(
           key: const Key('ev_learning_subtitle_overlay'),
           duration: const Duration(milliseconds: 350),
           curve: const Cubic(0.2, 0.8, 0.2, 1.0),
           left: scale.rem(1.5),
-          right: panelOpen ? scale.rem(30.5) : scale.rem(1.5),
+          right: rightInset,
           bottom: resolvedBottom,
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -420,31 +428,22 @@ class _FloatingLookupCard extends StatelessWidget {
     final isSentence = st.showingSentenceAnalysis;
     final saved = word != null && controller.isWordSaved(word, currentItemOnly: true);
 
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: s.rem(34.0), maxHeight: maxHeight),
-      child: ClipRRect(
-        key: const Key('ev_learning_floating_lookup'),
+    final lookupCard = Container(
+      key: s.isBig ? const Key('ev_learning_floating_lookup') : null,
+      padding: EdgeInsets.all(s.rem(1.0)),
+      decoration: BoxDecoration(
+        color: s.isBig ? const Color(0xF51A1A1F) : bg,
         borderRadius: BorderRadius.circular(s.rem(1.25)),
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(
-            sigmaX: 38,
-            sigmaY: 38,
+        border: Border.all(color: border),
+        boxShadow: [
+          BoxShadow(
+            offset: Offset(0, s.rem(0.75)),
+            blurRadius: s.rem(2.5),
+            color: const Color.fromRGBO(0, 0, 0, 0.42),
           ),
-          child: Container(
-            padding: EdgeInsets.all(s.rem(1.0)),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(s.rem(1.25)),
-              border: Border.all(color: border),
-              boxShadow: [
-                BoxShadow(
-                  offset: Offset(0, s.rem(0.75)),
-                  blurRadius: s.rem(2.5),
-                  color: const Color.fromRGBO(0, 0, 0, 0.42),
-                ),
-              ],
-            ),
-            child: SingleChildScrollView(
+        ],
+      ),
+      child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -651,9 +650,22 @@ class _FloatingLookupCard extends StatelessWidget {
                 ],
               ),
             ),
-          ),
-        ),
-      ),
+    );
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: s.rem(34.0), maxHeight: maxHeight),
+      child: s.isBig
+          ? lookupCard
+          : ClipRRect(
+              key: const Key('ev_learning_floating_lookup'),
+              borderRadius: BorderRadius.circular(s.rem(1.25)),
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(
+                  sigmaX: 38,
+                  sigmaY: 38,
+                ),
+                child: lookupCard,
+              ),
+            ),
     );
   }
 }
