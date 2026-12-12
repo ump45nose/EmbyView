@@ -1,9 +1,13 @@
 import '../../contracts/media.dart';
 
-/// Caption for a real resume position. Missing duration never invents a time.
+/// Shared by home and detail. A next episode has an identity even before playback.
+bool hasResumeProgress(ResumeCard? resume) =>
+    resume != null && resume.position > Duration.zero;
+
+/// Missing progress or duration never invents a remaining time.
 String resumeCaption(ResumeCard? resume) {
-  if (resume == null || resume.position <= Duration.zero) return '';
-  final card = resume.card;
+  if (resume == null) return '';
+  final card = resume.episode ?? resume.card;
   final parts = <String>[];
   if (card.kind == MediaKind.episode) {
     if (card.seasonNumber == 0) {
@@ -17,7 +21,9 @@ String resumeCaption(ResumeCard? resume) {
     }
   }
   final duration = resume.duration ?? card.duration;
-  if (duration != null && duration > Duration.zero) {
+  if (hasResumeProgress(resume) &&
+      duration != null &&
+      duration > Duration.zero) {
     final remaining = duration - resume.position;
     if (remaining <= Duration.zero) {
       parts.add('即将看完');
@@ -34,6 +40,28 @@ String resumeCaption(ResumeCard? resume) {
     }
   }
   return parts.join(' · ');
+}
+
+/// Uses server counts until a refreshed, loaded season supplies newer counts.
+/// All completed seasons show the check; only the current partial season counts.
+({bool allWatched, String? progressLabel}) seasonWatchProgress(
+  SeasonSummary season, {
+  bool current = false,
+  SeasonEpisodes? loaded,
+}) {
+  final matching = loaded?.season.id == season.id ? loaded : null;
+  final total = matching == null ? season.total : matching.season.total;
+  final played = (matching?.playedCount ?? season.playedCount).clamp(
+    0,
+    total < 0 ? 0 : total,
+  );
+  final allWatched = total > 0 && played == total;
+  return (
+    allWatched: allWatched,
+    progressLabel: !allWatched && current && total > 0
+        ? '$played / $total'
+        : null,
+  );
 }
 
 final class DetailNextUp {

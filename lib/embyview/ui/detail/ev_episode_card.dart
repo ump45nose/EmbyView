@@ -419,6 +419,7 @@ class _EvEpisodeCardState extends State<EvEpisodeCard> {
                 const Positioned.fill(child: ColoredBox(color: Color.fromRGBO(255, 255, 255, 0.25))),
                 FractionallySizedBox(
                   widthFactor: prog.clamp(0.0, 1.0),
+                  heightFactor: 1,
                   child: ColoredBox(color: accent),
                 ),
               ],

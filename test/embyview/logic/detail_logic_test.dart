@@ -52,6 +52,7 @@ class _Data implements EmbyViewData {
   bool failFlags = false;
   bool allPlayed = false;
   bool firstPlayed = false;
+  int? aggregatePlayedCount;
   Future<MediaDetail> Function()? rootRequest;
   final pending = <String, Completer<SeasonEpisodes>>{};
   @override
@@ -72,7 +73,10 @@ class _Data implements EmbyViewData {
   Future<SeasonEpisodes> episodes(String seriesId, String id) async {
     episodeCalls.add(id);
     if (pending.containsKey(id)) return pending[id]!.future;
-    return _episodes(id, played: allPlayed || (id == 's1' && firstPlayed));
+    final result = _episodes(id, played: allPlayed || (id == 's1' && firstPlayed));
+    return aggregatePlayedCount == null ? result : SeasonEpisodes(
+      season: result.season, episodes: result.episodes, playedCount: aggregatePlayedCount!,
+    );
   }
 
   @override
@@ -188,6 +192,41 @@ void main() {
   tearDown(() async {
     if (!disposed) logic.dispose();
     await events.controller.close();
+  });
+
+  test(
+    'grouped NextUp selects its season number when the season Id is aliased',
+    () async {
+      const episode = MediaCard(
+        id: 'e2',
+        kind: MediaKind.episode,
+        title: '第二季首集',
+        seasonId: 'alias-s2',
+        seasonNumber: 2,
+        episodeNumber: 1,
+      );
+      data.root = MediaDetail(
+        card: _card('root', kind: MediaKind.series),
+        resume: const ResumeCard(
+          card: episode,
+          target: PlayTarget(itemId: 'e2', seasonId: 'alias-s2'),
+          position: Duration(minutes: 4),
+        ),
+      );
+      await logic.load();
+      expect(logic.state.currentSeason!.id, 's2');
+      expect(logic.nextUpEpisode!.card.id, 'e2');
+      expect(logic.resumeLine, 'S2 E1');
+      expect(logic.hasResumeProgress, isTrue);
+      expect(logic.seasonProgress(_seasons[1]).progressLabel, '0 / 1');
+    },
+  );
+
+  test('loaded seasons preserve the facade aggregate when episode flags are unavailable', () async {
+    data.aggregatePlayedCount = 1;
+    await logic.load();
+    expect(logic.state.currentEpisodes!.playedCount, 1);
+    expect(logic.seasonProgress(logic.state.currentSeason!).allWatched, isTrue);
   });
 
   test(

@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
+import 'package:server_core/server_core.dart' show configureServerDio;
 import 'package:server_emby/server_emby.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -29,6 +30,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
     DateTime Function()? now,
     SharedPreferences? indexStorage,
     BackdropTextDetector? backdropTextDetector,
+    Future<Json> Function(String itemId, String sourceId)? playbackMetadata,
     Duration requestTimeout = const Duration(seconds: 20),
     Duration backdropPrefetchDelay = const Duration(seconds: 2),
   }) : _client = client,
@@ -42,6 +44,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
        _transliterate = transliterate ?? SharedPinyin.transliterate,
        _now = now ?? DateTime.now,
        _providedStorage = indexStorage,
+       _playbackMetadata = playbackMetadata,
        _requestTimeout = requestTimeout,
        _backdropPrefetchDelay = backdropPrefetchDelay {
     _check();
@@ -70,6 +73,8 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
   final Transliterate _transliterate;
   final DateTime Function() _now;
   final SharedPreferences? _providedStorage;
+  final Future<Json> Function(String itemId, String sourceId)? _playbackMetadata;
+  final _episodeRuntimeLoads = <(String, String), Future<int?>>{};
   final Duration _requestTimeout;
   final Duration _backdropPrefetchDelay;
   static const _requestTimeoutReason = 'embyview_request_timeout';
@@ -110,6 +115,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
   void _invalidateBrowse() {
     _revision++;
     _adjacentCache.clear();
+    _episodeRuntimeLoads.clear();
     _episodeSeries.clear();
     _zonesCache.clear();
     _zoneCache.clear();
@@ -2242,7 +2248,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
 
   @override
   Future<MediaDetail> detail(String itemId) async {
-    final raw = await _item(itemId);
+    final raw = await _withEpisodeRuntime(await _item(itemId));
     await _ensureVersionPicksLoaded();
     List<Json> children = [];
     if (raw['Type'] == 'BoxSet') {
@@ -2260,8 +2266,11 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
       _collectionArt[itemId] = children;
     }
     Json? series;
-    if (raw['Type'] == 'Episode' && raw['SeriesId'] is String &&
-        (raw['SeriesName'] == null || raw['ParentLogoItemId'] != raw['SeriesId'] || raw['ParentLogoImageTag'] == null)) {
+    if (raw['Type'] == 'Episode' &&
+        raw['SeriesId'] is String &&
+        (raw['SeriesName'] == null ||
+            raw['ParentLogoItemId'] != raw['SeriesId'] ||
+            raw['ParentLogoImageTag'] == null)) {
       try {
         series = await _item(raw['SeriesId'] as String);
       } on EmbyViewFailure {
@@ -2274,16 +2283,15 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
     final card = _card(raw, parent: series, collection: children);
     Json? playable = raw['Type'] == 'Movie' || raw['Type'] == 'Episode' ? raw : null;
     if (raw['Type'] == 'Series') {
-      playable = itemRecords(
-        await _get('nextUp', params: {'SeriesId': itemId, 'EnableResumable': true, 'Limit': 1, 'Fields': _fields}),
-      ).firstOrNull;
+      playable = await _seriesNextUp(itemId);
       playable ??=
           (await _all({'Fields': _fields}, resource: 'episodes', id: itemId)
                 ..sort(_episodeOrder))
               .firstOrNull;
     }
-    final CollectionMembership? collection =
-        raw['Type'] == 'Movie' ? await _resolveCollectionMembership(itemId, raw) : null;
+    final CollectionMembership? collection = raw['Type'] == 'Movie'
+        ? await _resolveCollectionMembership(itemId, raw)
+        : null;
     final position = playable == null ? null : ticks((playable['UserData'] as Map?)?['PlaybackPositionTicks']);
     final sources = records(raw['MediaSources']);
     final streams = records(sources.firstOrNull?['MediaStreams'] ?? raw['MediaStreams']);
@@ -2300,12 +2308,12 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
           ? await _count({'ParentId': itemId, 'Recursive': true, 'IncludeItemTypes': 'Episode'})
           : null,
       playTarget: playable == null ? null : _mapper.target(playable),
-      resume: playable == null || position == null || position == Duration.zero
+      resume: playable == null || (raw['Type'] != 'Series' && (position == null || position <= Duration.zero))
           ? null
           : ResumeCard(
-              card: card,
+              card: raw['Type'] == 'Series' ? _card(playable, parent: raw) : card,
               target: _mapper.target(playable),
-              position: position,
+              position: position ?? Duration.zero,
               duration: ticks(playable['RunTimeTicks']),
             ),
       embeddedSubtitleLanguages: streams
@@ -2327,34 +2335,234 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
     return season != 0 ? season : (integer(a['IndexNumber']) ?? 0).compareTo(integer(b['IndexNumber']) ?? 0);
   }
 
-  SeasonSummary _season(Json raw, Json series, int count) => SeasonSummary(
-    id: raw['Id'].toString(),
-    name: raw['Name'] as String? ?? '',
-    number: integer(raw['IndexNumber']),
-    total: count,
-    art: _mapper.image(raw, 'Primary') ?? _mapper.image(series, 'Primary'),
-  );
+  /// The item DTOs can omit runtime even with Fields=RunTimeTicks. PlaybackInfo
+  /// exposes it on the same episode's media source; never use a series duration.
+  int? _episodeRuntimeTicks(dynamic value) {
+    final ticks = value is num && value.isFinite
+        ? value.toInt()
+        : value is String
+        ? int.tryParse(value)
+        : null;
+    return ticks != null && ticks > 0 ? ticks : null;
+  }
+
+  Future<Json> _withEpisodeRuntime(Json item) async {
+    if (item['Type'] != 'Episode') return item;
+    final known = _episodeRuntimeTicks(item['RunTimeTicks']);
+    if (known != null) return {...item, 'RunTimeTicks': known};
+    final id = item['Id']?.toString();
+    final source = records(item['MediaSources'])
+        .where((s) => s['Id'] != null && (s['ItemId'] == null || s['ItemId'].toString() == id))
+        .firstOrNull;
+    if (id == null) return item;
+    int? runtime = _episodeRuntimeTicks(source?['RunTimeTicks']);
+    if (runtime == null || runtime <= 0) {
+      final sourceId = source?['Id']?.toString() ?? '';
+      final key = (id, sourceId);
+      final load = _episodeRuntimeLoads[key] ??= _boundedRequest(() async {
+        _check();
+        final metadata = await (_playbackMetadata?.call(id, sourceId) ?? _getPlaybackMetadata(id, sourceId));
+        _check();
+        final selected = records(metadata['MediaSources'])
+            .where(
+              (s) =>
+                  (sourceId.isEmpty || s['Id']?.toString() == sourceId) &&
+                  (s['ItemId'] == null || s['ItemId'].toString() == id),
+            )
+            .firstOrNull;
+        return _episodeRuntimeTicks(selected?['RunTimeTicks']);
+      });
+      try {
+        runtime = await load;
+        _check();
+        if (runtime == null && identical(_episodeRuntimeLoads[key], load)) _episodeRuntimeLoads.remove(key);
+      } on DioException catch (e) {
+        if (identical(_episodeRuntimeLoads[key], load)) _episodeRuntimeLoads.remove(key);
+        if (e.response?.statusCode == 401) dispose();
+        _check();
+      } on EmbyViewFailure {
+        if (identical(_episodeRuntimeLoads[key], load)) _episodeRuntimeLoads.remove(key);
+        _check();
+      }
+      if (_episodeRuntimeLoads.length > 64) _episodeRuntimeLoads.remove(_episodeRuntimeLoads.keys.first);
+    }
+    return runtime != null && runtime > 0 ? {...item, 'RunTimeTicks': runtime} : item;
+  }
+
+  Future<Json> _getPlaybackMetadata(String id, String sourceId) async {
+    // The shared playback API retries POST with AutoOpenLiveStream=true. Browse
+    // enrichment must instead remain a GET with stream opening disabled.
+    final dio = Dio(
+      BaseOptions(followRedirects: false, connectTimeout: _requestTimeout, receiveTimeout: _requestTimeout),
+    );
+    configureServerDio(dio);
+    try {
+      final response = await dio.get<dynamic>(
+        '${_client.baseUrl.replaceFirst(RegExp(r'/+$'), '')}/Items/${Uri.encodeComponent(id)}/PlaybackInfo',
+        queryParameters: {
+          'UserId': _user,
+          if (sourceId.isNotEmpty) 'MediaSourceId': sourceId,
+          'IsPlayback': false,
+          'AutoOpenLiveStream': false,
+        },
+        options: Options(headers: {'X-Emby-Token': _token}),
+        cancelToken: _cancel,
+      );
+      return response.data is Map ? (response.data as Map).cast<String, dynamic>() : <String, dynamic>{};
+    } finally {
+      dio.close(force: true);
+    }
+  }
+
+  Future<Json?> _seriesNextUp(String seriesId, {bool includeRuntime = true}) async {
+    final next = itemRecords(
+      await _get('nextUp', params: {'SeriesId': seriesId, 'EnableResumable': true, 'Limit': 1, 'Fields': _fields}),
+    ).firstOrNull;
+    if (next == null || !includeRuntime) return next;
+    Json? item;
+    if (_episodeRuntimeTicks(next['RunTimeTicks']) == null) {
+      try {
+        item = await _item(next['Id'].toString(), mediaSourceId: _episodeSourceId(next));
+      } on EmbyViewFailure {
+        _check();
+      }
+    }
+    var episode = _resumeEpisode(next, item);
+    if (_episodeRuntimeTicks(episode['RunTimeTicks']) == null) {
+      try {
+        final rows = await _all(
+          {'Season': ?next['ParentIndexNumber'], 'Fields': _fields, 'EnableUserData': true},
+          resource: 'episodes',
+          id: seriesId,
+        );
+        episode = _resumeEpisode(episode, rows.where((e) => e['Id'] == next['Id']).firstOrNull);
+      } on EmbyViewFailure {
+        _check();
+      }
+    }
+    return _withEpisodeRuntime(episode);
+  }
+
+  String? _episodeSourceId(Json item) =>
+      records(item['MediaSources'])
+          .where((s) => s['ItemId'] == null || s['ItemId'].toString() == item['Id'].toString())
+          .firstOrNull?['Id']
+          ?.toString();
+
+  Json _resumeEpisode(Json next, Json? item) {
+    if (item == null || item['Id'] != next['Id']) return next;
+    final result = {...item, ...next};
+    final source = _episodeSourceId(next), itemSource = _episodeSourceId(item);
+    if (source == null && itemSource != null) result['MediaSources'] = item['MediaSources'];
+    if (_episodeRuntimeTicks(next['RunTimeTicks']) == null) {
+      final runtime = source == null || source == itemSource ? _episodeRuntimeTicks(item['RunTimeTicks']) : null;
+      if (runtime == null) {
+        result.remove('RunTimeTicks');
+      } else {
+        result['RunTimeTicks'] = runtime;
+      }
+    }
+    return result;
+  }
+
+  // Emby folds duplicate shows independently for seasons, NextUp and episodes.
+  // The scoped NextUp row owns both the identity and UserData for its slot.
+  // Merge metadata only for the same Id; another version keeps its own runtime.
+  List<Json> _alignNextUp(List<Json> rows, Json? nextUp) {
+    if (nextUp == null) return rows;
+    var index = rows.indexWhere((e) => e['Id'] == nextUp['Id']);
+    if (index < 0 && nextUp['ParentIndexNumber'] != null && nextUp['IndexNumber'] != null) {
+      final matches = rows.indexed
+          .where(
+            (entry) =>
+                entry.$2['ParentIndexNumber'] == nextUp['ParentIndexNumber'] &&
+                entry.$2['IndexNumber'] == nextUp['IndexNumber'],
+          )
+          .toList();
+      if (matches.length == 1) index = matches.single.$1;
+    }
+    if (index >= 0) {
+      final aligned = _resumeEpisode(nextUp, rows[index]);
+      final runtime = _episodeRuntimeTicks(nextUp['RunTimeTicks']);
+      if (runtime == null) {
+        aligned.remove('RunTimeTicks');
+      } else {
+        aligned['RunTimeTicks'] = runtime;
+      }
+      rows[index] = aligned;
+    }
+    return rows;
+  }
+
+  Future<List<Json>> _seriesEpisodeRows(String seriesId, {String? seasonId, String fields = _fields}) async {
+    final rows = await _all(
+      {'SeasonId': ?seasonId, 'Fields': fields, 'EnableUserData': true},
+      resource: 'episodes',
+      id: seriesId,
+    );
+    try {
+      _alignNextUp(rows, await _seriesNextUp(seriesId, includeRuntime: fields.split(',').contains('RunTimeTicks')));
+    } on EmbyViewFailure {
+      _check(); // An optional NextUp failure must not hide a readable season.
+    }
+    return rows..sort(_episodeOrder);
+  }
+
+  bool _inSeason(Json episode, Json season) =>
+      episode['SeasonId'] == season['Id'] ||
+      (season['IndexNumber'] != null && episode['ParentIndexNumber'] == season['IndexNumber']);
+
+  SeasonSummary _season(Json raw, Json series, List<Json> episodes) {
+    final count = episodes.length;
+    final user = raw['UserData'] as Map?;
+    final unplayed = integer(user?['UnplayedItemCount']);
+    // Prefer the same episode UserData used by the cards. Only fall back to
+    // a season aggregate when individual flags are absent and identity agrees.
+    final aliased = episodes.any(
+      (e) =>
+          (e['SeasonId'] != null && e['SeasonId'] != raw['Id']) ||
+          (e['SeriesId'] != null && raw['SeriesId'] != null && e['SeriesId'] != raw['SeriesId']),
+    );
+    final episodeFlags = episodes.any((e) => (e['UserData'] as Map?)?.containsKey('Played') == true);
+    final played = aliased || episodeFlags || (unplayed == null && user?['Played'] != true)
+        ? episodes.where((e) => (e['UserData'] as Map?)?['Played'] == true).length
+        : unplayed != null
+        ? count - unplayed
+        : count;
+    return SeasonSummary(
+      id: raw['Id'].toString(),
+      name: raw['Name'] as String? ?? '',
+      number: integer(raw['IndexNumber']),
+      total: count,
+      playedCount: played.clamp(0, count),
+      art: _mapper.image(raw, 'Primary') ?? _mapper.image(series, 'Primary'),
+    );
+  }
 
   @override
   Future<List<SeasonSummary>> seasons(String seriesId) async {
     final series = await _item(seriesId);
-    final rows = itemRecords(await _get('seasons', id: seriesId, params: {'Fields': _fields}))
+    final rows = itemRecords(await _get('seasons', id: seriesId, params: {'Fields': _fields, 'EnableUserData': true}))
       ..sort((a, b) => (integer(a['IndexNumber']) ?? 0).compareTo(integer(b['IndexNumber']) ?? 0));
-    final episodes = await _all({'Fields': 'SeasonId'}, resource: 'episodes', id: seriesId);
-    return [for (final s in rows) _season(s, series, episodes.where((e) => e['SeasonId'] == s['Id']).length)];
+    final episodes = await _seriesEpisodeRows(
+      seriesId,
+      fields: 'SeasonId,SeriesId,UserData',
+    );
+    return [for (final s in rows) _season(s, series, episodes.where((e) => _inSeason(e, s)).toList())];
   }
 
   @override
   Future<SeasonEpisodes> episodes(String seriesId, String seasonId) async {
     final series = await _item(seriesId);
-    final seasons = itemRecords(await _get('seasons', id: seriesId, params: {'Fields': _fields}));
+    final seasons = itemRecords(
+      await _get('seasons', id: seriesId, params: {'Fields': _fields, 'EnableUserData': true}),
+    );
     final season = seasons.where((s) => s['Id'] == seasonId).firstOrNull;
     if (season == null) {
       throw const EmbyViewFailure('这一季已不可用', code: 'season_missing');
     }
     await _prepareBackdrops([series]);
-    final rows = await _all({'SeasonId': seasonId, 'Fields': _fields}, resource: 'episodes', id: seriesId)
-      ..sort(_episodeOrder);
+    final rows = await _seriesEpisodeRows(seriesId, seasonId: seasonId);
     final cards = [
       for (final e in rows)
         EpisodeCard(
@@ -2366,11 +2574,8 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
           bitrateBps: _episodeBitrate(e),
         ),
     ];
-    return SeasonEpisodes(
-      season: _season(season, series, cards.length),
-      episodes: cards,
-      playedCount: cards.where((e) => e.played == true).length,
-    );
+    final summary = _season(season, series, rows);
+    return SeasonEpisodes(season: summary, episodes: cards, playedCount: summary.playedCount);
   }
 
   int? _episodeBitrate(Json item) {
@@ -2594,6 +2799,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
       for (final e in rows)
         ResumeCard(
           card: _card(series[e['SeriesId']] ?? e),
+          episode: e['Type'] == 'Episode' ? _card(e, parent: series[e['SeriesId']]) : null,
           target: _mapper.target(e),
           position: ticks((e['UserData'] as Map?)?['PlaybackPositionTicks']) ?? Duration.zero,
           duration: ticks(e['RunTimeTicks']),

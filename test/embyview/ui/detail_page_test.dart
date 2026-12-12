@@ -821,6 +821,34 @@ Widget _wrapDetail(
 }
 
 void main() {
+  testWidgets('episode resume fill has a nonzero height matching its track', (tester) async {
+    final h = _createHarness();
+    addTearDown(h.dispose);
+    final episode = _makeEpisode(
+      id: 'progress',
+      seriesId: 'series',
+      seasonId: 'season',
+      number: 1,
+      title: 'Episode',
+      overview: '',
+      duration: const Duration(minutes: 25),
+      resumePosition: const Duration(minutes: 12),
+    );
+    await tester.pumpWidget(_wrapDetail(
+      h,
+      child: Center(child: EvEpisodeCard(card: episode.card, episode: episode, width: 320)),
+    ));
+    await tester.pumpAndSettle();
+    final track = find.byKey(const Key('ev_episode_progress_progress'));
+    final fill = tester.widget<FractionallySizedBox>(
+      find.descendant(of: track, matching: find.byType(FractionallySizedBox)),
+    );
+    final fillSize = tester.getSize(find.byWidget(fill.child!));
+    expect(fillSize.height, greaterThan(0));
+    expect(fillSize.height, tester.getSize(track).height);
+    expect(fillSize.width, closeTo(tester.getSize(track).width * 12 / 25, 0.01));
+  });
+
   testWidgets('episode exit refreshes series detail and played state without resetting its page', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;

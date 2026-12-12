@@ -195,9 +195,12 @@ class ResumeCard {
     required this.target,
     required this.position,
     this.duration,
+    this.episode,
   });
 
   final MediaCard card;
+  /// Actual episode identity when [card] remains the series browse card.
+  final MediaCard? episode;
   final PlayTarget target;
   final Duration position;
   final Duration? duration;
@@ -748,6 +751,7 @@ class SeasonSummary {
     this.number,
     required this.total,
     this.art,
+    this.playedCount = 0,
   });
 
   final String id;
@@ -755,6 +759,7 @@ class SeasonSummary {
   final int? number;
   final int total;
   final ArtworkRef? art;
+  final int playedCount;
 }
 
 class EpisodeCard {
