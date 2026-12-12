@@ -12,6 +12,7 @@ import 'package:moonfin/embyview/ui/player/controls/ev_player_controls.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_popovers.dart';
 import 'package:moonfin/embyview/ui/player/ev_player_page.dart';
 import 'package:moonfin/embyview/ui/player/open/ev_player_opening.dart';
+import 'package:moonfin/embyview/ui/player/overlays/ev_pause_overlay.dart';
 
 final Uint8List _kPng1x1 = Uint8List.fromList(const [
   0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
@@ -374,6 +375,138 @@ void main() {
     expect(find.byKey(const Key('ev_opening_spec_dolbyAtmos')), findsOneWidget);
     expect(find.byType(ImageFiltered), findsNothing);
     expect(find.byType(BackdropFilter), findsNothing);
+  });
+
+  testWidgets('opening overlay and pause info card show identical spec badges and no full-width 7.1 fallback bar', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    const version = MediaVersion(
+      id: 'v-dovi',
+      name: '4K DoVi Atmos',
+      resolution: '4K',
+      width: 3840,
+      height: 1600,
+      videoRange: 'DOVI',
+      audioLabel: 'TrueHD 全景声 7.1',
+    );
+    const detail = MediaDetail(
+      card: MediaCard(
+        id: 'm-dovi',
+        kind: MediaKind.movie,
+        title: '蜘蛛侠：英雄远征',
+        year: 2019,
+        score: 7.4,
+        duration: Duration(minutes: 129),
+        quality: MediaQuality(
+          resolution: '4K',
+          videoRange: 'DOVI',
+          audioLabel: '7.1',
+        ),
+      ),
+      versions: [version],
+    );
+    final snap = PlaybackSnapshot(
+      generation: 1,
+      target: const PlayTarget(itemId: 'm-dovi', mediaSourceId: 'v-dovi'),
+      item: detail.card,
+      phase: PlaybackPhase.paused,
+      duration: const Duration(minutes: 129),
+      quality: const MediaQuality(
+        resolution: '4K',
+        videoRange: 'DOVI',
+        audioLabel: '7.1',
+      ),
+    );
+
+    // 1. Loading overlay with selected version
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(size: Size(1440, 900), devicePixelRatio: 1.0),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: EvThemeScope(
+            themeMode: ThemeMode.cinema,
+            child: EvPlayerOpeningOverlay(
+              snapshot: snap,
+              version: version,
+              uiFirstFrameLatency: null,
+              done: false,
+              holdVisible: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 1500));
+
+    expect(find.byKey(const Key('ev_spec_badge_uhd4k')), findsOneWidget);
+    expect(find.byKey(const Key('ev_spec_badge_dolbyVision')), findsOneWidget);
+    expect(find.byKey(const Key('ev_spec_badge_dolbyAtmos')), findsOneWidget);
+
+    // 2. Pause / info card with detail + same snapshot (snapshot audioLabel is only '7.1')
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(size: Size(1440, 900), devicePixelRatio: 1.0),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: EvThemeScope(
+            themeMode: ThemeMode.cinema,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                EvPauseOverlay(
+                  visible: true,
+                  snapshot: snap,
+                  detail: detail,
+                  isManualInfo: true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('ev_spec_badge_uhd4k')), findsOneWidget);
+    expect(find.byKey(const Key('ev_spec_badge_dolbyVision')), findsOneWidget);
+    expect(find.byKey(const Key('ev_spec_badge_dolbyAtmos')), findsOneWidget);
+    expect(find.text('7.1'), findsNothing);
+
+    // 3. EvNeutralSpecBadge hugs content width inside a Wrap
+    await tester.pumpWidget(
+      const MediaQuery(
+        data: MediaQueryData(size: Size(1440, 900), devicePixelRatio: 1.0),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: EvThemeScope(
+            themeMode: ThemeMode.cinema,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 600,
+                child: Wrap(
+                  children: [
+                    EvNeutralSpecBadge(
+                      key: Key('neutral_71'),
+                      label: '7.1',
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final neutralSize = tester.getSize(find.byKey(const Key('neutral_71')));
+    expect(neutralSize.width, lessThan(120));
   });
 
   testWidgets('speed popover includes 画面调整 and 播放统计 rows inside EvFocusFence', (tester) async {

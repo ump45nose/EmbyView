@@ -69,33 +69,6 @@ class EvPauseOverlay extends StatelessWidget {
     return logo == null && raw.isNotEmpty ? raw : null;
   }
 
-  Widget _neutralBadge(EvTheme theme, EvScale scale, String text) {
-    return Container(
-      height: scale.rem(1.375),
-      padding: EdgeInsets.symmetric(horizontal: scale.rem(0.4375)),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: const Color.fromRGBO(255, 255, 255, 0.08),
-        borderRadius: BorderRadius.circular(scale.rem(0.3125)),
-        border: Border.all(
-          color: const Color.fromRGBO(255, 255, 255, 0.22),
-          width: 1.25,
-        ),
-      ),
-      child: Text(
-        text,
-        maxLines: 1,
-        softWrap: false,
-        style: theme.bodyStyle(
-          scale.font(0.8125),
-          fontWeight: FontWeight.w700,
-          color: const Color.fromRGBO(255, 255, 255, 0.88),
-          height: 1.0,
-        ),
-      ),
-    );
-  }
-
   Widget _dot() => Container(
     width: 3,
     height: 3,
@@ -121,29 +94,17 @@ class EvPauseOverlay extends StatelessWidget {
         ? math.max(1, (dur.inSeconds / 60).round())
         : null;
     final rating = cardData?.rating?.trim();
-    final quality = snapshot.quality ?? cardData?.quality;
-    final specBadges = quality != null
-        ? mediaSpecBadges(quality)
-        : const <MediaSpecBadge>[];
-    final qRes = quality?.resolution?.trim();
-    final showResFallback =
-        qRes != null &&
-        qRes.isNotEmpty &&
-        !specBadges.contains(MediaSpecBadge.uhd4k);
-    final qAudio = quality?.audioLabel?.trim();
-    final showAudioFallback =
-        qAudio != null &&
-        qAudio.isNotEmpty &&
-        !specBadges.contains(MediaSpecBadge.dolbyAtmos);
+    final specBadges = playbackSpecBadges(
+      snapshot: snapshot,
+      detail: detail,
+    );
 
     final hasSpecMeta =
         (score != null && score > 0) ||
         year != null ||
         durMins != null ||
         (rating != null && rating.isNotEmpty) ||
-        specBadges.isNotEmpty ||
-        showResFallback ||
-        showAudioFallback;
+        specBadges.isNotEmpty;
 
     final cardContent = Column(
       mainAxisSize: MainAxisSize.min,
@@ -268,8 +229,6 @@ class EvPauseOverlay extends StatelessWidget {
                 ],
                 if (specBadges.isNotEmpty)
                   EvSpecBadgeRow(badges: specBadges, onDark: true),
-                if (showResFallback) _neutralBadge(theme, scale, qRes),
-                if (showAudioFallback) _neutralBadge(theme, scale, qAudio),
               ],
             ),
           ),

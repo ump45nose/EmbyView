@@ -103,6 +103,54 @@ class EvSpecBadge extends StatelessWidget {
   }
 }
 
+/// Neutral outlined spec pill (same height and shape as the 4K badge, width
+/// sized to content) for non-logo specs such as `1080p`, `DTS`, or `7.1`.
+class EvNeutralSpecBadge extends StatelessWidget {
+  const EvNeutralSpecBadge({
+    super.key,
+    required this.label,
+    this.onDark = true,
+    this.scaleFactor = 1.0,
+  });
+
+  final String label;
+  final bool onDark;
+  final double scaleFactor;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = EvTheme.of(context);
+    final s = EvScale.of(context);
+    final fill = onDark ? const Color.fromRGBO(255, 255, 255, 0.08) : t.fill;
+    final border = onDark ? const Color.fromRGBO(255, 255, 255, 0.22) : t.line;
+    final fg = onDark ? const Color.fromRGBO(255, 255, 255, 0.88) : t.ink2;
+
+    return Container(
+      height: s.rem(1.375) * scaleFactor,
+      padding: EdgeInsets.symmetric(horizontal: s.rem(0.4375) * scaleFactor),
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: BorderRadius.circular(s.rem(0.3125) * scaleFactor),
+        border: Border.all(color: border, width: 1.25),
+      ),
+      child: Center(
+        widthFactor: 1,
+        child: Text(
+          label,
+          maxLines: 1,
+          softWrap: false,
+          style: t.bodyStyle(
+            s.font(0.8125) * scaleFactor,
+            fontWeight: FontWeight.w700,
+            color: fg,
+            height: 1.0,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Renders an ordered row of [MediaSpecBadge] items.
 class EvSpecBadgeRow extends StatelessWidget {
   const EvSpecBadgeRow({

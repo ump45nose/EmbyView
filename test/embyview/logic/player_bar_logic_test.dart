@@ -475,4 +475,103 @@ void main() {
       isEmpty,
     );
   });
+
+  test('playbackSpecBadges yields identical sequence for loading and info card when Atmos is only on version', () {
+    const version = MediaVersion(
+      id: 'src-4k',
+      name: '4K DoVi',
+      resolution: '4K',
+      width: 3840,
+      height: 1600,
+      videoRange: 'Dolby Vision',
+      audioLabel: 'TrueHD 7.1',
+      streams: [
+        MediaStreamDetail(
+          type: MediaStreamType.audio,
+          index: 1,
+          codec: 'truehd',
+          profile: 'Dolby TrueHD + Atmos',
+          channelLayout: '7.1',
+          isDefault: true,
+        ),
+      ],
+    );
+    const detail = MediaDetail(
+      card: MediaCard(
+        id: 'm1',
+        kind: MediaKind.movie,
+        title: 'Spider-Man',
+        quality: MediaQuality(
+          resolution: '4K',
+          videoRange: 'DOVI',
+          audioLabel: '7.1',
+        ),
+      ),
+      versions: [version],
+    );
+    final snap = PlaybackSnapshot(
+      generation: 1,
+      target: const PlayTarget(itemId: 'm1', mediaSourceId: 'src-4k'),
+      item: detail.card,
+      phase: PlaybackPhase.paused,
+      quality: const MediaQuality(
+        resolution: '4K',
+        videoRange: 'DOVI',
+        audioLabel: '7.1',
+      ),
+    );
+
+    final forLoading = playbackSpecBadges(snapshot: snap, version: version);
+    final forInfoCard = playbackSpecBadges(snapshot: snap, detail: detail);
+    expect(forLoading, [
+      MediaSpecBadge.uhd4k,
+      MediaSpecBadge.dolbyVision,
+      MediaSpecBadge.dolbyAtmos,
+    ]);
+    expect(forInfoCard, equals(forLoading));
+  });
+
+  test('playbackSpecBadges never leaks 4K from card quality when a 1080p version is selected', () {
+    const v4k = MediaVersion(
+      id: 'src-4k',
+      name: '4K',
+      resolution: '4K',
+      videoRange: 'Dolby Vision',
+      audioLabel: 'TrueHD Atmos 7.1',
+    );
+    const v1080 = MediaVersion(
+      id: 'src-1080',
+      name: '1080p',
+      resolution: '1080p',
+      videoRange: 'SDR',
+      audioLabel: 'AAC 2.0',
+    );
+    const detail = MediaDetail(
+      card: MediaCard(
+        id: 'm2',
+        kind: MediaKind.movie,
+        title: 'Dual Version',
+        quality: MediaQuality(
+          resolution: '4K',
+          videoRange: 'Dolby Vision',
+          audioLabel: 'Atmos',
+        ),
+      ),
+      versions: [v4k, v1080],
+    );
+    final snap = PlaybackSnapshot(
+      generation: 1,
+      target: const PlayTarget(itemId: 'm2', mediaSourceId: 'src-1080'),
+      item: detail.card,
+      phase: PlaybackPhase.playing,
+      quality: const MediaQuality(
+        resolution: '1080p',
+        videoRange: 'SDR',
+        audioLabel: '2.0',
+      ),
+    );
+
+    expect(playbackSpecBadges(snapshot: snap, version: v1080), isEmpty);
+    expect(playbackSpecBadges(snapshot: snap, detail: detail), isEmpty);
+  });
 }

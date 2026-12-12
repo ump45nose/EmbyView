@@ -141,6 +141,7 @@ class EvPlayerOpeningOverlay extends StatefulWidget {
     required this.snapshot,
     this.art,
     this.version,
+    this.detail,
     this.specBadges,
     required this.uiFirstFrameLatency,
     required this.done,
@@ -156,6 +157,7 @@ class EvPlayerOpeningOverlay extends StatefulWidget {
   final PlaybackSnapshot snapshot;
   final CardArtwork? art;
   final MediaVersion? version;
+  final MediaDetail? detail;
   final List<MediaSpecBadge>? specBadges;
   final Duration? uiFirstFrameLatency;
   final bool done, holdVisible, autoTickRetry;
@@ -176,10 +178,11 @@ class _EvPlayerOpeningOverlayState extends State<EvPlayerOpeningOverlay>
 
   List<MediaSpecBadge> get _resolvedBadges {
     if (widget.specBadges != null) return widget.specBadges!;
-    if (widget.version != null) return loadingSpecBadges(widget.version!);
-    final q = widget.snapshot.quality ?? widget.snapshot.item?.quality;
-    if (q != null) return mediaSpecBadges(q);
-    return const [];
+    return playbackSpecBadges(
+      snapshot: widget.snapshot,
+      version: widget.version,
+      detail: widget.detail,
+    );
   }
 
   @override

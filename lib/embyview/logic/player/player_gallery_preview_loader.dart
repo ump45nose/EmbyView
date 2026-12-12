@@ -10,6 +10,7 @@ import '../../contracts/playback.dart';
 import '../../contracts/preferences.dart';
 import '../../contracts/services.dart';
 import '../../data/emby_media_data.dart';
+import '../shared/media_spec_badges.dart';
 
 /// Read-only live preview bundle for debug gallery snapshots (`EV_GALLERY=1`).
 ///
@@ -140,11 +141,25 @@ Future<PlayerGalleryPreviewBundle?> loadLivePlayerGalleryPreview({
 
     if (isMoviePeopleView || isDoviView) {
       final movies = <MediaCard>[
+        if (isDoviView) ...?home.uhdDolbyVision?.posters,
         ...?home.recentMovies?.items,
         for (final r in home.continueWatching)
           if (r.card.kind == MediaKind.movie) r.card,
       ];
+      if (isDoviView && home.uhdDolbyVision != null) {
+        try {
+          final listing = await liveData.openWall(home.uhdDolbyVision!.query);
+          final page = await listing.page(offset: 0, limit: 24);
+          final seen = {for (final m in movies) m.id};
+          for (final item in page.items) {
+            if (item.kind == MediaKind.movie && seen.add(item.id)) {
+              movies.add(item);
+            }
+          }
+        } catch (_) {}
+      }
       MediaCard? chosenMovie;
+      MediaDetail? chosenDetail;
       List<PersonCredit> movieCast = const [];
       for (final m in movies) {
         if (isDoviView) {
@@ -152,9 +167,25 @@ Future<PlayerGalleryPreviewBundle?> loadLivePlayerGalleryPreview({
           if (!vr.contains('dovi') && !vr.contains('dolby') && !vr.contains('杜比')) {
             continue;
           }
+          final det = await liveData.detail(m.id);
+          final hasAtmos = (det.versions.isNotEmpty &&
+                  loadingSpecBadges(det.versions.first)
+                      .contains(MediaSpecBadge.dolbyAtmos)) ||
+              (det.card.quality != null &&
+                  mediaSpecBadges(det.card.quality!)
+                      .contains(MediaSpecBadge.dolbyAtmos));
+          chosenMovie ??= m;
+          chosenDetail ??= det;
+          if (hasAtmos) {
+            chosenMovie = m;
+            chosenDetail = det;
+            movieCast = await liveData.people(m.id);
+            break;
+          }
+          continue;
         }
         final ppl = await liveData.people(m.id);
-        if (ppl.isNotEmpty || isDoviView) {
+        if (ppl.isNotEmpty) {
           chosenMovie = m;
           movieCast = ppl;
           break;
@@ -165,7 +196,10 @@ Future<PlayerGalleryPreviewBundle?> loadLivePlayerGalleryPreview({
         movieCast = await liveData.people(chosenMovie.id);
       }
       if (chosenMovie != null) {
-        final detail = await liveData.detail(chosenMovie.id);
+        final detail = chosenDetail ?? await liveData.detail(chosenMovie.id);
+        if (movieCast.isEmpty) {
+          movieCast = await liveData.people(chosenMovie.id);
+        }
         final chapters = await liveData.chapters(chosenMovie.id);
         final art = detail.card.art;
         ArtworkRef? pickStill(CardArtwork a) {
@@ -176,12 +210,8 @@ Future<PlayerGalleryPreviewBundle?> loadLivePlayerGalleryPreview({
         }
 
         final backdropRef = pickStill(art);
-        final doviQuality = MediaQuality(
-          origin: detail.card.quality?.origin ?? MediaOrigin.nasLocal,
-          resolution: detail.card.quality?.resolution ?? '4K',
-          videoRange: detail.card.quality?.videoRange ?? 'DOVI',
-          audioLabel: detail.card.quality?.audioLabel ?? 'TrueHD Atmos 7.1',
-        );
+        final resolvedQuality = detail.card.quality ??
+            (detail.versions.isNotEmpty ? detail.versions.first.toQuality() : null);
         final cardWithArt = MediaCard(
           id: detail.card.id,
           kind: MediaKind.movie,
@@ -192,7 +222,7 @@ Future<PlayerGalleryPreviewBundle?> loadLivePlayerGalleryPreview({
           duration: detail.card.duration ?? const Duration(minutes: 120),
           overview: detail.card.overview,
           genres: detail.card.genres,
-          quality: isDoviView ? doviQuality : (detail.card.quality ?? doviQuality),
+          quality: resolvedQuality,
           art: art,
         );
         final dur = cardWithArt.duration ?? const Duration(minutes: 120);
