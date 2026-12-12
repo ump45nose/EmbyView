@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
@@ -196,24 +197,12 @@ class _PhoneUsersPageState extends State<PhoneUsersPage> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Center(
-                      child: PhoneChip(
+                      child: PhoneButton(
                         key: const Key('ev_phone_users_switch_server_btn'),
                         label: state.serverName,
+                        icon: EvIcons.server,
+                        style: PhoneButtonStyle.secondary,
                         height: 44,
-                        glass: true,
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                        leading: EvIcon(
-                          EvIcons.server,
-                          size: 20,
-                          color: theme.ink,
-                          active: false,
-                        ),
-                        trailing: EvIcon(
-                          EvIcons.shuffle,
-                          size: 18,
-                          color: theme.ink,
-                          active: false,
-                        ),
                         onTap: state.busy ? null : widget.onSwitchServer,
                       ),
                     ),
@@ -264,11 +253,13 @@ class _PhoneUsersPageState extends State<PhoneUsersPage> {
               child: Row(
                 children: [
                   if (widget.onBack != null)
-                    PhoneIconButton(
+                    EvIconButton(
                       key: const Key('ev_phone_users_back_btn'),
                       icon: EvIcons.left,
+                      size: PhoneMetrics.iconBtnSize,
+                      iconSize: 22,
                       semanticLabel: '返回',
-                      onTap: state.busy ? null : widget.onBack,
+                      onPressed: state.busy ? null : widget.onBack,
                     )
                   else
                     const SizedBox(width: PhoneMetrics.iconBtnSize),
@@ -276,13 +267,14 @@ class _PhoneUsersPageState extends State<PhoneUsersPage> {
                   if (widget.onToggleManage != null &&
                       !state.loading &&
                       state.profiles.isNotEmpty)
-                    PhoneChip(
-                      key: const Key('ev_phone_users_manage_btn'),
-                      label: state.manageMode ? '完成' : '管理',
-                      selected: state.manageMode,
-                      glass: !state.manageMode,
-                      height: 40,
-                      onTap: state.busy ? null : widget.onToggleManage,
+                    withPhoneComponentScale(
+                      context,
+                      EvChip(
+                        key: const Key('ev_phone_users_manage_btn'),
+                        label: state.manageMode ? '完成' : '管理',
+                        selected: state.manageMode,
+                        onPressed: state.busy ? null : widget.onToggleManage,
+                      ),
                     ),
                 ],
               ),

@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
@@ -350,11 +351,13 @@ class PhoneAnkiSettingsPage extends StatelessWidget {
           Positioned(
             left: PhoneMetrics.topBarPaddingHorizontal,
             top: PhoneMetrics.topBarPaddingTop,
-            child: PhoneIconButton(
+            child: EvIconButton(
               key: const Key('ev_phone_anki_back'),
               icon: EvIcons.left,
+              size: PhoneMetrics.iconBtnSize,
+              iconSize: 22,
               semanticLabel: '返回',
-              onTap: onBack,
+              onPressed: onBack,
             ),
           ),
           const PhoneBottomFade(height: 60),

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
+import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
@@ -66,7 +67,6 @@ class PhonePersonPage extends StatelessWidget {
     this.onToggleSort,
     this.onTapWork,
     this.onRetry,
-    this.onSelectTab,
   });
 
   final PhonePersonState state;
@@ -75,7 +75,6 @@ class PhonePersonPage extends StatelessWidget {
   final VoidCallback? onToggleSort;
   final ValueChanged<MediaCard>? onTapWork;
   final VoidCallback? onRetry;
-  final ValueChanged<PhoneTab>? onSelectTab;
 
   @override
   Widget build(BuildContext context) {
@@ -100,10 +99,8 @@ class PhonePersonPage extends StatelessWidget {
     }
 
     return PhoneShellScaffold(
-      currentTab: PhoneTab.library,
-      onSelectTab: onSelectTab,
-      downloadBadge: state.downloadBadge,
-      bottomFadeHeight: (state.loading || state.showingError) ? 0 : 80,
+      showTabBar: false,
+      bottomFadeHeight: 0,
       body: body,
     );
   }
@@ -153,26 +150,23 @@ class _PersonContentBody extends StatelessWidget {
                       top: PhoneMetrics.topBarPaddingTop,
                       child: Row(
                         children: [
-                          PhoneIconButton(
+                          EvIconButton(
                             key: const Key('ev_phone_person_back'),
                             icon: EvIcons.left,
+                            size: PhoneMetrics.iconBtnSize,
+                            iconSize: 22,
                             semanticLabel: '返回',
-                            onTap: onBack,
+                            onPressed: onBack,
                           ),
                           const Spacer(),
                           if (state.sortLabel != null)
-                            PhoneChip(
-                              key: const Key('ev_phone_person_sort'),
-                              label: state.sortLabel!,
-                              leading: EvIcon(
-                                EvIcons.sort,
-                                size: 16,
-                                color: theme.ink,
-                                active: false,
+                            withPhoneComponentScale(
+                              context,
+                              EvChip(
+                                key: const Key('ev_phone_person_sort'),
+                                label: state.sortLabel!,
+                                onPressed: onToggleSort,
                               ),
-                              glass: true,
-                              height: 40,
-                              onTap: onToggleSort,
                             ),
                         ],
                       ),
@@ -248,12 +242,15 @@ class _PersonContentBody extends StatelessWidget {
                     separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (context, index) {
                       final chip = state.roleChips[index];
-                      return PhoneChip(
-                        key: Key('ev_phone_person_role_${chip.id}'),
-                        label: chip.label,
-                        count: chip.count,
-                        selected: chip.selected,
-                        onTap: () => onSelectRole?.call(chip.id),
+                      return withPhoneComponentScale(
+                        context,
+                        EvChip(
+                          key: Key('ev_phone_person_role_${chip.id}'),
+                          label: chip.label,
+                          count: chip.count,
+                          selected: chip.selected,
+                          onPressed: () => onSelectRole?.call(chip.id),
+                        ),
                       );
                     },
                   ),
@@ -325,10 +322,12 @@ class _PersonLoadingBody extends StatelessWidget {
         Positioned(
           left: PhoneMetrics.topBarPaddingHorizontal,
           top: PhoneMetrics.topBarPaddingTop,
-          child: PhoneIconButton(
+          child: EvIconButton(
             icon: EvIcons.left,
+            size: PhoneMetrics.iconBtnSize,
+            iconSize: 22,
             semanticLabel: '返回',
-            onTap: onBack,
+            onPressed: onBack,
           ),
         ),
         const Positioned(
@@ -406,10 +405,12 @@ class _PersonErrorBody extends StatelessWidget {
         Positioned(
           left: PhoneMetrics.topBarPaddingHorizontal,
           top: PhoneMetrics.topBarPaddingTop,
-          child: PhoneIconButton(
+          child: EvIconButton(
             icon: EvIcons.left,
+            size: PhoneMetrics.iconBtnSize,
+            iconSize: 22,
             semanticLabel: '返回',
-            onTap: onBack,
+            onPressed: onBack,
           ),
         ),
         Positioned(

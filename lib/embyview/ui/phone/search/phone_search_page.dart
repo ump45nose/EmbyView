@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
+import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
@@ -135,7 +136,7 @@ class PhoneSearchPage extends StatelessWidget {
     this.onPlayBestMatch,
     this.onLoadMore,
     this.onRetry,
-    this.onSelectTab,
+    this.onBack,
   });
 
   final PhoneSearchState state;
@@ -151,7 +152,7 @@ class PhoneSearchPage extends StatelessWidget {
   final ValueChanged<MediaCard>? onPlayBestMatch;
   final VoidCallback? onLoadMore;
   final VoidCallback? onRetry;
-  final ValueChanged<PhoneTab>? onSelectTab;
+  final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context) {
@@ -161,10 +162,8 @@ class PhoneSearchPage extends StatelessWidget {
         !state.showingEmpty &&
         state.hasAnyResults;
     return PhoneShellScaffold(
-      currentTab: PhoneTab.search,
-      onSelectTab: onSelectTab,
-      downloadBadge: state.downloadBadge,
-      bottomFadeHeight: showResults ? 80 : 0,
+      showTabBar: false,
+      bottomFadeHeight: 0,
       body: Stack(
         fit: StackFit.expand,
         children: [
@@ -201,6 +200,7 @@ class PhoneSearchPage extends StatelessWidget {
               query: state.query,
               controller: controller,
               focusNode: focusNode,
+              onBack: onBack,
               onSubmitted: onSubmitted,
               onClear: onClearQuery,
               onVoice: onVoiceSearch,
@@ -217,6 +217,7 @@ class _SearchBar extends StatelessWidget {
     required this.query,
     this.controller,
     this.focusNode,
+    this.onBack,
     this.onSubmitted,
     this.onClear,
     this.onVoice,
@@ -225,6 +226,7 @@ class _SearchBar extends StatelessWidget {
   final String query;
   final TextEditingController? controller;
   final FocusNode? focusNode;
+  final VoidCallback? onBack;
   final ValueChanged<String>? onSubmitted;
   final VoidCallback? onClear;
   final VoidCallback? onVoice;
@@ -235,6 +237,17 @@ class _SearchBar extends StatelessWidget {
     final isInteractive = controller != null && focusNode != null;
     return Row(
       children: [
+        if (onBack != null) ...[
+          EvIconButton(
+            key: const Key('ev_phone_search_back'),
+            icon: EvIcons.left,
+            size: PhoneMetrics.iconBtnSize,
+            iconSize: 22,
+            semanticLabel: '返回',
+            onPressed: onBack,
+          ),
+          const SizedBox(width: 10),
+        ],
         Expanded(
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -330,12 +343,12 @@ class _SearchBar extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 10),
-        PhoneIconButton(
+        EvIconButton(
           icon: EvIcons.mic,
           size: 52,
           iconSize: 22,
           semanticLabel: '语音输入',
-          onTap: onVoice,
+          onPressed: onVoice,
         ),
       ],
     );
@@ -376,10 +389,13 @@ class _SearchDefaultBody extends StatelessWidget {
                 runSpacing: 8,
                 children: [
                   for (final q in state.recentQueries)
-                    PhoneChip(
-                      key: Key('ev_phone_search_recent_$q'),
-                      label: q,
-                      onTap: () => onTapRecent?.call(q),
+                    withPhoneComponentScale(
+                      context,
+                      EvChip(
+                        key: Key('ev_phone_search_recent_$q'),
+                        label: q,
+                        onPressed: () => onTapRecent?.call(q),
+                      ),
                     ),
                 ],
               ),

@@ -295,6 +295,14 @@ EmbyViewRegistration _registerPhone(EmbyViewRegistration registration) {
   );
   registration.phoneRoutes.addAll([
     GoRoute(
+      path: 'home',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'zone',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
       path: 'wall',
       builder: (_, state) => phoneHost(state.uri.toString()),
     ),
@@ -312,6 +320,10 @@ EmbyViewRegistration _registerPhone(EmbyViewRegistration registration) {
     ),
     GoRoute(
       path: 'search',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'vocab',
       builder: (_, state) => phoneHost(state.uri.toString()),
     ),
     GoRoute(

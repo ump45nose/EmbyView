@@ -14,6 +14,7 @@ import '../../../logic/downloads/downloads_logic.dart';
 import '../../../logic/settings/settings_logic.dart';
 import '../../shell/ev_menu_channel.dart';
 import '../downloads/phone_downloads_mapping.dart';
+import '../shell/phone_shell.dart';
 import 'phone_anki_page.dart';
 import 'phone_settings_mapping.dart';
 import 'phone_settings_page.dart';
@@ -31,17 +32,16 @@ MobileNetworkPlaybackPolicy _fromUiPolicy(PhoneMobileNetPolicy policy) =>
       PhoneMobileNetPolicy.wifiOnly => MobileNetworkPlaybackPolicy.wifiOnly,
     };
 
-enum _PhoneSettingsSubpage {
+enum _PhoneSettingsLeafSubpage {
   defaultSubtitle,
   subtitleSources,
-  aiTranslation,
-  nasConnection,
   anki,
   learningMode,
 }
 
-/// Stateful wiring for [PhoneSettingsPage] and its subpages, driven by shared
-/// [SettingsLogic], [DownloadsLogic], and [AnkiPushService].
+/// Stateful wiring for [PhoneSettingsPage] ("我的" list) and its pushed section
+/// & leaf subpages, driven by shared [SettingsLogic], [DownloadsLogic], and
+/// [AnkiPushService].
 class PhoneSettingsView extends StatefulWidget {
   const PhoneSettingsView({
     super.key,
@@ -53,7 +53,9 @@ class PhoneSettingsView extends StatefulWidget {
     this.onPushAnkiNow,
     this.initialSection,
     this.onBack,
+    this.onOpenVocab,
     this.onSwitchUser,
+    this.onSignedOut,
     this.onOpenMobileNet,
     this.onOpenStorageLimit,
   });
@@ -66,7 +68,9 @@ class PhoneSettingsView extends StatefulWidget {
   final Future<void> Function()? onPushAnkiNow;
   final PhoneSettingsSection? initialSection;
   final VoidCallback? onBack;
+  final VoidCallback? onOpenVocab;
   final VoidCallback? onSwitchUser;
+  final VoidCallback? onSignedOut;
   final VoidCallback? onOpenMobileNet;
   final VoidCallback? onOpenStorageLimit;
 
@@ -77,7 +81,8 @@ class PhoneSettingsView extends StatefulWidget {
 class _PhoneSettingsViewState extends State<PhoneSettingsView> {
   late SettingsLogic _logic;
   late bool _ownsLogic;
-  _PhoneSettingsSubpage? _subpage;
+  PhoneSettingsSection? _section;
+  _PhoneSettingsLeafSubpage? _leaf;
   String? _localNotice;
   BackButtonDispatcher? _parentBackDispatcher;
   ChildBackButtonDispatcher? _backDispatcher;
@@ -86,6 +91,7 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
   @override
   void initState() {
     super.initState();
+    _section = widget.initialSection;
     _initLogic();
     InlineBackInterceptor.push(_handleInlineBack);
     _menuToken = EvMenuChannel.instance.registerHandler(
@@ -94,10 +100,21 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
     );
   }
 
+  bool get _hasInnerRoute => _leaf != null || _section != null;
+
   bool _handleInlineBack() {
     if (!mounted || ModalRoute.of(context)?.isCurrent == false) return false;
-    if (_subpage != null) {
-      _closeSubpage();
+    if (_leaf != null) {
+      _closeLeaf();
+      return true;
+    }
+    if (_section != null) {
+      // If launched directly into a section (e.g. from downloads gear), back exits settings.
+      if (widget.initialSection != null && widget.onBack != null) {
+        widget.onBack!();
+        return true;
+      }
+      _closeSection();
       return true;
     }
     final onBack = widget.onBack;
@@ -121,7 +138,7 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
       final child = parent.createChildBackButtonDispatcher();
       child.addCallback(_handleSystemBack);
       _backDispatcher = child;
-      if (_subpage != null) {
+      if (_hasInnerRoute) {
         child.takePriority();
       }
     }
@@ -139,10 +156,14 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
   }
 
   Future<bool> _handleSystemBack() {
-    if (!mounted || _subpage == null) {
+    if (!mounted || !_hasInnerRoute) {
       return SynchronousFuture<bool>(false);
     }
-    _closeSubpage();
+    if (_leaf != null) {
+      _closeLeaf();
+    } else {
+      _closeSection();
+    }
     return SynchronousFuture<bool>(true);
   }
 
@@ -182,21 +203,47 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
   DownloadsLogic? get _downloads =>
       widget.downloadsLogic ?? DownloadsLogic.current;
 
-  void _openSubpage(_PhoneSettingsSubpage page) {
+  void _openSection(PhoneSettingsSection section) {
     _logic.clearNotice();
     setState(() {
       _localNotice = null;
-      _subpage = page;
+      _section = section;
+      _leaf = null;
     });
     _backDispatcher?.takePriority();
   }
 
-  void _closeSubpage() {
+  void _closeSection() {
     _logic.clearNotice();
     setState(() {
       _localNotice = null;
-      _subpage = null;
+      _section = null;
+      _leaf = null;
     });
+  }
+
+  void _openLeaf(_PhoneSettingsLeafSubpage leaf) {
+    _logic.clearNotice();
+    setState(() {
+      _localNotice = null;
+      _leaf = leaf;
+    });
+    _backDispatcher?.takePriority();
+  }
+
+  void _closeLeaf() {
+    _logic.clearNotice();
+    setState(() {
+      _localNotice = null;
+      _leaf = null;
+    });
+  }
+
+  Future<void> _logout() async {
+    final ok = await _logic.signOut();
+    if (ok && mounted) {
+      widget.onSignedOut?.call();
+    }
   }
 
   Future<void> _requestAnkiPermission() async {
@@ -260,32 +307,28 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
     );
   }
 
-  Future<bool> _saveAiKey(String? value) {
-    final origin = _logic.state.translationOrigin;
-    return _logic.saveSecret(SecretKind.openAi, value, editingOrigin: origin);
-  }
-
   Widget _buildWithAnki(
     BuildContext context,
     SettingsState settings,
     DownloadsLogic? downloads,
     AnkiPushState anki,
   ) {
-    final subpage = _subpage;
-    if (subpage != null) {
-      return switch (subpage) {
-        _PhoneSettingsSubpage.defaultSubtitle => PhoneSubtitleLangSettingsPage(
-          autoMode: settings.prefs.subtitleAutoMode,
-          languages: settings.prefs.subtitleLanguages,
-          error: settings.error,
-          onBack: _closeSubpage,
-          onAutoModeChanged: (mode) => unawaited(
-            _logic.update((p) => p.copyWith(subtitleAutoMode: mode)),
+    final leaf = _leaf;
+    if (leaf != null) {
+      return switch (leaf) {
+        _PhoneSettingsLeafSubpage.defaultSubtitle =>
+          PhoneSubtitleLangSettingsPage(
+            autoMode: settings.prefs.subtitleAutoMode,
+            languages: settings.prefs.subtitleLanguages,
+            error: settings.error,
+            onBack: _closeLeaf,
+            onAutoModeChanged: (mode) => unawaited(
+              _logic.update((p) => p.copyWith(subtitleAutoMode: mode)),
+            ),
+            onLanguagesChanged: (langs) =>
+                unawaited(_logic.setLanguages(langs, subtitles: true)),
           ),
-          onLanguagesChanged: (langs) =>
-              unawaited(_logic.setLanguages(langs, subtitles: true)),
-        ),
-        _PhoneSettingsSubpage.subtitleSources =>
+        _PhoneSettingsLeafSubpage.subtitleSources =>
           PhoneSubtitleSourcesSettingsPage(
             enabledSources: settings.prefs.subtitleSources,
             assrtConfigured: settings.configuredSecrets.contains(
@@ -298,82 +341,40 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
             busy: settings.busy,
             notice: settings.notice,
             error: settings.error,
-            onBack: _closeSubpage,
+            onBack: _closeLeaf,
             onToggleSource: _toggleSubtitleSource,
             onSaveSecret: (kind, value) => _logic.saveSecret(kind, value),
           ),
-        _PhoneSettingsSubpage.aiTranslation => PhoneAiSettingsPage(
-          baseUrl: settings.prefs.translationBaseUrl,
-          model: settings.prefs.translationModel,
-          apiKeyConfigured: settings.configuredSecrets.contains(
-            SecretKind.openAi,
+        _PhoneSettingsLeafSubpage.anki => PhoneAnkiSettingsPage(
+            state: mapPhoneAnkiSettingsState(
+              availability: anki.availability,
+              pushedCount: anki.pushedCount,
+              pendingCount: anki.pendingCount,
+              lastError: anki.lastError,
+              pushing: anki.pushing,
+              syncStatus: settings.syncStatus,
+              totalVocabCount: widget.services.learning?.vocab
+                      .where((e) => e.deletedAt == null)
+                      .length ??
+                  0,
+              notice: _localNotice,
+            ),
+            onBack: _closeLeaf,
+            onRequestPermission: () => unawaited(_requestAnkiPermission()),
+            onPushNow: () => unawaited(_pushAnkiNow()),
+            onRetryPush: () => unawaited(_pushAnkiNow()),
+            onInstallAnki: () => unawaited(_openInstallAnki()),
           ),
-          loadingSecrets: settings.loadingSecrets,
-          saving: settings.savingTranslation || settings.busy,
-          notice: settings.notice,
-          error: settings.error,
-          onBack: _closeSubpage,
-          onSaveEndpoint: _logic.saveTranslation,
-          onSaveApiKey: _saveAiKey,
-        ),
-        _PhoneSettingsSubpage.nasConnection => PhoneNasSettingsPage(
-          state: mapPhoneNasSettingsState(
-            status: settings.mediaStatus,
-            verification: settings.verification,
-            verifiedItemTitle: settings.verifiedItemTitle,
-            busy: settings.busy,
-            notice: settings.notice,
+        _PhoneSettingsLeafSubpage.learningMode => PhoneLearningModeSettingsPage(
+            autoSaveWord: settings.prefs.learningAutoSaveWord,
+            focusTags: settings.prefs.learningFocusTags,
             error: settings.error,
+            onBack: _closeLeaf,
+            onToggleAutoSave: (v) => unawaited(
+              _logic.update((p) => p.copyWith(learningAutoSaveWord: v)),
+            ),
+            onToggleFocusTag: _toggleExamTag,
           ),
-          onBack: _closeSubpage,
-          onSave: ({
-            required host,
-            required share,
-            required embyRoot,
-            required directory,
-            username,
-            password,
-          }) => _logic.configureSmb(
-            host: host,
-            share: share,
-            embyRoot: embyRoot,
-            directory: directory,
-            username: username,
-            password: password,
-          ),
-          onVerify: () => _logic.verifyMediaFolder(),
-          onClear: _logic.clearSmb,
-        ),
-        _PhoneSettingsSubpage.anki => PhoneAnkiSettingsPage(
-          state: mapPhoneAnkiSettingsState(
-            availability: anki.availability,
-            pushedCount: anki.pushedCount,
-            pendingCount: anki.pendingCount,
-            lastError: anki.lastError,
-            pushing: anki.pushing,
-            syncStatus: settings.syncStatus,
-            totalVocabCount: widget.services.learning?.vocab
-                    .where((e) => e.deletedAt == null)
-                    .length ??
-                0,
-            notice: _localNotice,
-          ),
-          onBack: _closeSubpage,
-          onRequestPermission: () => unawaited(_requestAnkiPermission()),
-          onPushNow: () => unawaited(_pushAnkiNow()),
-          onRetryPush: () => unawaited(_pushAnkiNow()),
-          onInstallAnki: () => unawaited(_openInstallAnki()),
-        ),
-        _PhoneSettingsSubpage.learningMode => PhoneLearningModeSettingsPage(
-          autoSaveWord: settings.prefs.learningAutoSaveWord,
-          focusTags: settings.prefs.learningFocusTags,
-          error: settings.error,
-          onBack: _closeSubpage,
-          onToggleAutoSave: (v) => unawaited(
-            _logic.update((p) => p.copyWith(learningAutoSaveWord: v)),
-          ),
-          onToggleFocusTag: _toggleExamTag,
-        ),
       };
     }
 
@@ -386,10 +387,10 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
       mediaStatus: settings.mediaStatus,
       configuredSecrets: settings.configuredSecrets,
       loadingSecrets: settings.loadingSecrets,
-      hasMissingSecrets: settings.hasMissingSecrets,
       versionLabel: buildInfo.formattedVersion,
       upstreamLabel: '基于 ${buildInfo.upstreamBase}',
       logSizeLabel: settings.formattedLogSize,
+      tabBarMode: PhoneTabBarModeStore.current,
       exportingLogs: settings.exporting,
       verification: settings.verification,
       verifiedItemTitle: settings.verifiedItemTitle,
@@ -404,34 +405,84 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
       error: settings.error,
     );
 
+    final section = _section;
+    if (section != null) {
+      final sectionBack =
+          widget.initialSection != null && widget.onBack != null
+              ? widget.onBack
+              : _closeSection;
+      return switch (section) {
+        PhoneSettingsSection.look => PhoneAppearanceSettingsPage(
+            themeMode: state.themeMode,
+            tabBarMode: state.tabBarMode,
+            seriesSort: state.seriesSort,
+            onBack: sectionBack,
+            onThemeChanged: (mode) =>
+                unawaited(_logic.update((p) => p.copyWith(theme: mode))),
+            onTabBarModeChanged: (mode) =>
+                unawaited(PhoneTabBarModeStore.setMode(mode)),
+            onSeriesSortChanged: (sort) =>
+                unawaited(_logic.update((p) => p.copyWith(seriesSort: sort))),
+          ),
+        PhoneSettingsSection.playback => PhonePlaybackSettingsPage(
+            mobileNetSummary: state.mobileNetSummary,
+            skipIntro: state.skipIntro,
+            onBack: sectionBack,
+            onOpenMobileNet: widget.onOpenMobileNet,
+            onToggleSkipIntro: (enabled) =>
+                unawaited(_logic.setAutoSkipIntro(enabled)),
+          ),
+        PhoneSettingsSection.downloads => PhoneDownloadsSettingsPage(
+            autoDeleteWatched: state.autoDeleteWatched,
+            storageLimit: state.storageLimit,
+            wifiOnlyDownload: state.wifiOnlyDownload,
+            onBack: sectionBack,
+            onToggleAutoDelete: downloads == null
+                ? null
+                : (enabled) => unawaited(
+                      downloads.setRemoveWatchedHours(enabled ? 0 : -1),
+                    ),
+            onOpenStorageLimit: widget.onOpenStorageLimit,
+            onToggleWifiOnlyDownload: downloads == null
+                ? null
+                : (enabled) => unawaited(downloads.setWifiOnly(enabled)),
+          ),
+        PhoneSettingsSection.subtitles => PhoneSubtitlesHubSettingsPage(
+            defaultSubtitle: state.defaultSubtitle,
+            subtitleSourcesSummary: state.subtitleSourcesSummary,
+            onBack: sectionBack,
+            onOpenDefaultSubtitle: () =>
+                _openLeaf(_PhoneSettingsLeafSubpage.defaultSubtitle),
+            onOpenSubtitleSources: () =>
+                _openLeaf(_PhoneSettingsLeafSubpage.subtitleSources),
+          ),
+        PhoneSettingsSection.learning => PhoneLearningHubSettingsPage(
+            state: state,
+            onBack: sectionBack,
+            onOpenAnki: () => _openLeaf(_PhoneSettingsLeafSubpage.anki),
+            onOpenLearningMode: () =>
+                _openLeaf(_PhoneSettingsLeafSubpage.learningMode),
+          ),
+        PhoneSettingsSection.about => PhoneAboutSettingsPage(
+            versionLabel: state.versionLabel,
+            upstreamLabel: state.upstreamLabel,
+            logSizeLabel: state.logSizeLabel,
+            exportingLogs: state.exportingLogs,
+            notice: state.notice,
+            error: state.error,
+            onBack: sectionBack,
+            onExportLogs: () => unawaited(_logic.exportDiagnostics()),
+          ),
+      };
+    }
+
     return PhoneSettingsPage(
-      initialSection: widget.initialSection,
       state: state,
       onBack: widget.onBack,
+      onOpenVocab: widget.onOpenVocab,
       onSwitchUser: widget.onSwitchUser,
-      onThemeChanged: (mode) =>
-          unawaited(_logic.update((p) => p.copyWith(theme: mode))),
-      onOpenMobileNet: widget.onOpenMobileNet,
-      onToggleSkipIntro: (enabled) => unawaited(_logic.setAutoSkipIntro(enabled)),
-      onOpenDefaultSubtitle: () =>
-          _openSubpage(_PhoneSettingsSubpage.defaultSubtitle),
-      onToggleAutoDelete: downloads == null
-          ? null
-          : (enabled) => unawaited(
-              downloads.setRemoveWatchedHours(enabled ? 0 : -1),
-            ),
-      onOpenStorageLimit: widget.onOpenStorageLimit,
-      onToggleWifiOnlyDownload: downloads == null
-          ? null
-          : (enabled) => unawaited(downloads.setWifiOnly(enabled)),
-      onOpenAnki: () => _openSubpage(_PhoneSettingsSubpage.anki),
-      onOpenLearningMode: () =>
-          _openSubpage(_PhoneSettingsSubpage.learningMode),
-      onOpenSubtitleSources: () =>
-          _openSubpage(_PhoneSettingsSubpage.subtitleSources),
-      onOpenAi: () => _openSubpage(_PhoneSettingsSubpage.aiTranslation),
-      onOpenNas: () => _openSubpage(_PhoneSettingsSubpage.nasConnection),
-      onExportLogs: () => unawaited(_logic.exportDiagnostics()),
+      onOpenSection: _openSection,
+      onLogout: () => unawaited(_logout()),
     );
   }
 
@@ -440,13 +491,18 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
     final downloads = _downloads;
     final listenables = <Listenable>[
       _logic,
-      if (downloads != null) downloads,
+      PhoneTabBarModeStore.notifier,
+      ?downloads,
     ];
     return PopScope(
-      canPop: _subpage == null,
+      canPop: !_hasInnerRoute,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _subpage != null) {
-          _closeSubpage();
+        if (!didPop && _hasInnerRoute) {
+          if (_leaf != null) {
+            _closeLeaf();
+          } else {
+            _closeSection();
+          }
         }
       },
       child: ListenableBuilder(

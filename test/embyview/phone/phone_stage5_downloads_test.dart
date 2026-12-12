@@ -549,27 +549,26 @@ void main() {
     });
 
     testWidgets('离线时底栏只留下载可用，离线提示页可跳下载', (tester) async {
-      final selected = <PhoneTab>[];
+      final selected = <String>[];
       var wentDownloads = false;
       await tester.pumpWidget(
         _wrapPhone(
           PhoneOfflineNoticePage(
-            currentTab: PhoneTab.home,
-            onSelectTab: selected.add,
+            activeTabId: PhoneNavIds.home,
+            onSelectTabId: selected.add,
             onOpenDownloads: () => wentDownloads = true,
           ),
         ),
       );
 
       expect(find.text('当前处于离线模式'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('ev_phone_tab_library')));
-      await tester.tap(find.byKey(const Key('ev_phone_tab_search')));
+      await tester.tap(find.byKey(const Key('ev_phone_tab_home')));
       await tester.pump();
       expect(selected, isEmpty);
 
       await tester.tap(find.byKey(const Key('ev_phone_tab_downloads')));
       await tester.pump();
-      expect(selected, [PhoneTab.downloads]);
+      expect(selected, [PhoneNavIds.downloads]);
 
       await tester.tap(find.byKey(const Key('ev_phone_offline_go_downloads')));
       await tester.pump();
@@ -1004,32 +1003,24 @@ void main() {
       );
     });
 
-    testWidgets('设置页指定 initialSection=downloads 时自动滚到下载一节', (
+    testWidgets('下载设置分栏页展示看完自动删除、空间上限与只用 Wi-Fi 下载', (
       tester,
     ) async {
       await tester.pumpWidget(
         _wrapPhone(
-          const PhoneSettingsPage(
-            initialSection: PhoneSettingsSection.downloads,
-            state: PhoneSettingsState(
-              profileId: 'sfw',
-              profileName: 'EmbyView',
-              serverName: '已连接服务器',
-              mobileNetSummary: '原画',
-              defaultSubtitle: '中文',
-              storageLimit: '不限',
-            ),
+          const PhoneDownloadsSettingsPage(
+            autoDeleteWatched: true,
+            storageLimit: '不限',
+            wifiOnlyDownload: true,
           ),
           size: const Size(390, 620),
         ),
       );
       await tester.pumpAndSettle();
 
-      final scroll = tester.widget<SingleChildScrollView>(
-        find.byKey(const Key('ev_phone_settings_scroll')),
-      );
-      expect(scroll.controller!.offset, greaterThan(0));
       expect(find.byKey(const Key('ev_phone_settings_auto_delete')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_settings_storage_limit')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_settings_wifi_only')), findsOneWidget);
     });
 
     test('下载中列表按 正在下载 > 暂停 > 等 Wi-Fi > 排队中(入队先后) > 失败 排序', () {

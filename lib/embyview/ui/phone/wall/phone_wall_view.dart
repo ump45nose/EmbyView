@@ -7,7 +7,6 @@ import '../../../contracts/media.dart';
 import '../../../contracts/services.dart';
 import '../../../logic/wall/wall_logic.dart';
 import '../../icons/ev_icons.dart';
-import '../shell/phone_shell.dart';
 import 'phone_wall_mapping.dart';
 import 'phone_wall_page.dart';
 
@@ -24,10 +23,12 @@ class PhoneWallView extends StatefulWidget {
     this.canSwitchZone = false,
     this.availableZones = const [],
     this.selectedZoneId,
+    this.activeTabId,
+    this.showTopBar,
     this.onBack,
     this.onSelectZone,
     this.onOpenDetail,
-    this.onSelectTab,
+    this.onSelectTabId,
   });
 
   final EmbyViewServices services;
@@ -39,10 +40,12 @@ class PhoneWallView extends StatefulWidget {
   final bool canSwitchZone;
   final List<ZoneTile> availableZones;
   final String? selectedZoneId;
+  final String? activeTabId;
+  final bool? showTopBar;
   final VoidCallback? onBack;
   final ValueChanged<ZoneTile>? onSelectZone;
   final ValueChanged<String>? onOpenDetail;
-  final ValueChanged<PhoneTab>? onSelectTab;
+  final ValueChanged<String>? onSelectTabId;
 
   @override
   State<PhoneWallView> createState() => _PhoneWallViewState();
@@ -423,7 +426,9 @@ class _PhoneWallViewState extends State<PhoneWallView> {
             final hit = widget.availableZones.where((z) => z.id == zoneId).firstOrNull;
             if (hit != null) widget.onSelectZone?.call(hit);
           },
-          onSelectTab: widget.onSelectTab,
+          onSelectTabId: widget.onSelectTabId,
+          activeTabId: widget.activeTabId,
+          showTopBar: widget.showTopBar,
         );
       },
     );

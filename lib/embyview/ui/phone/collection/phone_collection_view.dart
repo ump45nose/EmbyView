@@ -7,7 +7,6 @@ import '../../../contracts/media.dart';
 import '../../../contracts/services.dart';
 import '../../../logic/collection/collection_logic.dart';
 import '../../../logic/downloads/downloads_logic.dart';
-import '../shell/phone_shell.dart';
 import 'phone_collection_mapping.dart';
 import 'phone_collection_page.dart';
 
@@ -20,7 +19,6 @@ class PhoneCollectionView extends StatefulWidget {
     this.onBack,
     this.onOpenDetail,
     this.onPlayTarget,
-    this.onSelectTab,
     this.downloadsLogic,
   });
 
@@ -30,7 +28,6 @@ class PhoneCollectionView extends StatefulWidget {
   final ValueChanged<String>? onOpenDetail;
   final Future<void> Function(PlayTarget target, {CardArtwork? art})?
       onPlayTarget;
-  final ValueChanged<PhoneTab>? onSelectTab;
   final DownloadsLogic? downloadsLogic;
 
   @override
@@ -142,7 +139,6 @@ class _PhoneCollectionViewState extends State<PhoneCollectionView> {
               widget.onOpenDetail?.call(card.seriesId ?? card.id),
           onPlayEntry: _playEntry,
           onRetry: () => unawaited(_logic.load()),
-          onSelectTab: widget.onSelectTab,
         );
       },
     );

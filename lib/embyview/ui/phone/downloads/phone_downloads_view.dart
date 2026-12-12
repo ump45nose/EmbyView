@@ -8,7 +8,6 @@ import '../../shell/ev_menu_channel.dart';
 import '../kit/phone_widgets.dart';
 import '../network/phone_mobile_network.dart';
 import '../network/phone_wifi_ask_sheet.dart';
-import '../shell/phone_shell.dart';
 import 'phone_downloads_mapping.dart';
 import 'phone_downloads_page.dart';
 
@@ -177,7 +176,7 @@ class PhoneDownloadsView extends StatefulWidget {
     this.onOpenSettings,
     this.onPlayTarget,
     this.onGoLibrary,
-    this.onSelectTab,
+    this.onSelectTabId,
   });
 
   final DownloadsLogic? logic;
@@ -188,7 +187,7 @@ class PhoneDownloadsView extends StatefulWidget {
   final Future<void> Function(PlayTarget target, {CardArtwork? art})?
       onPlayTarget;
   final VoidCallback? onGoLibrary;
-  final ValueChanged<PhoneTab>? onSelectTab;
+  final ValueChanged<String>? onSelectTabId;
 
   @override
   State<PhoneDownloadsView> createState() => _PhoneDownloadsViewState();
@@ -365,7 +364,7 @@ class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
         state: const PhoneDownloadsState(limitGb: 40),
         onOpenSettings: widget.onOpenSettings,
         onGoLibrary: widget.onGoLibrary,
-        onSelectTab: widget.onSelectTab,
+        onSelectTabId: widget.onSelectTabId,
       );
     }
 
@@ -444,7 +443,6 @@ class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
                 );
               },
               onDeleteEpisode: _requestDeleteEpisode,
-              onSelectTab: widget.onSelectTab,
               overlay: overlay,
             );
           }
@@ -482,7 +480,7 @@ class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
             },
             onDeleteDownloadedItem: (item) => _requestDeleteGroup(item, port),
             onGoLibrary: widget.onGoLibrary,
-            onSelectTab: widget.onSelectTab,
+            onSelectTabId: widget.onSelectTabId,
             overlay: overlay,
           );
         },

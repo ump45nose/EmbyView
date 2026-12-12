@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
+import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
@@ -149,7 +150,7 @@ class PhoneDownloadsPage extends StatelessWidget {
     this.onTapDownloadedItem,
     this.onDeleteDownloadedItem,
     this.onGoLibrary,
-    this.onSelectTab,
+    this.onSelectTabId,
     this.overlay,
   });
 
@@ -163,7 +164,7 @@ class PhoneDownloadsPage extends StatelessWidget {
   final ValueChanged<PhoneDownloadedItem>? onTapDownloadedItem;
   final ValueChanged<PhoneDownloadedItem>? onDeleteDownloadedItem;
   final VoidCallback? onGoLibrary;
-  final ValueChanged<PhoneTab>? onSelectTab;
+  final ValueChanged<String>? onSelectTabId;
   final Widget? overlay;
 
   Color _zoneColor(EvTheme theme, PhoneStorageZone zone) => switch (zone) {
@@ -176,11 +177,10 @@ class PhoneDownloadsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     return PhoneShellScaffold(
-      currentTab: PhoneTab.downloads,
-      onSelectTab: onSelectTab,
-      downloadBadge: 0,
+      activeTabId: PhoneNavIds.downloads,
+      onSelectTabId: onSelectTabId,
       offlineDim: state.offline,
-      bottomFadeHeight: state.isEmpty ? 0 : 80,
+      bottomFadeHeight: state.isEmpty ? 0 : 108,
       overlay: overlay,
       body: Stack(
         fit: StackFit.expand,
@@ -217,11 +217,13 @@ class PhoneDownloadsPage extends StatelessWidget {
                           Positioned(
                             right: PhoneMetrics.topBarPaddingHorizontal,
                             top: PhoneMetrics.topBarPaddingTop,
-                            child: PhoneIconButton(
+                            child: EvIconButton(
                               key: const Key('ev_phone_downloads_settings'),
                               icon: EvIcons.gear,
+                              size: PhoneMetrics.iconBtnSize,
+                              iconSize: 22,
                               semanticLabel: '下载设置',
-                              onTap: onOpenSettings,
+                              onPressed: onOpenSettings,
                             ),
                           ),
                         Positioned(
@@ -379,7 +381,6 @@ class PhoneDownloadedSeriesPage extends StatelessWidget {
     this.onBack,
     this.onTapEpisode,
     this.onDeleteEpisode,
-    this.onSelectTab,
     this.overlay,
   });
 
@@ -391,18 +392,15 @@ class PhoneDownloadedSeriesPage extends StatelessWidget {
   final VoidCallback? onBack;
   final ValueChanged<PhoneDownloadedEpisodeItem>? onTapEpisode;
   final ValueChanged<PhoneDownloadedEpisodeItem>? onDeleteEpisode;
-  final ValueChanged<PhoneTab>? onSelectTab;
   final Widget? overlay;
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     return PhoneShellScaffold(
-      currentTab: PhoneTab.downloads,
-      onSelectTab: onSelectTab,
-      downloadBadge: 0,
+      showTabBar: false,
       offlineDim: offline,
-      bottomFadeHeight: 80,
+      bottomFadeHeight: 0,
       overlay: overlay,
       body: Stack(
         fit: StackFit.expand,
@@ -422,11 +420,13 @@ class PhoneDownloadedSeriesPage extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      PhoneIconButton(
+                      EvIconButton(
                         key: const Key('ev_phone_dl_series_back'),
                         icon: EvIcons.left,
+                        size: PhoneMetrics.iconBtnSize,
+                        iconSize: 22,
                         semanticLabel: '返回',
-                        onTap: onBack,
+                        onPressed: onBack,
                       ),
                       if (offline) ...[
                         const SizedBox(width: 10),
@@ -945,36 +945,33 @@ class _DownloadTaskRow extends StatelessWidget {
             ),
             if (task.status == PhoneDownloadTaskStatus.active) ...[
               const SizedBox(width: 10),
-              PhoneIconButton(
+              EvIconButton(
                 key: Key('ev_phone_dl_pause_${task.id}'),
                 icon: EvIcons.pause,
                 size: 40,
                 iconSize: 18,
-                glass: false,
                 semanticLabel: '暂停',
-                onTap: onPause,
+                onPressed: onPause,
               ),
             ] else if (task.status == PhoneDownloadTaskStatus.paused) ...[
               const SizedBox(width: 10),
-              PhoneIconButton(
+              EvIconButton(
                 key: Key('ev_phone_dl_resume_${task.id}'),
                 icon: EvIcons.play,
                 size: 40,
                 iconSize: 18,
-                glass: false,
                 semanticLabel: '继续',
-                onTap: onResume,
+                onPressed: onResume,
               ),
             ] else if (task.status == PhoneDownloadTaskStatus.failed) ...[
               const SizedBox(width: 10),
-              PhoneIconButton(
+              EvIconButton(
                 key: Key('ev_phone_dl_retry_${task.id}'),
                 icon: EvIcons.refresh,
                 size: 40,
                 iconSize: 18,
-                glass: false,
                 semanticLabel: '重试',
-                onTap: onRetry,
+                onPressed: onRetry,
               ),
             ],
           ],
@@ -1210,11 +1207,13 @@ class _DownloadsEmptyBody extends StatelessWidget {
           Positioned(
             right: PhoneMetrics.topBarPaddingHorizontal,
             top: PhoneMetrics.topBarPaddingTop,
-            child: PhoneIconButton(
+            child: EvIconButton(
               key: const Key('ev_phone_downloads_settings'),
               icon: EvIcons.gear,
+              size: PhoneMetrics.iconBtnSize,
+              iconSize: 22,
               semanticLabel: '下载设置',
-              onTap: onOpenSettings,
+              onPressed: onOpenSettings,
             ),
           ),
         Positioned(

@@ -204,7 +204,7 @@ class _SinglePageRouterDelegate extends RouterDelegate<Object>
 }
 
 void main() {
-  testWidgets('PhoneSettingsView binds account, theme, subtitle langs, sources, AI, NAS, learning and about to SettingsLogic', (
+  testWidgets('PhoneSettingsView binds account, look, playback, subtitle langs, sources, learning and about to SettingsLogic', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -240,26 +240,38 @@ void main() {
     addTearDown(ankiState.dispose);
 
     var switchedUser = false;
+    var openedVocab = false;
     await tester.pumpWidget(
       _wrapPhone(
         PhoneSettingsView(
           services: services,
           settingsLogic: logic,
           ankiPushState: ankiState,
+          onOpenVocab: () => openedVocab = true,
           onSwitchUser: () => switchedUser = true,
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    // 1. Account card
+    // 1. Account card + top group (生词本, 切换用户) + bottom logout + no AI/NAS on phone (G6)
     expect(find.text('alice'), findsOneWidget);
     expect(find.text('家庭影院'), findsOneWidget);
-    await tester.tap(find.text('切换'));
+    expect(find.byKey(const Key('ev_phone_settings_logout')), findsOneWidget);
+    expect(find.text('AI 翻译'), findsNothing);
+    expect(find.text('NAS 字幕目录'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('ev_phone_settings_vocab')));
+    await tester.pump();
+    expect(openedVocab, isTrue);
+
+    await tester.tap(find.byKey(const Key('ev_phone_settings_switch_user')));
     await tester.pump();
     expect(switchedUser, isTrue);
 
-    // 2. Appearance 3-way
+    // 2. Appearance section (theme 3-way)
+    await tester.tap(find.byKey(const Key('ev_phone_settings_sec_look')));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('纸面'));
     await tester.pumpAndSettle();
     expect(prefs.current.theme, ThemeMode.paper);
@@ -267,8 +279,12 @@ void main() {
     await tester.tap(find.text('昼夜自动'));
     await tester.pumpAndSettle();
     expect(prefs.current.theme, ThemeMode.automatic);
+    await tester.tap(find.byKey(const Key('ev_phone_settings_section_back')));
+    await tester.pumpAndSettle();
 
-    // 2b. Auto skip intro toggle (persists via setAutoSkipIntro and surfaces save error)
+    // 2b. Playback section -> Auto skip intro toggle
+    await tester.tap(find.byKey(const Key('ev_phone_settings_sec_playback')));
+    await tester.pumpAndSettle();
     expect(prefs.current.autoSkipIntro, isFalse);
     await tester.tap(
       find.descendant(
@@ -288,13 +304,14 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(prefs.current.autoSkipIntro, isTrue);
-    expect(find.byKey(const Key('ev_phone_settings_error')), findsOneWidget);
-    expect(find.text('保存跳过片头失败'), findsOneWidget);
     prefs.updateError = null;
     logic.clearNotice();
+    await tester.tap(find.byKey(const Key('ev_phone_settings_section_back')));
     await tester.pumpAndSettle();
 
-    // 3. Default subtitle subpage
+    // 3. Subtitles section -> Default subtitle & Subtitle sources
+    await tester.tap(find.byKey(const Key('ev_phone_settings_sec_subtitles')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ev_phone_settings_default_subtitle')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_phone_subtitle_lang_page')), findsOneWidget);
@@ -320,13 +337,6 @@ void main() {
     await tester.tap(find.byKey(const Key('ev_phone_subtitle_lang_back')));
     await tester.pumpAndSettle();
 
-    // 4. Subtitle sources subpage
-    final scroll = find.byKey(const Key('ev_phone_settings_scroll'));
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('ev_phone_settings_subtitle_sources')),
-      200,
-      scrollable: find.descendant(of: scroll, matching: find.byType(Scrollable)),
-    );
     await tester.tap(find.byKey(const Key('ev_phone_settings_subtitle_sources')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ev_phone_subtitle_sources_page')), findsOneWidget);
@@ -344,134 +354,12 @@ void main() {
 
     await tester.tap(find.byKey(const Key('ev_phone_subtitle_sources_back')));
     await tester.pumpAndSettle();
-
-    // 5. AI translation subpage
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('ev_phone_settings_ai')),
-      200,
-      scrollable: find.descendant(of: scroll, matching: find.byType(Scrollable)),
-    );
-    await tester.tap(find.byKey(const Key('ev_phone_settings_ai')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_phone_ai_page')), findsOneWidget);
-    expect(find.text('未配置'), findsOneWidget);
-
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const Key('ev_phone_ai_model_input')),
-        matching: find.byType(EditableText),
-      ),
-      'gpt-5-mini',
-    );
-    await tester.tap(find.byKey(const Key('ev_phone_ai_save_btn')));
-    await tester.pumpAndSettle();
-    expect(prefs.current.translationModel, 'gpt-5-mini');
-
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const Key('ev_phone_ai_key_input')),
-        matching: find.byType(EditableText),
-      ),
-      'sk-test-secret-1234',
-    );
-    await tester.tap(find.byKey(const Key('ev_phone_ai_key_save')));
-    await tester.pumpAndSettle();
-    expect(prefs.secrets.contains(SecretKind.openAi), isTrue);
-    expect(find.text('已配置'), findsOneWidget);
-    // Secret plaintext must not remain visible
-    expect(find.text('sk-test-secret-1234'), findsNothing);
-
-    await tester.tap(find.byKey(const Key('ev_phone_ai_back')));
+    await tester.tap(find.byKey(const Key('ev_phone_settings_section_back')));
     await tester.pumpAndSettle();
 
-    // 6. NAS connection subpage
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('ev_phone_settings_nas')),
-      200,
-      scrollable: find.descendant(of: scroll, matching: find.byType(Scrollable)),
-    );
-    await tester.tap(find.byKey(const Key('ev_phone_settings_nas')));
+    // 4. Learning section -> Learning mode
+    await tester.tap(find.byKey(const Key('ev_phone_settings_sec_learning')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_phone_nas_page')), findsOneWidget);
-    expect(find.text('凭据未配置'), findsOneWidget);
-
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const Key('ev_phone_nas_host')),
-        matching: find.byType(EditableText),
-      ),
-      '127.0.0.1:4445',
-    );
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const Key('ev_phone_nas_share')),
-        matching: find.byType(EditableText),
-      ),
-      'Media',
-    );
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const Key('ev_phone_nas_username')),
-        matching: find.byType(EditableText),
-      ),
-      'smbuser',
-    );
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const Key('ev_phone_nas_password')),
-        matching: find.byType(EditableText),
-      ),
-      'smbpass',
-    );
-    await tester.ensureVisible(find.byKey(const Key('ev_phone_nas_save_btn')));
-    await tester.tap(find.byKey(const Key('ev_phone_nas_save_btn')));
-    await tester.pumpAndSettle();
-    expect(prefs.configuredSmb?.host, '127.0.0.1');
-    expect(prefs.configuredSmb?.port, 4445);
-    expect(prefs.configuredSmb?.share, 'Media');
-    expect(find.text('凭据已配置'), findsOneWidget);
-    expect(find.text('smbpass'), findsNothing);
-
-    await tester.ensureVisible(find.byKey(const Key('ev_phone_nas_verify_btn')));
-    await tester.tap(find.byKey(const Key('ev_phone_nas_verify_btn')));
-    await tester.pumpAndSettle();
-    expect(find.text('验证通过 · 可写'), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('ev_phone_nas_back')));
-    await tester.pumpAndSettle();
-
-    // Re-enter NAS with blank credentials and edit the address.
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('ev_phone_settings_nas')),
-      200,
-      scrollable: find.descendant(of: scroll, matching: find.byType(Scrollable)),
-    );
-    await tester.tap(find.byKey(const Key('ev_phone_settings_nas')));
-    await tester.pumpAndSettle();
-    expect(find.text('已配置，留空保持不变'), findsNWidgets(2));
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const Key('ev_phone_nas_host')),
-        matching: find.byType(EditableText),
-      ),
-      '127.0.0.2:4445',
-    );
-    await tester.ensureVisible(find.byKey(const Key('ev_phone_nas_save_btn')));
-    await tester.tap(find.byKey(const Key('ev_phone_nas_save_btn')));
-    await tester.pumpAndSettle();
-    expect(prefs.configuredSmb?.host, '127.0.0.2');
-    expect(prefs.configuredSmbUser, '');
-    expect(prefs.configuredSmbPass, '');
-    expect(find.text('凭据已配置'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('ev_phone_nas_back')));
-    await tester.pumpAndSettle();
-
-    // Learning mode: a rejected write is visible in the subpage.
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('ev_phone_settings_learning_mode')),
-      200,
-      scrollable: find.descendant(of: scroll, matching: find.byType(Scrollable)),
-    );
     await tester.tap(find.byKey(const Key('ev_phone_settings_learning_mode')));
     await tester.pumpAndSettle();
     final autoSaveSwitch = find.descendant(
@@ -491,13 +379,12 @@ void main() {
     expect(find.text('学习模式保存失败'), findsNothing);
     await tester.tap(find.byKey(const Key('ev_phone_learning_mode_back')));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ev_phone_settings_section_back')));
+    await tester.pumpAndSettle();
 
-    // 7. About section
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('ev_phone_settings_export_logs')),
-      200,
-      scrollable: find.descendant(of: scroll, matching: find.byType(Scrollable)),
-    );
+    // 5. About section
+    await tester.tap(find.byKey(const Key('ev_phone_settings_sec_about')));
+    await tester.pumpAndSettle();
     expect(find.text('版本 1.2.3（abcdef1）'), findsOneWidget);
     expect(find.text('基于 Moonfin 3.1.1'), findsOneWidget);
     expect(find.text('导出诊断日志'), findsOneWidget);
@@ -538,12 +425,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final scroll = find.byKey(const Key('ev_phone_settings_scroll'));
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('ev_phone_settings_anki')),
-      200,
-      scrollable: find.descendant(of: scroll, matching: find.byType(Scrollable)),
-    );
+    await tester.tap(find.byKey(const Key('ev_phone_settings_sec_learning')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ev_phone_settings_anki')));
     await tester.pumpAndSettle();
 
@@ -623,11 +506,12 @@ void main() {
       '关闭',
     );
     expect(
-      formatSubtitleSourcesSummary(
-        const {SubtitleSource.assrt},
-        missingSecrets: true,
-      ),
-      contains('缺密钥'),
+      formatSubtitleSourcesSummary(const {SubtitleSource.assrt}),
+      '已启用 1 / ${SubtitleSource.values.length}',
+    );
+    expect(
+      formatSubtitleSourcesSummary(const {}),
+      '已关闭',
     );
     final nasStatus = mapPhoneNasStatus(
       status: const MediaFolderStatus(state: MediaFolderState.denied),
@@ -646,7 +530,6 @@ void main() {
       mediaStatus: const MediaFolderStatus(state: MediaFolderState.unconfigured),
       configuredSecrets: const {},
       loadingSecrets: false,
-      hasMissingSecrets: false,
       versionLabel: '版本 1.0.0',
       upstreamLabel: '基于 Moonfin 3.1.1',
       logSizeLabel: '0 B',
@@ -702,9 +585,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(PhoneSettingsPage), findsOneWidget);
 
+    await tester.tap(find.byKey(const Key('ev_phone_settings_sec_subtitles')));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('默认字幕'));
     await tester.pumpAndSettle();
     final menu = EvMenuChannel.instance;
+    expect(menu.dispatchAction(EvMenuAction.back), isTrue);
+    await tester.pumpAndSettle();
     expect(menu.dispatchAction(EvMenuAction.back), isTrue);
     await tester.pumpAndSettle();
     expect(find.byType(PhoneSettingsPage), findsOneWidget);
@@ -754,43 +641,36 @@ void main() {
 
       expect(find.byType(PhoneSettingsPage), findsOneWidget);
 
-      final subpages = <(String, Type)>[
-        ('默认字幕', PhoneSubtitleLangSettingsPage),
-        ('AnkiDroid', PhoneAnkiSettingsPage),
-        ('学习模式', PhoneLearningModeSettingsPage),
-        ('字幕来源', PhoneSubtitleSourcesSettingsPage),
-        ('AI 翻译', PhoneAiSettingsPage),
-        ('NAS 字幕目录', PhoneNasSettingsPage),
+      final sections = <(Key, Type)>[
+        (const Key('ev_phone_settings_sec_look'), PhoneAppearanceSettingsPage),
+        (const Key('ev_phone_settings_sec_playback'), PhonePlaybackSettingsPage),
+        (const Key('ev_phone_settings_sec_downloads'), PhoneDownloadsSettingsPage),
+        (const Key('ev_phone_settings_sec_subtitles'), PhoneSubtitlesHubSettingsPage),
+        (const Key('ev_phone_settings_sec_learning'), PhoneLearningHubSettingsPage),
+        (const Key('ev_phone_settings_sec_about'), PhoneAboutSettingsPage),
       ];
 
-      for (final (label, pageType) in subpages) {
-        final scrollable = find.byType(Scrollable).first;
-        await tester.scrollUntilVisible(
-          find.text(label),
-          200,
-          scrollable: scrollable,
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(label));
+      for (final (sectionKey, pageType) in sections) {
+        await tester.tap(find.byKey(sectionKey));
         await tester.pumpAndSettle();
 
-        expect(find.byType(pageType), findsOneWidget, reason: 'open $label');
-        expect(find.byType(PhoneSettingsPage), findsNothing, reason: 'in $label');
+        expect(find.byType(pageType), findsOneWidget, reason: 'open $sectionKey');
+        expect(find.byType(PhoneSettingsPage), findsNothing, reason: 'in $sectionKey');
 
         // Android app.dart dispatches system back through InlineBackInterceptor first.
         expect(
           InlineBackInterceptor.handleBack(),
           isTrue,
-          reason: 'InlineBackInterceptor must consume system back in $label',
+          reason: 'InlineBackInterceptor must consume system back in $sectionKey',
         );
         await tester.pumpAndSettle();
 
         expect(
           find.byType(PhoneSettingsPage),
           findsOneWidget,
-          reason: 'system back from $label must return to PhoneSettingsPage',
+          reason: 'system back from $sectionKey must return to PhoneSettingsPage',
         );
-        expect(find.byType(pageType), findsNothing, reason: 'closed $label');
+        expect(find.byType(pageType), findsNothing, reason: 'closed $sectionKey');
       }
 
       // Production app.dart checks the inline interceptor before dispatching

@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
+import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
@@ -120,7 +121,9 @@ class PhoneHomePage extends StatelessWidget {
   const PhoneHomePage({
     super.key,
     required this.state,
-    this.onSelectTab,
+    this.activeTabId = PhoneNavIds.home,
+    this.showTopBar = true,
+    this.onSelectTabId,
     this.onSelectZone,
     this.onTapUser,
     this.onPlayHero,
@@ -137,7 +140,9 @@ class PhoneHomePage extends StatelessWidget {
   });
 
   final PhoneHomeState state;
-  final ValueChanged<PhoneTab>? onSelectTab;
+  final String activeTabId;
+  final bool showTopBar;
+  final ValueChanged<String>? onSelectTabId;
   final ValueChanged<String>? onSelectZone;
   final VoidCallback? onTapUser;
   final VoidCallback? onPlayHero;
@@ -160,21 +165,17 @@ class PhoneHomePage extends StatelessWidget {
     } else if (state.showingError) {
       content = _HomeErrorBody(
         state: state,
-        onTapUser: onTapUser,
         onRetry: onRetry,
         onOpenDownloads: onOpenDownloads,
       );
     } else if (state.emptyLibraries) {
       content = _HomeEmptyBody(
         state: state,
-        onTapUser: onTapUser,
         onSwitchUser: onSwitchUser,
       );
     } else {
       content = _HomeContentBody(
         state: state,
-        onSelectZone: onSelectZone,
-        onTapUser: onTapUser,
         onPlayHero: onPlayHero,
         onTapHero: onTapHero,
         onSelectHeroIndex: onSelectHeroIndex,
@@ -187,10 +188,10 @@ class PhoneHomePage extends StatelessWidget {
     }
 
     return PhoneShellScaffold(
-      currentTab: PhoneTab.home,
-      onSelectTab: onSelectTab,
-      downloadBadge: state.downloadBadge,
-      bottomFadeHeight: (state.loading || state.showingError || state.emptyLibraries) ? 0 : 90,
+      activeTabId: activeTabId,
+      onSelectTabId: onSelectTabId,
+      showTopBar: showTopBar,
+      bottomFadeHeight: (state.loading || state.showingError || state.emptyLibraries) ? 0 : 108,
       hasDarkTopBackdrop:
           !state.loading &&
           !state.showingError &&
@@ -204,8 +205,6 @@ class PhoneHomePage extends StatelessWidget {
 class _HomeContentBody extends StatelessWidget {
   const _HomeContentBody({
     required this.state,
-    this.onSelectZone,
-    this.onTapUser,
     this.onPlayHero,
     this.onTapHero,
     this.onSelectHeroIndex,
@@ -217,8 +216,6 @@ class _HomeContentBody extends StatelessWidget {
   });
 
   final PhoneHomeState state;
-  final ValueChanged<String>? onSelectZone;
-  final VoidCallback? onTapUser;
   final VoidCallback? onPlayHero;
   final VoidCallback? onTapHero;
   final ValueChanged<int>? onSelectHeroIndex;
@@ -294,61 +291,6 @@ class _HomeContentBody extends StatelessWidget {
                     ),
                   ),
                 ),
-                // Top bar: zone chips + avatar
-                Positioned(
-                  left: PhoneMetrics.topBarPaddingHorizontal,
-                  right: PhoneMetrics.topBarPaddingHorizontal,
-                  top: PhoneMetrics.topBarPaddingTop,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: ShaderMask(
-                          shaderCallback: (bounds) => const LinearGradient(
-                            stops: [0.0, 0.82, 1.0],
-                            colors: [
-                              Color(0xFFFFFFFF),
-                              Color(0xFFFFFFFF),
-                              Color(0x00FFFFFF),
-                            ],
-                          ).createShader(bounds),
-                          blendMode: BlendMode.dstIn,
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            physics: const BouncingScrollPhysics(),
-                            child: Row(
-                              children: [
-                                for (var i = 0; i < state.zones.length; i++) ...[
-                                  if (i > 0) const SizedBox(width: 8),
-                                  PhoneChip(
-                                    label: state.zones[i].label,
-                                    height: PhoneMetrics.topChipHeight,
-                                    glass: true,
-                                    selected: state.zones[i].id == state.selectedZoneId,
-                                    padding: const EdgeInsets.fromLTRB(10, 0, 14, 0),
-                                    leading: PhoneZoneIcon(
-                                      state.zones[i].icon,
-                                      size: 20,
-                                      color: state.zones[i].id == state.selectedZoneId
-                                          ? theme.bg
-                                          : theme.ink,
-                                    ),
-                                    onTap: () => onSelectZone?.call(state.zones[i].id),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      PhoneUserButton(
-                        profileId: state.profileId,
-                        size: 40,
-                        onTap: onTapUser,
-                      ),
-                    ],
-                  ),
-                ),
                 // Hero logo
                 if (hero != null)
                   Positioned(
@@ -414,12 +356,12 @@ class _HomeContentBody extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 12),
-                        PhoneIconButton(
+                        EvIconButton(
                           icon: hero.inWatchlist ? EvIcons.check : EvIcons.plus,
                           size: 48,
                           iconSize: 22,
-                          semanticLabel: '加入片单',
-                          onTap: onToggleHeroWatchlist,
+                          semanticLabel: '收藏',
+                          onPressed: onToggleHeroWatchlist,
                         ),
                       ],
                     ),
@@ -650,13 +592,11 @@ class _HomeLoadingBody extends StatelessWidget {
 class _HomeErrorBody extends StatelessWidget {
   const _HomeErrorBody({
     required this.state,
-    this.onTapUser,
     this.onRetry,
     this.onOpenDownloads,
   });
 
   final PhoneHomeState state;
-  final VoidCallback? onTapUser;
   final VoidCallback? onRetry;
   final VoidCallback? onOpenDownloads;
 
@@ -665,15 +605,6 @@ class _HomeErrorBody extends StatelessWidget {
     return Stack(
       children: [
         const PhoneAmbient(),
-        Positioned(
-          right: PhoneMetrics.topBarPaddingHorizontal,
-          top: PhoneMetrics.topBarPaddingTop,
-          child: PhoneUserButton(
-            profileId: state.profileId,
-            size: 40,
-            onTap: onTapUser,
-          ),
-        ),
         Positioned(
           left: 0,
           right: 0,
@@ -712,12 +643,10 @@ class _HomeErrorBody extends StatelessWidget {
 class _HomeEmptyBody extends StatelessWidget {
   const _HomeEmptyBody({
     required this.state,
-    this.onTapUser,
     this.onSwitchUser,
   });
 
   final PhoneHomeState state;
-  final VoidCallback? onTapUser;
   final VoidCallback? onSwitchUser;
 
   @override
@@ -725,15 +654,6 @@ class _HomeEmptyBody extends StatelessWidget {
     return Stack(
       children: [
         const PhoneAmbient(),
-        Positioned(
-          right: PhoneMetrics.topBarPaddingHorizontal,
-          top: PhoneMetrics.topBarPaddingTop,
-          child: PhoneUserButton(
-            profileId: state.profileId,
-            size: 40,
-            onTap: onTapUser,
-          ),
-        ),
         Positioned(
           left: 0,
           right: 0,

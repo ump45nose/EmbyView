@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
+import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
@@ -177,7 +178,6 @@ class PhoneDetailPage extends StatelessWidget {
     this.onWifiPlayAnyway,
     this.onWifiQueueDownload,
     this.onWifiCancel,
-    this.onSelectTab,
   });
 
   final PhoneDetailState state;
@@ -193,11 +193,9 @@ class PhoneDetailPage extends StatelessWidget {
   final VoidCallback? onWifiPlayAnyway;
   final VoidCallback? onWifiQueueDownload;
   final VoidCallback? onWifiCancel;
-  final ValueChanged<PhoneTab>? onSelectTab;
 
   @override
   Widget build(BuildContext context) {
-    final showTabBar = state.wifiAsk == null;
     final Widget body;
     if (state.loading) {
       body = _DetailLoadingBody(onBack: onBack);
@@ -231,11 +229,8 @@ class PhoneDetailPage extends StatelessWidget {
     }
 
     return PhoneShellScaffold(
-      currentTab: PhoneTab.library,
-      onSelectTab: onSelectTab,
-      downloadBadge: state.downloadBadge,
-      showTabBar: showTabBar,
-      bottomFadeHeight: (state.loading || state.showingError) ? 0 : (state.isMovie ? 70 : 80),
+      showTabBar: false,
+      bottomFadeHeight: 0,
       overlay: state.wifiAsk != null
           ? PhoneBottomSheetOverlay(
               onDismiss: onWifiCancel,
@@ -250,12 +245,7 @@ class PhoneDetailPage extends StatelessWidget {
           ? Positioned(
               left: 20,
               right: 20,
-              bottom: showTabBar
-                  ? PhoneMetrics.tabBarBottom +
-                      PhoneMetrics.tabItemHeight +
-                      PhoneMetrics.tabBarPadding * 2 +
-                      12
-                  : 20,
+              bottom: 24,
               child: Center(
                 child: PhoneGlass(
                   borderRadius: 20,
@@ -386,9 +376,9 @@ class _DetailSeriesBodyState extends State<_DetailSeriesBody> {
                         top: topBarTop,
                         child: Row(
                           children: [
-                            PhoneIconButton(icon: EvIcons.left, semanticLabel: '返回', onTap: widget.onBack),
+                            EvIconButton(icon: EvIcons.left, size: PhoneMetrics.iconBtnSize, iconSize: 22, semanticLabel: '返回', onPressed: widget.onBack),
                             const Spacer(),
-                            PhoneIconButton(icon: EvIcons.more, semanticLabel: '更多', onTap: widget.onMore),
+                            EvIconButton(icon: EvIcons.more, size: PhoneMetrics.iconBtnSize, iconSize: 22, semanticLabel: '更多', onPressed: widget.onMore),
                           ],
                         ),
                       ),
@@ -478,19 +468,14 @@ class _DetailSeriesBodyState extends State<_DetailSeriesBody> {
                       itemBuilder: (context, index) {
                         final s = state.seasons[index];
                         final selected = index == state.selectedSeasonIndex;
-                        return PhoneChip(
-                          label: s.label,
-                          count: s.progressText,
-                          selected: selected,
-                          trailing: s.completed
-                              ? EvIcon(
-                                  EvIcons.check,
-                                  size: 16,
-                                  color: selected ? theme.bg : theme.ink,
-                                  active: false,
-                                )
-                              : null,
-                          onTap: () => widget.onSelectSeason?.call(index),
+                        return withPhoneComponentScale(
+                          context,
+                          EvChip(
+                            label: s.completed ? '${s.label} ✓' : s.label,
+                            count: s.progressText,
+                            selected: selected,
+                            onPressed: () => widget.onSelectSeason?.call(index),
+                          ),
                         );
                       },
                     ),
@@ -639,9 +624,9 @@ class _DetailMovieBodyState extends State<_DetailMovieBody> {
                         top: topBarTop,
                         child: Row(
                           children: [
-                            PhoneIconButton(icon: EvIcons.left, semanticLabel: '返回', onTap: widget.onBack),
+                            EvIconButton(icon: EvIcons.left, size: PhoneMetrics.iconBtnSize, iconSize: 22, semanticLabel: '返回', onPressed: widget.onBack),
                             const Spacer(),
-                            PhoneIconButton(icon: EvIcons.more, semanticLabel: '更多', onTap: widget.onMore),
+                            EvIconButton(icon: EvIcons.more, size: PhoneMetrics.iconBtnSize, iconSize: 22, semanticLabel: '更多', onPressed: widget.onMore),
                           ],
                         ),
                       ),
@@ -1146,7 +1131,7 @@ class _DetailLoadingBody extends StatelessWidget {
         Positioned(
           left: PhoneMetrics.topBarPaddingHorizontal,
           top: PhoneMetrics.topBarPaddingTop,
-          child: PhoneIconButton(icon: EvIcons.left, semanticLabel: '返回', onTap: onBack),
+          child: EvIconButton(icon: EvIcons.left, size: PhoneMetrics.iconBtnSize, iconSize: 22, semanticLabel: '返回', onPressed: onBack),
         ),
         const Positioned(
           left: PhoneMetrics.pagePadding,
@@ -1235,7 +1220,7 @@ class _DetailErrorBody extends StatelessWidget {
         Positioned(
           left: PhoneMetrics.topBarPaddingHorizontal,
           top: PhoneMetrics.topBarPaddingTop,
-          child: PhoneIconButton(icon: EvIcons.left, semanticLabel: '返回', onTap: onBack),
+          child: EvIconButton(icon: EvIcons.left, size: PhoneMetrics.iconBtnSize, iconSize: 22, semanticLabel: '返回', onPressed: onBack),
         ),
         Positioned(
           left: 0,

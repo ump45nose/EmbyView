@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
+import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
@@ -221,7 +222,9 @@ class PhoneWallPage extends StatelessWidget {
     this.onApplyFilter,
     this.onDismissZoneSheet,
     this.onSelectZoneOption,
-    this.onSelectTab,
+    this.onSelectTabId,
+    this.activeTabId,
+    this.showTopBar,
   });
 
   final PhoneWallState state;
@@ -247,13 +250,17 @@ class PhoneWallPage extends StatelessWidget {
   final VoidCallback? onApplyFilter;
   final VoidCallback? onDismissZoneSheet;
   final ValueChanged<String>? onSelectZoneOption;
-  final ValueChanged<PhoneTab>? onSelectTab;
+  final ValueChanged<String>? onSelectTabId;
+  final String? activeTabId;
+  final bool? showTopBar;
 
   static const _letters = 'ABCDEFGHJKLMNOPQRSTWXYZ#';
 
   @override
   Widget build(BuildContext context) {
-    final showTabBar = !state.hasOverlay;
+    final isTopLevel = !state.showBack;
+    final showTabBar = isTopLevel && !state.hasOverlay;
+    final resolvedShowTopBar = showTopBar ?? isTopLevel;
     final hasGrid = !state.loading && !state.showingError && !state.showingEmpty;
 
     Widget? overlay;
@@ -283,11 +290,11 @@ class PhoneWallPage extends StatelessWidget {
     }
 
     return PhoneShellScaffold(
-      currentTab: PhoneTab.library,
-      onSelectTab: onSelectTab,
-      downloadBadge: state.downloadBadge,
+      activeTabId: activeTabId,
+      onSelectTabId: onSelectTabId,
       showTabBar: showTabBar,
-      bottomFadeHeight: hasGrid ? 70 : 0,
+      showTopBar: resolvedShowTopBar,
+      bottomFadeHeight: (showTabBar && hasGrid) ? 108 : 0,
       overlay: overlay,
       body: Stack(
         fit: StackFit.expand,
@@ -326,21 +333,14 @@ class PhoneWallPage extends StatelessWidget {
                 separatorBuilder: (_, _) => const SizedBox(width: 8),
                 itemBuilder: (context, index) {
                   final chip = state.chips[index];
-                  return PhoneChip(
-                    label: chip.label,
-                    count: chip.count,
-                    selected: chip.selected,
-                    trailing: chip.removable
-                        ? EvIcon(
-                            EvIcons.x,
-                            size: 16,
-                            color: chip.selected
-                                ? EvTheme.of(context).bg
-                                : EvTheme.of(context).ink,
-                            active: false,
-                          )
-                        : null,
-                    onTap: () => onSelectChip?.call(chip.id),
+                  return withPhoneComponentScale(
+                    context,
+                    EvChip(
+                      label: chip.removable ? '${chip.label} ×' : chip.label,
+                      count: chip.count,
+                      selected: chip.selected,
+                      onPressed: () => onSelectChip?.call(chip.id),
+                    ),
                   );
                 },
               ),
@@ -584,45 +584,75 @@ class _WallHeader extends StatelessWidget {
 
     return Stack(
       children: [
-        Positioned(
-          left: PhoneMetrics.topBarPaddingHorizontal,
-          right: PhoneMetrics.topBarPaddingHorizontal,
-          top: PhoneMetrics.topBarPaddingTop,
-          child: Row(
-            children: [
-              if (state.showBack)
-                PhoneIconButton(
+        if (state.showBack)
+          Positioned(
+            left: PhoneMetrics.topBarPaddingHorizontal,
+            right: PhoneMetrics.topBarPaddingHorizontal,
+            top: PhoneMetrics.topBarPaddingTop,
+            child: Row(
+              children: [
+                EvIconButton(
                   icon: EvIcons.left,
+                  size: PhoneMetrics.iconBtnSize,
+                  iconSize: 22,
                   semanticLabel: '返回',
-                  onTap: onBack,
+                  onPressed: onBack,
                 ),
-              const Spacer(),
-              PhoneIconButton(
-                icon: EvIcons.sortud,
-                semanticLabel: '排序',
-                onTap: onOpenSort,
-              ),
-              const SizedBox(width: 10),
-              PhoneIconButton(
-                icon: EvIcons.funnel,
-                semanticLabel: '筛选',
-                onTap: onOpenFilter,
-              ),
-            ],
+                const Spacer(),
+                EvIconButton(
+                  icon: EvIcons.sortud,
+                  size: PhoneMetrics.iconBtnSize,
+                  iconSize: 22,
+                  semanticLabel: '排序',
+                  onPressed: onOpenSort,
+                ),
+                const SizedBox(width: 10),
+                EvIconButton(
+                  icon: EvIcons.funnel,
+                  size: PhoneMetrics.iconBtnSize,
+                  iconSize: 22,
+                  semanticLabel: '筛选',
+                  onPressed: onOpenFilter,
+                ),
+              ],
+            ),
           ),
-        ),
         Positioned(
           left: PhoneMetrics.pagePadding,
           right: PhoneMetrics.pagePadding,
-          top: 98,
-          child: state.canSwitchZone
-              ? GestureDetector(
-                  key: const Key('ev_phone_wall_zone_trigger'),
-                  behavior: HitTestBehavior.opaque,
-                  onTap: onTapTitle,
-                  child: titleRow,
-                )
-              : titleRow,
+          top: state.showBack ? 98 : 106,
+          child: Row(
+            children: [
+              Expanded(
+                child: state.canSwitchZone
+                    ? GestureDetector(
+                        key: const Key('ev_phone_wall_zone_trigger'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: onTapTitle,
+                        child: titleRow,
+                      )
+                    : titleRow,
+              ),
+              if (!state.showBack) ...[
+                const SizedBox(width: 10),
+                EvIconButton(
+                  icon: EvIcons.sortud,
+                  size: 40,
+                  iconSize: 20,
+                  semanticLabel: '排序',
+                  onPressed: onOpenSort,
+                ),
+                const SizedBox(width: 8),
+                EvIconButton(
+                  icon: EvIcons.funnel,
+                  size: 40,
+                  iconSize: 20,
+                  semanticLabel: '筛选',
+                  onPressed: onOpenFilter,
+                ),
+              ],
+            ],
+          ),
         ),
       ],
     );
@@ -797,12 +827,12 @@ class _WallFilterSheetContent extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 10),
-            PhoneIconButton(
+            EvIconButton(
               icon: sheet.descending ? EvIcons.down : EvIcons.arrowUp,
+              size: PhoneMetrics.iconBtnSize,
               iconSize: 20,
-              glass: false,
               semanticLabel: sheet.descending ? '倒序' : '正序',
-              onTap: onToggleSortOrder,
+              onPressed: onToggleSortOrder,
             ),
           ],
         ),
@@ -819,10 +849,13 @@ class _WallFilterSheetContent extends StatelessWidget {
               (WatchFilter.played, '看过'),
               (WatchFilter.favorite, '收藏'),
             ])
-              PhoneChip(
-                label: label,
-                selected: sheet.watchFilter == wf,
-                onTap: () => onSelectWatchFilter?.call(wf),
+              withPhoneComponentScale(
+                context,
+                EvChip(
+                  label: label,
+                  selected: sheet.watchFilter == wf,
+                  onPressed: () => onSelectWatchFilter?.call(wf),
+                ),
               ),
           ],
         ),
@@ -835,11 +868,14 @@ class _WallFilterSheetContent extends StatelessWidget {
             runSpacing: 8,
             children: [
               for (final genre in sheet.genres.take(12))
-                PhoneChip(
-                  label: genre.label,
-                  selected: sheet.selectedGenreId == genre.id,
-                  onTap: () => onSelectGenre?.call(
-                    sheet.selectedGenreId == genre.id ? null : genre.id,
+                withPhoneComponentScale(
+                  context,
+                  EvChip(
+                    label: genre.label,
+                    selected: sheet.selectedGenreId == genre.id,
+                    onPressed: () => onSelectGenre?.call(
+                      sheet.selectedGenreId == genre.id ? null : genre.id,
+                    ),
                   ),
                 ),
             ],
@@ -854,11 +890,14 @@ class _WallFilterSheetContent extends StatelessWidget {
             runSpacing: 8,
             children: [
               for (final decade in sheet.decades)
-                PhoneChip(
-                  label: decade.label,
-                  selected: sheet.selectedDecadeId == decade.id,
-                  onTap: () => onSelectDecade?.call(
-                    sheet.selectedDecadeId == decade.id ? null : decade.id,
+                withPhoneComponentScale(
+                  context,
+                  EvChip(
+                    label: decade.label,
+                    selected: sheet.selectedDecadeId == decade.id,
+                    onPressed: () => onSelectDecade?.call(
+                      sheet.selectedDecadeId == decade.id ? null : decade.id,
+                    ),
                   ),
                 ),
             ],

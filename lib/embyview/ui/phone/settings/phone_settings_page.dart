@@ -1,6 +1,8 @@
 import 'package:flutter/widgets.dart';
 
+import '../../../contracts/media.dart';
 import '../../../contracts/preferences.dart';
+import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
@@ -10,10 +12,17 @@ import 'phone_settings_subpages.dart';
 
 enum PhoneMobileNetPolicy { original, wifiOnly }
 
-/// Optional anchor section that [PhoneSettingsPage] can scroll to on open.
-enum PhoneSettingsSection { top, downloads }
+/// Top-level sections pushed from the phone settings ("我的") list.
+enum PhoneSettingsSection {
+  look,
+  playback,
+  downloads,
+  subtitles,
+  learning,
+  about,
+}
 
-/// Immutable state for [PhoneSettingsPage].
+/// Immutable state for [PhoneSettingsPage] and its section subpages.
 @immutable
 class PhoneSettingsState {
   const PhoneSettingsState({
@@ -21,6 +30,8 @@ class PhoneSettingsState {
     this.profileName = '',
     this.serverName = '',
     this.themeMode = ThemeMode.cinema,
+    this.tabBarMode = PhoneTabBarMode.iconAndText,
+    this.seriesSort = ShelfSort.added,
     this.mobileNetSummary = '',
     this.skipIntro = false,
     this.defaultSubtitle = '',
@@ -33,10 +44,6 @@ class PhoneSettingsState {
     this.ankiTone,
     this.learningModeSummary = '',
     this.subtitleSourcesSummary = '',
-    this.subtitleSourcesWarning = false,
-    this.aiSummary = '',
-    this.nasSummary = '',
-    this.nasTone = PhoneSettingsStatusTone.warn,
     this.versionLabel = '',
     this.upstreamLabel = '',
     this.logSizeLabel = '',
@@ -49,6 +56,8 @@ class PhoneSettingsState {
   final String profileName;
   final String serverName;
   final ThemeMode themeMode;
+  final PhoneTabBarMode tabBarMode;
+  final ShelfSort seriesSort;
   final String mobileNetSummary;
   final bool skipIntro;
   final String defaultSubtitle;
@@ -61,10 +70,6 @@ class PhoneSettingsState {
   final PhoneSettingsStatusTone? ankiTone;
   final String learningModeSummary;
   final String subtitleSourcesSummary;
-  final bool subtitleSourcesWarning;
-  final String aiSummary;
-  final String nasSummary;
-  final PhoneSettingsStatusTone nasTone;
   final String versionLabel;
   final String upstreamLabel;
   final String logSizeLabel;
@@ -73,93 +78,35 @@ class PhoneSettingsState {
   final String? error;
 }
 
-/// Phone main settings page (both cinema and paper themes).
-class PhoneSettingsPage extends StatefulWidget {
+/// Phone "我的" / Settings root list page (Navigation v3):
+/// - User header card
+/// - Top group: 生词本, 切换用户
+/// - Section list (no active row highlight; tapping a row pushes a full page)
+/// - Bottom separate group: 退出登录
+class PhoneSettingsPage extends StatelessWidget {
   const PhoneSettingsPage({
     super.key,
     required this.state,
-    this.initialSection,
     this.onBack,
+    this.onOpenVocab,
     this.onSwitchUser,
-    this.onThemeChanged,
-    this.onOpenMobileNet,
-    this.onToggleSkipIntro,
-    this.onOpenDefaultSubtitle,
-    this.onToggleAutoDelete,
-    this.onOpenStorageLimit,
-    this.onToggleWifiOnlyDownload,
-    this.onOpenAnki,
-    this.onOpenLearningMode,
-    this.onOpenSubtitleSources,
-    this.onOpenAi,
-    this.onOpenNas,
-    this.onExportLogs,
+    this.onOpenSection,
+    this.onLogout,
   });
 
   final PhoneSettingsState state;
-  final PhoneSettingsSection? initialSection;
   final VoidCallback? onBack;
+  final VoidCallback? onOpenVocab;
   final VoidCallback? onSwitchUser;
-  final ValueChanged<ThemeMode>? onThemeChanged;
-  final VoidCallback? onOpenMobileNet;
-  final ValueChanged<bool>? onToggleSkipIntro;
-  final VoidCallback? onOpenDefaultSubtitle;
-  final ValueChanged<bool>? onToggleAutoDelete;
-  final VoidCallback? onOpenStorageLimit;
-  final ValueChanged<bool>? onToggleWifiOnlyDownload;
-  final VoidCallback? onOpenAnki;
-  final VoidCallback? onOpenLearningMode;
-  final VoidCallback? onOpenSubtitleSources;
-  final VoidCallback? onOpenAi;
-  final VoidCallback? onOpenNas;
-  final VoidCallback? onExportLogs;
-
-  @override
-  State<PhoneSettingsPage> createState() => _PhoneSettingsPageState();
-}
-
-class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
-  final _scrollController = ScrollController();
-  final _downloadsHeaderKey = GlobalKey();
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.initialSection == PhoneSettingsSection.downloads) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToDownloads());
-    }
-  }
-
-  @override
-  void didUpdateWidget(PhoneSettingsPage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialSection != widget.initialSection &&
-        widget.initialSection == PhoneSettingsSection.downloads) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToDownloads());
-    }
-  }
-
-  @override
-  void dispose() {
-    _scrollController.dispose();
-    super.dispose();
-  }
-
-  void _scrollToDownloads() {
-    if (!mounted) return;
-    final ctx = _downloadsHeaderKey.currentContext;
-    if (ctx == null) return;
-    Scrollable.ensureVisible(
-      ctx,
-      alignment: 0.08,
-      duration: Duration.zero,
-    );
-  }
+  final ValueChanged<PhoneSettingsSection>? onOpenSection;
+  final VoidCallback? onLogout;
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
-    final state = widget.state;
+    final topInset = MediaQuery.paddingOf(context).top;
+    final backTop = topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop;
+
     return PhoneSystemUiRegion(
       child: ColoredBox(
         color: theme.bg,
@@ -169,40 +116,18 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
             const PhoneAmbient(),
             SingleChildScrollView(
               key: const Key('ev_phone_settings_scroll'),
-            controller: _scrollController,
-            padding: const EdgeInsets.only(bottom: 72),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(
-                  height: 152,
-                  child: Stack(
+              padding: EdgeInsets.fromLTRB(0, backTop + 60, 0, 72),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // User card
+                  PhoneListCard(
                     children: [
-                      Positioned(
-                        left: PhoneMetrics.topBarPaddingHorizontal,
-                        top: PhoneMetrics.topBarPaddingTop,
-                        child: PhoneIconButton(
-                          icon: EvIcons.left,
-                          semanticLabel: '返回',
-                          onTap: widget.onBack,
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
                         ),
-                      ),
-                      Positioned(
-                        left: PhoneMetrics.pagePadding,
-                        top: 98,
-                        child: Text('设置', style: PhoneText.title(theme)),
-                      ),
-                    ],
-                  ),
-                ),
-                // Account card
-                PhoneListCard(
-                  children: [
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: widget.onSwitchUser,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                         child: Row(
                           children: [
                             PhoneAvatar(
@@ -217,299 +142,190 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
                                 children: [
                                   Text(
                                     state.profileName,
-                                    style: PhoneText.body(theme, size: 18, weight: FontWeight.w600),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: PhoneText.body(
+                                      theme,
+                                      size: 18,
+                                      weight: FontWeight.w600,
+                                    ),
                                   ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    state.serverName,
-                                    style: PhoneText.meta(theme, size: 14),
-                                  ),
+                                  if (state.serverName.isNotEmpty) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      state.serverName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: PhoneText.meta(theme, size: 14),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
-                            PhoneChip(
-                              label: '切换',
-                              height: 36,
-                              leading: EvIcon(EvIcons.users, size: 18, color: theme.ink, active: false),
-                              onTap: widget.onSwitchUser,
-                            ),
                           ],
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                // Appearance
-                const PhoneListHeader(title: '外观', icon: EvIcons.palette),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: PhoneSegmented<ThemeMode>(
-                    items: const [
-                      (ThemeMode.paper, '纸面'),
-                      (ThemeMode.cinema, '影院'),
-                      (ThemeMode.automatic, '昼夜自动'),
                     ],
-                    selected: state.themeMode,
-                    onChanged: widget.onThemeChanged,
                   ),
-                ),
-                // Playback
-                const PhoneListHeader(title: '播放', icon: EvIcons.play),
-                PhoneListCard(
-                  children: [
-                    _SettingsRow(
-                      key: const Key('ev_phone_settings_mobile_net'),
-                      icon: EvIcons.cell,
-                      label: '移动网络播放',
-                      value: state.mobileNetSummary,
-                      onTap: widget.onOpenMobileNet,
-                    ),
-                    _SettingsRow(
-                      key: const Key('ev_phone_settings_skip_intro'),
-                      icon: EvIcons.next,
-                      label: '跳过片头',
-                      trailing: PhoneSwitch(
-                        value: state.skipIntro,
-                        onChanged: widget.onToggleSkipIntro,
-                      ),
-                    ),
-                    _SettingsRow(
-                      key: const Key('ev_phone_settings_default_subtitle'),
-                      icon: EvIcons.cc,
-                      label: '默认字幕',
-                      value: state.defaultSubtitle,
-                      onTap: widget.onOpenDefaultSubtitle,
-                    ),
-                  ],
-                ),
-                // Downloads
-                PhoneListHeader(
-                  key: _downloadsHeaderKey,
-                  title: '下载',
-                  icon: EvIcons.download,
-                ),
-                PhoneListCard(
-                  children: [
-                    _SettingsRow(
-                      key: const Key('ev_phone_settings_auto_delete'),
-                      icon: EvIcons.trash,
-                      label: '看完自动删除',
-                      trailing: PhoneSwitch(
-                        value: state.autoDeleteWatched,
-                        onChanged: widget.onToggleAutoDelete,
-                      ),
-                    ),
-                    _SettingsRow(
-                      key: const Key('ev_phone_settings_storage_limit'),
-                      icon: EvIcons.stack,
-                      label: '空间上限',
-                      value: state.storageLimit,
-                      onTap: widget.onOpenStorageLimit,
-                    ),
-                    _SettingsRow(
-                      key: const Key('ev_phone_settings_wifi_only'),
-                      icon: EvIcons.wifi,
-                      label: '只用 Wi-Fi 下载',
-                      trailing: PhoneSwitch(
-                        value: state.wifiOnlyDownload,
-                        onChanged: widget.onToggleWifiOnlyDownload,
-                      ),
-                    ),
-                  ],
-                ),
-                // Language learning
-                const PhoneListHeader(title: '外语学习', icon: EvIcons.lang),
-                PhoneListCard(
-                  children: [
-                    _SettingsRow(
-                      key: const Key('ev_phone_settings_anki'),
-                      icon: EvIcons.push,
-                      label: 'AnkiDroid',
-                      valueWidget: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              color: state.ankiTone != null
-                                  ? phoneStatusToneColor(theme, state.ankiTone!)
-                                  : (state.ankiConnected
-                                        ? PhoneColors.success(theme)
-                                        : PhoneColors.mutedFg(theme)),
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              state.ankiSummary ?? '${state.ankiWordCount} 词',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: PhoneText.meta(theme, size: 15),
-                            ),
-                          ),
-                        ],
-                      ),
-                      onTap: widget.onOpenAnki,
-                    ),
-                    if (state.learningModeSummary.isNotEmpty)
-                      _SettingsRow(
-                        key: const Key('ev_phone_settings_learning_mode'),
-                        icon: EvIcons.book,
-                        label: '学习模式',
-                        value: state.learningModeSummary,
-                        onTap: widget.onOpenLearningMode,
-                      ),
-                  ],
-                ),
-                // Subtitles & AI translation
-                if (state.subtitleSourcesSummary.isNotEmpty ||
-                    state.aiSummary.isNotEmpty) ...[
-                  const PhoneListHeader(title: '字幕与翻译', icon: EvIcons.aisub),
+                  const SizedBox(height: 20),
+                  // Top group: 生词本 & 切换用户
                   PhoneListCard(
                     children: [
-                      if (state.subtitleSourcesSummary.isNotEmpty)
-                        _SettingsRow(
-                          key: const Key('ev_phone_settings_subtitle_sources'),
-                          icon: EvIcons.globe,
-                          label: '字幕来源',
-                          valueWidget: Text(
-                            state.subtitleSourcesSummary,
-                            style: PhoneText.meta(
-                              theme,
-                              size: 15,
-                              color: state.subtitleSourcesWarning
-                                  ? PhoneColors.warning(theme)
-                                  : PhoneColors.mutedFg(theme),
+                      PhoneSettingsRow(
+                        key: const Key('ev_phone_settings_vocab'),
+                        icon: EvIcons.learn,
+                        label: '生词本',
+                        onTap: onOpenVocab,
+                      ),
+                      PhoneSettingsRow(
+                        key: const Key('ev_phone_settings_switch_user'),
+                        icon: EvIcons.users,
+                        label: '切换用户',
+                        onTap: onSwitchUser,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  // Main settings sections (no row highlighted)
+                  PhoneListCard(
+                    children: [
+                      PhoneSettingsRow(
+                        key: const Key('ev_phone_settings_sec_look'),
+                        icon: EvIcons.palette,
+                        label: '外观',
+                        onTap: () => onOpenSection?.call(PhoneSettingsSection.look),
+                      ),
+                      PhoneSettingsRow(
+                        key: const Key('ev_phone_settings_sec_playback'),
+                        icon: EvIcons.play,
+                        label: '播放',
+                        onTap: () =>
+                            onOpenSection?.call(PhoneSettingsSection.playback),
+                      ),
+                      PhoneSettingsRow(
+                        key: const Key('ev_phone_settings_sec_downloads'),
+                        icon: EvIcons.download,
+                        label: '下载',
+                        onTap: () =>
+                            onOpenSection?.call(PhoneSettingsSection.downloads),
+                      ),
+                      PhoneSettingsRow(
+                        key: const Key('ev_phone_settings_sec_subtitles'),
+                        icon: EvIcons.cc,
+                        label: '字幕',
+                        onTap: () =>
+                            onOpenSection?.call(PhoneSettingsSection.subtitles),
+                      ),
+                      PhoneSettingsRow(
+                        key: const Key('ev_phone_settings_sec_learning'),
+                        icon: EvIcons.lang,
+                        label: '外语学习',
+                        onTap: () =>
+                            onOpenSection?.call(PhoneSettingsSection.learning),
+                      ),
+                      PhoneSettingsRow(
+                        key: const Key('ev_phone_settings_sec_about'),
+                        icon: EvIcons.info,
+                        label: '关于',
+                        onTap: () =>
+                            onOpenSection?.call(PhoneSettingsSection.about),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  // Bottom separate group: 退出登录
+                  PhoneListCard(
+                    children: [
+                      GestureDetector(
+                        key: const Key('ev_phone_settings_logout'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: onLogout,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 56),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 12,
+                            ),
+                            child: Row(
+                              children: [
+                                EvIcon(
+                                  EvIcons.logout,
+                                  size: 22,
+                                  color: PhoneColors.destructive(theme),
+                                  active: false,
+                                ),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Text(
+                                    '退出登录',
+                                    style: PhoneText.body(
+                                      theme,
+                                      size: 16,
+                                      weight: FontWeight.w500,
+                                      color: PhoneColors.destructive(theme),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                          onTap: widget.onOpenSubtitleSources,
                         ),
-                      if (state.aiSummary.isNotEmpty)
-                        _SettingsRow(
-                          key: const Key('ev_phone_settings_ai'),
-                          icon: EvIcons.spark,
-                          label: 'AI 翻译',
-                          value: state.aiSummary,
-                          onTap: widget.onOpenAi,
-                        ),
-                    ],
-                  ),
-                ],
-                // NAS connection
-                if (state.nasSummary.isNotEmpty) ...[
-                  const PhoneListHeader(title: 'NAS 连接', icon: EvIcons.server),
-                  PhoneListCard(
-                    children: [
-                      _SettingsRow(
-                        key: const Key('ev_phone_settings_nas'),
-                        icon: EvIcons.folder,
-                        label: 'NAS 字幕目录',
-                        valueWidget: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 8,
-                              height: 8,
-                              decoration: BoxDecoration(
-                                color: phoneStatusToneColor(theme, state.nasTone),
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                state.nasSummary,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: PhoneText.meta(theme, size: 15),
-                              ),
-                            ),
-                          ],
-                        ),
-                        onTap: widget.onOpenNas,
                       ),
                     ],
                   ),
-                ],
-                // About
-                if (state.versionLabel.isNotEmpty ||
-                    state.upstreamLabel.isNotEmpty ||
-                    state.logSizeLabel.isNotEmpty) ...[
-                  const PhoneListHeader(title: '关于', icon: EvIcons.info),
-                  PhoneListCard(
-                    children: [
-                      if (state.versionLabel.isNotEmpty)
-                        _SettingsRow(
-                          key: const Key('ev_phone_settings_version'),
-                          icon: EvIcons.info,
-                          label: '版本',
-                          value: state.versionLabel,
-                          showChevron: false,
+                  if (state.error != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+                      child: Text(
+                        state.error!,
+                        key: const Key('ev_phone_settings_error'),
+                        style: PhoneText.body(
+                          theme,
+                          size: 14,
+                          color: PhoneColors.destructive(theme),
                         ),
-                      if (state.upstreamLabel.isNotEmpty)
-                        _SettingsRow(
-                          key: const Key('ev_phone_settings_upstream'),
-                          icon: EvIcons.card,
-                          label: '开源基础',
-                          value: state.upstreamLabel,
-                          showChevron: false,
+                      ),
+                    )
+                  else if (state.notice != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+                      child: Text(
+                        state.notice!,
+                        key: const Key('ev_phone_settings_notice'),
+                        style: PhoneText.meta(
+                          theme,
+                          size: 14,
+                          color: PhoneColors.success(theme),
                         ),
-                      if (state.logSizeLabel.isNotEmpty)
-                        _SettingsRow(
-                          key: const Key('ev_phone_settings_export_logs'),
-                          icon: EvIcons.download,
-                          label: '导出诊断日志',
-                          value: state.exportingLogs
-                              ? '导出中…'
-                              : state.logSizeLabel,
-                          onTap: state.exportingLogs
-                              ? null
-                              : widget.onExportLogs,
-                        ),
-                    ],
-                  ),
-                ],
-                if (state.error != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-                    child: Text(
-                      state.error!,
-                      key: const Key('ev_phone_settings_error'),
-                      style: PhoneText.body(
-                        theme,
-                        size: 14,
-                        color: PhoneColors.destructive(theme),
                       ),
                     ),
-                  )
-                else if (state.notice != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-                    child: Text(
-                      state.notice!,
-                      key: const Key('ev_phone_settings_notice'),
-                      style: PhoneText.meta(
-                        theme,
-                        size: 14,
-                        color: PhoneColors.success(theme),
-                      ),
-                    ),
-                  ),
-              ],
+                ],
+              ),
             ),
-          ),
-          const PhoneBottomFade(height: 60),
-        ],
+            Positioned(
+              left: PhoneMetrics.topBarPaddingHorizontal,
+              top: backTop,
+              child: EvIconButton(
+                key: const Key('ev_phone_settings_back'),
+                icon: EvIcons.left,
+                size: PhoneMetrics.iconBtnSize,
+                iconSize: 22,
+                semanticLabel: '返回',
+                onPressed: onBack,
+              ),
+            ),
+            const PhoneBottomFade(height: 60),
+          ],
+        ),
       ),
-    ),
     );
   }
 }
 
-class _SettingsRow extends StatelessWidget {
-  const _SettingsRow({
+/// Shared settings section row used in the root list and section subpages.
+class PhoneSettingsRow extends StatelessWidget {
+  const PhoneSettingsRow({
     super.key,
     required this.icon,
     required this.label,
@@ -594,6 +410,502 @@ class _SettingsRow extends StatelessWidget {
   }
 }
 
+/// Appearance section subpage (`设置 → 外观`):
+/// Theme (影院 / 纸面 / 昼夜自动), bottom tab bar display mode
+/// (图标 + 文字 / 图标 / 文字), and home series sort order.
+class PhoneAppearanceSettingsPage extends StatelessWidget {
+  const PhoneAppearanceSettingsPage({
+    super.key,
+    required this.themeMode,
+    required this.tabBarMode,
+    required this.seriesSort,
+    this.onBack,
+    this.onThemeChanged,
+    this.onTabBarModeChanged,
+    this.onSeriesSortChanged,
+  });
+
+  final ThemeMode themeMode;
+  final PhoneTabBarMode tabBarMode;
+  final ShelfSort seriesSort;
+  final VoidCallback? onBack;
+  final ValueChanged<ThemeMode>? onThemeChanged;
+  final ValueChanged<PhoneTabBarMode>? onTabBarModeChanged;
+  final ValueChanged<ShelfSort>? onSeriesSortChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    return _PhoneSectionScaffold(
+      key: const Key('ev_phone_settings_page_look'),
+      title: '外观',
+      onBack: onBack,
+      children: [
+        const PhoneListHeader(title: '主题'),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: PhoneSegmented<ThemeMode>(
+            key: const Key('ev_phone_settings_theme_seg'),
+            items: const [
+              (ThemeMode.cinema, '影院'),
+              (ThemeMode.paper, '纸面'),
+              (ThemeMode.automatic, '昼夜自动'),
+            ],
+            selected: themeMode,
+            onChanged: onThemeChanged,
+          ),
+        ),
+        const PhoneListHeader(title: '底部标签'),
+        PhoneListCard(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '显示方式',
+                  style: PhoneText.body(theme, size: 17, weight: FontWeight.w600),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '图标省地方，文字更好认',
+                  style: PhoneText.meta(theme, size: 14),
+                ),
+                const SizedBox(height: 14),
+                PhoneSegmented<PhoneTabBarMode>(
+                  key: const Key('ev_phone_settings_tabbar_mode_seg'),
+                  items: const [
+                    (PhoneTabBarMode.iconAndText, '图标 + 文字'),
+                    (PhoneTabBarMode.icon, '图标'),
+                    (PhoneTabBarMode.text, '文字'),
+                  ],
+                  selected: tabBarMode,
+                  onChanged: onTabBarModeChanged,
+                ),
+              ],
+            ),
+          ],
+        ),
+        const PhoneListHeader(title: '首页'),
+        PhoneListCard(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '番剧、剧集两排的顺序',
+                  style: PhoneText.body(theme, size: 17, weight: FontWeight.w600),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '默认最近添加，新番和新剧一入库就排在最前',
+                  style: PhoneText.meta(theme, size: 14),
+                ),
+                const SizedBox(height: 14),
+                PhoneSegmented<ShelfSort>(
+                  key: const Key('ev_phone_settings_series_sort_seg'),
+                  items: const [
+                    (ShelfSort.added, '最近添加'),
+                    (ShelfSort.score, '评分最高'),
+                    (ShelfSort.title, '按标题'),
+                  ],
+                  selected: seriesSort,
+                  onChanged: onSeriesSortChanged,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Playback section subpage (`设置 → 播放`).
+class PhonePlaybackSettingsPage extends StatelessWidget {
+  const PhonePlaybackSettingsPage({
+    super.key,
+    required this.mobileNetSummary,
+    required this.skipIntro,
+    this.onBack,
+    this.onOpenMobileNet,
+    this.onToggleSkipIntro,
+  });
+
+  final String mobileNetSummary;
+  final bool skipIntro;
+  final VoidCallback? onBack;
+  final VoidCallback? onOpenMobileNet;
+  final ValueChanged<bool>? onToggleSkipIntro;
+
+  @override
+  Widget build(BuildContext context) {
+    return _PhoneSectionScaffold(
+      key: const Key('ev_phone_settings_page_playback'),
+      title: '播放',
+      onBack: onBack,
+      children: [
+        PhoneListCard(
+          children: [
+            PhoneSettingsRow(
+              key: const Key('ev_phone_settings_mobile_net'),
+              icon: EvIcons.cell,
+              label: '移动网络播放',
+              value: mobileNetSummary,
+              onTap: onOpenMobileNet,
+            ),
+            PhoneSettingsRow(
+              key: const Key('ev_phone_settings_skip_intro'),
+              icon: EvIcons.next,
+              label: '跳过片头',
+              trailing: PhoneSwitch(
+                value: skipIntro,
+                onChanged: onToggleSkipIntro,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Downloads section subpage (`设置 → 下载`).
+class PhoneDownloadsSettingsPage extends StatelessWidget {
+  const PhoneDownloadsSettingsPage({
+    super.key,
+    required this.autoDeleteWatched,
+    required this.storageLimit,
+    required this.wifiOnlyDownload,
+    this.onBack,
+    this.onToggleAutoDelete,
+    this.onOpenStorageLimit,
+    this.onToggleWifiOnlyDownload,
+  });
+
+  final bool autoDeleteWatched;
+  final String storageLimit;
+  final bool wifiOnlyDownload;
+  final VoidCallback? onBack;
+  final ValueChanged<bool>? onToggleAutoDelete;
+  final VoidCallback? onOpenStorageLimit;
+  final ValueChanged<bool>? onToggleWifiOnlyDownload;
+
+  @override
+  Widget build(BuildContext context) {
+    return _PhoneSectionScaffold(
+      key: const Key('ev_phone_settings_page_downloads'),
+      title: '下载',
+      onBack: onBack,
+      children: [
+        PhoneListCard(
+          children: [
+            PhoneSettingsRow(
+              key: const Key('ev_phone_settings_auto_delete'),
+              icon: EvIcons.trash,
+              label: '看完自动删除',
+              trailing: PhoneSwitch(
+                value: autoDeleteWatched,
+                onChanged: onToggleAutoDelete,
+              ),
+            ),
+            PhoneSettingsRow(
+              key: const Key('ev_phone_settings_storage_limit'),
+              icon: EvIcons.stack,
+              label: '空间上限',
+              value: storageLimit,
+              onTap: onOpenStorageLimit,
+            ),
+            PhoneSettingsRow(
+              key: const Key('ev_phone_settings_wifi_only'),
+              icon: EvIcons.wifi,
+              label: '只用 Wi-Fi 下载',
+              trailing: PhoneSwitch(
+                value: wifiOnlyDownload,
+                onChanged: onToggleWifiOnlyDownload,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Subtitles section subpage (`设置 → 字幕`; excludes AI generation & NAS mapping per G6).
+class PhoneSubtitlesHubSettingsPage extends StatelessWidget {
+  const PhoneSubtitlesHubSettingsPage({
+    super.key,
+    required this.defaultSubtitle,
+    required this.subtitleSourcesSummary,
+    this.onBack,
+    this.onOpenDefaultSubtitle,
+    this.onOpenSubtitleSources,
+  });
+
+  final String defaultSubtitle;
+  final String subtitleSourcesSummary;
+  final VoidCallback? onBack;
+  final VoidCallback? onOpenDefaultSubtitle;
+  final VoidCallback? onOpenSubtitleSources;
+
+  @override
+  Widget build(BuildContext context) {
+    return _PhoneSectionScaffold(
+      key: const Key('ev_phone_settings_page_subtitles'),
+      title: '字幕',
+      onBack: onBack,
+      children: [
+        PhoneListCard(
+          children: [
+            PhoneSettingsRow(
+              key: const Key('ev_phone_settings_default_subtitle'),
+              icon: EvIcons.cc,
+              label: '默认字幕',
+              value: defaultSubtitle,
+              onTap: onOpenDefaultSubtitle,
+            ),
+            if (subtitleSourcesSummary.isNotEmpty)
+              PhoneSettingsRow(
+                key: const Key('ev_phone_settings_subtitle_sources'),
+                icon: EvIcons.globe,
+                label: '字幕来源',
+                value: subtitleSourcesSummary,
+                onTap: onOpenSubtitleSources,
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Language learning section subpage (`设置 → 外语学习`).
+class PhoneLearningHubSettingsPage extends StatelessWidget {
+  const PhoneLearningHubSettingsPage({
+    super.key,
+    required this.state,
+    this.onBack,
+    this.onOpenAnki,
+    this.onOpenLearningMode,
+  });
+
+  final PhoneSettingsState state;
+  final VoidCallback? onBack;
+  final VoidCallback? onOpenAnki;
+  final VoidCallback? onOpenLearningMode;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    return _PhoneSectionScaffold(
+      key: const Key('ev_phone_settings_page_learning'),
+      title: '外语学习',
+      onBack: onBack,
+      children: [
+        PhoneListCard(
+          children: [
+            PhoneSettingsRow(
+              key: const Key('ev_phone_settings_anki'),
+              icon: EvIcons.push,
+              label: 'AnkiDroid',
+              valueWidget: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: state.ankiTone != null
+                          ? phoneStatusToneColor(theme, state.ankiTone!)
+                          : (state.ankiConnected
+                              ? PhoneColors.success(theme)
+                              : PhoneColors.mutedFg(theme)),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      state.ankiSummary ?? '${state.ankiWordCount} 词',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: PhoneText.meta(theme, size: 15),
+                    ),
+                  ),
+                ],
+              ),
+              onTap: onOpenAnki,
+            ),
+            if (state.learningModeSummary.isNotEmpty)
+              PhoneSettingsRow(
+                key: const Key('ev_phone_settings_learning_mode'),
+                icon: EvIcons.book,
+                label: '学习模式',
+                value: state.learningModeSummary,
+                onTap: onOpenLearningMode,
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// About section subpage (`设置 → 关于`).
+class PhoneAboutSettingsPage extends StatelessWidget {
+  const PhoneAboutSettingsPage({
+    super.key,
+    required this.versionLabel,
+    required this.upstreamLabel,
+    required this.logSizeLabel,
+    required this.exportingLogs,
+    this.notice,
+    this.error,
+    this.onBack,
+    this.onExportLogs,
+  });
+
+  final String versionLabel;
+  final String upstreamLabel;
+  final String logSizeLabel;
+  final bool exportingLogs;
+  final String? notice;
+  final String? error;
+  final VoidCallback? onBack;
+  final VoidCallback? onExportLogs;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    return _PhoneSectionScaffold(
+      key: const Key('ev_phone_settings_page_about'),
+      title: '关于',
+      onBack: onBack,
+      children: [
+        PhoneListCard(
+          children: [
+            if (versionLabel.isNotEmpty)
+              PhoneSettingsRow(
+                key: const Key('ev_phone_settings_version'),
+                icon: EvIcons.info,
+                label: '版本',
+                value: versionLabel,
+                showChevron: false,
+              ),
+            if (upstreamLabel.isNotEmpty)
+              PhoneSettingsRow(
+                key: const Key('ev_phone_settings_upstream'),
+                icon: EvIcons.card,
+                label: '开源基础',
+                value: upstreamLabel,
+                showChevron: false,
+              ),
+            if (logSizeLabel.isNotEmpty)
+              PhoneSettingsRow(
+                key: const Key('ev_phone_settings_export_logs'),
+                icon: EvIcons.download,
+                label: '导出诊断日志',
+                value: exportingLogs ? '导出中…' : logSizeLabel,
+                onTap: exportingLogs ? null : onExportLogs,
+              ),
+          ],
+        ),
+        if (error != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+            child: Text(
+              error!,
+              key: const Key('ev_phone_settings_error'),
+              style: PhoneText.body(
+                theme,
+                size: 14,
+                color: PhoneColors.destructive(theme),
+              ),
+            ),
+          )
+        else if (notice != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+            child: Text(
+              notice!,
+              key: const Key('ev_phone_settings_notice'),
+              style: PhoneText.meta(
+                theme,
+                size: 14,
+                color: PhoneColors.success(theme),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _PhoneSectionScaffold extends StatelessWidget {
+  const _PhoneSectionScaffold({
+    super.key,
+    required this.title,
+    required this.children,
+    this.onBack,
+  });
+
+  final String title;
+  final List<Widget> children;
+  final VoidCallback? onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    final topInset = MediaQuery.paddingOf(context).top;
+    final backTop = topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop;
+
+    return PhoneSystemUiRegion(
+      child: ColoredBox(
+        color: theme.bg,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const PhoneAmbient(),
+            SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(0, backTop + 56, 0, 72),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      PhoneMetrics.pagePadding,
+                      4,
+                      PhoneMetrics.pagePadding,
+                      16,
+                    ),
+                    child: Text(title, style: PhoneText.title(theme)),
+                  ),
+                  ...children,
+                ],
+              ),
+            ),
+            Positioned(
+              left: PhoneMetrics.topBarPaddingHorizontal,
+              top: backTop,
+              child: EvIconButton(
+                key: const Key('ev_phone_settings_section_back'),
+                icon: EvIcons.left,
+                size: PhoneMetrics.iconBtnSize,
+                iconSize: 22,
+                semanticLabel: '返回',
+                onPressed: onBack,
+              ),
+            ),
+            const PhoneBottomFade(height: 60),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Immutable state for [PhoneMobileNetSettingsPage].
 @immutable
 class PhoneMobileNetSettingsState {
@@ -631,103 +943,107 @@ class PhoneMobileNetSettingsPage extends StatelessWidget {
             Positioned(
               left: PhoneMetrics.topBarPaddingHorizontal,
               top: PhoneMetrics.topBarPaddingTop,
-              child: PhoneIconButton(
+              child: EvIconButton(
                 icon: EvIcons.left,
+                size: PhoneMetrics.iconBtnSize,
+                iconSize: 22,
                 semanticLabel: '返回',
-                onTap: onBack,
+                onPressed: onBack,
               ),
             ),
-          Positioned(
-            left: PhoneMetrics.pagePadding,
-            top: 98,
-            child: Text('移动网络播放', style: PhoneText.title(theme)),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 168,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _MobileOptionCard(
-                  selected: isOriginal,
-                  icon: EvIcons.film,
-                  title: '照常播原画',
-                  subtitle: '和 Wi-Fi 一样，起播时提醒流量',
-                  extra: '1080p 约 6 GB / 时 · 4K 约 30 GB / 时',
-                  onTap: () => onSelectPolicy?.call(PhoneMobileNetPolicy.original),
-                ),
-                const SizedBox(height: 12),
-                _MobileOptionCard(
-                  selected: !isOriginal,
-                  icon: EvIcons.wifi,
-                  title: '只在 Wi-Fi 播放',
-                  subtitle: '移动网络下每次先问，可改成下载',
-                  onTap: () => onSelectPolicy?.call(PhoneMobileNetPolicy.wifiOnly),
-                ),
-                const PhoneListHeader(
-                  title: '起播提醒',
-                  icon: EvIcons.bell,
-                  margin: EdgeInsets.fromLTRB(32, 26, 20, 12),
-                ),
-                Center(
-                  child: Container(
-                    height: 44,
-                    padding: const EdgeInsets.symmetric(horizontal: 18),
-                    decoration: BoxDecoration(
-                      color: const Color.fromRGBO(28, 28, 33, 0.82),
-                      borderRadius: BorderRadius.circular(22),
-                      border: Border.all(
-                        color: const Color.fromRGBO(255, 255, 255, 0.10),
-                        width: 1,
+            Positioned(
+              left: PhoneMetrics.pagePadding,
+              top: 98,
+              child: Text('移动网络播放', style: PhoneText.title(theme)),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 168,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _MobileOptionCard(
+                    selected: isOriginal,
+                    icon: EvIcons.film,
+                    title: '照常播原画',
+                    subtitle: '和 Wi-Fi 一样，起播时提醒流量',
+                    extra: '1080p 约 6 GB / 时 · 4K 约 30 GB / 时',
+                    onTap: () =>
+                        onSelectPolicy?.call(PhoneMobileNetPolicy.original),
+                  ),
+                  const SizedBox(height: 12),
+                  _MobileOptionCard(
+                    selected: !isOriginal,
+                    icon: EvIcons.wifi,
+                    title: '只在 Wi-Fi 播放',
+                    subtitle: '移动网络下每次先问，可改成下载',
+                    onTap: () =>
+                        onSelectPolicy?.call(PhoneMobileNetPolicy.wifiOnly),
+                  ),
+                  const PhoneListHeader(
+                    title: '起播提醒',
+                    icon: EvIcons.bell,
+                    margin: EdgeInsets.fromLTRB(32, 26, 20, 12),
+                  ),
+                  Center(
+                    child: Container(
+                      height: 44,
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      decoration: BoxDecoration(
+                        color: const Color.fromRGBO(28, 28, 33, 0.82),
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(
+                          color: const Color.fromRGBO(255, 255, 255, 0.10),
+                          width: 1,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const EvIcon(
+                            EvIcons.cell,
+                            size: 20,
+                            color: Color(0xFFF5F5F7),
+                            active: false,
+                            forcePaper: false,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '移动网络 · 原画 · 约 6.3 GB / 时',
+                            style: PhoneText.body(
+                              theme,
+                              size: 15,
+                              weight: FontWeight.w600,
+                              color: const Color(0xFFF5F5F7),
+                              tabular: true,
+                            ),
+                          ),
+                          Container(
+                            width: 1,
+                            height: 18,
+                            margin: const EdgeInsets.symmetric(horizontal: 10),
+                            color: const Color.fromRGBO(255, 255, 255, 0.25),
+                          ),
+                          Text(
+                            '改',
+                            style: PhoneText.body(
+                              theme,
+                              size: 15,
+                              weight: FontWeight.w600,
+                              color: const Color(0xFF64D2FF),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const EvIcon(
-                          EvIcons.cell,
-                          size: 20,
-                          color: Color(0xFFF5F5F7),
-                          active: false,
-                          forcePaper: false,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '移动网络 · 原画 · 约 6.3 GB / 时',
-                          style: PhoneText.body(
-                            theme,
-                            size: 15,
-                            weight: FontWeight.w600,
-                            color: const Color(0xFFF5F5F7),
-                            tabular: true,
-                          ),
-                        ),
-                        Container(
-                          width: 1,
-                          height: 18,
-                          margin: const EdgeInsets.symmetric(horizontal: 10),
-                          color: const Color.fromRGBO(255, 255, 255, 0.25),
-                        ),
-                        Text(
-                          '改',
-                          style: PhoneText.body(
-                            theme,
-                            size: 15,
-                            weight: FontWeight.w600,
-                            color: const Color(0xFF64D2FF),
-                          ),
-                        ),
-                      ],
-                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ),
     );
   }
 }
@@ -752,7 +1068,8 @@ class _MobileOptionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
-    final iconColor = selected ? PhoneColors.brand(theme) : PhoneColors.mutedFg(theme);
+    final iconColor =
+        selected ? PhoneColors.brand(theme) : PhoneColors.mutedFg(theme);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -779,7 +1096,11 @@ class _MobileOptionCard extends StatelessWidget {
                       children: [
                         Text(
                           title,
-                          style: PhoneText.body(theme, size: 17, weight: FontWeight.w600),
+                          style: PhoneText.body(
+                            theme,
+                            size: 17,
+                            weight: FontWeight.w600,
+                          ),
                         ),
                         const SizedBox(height: 2),
                         Text(
@@ -798,8 +1119,6 @@ class _MobileOptionCard extends StatelessWidget {
                   padding: const EdgeInsets.only(left: 42, top: 12),
                   child: Text(
                     extra!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                     style: PhoneText.meta(theme, size: 14),
                   ),
                 ),
@@ -811,7 +1130,16 @@ class _MobileOptionCard extends StatelessWidget {
   }
 }
 
-/// Download storage-limit subpage pushed from Settings -> 下载 -> 空间上限.
+/// Download storage limit presets (in MB; default 40 GB = 40960 MB).
+const List<(int mb, String label, String desc)> phoneStorageLimitPresets = [
+  (10240, '10 GB', '约 2 部 1080p 电影'),
+  (20480, '20 GB', '约 4 部电影或半季剧集'),
+  (40960, '40 GB', '推荐 · 日常通勤够用'),
+  (81920, '80 GB', '长途出行 · 多季离线'),
+  (131072, '128 GB', '大容量存储设备'),
+];
+
+/// Download storage limit settings subpage.
 class PhoneStorageLimitSettingsPage extends StatelessWidget {
   const PhoneStorageLimitSettingsPage({
     super.key,
@@ -826,28 +1154,9 @@ class PhoneStorageLimitSettingsPage extends StatelessWidget {
   final VoidCallback? onBack;
   final ValueChanged<int>? onSelectLimitMb;
 
-  static const List<int> _presetsMb = [
-    0,
-    10240,
-    20480,
-    40960,
-    81920,
-    102400,
-  ];
-
-  static String _labelFor(int mb) {
-    if (mb <= 0) return '不限';
-    final gb = mb / 1024.0;
-    if ((gb - gb.roundToDouble()).abs() < 0.05) {
-      return '${gb.round()} GB';
-    }
-    return '${gb.toStringAsFixed(1)} GB';
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
-    final options = <int>{..._presetsMb, selectedLimitMb}.toList()..sort();
     return PhoneSystemUiRegion(
       child: ColoredBox(
         color: theme.bg,
@@ -862,82 +1171,82 @@ class PhoneStorageLimitSettingsPage extends StatelessWidget {
                 children: [
                   SizedBox(
                     height: 152,
-                  child: Stack(
-                    children: [
-                      Positioned(
-                        left: PhoneMetrics.topBarPaddingHorizontal,
-                        top: PhoneMetrics.topBarPaddingTop,
-                        child: PhoneIconButton(
-                          key: const Key('ev_phone_storage_limit_back'),
-                          icon: EvIcons.left,
-                          semanticLabel: '返回',
-                          onTap: onBack,
+                    child: Stack(
+                      children: [
+                        Positioned(
+                          left: PhoneMetrics.topBarPaddingHorizontal,
+                          top: PhoneMetrics.topBarPaddingTop,
+                          child: EvIconButton(
+                            icon: EvIcons.left,
+                            size: PhoneMetrics.iconBtnSize,
+                            iconSize: 22,
+                            semanticLabel: '返回',
+                            onPressed: onBack,
+                          ),
                         ),
-                      ),
-                      Positioned(
-                        left: PhoneMetrics.pagePadding,
-                        top: 98,
-                        child: Text('空间上限', style: PhoneText.title(theme)),
-                      ),
-                    ],
+                        Positioned(
+                          left: PhoneMetrics.pagePadding,
+                          top: 98,
+                          child: Text('空间上限', style: PhoneText.title(theme)),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    PhoneMetrics.pagePadding,
-                    0,
-                    PhoneMetrics.pagePadding,
-                    16,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+                    child: Text(
+                      usedSummary,
+                      style: PhoneText.meta(theme, size: 14),
+                    ),
                   ),
-                  child: Text(
-                    usedSummary,
-                    style: PhoneText.meta(theme, size: 15),
-                  ),
-                ),
-                PhoneListCard(
-                  children: [
-                    for (final mb in options)
-                      GestureDetector(
-                        key: Key('ev_phone_storage_limit_$mb'),
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => onSelectLimitMb?.call(mb),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 56),
+                  PhoneListCard(
+                    children: [
+                      for (final (mb, label, desc) in phoneStorageLimitPresets)
+                        GestureDetector(
+                          key: Key('ev_phone_storage_limit_$mb'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => onSelectLimitMb?.call(mb),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 16,
-                              vertical: 12,
+                              vertical: 14,
                             ),
                             child: Row(
                               children: [
                                 Expanded(
-                                  child: Text(
-                                    _labelFor(mb),
-                                    style: PhoneText.body(
-                                      theme,
-                                      size: 16,
-                                      weight: mb == selectedLimitMb
-                                          ? FontWeight.w600
-                                          : FontWeight.w400,
-                                      tabular: true,
-                                    ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        label,
+                                        style: PhoneText.body(
+                                          theme,
+                                          size: 16,
+                                          weight: FontWeight.w600,
+                                          tabular: true,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        desc,
+                                        style: PhoneText.meta(theme, size: 14),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                                PhoneRadio(selected: mb == selectedLimitMb),
+                                PhoneRadio(selected: selectedLimitMb == mb),
                               ],
                             ),
                           ),
                         ),
-                      ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-          const PhoneBottomFade(height: 60),
-        ],
+          ],
+        ),
       ),
-    ),
     );
   }
 }

@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/widgets.dart';
@@ -7,6 +6,16 @@ import '../../../contracts/media.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import 'phone_metrics.dart';
+
+/// Wraps an A1 shared component (e.g. `EvChip`) that derives its font size from
+/// `EvScale.of(context)` so its typography stays >= 14pt on 390pt phone viewports.
+Widget withPhoneComponentScale(BuildContext context, Widget child) {
+  final mq = MediaQuery.of(context);
+  return MediaQuery(
+    data: mq.copyWith(size: Size(1760, mq.size.height)),
+    child: child,
+  );
+}
 
 /// Resolves solid media icons (`play`, `pause`, `next`) to hand-drawn doodle
 /// strokes in paper theme (`proto.js` DSPEC), keeping solid geometry in cinema.
@@ -264,66 +273,6 @@ class PhoneAmbientImage extends StatelessWidget {
   }
 }
 
-/// Circular 44×44 (or 40×40) glass / secondary icon button (`.ibtn`).
-class PhoneIconButton extends StatelessWidget {
-  const PhoneIconButton({
-    super.key,
-    required this.icon,
-    this.onTap,
-    this.size = PhoneMetrics.iconBtnSize,
-    this.iconSize = 22,
-    this.glass = true,
-    this.semanticLabel,
-    this.color,
-  });
-
-  final EvIconData icon;
-  final VoidCallback? onTap;
-  final double size;
-  final double iconSize;
-  final bool glass;
-  final String? semanticLabel;
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = EvTheme.of(context);
-    final iconWidget = Center(
-      child: EvIcon(
-        resolvePhoneIcon(icon, isPaper: theme.isPaper),
-        size: iconSize,
-        color: color ?? theme.ink,
-        active: false,
-      ),
-    );
-    final Widget body = glass
-        ? PhoneGlass(
-            width: size,
-            height: size,
-            borderRadius: size / 2,
-            child: iconWidget,
-          )
-        : Container(
-            width: size,
-            height: size,
-            decoration: BoxDecoration(
-              color: PhoneColors.secondary(theme),
-              shape: BoxShape.circle,
-            ),
-            child: iconWidget,
-          );
-    return Semantics(
-      button: true,
-      label: semanticLabel,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: body,
-      ),
-    );
-  }
-}
-
 enum PhoneButtonStyle { primary, secondary, ghost, plain }
 
 /// Pill action button (`.btn`) with optional bottom progress bar.
@@ -445,112 +394,6 @@ class PhoneButton extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// Filter or navigation chip (`.chip`).
-class PhoneChip extends StatelessWidget {
-  const PhoneChip({
-    super.key,
-    required this.label,
-    this.count,
-    this.leading,
-    this.trailing,
-    this.selected = false,
-    this.glass = false,
-    this.height = PhoneMetrics.chipHeight,
-    this.padding,
-    this.onTap,
-  });
-
-  final String label;
-  final String? count;
-  final Widget? leading;
-  final Widget? trailing;
-  final bool selected;
-  final bool glass;
-  final double height;
-  final EdgeInsetsGeometry? padding;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = EvTheme.of(context);
-    final fg = selected ? theme.bg : theme.ink;
-    final row = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (leading != null) ...[
-          IconTheme.merge(data: IconThemeData(color: fg), child: leading!),
-          const SizedBox(width: 6),
-        ],
-        Text(
-          label,
-          maxLines: 1,
-          style: PhoneText.body(
-            theme,
-            size: 15,
-            weight: selected ? FontWeight.w600 : FontWeight.w400,
-            color: fg,
-          ),
-        ),
-        if (count != null) ...[
-          const SizedBox(width: 5),
-          Text(
-            count!,
-            maxLines: 1,
-            style: PhoneText.body(
-              theme,
-              size: 15,
-              weight: selected ? FontWeight.w600 : FontWeight.w400,
-              color: fg.withValues(alpha: 0.60),
-              tabular: true,
-            ),
-          ),
-        ],
-        if (trailing != null) ...[
-          const SizedBox(width: 5),
-          IconTheme.merge(data: IconThemeData(color: fg), child: trailing!),
-        ],
-      ],
-    );
-
-    final effectivePadding =
-        padding ?? EdgeInsets.symmetric(horizontal: leading != null ? 12 : 14);
-
-    final Widget box;
-    if (glass && !selected) {
-      box = PhoneGlass(
-        height: height,
-        borderRadius: height / 2,
-        padding: effectivePadding,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [row],
-        ),
-      );
-    } else {
-      box = Container(
-        height: height,
-        padding: effectivePadding,
-        decoration: BoxDecoration(
-          color: selected ? theme.ink : PhoneColors.secondary(theme),
-          borderRadius: BorderRadius.circular(height / 2),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [row],
-        ),
-      );
-    }
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: box,
     );
   }
 }
@@ -995,39 +838,6 @@ class PhoneAvatar extends StatelessWidget {
   }
 }
 
-/// User avatar button in the top bar.
-class PhoneUserButton extends StatelessWidget {
-  const PhoneUserButton({
-    super.key,
-    this.profileId = 'sfw',
-    this.size = 40,
-    this.onTap,
-  });
-
-  final String profileId;
-  final double size;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: PhoneGlass(
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        child: Center(
-          child: PhoneAvatar(
-            profileId: profileId,
-            size: size - 6,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Section header row (`.sh`) with optional monochrome leading icon and chevron.
 class PhoneSectionHeader extends StatelessWidget {
   const PhoneSectionHeader({
@@ -1174,9 +984,9 @@ class PhoneEmptyState extends StatelessWidget {
   }
 }
 
-/// Bottom gradient fade into `theme.bg` under the floating tab bar (`.bfade`).
+/// Bottom gradient fade into `theme.bg` under the floating tab bar (`.pfade`).
 class PhoneBottomFade extends StatelessWidget {
-  const PhoneBottomFade({super.key, this.height = 90});
+  const PhoneBottomFade({super.key, this.height = 108});
 
   final double height;
 
@@ -1194,8 +1004,12 @@ class PhoneBottomFade extends StatelessWidget {
             gradient: LinearGradient(
               begin: Alignment.bottomCenter,
               end: Alignment.topCenter,
-              stops: const [0.18, 1.0],
-              colors: [theme.bg, theme.bg.withValues(alpha: 0.0)],
+              stops: const [0.0, 0.55, 1.0],
+              colors: [
+                theme.bg,
+                theme.bg.withValues(alpha: 0.82),
+                theme.bg.withValues(alpha: 0.0),
+              ],
             ),
           ),
         ),
@@ -1361,88 +1175,6 @@ class PhoneSegmented<T> extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Circular download progress ring (`.ring`, 34×34).
-class PhoneProgressRing extends StatelessWidget {
-  const PhoneProgressRing({
-    super.key,
-    required this.percent,
-    this.size = 34,
-  });
-
-  final int percent;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = EvTheme.of(context);
-    return SizedBox(
-      width: size,
-      height: size,
-      child: CustomPaint(
-        painter: _RingPainter(
-          progress: (percent / 100).clamp(0.0, 1.0),
-          activeColor: theme.ink,
-          trackColor: PhoneColors.track(theme),
-        ),
-        child: Center(
-          child: Text(
-            '$percent',
-            style: PhoneText.body(
-              theme,
-              size: 11,
-              weight: FontWeight.w700,
-              color: theme.ink,
-              tabular: true,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RingPainter extends CustomPainter {
-  const _RingPainter({
-    required this.progress,
-    required this.activeColor,
-    required this.trackColor,
-  });
-
-  final double progress;
-  final Color activeColor;
-  final Color trackColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const strokeWidth = 3.0;
-    final rect = Offset.zero & size;
-    final inset = rect.deflate(strokeWidth / 2);
-    final trackPaint = Paint()
-      ..color = trackColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth;
-    final activePaint = Paint()
-      ..color = activeColor
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = strokeWidth;
-    canvas.drawArc(inset, 0, math.pi * 2, false, trackPaint);
-    canvas.drawArc(
-      inset,
-      -math.pi / 2,
-      math.pi * 2 * progress,
-      false,
-      activePaint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_RingPainter old) =>
-      old.progress != progress ||
-      old.activeColor != activeColor ||
-      old.trackColor != trackColor;
 }
 
 /// Section header above grouped lists (`.lhead`), added for W1.3.

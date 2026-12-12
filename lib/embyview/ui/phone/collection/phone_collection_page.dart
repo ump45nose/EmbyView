@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
+import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
@@ -79,7 +80,6 @@ class PhoneCollectionPage extends StatelessWidget {
     this.onTapEntry,
     this.onPlayEntry,
     this.onRetry,
-    this.onSelectTab,
   });
 
   final PhoneCollectionState state;
@@ -90,7 +90,6 @@ class PhoneCollectionPage extends StatelessWidget {
   final ValueChanged<MediaCard>? onTapEntry;
   final ValueChanged<MediaCard>? onPlayEntry;
   final VoidCallback? onRetry;
-  final ValueChanged<PhoneTab>? onSelectTab;
 
   @override
   Widget build(BuildContext context) {
@@ -117,15 +116,13 @@ class PhoneCollectionPage extends StatelessWidget {
     }
 
     return PhoneShellScaffold(
-      currentTab: PhoneTab.library,
-      onSelectTab: onSelectTab,
-      downloadBadge: state.downloadBadge,
-      bottomFadeHeight: (state.loading || state.showingError) ? 0 : 80,
+      showTabBar: false,
+      bottomFadeHeight: 0,
       overlay: state.actionError != null
           ? Positioned(
               left: 20,
               right: 20,
-              bottom: 92,
+              bottom: 24,
               child: Center(
                 child: PhoneGlass(
                   borderRadius: 20,
@@ -247,19 +244,23 @@ class _CollectionContentBodyState extends State<_CollectionContentBody> {
                       top: PhoneMetrics.topBarPaddingTop,
                       child: Row(
                         children: [
-                          PhoneIconButton(
+                          EvIconButton(
                             key: const Key('ev_phone_collection_back'),
                             icon: EvIcons.left,
+                            size: PhoneMetrics.iconBtnSize,
+                            iconSize: 22,
                             semanticLabel: '返回',
-                            onTap: widget.onBack,
+                            onPressed: widget.onBack,
                           ),
                           const Spacer(),
                           if (state.entries.isNotEmpty)
-                            PhoneIconButton(
+                            EvIconButton(
                               key: const Key('ev_phone_collection_shuffle'),
                               icon: EvIcons.shuffle,
+                              size: PhoneMetrics.iconBtnSize,
+                              iconSize: 22,
                               semanticLabel: '随机播放',
-                              onTap: widget.onShuffle,
+                              onPressed: widget.onShuffle,
                             ),
                         ],
                       ),
@@ -446,14 +447,13 @@ class _CollectionRow extends StatelessWidget {
             ),
             if (onPlay != null) ...[
               const SizedBox(width: 8),
-              PhoneIconButton(
+              EvIconButton(
                 key: Key('ev_phone_collection_play_${entry.card.id}'),
                 icon: EvIcons.play,
                 size: 36,
                 iconSize: 16,
-                glass: false,
                 semanticLabel: '播放 ${entry.displayTitle}',
-                onTap: onPlay,
+                onPressed: onPlay,
               ),
             ],
             const SizedBox(width: 10),
@@ -490,10 +490,12 @@ class _CollectionLoadingBody extends StatelessWidget {
         Positioned(
           left: PhoneMetrics.topBarPaddingHorizontal,
           top: PhoneMetrics.topBarPaddingTop,
-          child: PhoneIconButton(
+          child: EvIconButton(
             icon: EvIcons.left,
+            size: PhoneMetrics.iconBtnSize,
+            iconSize: 22,
             semanticLabel: '返回',
-            onTap: onBack,
+            onPressed: onBack,
           ),
         ),
         const Positioned(
@@ -552,10 +554,12 @@ class _CollectionErrorBody extends StatelessWidget {
         Positioned(
           left: PhoneMetrics.topBarPaddingHorizontal,
           top: PhoneMetrics.topBarPaddingTop,
-          child: PhoneIconButton(
+          child: EvIconButton(
             icon: EvIcons.left,
+            size: PhoneMetrics.iconBtnSize,
+            iconSize: 22,
             semanticLabel: '返回',
-            onTap: onBack,
+            onPressed: onBack,
           ),
         ),
         Positioned(

@@ -428,14 +428,16 @@ void main() {
       scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
       await tester.pumpAndSettle();
 
-      final lastEpRect = tester.getRect(find.textContaining('第 12 集标题'));
-      final tabBarRect = tester.getRect(
+      expect(
         find.byKey(const Key('ev_phone_tabbar')),
+        findsNothing,
+        reason: 'Detail is a pushed secondary page and hides the bottom tab bar',
       );
+      final lastEpRect = tester.getRect(find.textContaining('第 12 集标题'));
       expect(
         lastEpRect.bottom,
-        lessThan(tabBarRect.top),
-        reason: 'Last episode row must be fully visible above the floating tab bar',
+        lessThan(844),
+        reason: 'Last episode row must be fully visible inside viewport',
       );
     });
   });

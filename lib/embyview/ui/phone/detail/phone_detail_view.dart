@@ -7,7 +7,6 @@ import '../../../contracts/services.dart';
 import '../../../logic/detail/detail_logic.dart';
 import '../../../logic/downloads/downloads_logic.dart';
 import '../network/phone_mobile_network.dart';
-import '../shell/phone_shell.dart';
 import 'phone_detail_mapping.dart';
 import 'phone_detail_page.dart';
 
@@ -20,7 +19,6 @@ class PhoneDetailView extends StatefulWidget {
     this.onBack,
     this.onPlayTarget,
     this.onOpenPerson,
-    this.onSelectTab,
     this.networkMonitor,
     this.downloadQueue,
     this.downloadsLogic,
@@ -32,7 +30,6 @@ class PhoneDetailView extends StatefulWidget {
   final Future<void> Function(PlayTarget target, {CardArtwork? art})? onPlayTarget;
   final void Function(String personId, {String? name, String? roleHint})?
       onOpenPerson;
-  final ValueChanged<PhoneTab>? onSelectTab;
   final PhoneNetworkMonitor? networkMonitor;
   final PhoneDownloadQueue? downloadQueue;
   final DownloadsLogic? downloadsLogic;
@@ -388,7 +385,6 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
             roleHint: member.role.isEmpty ? null : member.role,
           ),
           onRetry: () => unawaited(_logic.load()),
-          onSelectTab: widget.onSelectTab,
           onWifiPlayAnyway: () => unawaited(_onPlayAnyway()),
           onWifiQueueDownload: () => unawaited(_onQueueDownload()),
           onWifiCancel: _dismissWifiAsk,

@@ -1542,6 +1542,8 @@ void main() {
           ),
         );
         await tester.pump();
+        await tester.tap(find.byKey(const Key('ev_phone_settings_sec_look')));
+        await tester.pump();
         final paperText = find.text('纸面');
         expect(paperText, findsOneWidget);
         await tester.tap(paperText);

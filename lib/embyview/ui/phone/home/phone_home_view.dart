@@ -5,7 +5,6 @@ import 'package:flutter/widgets.dart';
 import '../../../contracts/media.dart';
 import '../../../contracts/services.dart';
 import '../../../logic/home/home_logic.dart';
-import '../shell/phone_shell.dart';
 import 'phone_home_mapping.dart';
 import 'phone_home_page.dart';
 
@@ -15,13 +14,14 @@ class PhoneHomeView extends StatefulWidget {
     super.key,
     required this.services,
     required this.homeCache,
-    this.onSelectTab,
+    this.onSelectTabId,
     this.onOpenZone,
     this.onOpenWallQuery,
     this.onOpenDetail,
     this.onOpenCollection,
     this.onPlayTarget,
     this.onZonesLoaded,
+    this.onProfileLoaded,
     this.onOpenSettings,
     this.onOpenUsers,
     this.onTapUser,
@@ -29,13 +29,14 @@ class PhoneHomeView extends StatefulWidget {
 
   final EmbyViewServices services;
   final HomeCache homeCache;
-  final ValueChanged<PhoneTab>? onSelectTab;
+  final ValueChanged<String>? onSelectTabId;
   final ValueChanged<ZoneTile>? onOpenZone;
   final void Function(WallQuery query, String title, String iconKey, String unit)? onOpenWallQuery;
   final ValueChanged<String>? onOpenDetail;
   final ValueChanged<String>? onOpenCollection;
   final Future<void> Function(PlayTarget target, {CardArtwork? art})? onPlayTarget;
   final ValueChanged<List<ZoneTile>>? onZonesLoaded;
+  final ValueChanged<String>? onProfileLoaded;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenUsers;
   final VoidCallback? onTapUser;
@@ -48,6 +49,7 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
   late HomeLogic _logic;
   int _heroIndex = 0;
   List<ZoneTile> _lastNotifiedZones = const [];
+  String? _lastNotifiedProfileId;
 
   @override
   void initState() {
@@ -66,6 +68,7 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
     } else {
       _notifyZonesIfChanged(_logic.state.zones);
     }
+    _notifyProfileIfChanged(_logic.state.account.current?.id);
   }
 
   @override
@@ -83,6 +86,16 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
     final s = _logic.state;
     final zones = s.zones.isNotEmpty ? s.zones : (s.home?.zones ?? const <ZoneTile>[]);
     _notifyZonesIfChanged(zones);
+    _notifyProfileIfChanged(s.account.current?.id);
+  }
+
+  void _notifyProfileIfChanged(String? profileId) {
+    final id = profileId?.trim() ?? '';
+    if (id.isEmpty || id == _lastNotifiedProfileId) return;
+    _lastNotifiedProfileId = id;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onProfileLoaded?.call(id);
+    });
   }
 
   void _notifyZonesIfChanged(List<ZoneTile> zones) {
@@ -182,7 +195,7 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
         );
         return PhoneHomePage(
           state: pageState,
-          onSelectTab: widget.onSelectTab,
+          onSelectTabId: widget.onSelectTabId,
           onSelectZone: (zoneId) => _openZoneById(s, zoneId),
           onPlayHero: () => _playHero(s),
           onTapHero: () => _openHeroDetail(s),
