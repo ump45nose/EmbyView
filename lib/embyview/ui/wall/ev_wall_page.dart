@@ -761,7 +761,11 @@ class _EvWallPageState extends State<EvWallPage> {
                   _EvWallPopoverOverlay(
                     openPopover: _openPopover,
                     anchor: _openPopover == _WallPopover.sort ? sortAnchor : filterAnchor,
-                    returnFocusNode: _openPopover == _WallPopover.sort ? _sortFocusNode : _filterFocusNode,
+                    returnFocusNode: switch (_openPopover) {
+                      _WallPopover.sort => _sortFocusNode,
+                      _WallPopover.filter => _filterFocusNode,
+                      _WallPopover.none => null,
+                    },
                     onDismiss: _closePopover,
                     popoverBuilder: (popover) => switch (popover) {
                       _WallPopover.sort => EvWallSortMenu(
@@ -1154,17 +1158,13 @@ class _EvWallPopoverOverlayState extends State<_EvWallPopoverOverlay> with Singl
                     ),
                   );
                 },
-                child: isOpen
-                    ? EvFocusFence(
-                        key: ValueKey('ev_wall_popover_fence_$_visiblePopover'),
-                        debugLabel: 'ev_wall_popover_fence_$_visiblePopover',
-                        onDismiss: widget.onDismiss,
-                        returnFocusNode: widget.returnFocusNode,
-                        child: widget.popoverBuilder(_visiblePopover),
-                      )
-                    : ExcludeFocus(
-                        child: widget.popoverBuilder(_visiblePopover),
-                      ),
+                child: EvFocusFence(
+                  key: ValueKey('ev_wall_popover_fence_$_visiblePopover'),
+                  debugLabel: 'ev_wall_popover_fence_$_visiblePopover',
+                  onDismiss: widget.onDismiss,
+                  returnFocusNode: widget.returnFocusNode,
+                  child: widget.popoverBuilder(_visiblePopover),
+                ),
               ),
             ),
           ),

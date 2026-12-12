@@ -583,6 +583,95 @@ void main() {
           );
           debugPrint('[A2_NAV] tier=$tierSuffix wall_popover_fences PASS');
 
+          // QuickLook closing-animation fence (both desk & big):
+          // Focus the leftmost (column 0) card on the wall, open QuickLook with
+          // Space, then during the 500ms reverse close animation verify ← / LB / RB / Esc
+          // all stay blocked by the fence, and recover cleanly after animation ends.
+          final firstCardTarget = find
+              .descendant(
+                of: find.byType(EvCard).first,
+                matching: find.byType(MouseRegion),
+              )
+              .first;
+          Focus.of(tester.element(firstCardTarget)).requestFocus();
+          await _settle(tester, 200);
+          final qlCardFocus = FocusManager.instance.primaryFocus;
+          expect(qlCardFocus, isNotNull);
+          await tester.sendKeyEvent(LogicalKeyboardKey.space);
+          await _pumpWait(
+            tester,
+            () => find
+                .byKey(const Key('ev_quicklook_overlay'))
+                .evaluate()
+                .isNotEmpty,
+            timeout: const Duration(seconds: 5),
+          );
+          await _settle(tester, 550);
+
+          // Press Esc to start 500ms closing animation; test at ~120ms mid-flight.
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 120));
+          expect(find.byKey(const Key('ev_quicklook_overlay')), findsOneWidget);
+
+          // Mid-close ← must NOT expand side rail.
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(nav.state.railMode, isNot(NavRailMode.expanded));
+
+          // Mid-close directional + LB/RB must NOT switch zone.
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+          await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+          await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(shell.current, isA<EvWallDestination>());
+          expect(
+            ((shell.current as EvWallDestination).query.scope as ZoneWallScope)
+                .zoneId,
+            movieZone.id,
+          );
+
+          // Mid-close Esc must be swallowed (must NOT pop wall back to zone).
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(shell.current, isA<EvWallDestination>());
+          expect(
+            ((shell.current as EvWallDestination).query.scope as ZoneWallScope)
+                .zoneId,
+            movieZone.id,
+          );
+
+          // Wait for 500ms close animation to complete -> overlay unmounted & card focus restored.
+          await _pumpWait(
+            tester,
+            () => find
+                .byKey(const Key('ev_quicklook_overlay'))
+                .evaluate()
+                .isEmpty,
+            timeout: const Duration(seconds: 3),
+          );
+          await _settle(tester, 150);
+          expect(find.byKey(const Key('ev_quicklook_overlay')), findsNothing);
+          expect(FocusManager.instance.primaryFocus, same(qlCardFocus));
+
+          // After close animation finishes, leftmost ← recovers and expands rail.
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+          await _settle(tester, 350);
+          expect(nav.state.railMode, NavRailMode.expanded);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await _settle(tester, 300);
+          expect(nav.state.railMode, isNot(NavRailMode.expanded));
+
+          // Return focus to sort button so Path 5 opens sort menu cleanly.
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+          await _settle(tester, 200);
+          expect(
+            FocusManager.instance.primaryFocus?.debugLabel,
+            'ev_wall_sort_focus',
+          );
+          debugPrint('[A2_NAV] tier=$tierSuffix quicklook_closing_fence PASS');
+
           if (runFullChecks) {
             // Path 5: Open sort menu via keyboard (ev_wall_sort_focus is focused),
             // select 评分, then press ] (RB) -> next zone wall keeps WallSort.score.

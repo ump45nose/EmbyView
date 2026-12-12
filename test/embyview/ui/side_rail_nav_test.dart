@@ -934,5 +934,235 @@ void main() {
       expect(nextZoneCalls, 1);
       expect(hostBackCalls, 1);
     });
+
+    testWidgets('Overlay with closing animation stays fenced until unmount and focus restore', (tester) async {
+      var leftEdgeCalls = 0;
+      var prevZoneCalls = 0;
+      var nextZoneCalls = 0;
+      var hostBackCalls = 0;
+      var hostBackHoldCalls = 0;
+      var lowerFenceDismissCalls = 0;
+      var lowerOpen = false;
+      var topOpen = false;
+      var topMounted = false;
+      final triggerFocus = FocusNode(debugLabel: 'anim_trigger');
+      final lowerFocus = FocusNode(debugLabel: 'lower_overlay_btn');
+      final topFocus = FocusNode(debugLabel: 'top_overlay_btn');
+      addTearDown(() {
+        triggerFocus.dispose();
+        lowerFocus.dispose();
+        topFocus.dispose();
+      });
+
+      late StateSetter setHostState;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              setHostState = setState;
+              return EvFocusRoot(
+                onLeftEdge: () => leftEdgeCalls++,
+                onPrevZone: () => prevZoneCalls++,
+                onNextZone: () => nextZoneCalls++,
+                onBack: () => hostBackCalls++,
+                onBackHold: () => hostBackHoldCalls++,
+                child: Stack(
+                  children: [
+                    Center(
+                      child: Focus(
+                        focusNode: triggerFocus,
+                        autofocus: true,
+                        child: const SizedBox(width: 120, height: 40),
+                      ),
+                    ),
+                    if (lowerOpen)
+                      Center(
+                        child: EvFocusFence(
+                          debugLabel: 'lower_fence',
+                          onDismiss: () {
+                            lowerFenceDismissCalls++;
+                            setState(() => lowerOpen = false);
+                          },
+                          child: Focus(
+                            focusNode: lowerFocus,
+                            child: const SizedBox(width: 100, height: 36),
+                          ),
+                        ),
+                      ),
+                    if (topMounted)
+                      _AnimatedClosingTestOverlay(
+                        open: topOpen,
+                        focusNode: topFocus,
+                        onDismissRequest: () => setState(() => topOpen = false),
+                        onCloseCompleted: () => setState(() => topMounted = false),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(triggerFocus.hasFocus, isTrue);
+
+      // 1. Open lower fence, then open animated top overlay over it and start closing top.
+      setHostState(() => lowerOpen = true);
+      await tester.pumpAndSettle();
+      expect(lowerFocus.hasFocus, isTrue);
+
+      setHostState(() {
+        topMounted = true;
+        topOpen = true;
+      });
+      await tester.pumpAndSettle();
+      expect(topFocus.hasFocus, isTrue);
+
+      // Esc starts 400ms closing animation of top overlay.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(topOpen, isFalse);
+      expect(topMounted, isTrue);
+
+      // Mid-closing animation: Esc must be swallowed (must NOT dismiss lower fence or trigger host onBack).
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(lowerFenceDismissCalls, 0);
+      expect(lowerOpen, isTrue);
+      expect(hostBackCalls, 0);
+      expect(hostBackHoldCalls, 0);
+
+      // Mid-closing animation: ← / LB / RB must NOT leak to host.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(leftEdgeCalls, 0);
+      expect(prevZoneCalls, 0);
+      expect(nextZoneCalls, 0);
+
+      // Finish top closing animation -> top unmounts, lower fence still open and now dismissible.
+      await tester.pumpAndSettle();
+      expect(topMounted, isFalse);
+      expect(lowerFocus.hasFocus, isTrue);
+
+      // Dismiss lower fence so triggerFocus is active, then test standalone animated overlay over host.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(lowerOpen, isFalse);
+      expect(lowerFenceDismissCalls, 1);
+      expect(triggerFocus.hasFocus, isTrue);
+
+      // 2. Open animated overlay directly over host page, press Esc to start closing.
+      setHostState(() {
+        topMounted = true;
+        topOpen = true;
+      });
+      await tester.pumpAndSettle();
+      expect(topFocus.hasFocus, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(topMounted, isTrue);
+
+      // Mid-closing animation: ← / LB / RB / Esc must NOT leak to host.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(leftEdgeCalls, 0);
+      expect(prevZoneCalls, 0);
+      expect(nextZoneCalls, 0);
+      expect(hostBackCalls, 0);
+      expect(hostBackHoldCalls, 0);
+
+      // After closing animation finishes: overlay unmounts, triggerFocus is restored, host keys recover.
+      await tester.pumpAndSettle();
+      expect(topMounted, isFalse);
+      expect(triggerFocus.hasFocus, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(leftEdgeCalls, 1);
+      expect(prevZoneCalls, 1);
+      expect(nextZoneCalls, 1);
+      expect(hostBackCalls, 1);
+    });
   });
+}
+
+class _AnimatedClosingTestOverlay extends StatefulWidget {
+  const _AnimatedClosingTestOverlay({
+    required this.open,
+    required this.focusNode,
+    required this.onDismissRequest,
+    required this.onCloseCompleted,
+  });
+
+  final bool open;
+  final FocusNode focusNode;
+  final VoidCallback onDismissRequest;
+  final VoidCallback onCloseCompleted;
+
+  @override
+  State<_AnimatedClosingTestOverlay> createState() => _AnimatedClosingTestOverlayState();
+}
+
+class _AnimatedClosingTestOverlayState extends State<_AnimatedClosingTestOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 400),
+      reverseDuration: const Duration(milliseconds: 400),
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.dismissed && !widget.open) {
+          widget.onCloseCompleted();
+        }
+      });
+    if (widget.open) _ctrl.forward();
+  }
+
+  @override
+  void didUpdateWidget(_AnimatedClosingTestOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.open && !widget.open) {
+      _ctrl.reverse();
+    } else if (!oldWidget.open && widget.open) {
+      _ctrl.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: FadeTransition(
+        opacity: _ctrl,
+        child: EvFocusFence(
+          debugLabel: 'animated_closing_test_fence',
+          onDismiss: widget.onDismissRequest,
+          child: Focus(
+            focusNode: widget.focusNode,
+            child: const SizedBox(width: 120, height: 48),
+          ),
+        ),
+      ),
+    );
+  }
 }

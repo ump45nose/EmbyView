@@ -418,7 +418,7 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
       fit: StackFit.passthrough,
       children: [
         ExcludeFocus(
-          excluding: target != null && !_controller.isClosing,
+          excluding: target != null,
           child: widget.child,
         ),
         if (target != null)
@@ -426,7 +426,6 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
             child: EvFocusFence(
               debugLabel: 'ev_quicklook_fence',
               autofocus: false,
-              active: !_controller.isClosing,
               onDismiss: _controller.close,
               child: _logic == null
                   ? _buildOverlay(context, target, const QuickLookState())
