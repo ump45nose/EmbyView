@@ -542,6 +542,19 @@ void main() {
     expect(tester.widget<Text>(lbFinder).style!.fontSize!, greaterThanOrEqualTo(28.0));
     expect(tester.widget<Text>(rbFinder).style!.fontSize!, greaterThanOrEqualTo(28.0));
 
+    final lbDec = tester.widget<Container>(find.byKey(const Key('ev_zone_hint_keycap_lb'))).decoration as BoxDecoration;
+    final rbDec = tester.widget<Container>(find.byKey(const Key('ev_zone_hint_keycap_rb'))).decoration as BoxDecoration;
+    expect(lbDec.border, isNotNull);
+    expect(lbDec.border, equals(rbDec.border));
+
+    // Switch to paper theme and verify both LB and RB keep identical visible outline.
+    await env.prefs.update(env.prefs.current.copyWith(theme: ThemeMode.paper));
+    await tester.pump();
+    final lbPaper = tester.widget<Container>(find.byKey(const Key('ev_zone_hint_keycap_lb'))).decoration as BoxDecoration;
+    final rbPaper = tester.widget<Container>(find.byKey(const Key('ev_zone_hint_keycap_rb'))).decoration as BoxDecoration;
+    expect(lbPaper.border, isNotNull);
+    expect(lbPaper.border, equals(rbPaper.border));
+
     await tester.pump(const Duration(milliseconds: 1600));
     await tester.pumpAndSettle();
   });

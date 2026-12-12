@@ -814,7 +814,9 @@ class _EvShellState extends State<EvShell> {
                                 child: NotificationListener<ScrollNotification>(
                                   onNotification: (n) {
                                     if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
-                                      _shell.setScrollOffset(n.metrics.pixels);
+                                      if (_shell.current is! EvWallDestination) {
+                                        _shell.setScrollOffset(n.metrics.pixels);
+                                      }
                                       if (widget.renderRail) _wakeRail();
                                     }
                                     return false;

@@ -114,7 +114,7 @@ class _EvGenreChipState extends State<_EvGenreChip> {
               child: AnimatedContainer(
                 duration: EvDurations.fast,
                 curve: EvCurves.soft,
-                height: scale.rem(2.375),
+                height: scale.tapHeight(2.375),
                 padding: EdgeInsets.symmetric(horizontal: scale.rem(1.0625)),
                 decoration: BoxDecoration(
                   color: bg,
@@ -194,54 +194,56 @@ class _EvWallCtaCardState extends State<_EvWallCtaCard> {
               duration: EvDurations.medium,
               curve: EvCurves.spring,
               builder: (_, s, child) => Transform.translate(offset: offset, child: Transform.scale(scale: s, child: child)),
-              child: AnimatedContainer(
-                duration: EvDurations.medium,
-                curve: EvCurves.out,
+              child: SizedBox(
                 width: width,
                 height: height,
-                decoration: BoxDecoration(
-                  color: theme.isPaper ? theme.fill2 : null,
-                  gradient: theme.isPaper
-                      ? null
-                      : LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [widget.accent.withValues(alpha: 0.32), widget.accent.withValues(alpha: 0.05)],
+                child: AnimatedContainer(
+                  duration: EvDurations.medium,
+                  curve: EvCurves.out,
+                  decoration: BoxDecoration(
+                    color: theme.isPaper ? theme.fill2 : null,
+                    gradient: theme.isPaper
+                        ? null
+                        : LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [widget.accent.withValues(alpha: 0.32), widget.accent.withValues(alpha: 0.05)],
+                          ),
+                    borderRadius: radius,
+                    border: Border.all(color: _hi ? theme.focusColor : theme.line, width: _hi ? 1.5 : 1.0),
+                    boxShadow: theme.isPaper && _hi
+                        ? [BoxShadow(offset: Offset(scale.rem(0.5), scale.rem(0.5)), color: widget.accent)]
+                        : null,
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (widget.collage.isNotEmpty) _buildMosaic(scale, width),
+                      Padding(
+                        padding: EdgeInsets.all(scale.rem(1.25)),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '浏览全部 ${evFormatCount(widget.zone.total)} ${widget.zone.unit}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.bodyStyle(scale.font(1.25), fontWeight: FontWeight.w700, color: theme.ink),
+                            ),
+                            SizedBox(height: scale.rem(0.25)),
+                            Text(
+                              '按标题、评分、年份排列，支持字母跳转',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.bodyStyle(scale.font(0.875), color: theme.ink2),
+                            ),
+                          ],
                         ),
-                  borderRadius: radius,
-                  border: Border.all(color: _hi ? theme.focusColor : theme.line, width: _hi ? 1.5 : 1.0),
-                  boxShadow: theme.isPaper && _hi
-                      ? [BoxShadow(offset: Offset(scale.rem(0.5), scale.rem(0.5)), color: widget.accent)]
-                      : null,
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (widget.collage.isNotEmpty) _buildMosaic(scale, width),
-                    Padding(
-                      padding: EdgeInsets.all(scale.rem(1.25)),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '浏览全部 ${evFormatCount(widget.zone.total)} ${widget.zone.unit}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.bodyStyle(scale.font(1.25), fontWeight: FontWeight.w700, color: theme.ink),
-                          ),
-                          SizedBox(height: scale.rem(0.25)),
-                          Text(
-                            '按标题、评分、年份排列，支持字母跳转',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.bodyStyle(scale.font(0.875), color: theme.ink2),
-                          ),
-                        ],
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

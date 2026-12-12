@@ -123,7 +123,7 @@ class _EvChipState extends State<EvChip> {
       child: AnimatedContainer(
         duration: disableAnimations ? Duration.zero : EvDurations.fast,
         curve: EvCurves.soft,
-        height: s.rem(2.375),
+        height: s.tapHeight(2.375),
         padding: EdgeInsets.symmetric(horizontal: s.rem(1.0625)),
         decoration: BoxDecoration(
           color: bg,
