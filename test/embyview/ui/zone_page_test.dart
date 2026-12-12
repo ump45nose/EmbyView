@@ -484,14 +484,12 @@ Widget _wrapInScope(
                     right: 0,
                     top: 0,
                     child: EvTopBar(
-                      zones: h.shell.zones,
-                      activeTabId: h.shell.current.activeTabId,
-                      autoTuck: false,
                       scrolled: h.shell.scrolled,
                       topFade: h.shell.topFade,
                       showBack: h.shell.showBack,
                       titlePlate: h.shell.titlePlate,
                       rightActions: h.shell.rightActions,
+                      onSearchTap: h.shell.onOpenSearch,
                       enableWindowDrag: false,
                     ),
                   ),
@@ -552,13 +550,18 @@ void main() {
           await tester.pumpWidget(_wrapInScope(h, EvZonePage(zoneId: zoneId, enableAnimations: false)));
           await tester.pumpAndSettle();
 
-          // Zone page does not install a top-bar title plate; keeps 3 permanent action buttons.
+          // Zone page does not install a top-bar title plate, back arrow, or zone action buttons.
           expect(h.shell.titlePlate, isNull);
           expect(find.byKey(const Key('ev_topbar_title_plate')), findsNothing);
-          expect(h.shell.rightActions.length, 3);
-          expect(find.byKey(const Key('ev_zone_action_all')), findsOneWidget);
-          expect(find.byKey(const Key('ev_zone_action_random')), findsOneWidget);
-          expect(find.byKey(const Key('ev_zone_action_search')), findsOneWidget);
+          expect(h.shell.showBack, isFalse);
+          expect(find.byKey(const Key('ev_topbar_back')), findsNothing);
+          expect(h.shell.rightActions, isEmpty);
+          expect(find.byKey(const Key('ev_zone_action_all')), findsNothing);
+          expect(find.byKey(const Key('ev_zone_action_random')), findsNothing);
+          expect(find.byKey(const Key('ev_zone_action_search')), findsNothing);
+          expect(find.byKey(const Key('ev_topbar_search')), findsOneWidget);
+          expect(find.byKey(const Key('ev_topbar_downloads')), findsOneWidget);
+          expect(find.byKey(const Key('ev_topbar_avatar')), findsOneWidget);
 
           // Stage ambient color & backdrop synchronized.
           expect(h.stage.ambientColor, EvTheme.cinema.zoneColor(expected.zone.colorSlot));
@@ -628,7 +631,7 @@ void main() {
     );
 
     testWidgets(
-      'top-bar actions trigger openWall, randomInZone (detail & EvPlayer fallback), search, and shelf/all-section wall links',
+      'genre panel all/shuffle, top-right search, and shelf/all-section wall links open expected destinations',
       (tester) async {
         tester.view.physicalSize = const Size(1440, 900);
         tester.view.devicePixelRatio = 1.0;
@@ -646,52 +649,63 @@ void main() {
         );
         addTearDown(h.dispose);
 
-        await tester.pumpWidget(_wrapInScope(h, const EvZonePage(zoneId: 'movie', enableAnimations: false)));
+        await tester.pumpWidget(
+          MaterialApp(
+            home: EvShell(
+              services: h.services,
+              controller: h.shell,
+              configureWindow: false,
+              enableStageMotion: false,
+              homeBuilder: (_) => const SizedBox.shrink(),
+              zoneBuilder: (_, z) => EvZonePage(zoneId: z, enableAnimations: false),
+              wallBuilder: (_, q, t) => Center(child: Text('WALL:${t ?? q.scope}')),
+            ),
+          ),
+        );
         await tester.pumpAndSettle();
 
-        // 1. 「浏览全部」 -> shell.openWall(data.all, title: data.zone.name).
-        await tester.tap(find.byKey(const Key('ev_zone_action_all')));
-        await tester.pump();
+        // 0. Zone page top-right has ONLY search/downloads/avatar and no back arrow.
+        expect(h.shell.rightActions, isEmpty);
+        expect(find.byKey(const Key('ev_zone_action_all')), findsNothing);
+        expect(find.byKey(const Key('ev_zone_action_random')), findsNothing);
+        expect(find.byKey(const Key('ev_zone_action_search')), findsNothing);
+        expect(find.byKey(const Key('ev_topbar_back')), findsNothing);
+
+        // 1. Expand left rail -> genre panel top row「全部电影」opens zone wall.
+        h.shell.navLogic!.expandRail();
+        h.shell.navLogic!.focusRailRow(
+          h.shell.navLogic!.state.rows.indexWhere((r) => r.zoneId == 'movie'),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('ev_genre_all_movie')));
+        await tester.pumpAndSettle();
         expect(h.shell.current, isA<EvWallDestination>());
         final wallDest = h.shell.current as EvWallDestination;
         expect(wallDest.title, '电影');
         expect((wallDest.query.scope as ZoneWallScope).zoneId, 'movie');
+        expect(wallDest.query.sort, WallSort.title);
         h.shell.pop();
-
-        // Re-apply zone actions after pop reset (in real shell EvZonePage rebuilds on destination).
-        await tester.pumpWidget(_wrapInScope(h, const EvZonePage(zoneId: 'custom_dv', enableAnimations: false)));
         await tester.pumpAndSettle();
 
-        // 2. 「随便看看」 -> calls randomInZone and opens detail when onOpenDetail is set.
-        await tester.tap(find.byKey(const Key('ev_zone_action_random')));
+        // 2. Genre panel top row 🔀 triggers randomInZone and opens detail when onOpenDetail is set.
+        h.shell.navLogic!.expandRail();
+        h.shell.navLogic!.focusRailRow(
+          h.shell.navLogic!.state.rows.indexWhere((r) => r.zoneId == 'custom_dv'),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('ev_genre_shuffle_custom_dv')));
         await tester.pumpAndSettle();
         expect(h.data.randomCalls, ['custom_dv']);
         expect(openedDetails, ['random_custom_dv']);
 
-        // 3. 「随便看看」 falls back to EvPlayer.open when shell.onOpenDetail is null.
-        h.shell.onOpenDetail = null;
-        final prevBuilder = EvPlayer.pageBuilder;
-        EvPlayer.pageBuilder = (context, session, {origin, art}) => GestureDetector(
-          key: const Key('zone_test_player'),
-          onTap: () => Navigator.of(context).pop(),
-          child: const ColoredBox(color: Color(0xFF000000)),
-        );
-        addTearDown(() => EvPlayer.pageBuilder = prevBuilder);
-
-        await tester.tap(find.byKey(const Key('ev_zone_action_random')));
-        await tester.pumpAndSettle();
-        expect(h.data.randomCalls, ['custom_dv', 'custom_dv']);
-        expect(h.playback.openedTargets.single.itemId, 'random_custom_dv');
-        expect(find.byKey(const Key('zone_test_player')), findsOneWidget);
-        await tester.tap(find.byKey(const Key('zone_test_player')));
-        await tester.pumpAndSettle();
-
-        // 4. Circular search button -> calls shell.onOpenSearch.
-        await tester.tap(find.byKey(const Key('ev_zone_action_search')));
+        // 3. Top-right circular search button -> calls shell.onOpenSearch.
+        await tester.tap(find.byKey(const Key('ev_topbar_search')));
         await tester.pump();
         expect(searchCount, 1);
 
-        // 5. Clicking shelf arrow-only "more" button opens wall with shelf's query.
+        // 4. Clicking shelf arrow-only "more" button opens wall with shelf's query.
+        h.shell.openZone('custom_dv');
+        await tester.pumpAndSettle();
         expect(find.text('看看这 24 部'), findsNothing);
         final highMoreFinder = find.descendant(
           of: find.byKey(const Key('ev_zone_section_high_rated')),
@@ -704,8 +718,9 @@ void main() {
         expect(h.shell.current, isA<EvWallDestination>());
         expect((h.shell.current as EvWallDestination).query.sort, WallSort.score);
         h.shell.pop();
+        await tester.pumpAndSettle();
 
-        // 6. Clicking a genre chip in EvZoneAllSection opens wall filtered by genreId.
+        // 5. Clicking a genre chip in EvZoneAllSection opens wall filtered by genreId.
         final chipFinder = find.byKey(const Key('ev_zone_genre_chip_杜比精选'));
         await tester.ensureVisible(chipFinder);
         await tester.pumpAndSettle();
@@ -766,7 +781,8 @@ void main() {
         final frosted = tester.widget<AnimatedOpacity>(find.byKey(const Key('ev_topbar_frosted_bar')));
         expect(frosted.opacity, greaterThan(0.5));
         expect(find.byKey(const Key('ev_topbar_title_plate')), findsNothing);
-        expect(find.byKey(const Key('ev_zone_action_all')), findsOneWidget);
+        expect(find.byKey(const Key('ev_zone_action_all')), findsNothing);
+        expect(find.byKey(const Key('ev_topbar_search')), findsOneWidget);
 
         // Hover card while scrolled down -> lifts stage veil instead of hero preview.
         final latestSection = find.byKey(const Key('ev_zone_section_latest'));
@@ -889,9 +905,13 @@ void main() {
             final heroEl = tester.element(find.byKey(const Key('ev_hero')));
             expect(EvTheme.of(heroEl).isPaper, mode == ThemeMode.paper);
             expect(find.byKey(const Key('ev_topbar_title_plate')), findsNothing);
-            expect(find.byKey(const Key('ev_zone_action_all')), findsOneWidget);
-            expect(find.byKey(const Key('ev_zone_action_random')), findsOneWidget);
-            expect(find.byKey(const Key('ev_zone_action_search')), findsOneWidget);
+            expect(find.byKey(const Key('ev_topbar_back')), findsNothing);
+            expect(find.byKey(const Key('ev_zone_action_all')), findsNothing);
+            expect(find.byKey(const Key('ev_zone_action_random')), findsNothing);
+            expect(find.byKey(const Key('ev_zone_action_search')), findsNothing);
+            expect(find.byKey(const Key('ev_topbar_search')), findsOneWidget);
+            expect(find.byKey(const Key('ev_topbar_downloads')), findsOneWidget);
+            expect(find.byKey(const Key('ev_topbar_avatar')), findsOneWidget);
             expect(EvScope.of(heroEl).stage.ambientColor, expectedTheme.zoneColor(6));
             expect(tester.takeException(), isNull, reason: 'Overflow/error at $size in $mode');
 
@@ -944,21 +964,12 @@ void main() {
         };
 
         var failZoneRefresh = false;
-        var failRandom = false;
-        Completer<MediaCard?>? pendingRandom;
-        final openedDetails = <String>[];
 
         final h = _createHarness(
           initialZoneId: guidDocId,
-          onOpenDetail: openedDetails.add,
           zoneBuilder: (id) async {
             if (failZoneRefresh) throw Exception('zone refresh timeout');
             return guidMap[id]!;
-          },
-          randomBuilder: (id) {
-            if (pendingRandom != null) return pendingRandom.future;
-            if (failRandom) return Future<MediaCard?>.error(Exception('random failed'));
-            return Future<MediaCard?>.value(_makeCard(id: 'rand_$id', title: '随机命中'));
           },
         );
         addTearDown(h.dispose);
@@ -977,7 +988,7 @@ void main() {
         expect(tester.widget<EvShelf>(find.byKey(const Key('ev_zone_section_continue'))).title, '继续追番');
         expect(h.shell.titlePlate, isNull);
 
-        // 2. Preference refresh failure keeps top-bar rightActions and shows retryable banner.
+        // 2. Preference refresh failure keeps top-bar clean and shows retryable banner.
         failZoneRefresh = true;
         await h.prefs.update(
           const LocalPreferences(
@@ -994,48 +1005,13 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(h.shell.titlePlate, isNull);
-        expect(h.shell.rightActions.length, 3);
+        expect(h.shell.rightActions, isEmpty);
         expect(find.byKey(const Key('ev_zone_error_banner')), findsOneWidget);
 
         failZoneRefresh = false;
         await tester.tap(find.byKey(const Key('ev_zone_error_banner_retry')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('ev_zone_error_banner')), findsNothing);
-
-        // 3. _openRandom error surfaces retryable error banner instead of being swallowed.
-        failRandom = true;
-        await tester.tap(find.byKey(const Key('ev_zone_action_random')));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('ev_zone_error_banner')), findsOneWidget);
-        expect(openedDetails, isEmpty);
-
-        failRandom = false;
-        await tester.tap(find.byKey(const Key('ev_zone_error_banner_retry')));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('ev_zone_error_banner')), findsNothing);
-        expect(openedDetails, ['rand_$guidAnimeId']);
-
-        // 4. Cross-session _openRandom race: stale result after session switch is ignored.
-        pendingRandom = Completer<MediaCard?>();
-        await tester.tap(find.byKey(const Key('ev_zone_action_random')));
-        await tester.pump();
-
-        final nextData = _FakeZoneDataService(zoneBuilder: (id) async => guidMap[id]!);
-        final nextServices = EmbyViewServices(
-          preferences: h.prefs,
-          accounts: h.accounts,
-          sessionId: 'zone-sess-next',
-          data: nextData,
-          playback: h.playback,
-        );
-        await tester.pumpWidget(
-          _wrapInScope(h, const EvZonePage(zoneId: guidAnimeId, enableAnimations: false), servicesOverride: nextServices),
-        );
-        await tester.pumpAndSettle();
-
-        pendingRandom.complete(_makeCard(id: 'stale_random', title: '旧会话随机'));
-        await tester.pumpAndSettle();
-        expect(openedDetails, ['rand_$guidAnimeId']);
       },
     );
 

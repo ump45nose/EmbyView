@@ -5,6 +5,7 @@ import 'package:moonfin/embyview/ui/kit.dart';
 
 /// Value equality for [WallScope] (contracts do not override `==`).
 bool evSameWallScope(WallScope a, WallScope b) => switch ((a, b)) {
+  (FavoritesWallScope(), FavoritesWallScope()) => true,
   (ZoneWallScope(zoneId: final x), ZoneWallScope(zoneId: final y)) => x == y,
   (FeatureWallScope(feature: final x), FeatureWallScope(feature: final y)) => x == y,
   (GenreWallScope(genreId: final x), GenreWallScope(genreId: final y)) => x == y,
@@ -228,14 +229,12 @@ class EvWallSortMenu extends StatefulWidget {
 }
 
 class _EvWallSortMenuState extends State<EvWallSortMenu> {
-  final FocusScopeNode _scopeNode = FocusScopeNode(debugLabel: 'ev_wall_sort_menu_scope');
   List<FocusNode> _itemNodes = const [];
 
   @override
   void initState() {
     super.initState();
     _syncNodes();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _focusInitial());
   }
 
   @override
@@ -257,12 +256,6 @@ class _EvWallSortMenuState extends State<EvWallSortMenu> {
     );
   }
 
-  void _focusInitial() {
-    if (!mounted || _itemNodes.isEmpty) return;
-    final selectedIdx = widget.options.indexWhere((o) => o.value == widget.current);
-    _itemNodes[selectedIdx >= 0 ? selectedIdx : 0].requestFocus();
-  }
-
   void _moveFocus(int fromIndex, int delta) {
     if (_itemNodes.isEmpty) return;
     final next = (fromIndex + delta) % _itemNodes.length;
@@ -274,7 +267,6 @@ class _EvWallSortMenuState extends State<EvWallSortMenu> {
     for (final n in _itemNodes) {
       n.dispose();
     }
-    _scopeNode.dispose();
     super.dispose();
   }
 
@@ -282,40 +274,37 @@ class _EvWallSortMenuState extends State<EvWallSortMenu> {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvScale.of(context);
     final effectiveOrder = widget.sortOrder ?? widget.current.defaultOrder;
-    return FocusScope(
-      node: _scopeNode,
-      child: IntrinsicWidth(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minWidth: scale.rem(13.25)),
-          child: EvGlass(
-            key: const Key('ev_wall_sort_menu'),
-            borderRadius: BorderRadius.circular(scale.rem(1.0)),
-            padding: EdgeInsets.all(scale.rem(0.375)),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (widget.loading && widget.options.isEmpty)
-                  Padding(
-                    padding: EdgeInsets.symmetric(horizontal: scale.rem(0.75), vertical: scale.rem(0.6875)),
-                    child: Text('正在加载排序项…', style: theme.bodyStyle(scale.font(0.9375), color: theme.ink3)),
-                  )
-                else
-                  for (var i = 0; i < widget.options.length; i++)
-                    _EvWallSortMenuItem(
-                      key: Key('ev_wall_sort_option_${widget.options[i].value.name}'),
-                      option: widget.options[i],
-                      selected: widget.current == widget.options[i].value,
-                      sortOrder: widget.current == widget.options[i].value
-                          ? effectiveOrder
-                          : widget.options[i].value.defaultOrder,
-                      focusNode: _itemNodes[i],
-                      onMoveUp: () => _moveFocus(i, -1),
-                      onMoveDown: () => _moveFocus(i, 1),
-                      onTap: () => widget.onSelected(widget.options[i].value),
-                    ),
-              ],
-            ),
+    return IntrinsicWidth(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minWidth: scale.rem(13.25)),
+        child: EvGlass(
+          key: const Key('ev_wall_sort_menu'),
+          borderRadius: BorderRadius.circular(scale.rem(1.0)),
+          padding: EdgeInsets.all(scale.rem(0.375)),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widget.loading && widget.options.isEmpty)
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: scale.rem(0.75), vertical: scale.rem(0.6875)),
+                  child: Text('正在加载排序项…', style: theme.bodyStyle(scale.font(0.9375), color: theme.ink3)),
+                )
+              else
+                for (var i = 0; i < widget.options.length; i++)
+                  _EvWallSortMenuItem(
+                    key: Key('ev_wall_sort_option_${widget.options[i].value.name}'),
+                    option: widget.options[i],
+                    selected: widget.current == widget.options[i].value,
+                    sortOrder: widget.current == widget.options[i].value
+                        ? effectiveOrder
+                        : widget.options[i].value.defaultOrder,
+                    focusNode: _itemNodes[i],
+                    onMoveUp: () => _moveFocus(i, -1),
+                    onMoveDown: () => _moveFocus(i, 1),
+                    onTap: () => widget.onSelected(widget.options[i].value),
+                  ),
+            ],
           ),
         ),
       ),

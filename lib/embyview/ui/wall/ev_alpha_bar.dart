@@ -110,99 +110,120 @@ class _EvAlphaIndexBarState extends State<EvAlphaIndexBar> {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context), scale = EvScale.of(context);
-    final itemW = scale.rem(1.875), itemH = scale.rem(1.375), bubbleSz = scale.rem(3.25);
+    final itemW = scale.rem(1.875), maxItemH = scale.rem(1.375), bubbleSz = scale.rem(3.25);
+    final fontSize = scale.fontAux;
     final activeIdx = _activeIndex, ready = activeIdx >= 0;
     final showBubble = ready && (widget.scrolling || _dragging);
     final focusIdx = (_hovered || _dragging) && _hoverIndex >= 0 ? _hoverIndex : activeIdx;
-    final targetY = ready ? activeIdx * itemH : 0.0;
     final thumbColor = theme.isPaper ? _paperThumb : theme.indBg;
     final currentFg = theme.isPaper ? _white : theme.indFg;
 
-    return Semantics(
-      key: const Key('ev_alpha_bar'), container: true, label: '字母索引条',
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hovered = true),
-        onHover: (e) {
-          final idx = _indexForDy(e.localPosition.dy, itemH);
-          if (idx != _hoverIndex) setState(() => _hoverIndex = idx);
-        },
-        onExit: (_) => setState(() { _hovered = false; _hoverIndex = -1; }),
-        child: GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onVerticalDragStart: (d) {
-            final idx = _indexForDy(d.localPosition.dy, itemH);
-            setState(() { _dragging = true; _hoverIndex = idx; _lastDragSelected = null; });
-            _selectIndexIfEnabled(idx);
-          },
-          onVerticalDragUpdate: (d) {
-            final idx = _indexForDy(d.localPosition.dy, itemH);
-            if (idx != _hoverIndex) setState(() => _hoverIndex = idx);
-            _selectIndexIfEnabled(idx);
-          },
-          onVerticalDragEnd: (_) => _endDrag(),
-          onVerticalDragCancel: _endDrag,
-          child: SizedBox(
-            width: itemW, height: itemH * _letters.length,
-            child: AnimatedOpacity(
-              opacity: (_hovered || _dragging || widget.scrolling) ? 1.0 : 0.55,
-              duration: const Duration(milliseconds: 400), curve: EvCurves.soft,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  TweenAnimationBuilder<double>(
-                    tween: Tween<double>(end: targetY),
-                    duration: const Duration(milliseconds: 500), curve: EvCurves.spring,
-                    builder: (_, ty, child) => Positioned(left: 0, top: ty, width: itemW, height: itemH, child: child!),
-                    child: AnimatedOpacity(
-                      key: const Key('ev_alpha_thumb'), opacity: ready ? 1.0 : 0.0,
-                      duration: const Duration(milliseconds: 300), curve: EvCurves.soft,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(color: thumbColor, borderRadius: BorderRadius.circular(scale.rem(0.4375))),
-                      ),
-                    ),
-                  ),
-                  if (ready)
-                    TweenAnimationBuilder<double>(
-                      tween: Tween<double>(end: targetY),
-                      duration: const Duration(milliseconds: 500), curve: EvCurves.spring,
-                      builder: (_, ty, child) => Positioned(right: itemW + scale.rem(0.75), top: ty - scale.rem(0.9375), child: child!),
-                      child: IgnorePointer(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final count = _letters.length;
+        final availH = constraints.hasBoundedHeight && constraints.maxHeight.isFinite
+            ? constraints.maxHeight
+            : double.infinity;
+        final itemH = availH.isFinite ? math.min(maxItemH, availH / count) : maxItemH;
+        // When available height cannot fit all 27 letters with comfortable spacing
+        // at fontSize (scale.fontAux), show every other letter with a dot placeholder
+        // in between (like iOS contacts index). Tapping or dragging a dot still jumps
+        // to its underlying letter.
+        final compact = availH.isFinite && itemH < fontSize * 1.25;
+        final dotSize = math.max(4.0, scale.rem(0.1875));
+        final targetY = ready ? activeIdx * itemH : 0.0;
+
+        return Semantics(
+          key: const Key('ev_alpha_bar'), container: true, label: '字母索引条',
+          child: MouseRegion(
+            onEnter: (_) => setState(() => _hovered = true),
+            onHover: (e) {
+              final idx = _indexForDy(e.localPosition.dy, itemH);
+              if (idx != _hoverIndex) setState(() => _hoverIndex = idx);
+            },
+            onExit: (_) => setState(() { _hovered = false; _hoverIndex = -1; }),
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onVerticalDragStart: (d) {
+                final idx = _indexForDy(d.localPosition.dy, itemH);
+                setState(() { _dragging = true; _hoverIndex = idx; _lastDragSelected = null; });
+                _selectIndexIfEnabled(idx);
+              },
+              onVerticalDragUpdate: (d) {
+                final idx = _indexForDy(d.localPosition.dy, itemH);
+                if (idx != _hoverIndex) setState(() => _hoverIndex = idx);
+                _selectIndexIfEnabled(idx);
+              },
+              onVerticalDragEnd: (_) => _endDrag(),
+              onVerticalDragCancel: _endDrag,
+              child: SizedBox(
+                width: itemW, height: itemH * count,
+                child: AnimatedOpacity(
+                  opacity: (_hovered || _dragging || widget.scrolling) ? 1.0 : 0.55,
+                  duration: const Duration(milliseconds: 400), curve: EvCurves.soft,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      TweenAnimationBuilder<double>(
+                        tween: Tween<double>(end: targetY),
+                        duration: const Duration(milliseconds: 500), curve: EvCurves.spring,
+                        builder: (_, ty, child) => Positioned(left: 0, top: ty, width: itemW, height: itemH, child: child!),
                         child: AnimatedOpacity(
-                          key: const Key('ev_alpha_bubble'), opacity: showBubble ? 1.0 : 0.0,
+                          key: const Key('ev_alpha_thumb'), opacity: ready ? 1.0 : 0.0,
                           duration: const Duration(milliseconds: 300), curve: EvCurves.soft,
-                          child: AnimatedSlide(
-                            offset: showBubble ? Offset.zero : const Offset(0.16, 0),
-                            duration: const Duration(milliseconds: 500), curve: EvCurves.spring,
-                            child: AnimatedScale(
-                              scale: showBubble ? 1.0 : 0.85,
-                              duration: const Duration(milliseconds: 500), curve: EvCurves.spring,
-                              child: EvGlass(
-                                borderRadius: BorderRadius.circular(scale.rem(1.0)),
-                                child: SizedBox(
-                                  width: bubbleSz, height: bubbleSz,
-                                  child: ClipRect(
-                                    child: Center(
-                                      child: AnimatedSwitcher(
-                                        duration: const Duration(milliseconds: 400),
-                                        switchInCurve: EvCurves.out, switchOutCurve: EvCurves.soft,
-                                        transitionBuilder: (child, anim) {
-                                          final incoming = child.key == ValueKey<String>(_letters[activeIdx]);
-                                          final dir = _flipDirection.toDouble();
-                                          return FadeTransition(
-                                            opacity: anim,
-                                            child: SlideTransition(
-                                              position: Tween<Offset>(
-                                                begin: Offset(0, incoming ? dir * 0.45 : -dir * 0.35),
-                                                end: Offset.zero,
-                                              ).animate(anim),
-                                              child: child,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(color: thumbColor, borderRadius: BorderRadius.circular(scale.rem(0.4375))),
+                          ),
+                        ),
+                      ),
+                      if (ready)
+                        TweenAnimationBuilder<double>(
+                          tween: Tween<double>(end: targetY),
+                          duration: const Duration(milliseconds: 500), curve: EvCurves.spring,
+                          builder: (_, ty, child) => Positioned(
+                            right: itemW + scale.rem(0.75),
+                            top: ty - (bubbleSz - itemH) / 2,
+                            child: child!,
+                          ),
+                          child: IgnorePointer(
+                            child: AnimatedOpacity(
+                              key: const Key('ev_alpha_bubble'), opacity: showBubble ? 1.0 : 0.0,
+                              duration: const Duration(milliseconds: 300), curve: EvCurves.soft,
+                              child: AnimatedSlide(
+                                offset: showBubble ? Offset.zero : const Offset(0.16, 0),
+                                duration: const Duration(milliseconds: 500), curve: EvCurves.spring,
+                                child: AnimatedScale(
+                                  scale: showBubble ? 1.0 : 0.85,
+                                  duration: const Duration(milliseconds: 500), curve: EvCurves.spring,
+                                  child: EvGlass(
+                                    borderRadius: BorderRadius.circular(scale.rem(1.0)),
+                                    child: SizedBox(
+                                      width: bubbleSz, height: bubbleSz,
+                                      child: ClipRect(
+                                        child: Center(
+                                          child: AnimatedSwitcher(
+                                            duration: const Duration(milliseconds: 400),
+                                            switchInCurve: EvCurves.out, switchOutCurve: EvCurves.soft,
+                                            transitionBuilder: (child, anim) {
+                                              final incoming = child.key == ValueKey<String>(_letters[activeIdx]);
+                                              final dir = _flipDirection.toDouble();
+                                              return FadeTransition(
+                                                opacity: anim,
+                                                child: SlideTransition(
+                                                  position: Tween<Offset>(
+                                                    begin: Offset(0, incoming ? dir * 0.45 : -dir * 0.35),
+                                                    end: Offset.zero,
+                                                  ).animate(anim),
+                                                  child: child,
+                                                ),
+                                              );
+                                            },
+                                            child: Text(
+                                              _letters[activeIdx],
+                                              key: ValueKey<String>(_letters[activeIdx]),
+                                              style: theme.displayStyle(scale.font(1.625), color: theme.ink, height: 1.0),
                                             ),
-                                          );
-                                        },
-                                        child: Text(
-                                          _letters[activeIdx],
-                                          key: ValueKey<String>(_letters[activeIdx]),
-                                          style: theme.displayStyle(scale.font(1.625), color: theme.ink, height: 1.0),
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -212,33 +233,35 @@ class _EvAlphaIndexBarState extends State<EvAlphaIndexBar> {
                             ),
                           ),
                         ),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (var i = 0; i < count; i++)
+                            _AlphaLetterCell(
+                              letter: _letters[i], width: itemW, height: itemH,
+                              enabled: widget.letterOffsets.containsKey(_letters[i]),
+                              isCurrent: i == activeIdx,
+                              showDot: compact && i.isOdd && i != activeIdx,
+                              dotSize: dotSize,
+                              opacity: EvAlphaIndexBar.letterOpacity(
+                                index: i, focusIndex: focusIdx,
+                                enabled: widget.letterOffsets.containsKey(_letters[i]),
+                                isCurrent: i == activeIdx,
+                              ),
+                              textColor: i == activeIdx ? currentFg : theme.ink,
+                              fontSize: fontSize,
+                              onTap: () => widget.onSelectLetter(_letters[i]),
+                            ),
+                        ],
                       ),
-                    ),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (var i = 0; i < _letters.length; i++)
-                        _AlphaLetterCell(
-                          letter: _letters[i], width: itemW, height: itemH,
-                          enabled: widget.letterOffsets.containsKey(_letters[i]),
-                          isCurrent: i == activeIdx,
-                          opacity: EvAlphaIndexBar.letterOpacity(
-                            index: i, focusIndex: focusIdx,
-                            enabled: widget.letterOffsets.containsKey(_letters[i]),
-                            isCurrent: i == activeIdx,
-                          ),
-                          textColor: i == activeIdx ? currentFg : theme.ink,
-                          fontSize: scale.font(0.8125),
-                          onTap: () => widget.onSelectLetter(_letters[i]),
-                        ),
                     ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -246,13 +269,14 @@ class _EvAlphaIndexBarState extends State<EvAlphaIndexBar> {
 class _AlphaLetterCell extends StatelessWidget {
   const _AlphaLetterCell({
     required this.letter, required this.width, required this.height,
-    required this.enabled, required this.isCurrent, required this.opacity,
+    required this.enabled, required this.isCurrent, required this.showDot,
+    required this.dotSize, required this.opacity,
     required this.textColor, required this.fontSize, required this.onTap,
   });
 
   final String letter;
-  final double width, height, opacity, fontSize;
-  final bool enabled, isCurrent;
+  final double width, height, dotSize, opacity, fontSize;
+  final bool enabled, isCurrent, showDot;
   final Color textColor;
   final VoidCallback onTap;
 
@@ -271,10 +295,17 @@ class _AlphaLetterCell extends StatelessWidget {
             child: Center(
               child: AnimatedOpacity(
                 opacity: opacity, duration: EvDurations.normal, curve: EvCurves.soft,
-                child: Text(
-                  letter, maxLines: 1, textAlign: TextAlign.center,
-                  style: theme.bodyStyle(fontSize, fontWeight: FontWeight.w600, color: textColor, height: 1.0),
-                ),
+                child: showDot
+                    ? Container(
+                        key: Key('ev_alpha_dot_$letter'),
+                        width: dotSize,
+                        height: dotSize,
+                        decoration: BoxDecoration(color: textColor, shape: BoxShape.circle),
+                      )
+                    : Text(
+                        letter, maxLines: 1, textAlign: TextAlign.center,
+                        style: theme.bodyStyle(fontSize, fontWeight: FontWeight.w600, color: textColor, height: 1.0),
+                      ),
               ),
             ),
           ),

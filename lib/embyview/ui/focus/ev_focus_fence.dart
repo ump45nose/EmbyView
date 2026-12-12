@@ -3,6 +3,64 @@ import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/ui/focus/ev_focus_keys.dart';
 import 'package:moonfin/embyview/ui/focus/ev_spatial_policy.dart';
 
+/// Shared stack of currently open [EvFocusFence] overlays under an [EvFocusRoot].
+///
+/// Every mounted [EvFocusFence] automatically registers itself here on mount and
+/// stays registered until it is fully unmounted (including through any closing
+/// animation until the overlay exits and focus is restored). While any fence is
+/// on the stack, host left-edge / zone-switch shortcuts stay blocked and Back /
+/// Esc is consumed by the top fence without leaking to lower layers or popping
+/// the underlying page.
+class EvFocusFenceRegistry {
+  final List<({Object token, VoidCallback? onDismiss})> _stack = [];
+
+  bool get hasActiveFence => _stack.isNotEmpty;
+
+  bool isTop(Object token) =>
+      _stack.isNotEmpty && identical(_stack.last.token, token);
+
+  void register(Object token, VoidCallback? onDismiss) {
+    final idx = _stack.indexWhere((e) => identical(e.token, token));
+    if (idx >= 0) {
+      _stack[idx] = (token: token, onDismiss: onDismiss);
+      return;
+    }
+    _stack.add((token: token, onDismiss: onDismiss));
+  }
+
+  void unregister(Object token) {
+    _stack.removeWhere((e) => identical(e.token, token));
+  }
+
+  /// Dismisses the topmost active fence, if any. Returns `true` if a fence was
+  /// active (consuming the Back action even if its [onDismiss] is null).
+  bool dismissTop() {
+    if (_stack.isEmpty) return false;
+    final top = _stack.last;
+    top.onDismiss?.call();
+    return true;
+  }
+
+  static EvFocusFenceRegistry? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<EvFocusFenceRegistryScope>()
+      ?.registry;
+}
+
+/// Inherited scope exposing an [EvFocusFenceRegistry] to descendant [EvFocusFence]s.
+class EvFocusFenceRegistryScope extends InheritedWidget {
+  const EvFocusFenceRegistryScope({
+    super.key,
+    required this.registry,
+    required super.child,
+  });
+
+  final EvFocusFenceRegistry registry;
+
+  @override
+  bool updateShouldNotify(EvFocusFenceRegistryScope oldWidget) =>
+      !identical(registry, oldWidget.registry);
+}
+
 /// Marks a descendant control inside an [EvFocusFence] as the currently
 /// selected initial focus target when [EvFocusFence.initialFocusNode] is not
 /// explicitly provided.
@@ -28,7 +86,10 @@ class EvFocusFenceSelected extends StatelessWidget {
 ///    at any edge never leaks focus outside (and never opens the left rail).
 /// 3. Intercepts Back / Esc (`Escape` / `goBack` / `gameButtonB`) to invoke
 ///    [onDismiss].
-/// 4. On close (`dispose`), restores focus to [returnFocusNode] (or whichever
+/// 4. Stays active and registered in [EvFocusFenceRegistry] from mount until
+///    actual unmount (`dispose`), covering the entire closing animation so keys
+///    cannot leak to underlying layers or the host before focus is restored.
+/// 5. On close (`dispose`), restores focus to [returnFocusNode] (or whichever
 ///    control held focus immediately before the fence opened).
 class EvFocusFence extends StatefulWidget {
   const EvFocusFence({
@@ -57,6 +118,8 @@ class EvFocusFence extends StatefulWidget {
 }
 
 class _EvFocusFenceState extends State<EvFocusFence> {
+  final Object _registryToken = Object();
+  EvFocusFenceRegistry? _registry;
   FocusScopeNode? _ownedScope;
   FocusNode? _previousFocus;
   bool _restored = false;
@@ -79,13 +142,29 @@ class _EvFocusFenceState extends State<EvFocusFence> {
     if (widget.autofocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
+        if (_registry != null && !_registry!.isTop(_registryToken)) return;
         _focusInitialTarget();
         // Re-assert on the next frame in case a Navigator route scope claimed
         // focus during initial mount.
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && !_scope.hasFocus) _focusInitialTarget();
+          if (mounted &&
+              !_scope.hasFocus &&
+              (_registry == null || _registry!.isTop(_registryToken))) {
+            _focusInitialTarget();
+          }
         });
       });
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = EvFocusFenceRegistry.maybeOf(context);
+    if (!identical(next, _registry)) {
+      _registry?.unregister(_registryToken);
+      _registry = next;
+      _registry?.register(_registryToken, widget.onDismiss);
     }
   }
 
@@ -98,6 +177,18 @@ class _EvFocusFenceState extends State<EvFocusFence> {
     }
     if (widget.returnFocusNode != null) {
       _previousFocus = widget.returnFocusNode;
+    }
+    if (oldWidget.onDismiss != widget.onDismiss) {
+      _registry?.register(_registryToken, widget.onDismiss);
+    }
+    if (!oldWidget.autofocus && widget.autofocus && !_scope.hasFocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            !_scope.hasFocus &&
+            (_registry == null || _registry!.isTop(_registryToken))) {
+          _focusInitialTarget();
+        }
+      });
     }
   }
 
@@ -153,6 +244,14 @@ class _EvFocusFenceState extends State<EvFocusFence> {
     }
   }
 
+  void _dismiss() {
+    if (_registry != null) {
+      _registry!.dismissTop();
+    } else {
+      widget.onDismiss?.call();
+    }
+  }
+
   KeyEventResult _handleKeyEvent(FocusNode _, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
@@ -160,7 +259,7 @@ class _EvFocusFenceState extends State<EvFocusFence> {
     final isEditing = EvKeyMapper.isTextInputFocused();
     if (EvKeyMapper.isBackKey(event.logicalKey, isEditingText: isEditing)) {
       if (event is KeyDownEvent) {
-        widget.onDismiss?.call();
+        _dismiss();
       }
       return KeyEventResult.handled;
     }
@@ -193,6 +292,8 @@ class _EvFocusFenceState extends State<EvFocusFence> {
   @override
   void dispose() {
     _restorePreviousFocus();
+    _registry?.unregister(_registryToken);
+    _registry = null;
     _ownedScope?.dispose();
     super.dispose();
   }
@@ -203,10 +304,12 @@ class _EvFocusFenceState extends State<EvFocusFence> {
       actions: <Type, Action<Intent>>{
         EvBackIntent: CallbackAction<EvBackIntent>(
           onInvoke: (_) {
-            widget.onDismiss?.call();
+            _dismiss();
             return null;
           },
         ),
+        EvPrevZoneIntent: CallbackAction<EvPrevZoneIntent>(onInvoke: (_) => null),
+        EvNextZoneIntent: CallbackAction<EvNextZoneIntent>(onInvoke: (_) => null),
         DirectionalFocusIntent: _EvFenceDirectionalAction(this),
       },
       child: FocusScope(

@@ -22,6 +22,7 @@ class EvHero extends StatefulWidget {
     this.onActiveChanged,
     this.enableAutoRotate = true,
     this.pauseAutoRotate,
+    this.playFocusNode,
   });
 
   final List<HomeRecommendation> recommendations;
@@ -33,6 +34,7 @@ class EvHero extends StatefulWidget {
   final ValueChanged<HomeRecommendation>? onActiveChanged;
   final bool enableAutoRotate;
   final ValueListenable<bool>? pauseAutoRotate;
+  final FocusNode? playFocusNode;
 
   @override
   State<EvHero> createState() => _EvHeroState();
@@ -392,6 +394,7 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
         Builder(
           builder: (btnCtx) => EvButton.primary(
             key: const Key('ev_hero_play_btn'), icon: EvIcons.play,
+            focusNode: widget.playFocusNode,
             label: primaryLabel, secondaryLabel: secondaryLabel, progress: progress,
             onPressed: () => _handlePlay(rec, btnCtx),
           ),

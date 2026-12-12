@@ -52,6 +52,7 @@ class EvDetailPage extends StatefulWidget {
 
 class _EvDetailPageState extends State<EvDetailPage> {
   final _scroll = ScrollController();
+  final _playFocusNode = FocusNode(debugLabel: 'ev_detail_play');
   final _versionBtnKey = GlobalKey();
   final _subtitleBtnKey = GlobalKey();
   EvScope? _scope;
@@ -99,6 +100,10 @@ class _EvDetailPageState extends State<EvDetailPage> {
     super.didChangeDependencies();
     final scope = EvScope.of(context);
     final changed = _scope == null || !identical(_attachedServices, scope.services);
+    if (!identical(_scope?.shell, scope.shell)) {
+      _scope?.shell.unregisterPrimaryActionFocus(this);
+      scope.shell.registerPrimaryActionFocus(this, _focusPrimaryPlay);
+    }
     _scope = scope;
     if (!changed) return;
     _attachedServices = scope.services;
@@ -628,8 +633,16 @@ class _EvDetailPageState extends State<EvDetailPage> {
     }
   }
 
+  bool _focusPrimaryPlay() {
+    if (!mounted || !_playFocusNode.canRequestFocus) return false;
+    _playFocusNode.requestFocus();
+    return true;
+  }
+
   @override
   void dispose() {
+    _scope?.shell.unregisterPrimaryActionFocus(this);
+    _playFocusNode.dispose();
     _logic?.removeListener(_onLogicChanged);
     _logic?.dispose();
     _logic = null;
@@ -1000,6 +1013,8 @@ class _EvDetailPageState extends State<EvDetailPage> {
           onOpenVersionPicker: _toggleVersionPopover,
           onOpenCollection: _openCollection,
           onOpenPerson: _openPerson,
+          playFocusNode: _playFocusNode,
+          onUpToTopRight: () => _scope?.shell.onFocusTopRightSearch?.call() ?? false,
         ),
         if (d.card.kind == MediaKind.series && (state.seasons.isNotEmpty || state.loadingEpisodes))
           EvDetailEpisodesSection(
@@ -1014,7 +1029,6 @@ class _EvDetailPageState extends State<EvDetailPage> {
             onRetrySeason: () => unawaited(logic.retrySeason()),
             loadingEpisodes: state.loadingEpisodes,
             hideUnwatchedOverview: _prefs.hideUnwatchedOverview,
-            navigationStyle: _prefs.navigation,
             subtitlesEnabled: subsOn,
             availabilityByEpisode: state.episodeAvailability,
             activeSeasonJob: _curJob,

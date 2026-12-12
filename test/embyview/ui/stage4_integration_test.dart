@@ -415,7 +415,6 @@ void main() {
       expect(find.byType(EvDetailPage), findsOneWidget);
       expect(tester.widget<EvDetailPage>(find.byType(EvDetailPage)).itemId, 'm1');
       final detailTopBar = tester.widget<EvTopBar>(find.byType(EvTopBar));
-      expect(detailTopBar.hideTabs, isFalse);
       expect(detailTopBar.hideAvatar, isFalse);
       expect(detailTopBar.showBack, isTrue);
 
@@ -427,8 +426,7 @@ void main() {
       expect(searchWidget.zoneId, 'movie');
       expect(searchWidget.initialQuery, '星际');
       final searchTopBar = tester.widget<EvTopBar>(find.byType(EvTopBar));
-      expect(searchTopBar.activeTabId, 'search');
-      expect(searchTopBar.showSearchTab, isTrue);
+      expect(searchTopBar.activeTopRight, 'search');
       expect(searchTopBar.showBack, isTrue);
       expect(find.byKey(const Key('ev_search_results')), findsOneWidget);
 
@@ -437,8 +435,6 @@ void main() {
       await _pumpFrames(tester, 200);
       expect(find.byType(EvSettingsPage), findsOneWidget);
       final settingsTopBar = tester.widget<EvTopBar>(find.byType(EvTopBar));
-      expect(settingsTopBar.activeTabId, 'home');
-      expect(settingsTopBar.showSearchTab, isTrue);
       expect(settingsTopBar.showBack, isTrue);
       expect(find.byKey(const Key('ev_zone_editor_dialog')), findsOneWidget);
 
@@ -506,7 +502,6 @@ void main() {
       expect(find.byType(EvHomePage, skipOffstage: false), findsOneWidget);
       expect(find.byType(EvStage), findsOneWidget);
       final topBar = tester.widget<EvTopBar>(find.byType(EvTopBar));
-      expect(topBar.hideTabs, isFalse);
       expect(topBar.hideAvatar, isFalse);
       expect(topBar.showBack, isTrue);
       expect(playback.preparedIds, contains('s1'));
@@ -604,7 +599,7 @@ void main() {
       await _pumpFrames(tester, 450);
 
       // 3b. Zone EvCard
-      await tester.tap(find.byKey(const Key('ev_topbar_tab_movie')));
+      await tester.tap(find.byKey(const Key('ev_rail_row_zone_movie')));
       await _pumpFrames(tester, 250);
       expect(find.byType(EvZonePage), findsOneWidget);
       final zoneCard = find.byWidgetPredicate((w) => w is EvCard && w.card.id == 'm1').first;
@@ -748,8 +743,8 @@ void main() {
       await _pumpFrames(tester, 200);
       expect(tester.widget<Text>(find.byKey(const Key('ev_hero_wordmark'))).data, 'alice 首页主推');
 
-      // Open Search from topbar, type query, then open Avatar Menu -> Switch User
-      await tester.tap(find.byKey(const Key('ev_topbar_tab_search')));
+      // Open Search from top-right search button, type query, then open Avatar Menu -> Switch User
+      await tester.tap(find.byKey(const Key('ev_topbar_search')));
       await _pumpFrames(tester, 200);
       expect(find.byType(EvSearchPage), findsOneWidget);
       await tester.enterText(find.byKey(const Key('ev_search_input')), '星际');
@@ -836,18 +831,18 @@ void main() {
       final createdZone = prefs.current.zones.where((z) => z.name == '杜比视界').single;
       expect(createdZone.custom, isTrue);
 
-      // Topbar immediately shows new custom zone tab
-      expect(find.byKey(Key('ev_topbar_tab_${createdZone.id}')), findsOneWidget);
+      // Left rail immediately shows new custom zone item
+      expect(find.byKey(Key('ev_rail_row_zone_${createdZone.id}')), findsOneWidget);
 
       // Return to Home -> Home zone strip shows "杜比视界"
       await tester.tap(find.byKey(const Key('ev_topbar_back')));
       await _pumpFrames(tester, 250);
       expect(find.byType(EvHomePage), findsOneWidget);
-      expect(find.byKey(Key('ev_topbar_tab_${createdZone.id}')), findsOneWidget);
+      expect(find.byKey(Key('ev_rail_row_zone_${createdZone.id}')), findsOneWidget);
       expect(find.text('杜比视界'), findsWidgets);
 
-      // Click new custom zone tab -> enters EvZonePage and loads custom zone content
-      await tester.tap(find.byKey(Key('ev_topbar_tab_${createdZone.id}')));
+      // Click new custom zone in left rail -> enters EvZonePage and loads custom zone content
+      await tester.tap(find.byKey(Key('ev_rail_row_zone_${createdZone.id}')));
       await _pumpFrames(tester, 250);
       expect(find.byType(EvZonePage), findsOneWidget);
       expect(tester.widget<EvZonePage>(find.byType(EvZonePage)).zoneId, createdZone.id);

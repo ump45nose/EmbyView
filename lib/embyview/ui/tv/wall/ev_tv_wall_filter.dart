@@ -8,6 +8,7 @@ import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/tv/kit/tv_kit.dart';
 
 bool evTvSameWallScope(WallScope a, WallScope b) => switch ((a, b)) {
+  (FavoritesWallScope(), FavoritesWallScope()) => true,
   (ZoneWallScope(zoneId: final x), ZoneWallScope(zoneId: final y)) => x == y,
   (FeatureWallScope(feature: final x), FeatureWallScope(feature: final y)) => x == y,
   (GenreWallScope(genreId: final x), GenreWallScope(genreId: final y)) => x == y,

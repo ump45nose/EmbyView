@@ -94,6 +94,8 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   final _zonesCache = <String, Future<List<ZoneTile>>>{};
   final _zoneCache = <String, Future<ZoneData>>{};
   final _facetCache = <Object, Future<WallFacets>>{};
+  final _zoneRailCache = <String, ZoneRailInfo>{};
+  final _zoneRailInFlight = <String, Future<ZoneRailInfo>>{};
   final _wallCache = <Object, Future<WallListing>>{};
   final _homeInFlight = <(int, ShelfSort), Future<HomeData>>{};
   final _titleWalls = <Object, _Wall>{};
@@ -108,6 +110,8 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     _zonesCache.clear();
     _zoneCache.clear();
     _facetCache.clear();
+    _zoneRailCache.clear();
+    _zoneRailInFlight.clear();
     _wallCache.clear();
     _homeInFlight.clear();
     _titleWalls.clear();
@@ -119,6 +123,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       FeatureWallScope(:final feature) => ('feature', feature),
       GenreWallScope(:final genreId) => ('genre', genreId),
       StudioWallScope(:final studioId) => ('studio', studioId),
+      FavoritesWallScope() => ('favorites', ''),
     },
     includeSort ? q.sort : null,
     includeSort && q.sort.supportsOrder ? q.effectiveSortOrder : null,
@@ -611,12 +616,16 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
         params['GenreIds'] = genreId;
       case StudioWallScope(:final studioId):
         params['StudioIds'] = studioId;
+      case FavoritesWallScope():
+        // /Users/{bound user}/Items already enforces that user's visible
+        // libraries. No ParentId: favorites span all of them recursively.
+        params['IsFavorite'] = true;
     }
     if (query.technology != null) {
       if (params['IncludeItemTypes'] == 'Series' || params['IncludeItemTypes'] == 'BoxSet') {
         throw const EmbyViewFailure('此分区不支持影片或单集的技术筛选', code: 'unsupported_filter');
       }
-      if (params['IncludeItemTypes'] == 'Movie,Series,BoxSet') {
+      if (params['IncludeItemTypes'] == 'Movie,Series,BoxSet' && query.scope is! FavoritesWallScope) {
         params['IncludeItemTypes'] = 'Movie,Episode';
       }
       _tech(params, query.technology!);
@@ -1160,6 +1169,95 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   Future<WallFacets> wallFacets(WallQuery query) =>
       _cached(_facetCache, _queryKey(query, includeSort: false), () => _loadWallFacets(_facet(query, 'sort', null)));
 
+  @override
+  Future<ZoneRailInfo> zoneRail(String zoneId, {bool refresh = false}) async {
+    _check();
+    await _preferences();
+    _check();
+    final pending = _zoneRailInFlight[zoneId];
+    if (pending != null) return pending;
+    final cached = _zoneRailCache[zoneId];
+    if (!refresh && cached != null) return cached;
+    final revision = _revision;
+    late final Future<ZoneRailInfo> load;
+    load = () async {
+      try {
+        final result = await _loadZoneRail(zoneId);
+        _check();
+        if (revision != _revision) return await zoneRail(zoneId);
+        if (_zoneRailCache.length >= 64) _zoneRailCache.remove(_zoneRailCache.keys.first);
+        _zoneRailCache[zoneId] = result;
+        return result;
+      } finally {
+        if (identical(_zoneRailInFlight[zoneId], load)) _zoneRailInFlight.remove(zoneId);
+      }
+    }();
+    _zoneRailInFlight[zoneId] = load;
+    return load;
+  }
+
+  @override
+  Future<Map<String, ZoneRailInfo>> zoneRails(Iterable<String> zoneIds) async {
+    _check();
+    final ids = zoneIds.toSet().toList();
+    final results = await Future.wait(ids.map((id) => zoneRail(id)));
+    _check();
+    return Map.unmodifiable(Map.fromIterables(ids, results));
+  }
+
+  Future<ZoneRailInfo> _loadZoneRail(String zoneId) async {
+    final params = await _params(_query(WallScope.zone(zoneId)));
+    // Deliberately do not use _all (pagination), wallFacets (per-genre counts)
+    // or the title index (episodes/artwork/background refresh). No Limit means
+    // all matching lightweight rows in a single Emby request.
+    final response = await _get(
+      'items',
+      params: {
+        ...params,
+        'Fields': 'Genres,DateCreated',
+        'EnableImages': false,
+        'EnableUserData': false,
+        'EnableTotalRecordCount': true,
+      }..remove('EnableImageTypes'),
+    );
+    final rows = itemRecords(response);
+    final total = response is Map ? integer(response['TotalRecordCount']) : null;
+    if (total != null && total > rows.length) {
+      throw const EmbyViewFailure('服务器未返回完整分区类型，请重试', code: 'incomplete_zone_rail', retryable: true);
+    }
+    // A genre-defined zone only accepts its locked IDs as wall filters. Do
+    // not advertise co-occurring genres that _params would reject on opening.
+    final lockedIds = params['GenreIds']?.toString().split(',').toSet();
+    final counts = <String, int>{};
+    final ids = <String, Set<String>>{};
+    final now = _now().toUtc();
+    final since = now.subtract(const Duration(days: 7));
+    var added = 0;
+    for (final row in rows) {
+      final created = DateTime.tryParse(row['DateCreated']?.toString() ?? '')?.toUtc();
+      if (created != null && !created.isBefore(since) && !created.isAfter(now)) added++;
+      final names = <String>{};
+      for (final ref in records(row['GenreItems'])) {
+        final id = ref['Id']?.toString(), name = normalizedGenreName(ref['Name'] as String? ?? '');
+        if (id == null || id.isEmpty || name.isEmpty || (lockedIds != null && !lockedIds.contains(id))) continue;
+        ids.putIfAbsent(name, () => {}).add(id);
+        names.add(name);
+      }
+      for (final name in names) {
+        counts.update(name, (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
+    final names = counts.keys.toList()
+      ..sort((a, b) {
+        final count = counts[b]!.compareTo(counts[a]!);
+        return count == 0 ? a.compareTo(b) : count;
+      });
+    return ZoneRailInfo(
+      genres: [for (final name in names) NamedRef(id: (ids[name]!.toList()..sort()).join(','), name: name)],
+      addedLast7Days: added,
+    );
+  }
+
   Future<WallFacets> _loadWallFacets(WallQuery query) async {
     final params = await _params(query);
     Future<List<FacetOption<String>>> genreOptions() async {
@@ -1440,6 +1538,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
           ? '部 / 集'
           : '部',
       episodeTotal: episodeTotal,
+      supportsTechnologyFilters: !const ['Series', 'BoxSet'].contains(params['IncludeItemTypes']),
       representative: card,
       art: _representativeArt(card?.art),
     );

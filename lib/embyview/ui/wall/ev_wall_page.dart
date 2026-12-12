@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shell/nav_logic.dart';
 import 'package:moonfin/embyview/logic/wall/wall_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/wall/ev_alpha_bar.dart';
@@ -81,6 +82,8 @@ class _EvWallPageState extends State<EvWallPage> {
   final GlobalKey _headerKey = GlobalKey();
   final GlobalKey _sortButtonKey = GlobalKey();
   final GlobalKey _filterButtonKey = GlobalKey();
+  final FocusNode _sortFocusNode = FocusNode(debugLabel: 'ev_wall_sort_focus');
+  final FocusNode _filterFocusNode = FocusNode(debugLabel: 'ev_wall_filter_focus');
   late ScrollController _scrollController;
   late bool _ownsScrollController;
 
@@ -99,11 +102,9 @@ class _EvWallPageState extends State<EvWallPage> {
   (int, int)? _lastVisiblePages;
   double _lastScrollOffset = 0.0;
   bool _scrollingUp = false;
-  int _lastChromeFilterCount = -1;
   bool _stageSeeded = false;
 
   _WallPopover _openPopover = _WallPopover.none;
-  bool _filterAnchoredToChrome = false;
   bool _suppressScrollLetterSync = false;
   double? _measuredHeaderHeight, _lastViewportWidth;
   EvWallGridMetrics? _lastMetrics;
@@ -143,10 +144,26 @@ class _EvWallPageState extends State<EvWallPage> {
     _logic = logic;
   }
 
+  void _syncNavWallQuery(WallQuery query) {
+    final nav = _scope?.shell.navLogic;
+    if (nav == null) return;
+    final cur = nav.state.current;
+    final matchesScope = switch ((cur, query.scope)) {
+      (NavFavorites(), FavoritesWallScope()) => true,
+      (NavWall(query: final cq), _) => sameWallScope(cq.scope, query.scope),
+      _ => false,
+    };
+    if (!matchesScope) return;
+    if (cur is NavWall && sameWallQuery(cur.query, query)) return;
+    if (cur is NavFavorites && sameWallQuery(cur.query, query)) return;
+    nav.updateWallQuery(query, title: widget.title);
+  }
+
   void _onLogicChanged() {
     final logic = _logic;
     if (!mounted || logic == null) return;
     final state = logic.state;
+    _syncNavWallQuery(state.query);
     if (!identical(state.info, _lastInfo)) {
       _lastInfo = state.info;
       _stageSeeded = false;
@@ -166,12 +183,6 @@ class _EvWallPageState extends State<EvWallPage> {
         if (_stageSeeded) break;
       }
     }
-    final count = activeWallFilterCount(state.query);
-    if (count != _lastChromeFilterCount) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _syncShellChrome();
-      });
-    }
   }
 
   @override
@@ -179,12 +190,19 @@ class _EvWallPageState extends State<EvWallPage> {
     super.didChangeDependencies();
     final scope = EvScope.of(context);
     final first = _scope == null;
+    final shellChanged = _scope != null && !identical(_scope!.shell, scope.shell);
     final servicesChanged = !identical(_boundServices, scope.services);
-    if (_scope != null && !identical(_scope!.shell, scope.shell) && identical(_scope!.shell.onClosePagePopover, _closePopoverIfOpen)) {
-      _scope!.shell.onClosePagePopover = null;
+    if (shellChanged) {
+      _scope!.shell.unregisterWallScrollHooks(this);
     }
     _scope = scope;
-    scope.shell.onClosePagePopover = _closePopoverIfOpen;
+    if (first || shellChanged) {
+      scope.shell.registerWallScrollHooks(
+        this,
+        isAtTop: _isWallAtTop,
+        scrollToTop: _scrollWallToTop,
+      );
+    }
     if (!identical(_guardedStage, scope.stage)) {
       _guardedStage?.removeListener(_enforceAmbientStage);
       _guardedStage = scope.stage;
@@ -244,11 +262,37 @@ class _EvWallPageState extends State<EvWallPage> {
     }
   }
 
+  bool _isWallAtTop() => !_scrollController.hasClients || _scrollController.offset <= 400.0;
+
+  void _scrollWallToTop() {
+    if (!mounted) return;
+    void focusSort() {
+      if (!mounted) return;
+      if (_sortFocusNode.context != null && _sortFocusNode.canRequestFocus) {
+        _sortFocusNode.requestFocus();
+      }
+    }
+    if (_scrollController.hasClients && _scrollController.offset > 0) {
+      unawaited(
+        _scrollController
+            .animateTo(
+              0.0,
+              duration: EvDurations.medium,
+              curve: EvCurves.out,
+            )
+            .whenComplete(() {
+              WidgetsBinding.instance.addPostFrameCallback((_) => focusSort());
+            }),
+      );
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => focusSort());
+  }
+
   @override
   void dispose() {
-    if (_scope != null && identical(_scope!.shell.onClosePagePopover, _closePopoverIfOpen)) {
-      _scope!.shell.onClosePagePopover = null;
-    }
+    _scope?.shell.unregisterWallScrollHooks(this);
+    _sortFocusNode.dispose();
+    _filterFocusNode.dispose();
     _guardedStage?.removeListener(_enforceAmbientStage);
     _guardedStage = null;
     _logic?.removeListener(_onLogicChanged);
@@ -276,6 +320,7 @@ class _EvWallPageState extends State<EvWallPage> {
     final zone = _matchedZone(query);
     if (zone != null) return zone.name;
     return switch (query.scope) {
+      FavoritesWallScope() => '收藏',
       ZoneWallScope(:final zoneId) => zoneId,
       FeatureWallScope(:final feature) => feature == HomeFeature.shortHighRated ? '100 分钟以内的高分电影' : '4K 杜比视界',
       GenreWallScope(:final genreId, :final name) => (name != null && name.trim().isNotEmpty) ? name.trim() : genreId,
@@ -294,18 +339,12 @@ class _EvWallPageState extends State<EvWallPage> {
   void _syncShellChrome() {
     final scope = _scope, logic = _logic;
     if (scope == null || logic == null || !mounted) return;
-    final count = activeWallFilterCount(logic.state.query);
-    _lastChromeFilterCount = count;
+    if (scope.shell.current is! EvWallDestination) return;
+    final hasPrevious = scope.shell.canPop || (Navigator.maybeOf(context)?.canPop() ?? false);
     scope.shell.updateChrome(
-      showBack: true,
+      showBack: hasPrevious,
       clearTitlePlate: true,
-      rightActions: [
-        _EvChromeFilterAction(
-          key: const Key('ev_wall_chrome_filter_button'),
-          filterCount: count,
-          onTap: () => _toggleFilterPopover(fromChrome: true),
-        ),
-      ],
+      rightActions: const [],
     );
   }
 
@@ -327,6 +366,7 @@ class _EvWallPageState extends State<EvWallPage> {
     if (logic == null || sameWallQuery(logic.state.query, next)) return;
     _prepareQueryChange();
     unawaited(logic.applyQuery(next));
+    _syncNavWallQuery(next);
     if (deferChrome) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _syncShellChrome();
@@ -448,31 +488,17 @@ class _EvWallPageState extends State<EvWallPage> {
   }
 
   void _toggleSortMenu() => setState(() {
-    _filterAnchoredToChrome = false;
     _openPopover = _openPopover == _WallPopover.sort ? _WallPopover.none : _WallPopover.sort;
   });
 
-  void _toggleFilterPopover({bool fromChrome = false}) => setState(() {
-    if (_openPopover == _WallPopover.filter && _filterAnchoredToChrome == fromChrome) {
-      _openPopover = _WallPopover.none;
-      _filterAnchoredToChrome = false;
-    } else {
-      _openPopover = _WallPopover.filter;
-      _filterAnchoredToChrome = fromChrome;
-    }
+  void _toggleFilterPopover() => setState(() {
+    _openPopover = _openPopover == _WallPopover.filter ? _WallPopover.none : _WallPopover.filter;
   });
-
-  bool _closePopoverIfOpen() {
-    if (_openPopover == _WallPopover.none) return false;
-    _closePopover();
-    return true;
-  }
 
   void _closePopover() {
     if (_openPopover != _WallPopover.none) {
       setState(() {
         _openPopover = _WallPopover.none;
-        _filterAnchoredToChrome = false;
       });
     }
   }
@@ -488,14 +514,13 @@ class _EvWallPageState extends State<EvWallPage> {
 
   ({double right, double top}) _popoverAnchor({
     required GlobalKey buttonKey,
-    required bool fromChrome,
     required bool scrolledPast,
     required double gutter,
     required EvScale scale,
     required double viewportWidth,
   }) {
-    if (fromChrome || scrolledPast) {
-      return (right: fromChrome ? scale.rem(1.5) : gutter, top: scale.rem(4.25));
+    if (scrolledPast) {
+      return (right: gutter, top: scale.rem(4.25));
     }
     final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
     final btnBox = buttonKey.currentContext?.findRenderObject() as RenderBox?;
@@ -641,13 +666,13 @@ class _EvWallPageState extends State<EvWallPage> {
               final scrolledPast = _scrollController.hasClients && _scrollController.offset > scale.rem(4.0);
               final sortAnchor = _openPopover == _WallPopover.sort
                   ? _popoverAnchor(
-                      buttonKey: _sortButtonKey, fromChrome: false, scrolledPast: scrolledPast,
+                      buttonKey: _sortButtonKey, scrolledPast: scrolledPast,
                       gutter: gutter, scale: scale, viewportWidth: vw,
                     )
                   : null;
               final filterAnchor = _openPopover == _WallPopover.filter
                   ? _popoverAnchor(
-                      buttonKey: _filterButtonKey, fromChrome: _filterAnchoredToChrome, scrolledPast: scrolledPast,
+                      buttonKey: _filterButtonKey, scrolledPast: scrolledPast,
                       gutter: gutter, scale: scale, viewportWidth: vw,
                     )
                   : null;
@@ -711,7 +736,9 @@ class _EvWallPageState extends State<EvWallPage> {
                   ),
                   if (_showAlphaBar(state))
                     Positioned(
-                      right: scale.rem(1.125), top: 0, bottom: 0,
+                      right: scale.rem(1.125),
+                      top: scale.isBig ? scale.rem(4.0) : 0,
+                      bottom: scale.isBig ? scale.rem(4.0) : 0,
                       child: Center(
                         child: ListenableBuilder(
                           listenable: Listenable.merge([_activeLetter, _scrolling]),
@@ -734,6 +761,11 @@ class _EvWallPageState extends State<EvWallPage> {
                   _EvWallPopoverOverlay(
                     openPopover: _openPopover,
                     anchor: _openPopover == _WallPopover.sort ? sortAnchor : filterAnchor,
+                    returnFocusNode: switch (_openPopover) {
+                      _WallPopover.sort => _sortFocusNode,
+                      _WallPopover.filter => _filterFocusNode,
+                      _WallPopover.none => null,
+                    },
                     onDismiss: _closePopover,
                     popoverBuilder: (popover) => switch (popover) {
                       _WallPopover.sort => EvWallSortMenu(
@@ -795,6 +827,7 @@ class _EvWallPageState extends State<EvWallPage> {
               key: _sortButtonKey,
               child: _EvWallToolButton(
                 key: const Key('ev_wall_sort_button'),
+                focusNode: _sortFocusNode,
                 icon: evWallSortIcon(query.sort),
                 label: _sortLabel(state),
                 active: _openPopover == _WallPopover.sort,
@@ -832,11 +865,12 @@ class _EvWallPageState extends State<EvWallPage> {
               key: _filterButtonKey,
               child: _EvWallToolButton(
                 key: const Key('ev_wall_filter_button'),
+                focusNode: _filterFocusNode,
                 icon: EvIcons.filter,
                 label: '筛选',
-                active: _openPopover == _WallPopover.filter && !_filterAnchoredToChrome,
+                active: _openPopover == _WallPopover.filter,
                 badgeCount: filterCount,
-                onTap: () => _toggleFilterPopover(fromChrome: false),
+                onTap: _toggleFilterPopover,
               ),
             ),
           ],
@@ -1007,12 +1041,14 @@ class _EvWallPopoverOverlay extends StatefulWidget {
   const _EvWallPopoverOverlay({
     required this.openPopover,
     required this.anchor,
+    this.returnFocusNode,
     required this.onDismiss,
     required this.popoverBuilder,
   });
 
   final _WallPopover openPopover;
   final ({double right, double top})? anchor;
+  final FocusNode? returnFocusNode;
   final VoidCallback onDismiss;
   final Widget Function(_WallPopover popover) popoverBuilder;
 
@@ -1122,8 +1158,11 @@ class _EvWallPopoverOverlayState extends State<_EvWallPopoverOverlay> with Singl
                     ),
                   );
                 },
-                child: FocusScope(
-                  autofocus: isOpen,
+                child: EvFocusFence(
+                  key: ValueKey('ev_wall_popover_fence_$_visiblePopover'),
+                  debugLabel: 'ev_wall_popover_fence_$_visiblePopover',
+                  onDismiss: widget.onDismiss,
+                  returnFocusNode: widget.returnFocusNode,
                   child: widget.popoverBuilder(_visiblePopover),
                 ),
               ),
@@ -1145,6 +1184,7 @@ class _EvWallToolButton extends StatefulWidget {
     this.badgeCount = 0,
     this.active = false,
     this.animateContent = false,
+    this.focusNode,
     required this.onTap,
   });
   final EvIconData icon;
@@ -1153,6 +1193,7 @@ class _EvWallToolButton extends StatefulWidget {
   final int badgeCount;
   final bool active;
   final bool animateContent;
+  final FocusNode? focusNode;
   final VoidCallback onTap;
 
   @override
@@ -1184,6 +1225,7 @@ class _EvWallToolButtonState extends State<_EvWallToolButton> {
     return Semantics(
       button: true, focused: _focused, selected: widget.active, label: widget.label,
       child: Focus(
+        focusNode: widget.focusNode,
         onFocusChange: (v) => setState(() => _focused = v),
         onKeyEvent: (_, e) {
           if (!evIsActivateKey(e)) return KeyEventResult.ignored;
@@ -1265,110 +1307,13 @@ class _EvWallToolButtonState extends State<_EvWallToolButton> {
                                   padding: EdgeInsets.symmetric(horizontal: scale.rem(0.3)),
                                   decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(999)),
                                   alignment: Alignment.center,
-                                  child: Text('${widget.badgeCount}', style: theme.bodyStyle(scale.rem(0.75), fontWeight: FontWeight.w700, color: badgeFg, height: 1.0)),
+                                  child: Text('${widget.badgeCount}', style: theme.bodyStyle(scale.font(0.75), fontWeight: FontWeight.w700, color: badgeFg, height: 1.0)),
                                 ),
                               )
                             : const SizedBox.shrink(key: ValueKey('ev_wall_badge_none')),
                       ),
                       if (widget.trailing != null) ...[SizedBox(width: scale.rem(0.4)), widget.trailing!],
                     ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Compact top-bar filter capsule placed in `EvShellController.rightActions`.
-class _EvChromeFilterAction extends StatefulWidget {
-  const _EvChromeFilterAction({super.key, required this.filterCount, required this.onTap});
-  final int filterCount;
-  final VoidCallback onTap;
-
-  @override
-  State<_EvChromeFilterAction> createState() => _EvChromeFilterActionState();
-}
-
-class _EvChromeFilterActionState extends State<_EvChromeFilterAction> {
-  bool _hovered = false, _focused = false, _pressed = false;
-  bool get _hi => _hovered || _focused;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = EvTheme.of(context), scale = EvScale.of(context);
-    final h = scale.rem(2.375);
-    final isPaperSurface = theme.isPaper && !theme.onImage;
-    final bgColor = isPaperSurface
-        ? (_hi ? const Color(0xFFF0EEE6) : const Color(0xFFFFFFFF))
-        : (_hi ? theme.fill3 : null);
-    final borderColor = _focused
-        ? theme.focusColor
-        : (isPaperSurface ? const Color(0xFFD1CFC5) : null);
-    final badgeBg = isPaperSurface ? theme.priBg : theme.accent;
-    final badgeFg = isPaperSurface ? const Color(0xFFFFFFFF) : theme.bg;
-
-    final inner = Row(
-      mainAxisSize: MainAxisSize.min,
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        EvIcon(EvIcons.filter, size: scale.rem(1.0625), color: theme.ink),
-        if (widget.filterCount > 0) ...[
-          SizedBox(width: scale.rem(0.375)),
-          Container(
-            key: const Key('ev_wall_chrome_filter_badge'),
-            constraints: BoxConstraints(minWidth: scale.rem(1.125)),
-            height: scale.rem(1.125),
-            padding: EdgeInsets.symmetric(horizontal: scale.rem(0.25)),
-            decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(999)),
-            alignment: Alignment.center,
-            child: Text(
-              '${widget.filterCount}',
-              style: theme.bodyStyle(scale.rem(0.75), fontWeight: FontWeight.w700, color: badgeFg, height: 1.0),
-            ),
-          ),
-        ],
-      ],
-    );
-
-    return Semantics(
-      button: true,
-      focused: _focused,
-      label: '筛选',
-      child: Focus(
-        onFocusChange: (v) => setState(() => _focused = v),
-        onKeyEvent: (_, e) {
-          if (!evIsActivateKey(e)) return KeyEventResult.ignored;
-          widget.onTap();
-          return KeyEventResult.handled;
-        },
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() { _hovered = false; _pressed = false; }),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapDown: (_) => setState(() => _pressed = true),
-            onTapUp: (_) => setState(() => _pressed = false),
-            onTapCancel: () => setState(() => _pressed = false),
-            onTap: widget.onTap,
-            child: AnimatedScale(
-              scale: _pressed ? 0.94 : (_hi ? 1.04 : 1.0),
-              duration: const Duration(milliseconds: 300),
-              curve: EvCurves.spring,
-              child: EvGlass(
-                borderRadius: BorderRadius.circular(999),
-                color: bgColor,
-                borderColor: borderColor,
-                child: SizedBox(
-                  height: h,
-                  width: widget.filterCount == 0 ? h : null,
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: widget.filterCount == 0 ? 0.0 : scale.rem(0.75)),
-                    child: Center(widthFactor: 1.0, child: inner),
                   ),
                 ),
               ),

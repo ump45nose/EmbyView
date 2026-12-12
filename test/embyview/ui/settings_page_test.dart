@@ -842,13 +842,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(env.prefs.current.theme, ThemeMode.automatic);
 
-      await tester.tap(find.byKey(const Key('ev_nav_style_iconAndText')));
-      await tester.pumpAndSettle();
-      expect(env.prefs.current.navigation, NavigationStyle.iconAndText);
-
-      await tester.tap(find.byKey(const Key('ev_nav_style_text')));
-      await tester.pumpAndSettle();
-      expect(env.prefs.current.navigation, NavigationStyle.text);
+      // Top-bar navigation style setting removed in A2.
+      expect(find.byKey(const Key('ev_nav_style_icon')), findsNothing);
 
       await tester.tap(find.byKey(const Key('ev_shelf_sort_score')));
       await tester.pumpAndSettle();
@@ -1671,25 +1666,25 @@ void main() {
       expect(find.byKey(const Key('ev_settings_pane_switcher')), findsOneWidget);
 
       // 2. EvSegmentedControl renders sliding pill indicator with clear Cinema contrast and slides on tap.
-      final navSeg = find.ancestor(
-        of: find.byKey(const Key('ev_nav_style_text')),
-        matching: find.byType(EvSegmentedControl<NavigationStyle>),
+      final shelfSeg = find.ancestor(
+        of: find.byKey(const Key('ev_shelf_sort_title')),
+        matching: find.byType(EvSegmentedControl<ShelfSort>),
       );
       final segInd = find.descendant(
-        of: navSeg,
+        of: shelfSeg,
         matching: find.byKey(const Key('ev_segmented_indicator')),
       );
       expect(segInd, findsOneWidget);
-      final navSegLeftBefore = tester.getTopLeft(segInd).dx;
+      final segLeftBefore = tester.getTopLeft(segInd).dx;
       final segBox = tester.widget<DecoratedBox>(segInd).decoration as BoxDecoration;
       expect(segBox.color, isNotNull);
       expect(segBox.color!.a, greaterThan(0.9));
 
-      // Tap another option in the navigation segmented control.
-      await tester.tap(find.byKey(const Key('ev_nav_style_text')));
+      // Tap another option in the shelf sort segmented control.
+      await tester.tap(find.byKey(const Key('ev_shelf_sort_title')));
       await tester.pumpAndSettle();
-      final navSegLeftAfter = tester.getTopLeft(segInd).dx;
-      expect(navSegLeftAfter, greaterThan(navSegLeftBefore));
+      final segLeftAfter = tester.getTopLeft(segInd).dx;
+      expect(segLeftAfter, greaterThan(segLeftBefore));
 
       // 3. EvToggle reacts to press down (thumb stretches) and releases smoothly on mouse click.
       await tester.tap(find.byKey(const Key('ev_settings_nav_play')));

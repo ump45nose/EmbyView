@@ -823,6 +823,15 @@ sealed class WallScope {
   const factory WallScope.feature(HomeFeature feature) = FeatureWallScope;
   const factory WallScope.genre(String genreId, {String? name}) = GenreWallScope;
   const factory WallScope.studio(String studioId, {String? name}) = StudioWallScope;
+
+  /// Current user's favorites across all libraries visible to that user.
+  /// Recurses through Movie/Series/BoxSet items, never episodes. The favorite
+  /// constraint remains locked when applying watched/genre/year/tech filters.
+  const factory WallScope.favorites() = FavoritesWallScope;
+}
+
+final class FavoritesWallScope extends WallScope {
+  const FavoritesWallScope();
 }
 
 final class ZoneWallScope extends WallScope {
@@ -911,6 +920,22 @@ class ZoneFacets {
   final List<FacetOption<TechFilter>> technologies;
 }
 
+/// Lightweight left-rail data for one authorized zone. [genres] contains only
+/// nonempty genres, ordered by descending item count (ties by name, then ID).
+/// Counts used for ordering deliberately stay inside the data facade; each
+/// [NamedRef.id] is directly usable as [WallQuery.genreId], including comma-
+/// separated original Emby IDs when translated genre names were merged.
+class ZoneRailInfo {
+  ZoneRailInfo({required List<NamedRef> genres, required this.addedLast7Days})
+    : genres = List.unmodifiable(genres);
+
+  final List<NamedRef> genres;
+
+  /// Items created in the inclusive UTC interval [now - 7 days, now], using
+  /// the zone's item types (a series counts once, not once per episode).
+  final int addedLast7Days;
+}
+
 sealed class ZoneRule {
   const ZoneRule();
   const factory ZoneRule.library(String libraryId) = LibraryZoneRule;
@@ -962,6 +987,7 @@ class ZoneTile {
     required this.total,
     required this.unit,
     this.episodeTotal,
+    this.supportsTechnologyFilters = true,
   });
 
   final String id;
@@ -973,6 +999,11 @@ class ZoneTile {
   final int total;
   final String unit;
   final int? episodeTotal;
+
+  /// Whether this zone's wall accepts technical filters. The facade supplies
+  /// false for Series/BoxSet-only scopes, whose existing query rules reject
+  /// such filters; navigation drops them when stepping into those zones.
+  final bool supportsTechnologyFilters;
 }
 
 class HomeShelf {
@@ -1156,6 +1187,19 @@ abstract interface class EmbyViewData {
   Future<HomeData> home({required ShelfSort seriesSort});
   Future<List<ZoneTile>> zones();
   Future<ZoneData> zone(String zoneId);
+  /// Loads left-rail genres and recent additions with one lightweight item
+  /// request per zone, after the session's shared library catalog is known.
+  /// Custom zones keep their existing scope rules. Results and concurrent
+  /// requests belong to this facade's server/user session and are discarded
+  /// with it. Browse invalidation also clears them. [refresh] bypasses a
+  /// completed cache entry, but joins an already running load for this zone.
+  /// An incomplete server response fails rather than publishing partial counts.
+  Future<ZoneRailInfo> zoneRail(String zoneId, {bool refresh = false});
+
+  /// Idle-time prefetch: deduplicates IDs, preserves first-seen order, and
+  /// shares [zoneRail]'s cache/in-flight loads. Returns an immutable ID map;
+  /// any failed zone fails this future (successful zones remain cached).
+  Future<Map<String, ZoneRailInfo>> zoneRails(Iterable<String> zoneIds);
   Future<MediaCard?> randomInZone(String zoneId);
   Future<WallListing> openWall(WallQuery query);
   Future<WallFacets> wallFacets(WallQuery query);

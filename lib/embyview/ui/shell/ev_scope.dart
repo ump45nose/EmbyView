@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/home/home_logic.dart';
+import 'package:moonfin/embyview/logic/shell/nav_logic.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 import 'package:moonfin/embyview/ui/shell/ev_notice_capsule.dart';
 import 'package:moonfin/embyview/ui/shell/ev_player.dart';
@@ -39,6 +40,7 @@ final class EvWallDestination extends EvShellDestination {
   final String? title;
   @override String? get activeTabId => switch (query.scope) {
     ZoneWallScope(:final zoneId) => zoneId,
+    FavoritesWallScope() => null,
     FeatureWallScope() || GenreWallScope() || StudioWallScope() => null,
   };
   static String _scopeKey(WallScope scope) => switch (scope) {
@@ -46,8 +48,10 @@ final class EvWallDestination extends EvShellDestination {
     FeatureWallScope(:final feature) => 'feature:${feature.name}',
     GenreWallScope(:final genreId) => 'genre:$genreId',
     StudioWallScope(:final studioId) => 'studio:$studioId',
+    FavoritesWallScope() => 'favorites',
   };
   @override String get viewKey =>
+      query.scope is FavoritesWallScope ? 'favorites' :
       'wall:${_scopeKey(query.scope)}:${query.sort.name}:${query.effectiveSortOrder.name}:${query.watched.name}:${query.genreId ?? ''}:${query.years?.from ?? ''}-${query.years?.to ?? ''}:${query.technology?.name ?? ''}:${title ?? ''}';
   @override bool operator ==(Object other) =>
       other is EvWallDestination &&
@@ -97,6 +101,7 @@ class EvShellController extends ChangeNotifier {
     this.onOpenPerson,
     this.onOpenWall,
     this.onOpenSearch,
+    this.onOpenDownloads,
     this.onOpenSettings,
     this.onOpenPlaySettings,
     this.onOpenAbout,
@@ -140,7 +145,77 @@ class EvShellController extends ChangeNotifier {
   ValueChanged<String>? onOpenCollection;
   void Function(String personId, {String? name, String? roleHint, MediaCard? sourceItem})? onOpenPerson;
   void Function(WallQuery query, {String? title})? onOpenWall;
-  VoidCallback? onOpenSearch, onOpenSettings, onOpenPlaySettings, onOpenAbout, onOpenServerSettings;
+  VoidCallback? onOpenSearch, onOpenDownloads, onOpenSettings, onOpenPlaySettings, onOpenAbout, onOpenServerSettings;
+
+  /// Shared navigation rules instance owned by the active shell host.
+  NavLogic? navLogic;
+
+  final List<({Object owner, bool Function() isAtTop, VoidCallback scrollToTop})>
+      _wallScrollHooks = [];
+  final List<({Object owner, bool Function() handler})> _primaryActionHooks = [];
+  final List<({Object owner, bool Function() handler})> _topRightSearchHooks = [];
+  final List<({Object owner, bool Function() closer})> _pagePopoverHooks = [];
+
+  /// Registers the active wall page's U2 scroll-to-top hooks keyed by [owner]
+  /// so a transitioning/disposing wall never clobbers the newly mounted wall.
+  void registerWallScrollHooks(
+    Object owner, {
+    required bool Function() isAtTop,
+    required VoidCallback scrollToTop,
+  }) {
+    _wallScrollHooks.removeWhere((e) => identical(e.owner, owner));
+    _wallScrollHooks.add((owner: owner, isAtTop: isAtTop, scrollToTop: scrollToTop));
+  }
+
+  void unregisterWallScrollHooks(Object owner) {
+    _wallScrollHooks.removeWhere((e) => identical(e.owner, owner));
+  }
+
+  /// Active wall page hooks for U2 (scroll to top before popping).
+  bool Function()? get onCheckWallAtTop =>
+      _wallScrollHooks.isEmpty ? null : _wallScrollHooks.last.isAtTop;
+  VoidCallback? get onScrollWallToTop =>
+      _wallScrollHooks.isEmpty ? null : _wallScrollHooks.last.scrollToTop;
+
+  /// Registers the active page's primary play button focus handler (top-right ↓).
+  void registerPrimaryActionFocus(Object owner, bool Function() handler) {
+    _primaryActionHooks.removeWhere((e) => identical(e.owner, owner));
+    _primaryActionHooks.add((owner: owner, handler: handler));
+  }
+
+  void unregisterPrimaryActionFocus(Object owner) {
+    _primaryActionHooks.removeWhere((e) => identical(e.owner, owner));
+  }
+
+  /// Active page hook for jumping from top-right 3 buttons (↓) to primary play button.
+  bool Function()? get onFocusPrimaryAction =>
+      _primaryActionHooks.isEmpty ? null : _primaryActionHooks.last.handler;
+
+  /// Registers the active top bar's Search button focus handler (detail ↑).
+  void registerTopRightSearchFocus(Object owner, bool Function() handler) {
+    _topRightSearchHooks.removeWhere((e) => identical(e.owner, owner));
+    _topRightSearchHooks.add((owner: owner, handler: handler));
+  }
+
+  void unregisterTopRightSearchFocus(Object owner) {
+    _topRightSearchHooks.removeWhere((e) => identical(e.owner, owner));
+  }
+
+  bool Function()? get onFocusTopRightSearch =>
+      _topRightSearchHooks.isEmpty ? null : _topRightSearchHooks.last.handler;
+
+  /// Registers the active page's popover dismiss hook keyed by [owner].
+  void registerPagePopoverCloser(Object owner, bool Function() closer) {
+    _pagePopoverHooks.removeWhere((e) => identical(e.owner, owner));
+    _pagePopoverHooks.add((owner: owner, closer: closer));
+  }
+
+  void unregisterPagePopoverCloser(Object owner) {
+    _pagePopoverHooks.removeWhere((e) => identical(e.owner, owner));
+  }
+
+  bool Function()? get onClosePagePopover =>
+      _pagePopoverHooks.isEmpty ? null : _pagePopoverHooks.last.closer;
 
   /// Routes collection cards to the collection page when registered, else detail.
   void openCard(MediaCard card) {
@@ -156,7 +231,6 @@ class EvShellController extends ChangeNotifier {
   FutureOr<void> Function()? onRetryConnection;
   bool Function()? onBack;
   bool Function()? onCloseAvatarMenu;
-  bool Function()? onClosePagePopover;
   ValueChanged<String>? onOpenZoneById;
   Future<void> Function()? onExportDiagnostics;
   EvPlayerMenuDelegate? Function()? activePlayerResolver;
@@ -233,6 +307,21 @@ class EvShellController extends ChangeNotifier {
     _stack.add(dest); _resetChrome(); notifyListeners();
   }
 
+  /// Replaces the shell's destination stack (used when [NavLogic] drives
+  /// channel switches, panel walls, and LB/RB adjacent-zone steps).
+  void replaceStack(List<EvShellDestination> destinations) {
+    if (destinations.isEmpty) return;
+    if (_stack.length == destinations.length &&
+        Iterable.generate(_stack.length).every((i) => _stack[i] == destinations[i])) {
+      return;
+    }
+    _stack
+      ..clear()
+      ..addAll(destinations);
+    _resetChrome();
+    notifyListeners();
+  }
+
   bool pop() {
     if (_stack.length <= 1) return false;
     _stack.removeLast(); _resetChrome(); notifyListeners();
@@ -258,6 +347,10 @@ class EvShellController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _wallScrollHooks.clear();
+    _primaryActionHooks.clear();
+    _topRightSearchHooks.clear();
+    _pagePopoverHooks.clear();
     homeCache.clear();
     _modalBlockTokens.clear();
     _modalBlocked.dispose();

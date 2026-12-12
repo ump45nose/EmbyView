@@ -1,0 +1,1159 @@
+{
+  "recordedAt": "2026-12-11",
+  "source": "sfw read-only /Users/{user}/Items; Fields=Genres,DateCreated; first 12 rows per visible library; only count fields retained",
+  "zones": [
+    {
+      "view": {
+        "Id": "3",
+        "Name": "电影",
+        "CollectionType": "movies"
+      },
+      "response": {
+        "Items": [
+          {
+            "Id": "22973",
+            "Type": "Movie",
+            "Genres": [
+              "Action",
+              "Science Fiction",
+              "Adventure"
+            ],
+            "GenreItems": [
+              {
+                "Name": "Action",
+                "Id": 1229
+              },
+              {
+                "Name": "Science Fiction",
+                "Id": 596
+              },
+              {
+                "Name": "Adventure",
+                "Id": 598
+              }
+            ],
+            "DateCreated": "2026-01-01T06:54:32.0000000Z"
+          },
+          {
+            "Id": "22981",
+            "Type": "Movie",
+            "Genres": [
+              "Adventure",
+              "Action",
+              "Science Fiction"
+            ],
+            "GenreItems": [
+              {
+                "Name": "Adventure",
+                "Id": 598
+              },
+              {
+                "Name": "Action",
+                "Id": 1229
+              },
+              {
+                "Name": "Science Fiction",
+                "Id": 596
+              }
+            ],
+            "DateCreated": "2026-01-01T07:33:10.0000000Z"
+          },
+          {
+            "Id": "22963",
+            "Type": "Movie",
+            "Genres": [
+              "Action",
+              "Adventure",
+              "Science Fiction"
+            ],
+            "GenreItems": [
+              {
+                "Name": "Action",
+                "Id": 1229
+              },
+              {
+                "Name": "Adventure",
+                "Id": 598
+              },
+              {
+                "Name": "Science Fiction",
+                "Id": 596
+              }
+            ],
+            "DateCreated": "2026-01-01T06:46:52.0000000Z"
+          },
+          {
+            "Id": "67928",
+            "Type": "Movie",
+            "Genres": [
+              "Action",
+              "Thriller",
+              "Adventure"
+            ],
+            "GenreItems": [
+              {
+                "Name": "Action",
+                "Id": 1229
+              },
+              {
+                "Name": "Thriller",
+                "Id": 23577
+              },
+              {
+                "Name": "Adventure",
+                "Id": 598
+              }
+            ],
+            "DateCreated": "2026-01-17T14:54:42.0000000Z"
+          },
+          {
+            "Id": "67936",
+            "Type": "Movie",
+            "Genres": [
+              "Adventure",
+              "Action",
+              "Thriller"
+            ],
+            "GenreItems": [
+              {
+                "Name": "Adventure",
+                "Id": 598
+              },
+              {
+                "Name": "Action",
+                "Id": 1229
+              },
+              {
+                "Name": "Thriller",
+                "Id": 23577
+              }
+            ],
+            "DateCreated": "2026-01-17T14:54:52.0000000Z"
+          },
+          {
+            "Id": "67945",
+            "Type": "Movie",
+            "Genres": [
+              "Adventure",
+              "Action",
+              "Thriller"
+            ],
+            "GenreItems": [
+              {
+                "Name": "Adventure",
+                "Id": 598
+              },
+              {
+                "Name": "Action",
+                "Id": 1229
+              },
+              {
+                "Name": "Thriller",
+                "Id": 23577
+              }
+            ],
+            "DateCreated": "2026-01-17T14:54:36.0000000Z"
+          },
+          {
+            "Id": "67946",
+            "Type": "Movie",
+            "Genres": [
+              "Action",
+              "Adventure",
+              "Thriller"
+            ],
+            "GenreItems": [
+              {
+                "Name": "Action",
+                "Id": 1229
+              },
+              {
+                "Name": "Adventure",
+                "Id": 598
+              },
+              {
+                "Name": "Thriller",
+                "Id": 23577
+              }
+            ],
+            "DateCreated": "2026-01-17T14:55:31.0000000Z"
+          },
+          {
+            "Id": "67925",
+            "Type": "Movie",
+            "Genres": [
+              "Action",
+              "Thriller",
+              "Adventure"
+            ],
+            "GenreItems": [
+              {
+                "Name": "Action",
+                "Id": 1229
+              },
+              {
+                "Name": "Thriller",
+                "Id": 23577
+              },
+              {
+                "Name": "Adventure",
+                "Id": 598
+              }
+            ],
+            "DateCreated": "2026-01-17T14:54:54.0000000Z"
+          },
+          {
+            "Id": "67933",
+            "Type": "Movie",
+            "Genres": [
+              "Adventure",
+              "Action",
+              "Thriller"
+            ],
+            "GenreItems": [
+              {
+                "Name": "Adventure",
+                "Id": 598
+              },
+              {
+                "Name": "Action",
+                "Id": 1229
+              },
+              {
+                "Name": "Thriller",
+                "Id": 23577
+              }
+            ],
+            "DateCreated": "2026-01-17T14:54:24.0000000Z"
+          },
+          {
+            "Id": "67942",
+            "Type": "Movie",
+            "Genres": [
+              "Adventure",
+              "Action",
+              "Thriller"
+            ],
+            "GenreItems": [
+              {
+                "Name": "Adventure",
+                "Id": 598
+              },
+              {
+                "Name": "Action",
+                "Id": 1229
+              },
+              {
+                "Name": "Thriller",
+                "Id": 23577
+              }
+            ],
+            "DateCreated": "2026-01-17T14:55:25.0000000Z"
+          },
+          {
+            "Id": "67940",
+            "Type": "Movie",
+            "Genres": [
+              "Adventure",
+              "Action",
+              "Thriller"
+            ],
+            "GenreItems": [
+              {
+                "Name": "Adventure",
+                "Id": 598
+              },
+              {
+                "Name": "Action",
+                "Id": 1229
+              },
+              {
+                "Name": "Thriller",
+                "Id": 23577
+              }
+            ],
+            "DateCreated": "2026-01-17T19:55:12.0000000Z"
+          },
+          {
+            "Id": "67930",
+            "Type": "Movie",
+            "Genres": [
+              "Action",
+              "Thriller"
+            ],
+            "GenreItems": [
+              {
+                "Name": "Action",
+                "Id": 1229
+              },
+              {
+                "Name": "Thriller",
+                "Id": 23577
+              }
+            ],
+            "DateCreated": "2026-01-17T14:55:07.0000000Z"
+          }
+        ],
+        "TotalRecordCount": 12
+      }
+    },
+    {
+      "view": {
+        "Id": "1734",
+        "Name": "番剧",
+        "CollectionType": "tvshows"
+      },
+      "response": {
+        "Items": [
+          {
+            "Id": "20727",
+            "Type": "Series",
+            "Genres": [
+              "动画",
+              "喜剧"
+            ],
+            "GenreItems": [
+              {
+                "Name": "动画",
+                "Id": 304
+              },
+              {
+                "Name": "喜剧",
+                "Id": 20977
+              }
+            ],
+            "DateCreated": "2026-09-01T15:46:59.0000000Z"
+          },
+          {
+            "Id": "20725",
+            "Type": "Series",
+            "Genres": [
+              "动画",
+              "剧情"
+            ],
+            "GenreItems": [
+              {
+                "Name": "动画",
+                "Id": 304
+              },
+              {
+                "Name": "剧情",
+                "Id": 73
+              }
+            ],
+            "DateCreated": "2026-09-02T11:09:24.0000000Z"
+          },
+          {
+            "Id": "5938",
+            "Type": "Series",
+            "Genres": [
+              "动画",
+              "动作",
+              "剧情",
+              "科幻"
+            ],
+            "GenreItems": [
+              {
+                "Name": "动画",
+                "Id": 304
+              },
+              {
+                "Name": "动作",
+                "Id": 246
+              },
+              {
+                "Name": "剧情",
+                "Id": 73
+              },
+              {
+                "Name": "科幻",
+                "Id": 163
+              }
+            ],
+            "DateCreated": "2026-08-31T09:08:39.0000000Z"
+          },
+          {
+            "Id": "20728",
+            "Type": "Series",
+            "Genres": [
+              "动画",
+              "动作冒险",
+              "Sci-Fi & Fantasy"
+            ],
+            "GenreItems": [
+              {
+                "Name": "动画",
+                "Id": 304
+              },
+              {
+                "Name": "动作冒险",
+                "Id": 582
+              },
+              {
+                "Name": "Sci-Fi & Fantasy",
+                "Id": 581
+              }
+            ],
+            "DateCreated": "2026-09-02T13:44:43.0000000Z"
+          },
+          {
+            "Id": "20729",
+            "Type": "Series",
+            "Genres": [
+              "动作冒险",
+              "动画",
+              "剧情"
+            ],
+            "GenreItems": [
+              {
+                "Name": "动作冒险",
+                "Id": 582
+              },
+              {
+                "Name": "动画",
+                "Id": 304
+              },
+              {
+                "Name": "剧情",
+                "Id": 73
+              }
+            ],
+            "DateCreated": "2026-09-02T13:50:51.0000000Z"
+          },
+          {
+            "Id": "20726",
+            "Type": "Series",
+            "Genres": [
+              "动画",
+              "喜剧",
+              "剧情",
+              "悬疑"
+            ],
+            "GenreItems": [
+              {
+                "Name": "动画",
+                "Id": 304
+              },
+              {
+                "Name": "喜剧",
+                "Id": 20977
+              },
+              {
+                "Name": "剧情",
+                "Id": 73
+              },
+              {
+                "Name": "悬疑",
+                "Id": 20978
+              }
+            ],
+            "DateCreated": "2026-11-06T06:54:20.0000000Z"
+          },
+          {
+            "Id": "6177",
+            "Type": "Series",
+            "Genres": [],
+            "GenreItems": [],
+            "DateCreated": "2026-09-02T13:55:25.0000000Z"
+          },
+          {
+            "Id": "6186",
+            "Type": "Series",
+            "Genres": [],
+            "GenreItems": [],
+            "DateCreated": "2026-09-02T13:05:08.0000000Z"
+          },
+          {
+            "Id": "6191",
+            "Type": "Series",
+            "Genres": [],
+            "GenreItems": [],
+            "DateCreated": "2026-09-02T13:05:11.0000000Z"
+          },
+          {
+            "Id": "6196",
+            "Type": "Series",
+            "Genres": [],
+            "GenreItems": [],
+            "DateCreated": "2026-09-02T13:05:15.0000000Z"
+          },
+          {
+            "Id": "5939",
+            "Type": "Series",
+            "Genres": [],
+            "GenreItems": [],
+            "DateCreated": "2026-09-02T13:09:40.0000000Z"
+          }
+        ],
+        "TotalRecordCount": 11
+      }
+    },
+    {
+      "view": {
+        "Id": "1738",
+        "Name": "纪录片",
+        "CollectionType": "tvshows"
+      },
+      "response": {
+        "Items": [
+          {
+            "Id": "21044",
+            "Type": "Series",
+            "Genres": [
+              "纪录",
+              "家庭"
+            ],
+            "GenreItems": [
+              {
+                "Name": "纪录",
+                "Id": 21259
+              },
+              {
+                "Name": "家庭",
+                "Id": 21264
+              }
+            ],
+            "DateCreated": "2026-02-14T04:00:08.0000000Z"
+          },
+          {
+            "Id": "21042",
+            "Type": "Series",
+            "Genres": [
+              "纪录"
+            ],
+            "GenreItems": [
+              {
+                "Name": "纪录",
+                "Id": 21259
+              }
+            ],
+            "DateCreated": "2026-01-18T08:38:11.0000000Z"
+          },
+          {
+            "Id": "21043",
+            "Type": "Series",
+            "Genres": [
+              "纪录"
+            ],
+            "GenreItems": [
+              {
+                "Name": "纪录",
+                "Id": 21259
+              }
+            ],
+            "DateCreated": "2026-01-18T08:38:11.0000000Z"
+          }
+        ],
+        "TotalRecordCount": 3
+      }
+    },
+    {
+      "view": {
+        "Id": "5",
+        "Name": "剧集",
+        "CollectionType": "tvshows"
+      },
+      "response": {
+        "Items": [
+          {
+            "Id": "50868",
+            "Type": "Series",
+            "Genres": [
+              "剧情"
+            ],
+            "GenreItems": [
+              {
+                "Name": "剧情",
+                "Id": 73
+              }
+            ],
+            "DateCreated": "2026-01-07T02:29:46.0000000Z"
+          },
+          {
+            "Id": "50857",
+            "Type": "Series",
+            "Genres": [],
+            "GenreItems": [],
+            "DateCreated": "2026-01-07T02:26:13.0000000Z"
+          },
+          {
+            "Id": "50863",
+            "Type": "Series",
+            "Genres": [
+              "剧情"
+            ],
+            "GenreItems": [
+              {
+                "Name": "剧情",
+                "Id": 73
+              }
+            ],
+            "DateCreated": "2026-01-07T02:23:34.0000000Z"
+          },
+          {
+            "Id": "50128",
+            "Type": "Series",
+            "Genres": [
+              "Sci-Fi & Fantasy",
+              "悬疑",
+              "剧情"
+            ],
+            "GenreItems": [
+              {
+                "Name": "Sci-Fi & Fantasy",
+                "Id": 581
+              },
+              {
+                "Name": "悬疑",
+                "Id": 20978
+              },
+              {
+                "Name": "剧情",
+                "Id": 73
+              }
+            ],
+            "DateCreated": "2026-11-01T15:36:28.0000000Z"
+          },
+          {
+            "Id": "60072",
+            "Type": "Series",
+            "Genres": [
+              "Mini-Series",
+              "剧情",
+              "爱情",
+              "历史",
+              "战争"
+            ],
+            "GenreItems": [
+              {
+                "Name": "Mini-Series",
+                "Id": 63625
+              },
+              {
+                "Name": "剧情",
+                "Id": 73
+              },
+              {
+                "Name": "爱情",
+                "Id": 74
+              },
+              {
+                "Name": "历史",
+                "Id": 23538
+              },
+              {
+                "Name": "战争",
+                "Id": 24274
+              }
+            ],
+            "DateCreated": "2026-01-18T08:38:08.0000000Z"
+          },
+          {
+            "Id": "60080",
+            "Type": "Series",
+            "Genres": [
+              "剧情"
+            ],
+            "GenreItems": [
+              {
+                "Name": "剧情",
+                "Id": 73
+              }
+            ],
+            "DateCreated": "2026-02-22T08:06:10.0000000Z"
+          },
+          {
+            "Id": "70550",
+            "Type": "Series",
+            "Genres": [
+              "动画",
+              "War & Politics",
+              "动作冒险",
+              "剧情"
+            ],
+            "GenreItems": [
+              {
+                "Name": "动画",
+                "Id": 304
+              },
+              {
+                "Name": "War & Politics",
+                "Id": 1337
+              },
+              {
+                "Name": "动作冒险",
+                "Id": 582
+              },
+              {
+                "Name": "剧情",
+                "Id": 73
+              }
+            ],
+            "DateCreated": "2026-12-06T14:11:43.0000000Z"
+          },
+          {
+            "Id": "50126",
+            "Type": "Series",
+            "Genres": [
+              "剧情",
+              "悬疑",
+              "犯罪"
+            ],
+            "GenreItems": [
+              {
+                "Name": "剧情",
+                "Id": 73
+              },
+              {
+                "Name": "悬疑",
+                "Id": 20978
+              },
+              {
+                "Name": "犯罪",
+                "Id": 247
+              }
+            ],
+            "DateCreated": "2026-11-01T11:41:13.0000000Z"
+          },
+          {
+            "Id": "60071",
+            "Type": "Series",
+            "Genres": [
+              "剧情",
+              "动作",
+              "历史",
+              "战争"
+            ],
+            "GenreItems": [
+              {
+                "Name": "剧情",
+                "Id": 73
+              },
+              {
+                "Name": "动作",
+                "Id": 246
+              },
+              {
+                "Name": "历史",
+                "Id": 23538
+              },
+              {
+                "Name": "战争",
+                "Id": 24274
+              }
+            ],
+            "DateCreated": "2026-01-18T08:38:08.0000000Z"
+          },
+          {
+            "Id": "60060",
+            "Type": "Series",
+            "Genres": [
+              "剧情",
+              "战争"
+            ],
+            "GenreItems": [
+              {
+                "Name": "剧情",
+                "Id": 73
+              },
+              {
+                "Name": "战争",
+                "Id": 24274
+              }
+            ],
+            "DateCreated": "2026-01-18T08:38:08.0000000Z"
+          },
+          {
+            "Id": "60061",
+            "Type": "Series",
+            "Genres": [
+              "历史"
+            ],
+            "GenreItems": [
+              {
+                "Name": "历史",
+                "Id": 23538
+              }
+            ],
+            "DateCreated": "2026-01-18T08:38:09.0000000Z"
+          },
+          {
+            "Id": "60075",
+            "Type": "Series",
+            "Genres": [
+              "剧情",
+              "纪录片"
+            ],
+            "GenreItems": [
+              {
+                "Name": "剧情",
+                "Id": 73
+              },
+              {
+                "Name": "纪录片",
+                "Id": 7614
+              }
+            ],
+            "DateCreated": "2026-01-18T08:38:09.0000000Z"
+          }
+        ],
+        "TotalRecordCount": 12
+      }
+    },
+    {
+      "view": {
+        "Id": "21539",
+        "Name": "合集",
+        "CollectionType": "boxsets"
+      },
+      "response": {
+        "Items": [
+          {
+            "Id": "48055",
+            "Type": "BoxSet",
+            "Genres": [
+              "Adventure",
+              "Action",
+              "Thriller",
+              "Science Fiction"
+            ],
+            "GenreItems": [
+              {
+                "Name": "Adventure",
+                "Id": 598
+              },
+              {
+                "Name": "Action",
+                "Id": 1229
+              },
+              {
+                "Name": "Thriller",
+                "Id": 23577
+              },
+              {
+                "Name": "Science Fiction",
+                "Id": 596
+              }
+            ],
+            "DateCreated": "2026-01-18T04:57:30.0000000Z"
+          },
+          {
+            "Id": "31109",
+            "Type": "BoxSet",
+            "Genres": [
+              "剧情",
+              "爱情"
+            ],
+            "GenreItems": [
+              {
+                "Name": "剧情",
+                "Id": 73
+              },
+              {
+                "Name": "爱情",
+                "Id": 74
+              }
+            ],
+            "DateCreated": "2025-12-25T13:29:47.0000000Z"
+          },
+          {
+            "Id": "45707",
+            "Type": "BoxSet",
+            "Genres": [
+              "剧情",
+              "犯罪",
+              "动作",
+              "惊悚"
+            ],
+            "GenreItems": [
+              {
+                "Name": "剧情",
+                "Id": 73
+              },
+              {
+                "Name": "犯罪",
+                "Id": 247
+              },
+              {
+                "Name": "动作",
+                "Id": 246
+              },
+              {
+                "Name": "惊悚",
+                "Id": 140
+              }
+            ],
+            "DateCreated": "2025-12-26T02:26:54.0000000Z"
+          },
+          {
+            "Id": "46313",
+            "Type": "BoxSet",
+            "Genres": [
+              "动作",
+              "冒险",
+              "奇幻",
+              "喜剧",
+              "爱情"
+            ],
+            "GenreItems": [
+              {
+                "Name": "动作",
+                "Id": 246
+              },
+              {
+                "Name": "冒险",
+                "Id": 23678
+              },
+              {
+                "Name": "奇幻",
+                "Id": 3411
+              },
+              {
+                "Name": "喜剧",
+                "Id": 20977
+              },
+              {
+                "Name": "爱情",
+                "Id": 74
+              }
+            ],
+            "DateCreated": "2025-12-30T13:22:34.0000000Z"
+          },
+          {
+            "Id": "45514",
+            "Type": "BoxSet",
+            "Genres": [
+              "动作",
+              "剧情",
+              "悬疑",
+              "惊悚",
+              "Action",
+              "Drama",
+              "Mystery",
+              "Thriller",
+              "Adventure"
+            ],
+            "GenreItems": [
+              {
+                "Name": "动作",
+                "Id": 246
+              },
+              {
+                "Name": "剧情",
+                "Id": 73
+              },
+              {
+                "Name": "悬疑",
+                "Id": 20978
+              },
+              {
+                "Name": "惊悚",
+                "Id": 140
+              },
+              {
+                "Name": "Action",
+                "Id": 1229
+              },
+              {
+                "Name": "Drama",
+                "Id": 597
+              },
+              {
+                "Name": "Mystery",
+                "Id": 600
+              },
+              {
+                "Name": "Thriller",
+                "Id": 23577
+              },
+              {
+                "Name": "Adventure",
+                "Id": 598
+              }
+            ],
+            "DateCreated": "2026-11-08T14:05:34.0000000Z"
+          },
+          {
+            "Id": "27251",
+            "Type": "BoxSet",
+            "Genres": [
+              "冒险",
+              "动作"
+            ],
+            "GenreItems": [
+              {
+                "Name": "冒险",
+                "Id": 23678
+              },
+              {
+                "Name": "动作",
+                "Id": 246
+              }
+            ],
+            "DateCreated": "2025-12-20T21:45:42.0000000Z"
+          },
+          {
+            "Id": "28241",
+            "Type": "BoxSet",
+            "Genres": [
+              "冒险",
+              "动作",
+              "惊悚",
+              "科幻"
+            ],
+            "GenreItems": [
+              {
+                "Name": "冒险",
+                "Id": 23678
+              },
+              {
+                "Name": "动作",
+                "Id": 246
+              },
+              {
+                "Name": "惊悚",
+                "Id": 140
+              },
+              {
+                "Name": "科幻",
+                "Id": 163
+              }
+            ],
+            "DateCreated": "2025-12-25T15:27:35.0000000Z"
+          },
+          {
+            "Id": "39733",
+            "Type": "BoxSet",
+            "Genres": [
+              "喜剧",
+              "剧情",
+              "爱情"
+            ],
+            "GenreItems": [
+              {
+                "Name": "喜剧",
+                "Id": 20977
+              },
+              {
+                "Name": "剧情",
+                "Id": 73
+              },
+              {
+                "Name": "爱情",
+                "Id": 74
+              }
+            ],
+            "DateCreated": "2025-12-21T00:35:25.0000000Z"
+          },
+          {
+            "Id": "31523",
+            "Type": "BoxSet",
+            "Genres": [
+              "科幻",
+              "动作",
+              "冒险",
+              "Science Fiction",
+              "Action",
+              "Adventure"
+            ],
+            "GenreItems": [
+              {
+                "Name": "科幻",
+                "Id": 163
+              },
+              {
+                "Name": "动作",
+                "Id": 246
+              },
+              {
+                "Name": "冒险",
+                "Id": 23678
+              },
+              {
+                "Name": "Science Fiction",
+                "Id": 596
+              },
+              {
+                "Name": "Action",
+                "Id": 1229
+              },
+              {
+                "Name": "Adventure",
+                "Id": 598
+              }
+            ],
+            "DateCreated": "2025-12-30T12:53:46.0000000Z"
+          },
+          {
+            "Id": "47558",
+            "Type": "BoxSet",
+            "Genres": [
+              "Action",
+              "Science Fiction",
+              "Adventure"
+            ],
+            "GenreItems": [
+              {
+                "Name": "Action",
+                "Id": 1229
+              },
+              {
+                "Name": "Science Fiction",
+                "Id": 596
+              },
+              {
+                "Name": "Adventure",
+                "Id": 598
+              }
+            ],
+            "DateCreated": "2026-01-18T04:56:47.0000000Z"
+          },
+          {
+            "Id": "35086",
+            "Type": "BoxSet",
+            "Genres": [
+              "冒险",
+              "奇幻"
+            ],
+            "GenreItems": [
+              {
+                "Name": "冒险",
+                "Id": 23678
+              },
+              {
+                "Name": "奇幻",
+                "Id": 3411
+              }
+            ],
+            "DateCreated": "2025-12-30T10:34:16.0000000Z"
+          },
+          {
+            "Id": "49112",
+            "Type": "BoxSet",
+            "Genres": [
+              "Action",
+              "Thriller",
+              "Crime"
+            ],
+            "GenreItems": [
+              {
+                "Name": "Action",
+                "Id": 1229
+              },
+              {
+                "Name": "Thriller",
+                "Id": 23577
+              },
+              {
+                "Name": "Crime",
+                "Id": 47999
+              }
+            ],
+            "DateCreated": "2026-11-08T14:06:35.0000000Z"
+          }
+        ],
+        "TotalRecordCount": 12
+      }
+    }
+  ]
+}

@@ -23,7 +23,6 @@ class EvDetailEpisodesSection extends StatefulWidget {
     this.onRetrySeason,
     required this.loadingEpisodes,
     required this.hideUnwatchedOverview,
-    required this.navigationStyle,
     required this.subtitlesEnabled,
     required this.availabilityByEpisode,
     required this.activeSeasonJob,
@@ -51,7 +50,6 @@ class EvDetailEpisodesSection extends StatefulWidget {
   final String? seasonLoadError;
   final VoidCallback? onRetrySeason;
   final bool loadingEpisodes, hideUnwatchedOverview, subtitlesEnabled, quotingSeason;
-  final NavigationStyle navigationStyle;
   final Map<String, SubtitleAvailability> availabilityByEpisode;
   final SeasonJob? activeSeasonJob;
   final Set<String> completedJobEpisodeIds;

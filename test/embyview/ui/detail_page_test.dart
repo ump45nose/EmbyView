@@ -803,8 +803,6 @@ Widget _wrapDetail(
                   child: ListenableBuilder(
                     listenable: h.shell,
                     builder: (_, _) => EvTopBar(
-                      zones: h.shell.zones,
-                      hideTabs: h.shell.hideTabs,
                       hideAvatar: h.shell.hideAvatar,
                       showBack: h.shell.showBack,
                       scrolled: h.shell.scrolled,
