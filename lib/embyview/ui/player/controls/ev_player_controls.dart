@@ -178,6 +178,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls> {
       anime4kAvailable: snap.anime4k.supported || snap.anime4k.state != Anime4kState.unsupported,
       size: s.isBig ? PlayerBarSize.large : PlayerBarSize.desktop,
       learningMode: isLearning,
+      pictureInPictureSupported: snap.pictureInPictureSupported,
     );
   }
 

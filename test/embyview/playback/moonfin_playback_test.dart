@@ -2940,4 +2940,45 @@ void main() {
 
     await session.close();
   });
+
+  test('F5: directPlay with null videoRangeType falls back to video stream VideoRangeType for Dolby Vision', () async {
+    final backend = _Backend();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend);
+    final client = _Client();
+    client.playbackApi.streamsOverride = [
+      {
+        'Type': 'Video',
+        'Index': 0,
+        'Codec': 'hevc',
+        'Width': 3840,
+        'Height': 2160,
+        'VideoRange': 'HDR',
+        'VideoRangeType': 'DOVI',
+      },
+      {'Type': 'Audio', 'Index': 1, 'Codec': 'truehd', 'Channels': 8, 'IsDefault': true},
+    ];
+    final adapter = MoonfinPlaybackAdapter(
+      manager: manager,
+      client: client,
+      native: native,
+      audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(
+        request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.test/dovi.mkv')),
+      ),
+    );
+    addTearDown(() async {
+      await adapter.dispose();
+      await native.events.close();
+      await backend.completed.close();
+      manager.dispose();
+    });
+
+    final session = adapter.open(const PlayTarget(itemId: 'movie'));
+    await pumpEventQueue(times: 30);
+    expect(session.snapshot.quality?.resolution, '4K');
+    expect(session.snapshot.quality?.videoRange, 'DOVI');
+    expect(session.snapshot.stats?.videoRange, 'DOVI');
+    await session.close();
+  });
 }

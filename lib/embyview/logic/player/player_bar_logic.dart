@@ -73,6 +73,7 @@ PlayerBarButtons playerBarButtons({
   required bool anime4kAvailable,
   required PlayerBarSize size,
   required bool learningMode,
+  bool pictureInPictureSupported = true,
 }) {
   const action = PlayerBarButtonKind.action;
   const popup = PlayerBarButtonKind.popup;
@@ -122,7 +123,8 @@ PlayerBarButtons playerBarButtons({
       PlayerBarButton(PlayerBarButtonId.audio, popup, showLabel: !learningMode),
       if (size == PlayerBarSize.desktop) ...[
         const PlayerBarButton(PlayerBarButtonId.volume, action),
-        const PlayerBarButton(PlayerBarButtonId.pictureInPicture, action),
+        if (pictureInPictureSupported)
+          const PlayerBarButton(PlayerBarButtonId.pictureInPicture, action),
         const PlayerBarButton(PlayerBarButtonId.fullscreen, action),
       ],
     ],
@@ -315,19 +317,17 @@ final class PlayerBarLogic {
     }
     if (state.hasOpenThing) return false;
     final wasVisible = state.visible;
-    if (size == PlayerBarSize.desktop && !wasVisible) show();
     if (!wasVisible) {
       switch (key) {
         case PlayerBarKey.ok || PlayerBarKey.down:
           show();
           return true;
-        case PlayerBarKey.up:
-          return size == PlayerBarSize.desktop;
         case PlayerBarKey.left || PlayerBarKey.right:
           _previewSeek(key);
           return true;
+        case PlayerBarKey.up:
         default:
-          return size == PlayerBarSize.desktop;
+          return false;
       }
     }
     _armHide();

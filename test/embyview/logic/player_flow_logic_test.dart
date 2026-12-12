@@ -837,6 +837,8 @@ void main() {
   test('F2 & N5: loadCast(loadDetail: false) skips detail unless fallback needed, preserves switch on playback-ended, and avoids detail retry loop', () async {
     // 1. People non-empty -> no detail call
     data.peopleByItem['e1'] = const [_person];
+    data.peopleCalls.clear();
+    session.push(snap(generation: 2));
     await logic.loadCast(loadDetail: false);
     expect(data.detailCalls, isEmpty);
     expect(logic.state.people, const [_person]);
@@ -855,7 +857,7 @@ void main() {
     data.detailById['e_noseries'] = const MediaDetail(
       card: MediaCard(id: 'e_noseries', title: 'NoSeries', kind: MediaKind.episode, seriesId: 'series'),
     );
-    session.push(snap(generation: 2, card: epNoSeries));
+    session.push(snap(generation: 3, card: epNoSeries));
     await logic.loadCast(loadDetail: false);
     expect(data.detailCalls, ['e_noseries']);
     expect(data.peopleCalls, ['e_noseries', 'series']);
@@ -866,7 +868,7 @@ void main() {
     data.peopleCalls.clear();
     data.failDetail = true;
     data.peopleByItem['e2'] = const [_person];
-    session.push(snap(generation: 3, card: _next));
+    session.push(snap(generation: 4, card: _next));
     await logic.loadCast();
     expect(data.detailCalls, ['e2']);
     expect(logic.state.detail, isNull);
@@ -954,6 +956,69 @@ void main() {
     expect(await local.seekChapter(ch), isFalse);
     gate.complete(const MediaDetail(card: seriesWork));
     await pendingAction;
+  });
+
+  test('F2: cold-start episode with empty genres resolves isAnime via parent series probe', () async {
+    final probed = <(String, String?)>[];
+    final coldSession = _Session()
+      ..snapshot = snap(
+        generation: 1,
+        card: const MediaCard(
+          id: 'ep_cold',
+          title: 'Episode 1',
+          kind: MediaKind.episode,
+          seriesId: 'anime_series',
+        ),
+      );
+    addTearDown(coldSession.stream.close);
+    final local = PlayerFlowLogic(
+      services: EmbyViewServices(
+        preferences: _Prefs(),
+        accounts: _Accounts(),
+        data: data,
+      ),
+      session: coldSession,
+      isAnimeProbe: (itemId, {seriesId}) async {
+        probed.add((itemId, seriesId));
+        return seriesId == 'anime_series';
+      },
+    );
+    addTearDown(local.dispose);
+    await settle();
+    expect(probed, [('ep_cold', 'anime_series')]);
+    expect(local.state.isAnime, isTrue);
+  });
+
+  test('F3: generation 0 -> 1 automatically probes people inside PlayerFlowLogic without race', () async {
+    final raceData = _Data()..peopleByItem['mv_live'] = const [_person];
+    final raceSession = _Session()
+      ..snapshot = const PlaybackSnapshot(
+        generation: 0,
+        target: PlayTarget(itemId: 'mv_live'),
+        phase: PlaybackPhase.opening,
+      );
+    addTearDown(raceSession.stream.close);
+    final local = PlayerFlowLogic(
+      services: EmbyViewServices(
+        preferences: _Prefs(),
+        accounts: _Accounts(),
+        data: raceData,
+      ),
+      session: raceSession,
+    );
+    addTearDown(local.dispose);
+    // Immediately advance generation 0 -> 1 before initial microtask settles.
+    raceSession.push(
+      const PlaybackSnapshot(
+        generation: 1,
+        target: PlayTarget(itemId: 'mv_live'),
+        item: MediaCard(id: 'mv_live', title: 'Movie', kind: MediaKind.movie),
+        phase: PlaybackPhase.playing,
+      ),
+    );
+    await settle();
+    expect(local.state.hasPeople, isTrue);
+    expect(local.state.people, const [_person]);
   });
 }
 

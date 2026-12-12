@@ -345,7 +345,7 @@ void main() {
     });
   });
 
-  test('desktop mouse/any key reveals, item changes discard pending gestures and overlays', () async {
+  test('desktop mouse reveals, hidden up/left/right do not reveal bar, item changes discard pending gestures and overlays', () async {
     await logic.dispose();
     logic = PlayerBarLogic(
       session: session,
@@ -354,11 +354,30 @@ void main() {
       onButton: (b) {},
       onExit: () {},
     );
+    // F1: hidden bar on desktop behaves identically to large for keys.
+    expect(await logic.keyDown(PlayerBarKey.up), isFalse);
+    expect(logic.state.visible, isFalse);
+    expect(await logic.keyDown(PlayerBarKey.other), isFalse);
+    expect(logic.state.visible, isFalse);
+    expect(await logic.keyDown(PlayerBarKey.right), isTrue);
+    expect(logic.state.visible, isFalse);
+    expect(logic.state.previewPosition, const Duration(seconds: 60));
+    await logic.keyUp(PlayerBarKey.right);
+    expect(logic.state.visible, isFalse);
+    expect(session.seeks, [const Duration(seconds: 60)]);
+    expect(await logic.keyDown(PlayerBarKey.left), isTrue);
+    expect(logic.state.visible, isFalse);
+    await logic.keyUp(PlayerBarKey.left);
+    expect(logic.state.visible, isFalse);
+    session.seeks.clear();
+
+    // Mouse move reveals bar on desktop; OK/down also reveal.
     logic.mouseMoved();
     expect(logic.state.focus, PlayerBarFocus.progress);
     await logic.keyDown(PlayerBarKey.back);
-    await logic.keyDown(PlayerBarKey.other);
-    expect(logic.state.visible, isTrue);
+    expect(logic.state.visible, isFalse);
+    await logic.keyDown(PlayerBarKey.down);
+    expect(logic.state.focus, PlayerBarFocus.progress);
     await logic.keyDown(PlayerBarKey.right);
     session.update(PlaybackPhase.playing, id: 'e2');
     await logic.keyUp(PlayerBarKey.right);
@@ -367,6 +386,39 @@ void main() {
     logic.openOverlay(PlayerBarOverlay.drawer);
     session.update(PlaybackPhase.playing, id: 'e3');
     expect(logic.state.hasOpenThing, isFalse);
+  });
+
+  test('F9: pictureInPicture button omitted when pictureInPictureSupported is false', () {
+    final supported = playerBarButtons(
+      kind: MediaKind.movie,
+      hasNextEpisode: false,
+      hasChapters: false,
+      hasPeople: false,
+      isAnime: false,
+      anime4kAvailable: false,
+      size: PlayerBarSize.desktop,
+      learningMode: false,
+      pictureInPictureSupported: true,
+    );
+    final unsupported = playerBarButtons(
+      kind: MediaKind.movie,
+      hasNextEpisode: false,
+      hasChapters: false,
+      hasPeople: false,
+      isAnime: false,
+      anime4kAvailable: false,
+      size: PlayerBarSize.desktop,
+      learningMode: false,
+      pictureInPictureSupported: false,
+    );
+    expect(
+      supported.right.map((b) => b.id),
+      contains(PlayerBarButtonId.pictureInPicture),
+    );
+    expect(
+      unsupported.right.map((b) => b.id),
+      isNot(contains(PlayerBarButtonId.pictureInPicture)),
+    );
   });
 
   test('loading uses selected version quality, UHD crop rule, exclusive HDR logo and Atmos', () {

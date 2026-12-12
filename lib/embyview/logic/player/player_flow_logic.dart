@@ -8,6 +8,7 @@ import '../../contracts/media.dart';
 import '../../contracts/playback.dart';
 import '../../contracts/preferences.dart';
 import '../../contracts/services.dart';
+import '../../data/emby_media_data.dart';
 import 'player_flow_state.dart';
 
 /// Shared Mac / TV / phone player flow (one instance per playback session).
@@ -38,17 +39,20 @@ final class PlayerFlowLogic extends ChangeNotifier {
   PlayerFlowLogic({
     EmbyViewServices? services,
     required PlaybackSession session,
+    this.isAnimeProbe,
   }) : _services = services,
        _session = session,
        _state = PlayerFlowState(
          playback: session.snapshot,
          serverAddress: _serverAddressOf(services?.accounts.snapshot),
          connectionState: services?.accounts.snapshot.connection,
+         isAnime: _isAnimeFromGenres(session.snapshot.item?.genres),
        ) {
     _subscription = session.changes.listen(_onSnapshot);
     _events = services?.playbackEvents?.ended.listen(_onEnded);
     _accounts = services?.accounts.changes.listen(_onAccount);
     _maybeAutoSkipIntro();
+    _scheduleItemProbes();
   }
 
   static const creditsCountdown = Duration(seconds: 5);
@@ -56,6 +60,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
 
   final EmbyViewServices? _services;
   final PlaybackSession _session;
+  final Future<bool> Function(String itemId, {String? seriesId})? isAnimeProbe;
   late final StreamSubscription<PlaybackSnapshot> _subscription;
   StreamSubscription<PlaybackEnded>? _events;
   StreamSubscription<AccountSnapshot>? _accounts;
@@ -65,7 +70,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
   bool get hasData => _data != null;
   bool _disposed = false;
   int _epoch = 0, _episodesToken = 0, _castToken = 0, _personToken = 0;
-  bool _episodesOpened = false, _castOpened = false, _castLoadDetail = true, _detailAttempted = false, _peopleProbed = false;
+  bool _episodesOpened = false, _castOpened = false, _castLoadDetail = true, _detailAttempted = false, _peopleProbed = false, _probingPeople = false, _animeProbed = false;
   Future<void>? _probeFuture;
   String? _seriesId;
   final _seasonCache = <String, List<EpisodeCard>>{};
@@ -98,6 +103,39 @@ final class PlayerFlowLogic extends ChangeNotifier {
     _emit(state.copyWith(serverAddress: addr, connectionState: account.connection));
   }
 
+  static bool _isAnimeFromGenres(Iterable<String>? genres) =>
+      genres != null && EmbyMediaData.isAnimeGenres(genres);
+
+  void _scheduleItemProbes() {
+    final epoch = _epoch;
+    if (state.itemId.isEmpty) return;
+    scheduleMicrotask(() {
+      if (!_current(epoch)) return;
+      if (!_peopleProbed && !_castOpened) unawaited(probePeople());
+      if (!_animeProbed && !state.isAnime) unawaited(_probeAnime());
+    });
+  }
+
+  Future<void> _probeAnime() async {
+    if (!_current(_epoch) || _animeProbed || state.isAnime) return;
+    final itemId = state.itemId;
+    if (itemId.isEmpty) return;
+    final probe =
+        isAnimeProbe ??
+        (_data is EmbyMediaData ? (_data as EmbyMediaData).isAnimeItem : null);
+    if (probe == null) return;
+    _animeProbed = true;
+    final epoch = _epoch;
+    try {
+      final result = await probe(itemId, seriesId: state.seriesId);
+      if (_current(epoch) && result && !state.isAnime) {
+        _emit(state.copyWith(isAnime: true));
+      }
+    } catch (_) {
+      if (_current(epoch)) _animeProbed = false;
+    }
+  }
+
   void _onSnapshot(PlaybackSnapshot snapshot) {
     if (_disposed) return;
     final old = state;
@@ -110,7 +148,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
       _episodesToken++;
       _castToken++;
       _personToken++;
-      _episodesOpened = _castOpened = _detailAttempted = _peopleProbed = false;
+      _episodesOpened = _castOpened = _detailAttempted = _peopleProbed = _probingPeople = _animeProbed = false;
       _probeFuture = null;
       _seriesId = null;
       _seasonCache.clear();
@@ -120,10 +158,14 @@ final class PlayerFlowLogic extends ChangeNotifier {
           creditsRun: old.creditsRun + 1,
           serverAddress: old.serverAddress,
           connectionState: old.connectionState,
+          isAnime: _isAnimeFromGenres(snapshot.item?.genres),
         ),
       );
+      _scheduleItemProbes();
     } else {
-      final next = old.copyWith(playback: snapshot);
+      final animeByGenre =
+          old.isAnime || _isAnimeFromGenres(snapshot.item?.genres);
+      final next = old.copyWith(playback: snapshot, isAnime: animeByGenre);
       final newRun =
           next.creditsActive != old.creditsActive ||
           snapshot.nextEpisode?.id != old.playback.nextEpisode?.id;
@@ -133,6 +175,12 @@ final class PlayerFlowLogic extends ChangeNotifier {
           creditsHandled: newRun ? false : old.creditsHandled,
         ),
       );
+      if (!next.isAnime &&
+          old.seriesId == null &&
+          next.seriesId != null) {
+        _animeProbed = false;
+        unawaited(_probeAnime());
+      }
     }
     _maybeAutoSkipIntro();
   }
@@ -468,6 +516,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
     final data = _data;
     if (data == null || state.itemId.isEmpty) return Future<void>.value();
     _peopleProbed = true;
+    _probingPeople = true;
     final token = ++_castToken, epoch = _epoch, itemId = state.itemId;
     bool valid() => _current(epoch) && token == _castToken;
     final future = () async {
@@ -485,6 +534,8 @@ final class PlayerFlowLogic extends ChangeNotifier {
         }
       } catch (_) {
         if (valid()) _peopleProbed = false;
+      } finally {
+        if (valid()) _probingPeople = false;
       }
     }();
     _probeFuture = future;
@@ -493,7 +544,14 @@ final class PlayerFlowLogic extends ChangeNotifier {
 
   Future<void> loadCast({bool refresh = false, bool loadDetail = true}) async {
     if (!_current(_epoch)) return;
-    if (!refresh && _probeFuture != null) {
+    if (!refresh && _probingPeople && _probeFuture != null) {
+      _emit(state.copyWith(loadingPeople: true, peopleError: null));
+      await _probeFuture;
+      if (!_current(_epoch)) return;
+      if (state.people.isNotEmpty) {
+        _emit(state.copyWith(loadingPeople: false));
+      }
+    } else if (!refresh && _probeFuture != null) {
       await _probeFuture;
       if (!_current(_epoch)) return;
     }
@@ -519,7 +577,14 @@ final class PlayerFlowLogic extends ChangeNotifier {
       detailFuture = () async {
         try {
           final detail = await data.detail(itemId);
-          if (valid()) _emit(state.copyWith(detail: detail));
+          if (valid()) {
+            _emit(
+              state.copyWith(
+                detail: detail,
+                isAnime: state.isAnime || _isAnimeFromGenres(detail.card.genres),
+              ),
+            );
+          }
           return detail;
         } catch (_) {
           return null;

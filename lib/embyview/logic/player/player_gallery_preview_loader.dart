@@ -25,6 +25,7 @@ final class PlayerGalleryPreviewBundle {
     required this.backdropRef,
     required this.precacheRefs,
     required this.dispose,
+    this.featuredPerson,
   });
 
   final PlaybackSnapshot snapshot;
@@ -33,6 +34,7 @@ final class PlayerGalleryPreviewBundle {
   final ArtworkRef? backdropRef;
   final List<ArtworkRef> precacheRefs;
   final void Function() dispose;
+  final PersonCredit? featuredPerson;
 }
 
 class _GalleryMemPrefs implements EmbyViewPreferences {
@@ -129,6 +131,138 @@ Future<PlayerGalleryPreviewBundle?> loadLivePlayerGalleryPreview({
             }
           }
         }
+      }
+    }
+
+    final isMoviePeopleView = view == 'player_bar_movie_people';
+    final isAnimeColdView = view == 'player_bar_anime_cold';
+    final isDoviView = view == 'player_loading' || view == 'player_info_card';
+
+    if (isMoviePeopleView || isDoviView) {
+      final movies = <MediaCard>[
+        ...?home.recentMovies?.items,
+        for (final r in home.continueWatching)
+          if (r.card.kind == MediaKind.movie) r.card,
+      ];
+      MediaCard? chosenMovie;
+      List<PersonCredit> movieCast = const [];
+      for (final m in movies) {
+        if (isDoviView) {
+          final vr = (m.quality?.videoRange ?? '').toLowerCase();
+          if (!vr.contains('dovi') && !vr.contains('dolby') && !vr.contains('杜比')) {
+            continue;
+          }
+        }
+        final ppl = await liveData.people(m.id);
+        if (ppl.isNotEmpty || isDoviView) {
+          chosenMovie = m;
+          movieCast = ppl;
+          break;
+        }
+      }
+      if (chosenMovie == null && movies.isNotEmpty) {
+        chosenMovie = movies.first;
+        movieCast = await liveData.people(chosenMovie.id);
+      }
+      if (chosenMovie != null) {
+        final detail = await liveData.detail(chosenMovie.id);
+        final chapters = await liveData.chapters(chosenMovie.id);
+        final art = detail.card.art;
+        ArtworkRef? pickStill(CardArtwork a) {
+          if (a.backdrops.isNotEmpty) return a.backdrops.first;
+          if (a.stage.layers.isNotEmpty) return a.stage.layers.first.source;
+          if (a.landscape.layers.isNotEmpty) return a.landscape.layers.first.source;
+          return null;
+        }
+
+        final backdropRef = pickStill(art);
+        final doviQuality = MediaQuality(
+          origin: detail.card.quality?.origin ?? MediaOrigin.nasLocal,
+          resolution: detail.card.quality?.resolution ?? '4K',
+          videoRange: detail.card.quality?.videoRange ?? 'DOVI',
+          audioLabel: detail.card.quality?.audioLabel ?? 'TrueHD Atmos 7.1',
+        );
+        final cardWithArt = MediaCard(
+          id: detail.card.id,
+          kind: MediaKind.movie,
+          title: detail.card.title,
+          year: detail.card.year,
+          score: detail.card.score,
+          rating: detail.card.rating,
+          duration: detail.card.duration ?? const Duration(minutes: 120),
+          overview: detail.card.overview,
+          genres: detail.card.genres,
+          quality: isDoviView ? doviQuality : (detail.card.quality ?? doviQuality),
+          art: art,
+        );
+        final dur = cardWithArt.duration ?? const Duration(minutes: 120);
+        final pos = Duration(seconds: (dur.inSeconds * 0.28).round());
+        final isLoading = view == 'player_loading';
+        final isInfo = view == 'player_info_card';
+        final snapshot = PlaybackSnapshot(
+          generation: 1,
+          target: PlayTarget(itemId: cardWithArt.id),
+          item: cardWithArt,
+          phase: isLoading
+              ? PlaybackPhase.opening
+              : isInfo
+                  ? PlaybackPhase.paused
+                  : PlaybackPhase.playing,
+          firstFrameLatency: isLoading ? null : const Duration(milliseconds: 60),
+          position: pos,
+          duration: dur,
+          bufferedUntil: pos + const Duration(minutes: 5),
+          quality: cardWithArt.quality,
+          chapters: chapters,
+          audioTracks: const [
+            PlaybackTrack(
+              id: 'a1',
+              name: '国语 · EAC3 5.1',
+              language: 'chi',
+              format: 'EAC3',
+              layout: '5.1',
+              source: PlaybackTrackSource.embedded,
+            ),
+          ],
+          subtitleTracks: const [
+            PlaybackTrack(
+              id: 's1',
+              name: '简体中文 · ASS',
+              language: 'chi',
+              format: 'ASS',
+              source: PlaybackTrackSource.embedded,
+            ),
+          ],
+          selectedAudioId: 'a1',
+          selectedSubtitleId: 's1',
+          playbackSpeed: 1.0,
+          pictureInPictureSupported: true,
+          anime4k: const Anime4kSnapshot(
+            supported: true,
+            requested: false,
+            state: Anime4kState.off,
+          ),
+        );
+        final precache = <ArtworkRef>[
+          ?backdropRef,
+          ?art.logo,
+          for (final p in movieCast.take(8)) ?p.avatar,
+        ];
+        final services = EmbyViewServices(
+          sessionId: 'a4-rework-movie-live',
+          preferences: _GalleryMemPrefs(),
+          accounts: _GalleryStubAccounts(),
+          data: liveData,
+        );
+        return PlayerGalleryPreviewBundle(
+          snapshot: snapshot,
+          art: art,
+          services: services,
+          backdropRef: backdropRef,
+          precacheRefs: precache,
+          dispose: liveData.dispose,
+          featuredPerson: movieCast.firstOrNull,
+        );
       }
     }
 
@@ -240,9 +374,11 @@ Future<PlayerGalleryPreviewBundle?> loadLivePlayerGalleryPreview({
           )
         : nextEp;
 
-    final genres = detail.card.genres.isNotEmpty
-        ? detail.card.genres
-        : (seriesDetail?.card.genres ?? const <String>[]);
+    final genres = isAnimeColdView
+        ? const <String>[]
+        : (detail.card.genres.isNotEmpty
+            ? detail.card.genres
+            : (seriesDetail?.card.genres ?? const <String>[]));
     final cardWithArt = MediaCard(
       id: detail.card.id,
       kind: detail.card.kind,
@@ -348,14 +484,21 @@ Future<PlayerGalleryPreviewBundle?> loadLivePlayerGalleryPreview({
       creditsPrompt: isCredits
           ? CreditsPromptState.countingDown
           : CreditsPromptState.hidden,
-      anime4k: const Anime4kSnapshot(
-        supported: true,
-        requested: true,
-        state: Anime4kState.active,
-        comparison: ComparisonState.available,
-        originalSize: VideoSize(width: 1920, height: 1080),
-        enhancedSize: VideoSize(width: 3840, height: 2160),
-      ),
+      pictureInPictureSupported: true,
+      anime4k: isAnimeColdView
+          ? const Anime4kSnapshot(
+              supported: true,
+              requested: false,
+              state: Anime4kState.off,
+            )
+          : const Anime4kSnapshot(
+              supported: true,
+              requested: true,
+              state: Anime4kState.active,
+              comparison: ComparisonState.available,
+              originalSize: VideoSize(width: 1920, height: 1080),
+              enhancedSize: VideoSize(width: 3840, height: 2160),
+            ),
     );
 
     final precache = <ArtworkRef>[
@@ -382,6 +525,7 @@ Future<PlayerGalleryPreviewBundle?> loadLivePlayerGalleryPreview({
       backdropRef: backdropRef,
       precacheRefs: precache,
       dispose: data.dispose,
+      featuredPerson: cast.firstOrNull,
     );
   } catch (_) {
     data?.dispose();

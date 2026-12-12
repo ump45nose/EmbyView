@@ -467,6 +467,66 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
     };
   }
 
+  static bool isAnimeGenres(Iterable<String> genres) {
+    for (final g in genres) {
+      final low = g.toLowerCase();
+      if (low.contains('anim') ||
+          g.contains('动画') ||
+          g.contains('動畫') ||
+          g.contains('动漫') ||
+          g.contains('動漫') ||
+          g.contains('番剧') ||
+          g.contains('番劇')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Determines whether an item (or its parent series for an episode) is anime.
+  /// Checks known library ownership first, then inspects item / parent series
+  /// Genres directly from the server without relying on prior browsing cache.
+  Future<bool> isAnimeItem(String itemId, {String? seriesId}) async {
+    _check();
+    if (itemId.isEmpty) return false;
+    final libId =
+        _library(itemId) ??
+        (seriesId != null && seriesId.isNotEmpty ? _library(seriesId) : null);
+    if (libId != null) {
+      final view = _visibleViews
+          .where((v) => v['Id'].toString() == libId)
+          .firstOrNull;
+      if (view != null && _homeCategory(view) == 'anime') return true;
+    }
+    final targetId = (seriesId != null && seriesId.isNotEmpty)
+        ? seriesId
+        : itemId;
+    final raw = await _item(targetId);
+    _check();
+    final genres =
+        (raw['Genres'] as List?)?.whereType<String>() ?? const <String>[];
+    if (isAnimeGenres(genres)) return true;
+    final parentSeriesId = raw['SeriesId']?.toString();
+    if (parentSeriesId != null &&
+        parentSeriesId.isNotEmpty &&
+        parentSeriesId != targetId) {
+      final seriesLib = _library(parentSeriesId);
+      if (seriesLib != null) {
+        final view = _visibleViews
+            .where((v) => v['Id'].toString() == seriesLib)
+            .firstOrNull;
+        if (view != null && _homeCategory(view) == 'anime') return true;
+      }
+      final seriesRaw = await _item(parentSeriesId);
+      _check();
+      final seriesGenres =
+          (seriesRaw['Genres'] as List?)?.whereType<String>() ??
+          const <String>[];
+      if (isAnimeGenres(seriesGenres)) return true;
+    }
+    return false;
+  }
+
   /// Playback uses only a visible library identity already known to browsing.
   /// Unknown ownership stays unknown; item type, genre and language are not evidence.
   bool? isAnimePlaybackItem(Map<String, dynamic> item) {

@@ -575,8 +575,13 @@ void main() {
         'position_after_sec': afterHold.inSeconds,
       };
 
-      // Step 4: Hide bar first (desktop showed it during seek), then OK shows bar on progress
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      // Step 4: Bar remains hidden after ←/→ and ↑ (F1: both desktop and big stay hidden),
+      // then OK shows bar on progress.
+      expect(
+        tester.widget<EvPlayerControls>(find.byType(EvPlayerControls)).visible,
+        isFalse,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await tester.pump(const Duration(milliseconds: 100));
       expect(
         tester.widget<EvPlayerControls>(find.byType(EvPlayerControls)).visible,

@@ -345,7 +345,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _boundServices = services;
       _flowLogic = PlayerFlowLogic(services: services, session: widget.session);
       _flowLogic!.addListener(_onFlowChanged);
-      unawaited(_flowLogic!.probePeople());
     }
     if (tracksNeedsRebind) {
       _tracksLogic?.removeListener(_onTracksChanged);
@@ -403,22 +402,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     setState(() {});
   }
 
-  bool _isAnimeItem() {
-    if (_snap.anime4k.requested || _snap.anime4k.state == Anime4kState.active) {
-      return true;
-    }
-    final genres = <String>[
-      ...?_snap.item?.genres,
-      ...?_flowState?.detail?.card.genres,
-    ];
-    for (final g in genres) {
-      final low = g.toLowerCase();
-      if (low.contains('anim') || g.contains('动画') || g.contains('动漫') || g.contains('番剧')) {
-        return true;
-      }
-    }
-    return false;
-  }
+  bool get _isAnime => _flowState?.isAnime ?? false;
 
   MediaVersion? _selectedVersion() {
     final versions = _flowState?.detail?.versions;
@@ -444,7 +428,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       hasNextEpisode: _snap.nextEpisode != null,
       hasChapters: _snap.chapters.isNotEmpty,
       hasPeople: _hasPeople,
-      isAnime: _isAnimeItem(),
+      isAnime: _isAnime,
       anime4kAvailable:
           _snap.anime4k.supported ||
           _snap.anime4k.state != Anime4kState.unsupported,
@@ -452,6 +436,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
           ? PlayerBarSize.large
           : PlayerBarSize.desktop,
       learningMode: _learningEnabled,
+      pictureInPictureSupported: _snap.pictureInPictureSupported,
     );
   }
 
@@ -611,7 +596,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       case PlayerBarButtonId.volume:
         unawaited(widget.session.setMuted(!_snap.muted));
       case PlayerBarButtonId.pictureInPicture:
-        unawaited(widget.session.setPictureInPicture(!_snap.pictureInPicture));
+        unawaited(_togglePictureInPicture());
       case PlayerBarButtonId.fullscreen:
         unawaited(widget.session.setFullscreen(!_snap.fullscreen));
       case PlayerBarButtonId.playPause:
@@ -803,7 +788,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     if (msg == null || st.noticeRevision == _lastLearningNoticeRev) return;
     _lastLearningNoticeRev = st.noticeRevision;
     logic.clearNotice();
-    if (_creditsActive || _sheetOpen || _panelOpen) return;
+    if (_creditsActive || _barState.hasOpenThing) return;
     final icon = (msg.startsWith('上一句') || msg.startsWith('已经是第一句') || msg.startsWith('重播本句'))
         ? EvIcons.prevCue
         : (msg.startsWith('下一句') || msg.startsWith('已经是最后一句'))
@@ -966,6 +951,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       prev.introRange?.start == next.introRange?.start &&
       prev.introRange?.end == next.introRange?.end &&
       prev.fullscreen == next.fullscreen &&
+      prev.pictureInPictureSupported == next.pictureInPictureSupported &&
       prev.pictureInPicture == next.pictureInPicture &&
       prev.anime4k == next.anime4k &&
       prev.failure == next.failure &&
@@ -1015,9 +1001,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       if (next.anime4k.state != Anime4kState.active && _compareActive && widget.initialCompareSplit == null) _compareActive = false;
     });
     _syncBarButtons();
-    if (itemChanged || genChanged) {
-      unawaited(_flowLogic?.probePeople());
-    }
     if (!wasCredits && nowCredits) {
       if (_barLogic?.state.overlay != PlayerBarOverlay.nextEpisode) {
         _barLogic?.openOverlay(PlayerBarOverlay.nextEpisode);
@@ -2279,7 +2262,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                       ),
               ),
             Positioned.fill(child: EvPlayerToast(
-              visible: _toastVisible && !creditsActive,
+              visible: _toastVisible && !_barState.hasOpenThing && !creditsActive,
               message: _toastMessage,
               icon: _toastIcon,
             )),
@@ -2420,7 +2403,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         activePopover: _activePopover,
         hasEpisodes: _hasEpisodes,
         hasPeople: _hasPeople,
-        isAnime: _isAnimeItem(),
+        isAnime: _isAnime,
         pauseCardVisible: _pauseCardVisible && !_learningEnabled,
         infoOpen: infoOpen,
         screenLocked: isLocked,
@@ -2466,7 +2449,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
           _pokeControls();
         },
         onTogglePip: () {
-          unawaited(widget.session.setPictureInPicture(!snap.pictureInPicture));
+          unawaited(_togglePictureInPicture());
           _pokeControls();
         },
         onToggleFullscreen: () {
@@ -2502,6 +2485,14 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
           _togglePlayPause();
         },
       );
+
+  Future<void> _togglePictureInPicture() async {
+    try {
+      await widget.session.setPictureInPicture(!_snap.pictureInPicture);
+    } catch (_) {
+      if (mounted) _showToast('当前环境不支持画中画', icon: EvIcons.info);
+    }
+  }
 
   Widget _buildPlayerPanel(PlaybackSnapshot snap, {required bool creditsActive, required bool isLocked}) =>
       EvPlayerPanel(

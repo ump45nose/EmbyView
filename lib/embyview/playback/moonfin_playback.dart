@@ -1500,10 +1500,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
       videoWidth: (video?['Width'] as num?)?.toInt() ?? origSize?.width,
       videoHeight: (video?['Height'] as num?)?.toInt() ?? origSize?.height,
       videoFrameRate: ((video?['RealFrameRate'] ?? video?['AverageFrameRate']) as num?)?.toDouble(),
-      videoRange:
-          nonEmpty(resolution.videoRangeType) ??
-          nonEmpty(video?['VideoRangeType']) ??
-          nonEmpty(video?['VideoRange']),
+      videoRange: _resolveVideoRange(resolution.videoRangeType, video),
       videoBitrateBps:
           delivered?.videoBitrate ??
           (video?['BitRate'] as num?)?.toInt() ??
@@ -2590,6 +2587,17 @@ class _SessionSubtitle {
   NativeSidecar get nativeSidecar => (url: url, title: title, language: language, codec: codec);
 }
 
+String? _resolveVideoRange(String? resolutionRange, Map<String, dynamic>? video) {
+  String? nonEmpty(Object? v) {
+    final s = v?.toString().trim();
+    return s == null || s.isEmpty ? null : s;
+  }
+
+  return nonEmpty(resolutionRange) ??
+      nonEmpty(video?['VideoRangeType']) ??
+      nonEmpty(video?['VideoRange']);
+}
+
 MediaQuality _sourceQuality(StreamResolutionResult result, {int? audioIndex, String? server, String? itemPath}) {
   final video = result.mediaStreams.where((s) => s['Type'] == 'Video').firstOrNull;
   final width = (video?['Width'] as num?)?.toInt();
@@ -2609,7 +2617,7 @@ MediaQuality _sourceQuality(StreamResolutionResult result, {int? audioIndex, Str
         : width >= 1280
         ? '720p'
         : null,
-    videoRange: result.videoRangeType,
+    videoRange: _resolveVideoRange(result.videoRangeType, video),
     audioLabel: embyAudioTechnicalLabel(audio),
     origin: const ['115.com', '115cdn.net', '115cdn.com'].any((domain) => host == domain || host.endsWith('.$domain'))
         ? MediaOrigin.direct115

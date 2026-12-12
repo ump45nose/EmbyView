@@ -146,7 +146,54 @@ class _EvAnime4kCompareOverlayState extends State<EvAnime4kCompareOverlay> with 
                 left: 0, right: 0, top: s.rem(8.75),
                 child: Align(
                   alignment: Alignment((endX / w) * 2 - 1, -1.0),
-                  child: EvOnImage(child: EvButton.ghost(key: const Key('ev_compare_end'), small: true, label: '结束对比', onPressed: () { _stopSweep(); widget.onEnd(); })),
+                  child: s.isBig
+                      ? EvInteractive(
+                          key: const Key('ev_compare_end'),
+                          label: '结束对比',
+                          onTap: () {
+                            _stopSweep();
+                            widget.onEnd();
+                          },
+                          builder: (_, hov, foc) => Container(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: s.rem(1.0625),
+                              vertical: s.rem(0.5),
+                            ),
+                            decoration: BoxDecoration(
+                              color: hov
+                                  ? const Color(0xFF28282E)
+                                  : const Color(0xF21A1A1F),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: foc
+                                    ? t.focusColor
+                                    : const Color.fromRGBO(255, 255, 255, 0.24),
+                                width: foc ? 2.0 : 1.0,
+                              ),
+                            ),
+                            child: Text(
+                              '结束对比',
+                              maxLines: 1,
+                              softWrap: false,
+                              style: t.bodyStyle(
+                                s.font(0.9375),
+                                fontWeight: FontWeight.w600,
+                                color: _kWhite,
+                              ),
+                            ),
+                          ),
+                        )
+                      : EvOnImage(
+                          child: EvButton.ghost(
+                            key: const Key('ev_compare_end'),
+                            small: true,
+                            label: '结束对比',
+                            onPressed: () {
+                              _stopSweep();
+                              widget.onEnd();
+                            },
+                          ),
+                        ),
                 ),
               ),
               Positioned(

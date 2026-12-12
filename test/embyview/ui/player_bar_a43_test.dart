@@ -5,15 +5,20 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/player/player_flow_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
+import 'package:moonfin/embyview/ui/learning/ev_vocab_page.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_controls.dart';
 import 'package:moonfin/embyview/ui/player/ev_player_page.dart';
+import 'package:moonfin/embyview/ui/player/overlays/ev_anime4k_compare.dart';
+import 'package:moonfin/embyview/ui/player/sheet/ev_player_person_overlay.dart';
 
 class _A43Session implements PlaybackSession {
   _A43Session(this._snap);
   PlaybackSnapshot _snap;
   final _changes = StreamController<PlaybackSnapshot>.broadcast();
   int dismissCreditsCalls = 0, playNextCalls = 0;
+  bool throwOnPip = false;
 
   @override
   PlaybackSnapshot get snapshot => _snap;
@@ -67,7 +72,11 @@ class _A43Session implements PlaybackSession {
   @override
   Future<void> openAudioOutputSettings() async {}
   @override
-  Future<void> setPictureInPicture(bool enabled) async {}
+  Future<void> setPictureInPicture(bool enabled) async {
+    if (throwOnPip) {
+      throw PlatformException(code: 'pip_failed', message: 'unsupported');
+    }
+  }
   @override
   Future<void> setFullscreen(bool enabled) async {}
   @override
@@ -457,6 +466,181 @@ void main() {
     expect(find.byKey(const Key('ev_player_episodes')), findsOneWidget);
     expect(find.byKey(const Key('ev_player_chapters')), findsOneWidget);
     expect(find.byKey(const Key('ev_player_cast')), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('F2/F9: Anime4K stays visible after turning off; PiP omitted when unsupported and error caught', (tester) async {
+    const size = Size(1440, 900);
+    await tester.binding.setSurfaceSize(size);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final animeSnap = PlaybackSnapshot(
+      generation: 1,
+      target: const PlayTarget(itemId: 'an1', seriesId: 's_an'),
+      item: const MediaCard(
+        id: 'an1',
+        title: '第 1 集',
+        seriesName: '葬送的芙莉莲',
+        seriesId: 's_an',
+        kind: MediaKind.episode,
+        genres: ['动画'],
+      ),
+      phase: PlaybackPhase.playing,
+      firstFrameLatency: const Duration(milliseconds: 50),
+      position: const Duration(minutes: 2),
+      duration: const Duration(minutes: 24),
+      pictureInPictureSupported: false,
+      anime4k: const Anime4kSnapshot(
+        supported: true,
+        requested: false,
+        state: Anime4kState.off,
+      ),
+    );
+    final session = _A43Session(animeSnap);
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(size: size, devicePixelRatio: 1.0),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: EvThemeScope(
+            themeMode: ThemeMode.cinema,
+            sizeClass: EvSizeClass.desk,
+            child: EvPlayerPage(session: session),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+
+    // F2: Anime4K button visible even when requested == false.
+    expect(find.byKey(const Key('ev_player_a4k')), findsOneWidget);
+    // F9: PiP button omitted when pictureInPictureSupported == false.
+    expect(find.byKey(const Key('ev_player_pip')), findsNothing);
+
+    // F9: When PiP is supported but throws PlatformException, catch and show toast.
+    session.throwOnPip = true;
+    session.emit(
+      PlaybackSnapshot(
+        generation: 1,
+        target: animeSnap.target,
+        item: animeSnap.item,
+        phase: PlaybackPhase.playing,
+        firstFrameLatency: animeSnap.firstFrameLatency,
+        position: animeSnap.position,
+        duration: animeSnap.duration,
+        pictureInPictureSupported: true,
+        anime4k: animeSnap.anime4k,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_player_pip')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ev_player_pip')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('当前环境不支持画中画'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('F7/F8: big-screen person overlay, anime4k compare, and in-player vocab have zero blur and font >= 28', (tester) async {
+    const size = Size(1920, 1080);
+    await tester.binding.setSurfaceSize(size);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final session = _A43Session(_a43Snap());
+    final data = _A43Data();
+    final services = EmbyViewServices(
+      sessionId: 'f78',
+      preferences: _StubPrefs(),
+      accounts: _StubAccounts(),
+      data: data,
+    );
+    final flow = PlayerFlowLogic(services: services, session: session);
+    addTearDown(flow.dispose);
+
+    Widget wrapBig(Widget child) => MediaQuery(
+      data: const MediaQueryData(size: size, devicePixelRatio: 1.0),
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: EvThemeScope(
+          themeMode: ThemeMode.cinema,
+          sizeClass: EvSizeClass.big,
+          child: child,
+        ),
+      ),
+    );
+
+    // 1. EvPlayerPersonOverlay
+    await tester.pumpWidget(
+      wrapBig(
+        Stack(
+          children: [
+            EvPlayerPersonOverlay(
+              credit: const PersonCredit(
+                id: 'p1',
+                name: '张译',
+                role: 'Actor',
+                character: '安欣',
+              ),
+              pausedAt: const Duration(minutes: 12),
+              flowLogic: flow,
+              onClose: () {},
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(ImageFiltered), findsNothing);
+    expect(_minRenderedFontSize(tester)!, greaterThanOrEqualTo(27.99));
+
+    // 2. EvAnime4kCompareOverlay
+    await tester.pumpWidget(
+      wrapBig(
+        EvAnime4kCompareOverlay(
+          active: true,
+          anime4k: const Anime4kSnapshot(
+            supported: true,
+            requested: true,
+            state: Anime4kState.active,
+            originalSize: VideoSize(width: 1920, height: 1080),
+            enhancedSize: VideoSize(width: 3840, height: 2160),
+          ),
+          onSplitChanged: (_) {},
+          onEnd: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(ImageFiltered), findsNothing);
+    expect(_minRenderedFontSize(tester)!, greaterThanOrEqualTo(27.99));
+
+    // 3. EvVocabPage(inPlayer: true)
+    await tester.pumpWidget(
+      wrapBig(
+        EvVocabPage(
+          inPlayer: true,
+          playingContextLabel: '狂飙 · 第 9 集',
+          onBackToPlayer: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(ImageFiltered), findsNothing);
+    expect(_minRenderedFontSize(tester)!, greaterThanOrEqualTo(27.99));
 
     await tester.pumpWidget(const SizedBox.shrink());
     await session.close();
