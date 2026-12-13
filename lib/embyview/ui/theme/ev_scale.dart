@@ -1,18 +1,38 @@
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 
-/// Interface size class: desktop (near viewing, mouse/trackpad) vs big screen
-/// (3 m viewing, remote/gamepad).
+/// Interface size class:
+/// - [desk]: desktop (near viewing, mouse/trackpad)
+/// - [big]: big screen (3 m viewing, remote/gamepad)
+/// - [phone]: mobile phone (fixed 16 px root `rem`, touch targets >= 44 px, font >= 14 px)
 enum EvSizeClass {
   desk,
-  big;
+  big,
+  phone;
+
+  static TargetPlatform _effectivePlatform(TargetPlatform? platform) {
+    if (platform != null) return platform;
+    if (debugDefaultTargetPlatformOverride != null) {
+      return debugDefaultTargetPlatformOverride!;
+    }
+    if (!kIsWeb) {
+      if (Platform.isAndroid) return TargetPlatform.android;
+      if (Platform.isIOS) return TargetPlatform.iOS;
+      if (Platform.isMacOS) return TargetPlatform.macOS;
+      if (Platform.isWindows) return TargetPlatform.windows;
+      if (Platform.isLinux) return TargetPlatform.linux;
+    }
+    return defaultTargetPlatform;
+  }
 
   /// Resolves the device default size class when the user has not chosen one:
   /// - Mac & desktop Windows: [desk]
   /// - Android TV: [big]
+  /// - Android (non-TV): [phone]
   /// - Windows launched from SOFALUD (`EmbyViewHost.exitsToLauncher == true`): [big]
   static EvSizeClass defaultForDevice({
     TargetPlatform? platform,
@@ -20,7 +40,8 @@ enum EvSizeClass {
     bool exitsToLauncher = false,
   }) {
     if (isAndroidTv) return EvSizeClass.big;
-    final target = platform ?? defaultTargetPlatform;
+    final target = _effectivePlatform(platform);
+    if (target == TargetPlatform.android) return EvSizeClass.phone;
     if (target == TargetPlatform.windows && exitsToLauncher) {
       return EvSizeClass.big;
     }
@@ -28,25 +49,35 @@ enum EvSizeClass {
   }
 
   /// Resolves an explicit [UiSizePreference] or falls back to [defaultForDevice].
+  /// Android non-TV devices are always fixed to [EvSizeClass.phone].
   static EvSizeClass resolve(
     UiSizePreference? preference, {
     TargetPlatform? platform,
     bool isAndroidTv = false,
     bool exitsToLauncher = false,
-  }) => switch (preference) {
-    UiSizePreference.desk => EvSizeClass.desk,
-    UiSizePreference.big => EvSizeClass.big,
-    null => defaultForDevice(
-      platform: platform,
-      isAndroidTv: isAndroidTv,
-      exitsToLauncher: exitsToLauncher,
-    ),
-  };
+  }) {
+    final target = _effectivePlatform(platform);
+    if (target == TargetPlatform.android && !isAndroidTv) {
+      return EvSizeClass.phone;
+    }
+    return switch (preference) {
+      UiSizePreference.desk => EvSizeClass.desk,
+      UiSizePreference.big => EvSizeClass.big,
+      null => defaultForDevice(
+        platform: platform,
+        isAndroidTv: isAndroidTv,
+        exitsToLauncher: exitsToLauncher,
+      ),
+    };
+  }
 
   /// Converts this runtime size class to its persisted preference enum.
-  UiSizePreference toPreference() => switch (this) {
+  /// Returns `null` for [phone] because phones are fixed to [phone] and do not
+  /// persist a desktop/big-screen override.
+  UiSizePreference? toPreference() => switch (this) {
     EvSizeClass.desk => UiSizePreference.desk,
     EvSizeClass.big => UiSizePreference.big,
+    EvSizeClass.phone => null,
   };
 }
 
@@ -79,6 +110,7 @@ class EvScaleScope extends InheritedWidget {
 /// Linear viewport scale matching `mockups/proto/proto.js` `layout()`:
 /// - Desktop (`desk`): `rem = 10.86 + 0.00357 * width` (1440 px -> 16.00 px, 2560 px -> 20.00 px).
 /// - Big screen (`big`): `rem = 0.01795 * width` (1920 px -> 34.464 px ≈ 34.5 px).
+/// - Phone (`phone`): fixed `rem = 16.0` px.
 @immutable
 class EvScale {
   const EvScale._(this.size, this.remSize, this.sizeClass);
@@ -92,6 +124,7 @@ class EvScale {
       EvSizeClass.desk =>
         ((10.86 + 0.00357 * width) * 100).roundToDouble() / 100,
       EvSizeClass.big => 0.01795 * width,
+      EvSizeClass.phone => 16.0,
     };
     return EvScale._(size, remSize, sizeClass);
   }
@@ -106,30 +139,58 @@ class EvScale {
   /// Root `rem` size in logical pixels.
   final double remSize;
 
-  /// Active size class (`desk` or `big`).
+  /// Active size class (`desk`, `big`, or `phone`).
   final EvSizeClass sizeClass;
 
   bool get isBig => sizeClass == EvSizeClass.big;
+  bool get isPhone => sizeClass == EvSizeClass.phone;
 
   /// Scale factor relative to 16 px root `rem`.
   double get factor => remSize / 16.0;
 
-  /// Minimum font size floor (`0.8125rem`: 13 px at 1440w desk, ≥ 28 px at 1920w big).
-  double get minFontSize => rem(0.8125);
+  /// Minimum font size floor:
+  /// - `desk`: `0.8125rem` (13 px at 1440w)
+  /// - `big`: `0.8125rem` (≥ 28 px at 1920w)
+  /// - `phone`: `max(14.0, 0.8125rem)` (rem 16 × 0.8125 = 13, clamped to ≥ 14 px)
+  double get minFontSize => switch (sizeClass) {
+    EvSizeClass.phone => math.max(14.0, rem(0.8125)),
+    EvSizeClass.desk || EvSizeClass.big => rem(0.8125),
+  };
 
-  /// Horizontal page gutter (`4.5rem` desk for legacy pages, `5.75rem` big).
-  double get gutter => rem(isBig ? 5.75 : 4.5);
+  /// Minimum interactive touch target height (`2.75rem` = 44 px on phone).
+  double get minTapHeight => isPhone ? rem(2.75) : 0.0;
 
-  /// Bottom peek height revealing the first shelf row (`8.5rem` desk, `4.5rem` big).
-  double get peek => rem(isBig ? 4.5 : 8.5);
+  /// Interactive control height clamped to [minTapHeight] on phone.
+  double tapHeight(double remUnits) => math.max(minTapHeight, rem(remUnits));
 
-  /// Horizontal gap between cards in a shelf track (`1.25rem` desk, `1.0rem` big).
-  double get cardGap => rem(isBig ? 1.0 : 1.25);
+  /// Horizontal page gutter (`4.5rem` desk for legacy pages, `5.75rem` big, `1.25rem` phone).
+  double get gutter => rem(switch (sizeClass) {
+    EvSizeClass.big => 5.75,
+    EvSizeClass.phone => 1.25,
+    EvSizeClass.desk => 4.5,
+  });
+
+  /// Bottom peek height revealing the first shelf row (`8.5rem` desk, `4.5rem` big/phone).
+  double get peek => rem(switch (sizeClass) {
+    EvSizeClass.big || EvSizeClass.phone => 4.5,
+    EvSizeClass.desk => 8.5,
+  });
+
+  /// Horizontal gap between cards in a shelf track (`1.25rem` desk, `1.0rem` big, `0.75rem` phone).
+  double get cardGap => rem(switch (sizeClass) {
+    EvSizeClass.big => 1.0,
+    EvSizeClass.phone => 0.75,
+    EvSizeClass.desk => 1.25,
+  });
 
   /// Canvas-fitted card width matching `proto.js layout()`: integer cards plus
   /// a 1/4 peek of the next card.
   double fitCardWidth(double baseRem) {
-    final g = isBig ? 5.75 : 6.5;
+    final g = switch (sizeClass) {
+      EvSizeClass.big => 5.75,
+      EvSizeClass.phone => 1.25,
+      EvSizeClass.desk => 6.5,
+    };
     final avail = math.max(0.0, size.width - rem(g));
     final gap = cardGap;
     final denom = baseRem * remSize + gap;
@@ -138,20 +199,39 @@ class EvScale {
     return (avail - n * gap) / (n + 0.25);
   }
 
-  /// Vertical poster card width (big base 6.5rem, desk base 11rem).
-  double get posterCardWidth => fitCardWidth(isBig ? 6.5 : 11.0);
+  /// Vertical poster card width (`6.5rem` big/phone, `11rem` desk).
+  double get posterCardWidth => fitCardWidth(switch (sizeClass) {
+    EvSizeClass.big || EvSizeClass.phone => 6.5,
+    EvSizeClass.desk => 11.0,
+  });
 
-  /// Landscape card width (big base 11rem, desk base 19.5rem).
-  double get landscapeCardWidth => fitCardWidth(isBig ? 11.0 : 19.5);
+  /// Landscape card width (`11rem` big, `15rem` phone, `19.5rem` desk).
+  double get landscapeCardWidth => fitCardWidth(switch (sizeClass) {
+    EvSizeClass.big => 11.0,
+    EvSizeClass.phone => 15.0,
+    EvSizeClass.desk => 19.5,
+  });
 
-  /// Episode card width (big base 11rem, desk base 20rem).
-  double get episodeCardWidth => fitCardWidth(isBig ? 11.0 : 20.0);
+  /// Episode card width (`11rem` big, `15rem` phone, `20rem` desk).
+  double get episodeCardWidth => fitCardWidth(switch (sizeClass) {
+    EvSizeClass.big => 11.0,
+    EvSizeClass.phone => 15.0,
+    EvSizeClass.desk => 20.0,
+  });
 
-  /// Cast/person card width (big base 4.75rem, desk base 7.5rem).
-  double get personCardWidth => fitCardWidth(isBig ? 4.75 : 7.5);
+  /// Cast/person card width (`4.75rem` big, `4.5rem` phone, `7.5rem` desk).
+  double get personCardWidth => fitCardWidth(switch (sizeClass) {
+    EvSizeClass.big => 4.75,
+    EvSizeClass.phone => 4.5,
+    EvSizeClass.desk => 7.5,
+  });
 
-  /// Poster wall minimum grid column width (`6.25rem` big, `11.0rem` desk).
-  double get wallMinTileWidth => rem(isBig ? 6.25 : 11.0);
+  /// Poster wall minimum grid column width (`6.25rem` big, `6.5rem` phone, `11.0rem` desk).
+  double get wallMinTileWidth => rem(switch (sizeClass) {
+    EvSizeClass.big => 6.25,
+    EvSizeClass.phone => 6.5,
+    EvSizeClass.desk => 11.0,
+  });
 
   /// Standard action button height (`3.25rem` desk, `2.5rem` big).
   double get buttonHeight => rem(isBig ? 2.5 : 3.25);
@@ -180,16 +260,16 @@ class EvScale {
   /// Viewport width percentage (`--vw = width / 100`).
   double vw(double percent) => size.width * (percent / 100.0);
 
-  /// Unified four-tier typography sizing:
-  /// - [EvFontTier.aux]: `0.8125rem` (28 px at 1920w big)
-  /// - [EvFontTier.body]: `0.9375rem` (32 px at 1920w big)
-  /// - [EvFontTier.label]: `1.0625rem` (≈37 px at 1920w big)
-  /// - [EvFontTier.title]: `1.25rem` (≥43 px at 1920w big)
+  /// Unified four-tier typography sizing (clamped to [minFontSize]):
+  /// - [EvFontTier.aux]: `0.8125rem` (13 px desk / ≥ 14 px phone / ≥ 28 px at 1920w big)
+  /// - [EvFontTier.body]: `0.9375rem` (15 px desk & phone / 32 px at 1920w big)
+  /// - [EvFontTier.label]: `1.0625rem` (17 px desk & phone / ≈37 px at 1920w big)
+  /// - [EvFontTier.title]: `1.25rem` (20 px desk & phone / ≥43 px at 1920w big)
   double fontTier(EvFontTier tier) => switch (tier) {
-    EvFontTier.aux => rem(0.8125),
-    EvFontTier.body => rem(0.9375),
-    EvFontTier.label => rem(1.0625),
-    EvFontTier.title => rem(1.25),
+    EvFontTier.aux => font(0.8125),
+    EvFontTier.body => font(0.9375),
+    EvFontTier.label => font(1.0625),
+    EvFontTier.title => font(1.25),
   };
 
   double get fontAux => fontTier(EvFontTier.aux);

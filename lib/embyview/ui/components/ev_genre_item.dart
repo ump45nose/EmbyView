@@ -93,7 +93,7 @@ class _EvGenreItemState extends State<EvGenreItem> {
 
     final isAll = widget.kind == EvGenreItemKind.all;
     final isShuffle = widget.kind == EvGenreItemKind.shuffle;
-    final h = s.rem(isAll || isShuffle ? 2.75 : 2.5);
+    final h = s.tapHeight(isAll || isShuffle ? 2.75 : 2.5);
 
     final showFocused = _isFocusedVisible(context);
     final bg = showFocused

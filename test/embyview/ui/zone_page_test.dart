@@ -9,6 +9,7 @@ import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/playback/playback_events.dart';
 import 'package:moonfin/embyview/ui/home/ev_hero.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
+import 'package:moonfin/embyview/ui/zone/ev_zone_all_section.dart';
 import 'package:moonfin/embyview/ui/zone/ev_zone_page.dart';
 
 final Uint8List _kPngBytes = base64Decode(
@@ -1051,6 +1052,54 @@ void main() {
 
         expect(h.stage.mode, EvStageMode.hero);
         expect(h.stage.activeBackdropKey, contains('zone_test_bg_movie_hero_1'));
+      },
+    );
+
+    testWidgets(
+      'EvZoneAllSection wall CTA switches from desk to big without RenderFlex overflow',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final prefs = _FakePreferences(const LocalPreferences(uiSize: UiSizePreference.desk));
+        addTearDown(prefs.close);
+        final map = _buildSixZonesData();
+        final movie = map['movie']!;
+
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: MediaQuery(
+              data: const MediaQueryData(size: Size(1440, 900)),
+              child: EvThemeScope(
+                preferences: prefs,
+                child: SingleChildScrollView(
+                  child: EvZoneAllSection(
+                    zone: movie.zone,
+                    genreCounts: movie.genreCounts,
+                    collage: movie.collage,
+                    onGenreTap: (_) {},
+                    onBrowseAll: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        // Switch immediately to big screen (1920x1080) and verify zero overflow on first frame & settle.
+        tester.view.physicalSize = const Size(1920, 1080);
+        await prefs.update(prefs.current.copyWith(uiSize: UiSizePreference.big));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
       },
     );
   });

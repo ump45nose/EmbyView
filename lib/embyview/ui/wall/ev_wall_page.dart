@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -429,7 +430,11 @@ class _EvWallPageState extends State<EvWallPage> {
       _scrollingUp = offset < _lastScrollOffset;
       _lastScrollOffset = offset;
     }
-    _scope?.shell.setScrollOffset(offset);
+    // Sticky wall header owns the top veil; keep EvTopBar's backdrop off so
+    // it does not blur over the pinned title and sort/filter toolbar.
+    if (_scope?.shell.topFade != 0.0) {
+      _scope?.shell.setScrollOffset(0.0);
+    }
     final state = logic.state;
     final total = state.info?.total ?? 0;
     if (total > 0) {
@@ -519,9 +524,6 @@ class _EvWallPageState extends State<EvWallPage> {
     required EvScale scale,
     required double viewportWidth,
   }) {
-    if (scrolledPast) {
-      return (right: gutter, top: scale.rem(4.25));
-    }
     final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
     final btnBox = buttonKey.currentContext?.findRenderObject() as RenderBox?;
     if (stackBox != null && btnBox != null && stackBox.hasSize && btnBox.hasSize) {
@@ -533,6 +535,10 @@ class _EvWallPageState extends State<EvWallPage> {
           .clamp(scale.rem(4.25), stackBox.size.height)
           .toDouble();
       return (right: right, top: top);
+    }
+    if (scrolledPast) {
+      final stuckRight = scale.rem(scale.isBig ? 10.25 : 11.25);
+      return (right: stuckRight, top: scale.rem(4.75));
     }
     return (right: gutter, top: scale.rem(9.75));
   }
@@ -647,8 +653,12 @@ class _EvWallPageState extends State<EvWallPage> {
         final total = state.info?.total ?? 0;
         final letterOffsets = state.info?.letterOffsets ?? const <String, int>{};
         final filterCount = activeWallFilterCount(query), applied = _appliedChips(state);
-        final estHeader = scale.rem(applied.isEmpty ? 11.75 : 15.0);
+        final stickyMinExtent = scale.rem(4.75);
+        final stickyMaxExtent = scale.rem(scale.isBig ? 9.5 : 10.0);
+        final estApplied = scale.rem(applied.isEmpty ? 1.5 : 4.75);
         final bannerError = state.pageErrors.values.firstOrNull?.reason ?? state.facetsError?.reason;
+        final showBack = !scale.isBig &&
+            ((_scope?.shell.canPop ?? false) || (Navigator.maybeOf(context)?.canPop() ?? false));
 
         return CallbackShortcuts(
           bindings: {if (_openPopover != _WallPopover.none) const SingleActivator(LogicalKeyboardKey.escape): _closePopover},
@@ -659,10 +669,12 @@ class _EvWallPageState extends State<EvWallPage> {
               if (_lastViewportWidth != vw) { _lastViewportWidth = vw; _measuredHeaderHeight = null; }
               if (_measuredHeaderHeight == null) _captureHeaderHeight();
               final metrics = EvWallGridMetrics.compute(
-                viewportWidth: vw, scale: scale, gridTopOffset: _measuredHeaderHeight ?? estHeader,
+                viewportWidth: vw,
+                scale: scale,
+                gridTopOffset: stickyMaxExtent + (_measuredHeaderHeight ?? estApplied),
               );
               _lastMetrics = metrics;
-              _lastLeadOffset = scale.rem(5.5);
+              _lastLeadOffset = stickyMinExtent + scale.rem(0.75);
               final scrolledPast = _scrollController.hasClients && _scrollController.offset > scale.rem(4.0);
               final sortAnchor = _openPopover == _WallPopover.sort
                   ? _popoverAnchor(
@@ -688,41 +700,47 @@ class _EvWallPageState extends State<EvWallPage> {
                       controller: _scrollController,
                       cacheExtent: vh * 0.18,
                       slivers: [
+                        SliverPersistentHeader(
+                          pinned: true,
+                          delegate: _EvWallStickyHeaderDelegate(
+                            minExtent: stickyMinExtent,
+                            maxExtent: stickyMaxExtent,
+                            theme: theme,
+                            scale: scale,
+                            title: _resolvedTitle(query),
+                            showBack: showBack,
+                            tools: _buildHeaderTools(theme, scale, state, filterCount),
+                          ),
+                        ),
                         SliverToBoxAdapter(
                           child: Padding(
                             key: _headerKey,
-                            padding: EdgeInsets.fromLTRB(gutter, scale.rem(6.5), gutter, scale.rem(1.0)),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                _buildHeaderRow(theme, scale, state, filterCount),
-                                AnimatedSize(
-                                  duration: EvDurations.fast,
-                                  curve: EvCurves.out,
-                                  alignment: Alignment.topLeft,
-                                  child: applied.isNotEmpty
-                                      ? Padding(
-                                          padding: EdgeInsets.only(top: scale.rem(0.75), bottom: scale.rem(0.5)),
-                                          child: Wrap(
-                                            key: const Key('ev_wall_applied_filters'),
-                                            spacing: scale.rem(0.5),
-                                            runSpacing: scale.rem(0.5),
-                                            children: [
-                                              for (final c in applied)
-                                                EvWallChip(
-                                                  key: Key('ev_wall_applied_${c.key}'),
-                                                  icon: c.icon,
-                                                  label: c.label,
-                                                  selected: true,
-                                                  removable: true,
-                                                  onTap: c.remove,
-                                                ),
-                                            ],
-                                          ),
-                                        )
-                                      : SizedBox(height: scale.rem(0.75)),
-                                ),
-                              ],
+                            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, scale.rem(0.75)),
+                            child: AnimatedSize(
+                              duration: EvDurations.fast,
+                              curve: EvCurves.out,
+                              alignment: Alignment.topLeft,
+                              child: applied.isNotEmpty
+                                  ? Padding(
+                                      padding: EdgeInsets.only(top: scale.rem(0.5), bottom: scale.rem(0.5)),
+                                      child: Wrap(
+                                        key: const Key('ev_wall_applied_filters'),
+                                        spacing: scale.rem(0.5),
+                                        runSpacing: scale.rem(0.5),
+                                        children: [
+                                          for (final c in applied)
+                                            EvWallChip(
+                                              key: Key('ev_wall_applied_${c.key}'),
+                                              icon: c.icon,
+                                              label: c.label,
+                                              selected: true,
+                                              removable: true,
+                                              onTap: c.remove,
+                                            ),
+                                        ],
+                                      ),
+                                    )
+                                  : SizedBox(height: scale.rem(0.75)),
                             ),
                           ),
                         ),
@@ -797,83 +815,60 @@ class _EvWallPageState extends State<EvWallPage> {
     );
   }
 
-  Widget _buildHeaderRow(EvTheme theme, EvScale scale, WallState state, int filterCount) {
+  Widget _buildHeaderTools(EvTheme theme, EvScale scale, WallState state, int filterCount) {
     final query = state.query;
-    final total = state.info?.total ?? 0;
-    final unit = _resolvedUnit(query);
-    final totalText = state.loading && state.info == null ? '加载中…' : '${evFormatCount(total)} $unit';
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Expanded(
-          child: Row(
-            mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic,
-            children: [
-              Flexible(
-                child: Text(_resolvedTitle(query), maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: theme.displayStyle(scale.font(3.0), color: theme.ink, height: 1.0)),
-              ),
-              SizedBox(width: scale.rem(1.25)),
-              Text(totalText, key: const Key('ev_wall_total_count'),
-                  style: theme.bodyStyle(scale.font(1.0625), color: theme.ink3).copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
-            ],
+        KeyedSubtree(
+          key: _sortButtonKey,
+          child: _EvWallToolButton(
+            key: const Key('ev_wall_sort_button'),
+            focusNode: _sortFocusNode,
+            icon: evWallSortIcon(query.sort),
+            label: _sortLabel(state),
+            active: _openPopover == _WallPopover.sort,
+            animateContent: true,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (query.sort.supportsOrder) ...[
+                  AnimatedRotation(
+                    key: const Key('ev_wall_sort_direction_icon'),
+                    turns: query.effectiveSortOrder == WallSortOrder.ascending ? 0.5 : 0.0,
+                    duration: const Duration(milliseconds: 240),
+                    curve: EvCurves.spring,
+                    child: EvIcon(
+                      EvIcons.arrowDown,
+                      size: scale.rem(0.875),
+                      color: theme.ink.withValues(alpha: 0.78),
+                    ),
+                  ),
+                  SizedBox(width: scale.rem(0.25)),
+                ],
+                AnimatedRotation(
+                  turns: _openPopover == _WallPopover.sort ? 0.5 : 0.0,
+                  duration: EvDurations.fast,
+                  curve: EvCurves.out,
+                  child: EvIcon(EvIcons.down, size: scale.rem(0.75), color: theme.ink.withValues(alpha: 0.6)),
+                ),
+              ],
+            ),
+            onTap: _toggleSortMenu,
           ),
         ),
-        SizedBox(width: scale.rem(1.0)),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            KeyedSubtree(
-              key: _sortButtonKey,
-              child: _EvWallToolButton(
-                key: const Key('ev_wall_sort_button'),
-                focusNode: _sortFocusNode,
-                icon: evWallSortIcon(query.sort),
-                label: _sortLabel(state),
-                active: _openPopover == _WallPopover.sort,
-                animateContent: true,
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (query.sort.supportsOrder) ...[
-                      AnimatedRotation(
-                        key: const Key('ev_wall_sort_direction_icon'),
-                        turns: query.effectiveSortOrder == WallSortOrder.ascending ? 0.5 : 0.0,
-                        duration: const Duration(milliseconds: 240),
-                        curve: EvCurves.spring,
-                        child: EvIcon(
-                          EvIcons.arrowDown,
-                          size: scale.rem(0.875),
-                          color: theme.ink.withValues(alpha: 0.78),
-                        ),
-                      ),
-                      SizedBox(width: scale.rem(0.25)),
-                    ],
-                    AnimatedRotation(
-                      turns: _openPopover == _WallPopover.sort ? 0.5 : 0.0,
-                      duration: EvDurations.fast,
-                      curve: EvCurves.out,
-                      child: EvIcon(EvIcons.down, size: scale.rem(0.75), color: theme.ink.withValues(alpha: 0.6)),
-                    ),
-                  ],
-                ),
-                onTap: _toggleSortMenu,
-              ),
-            ),
-            SizedBox(width: scale.rem(0.5)),
-            KeyedSubtree(
-              key: _filterButtonKey,
-              child: _EvWallToolButton(
-                key: const Key('ev_wall_filter_button'),
-                focusNode: _filterFocusNode,
-                icon: EvIcons.filter,
-                label: '筛选',
-                active: _openPopover == _WallPopover.filter,
-                badgeCount: filterCount,
-                onTap: _toggleFilterPopover,
-              ),
-            ),
-          ],
+        SizedBox(width: scale.rem(0.5)),
+        KeyedSubtree(
+          key: _filterButtonKey,
+          child: _EvWallToolButton(
+            key: const Key('ev_wall_filter_button'),
+            focusNode: _filterFocusNode,
+            icon: EvIcons.filter,
+            label: '筛选',
+            active: _openPopover == _WallPopover.filter,
+            badgeCount: filterCount,
+            onTap: _toggleFilterPopover,
+          ),
         ),
       ],
     );
@@ -999,6 +994,124 @@ class _EvWallPageState extends State<EvWallPage> {
       ],
     ),
   );
+}
+
+/// Sticky poster-wall header mirroring `.wallhead` / `.wallhead.stuck` in
+/// `mockups/proto/proto.css`: title and sort/filter tools pin to the top bar on
+/// scroll, shrinking the title and shifting tools clear of the top-right buttons.
+class _EvWallStickyHeaderDelegate extends SliverPersistentHeaderDelegate {
+  const _EvWallStickyHeaderDelegate({
+    required this.minExtent,
+    required this.maxExtent,
+    required this.theme,
+    required this.scale,
+    required this.title,
+    required this.showBack,
+    required this.tools,
+  });
+
+  @override
+  final double minExtent;
+
+  @override
+  final double maxExtent;
+
+  final EvTheme theme;
+  final EvScale scale;
+  final String title;
+  final bool showBack;
+  final Widget tools;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
+    final span = math.max(1.0, maxExtent - minExtent);
+    final t = (shrinkOffset / span).clamp(0.0, 1.0);
+    final stuckCurve = EvCurves.out.transform(t);
+
+    final gutter = scale.gutter;
+    final stuckLeft = showBack && !scale.isBig ? scale.rem(9.25) : gutter;
+    final stuckRight = scale.rem(scale.isBig ? 10.25 : 11.25);
+    final leftPad = ui.lerpDouble(gutter, stuckLeft, stuckCurve)!;
+    final rightPad = ui.lerpDouble(gutter, stuckRight, stuckCurve)!;
+
+    final expandedFont = scale.isBig ? scale.font(2.25) : scale.font(3.0);
+    final stuckFont = scale.isBig ? scale.font(1.25) : scale.font(1.375);
+    final fontSize = ui.lerpDouble(expandedFont, stuckFont, stuckCurve)!;
+
+    final titleStyle = t > 0.65
+        ? theme.bodyStyle(fontSize, fontWeight: FontWeight.w600, color: theme.ink, height: 1.1)
+        : theme.displayStyle(fontSize, color: theme.ink, height: 1.05);
+
+    final veilAlpha = t * (theme.isPaper ? 0.94 : 0.92);
+    final bottomPad = ui.lerpDouble(scale.rem(0.75), scale.rem(0.625), stuckCurve)!;
+
+    return Stack(
+      key: const Key('ev_wall_sticky_header'),
+      clipBehavior: Clip.none,
+      fit: StackFit.expand,
+      children: [
+        if (veilAlpha > 0.01)
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: -scale.rem(1.25),
+            child: IgnorePointer(
+              child: DecoratedBox(
+                key: const Key('ev_wall_sticky_veil'),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: const [0.0, 0.72, 1.0],
+                    colors: [
+                      theme.bg.withValues(alpha: veilAlpha),
+                      theme.bg.withValues(alpha: veilAlpha * 0.92),
+                      theme.bg.withValues(alpha: 0.0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        Align(
+          alignment: Alignment.bottomCenter,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(leftPad, 0, rightPad, bottomPad),
+            child: SizedBox(
+              height: scale.rem(3.5),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      key: const Key('ev_wall_title'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: titleStyle,
+                    ),
+                  ),
+                  SizedBox(width: scale.rem(1.0)),
+                  tools,
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  bool shouldRebuild(_EvWallStickyHeaderDelegate oldDelegate) =>
+      oldDelegate.minExtent != minExtent ||
+      oldDelegate.maxExtent != maxExtent ||
+      oldDelegate.theme != theme ||
+      oldDelegate.scale != scale ||
+      oldDelegate.title != title ||
+      oldDelegate.showBack != showBack ||
+      oldDelegate.tools != tools;
 }
 
 /// Static, zero-ticker placeholder tile for unpaged grid cells during fast scrolling.
@@ -1252,7 +1365,7 @@ class _EvWallToolButtonState extends State<_EvWallToolButton> {
                 child: AnimatedContainer(
                   duration: disableAnim ? Duration.zero : EvDurations.fast,
                   curve: EvCurves.soft,
-                  height: scale.rem(2.375),
+                  height: scale.tapHeight(2.375),
                   padding: EdgeInsets.symmetric(horizontal: scale.rem(0.9375)),
                   decoration: BoxDecoration(
                     color: _hi ? theme.fill3.withValues(alpha: theme.isPaper ? 0.65 : 0.55) : const Color(0x00000000),

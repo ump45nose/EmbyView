@@ -354,7 +354,7 @@ void main() {
 
         // Default title sort shows A-Z alpha bar and loads first page.
         expect(find.byKey(const Key('ev_alpha_bar')), findsOneWidget);
-        expect(find.text('150 部'), findsOneWidget);
+        expect(find.text('150 部'), findsNothing);
         expect(find.text('阿凡达 1'), findsOneWidget);
 
         // Tap Chinese pinyin initial 'D' -> jumps to letterOffsets['D'] = 78 and loads '盗梦空间'.
@@ -469,7 +469,7 @@ void main() {
         expect(data.openWallCalls.length, before4k + 1);
         expect(data.openWallCalls.last.technology, TechFilter.uhd4k);
         expect(data.facetsCalls.length, facetsBeforeSort + 1);
-        expect(find.text('9 部'), findsOneWidget);
+        expect(find.text('9 部'), findsNothing);
         expect(find.byKey(const Key('ev_wall_filter_badge')), findsOneWidget);
         expect(find.text('盗梦空间'), findsOneWidget);
 
@@ -487,7 +487,7 @@ void main() {
         await tester.tap(find.byKey(const Key('ev_wall_clear_filters')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('ev_wall_empty_state')), findsNothing);
-        expect(find.text('150 部'), findsOneWidget);
+        expect(find.text('150 部'), findsNothing);
         expect(find.byKey(const Key('ev_wall_filter_badge')), findsNothing);
       },
     );
@@ -620,6 +620,75 @@ void main() {
         expect(selected, ['C']);
       },
     );
+
+    testWidgets(
+      'sticky wall header hides total count, pins sort/filter toolbar on scroll, and keeps big-screen filter badge >= 28',
+      (tester) async {
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final data = _HugeFakeWallData(total: 120);
+        final query = (
+          scope: const WallScope.zone('huge'),
+          sort: WallSort.title,
+          sortOrder: null,
+          watched: WatchFilter.unplayed,
+          genreId: null,
+          years: null,
+          technology: null,
+        );
+        final shell = EvShellController(initial: EvWallDestination(query, title: '万片片库'));
+        final prefs = _FakePreferences(const LocalPreferences(uiSize: UiSizePreference.big));
+        final accounts = _FakeAccounts();
+        final ctrl = ScrollController();
+        addTearDown(() async {
+          ctrl.dispose();
+          shell.dispose();
+          await prefs.close();
+          await accounts.close();
+        });
+
+        await tester.pumpWidget(
+          _hostWall(
+            data: data,
+            shell: shell,
+            prefs: prefs,
+            accounts: accounts,
+            initialQuery: query,
+            title: '万片片库',
+            scrollController: ctrl,
+            size: const Size(1920, 1080),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Total count next to title is hidden.
+        expect(find.byKey(const Key('ev_wall_total_count')), findsNothing);
+        expect(find.byKey(const Key('ev_wall_title')), findsOneWidget);
+
+        // Filter badge font size >= 28 in big mode.
+        final badgeText = tester.widget<Text>(
+          find.descendant(of: find.byKey(const Key('ev_wall_filter_badge')), matching: find.byType(Text)),
+        );
+        expect(badgeText.style!.fontSize!, greaterThanOrEqualTo(28.0));
+
+        // Scroll down deeply; sort & filter tools remain pinned at the top bar.
+        ctrl.jumpTo(900);
+        await tester.pumpAndSettle();
+
+        final headerRect = tester.getRect(find.byKey(const Key('ev_wall_sticky_header')));
+        final sortRect = tester.getRect(find.byKey(const Key('ev_wall_sort_button')));
+        final filterRect = tester.getRect(find.byKey(const Key('ev_wall_filter_button')));
+        expect(headerRect.top, closeTo(0.0, 1.0));
+        expect(sortRect.top, greaterThanOrEqualTo(0.0));
+        expect(sortRect.bottom, lessThanOrEqualTo(headerRect.bottom + 1.0));
+        expect(filterRect.top, greaterThanOrEqualTo(0.0));
+        expect(filterRect.bottom, lessThanOrEqualTo(headerRect.bottom + 1.0));
+        expect(find.byKey(const Key('ev_wall_sticky_veil')), findsOneWidget);
+      },
+    );
   });
 
   group('C3.13 10,000-item lazy paging, 2560x1440 scroll & 5-letter jump regression', () {
@@ -653,7 +722,7 @@ void main() {
 
         final listing = data.listings.single;
         expect(listing.info.total, 10000);
-        expect(find.text('10,000 部'), findsOneWidget);
+        expect(find.text('10,000 部'), findsNothing);
         expect(find.byKey(const ValueKey<String>('ev_wall_card_huge_0')), findsOneWidget);
         expect(listing.pageRequests.length, lessThanOrEqualTo(4));
 

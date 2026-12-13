@@ -47,6 +47,9 @@ enum DefaultVersionRule { bestQuality, lastSimilar, smallestSize }
 /// Mobile network playback policy (phone-only; Mac and TV ignore this field).
 enum MobileNetworkPlaybackPolicy { original, wifiOnly }
 
+/// Phone bottom tab bar label display mode (phone-only; desktop and TV ignore this field).
+enum PhoneTabBarMode { iconAndText, icon, text }
+
 String defaultVersionRuleLabel(DefaultVersionRule rule) => switch (rule) {
   DefaultVersionRule.bestQuality => '画质最高',
   DefaultVersionRule.lastSimilar => '上次选的同类',
@@ -252,6 +255,7 @@ class LocalPreferences {
     this.defaultVersionRule = DefaultVersionRule.bestQuality,
     this.warnHighBitrateOnExternalNetwork = true,
     this.mobileNetworkPlaybackPolicy = MobileNetworkPlaybackPolicy.original,
+    this.phoneTabBarMode = PhoneTabBarMode.iconAndText,
     this.anime4kForAnime = true,
     this.anime4kForOther = false,
     this.audioLanguages = const [],
@@ -312,6 +316,7 @@ class LocalPreferences {
   final DefaultVersionRule defaultVersionRule;
   final bool warnHighBitrateOnExternalNetwork;
   final MobileNetworkPlaybackPolicy mobileNetworkPlaybackPolicy;
+  final PhoneTabBarMode phoneTabBarMode;
   final bool anime4kForAnime;
   final bool anime4kForOther;
 
@@ -380,6 +385,7 @@ class LocalPreferences {
     DefaultVersionRule? defaultVersionRule,
     bool? warnHighBitrateOnExternalNetwork,
     MobileNetworkPlaybackPolicy? mobileNetworkPlaybackPolicy,
+    PhoneTabBarMode? phoneTabBarMode,
     bool? anime4kForAnime,
     bool? anime4kForOther,
     List<String>? audioLanguages,
@@ -439,6 +445,7 @@ class LocalPreferences {
         warnHighBitrateOnExternalNetwork ?? this.warnHighBitrateOnExternalNetwork,
     mobileNetworkPlaybackPolicy:
         mobileNetworkPlaybackPolicy ?? this.mobileNetworkPlaybackPolicy,
+    phoneTabBarMode: phoneTabBarMode ?? this.phoneTabBarMode,
     anime4kForAnime: anime4kForAnime ?? this.anime4kForAnime,
     anime4kForOther: anime4kForOther ?? this.anime4kForOther,
     audioLanguages: audioLanguages ?? this.audioLanguages,
@@ -505,6 +512,7 @@ class LocalPreferences {
           other.warnHighBitrateOnExternalNetwork ==
               warnHighBitrateOnExternalNetwork &&
           other.mobileNetworkPlaybackPolicy == mobileNetworkPlaybackPolicy &&
+          other.phoneTabBarMode == phoneTabBarMode &&
           other.anime4kForAnime == anime4kForAnime &&
           other.anime4kForOther == anime4kForOther &&
           listEquals(other.audioLanguages, audioLanguages) &&
@@ -556,6 +564,7 @@ class LocalPreferences {
     defaultVersionRule,
     warnHighBitrateOnExternalNetwork,
     mobileNetworkPlaybackPolicy,
+    phoneTabBarMode,
     anime4kForAnime,
     anime4kForOther,
     Object.hashAll(audioLanguages),

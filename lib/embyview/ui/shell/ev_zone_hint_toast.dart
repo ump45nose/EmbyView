@@ -163,7 +163,11 @@ class _KeyCap extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final borderColor = theme.isPaper
+        ? theme.ink.withValues(alpha: 0.24)
+        : theme.fg.withValues(alpha: 0.22);
     return Container(
+      key: Key('ev_zone_hint_keycap_${label.toLowerCase()}'),
       margin: EdgeInsets.symmetric(horizontal: scale.rem(0.5)),
       padding: EdgeInsets.symmetric(
         horizontal: scale.rem(0.5),
@@ -171,7 +175,10 @@ class _KeyCap extends StatelessWidget {
       ),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(scale.rem(0.375)),
-        border: Border.all(color: theme.line),
+        border: Border.all(
+          color: borderColor,
+          width: scale.isBig ? 1.5 : 1.0,
+        ),
       ),
       child: Text(
         label,

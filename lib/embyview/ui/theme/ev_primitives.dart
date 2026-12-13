@@ -181,7 +181,7 @@ class _EvButtonState extends State<EvButton> {
     final scale = EvScale.of(context);
     final disableAnimations = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final highlighted = _isHighlighted(EvFocusModality.isKeyboardMode(context));
-    final height = scale.rem(widget.small ? 2.375 : 3.25);
+    final height = scale.tapHeight(widget.small ? 2.375 : 3.25);
     final hPad = widget.round ? 0.0 : scale.rem(widget.small ? 1.0625 : 1.625);
     final fontSize = scale.font(widget.small ? 0.9375 : 1.0625);
     final radius = BorderRadius.circular(theme.isPaper ? scale.rem(0.625) : 999.0);
@@ -426,7 +426,7 @@ class EvQualityBadge extends StatelessWidget {
               width: 1.25,
             ),
           );
-    final fontSize = scale.isBig
+    final fontSize = scale.isBig || scale.isPhone
         ? scale.fontAux
         : scale.rem(isSrc ? 0.8125 : 0.75);
     return DecoratedBox(

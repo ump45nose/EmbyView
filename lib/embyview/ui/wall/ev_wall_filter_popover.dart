@@ -157,7 +157,7 @@ class _EvWallChipState extends State<EvWallChip> {
                 child: AnimatedContainer(
                   duration: disableAnim ? Duration.zero : EvDurations.fast,
                   curve: EvCurves.soft,
-                  height: scale.rem(widget.compact ? 2.0 : 2.375),
+                  height: scale.tapHeight(widget.compact ? 2.0 : 2.375),
                   padding: EdgeInsets.symmetric(horizontal: scale.rem(widget.compact ? 0.72 : 1.0)),
                   decoration: BoxDecoration(
                     color: bg, borderRadius: BorderRadius.circular(999),
