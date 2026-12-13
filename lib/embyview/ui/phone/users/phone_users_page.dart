@@ -267,14 +267,11 @@ class _PhoneUsersPageState extends State<PhoneUsersPage> {
                   if (widget.onToggleManage != null &&
                       !state.loading &&
                       state.profiles.isNotEmpty)
-                    withPhoneComponentScale(
-                      context,
-                      EvChip(
-                        key: const Key('ev_phone_users_manage_btn'),
-                        label: state.manageMode ? '完成' : '管理',
-                        selected: state.manageMode,
-                        onPressed: state.busy ? null : widget.onToggleManage,
-                      ),
+                    EvChip(
+                      key: const Key('ev_phone_users_manage_btn'),
+                      label: state.manageMode ? '完成' : '管理',
+                      selected: state.manageMode,
+                      onPressed: state.busy ? null : widget.onToggleManage,
                     ),
                 ],
               ),

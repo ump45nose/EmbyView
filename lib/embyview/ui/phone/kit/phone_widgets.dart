@@ -7,27 +7,6 @@ import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import 'phone_metrics.dart';
 
-/// Wraps an A1 shared component (e.g. `EvChip`) that derives its font size from
-/// `EvScale.of(context)` so its typography stays >= 14pt on 390pt phone viewports.
-Widget withPhoneComponentScale(BuildContext context, Widget child) {
-  final mq = MediaQuery.of(context);
-  return MediaQuery(
-    data: mq.copyWith(size: Size(1760, mq.size.height)),
-    child: child,
-  );
-}
-
-/// Wraps A1 icon/media action components (`EvMediaActions`, `EvPlayButton`,
-/// `EvIconButton`, `EvToggleIconButton`, `EvDownloadButton`) so their button
-/// size resolves to 44pt (2.75rem at 16pt) on phone viewports.
-Widget withPhoneActionScale(BuildContext context, Widget child) {
-  final mq = MediaQuery.of(context);
-  return MediaQuery(
-    data: mq.copyWith(size: Size(750, mq.size.height)),
-    child: child,
-  );
-}
-
 /// Linear stroke play triangle matching the stroke weight of other list icons
 /// in both cinema and paper themes (unlike solid [EvIcons.play]).
 const EvIconData phoneLinearPlayIcon = EvIconData(
@@ -1259,6 +1238,114 @@ class PhoneBottomFade extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Visual tone for [PhoneNoticePill].
+enum PhoneNoticeTone { info, warning, success }
+
+/// Unified floating notice pill shown above the bottom tab bar for offline,
+/// mobile-network, connection-switched/recovered, and delete/action feedback.
+class PhoneNoticePill extends StatelessWidget {
+  const PhoneNoticePill({
+    super.key,
+    required this.message,
+    this.tone = PhoneNoticeTone.info,
+    this.icon,
+    this.actionLabel,
+    this.onAction,
+  });
+
+  final String message;
+  final PhoneNoticeTone tone;
+  final EvIconData? icon;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    final dotColor = switch (tone) {
+      PhoneNoticeTone.success =>
+        theme.isPaper ? const Color(0xFF3E8E41) : const Color(0xFF30D158),
+      PhoneNoticeTone.warning => PhoneColors.warning(theme),
+      PhoneNoticeTone.info => PhoneColors.mutedFg(theme),
+    };
+    final actionBg = theme.isPaper ? const Color(0xFFC6613F) : theme.ink;
+    final actionFg = theme.isPaper ? const Color(0xFFFFFFFF) : theme.bg;
+
+    return PhoneGlass(
+      key: const Key('ev_phone_notice_pill'),
+      borderRadius: 24,
+      padding: EdgeInsets.fromLTRB(
+        16,
+        actionLabel != null ? 6 : 11,
+        actionLabel != null ? 8 : 16,
+        actionLabel != null ? 6 : 11,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null)
+            EvIcon(icon!, size: 18, color: dotColor, active: false)
+          else
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: dotColor,
+                shape: BoxShape.circle,
+              ),
+            ),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Text(
+              message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: PhoneText.body(
+                theme,
+                size: 14,
+                weight: FontWeight.w500,
+                color: theme.ink,
+                tabular: true,
+              ),
+            ),
+          ),
+          if (actionLabel != null && onAction != null) ...[
+            const SizedBox(width: 12),
+            Semantics(
+              button: true,
+              label: actionLabel,
+              child: GestureDetector(
+                key: const Key('ev_phone_notice_pill_action'),
+                behavior: HitTestBehavior.opaque,
+                onTap: onAction,
+                child: Container(
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: actionBg,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    actionLabel!,
+                    style: PhoneText.body(
+                      theme,
+                      size: 14,
+                      weight: FontWeight.w600,
+                      color: actionFg,
+                      height: 1.0,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

@@ -249,15 +249,12 @@ class _PersonContentBodyState extends State<_PersonContentBody> {
                         separatorBuilder: (_, _) => const SizedBox(width: 8),
                         itemBuilder: (context, index) {
                           final chip = state.roleChips[index];
-                          return withPhoneComponentScale(
-                            context,
-                            EvChip(
-                              key: Key('ev_phone_person_role_${chip.id}'),
-                              label: chip.label,
-                              count: chip.count,
-                              selected: chip.selected,
-                              onPressed: () => widget.onSelectRole?.call(chip.id),
-                            ),
+                          return EvChip(
+                            key: Key('ev_phone_person_role_${chip.id}'),
+                            label: chip.label,
+                            count: chip.count,
+                            selected: chip.selected,
+                            onPressed: () => widget.onSelectRole?.call(chip.id),
                           );
                         },
                       ),
@@ -334,13 +331,10 @@ class _PersonContentBodyState extends State<_PersonContentBody> {
                 ),
                 const Spacer(),
                 if (state.sortLabel != null)
-                  withPhoneComponentScale(
-                    context,
-                    EvChip(
-                      key: const Key('ev_phone_person_sort'),
-                      label: state.sortLabel!,
-                      onPressed: widget.onToggleSort,
-                    ),
+                  EvChip(
+                    key: const Key('ev_phone_person_sort'),
+                    label: state.sortLabel!,
+                    onPressed: widget.onToggleSort,
                   ),
               ],
             ),

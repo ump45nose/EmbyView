@@ -390,7 +390,7 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
       versionLabel: buildInfo.formattedVersion,
       upstreamLabel: '基于 ${buildInfo.upstreamBase}',
       logSizeLabel: settings.formattedLogSize,
-      tabBarMode: PhoneTabBarModeStore.current,
+      tabBarMode: settings.prefs.phoneTabBarMode,
       exportingLogs: settings.exporting,
       verification: settings.verification,
       verifiedItemTitle: settings.verifiedItemTitle,
@@ -419,8 +419,9 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
             onBack: sectionBack,
             onThemeChanged: (mode) =>
                 unawaited(_logic.update((p) => p.copyWith(theme: mode))),
-            onTabBarModeChanged: (mode) =>
-                unawaited(PhoneTabBarModeStore.setMode(mode)),
+            onTabBarModeChanged: (mode) => unawaited(
+              _logic.update((p) => p.copyWith(phoneTabBarMode: mode)),
+            ),
             onSeriesSortChanged: (sort) =>
                 unawaited(_logic.update((p) => p.copyWith(seriesSort: sort))),
           ),
@@ -435,7 +436,12 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
         PhoneSettingsSection.downloads => PhoneDownloadsSettingsPage(
             autoDeleteWatched: state.autoDeleteWatched,
             storageLimit: state.storageLimit,
+            storageLimitMb: downloads?.limitMb ?? 40 * 1024,
             wifiOnlyDownload: state.wifiOnlyDownload,
+            mobilePlayOption: settings.prefs.mobileNetworkPlaybackPolicy ==
+                    MobileNetworkPlaybackPolicy.wifiOnly
+                ? PhoneDownloadMobilePlayOption.ask
+                : PhoneDownloadMobilePlayOption.direct,
             onBack: sectionBack,
             onToggleAutoDelete: downloads == null
                 ? null
@@ -443,9 +449,27 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
                       downloads.setRemoveWatchedHours(enabled ? 0 : -1),
                     ),
             onOpenStorageLimit: widget.onOpenStorageLimit,
+            onSelectStorageLimitMb: downloads == null
+                ? null
+                : (mb) => unawaited(downloads.setLimitMb(mb)),
             onToggleWifiOnlyDownload: downloads == null
                 ? null
                 : (enabled) => unawaited(downloads.setWifiOnly(enabled)),
+            onSelectMobilePlayOption: (opt) {
+              if (opt == PhoneDownloadMobilePlayOption.never) {
+                // Pending contract enum MobileNetworkPlaybackPolicy.never from A.
+                setState(() => _localNotice = '「不播」待共用偏好项补充，暂保持当前策略');
+                return;
+              }
+              final policy = opt == PhoneDownloadMobilePlayOption.ask
+                  ? MobileNetworkPlaybackPolicy.wifiOnly
+                  : MobileNetworkPlaybackPolicy.original;
+              unawaited(
+                _logic.update(
+                  (p) => p.copyWith(mobileNetworkPlaybackPolicy: policy),
+                ),
+              );
+            },
           ),
         PhoneSettingsSection.subtitles => PhoneSubtitlesHubSettingsPage(
             defaultSubtitle: state.defaultSubtitle,
@@ -491,7 +515,6 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
     final downloads = _downloads;
     final listenables = <Listenable>[
       _logic,
-      PhoneTabBarModeStore.notifier,
       ?downloads,
     ];
     return PopScope(

@@ -4,13 +4,23 @@ import 'dart:ui';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../../contracts/preferences.dart';
 import '../../icons/ev_icons.dart';
+import '../../theme/ev_scale.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
 import '../kit/phone_widgets.dart';
-import 'phone_tab_mode_store.dart';
 
-export 'phone_tab_mode_store.dart';
+export '../../../contracts/preferences.dart' show PhoneTabBarMode;
+
+/// Parses a route/query string value into [PhoneTabBarMode].
+PhoneTabBarMode parsePhoneTabBarMode(String? raw) =>
+    switch (raw?.trim().toLowerCase()) {
+      'icon' => PhoneTabBarMode.icon,
+      'text' => PhoneTabBarMode.text,
+      'both' || 'iconandtext' || 'icon_and_text' => PhoneTabBarMode.iconAndText,
+      _ => PhoneTabBarMode.iconAndText,
+    };
 
 /// Canonical IDs for non-zone top-level navigation destinations.
 abstract final class PhoneNavIds {
@@ -896,7 +906,7 @@ class PhoneShellScaffold extends StatelessWidget {
     final resolvedActiveId =
         activeTabId ?? chrome?.activeTabId ?? PhoneNavIds.home;
     final resolvedMode =
-        tabBarMode ?? chrome?.tabBarMode ?? PhoneTabBarModeStore.current;
+        tabBarMode ?? chrome?.tabBarMode ?? PhoneTabBarMode.iconAndText;
     final resolvedOnSelect = onSelectTabId ?? chrome?.onSelectTabId;
     final resolvedProgress = downloadProgress ?? chrome?.downloadProgress;
     final resolvedOffline = offlineDim ?? chrome?.offlineDim ?? false;
@@ -904,7 +914,7 @@ class PhoneShellScaffold extends StatelessWidget {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final tabBottom = math.max(PhoneMetrics.tabBarBottom, bottomInset + 8.0);
 
-    return PhoneSystemUiRegion(
+    final content = PhoneSystemUiRegion(
       hasDarkTopBackdrop: hasDarkTopBackdrop,
       child: ColoredBox(
         color: theme.bg,
@@ -939,6 +949,13 @@ class PhoneShellScaffold extends StatelessWidget {
           ],
         ),
       ),
+    );
+    if (EvScaleScope.maybeOf(context) == EvSizeClass.phone) {
+      return content;
+    }
+    return EvScaleScope(
+      sizeClass: EvSizeClass.phone,
+      child: content,
     );
   }
 }

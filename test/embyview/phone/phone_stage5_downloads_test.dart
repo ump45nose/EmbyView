@@ -296,15 +296,16 @@ void main() {
       await tester.pump();
 
       expect(find.text('还没有下载'), findsNothing);
-      expect(find.text('18.4'), findsOneWidget);
+      // 18.4 GB completed + 1.3 GB retained active = 19.7 GB (W1.3 #6).
+      expect(find.text('19.7'), findsOneWidget);
       expect(find.text('/ 40 GB'), findsOneWidget);
-      expect(find.text('下载中'), findsOneWidget);
       expect(find.text('绝命毒师 · S3:E6'), findsOneWidget);
-      expect(find.text('1.3 / 2.1 GB · 6.4 MB/s'), findsOneWidget);
+      expect(find.text('1.3 / 2.1 GB · 62% · 6.4 MB/s'), findsOneWidget);
       expect(find.text('等 Wi-Fi'), findsOneWidget);
       expect(find.text('空间不足 · 差 1.1 GB'), findsOneWidget);
       expect(find.text('14.2 GB · 中 / 英字幕'), findsOneWidget);
       expect(find.text('看完 · 明天删'), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_dl_clear_watched')), findsOneWidget);
 
       // 3. Offline keeps transfers visible as paused while showing pending sync.
       port.offline = true;
@@ -312,9 +313,8 @@ void main() {
       await tester.pump();
 
       expect(find.byKey(const Key('ev_phone_downloads_offline_banner')), findsOneWidget);
-      expect(find.text('离线 · 只能看已下载'), findsOneWidget);
-      expect(find.text('1 条进度待回写'), findsOneWidget);
-      expect(find.text('下载中'), findsOneWidget);
+      expect(find.text('离线中'), findsOneWidget);
+      expect(find.text('1 条进度待回写 Emby，联网后自动同步'), findsOneWidget);
       expect(find.text('已暂停 · 等网络'), findsWidgets);
       expect(find.text('看到 1:12:40 · 待回写'), findsOneWidget);
     });
@@ -449,19 +449,21 @@ void main() {
       await tester.tap(find.byKey(const Key('ev_phone_dl_item_s_bb')));
       await tester.pump();
 
-      expect(find.text('已下载剧集'), findsOneWidget);
+      // W1.3 / G7: tapping a multi-episode series expands inline to single episodes.
+      expect(find.byKey(const Key('ev_phone_dl_inline_ep_ep_5')), findsOneWidget);
       expect(find.text('S3:E5 · 重操旧业'), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('ev_phone_dl_episode_ep_5')));
+      await tester.tap(find.byKey(const Key('ev_phone_dl_ep_play_ep_5')));
       await tester.pump();
 
       expect(port.openedIds, ['ep_5']);
       expect(launched?.itemId, 'ep_5');
       expect(launched?.startAt, const Duration(minutes: 12, seconds: 30));
 
-      await tester.tap(find.byKey(const Key('ev_phone_dl_series_back')));
+      // Tapping series header again collapses inline episodes.
+      await tester.tap(find.byKey(const Key('ev_phone_dl_item_s_bb')));
       await tester.pump();
-      expect(find.text('已下载剧集'), findsNothing);
+      expect(find.byKey(const Key('ev_phone_dl_inline_ep_ep_5')), findsNothing);
     });
 
     testWidgets('离线时播放器字幕与更多面板隐藏联网入口并显示离线不可用', (tester) async {

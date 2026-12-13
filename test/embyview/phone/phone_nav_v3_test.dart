@@ -120,9 +120,6 @@ EmbyViewServices _makeServices() {
 }
 
 void main() {
-  setUp(() {
-    PhoneTabBarModeStore.resetForTest(PhoneTabBarMode.iconAndText);
-  });
 
   testWidgets('W1.1 顶栏、底栏（首页+前3分区+下载）、分区默认进全部、抽屉列出全部分区', (
     tester,
@@ -205,7 +202,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('文字'));
     await tester.pumpAndSettle();
-    expect(PhoneTabBarModeStore.current, PhoneTabBarMode.text);
+    expect(services.preferences.current.phoneTabBarMode, PhoneTabBarMode.text);
   });
 
   testWidgets('W1.1 底栏三种模式与下载中进度环 / 文字模式底线', (tester) async {

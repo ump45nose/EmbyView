@@ -277,8 +277,9 @@ void main() {
         activeLetter: 'A',
       );
 
-      expect(mapped.countLabel, '120 部');
-      expect(mapped.chips.first.count, '120');
+      // W1.3: wall header omits total count and hides default chip row when no filters are active.
+      expect(mapped.countLabel, '');
+      expect(mapped.chips, isEmpty);
       expect(mapped.showAzRail, isTrue);
       expect(mapped.availableLetters, {'A', 'M'});
       expect(mapped.itemCount, 120);

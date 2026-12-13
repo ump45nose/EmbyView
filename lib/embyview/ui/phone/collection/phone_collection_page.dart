@@ -262,13 +262,10 @@ class _CollectionContentBodyState extends State<_CollectionContentBody> {
                       child: Row(
                         children: [
                           if (state.nextActionLabel != null) ...[
-                            withPhoneActionScale(
-                              context,
-                              EvPlayButton(
-                                key: const Key('ev_phone_collection_play_next'),
-                                onImage: !theme.isPaper,
-                                onPressed: widget.onPlayNext,
-                              ),
+                            EvPlayButton(
+                              key: const Key('ev_phone_collection_play_next'),
+                              onImage: !theme.isPaper,
+                              onPressed: widget.onPlayNext,
                             ),
                             const SizedBox(width: 10),
                             GestureDetector(
@@ -311,19 +308,16 @@ class _CollectionContentBodyState extends State<_CollectionContentBody> {
                               state.allPlayedLabel != null)
                             const SizedBox(width: 10),
                           if (state.allPlayedLabel != null)
-                            withPhoneActionScale(
-                              context,
-                              EvToggleIconButton.watched(
-                                key: const Key('ev_phone_collection_all_played'),
-                                value: state.allPlayed,
-                                tooltip: state.saving
-                                    ? '处理中…'
-                                    : state.allPlayedLabel!,
-                                onImage: !theme.isPaper,
-                                onChanged: state.saving
-                                    ? null
-                                    : (_) => widget.onToggleAllPlayed?.call(),
-                              ),
+                            EvToggleIconButton.watched(
+                              key: const Key('ev_phone_collection_all_played'),
+                              value: state.allPlayed,
+                              tooltip: state.saving
+                                  ? '处理中…'
+                                  : state.allPlayedLabel!,
+                              onImage: !theme.isPaper,
+                              onChanged: state.saving
+                                  ? null
+                                  : (_) => widget.onToggleAllPlayed?.call(),
                             ),
                         ],
                       ),

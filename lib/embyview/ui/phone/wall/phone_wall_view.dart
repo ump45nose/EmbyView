@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import '../../../contracts/common.dart';
 import '../../../contracts/media.dart';
 import '../../../contracts/services.dart';
 import '../../../logic/wall/wall_logic.dart';
@@ -25,6 +26,8 @@ class PhoneWallView extends StatefulWidget {
     this.selectedZoneId,
     this.activeTabId,
     this.showTopBar,
+    this.initialSheet,
+    this.forceError = false,
     this.onBack,
     this.onSelectZone,
     this.onOpenDetail,
@@ -42,6 +45,13 @@ class PhoneWallView extends StatefulWidget {
   final String? selectedZoneId;
   final String? activeTabId;
   final bool? showTopBar;
+
+  /// Optional initial bottom drawer (`'sort'` or `'filter'`) for deep-link capture.
+  final String? initialSheet;
+
+  /// Forces the wall error state (for deterministic error-state verification).
+  final bool forceError;
+
   final VoidCallback? onBack;
   final ValueChanged<ZoneTile>? onSelectZone;
   final ValueChanged<String>? onOpenDetail;
@@ -57,13 +67,18 @@ class _PhoneWallViewState extends State<PhoneWallView> {
   String? _activeLetter;
   String? _pinnedJumpLetter;
   double? _pinnedJumpOffset;
+  bool _sortSheetOpen = false;
   bool _filterSheetOpen = false;
   bool _zoneSheetOpen = false;
+  bool _forcedError = false;
   WallQuery? _draftQuery;
 
   @override
   void initState() {
     super.initState();
+    _forcedError = widget.forceError;
+    _sortSheetOpen = widget.initialSheet == 'sort';
+    _filterSheetOpen = widget.initialSheet == 'filter';
     _initLogic();
   }
 
@@ -72,7 +87,9 @@ class _PhoneWallViewState extends State<PhoneWallView> {
       services: widget.services,
       initialQuery: widget.initialQuery,
     );
-    unawaited(_logic.reload());
+    if (!_forcedError) {
+      unawaited(_logic.reload());
+    }
   }
 
   @override
@@ -84,8 +101,10 @@ class _PhoneWallViewState extends State<PhoneWallView> {
       _activeLetter = null;
       _pinnedJumpLetter = null;
       _pinnedJumpOffset = null;
-      _filterSheetOpen = false;
+      _sortSheetOpen = widget.initialSheet == 'sort';
+      _filterSheetOpen = widget.initialSheet == 'filter';
       _zoneSheetOpen = false;
+      _forcedError = widget.forceError;
       _draftQuery = null;
       if (_scrollController.hasClients) {
         _scrollController.jumpTo(0);
@@ -139,9 +158,9 @@ class _PhoneWallViewState extends State<PhoneWallView> {
       });
       return;
     }
-    final gridWidth = math.max(100.0, MediaQuery.sizeOf(context).width - 56);
+    final gridWidth = math.max(100.0, MediaQuery.sizeOf(context).width - 54);
     final tileWidth = (gridWidth - 20) / 3;
-    final rowExtent = tileWidth * 1.5 + 14;
+    final rowExtent = tileWidth * 1.5 + phoneWallCaptionHeight + 14;
     final targetOffset = ((idx ~/ 3) * rowExtent).clamp(
       0.0,
       _scrollController.position.maxScrollExtent,
@@ -154,54 +173,10 @@ class _PhoneWallViewState extends State<PhoneWallView> {
     _scrollController.jumpTo(targetOffset);
   }
 
-  void _onSelectQuickChip(String chipId) {
+  void _onSelectChip(String chipId) {
     final q = _logic.state.query;
     WallQuery? next;
-    if (chipId == 'watch_all') {
-      next = (
-        scope: q.scope,
-        sort: q.sort,
-        sortOrder: q.sortOrder,
-        watched: WatchFilter.all,
-        genreId: q.genreId,
-        years: q.years,
-        technology: null,
-      );
-    } else if (chipId == 'watch_unplayed') {
-      next = (
-        scope: q.scope,
-        sort: q.sort,
-        sortOrder: q.sortOrder,
-        watched: WatchFilter.unplayed,
-        genreId: q.genreId,
-        years: q.years,
-        technology: q.technology,
-      );
-    } else if (chipId == 'watch_favorite') {
-      next = (
-        scope: q.scope,
-        sort: q.sort,
-        sortOrder: q.sortOrder,
-        watched: WatchFilter.favorite,
-        genreId: q.genreId,
-        years: q.years,
-        technology: q.technology,
-      );
-    } else if (chipId.startsWith('tech_')) {
-      final name = chipId.substring('tech_'.length);
-      final tech = TechFilter.values.where((t) => t.name == name).firstOrNull;
-      if (tech != null) {
-        next = (
-          scope: q.scope,
-          sort: q.sort,
-          sortOrder: q.sortOrder,
-          watched: q.watched,
-          genreId: q.genreId,
-          years: q.years,
-          technology: q.technology == tech ? null : tech,
-        );
-      }
-    } else if (chipId == 'clear_watched') {
+    if (chipId == 'clear_watched') {
       next = (
         scope: q.scope,
         sort: q.sort,
@@ -257,9 +232,18 @@ class _PhoneWallViewState extends State<PhoneWallView> {
     unawaited(_logic.applyQuery(next));
   }
 
+  void _openSortSheet() {
+    setState(() {
+      _zoneSheetOpen = false;
+      _filterSheetOpen = false;
+      _sortSheetOpen = true;
+    });
+  }
+
   void _openFilterSheet() {
     setState(() {
       _zoneSheetOpen = false;
+      _sortSheetOpen = false;
       _filterSheetOpen = true;
       _draftQuery = _logic.state.query;
     });
@@ -281,6 +265,7 @@ class _PhoneWallViewState extends State<PhoneWallView> {
       _activeLetter = null;
       _pinnedJumpLetter = null;
       _pinnedJumpOffset = null;
+      _sortSheetOpen = false;
       _filterSheetOpen = false;
       _draftQuery = null;
     });
@@ -298,22 +283,30 @@ class _PhoneWallViewState extends State<PhoneWallView> {
       builder: (context, _) {
         final s = _logic.state;
         final activeLetter = _activeLetter ??
-            (s.info?.letterOffsets.isNotEmpty == true ? _logic.letterForIndex(0) : null);
+            (s.info?.letterOffsets.isNotEmpty == true
+                ? _logic.letterForIndex(0)
+                : null);
         final pageState = mapPhoneWallState(
           title: widget.title,
           icon: EvIcons.byKey(widget.iconKey),
           unit: widget.unit,
           query: s.query,
-          info: s.info,
+          info: _forcedError ? null : s.info,
           facets: s.facets,
           pages: s.pages,
           pageErrors: s.pageErrors,
           pageSize: _logic.pageSize,
-          loading: s.loading,
-          error: s.error,
+          loading: _forcedError ? false : s.loading,
+          error: _forcedError
+              ? const EmbyViewFailure(
+                  '网络连接异常，无法读取片库',
+                  retryable: true,
+                )
+              : s.error,
           activeLetter: activeLetter,
           showBack: widget.showBack,
           canSwitchZone: widget.canSwitchZone && widget.availableZones.length > 1,
+          sortSheetOpen: _sortSheetOpen,
           filterSheetOpen: _filterSheetOpen,
           draftQuery: _draftQuery,
           zoneSheetOpen: _zoneSheetOpen,
@@ -327,54 +320,59 @@ class _PhoneWallViewState extends State<PhoneWallView> {
           onBack: widget.onBack,
           onTapTitle: widget.canSwitchZone && widget.availableZones.length > 1
               ? () => setState(() {
+                    _sortSheetOpen = false;
                     _filterSheetOpen = false;
                     _zoneSheetOpen = true;
                   })
               : null,
-          onOpenSort: _openFilterSheet,
+          onOpenSort: _openSortSheet,
           onOpenFilter: _openFilterSheet,
-          onSelectChip: _onSelectQuickChip,
+          onSelectChip: _onSelectChip,
           onSelectLetter: _jumpToLetter,
           onTapItem: (card) => widget.onOpenDetail?.call(card.seriesId ?? card.id),
           onRetryIndex: (idx) => unawaited(_logic.retryPage(idx ~/ _logic.pageSize)),
           onVisibleRangeChanged: _onVisibleRangeChanged,
           onClearFilters: _resetFilters,
-          onRetry: () => unawaited(_logic.reload()),
+          onRetry: () {
+            if (_forcedError) {
+              setState(() => _forcedError = false);
+            }
+            unawaited(_logic.reload());
+          },
+          onDismissSort: () => setState(() => _sortSheetOpen = false),
           onDismissFilter: () => setState(() {
             _filterSheetOpen = false;
             _draftQuery = null;
           }),
           onSelectSort: (sort) {
-            final cur = _draftQuery ?? _logic.state.query;
-            final nextOrder = sort != cur.sort ? sort.defaultOrder : cur.effectiveSortOrder;
-            setState(() {
-              _draftQuery = (
-                scope: cur.scope,
-                sort: sort,
-                sortOrder: nextOrder,
-                watched: cur.watched,
-                genreId: cur.genreId,
-                years: cur.years,
-                technology: cur.technology,
-              );
-            });
+            final cur = _logic.state.query;
+            final nextOrder = sort.defaultOrder;
+            setState(() => _sortSheetOpen = false);
+            _applyQuery((
+              scope: cur.scope,
+              sort: sort,
+              sortOrder: nextOrder,
+              watched: cur.watched,
+              genreId: cur.genreId,
+              years: cur.years,
+              technology: cur.technology,
+            ));
           },
           onToggleSortOrder: () {
-            final cur = _draftQuery ?? _logic.state.query;
+            final cur = _logic.state.query;
             final nextOrder = cur.effectiveSortOrder == WallSortOrder.descending
                 ? WallSortOrder.ascending
                 : WallSortOrder.descending;
-            setState(() {
-              _draftQuery = (
-                scope: cur.scope,
-                sort: cur.sort,
-                sortOrder: nextOrder,
-                watched: cur.watched,
-                genreId: cur.genreId,
-                years: cur.years,
-                technology: cur.technology,
-              );
-            });
+            setState(() => _sortSheetOpen = false);
+            _applyQuery((
+              scope: cur.scope,
+              sort: cur.sort,
+              sortOrder: nextOrder,
+              watched: cur.watched,
+              genreId: cur.genreId,
+              years: cur.years,
+              technology: cur.technology,
+            ));
           },
           onSelectWatchFilter: (wf) {
             final cur = _draftQuery ?? _logic.state.query;
@@ -415,6 +413,20 @@ class _PhoneWallViewState extends State<PhoneWallView> {
                 genreId: cur.genreId,
                 years: phoneWallDecadeRange(decadeId),
                 technology: cur.technology,
+              );
+            });
+          },
+          onSelectTechnology: (tech) {
+            final cur = _draftQuery ?? _logic.state.query;
+            setState(() {
+              _draftQuery = (
+                scope: cur.scope,
+                sort: cur.sort,
+                sortOrder: cur.sortOrder,
+                watched: cur.watched,
+                genreId: cur.genreId,
+                years: cur.years,
+                technology: tech,
               );
             });
           },

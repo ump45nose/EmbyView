@@ -571,59 +571,197 @@ class PhonePlaybackSettingsPage extends StatelessWidget {
   }
 }
 
+/// Mobile network playback option in `设置 → 下载 → 移动网络播放`.
+enum PhoneDownloadMobilePlayOption { ask, direct, never }
+
 /// Downloads section subpage (`设置 → 下载`).
+/// Matches `settings:dl`: 空间上限 (20/40/80 GB/不限), 看完自动删除, 只用 Wi-Fi 下载, 移动网络播放 (先问/直接播/不播); no save path.
 class PhoneDownloadsSettingsPage extends StatelessWidget {
   const PhoneDownloadsSettingsPage({
     super.key,
     required this.autoDeleteWatched,
     required this.storageLimit,
     required this.wifiOnlyDownload,
+    this.storageLimitMb = 40 * 1024,
+    this.mobilePlayOption = PhoneDownloadMobilePlayOption.ask,
     this.onBack,
     this.onToggleAutoDelete,
     this.onOpenStorageLimit,
+    this.onSelectStorageLimitMb,
     this.onToggleWifiOnlyDownload,
+    this.onSelectMobilePlayOption,
   });
 
   final bool autoDeleteWatched;
   final String storageLimit;
+  final int storageLimitMb;
   final bool wifiOnlyDownload;
+  final PhoneDownloadMobilePlayOption mobilePlayOption;
   final VoidCallback? onBack;
   final ValueChanged<bool>? onToggleAutoDelete;
   final VoidCallback? onOpenStorageLimit;
+  final ValueChanged<int>? onSelectStorageLimitMb;
   final ValueChanged<bool>? onToggleWifiOnlyDownload;
+  final ValueChanged<PhoneDownloadMobilePlayOption>? onSelectMobilePlayOption;
+
+  int get _selectedPresetMb {
+    if (storageLimitMb <= 0) return 0;
+    if (storageLimitMb <= 25 * 1024) return 20 * 1024;
+    if (storageLimitMb <= 60 * 1024) return 40 * 1024;
+    return 80 * 1024;
+  }
+
+  String get _mobilePlaySubtitle => switch (mobilePlayOption) {
+    PhoneDownloadMobilePlayOption.ask => '用移动网络时先问一次',
+    PhoneDownloadMobilePlayOption.direct => '用移动网络时直接播放',
+    PhoneDownloadMobilePlayOption.never => '用移动网络时不播放',
+  };
 
   @override
   Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
     return _PhoneSectionScaffold(
       key: const Key('ev_phone_settings_page_downloads'),
       title: '下载',
       onBack: onBack,
       children: [
+        const PhoneListHeader(title: '空间'),
         PhoneListCard(
           children: [
-            PhoneSettingsRow(
-              key: const Key('ev_phone_settings_auto_delete'),
-              icon: EvIcons.trash,
-              label: '看完自动删除',
-              trailing: PhoneSwitch(
-                value: autoDeleteWatched,
-                onChanged: onToggleAutoDelete,
+            Padding(
+              key: const Key('ev_phone_settings_storage_limit'),
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '空间上限',
+                    style: PhoneText.body(theme, size: 17, weight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '超出后新任务排队',
+                    style: PhoneText.meta(theme, size: 14),
+                  ),
+                  const SizedBox(height: 14),
+                  PhoneSegmented<int>(
+                    key: const Key('ev_phone_settings_storage_limit_seg'),
+                    items: const [
+                      (20 * 1024, '20 GB'),
+                      (40 * 1024, '40 GB'),
+                      (80 * 1024, '80 GB'),
+                      (0, '不限'),
+                    ],
+                    selected: _selectedPresetMb,
+                    onChanged: (mb) {
+                      if (onSelectStorageLimitMb != null) {
+                        onSelectStorageLimitMb!(mb);
+                      } else {
+                        onOpenStorageLimit?.call();
+                      }
+                    },
+                  ),
+                ],
               ),
             ),
-            PhoneSettingsRow(
-              key: const Key('ev_phone_settings_storage_limit'),
-              icon: EvIcons.stack,
-              label: '空间上限',
-              value: storageLimit,
-              onTap: onOpenStorageLimit,
+            Padding(
+              key: const Key('ev_phone_settings_auto_delete'),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '看完自动删除',
+                          style: PhoneText.body(
+                            theme,
+                            size: 17,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '看完次日自动清理',
+                          style: PhoneText.meta(theme, size: 14),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  PhoneSwitch(
+                    value: autoDeleteWatched,
+                    onChanged: onToggleAutoDelete,
+                  ),
+                ],
+              ),
             ),
-            PhoneSettingsRow(
+          ],
+        ),
+        const PhoneListHeader(title: '网络'),
+        PhoneListCard(
+          children: [
+            Padding(
               key: const Key('ev_phone_settings_wifi_only'),
-              icon: EvIcons.wifi,
-              label: '只用 Wi-Fi 下载',
-              trailing: PhoneSwitch(
-                value: wifiOnlyDownload,
-                onChanged: onToggleWifiOnlyDownload,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '只用 Wi-Fi 下载',
+                          style: PhoneText.body(
+                            theme,
+                            size: 17,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '用移动网络时下载自动暂停',
+                          style: PhoneText.meta(theme, size: 14),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  PhoneSwitch(
+                    value: wifiOnlyDownload,
+                    onChanged: onToggleWifiOnlyDownload,
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              key: const Key('ev_phone_settings_dl_mobile_play'),
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '移动网络播放',
+                    style: PhoneText.body(theme, size: 17, weight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _mobilePlaySubtitle,
+                    style: PhoneText.meta(theme, size: 14),
+                  ),
+                  const SizedBox(height: 14),
+                  PhoneSegmented<PhoneDownloadMobilePlayOption>(
+                    key: const Key('ev_phone_settings_dl_mobile_play_seg'),
+                    items: const [
+                      (PhoneDownloadMobilePlayOption.ask, '先问'),
+                      (PhoneDownloadMobilePlayOption.direct, '直接播'),
+                      (PhoneDownloadMobilePlayOption.never, '不播'),
+                    ],
+                    selected: mobilePlayOption,
+                    onChanged: onSelectMobilePlayOption,
+                  ),
+                ],
               ),
             ),
           ],

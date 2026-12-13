@@ -1244,14 +1244,11 @@ class PhoneLearningModeSettingsPage extends StatelessWidget {
                   runSpacing: 10,
                   children: [
                     for (final tag in ExamTag.values)
-                      withPhoneComponentScale(
-                        context,
-                        EvChip(
-                          key: Key('ev_phone_exam_tag_${tag.name}'),
-                          label: tag.label,
-                          selected: focusTags.contains(tag),
-                          onPressed: () => onToggleFocusTag?.call(tag),
-                        ),
+                      EvChip(
+                        key: Key('ev_phone_exam_tag_${tag.name}'),
+                        label: tag.label,
+                        selected: focusTags.contains(tag),
+                        onPressed: () => onToggleFocusTag?.call(tag),
                       ),
                   ],
                 ),

@@ -610,52 +610,44 @@ class _DetailContentBodyState extends State<_DetailContentBody> {
                             key: const Key('ev_phone_detail_actions'),
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              withPhoneActionScale(
-                                context,
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    EvPlayButton(
-                                      key: const Key('ev_phone_detail_play'),
-                                      progress: state.primaryProgress,
-                                      onImage: !theme.isPaper,
-                                      onPressed: widget.onPlay,
-                                    ),
-                                    if (hasProgress) ...[
-                                      SizedBox(width: actionGap),
-                                      EvIconButton.restart(
-                                        key: const Key('ev_phone_detail_restart'),
-                                        onImage: !theme.isPaper,
-                                        onPressed: widget.onRestart,
-                                      ),
-                                    ],
-                                    SizedBox(width: actionGap),
-                                    EvToggleIconButton.favorite(
-                                      key: const Key('ev_phone_detail_fav'),
-                                      value: state.favorite,
-                                      onImage: !theme.isPaper,
-                                      onChanged: widget.onToggleFavorite,
-                                    ),
-                                    SizedBox(width: actionGap),
-                                    EvToggleIconButton.watched(
-                                      key: const Key('ev_phone_detail_watched'),
-                                      value: state.played,
-                                      onImage: !theme.isPaper,
-                                      onChanged: widget.onTogglePlayed,
-                                    ),
-                                    SizedBox(width: actionGap),
-                                    EvDownloadButton(
-                                      key: const Key('ev_phone_detail_download'),
-                                      phase: state.downloadPhase,
-                                      progress: state.downloadProgress,
-                                      onImage: !theme.isPaper,
-                                      onStartDownload: widget.onStartDownload,
-                                      onDownloadingTap: widget.onDownloadingTap,
-                                      onConfirmDelete:
-                                          widget.onConfirmDeleteDownload,
-                                    ),
-                                  ],
+                              EvPlayButton(
+                                key: const Key('ev_phone_detail_play'),
+                                progress: state.primaryProgress,
+                                onImage: !theme.isPaper,
+                                onPressed: widget.onPlay,
+                              ),
+                              if (hasProgress) ...[
+                                SizedBox(width: actionGap),
+                                EvIconButton.restart(
+                                  key: const Key('ev_phone_detail_restart'),
+                                  onImage: !theme.isPaper,
+                                  onPressed: widget.onRestart,
                                 ),
+                              ],
+                              SizedBox(width: actionGap),
+                              EvToggleIconButton.favorite(
+                                key: const Key('ev_phone_detail_fav'),
+                                value: state.favorite,
+                                onImage: !theme.isPaper,
+                                onChanged: widget.onToggleFavorite,
+                              ),
+                              SizedBox(width: actionGap),
+                              EvToggleIconButton.watched(
+                                key: const Key('ev_phone_detail_watched'),
+                                value: state.played,
+                                onImage: !theme.isPaper,
+                                onChanged: widget.onTogglePlayed,
+                              ),
+                              SizedBox(width: actionGap),
+                              EvDownloadButton(
+                                key: const Key('ev_phone_detail_download'),
+                                phase: state.downloadPhase,
+                                progress: state.downloadProgress,
+                                onImage: !theme.isPaper,
+                                onStartDownload: widget.onStartDownload,
+                                onDownloadingTap: widget.onDownloadingTap,
+                                onConfirmDelete:
+                                    widget.onConfirmDeleteDownload,
                               ),
                               SizedBox(width: actionGap),
                               _SubtitleCapsule(

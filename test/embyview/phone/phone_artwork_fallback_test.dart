@@ -66,7 +66,8 @@ void main() {
       ),
     );
     expect(find.byKey(const ValueKey('phone_artwork_fallback')), findsOneWidget);
-    expect(find.text('缺海报番剧'), findsOneWidget);
+    // Title renders on both the poster fallback and the 2-line caption below it.
+    expect(find.text('缺海报番剧'), findsAtLeastNWidgets(1));
   });
 
   testWidgets('PhoneHomePage renders fallback title for posterless continue watching and shelf cards', (tester) async {

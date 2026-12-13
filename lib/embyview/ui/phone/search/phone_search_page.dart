@@ -389,13 +389,10 @@ class _SearchDefaultBody extends StatelessWidget {
                 runSpacing: 8,
                 children: [
                   for (final q in state.recentQueries)
-                    withPhoneComponentScale(
-                      context,
-                      EvChip(
-                        key: Key('ev_phone_search_recent_$q'),
-                        label: q,
-                        onPressed: () => onTapRecent?.call(q),
-                      ),
+                    EvChip(
+                      key: Key('ev_phone_search_recent_$q'),
+                      label: q,
+                      onPressed: () => onTapRecent?.call(q),
                     ),
                 ],
               ),

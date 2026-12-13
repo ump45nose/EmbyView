@@ -173,21 +173,25 @@ class PhoneDownloadsView extends StatefulWidget {
     this.port,
     this.networkMonitor,
     this.now,
+    this.forceOffline = false,
     this.onOpenSettings,
     this.onPlayTarget,
     this.onGoLibrary,
     this.onSelectTabId,
+    this.onNotice,
   });
 
   final DownloadsLogic? logic;
   final PhoneDownloadsPort? port;
   final PhoneNetworkMonitor? networkMonitor;
   final DateTime Function()? now;
+  final bool forceOffline;
   final VoidCallback? onOpenSettings;
   final Future<void> Function(PlayTarget target, {CardArtwork? art})?
       onPlayTarget;
   final VoidCallback? onGoLibrary;
   final ValueChanged<String>? onSelectTabId;
+  final ValueChanged<String>? onNotice;
 
   @override
   State<PhoneDownloadsView> createState() => _PhoneDownloadsViewState();
@@ -196,6 +200,7 @@ class PhoneDownloadsView extends StatefulWidget {
 class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
   PhoneDownloadsPort? _port;
   String? _selectedSeriesId;
+  final Set<String> _expandedSeriesIds = <String>{};
   _PendingDelete? _pendingDelete;
   _MissingItem? _missingItem;
   _MissingItem? _pendingWifiRedownload;
@@ -354,6 +359,44 @@ class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
     for (final id in pending.itemIds) {
       await port.delete(id);
     }
+    widget.onNotice?.call('已删除本地下载');
+  }
+
+  Future<void> _clearWatched(PhoneDownloadsPort port) async {
+    final watchedIds = <String>[];
+    var freedBytes = 0;
+    for (final group in port.completed) {
+      for (final entry in group.entries) {
+        if (entry.deleteAt != null) {
+          watchedIds.add(entry.itemId);
+          freedBytes += entry.bytes;
+        }
+      }
+    }
+    if (watchedIds.isEmpty) return;
+    for (final id in watchedIds) {
+      await port.delete(id);
+    }
+    // Wake up tasks paused/failed due to storage shortfall after freeing space.
+    final shortfallIds = [
+      for (final entry in port.active)
+        if (entry.shortfallBytes != null && entry.shortfallBytes! > 0)
+          entry.itemId,
+    ];
+    for (final id in shortfallIds) {
+      await port.retry(id);
+    }
+    widget.onNotice?.call('已清理已看完 · ${formatDownloadBytes(freedBytes)}');
+  }
+
+  void _toggleExpandSeries(String seriesId) {
+    setState(() {
+      if (_expandedSeriesIds.contains(seriesId)) {
+        _expandedSeriesIds.remove(seriesId);
+      } else {
+        _expandedSeriesIds.add(seriesId);
+      }
+    });
   }
 
   @override
@@ -447,8 +490,9 @@ class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
             );
           }
 
+          final effectiveOffline = widget.forceOffline || port.offline;
           final state = mapPhoneDownloadsState(
-            offline: port.offline,
+            offline: effectiveOffline,
             pendingSyncCount: port.pendingSyncCount,
             usedBytes: port.usedBytes,
             limitMb: port.limitMb,
@@ -461,10 +505,13 @@ class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
           return PhoneDownloadsPage(
             state: state,
             onOpenSettings: widget.onOpenSettings,
+            onClearWatched: () => unawaited(_clearWatched(port)),
             onPauseTask: (t) => unawaited(port.pause(t.id)),
             onResumeTask: (t) => unawaited(port.resume(t.id)),
             onRetryTask: (t) => unawaited(port.retry(t.id)),
             onDeleteTask: _requestDeleteTask,
+            expandedSeriesIds: _expandedSeriesIds,
+            onToggleExpandSeries: _toggleExpandSeries,
             onTapDownloadedItem: (item) {
               if (item.isSeries) {
                 setState(() => _selectedSeriesId = item.effectiveId);
@@ -479,6 +526,16 @@ class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
               }
             },
             onDeleteDownloadedItem: (item) => _requestDeleteGroup(item, port),
+            onTapDownloadedEpisode: (ep) {
+              final match = port.completed
+                  .expand((g) => g.entries)
+                  .where((e) => e.itemId == ep.id)
+                  .firstOrNull;
+              unawaited(
+                _openItem(ep.id, title: ep.title, art: match?.card?.art),
+              );
+            },
+            onDeleteDownloadedEpisode: _requestDeleteEpisode,
             onGoLibrary: widget.onGoLibrary,
             onSelectTabId: widget.onSelectTabId,
             overlay: overlay,
