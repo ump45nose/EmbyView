@@ -429,16 +429,17 @@ bool evIsGenericEpisodeTitle(String title, {int? episodeNumber}) {
   return episodeNumber == null || digits.isEmpty || int.tryParse(digits) == episodeNumber;
 }
 
-/// Formats compact season/episode code (`S02E05` or `E05`), or `null` for non-episodes.
+/// Formats compact season/episode code (`S1E9` or `E9`, without zero-padding),
+/// or `null` for non-episodes.
 String? evFormatSeasonEpisodeCode(MediaCard? item, PlayTarget target) {
   final epNum = item?.episodeNumber ?? target.episodeNumber;
   if (item?.kind != MediaKind.episode && epNum == null) return null;
   final seasonNum =
       item?.seasonNumber ?? _parseSeasonNumber(item?.seasonId ?? target.seasonId);
   if (seasonNum != null && epNum != null) {
-    return 'S${seasonNum.toString().padLeft(2, '0')}E${epNum.toString().padLeft(2, '0')}';
+    return 'S${seasonNum}E$epNum';
   }
-  if (epNum != null) return 'E${epNum.toString().padLeft(2, '0')}';
+  if (epNum != null) return 'E$epNum';
   return null;
 }
 

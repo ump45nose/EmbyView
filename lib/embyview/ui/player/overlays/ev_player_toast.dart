@@ -32,51 +32,54 @@ class EvPlayerToast extends StatelessWidget {
             : const Color(0xD9FFFFFF));
     final pillRadius = BorderRadius.circular(999);
 
-    final surface = DecoratedBox(
+    final innerPill = DecoratedBox(
       decoration: BoxDecoration(
+        color: scale.isBig ? const Color(0xF51A1A1F) : const Color(0x7528282E),
         borderRadius: pillRadius,
-        boxShadow: pal.softShadow(scale),
+        border: Border.all(
+          color: pal.glassBorder,
+          width: 1,
+        ),
       ),
-      child: ClipRRect(
-        borderRadius: pillRadius,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: pal.blurSigma, sigmaY: pal.blurSigma),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: const Color(0x7528282E),
-              borderRadius: pillRadius,
-              border: Border.all(
-                color: pal.glassBorder,
-                width: 1,
-              ),
-            ),
-            child: Stack(
-              fit: StackFit.passthrough,
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          const Positioned(left: 16, right: 16, top: 0, height: 1, child: ColoredBox(color: Color(0x24FFFFFF))),
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: scale.rem(1.0), vertical: scale.rem(0.5625)),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                const Positioned(left: 16, right: 16, top: 0, height: 1, child: ColoredBox(color: Color(0x24FFFFFF))),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: scale.rem(1.0), vertical: scale.rem(0.5625)),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (icon != null) ...[
-                        EvIcon(icon!, size: scale.rem(1.0625), color: resolvedIconColor, forcePaper: false),
-                        SizedBox(width: scale.rem(0.5)),
-                      ],
-                      Flexible(
-                        child: Text(
-                          message, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
-                          style: theme.bodyStyle(scale.rem(0.875), fontWeight: FontWeight.w500, color: fgColor),
-                        ),
-                      ),
-                    ],
+                if (icon != null) ...[
+                  EvIcon(icon!, size: scale.rem(1.0625), color: resolvedIconColor, forcePaper: false),
+                  SizedBox(width: scale.rem(0.5)),
+                ],
+                Flexible(
+                  child: Text(
+                    message, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
+                    style: theme.bodyStyle(scale.font(0.875), fontWeight: FontWeight.w500, color: fgColor),
                   ),
                 ),
               ],
             ),
           ),
-        ),
+        ],
       ),
+    );
+    final surface = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: pillRadius,
+        boxShadow: pal.softShadow(scale),
+      ),
+      child: scale.isBig
+          ? innerPill
+          : ClipRRect(
+              borderRadius: pillRadius,
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: pal.blurSigma, sigmaY: pal.blurSigma),
+                child: innerPill,
+              ),
+            ),
     );
 
     return IgnorePointer(

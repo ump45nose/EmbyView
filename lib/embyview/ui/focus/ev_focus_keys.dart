@@ -77,6 +77,35 @@ const Map<ShortcutActivator, Intent> evDefaultNavShortcuts =
       SingleActivator(LogicalKeyboardKey.gameButtonY): EvMenuIntent(),
     };
 
+/// Navigation shortcuts excluding back keys, used when [EvFocusRoot] handles
+/// short-press vs long-press back via KeyDown/KeyUp timing.
+const Map<ShortcutActivator, Intent> evNavShortcutsWithoutBack =
+    <ShortcutActivator, Intent>{
+      SingleActivator(LogicalKeyboardKey.arrowUp):
+          DirectionalFocusIntent(TraversalDirection.up),
+      SingleActivator(LogicalKeyboardKey.navigatePrevious):
+          DirectionalFocusIntent(TraversalDirection.up),
+      SingleActivator(LogicalKeyboardKey.arrowDown):
+          DirectionalFocusIntent(TraversalDirection.down),
+      SingleActivator(LogicalKeyboardKey.navigateNext):
+          DirectionalFocusIntent(TraversalDirection.down),
+      SingleActivator(LogicalKeyboardKey.arrowLeft):
+          DirectionalFocusIntent(TraversalDirection.left),
+      SingleActivator(LogicalKeyboardKey.arrowRight):
+          DirectionalFocusIntent(TraversalDirection.right),
+      SingleActivator(LogicalKeyboardKey.bracketLeft): EvPrevZoneIntent(),
+      SingleActivator(LogicalKeyboardKey.pageUp): EvPrevZoneIntent(),
+      SingleActivator(LogicalKeyboardKey.channelDown): EvPrevZoneIntent(),
+      SingleActivator(LogicalKeyboardKey.gameButtonLeft1): EvPrevZoneIntent(),
+      SingleActivator(LogicalKeyboardKey.bracketRight): EvNextZoneIntent(),
+      SingleActivator(LogicalKeyboardKey.pageDown): EvNextZoneIntent(),
+      SingleActivator(LogicalKeyboardKey.channelUp): EvNextZoneIntent(),
+      SingleActivator(LogicalKeyboardKey.gameButtonRight1): EvNextZoneIntent(),
+      SingleActivator(LogicalKeyboardKey.keyF): EvMenuIntent(),
+      SingleActivator(LogicalKeyboardKey.contextMenu): EvMenuIntent(),
+      SingleActivator(LogicalKeyboardKey.gameButtonY): EvMenuIntent(),
+    };
+
 /// Maps keyboard, TV remote, and gamepad keys to unified [EvNavAction]s.
 abstract final class EvKeyMapper {
   static final Map<LogicalKeyboardKey, EvNavAction> _map = {

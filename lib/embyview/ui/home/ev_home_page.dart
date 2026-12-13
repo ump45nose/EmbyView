@@ -38,6 +38,9 @@ class _EvHomePageState extends State<EvHomePage> {
   final ValueNotifier<MediaCard?> _previewCard = ValueNotifier<MediaCard?>(null);
   final ValueNotifier<bool> _hoverPaused = ValueNotifier<bool>(false);
   final FocusNode _heroFocusHost = FocusNode(skipTraversal: true, debugLabel: 'ev_home_hero_host');
+  final FocusNode _heroPlayFocus = FocusNode(debugLabel: 'ev_home_hero_play');
+  bool _prefetchedRails = false;
+  Timer? _prefetchTimer;
 
   EvScope? _scope;
   EmbyViewServices? _attachedServices;
@@ -113,7 +116,9 @@ class _EvHomePageState extends State<EvHomePage> {
       if (identical(_scope?.shell.onRetryHome, _handleNoticeRetry)) {
         _scope!.shell.onRetryHome = null;
       }
+      _scope?.shell.unregisterPrimaryActionFocus(this);
       scope.shell.onRetryHome = _handleNoticeRetry;
+      scope.shell.registerPrimaryActionFocus(this, _focusHeroPlay);
     }
     _scope = scope;
     final visible = TickerMode.valuesOf(context).enabled;
@@ -135,6 +140,9 @@ class _EvHomePageState extends State<EvHomePage> {
     final sessionChanged = _attachedServices != null && _attachedServices!.sessionId != scope.services.sessionId;
     if (sessionChanged) {
       scope.shell.clearHomeCache();
+      _prefetchedRails = false;
+      _prefetchTimer?.cancel();
+      _prefetchTimer = null;
     }
 
     _clearInteractionTimer?.cancel();
@@ -299,6 +307,14 @@ class _EvHomePageState extends State<EvHomePage> {
         _pendingZoneSync = false;
         _setShellZones(scope.shell, state.zones);
       }
+      if (!_prefetchedRails && state.zones.isNotEmpty) {
+        _prefetchedRails = true;
+        _prefetchTimer?.cancel();
+        _prefetchTimer = Timer(const Duration(milliseconds: 300), () {
+          _prefetchTimer = null;
+          if (mounted) unawaited(_scope?.shell.navLogic?.prefetchZoneRails());
+        });
+      }
       if (!identical(result, _lastHome)) {
         _lastHome = result;
         final activeId = _activeHero?.card.id;
@@ -447,11 +463,19 @@ class _EvHomePageState extends State<EvHomePage> {
 
   void _openDetail(MediaCard card) => _scope?.shell.openCard(card);
 
+  bool _focusHeroPlay() {
+    if (!mounted || !_heroPlayFocus.canRequestFocus) return false;
+    _heroPlayFocus.requestFocus();
+    return true;
+  }
+
   void _play(PlayTarget target, CardArtwork art, {Rect? origin}) =>
       unawaited(EvPlayer.open(context, target, origin: origin, art: art));
 
   @override
   void dispose() {
+    _prefetchTimer?.cancel();
+    _prefetchTimer = null;
     _logic?.removeListener(_onLogicChanged);
     _logic?.dispose();
     _clearInteractionTimer?.cancel();
@@ -459,6 +483,7 @@ class _EvHomePageState extends State<EvHomePage> {
     if (identical(_scope?.shell.onRetryHome, _handleNoticeRetry)) {
       _scope!.shell.onRetryHome = null;
     }
+    _scope?.shell.unregisterPrimaryActionFocus(this);
     if (_activeInteractionCardId != null) _scope?.immersion.onCardHoverEnd(cardId: _activeInteractionCardId);
     _scope?.immersion.syncBrowseBgm(owner: this, active: false);
     _scrollController
@@ -469,6 +494,7 @@ class _EvHomePageState extends State<EvHomePage> {
       ..dispose();
     _hoverPaused.dispose();
     _heroFocusHost.dispose();
+    _heroPlayFocus.dispose();
     super.dispose();
   }
 
@@ -538,6 +564,7 @@ class _EvHomePageState extends State<EvHomePage> {
                             defaultReasonLabel: '今日推荐',
                             enableAutoRotate: widget.enableAnimations,
                             pauseAutoRotate: _hoverPaused,
+                            playFocusNode: _heroPlayFocus,
                             onActiveChanged: (rec) {
                               _activeHero = rec;
                               final scope = _scope;

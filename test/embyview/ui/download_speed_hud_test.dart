@@ -5,7 +5,6 @@ import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
-import 'package:moonfin/embyview/ui/player/controls/ev_player_controls.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/player/ev_player_page.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_download_speed_overlays.dart';
@@ -167,98 +166,6 @@ void main() {
       expect(lowColor, isNot(pal.ink));
       expect(zeroColor, pal.ink3);
       expect(zeroColor, isNot(pal.ink));
-    });
-  });
-
-  group('EvPlayerControls download speed pill', () {
-    testWidgets('uses half-arrow icon, omits buffered text, and toggles stats on tap', (
-      tester,
-    ) async {
-      await tester.binding.setSurfaceSize(const Size(1440, 900));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      var statsToggles = 0;
-
-      await tester.pumpWidget(
-        _shell(
-          EvPlayerControls(
-            snapshot: _snap(downloadSpeedBytesPerSec: (18.4 * 1024 * 1024).round()),
-            visible: true,
-            panelOpen: false,
-            downloadSpeedDisplay: DownloadSpeedDisplayMode.always,
-            onToggleStats: () => statsToggles++,
-            onSeek: (_) {},
-          ),
-        ),
-      );
-      await tester.pump();
-
-      final pill = find.byKey(const Key('ev_player_speed_pill'));
-      expect(pill, findsOneWidget);
-      expect(find.text('18.4 MB/s'), findsOneWidget);
-      expect(find.textContaining('已缓冲'), findsNothing);
-
-      final icons = tester
-          .widgetList<EvIcon>(find.descendant(of: pill, matching: find.byType(EvIcon)))
-          .toList();
-      expect(icons.map((i) => i.icon), [EvIcons.halfArrowDown]);
-
-      await tester.tap(pill);
-      await tester.pump();
-      expect(statsToggles, 1);
-    });
-
-    testWidgets('respects bufferingOnly and off display modes', (tester) async {
-      await tester.binding.setSurfaceSize(const Size(1440, 900));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-
-      await tester.pumpWidget(
-        _shell(
-          EvPlayerControls(
-            snapshot: _snap(
-              phase: PlaybackPhase.playing,
-              downloadSpeedBytesPerSec: 5 * 1024 * 1024,
-            ),
-            visible: true,
-            panelOpen: false,
-            downloadSpeedDisplay: DownloadSpeedDisplayMode.bufferingOnly,
-            onSeek: (_) {},
-          ),
-        ),
-      );
-      expect(find.byKey(const Key('ev_player_speed_pill')), findsNothing);
-
-      await tester.pumpWidget(
-        _shell(
-          EvPlayerControls(
-            snapshot: _snap(
-              phase: PlaybackPhase.buffering,
-              downloadSpeedBytesPerSec: 680 * 1024,
-            ),
-            visible: true,
-            panelOpen: false,
-            downloadSpeedDisplay: DownloadSpeedDisplayMode.bufferingOnly,
-            onSeek: (_) {},
-          ),
-        ),
-      );
-      // bufferingOnly never shows top-right speed pill (speed appears under center spinner instead).
-      expect(find.byKey(const Key('ev_player_speed_pill')), findsNothing);
-
-      await tester.pumpWidget(
-        _shell(
-          EvPlayerControls(
-            snapshot: _snap(
-              phase: PlaybackPhase.buffering,
-              downloadSpeedBytesPerSec: 680 * 1024,
-            ),
-            visible: true,
-            panelOpen: false,
-            downloadSpeedDisplay: DownloadSpeedDisplayMode.off,
-            onSeek: (_) {},
-          ),
-        ),
-      );
-      expect(find.byKey(const Key('ev_player_speed_pill')), findsNothing);
     });
   });
 

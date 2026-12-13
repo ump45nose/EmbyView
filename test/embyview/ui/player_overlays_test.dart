@@ -143,7 +143,7 @@ void main() {
       expect(find.byKey(const Key('ev_player_pause_card')), findsOneWidget);
       expect(find.byType(Image), findsOneWidget);
       expect(find.text('已暂停'), findsOneWidget);
-      expect(find.text('E09 · 决战前夜'), findsOneWidget);
+      expect(find.text('E9 · 决战前夜'), findsOneWidget);
       expect(find.textContaining('城墙上的火把'), findsOneWidget);
       // Remaining & end time only shown on scrub bar, omitted from pause card.
       expect(find.textContaining('结束'), findsNothing);
@@ -160,7 +160,7 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(1440, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      // Generic episode title like "第 3 集" -> only "E03"
+      // Generic episode title like "第 3 集" -> only "E3"
       final genericEp = _sampleEpisode(id: 'ep-3', episodeNumber: 3, title: '第 3 集');
       await tester.pumpWidget(
         _wrap(
@@ -172,7 +172,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('E03'), findsOneWidget);
+      expect(find.text('E3'), findsOneWidget);
 
       // Movie without logo -> displays movie title
       const movieNoLogo = MediaCard(
@@ -272,24 +272,21 @@ void main() {
   });
 
   group('EvCreditsVideoFrame & EvCreditsOverlay (C5.4)', () {
-    testWidgets('video frame transforms to bottom-left in credits mode and indents when panel opens', (
+    testWidgets('video frame stays full-screen when side panel or credits card opens (A4-3)', (
       tester,
     ) async {
       const size = Size(1440, 900);
       await tester.binding.setSurfaceSize(size);
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      var tappedMini = 0;
-
       // Normal full-screen
       await tester.pumpWidget(
         _wrap(
           size: size,
-          child: EvCreditsVideoFrame(
+          child: const EvCreditsVideoFrame(
             creditsActive: false,
             panelOpen: false,
-            onTapMiniVideo: () => tappedMini++,
-            child: const ColoredBox(
+            child: ColoredBox(
               key: Key('video_child'),
               color: Color(0xFF102030),
             ),
@@ -299,16 +296,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getRect(find.byKey(const Key('video_child'))), const Rect.fromLTWH(0, 0, 1440, 900));
 
-      // Panel open inset: available area is left 1rem(16), top 1rem(16), right 30rem(480), bottom 1rem(16)
-      // (944x868), inside which 16:9 video is letterboxed centered (944x531 -> top 184.5, bottom 715.5) with zero radius.
+      // Side panel open: video stays full-screen (no shrink/inset)
       await tester.pumpWidget(
         _wrap(
           size: size,
-          child: EvCreditsVideoFrame(
+          child: const EvCreditsVideoFrame(
             creditsActive: false,
             panelOpen: true,
-            onTapMiniVideo: () => tappedMini++,
-            child: const ColoredBox(
+            child: ColoredBox(
               key: Key('video_child'),
               color: Color(0xFF102030),
             ),
@@ -316,26 +311,18 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final panelRect = tester.getRect(find.byKey(const Key('video_child')));
-      expect(panelRect.left, closeTo(16.0, 0.5));
-      expect(panelRect.right, closeTo(1440.0 - 480.0, 0.5));
-      expect(panelRect.width, closeTo(944.0, 0.5));
-      expect(panelRect.height, closeTo(944.0 * 9 / 16, 0.5));
-      expect(panelRect.top, closeTo(16.0 + (868.0 - 531.0) / 2, 0.5));
-      expect(panelRect.bottom, closeTo(900.0 - 16.0 - (868.0 - 531.0) / 2, 0.5));
-      expect(panelRect.width / panelRect.height, closeTo(16 / 9, 0.005));
+      expect(tester.getRect(find.byKey(const Key('video_child'))), const Rect.fromLTWH(0, 0, 1440, 900));
       final panelBox = tester.widget<AnimatedContainer>(find.byKey(const Key('ev_credits_video_frame_box')));
       expect((panelBox.decoration as BoxDecoration).borderRadius, BorderRadius.zero);
 
-      // Credits active -> shrinks to bottom-left (scale 0.36, left = 72 - 28.8 = 43.2, bottom = 900 - 36 = 864) with radius
+      // Credits active: video still stays full-screen (no mini-view shrink)
       await tester.pumpWidget(
         _wrap(
           size: size,
-          child: EvCreditsVideoFrame(
+          child: const EvCreditsVideoFrame(
             creditsActive: true,
             panelOpen: false,
-            onTapMiniVideo: () => tappedMini++,
-            child: const ColoredBox(
+            child: ColoredBox(
               key: Key('video_child'),
               color: Color(0xFF102030),
             ),
@@ -343,17 +330,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final miniRect = tester.getRect(find.byKey(const Key('video_child')));
-      expect(miniRect.width, closeTo(1440 * 0.36, 1.0));
-      expect(miniRect.height, closeTo(900 * 0.36, 1.0));
-      expect(miniRect.left, closeTo(72.0 - 28.8, 1.0));
-      expect(miniRect.bottom, closeTo(900.0 - 36.0, 1.0));
+      expect(tester.getRect(find.byKey(const Key('video_child'))), const Rect.fromLTWH(0, 0, 1440, 900));
       final creditsBox = tester.widget<AnimatedContainer>(find.byKey(const Key('ev_credits_video_frame_box')));
-      expect((creditsBox.decoration as BoxDecoration).borderRadius, BorderRadius.circular(40.0));
-
-      await tester.tapAt(miniRect.center);
-      await tester.pump();
-      expect(tappedMini, 1);
+      expect((creditsBox.decoration as BoxDecoration).borderRadius, BorderRadius.zero);
     });
 
     testWidgets('shows next episode info, counts down 5..0, and calls onPlayNext once after 500ms', (
@@ -385,7 +364,7 @@ void main() {
       await tester.pump();
 
       expect(find.byKey(const Key('ev_player_credits_overlay')), findsOneWidget);
-      expect(find.text('片尾 · 第 9 集'), findsOneWidget);
+      expect(find.byKey(const Key('ev_credits_card')), findsOneWidget);
       expect(find.text('下一集 · 第 10 集'), findsOneWidget);
       expect(find.text('黎明突围'), findsOneWidget);
       expect(find.textContaining('晨雾中号角吹响'), findsOneWidget);
@@ -538,7 +517,7 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.text('片尾 · 第 10 集'), findsOneWidget);
+      expect(find.byKey(const Key('ev_credits_card')), findsOneWidget);
       expect(find.text('下一集 · 第 11 集'), findsOneWidget);
       expect(find.text('凯旋归来'), findsOneWidget);
       expect(
@@ -868,7 +847,7 @@ void main() {
           matching: find.byType(Positioned),
         ).first,
       );
-      expect(pausePos.bottom, closeTo(scale.rem(12.0), 0.1));
+      expect(pausePos.bottom, closeTo(scale.rem(11.5), 0.1));
 
       // Stats popover stays dark cinema glass even under paper theme.
       await tester.pumpWidget(

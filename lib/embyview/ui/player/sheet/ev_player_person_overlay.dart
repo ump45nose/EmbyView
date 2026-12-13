@@ -97,7 +97,7 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
 
-    const boxBg = _kCinemaBox;
+    final boxBg = s.isBig ? const Color(0xF518181D) : _kCinemaBox;
     const ink = _kCinemaInk;
     const ink2 = _kCinemaInk2;
     const ink3 = _kCinemaInk3;
@@ -105,7 +105,10 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
     const fill = _kCinemaFill;
     const fill2 = _kCinemaFill2;
     final radius = BorderRadius.circular(s.rem(1.25));
-    final maxBoxW = math.min(s.rem(36.0), math.max(s.rem(20.0), s.size.width - s.rem(3.0)));
+    final maxBoxW = math.min(
+      s.rem(s.isBig ? 44.0 : 36.0),
+      math.max(s.rem(20.0), s.size.width - s.rem(3.0)),
+    );
 
     return Positioned.fill(
       child: AnimatedBuilder(
@@ -113,19 +116,24 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
         builder: (_, child) {
           final fade = EvCurves.soft.transform(_entryCtrl.value).clamp(0.0, 1.0);
           final spring = EvCurves.spring.transform(_entryCtrl.value);
+          final scrim = EvModalScrim(
+            key: const Key('ev_person_overlay_scrim'),
+            color: s.isBig
+                ? const Color.fromRGBO(0, 0, 0, 0.72)
+                : const Color.fromRGBO(0, 0, 0, 0.56),
+            onDismiss: widget.onClose,
+          );
           return Stack(
             fit: StackFit.expand,
             children: [
               Opacity(
                 opacity: fade,
-                child: BackdropFilter(
-                  filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                  child: EvModalScrim(
-                    key: const Key('ev_person_overlay_scrim'),
-                    color: const Color.fromRGBO(0, 0, 0, 0.56),
-                    onDismiss: widget.onClose,
-                  ),
-                ),
+                child: s.isBig
+                    ? scrim
+                    : BackdropFilter(
+                        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                        child: scrim,
+                      ),
               ),
               Center(
                 child: Opacity(
@@ -256,7 +264,10 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                                               key: const Key('ev_person_overlay_sub'),
                                               maxLines: 2,
                                               overflow: TextOverflow.ellipsis,
-                                              style: t.bodyStyle(s.rem(0.78), color: ink3),
+                                              style: t.bodyStyle(
+                                                s.isBig ? s.font(0.875) : s.rem(0.78),
+                                                color: ink3,
+                                              ),
                                             ),
                                           ],
                                         ],
@@ -290,19 +301,32 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                                 ),
                                 SizedBox(height: s.rem(0.5)),
                                 if (loading && bio.isEmpty)
-                                  Text('正在加载人物资料…', style: t.bodyStyle(s.rem(0.8125), color: ink3))
+                                  Text(
+                                    '正在加载人物资料…',
+                                    style: t.bodyStyle(
+                                      s.isBig ? s.font(0.9375) : s.rem(0.8125),
+                                      color: ink3,
+                                    ),
+                                  )
                                 else if (bio.isNotEmpty)
                                   Text(
                                     bio,
                                     key: const Key('ev_person_overlay_bio'),
                                     maxLines: 3,
                                     overflow: TextOverflow.ellipsis,
-                                    style: t.bodyStyle(s.rem(0.8125), color: ink2, height: 1.58),
+                                    style: t.bodyStyle(
+                                      s.isBig ? s.font(0.9375) : s.rem(0.8125),
+                                      color: ink2,
+                                      height: 1.58,
+                                    ),
                                   )
                                 else
                                   Text(
                                     'Emby 暂无这位演职员的简介。',
-                                    style: t.bodyStyle(s.rem(0.8125), color: ink3),
+                                    style: t.bodyStyle(
+                                      s.isBig ? s.font(0.9375) : s.rem(0.8125),
+                                      color: ink3,
+                                    ),
                                   ),
                               ],
                             ),
@@ -322,12 +346,19 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                               children: [
                                 Text(
                                   '片库中参演作品',
-                                  style: t.bodyStyle(s.rem(0.75), fontWeight: FontWeight.w600, color: ink3),
+                                  style: t.bodyStyle(
+                                    s.isBig ? s.font(0.875) : s.rem(0.75),
+                                    fontWeight: FontWeight.w600,
+                                    color: ink3,
+                                  ),
                                 ),
                                 if (works.isNotEmpty)
                                   Text(
                                     '点击后切换播放',
-                                    style: t.bodyStyle(s.rem(0.75), color: ink3),
+                                    style: t.bodyStyle(
+                                      s.isBig ? s.font(0.875) : s.rem(0.75),
+                                      color: ink3,
+                                    ),
                                   ),
                               ],
                             ),
@@ -338,24 +369,40 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                                   Expanded(
                                     child: Text(
                                       error,
-                                      style: t.bodyStyle(s.rem(0.8125), color: ink3),
+                                      style: t.bodyStyle(
+                                        s.isBig ? s.font(0.9375) : s.rem(0.8125),
+                                        color: ink3,
+                                      ),
                                     ),
                                   ),
                                   EvButton.ghost(
                                     key: const Key('ev_person_overlay_retry'),
                                     label: '重试',
                                     small: true,
+                                    glass: !s.isBig,
                                     onPressed: () => unawaited(widget.flowLogic.loadPerson(widget.credit)),
                                   ),
                                 ],
                               )
                             else if (loading && works.isEmpty)
-                              Text('正在读取片库作品…', style: t.bodyStyle(s.rem(0.8125), color: ink3))
+                              Text(
+                                '正在读取片库作品…',
+                                style: t.bodyStyle(
+                                  s.isBig ? s.font(0.9375) : s.rem(0.8125),
+                                  color: ink3,
+                                ),
+                              )
                             else if (works.isEmpty)
-                              Text('片库中暂无其他参演作品', style: t.bodyStyle(s.rem(0.8125), color: ink3))
+                              Text(
+                                '片库中暂无其他参演作品',
+                                style: t.bodyStyle(
+                                  s.isBig ? s.font(0.9375) : s.rem(0.8125),
+                                  color: ink3,
+                                ),
+                              )
                             else
                               SizedBox(
-                                height: s.rem(3.875),
+                                height: s.rem(s.isBig ? 4.5 : 3.875),
                                 child: ScrollConfiguration(
                                   behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
                                   child: ListView.separated(
@@ -395,7 +442,10 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: t
-                                        .bodyStyle(s.rem(0.75), color: ink3)
+                                        .bodyStyle(
+                                          s.isBig ? s.font(0.875) : s.rem(0.75),
+                                          color: ink3,
+                                        )
                                         .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
                                   ),
                                 ),
@@ -412,7 +462,7 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                               duration: const Duration(milliseconds: 280),
                               curve: EvCurves.spring,
                               child: Container(
-                                height: s.rem(2.0),
+                                height: s.rem(s.isBig ? 2.5 : 2.0),
                                 padding: EdgeInsets.symmetric(horizontal: s.rem(0.875)),
                                 alignment: Alignment.center,
                                 decoration: BoxDecoration(
@@ -423,7 +473,7 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                                 child: Text(
                                   '返回继续播放',
                                   style: t.bodyStyle(
-                                    s.rem(0.78),
+                                    s.isBig ? s.font(0.875) : s.rem(0.78),
                                     fontWeight: FontWeight.w600,
                                     color: const Color(0xFF0B0B0D),
                                   ),
@@ -499,7 +549,7 @@ class _WorkMiniCard extends StatelessWidget {
         duration: const Duration(milliseconds: 260),
         curve: EvCurves.spring,
         transform: hov ? Matrix4.translationValues(0, -1.5, 0) : Matrix4.identity(),
-        width: s.rem(9.75),
+        width: s.rem(s.isBig ? 12.5 : 9.75),
         padding: EdgeInsets.all(s.rem(0.375)),
         decoration: BoxDecoration(
           color: hov ? fill2 : fill,
@@ -527,13 +577,21 @@ class _WorkMiniCard extends StatelessWidget {
                     card.title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: t.bodyStyle(s.rem(0.72), fontWeight: FontWeight.w600, color: ink, height: 1.2),
+                    style: t.bodyStyle(
+                      s.isBig ? s.font(0.875) : s.rem(0.72),
+                      fontWeight: FontWeight.w600,
+                      color: ink,
+                      height: 1.2,
+                    ),
                   ),
                   if (card.year != null)
                     Text(
                       '${card.year}',
                       style: t
-                          .bodyStyle(s.rem(0.65), color: ink3)
+                          .bodyStyle(
+                            s.isBig ? s.font(0.8125) : s.rem(0.65),
+                            color: ink3,
+                          )
                           .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
                     ),
                 ],

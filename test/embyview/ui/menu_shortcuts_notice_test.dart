@@ -699,26 +699,27 @@ void main() {
   });
 
   group('Esc, F1, ?, and ⌘/ keyboard behavior', () {
-    testWidgets('Esc does nothing at Home, pops subpages, closes overlays first; F1 is unbound', (tester) async {
+    testWidgets('Esc expands/collapses rail at Home, closes overlays first; F1 is unbound', (tester) async {
       final env = await _pumpHost(tester);
 
-      // At Home: Esc does nothing and never shows any exit dialog
+      // At Home: Esc expands left rail, never shows any exit dialog; second Esc collapses it.
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(env.controller.current, const EvHomeDestination());
       expect(find.byType(AlertDialog), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
 
       // F1 does NOT open shortcuts overlay
       await tester.sendKeyEvent(LogicalKeyboardKey.f1);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('ev_shortcuts_card')), findsNothing);
 
-      // Open zone -> Esc pops back to Home
+      // Open zone -> open shortcuts overlay -> Esc closes overlay first (stays on zone)
       env.controller.openZone('anime');
       await tester.pumpAndSettle();
       expect(env.controller.current, const EvZoneDestination('anime'));
 
-      // Open shortcuts overlay -> Esc closes overlay first (stays on zone)
       env.controller.showShortcuts();
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('ev_shortcuts_card')), findsOneWidget);
@@ -735,11 +736,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('ev_avatar_menu')), findsNothing);
       expect(env.controller.current, const EvZoneDestination('anime'));
-
-      // Next Esc pops zone back to Home
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(env.controller.current, const EvHomeDestination());
     });
 
     testWidgets('? and ⌘/ toggle EmbyView shortcuts overlay; ? is ignored while editing text', (tester) async {

@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/contracts/host.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/ui/components/components.dart';
+import 'package:moonfin/embyview/ui/theme/ev_primitives.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 
@@ -93,6 +95,25 @@ void main() {
         ),
         EvSizeClass.big,
       );
+      expect(
+        EvSizeClass.defaultForDevice(
+          platform: TargetPlatform.android,
+          isAndroidTv: false,
+          exitsToLauncher: false,
+        ),
+        EvSizeClass.phone,
+      );
+
+      // Android non-TV is always fixed to phone even if a preference is passed.
+      expect(
+        EvSizeClass.resolve(
+          UiSizePreference.big,
+          platform: TargetPlatform.android,
+          isAndroidTv: false,
+        ),
+        EvSizeClass.phone,
+      );
+      expect(EvSizeClass.phone.toPreference(), isNull);
 
       // Explicit preference overrides device default.
       expect(
@@ -191,6 +212,146 @@ void main() {
       expect(observed, EvSizeClass.desk);
 
       await prefs.dispose();
+    });
+
+    test('phone 390w uses fixed rem = 16, minFontSize >= 14, and proto.js card widths', () {
+      final phone = EvScale.fromSize(
+        const Size(390, 844),
+        sizeClass: EvSizeClass.phone,
+      );
+      expect(phone.isPhone, isTrue);
+      expect(phone.isBig, isFalse);
+      expect(phone.remSize, 16.0);
+      expect(phone.factor, 1.0);
+      expect(phone.gutter, closeTo(1.25 * 16.0, 0.001));
+      expect(phone.cardGap, closeTo(0.75 * 16.0, 0.001));
+      expect(phone.minFontSize, greaterThanOrEqualTo(14.0));
+      expect(phone.fontAux, greaterThanOrEqualTo(14.0));
+      expect(phone.font(0.75), greaterThanOrEqualTo(14.0));
+      expect(phone.minTapHeight, 44.0);
+      expect(phone.tapHeight(2.375), 44.0);
+
+      // Verify fitCardWidth against proto.js layout() formula for 390w phone:
+      // avail = 390 - 1.25 * 16 = 370, gap = 0.75 * 16 = 12
+      // poster base 6.5 -> denom = 116 -> n = round(370/116 - 0.25) = 3 -> (370 - 36) / 3.25 = 102.77
+      expect(phone.posterCardWidth, closeTo((370.0 - 3 * 12.0) / 3.25, 0.1));
+      // land/ep base 15 -> denom = 252 -> n = round(370/252 - 0.25) = 1 -> (370 - 12) / 1.25 = 286.4
+      expect(phone.landscapeCardWidth, closeTo((370.0 - 12.0) / 1.25, 0.1));
+      expect(phone.episodeCardWidth, closeTo((370.0 - 12.0) / 1.25, 0.1));
+      // person base 4.5 -> denom = 84 -> n = round(370/84 - 0.25) = 4 -> (370 - 48) / 4.25 = 75.76
+      expect(phone.personCardWidth, closeTo((370.0 - 4 * 12.0) / 4.25, 0.1));
+    });
+
+    testWidgets('phone 390x844 shared components keep font >= 14 and tap height >= 44', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: MediaQuery(
+            data: const MediaQueryData(size: Size(390, 844)),
+            child: EvThemeScope(
+              themeMode: ThemeMode.cinema,
+              sizeClass: EvSizeClass.phone,
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        EvChip(
+                          key: const Key('phone_chip_selected'),
+                          label: '科幻',
+                          count: 116,
+                          selected: true,
+                          onPressed: () {},
+                        ),
+                        const SizedBox(width: 8),
+                        EvChip(
+                          key: const Key('phone_chip_normal'),
+                          label: '动作',
+                          count: 42,
+                          onPressed: () {},
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        EvButton.primary(
+                          key: const Key('phone_btn_primary_sm'),
+                          label: '播放',
+                          small: true,
+                          onPressed: () {},
+                        ),
+                        const SizedBox(width: 8),
+                        EvButton.ghost(
+                          key: const Key('phone_btn_ghost_sm'),
+                          label: '筛选',
+                          small: true,
+                          onPressed: () {},
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        EvQualityBadge(label: '4K'),
+                        SizedBox(width: 6),
+                        EvQualityBadge(
+                          label: 'DV',
+                          kind: EvQualityBadgeKind.dolbyVision,
+                        ),
+                        SizedBox(width: 6),
+                        EvScoreBadge(score: 8.6),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(
+        tester.getSize(find.byKey(const Key('phone_chip_selected'))).height,
+        greaterThanOrEqualTo(44.0),
+      );
+      expect(
+        tester.getSize(find.byKey(const Key('phone_chip_normal'))).height,
+        greaterThanOrEqualTo(44.0),
+      );
+      expect(
+        tester.getSize(find.byKey(const Key('phone_btn_primary_sm'))).height,
+        greaterThanOrEqualTo(44.0),
+      );
+      expect(
+        tester.getSize(find.byKey(const Key('phone_btn_ghost_sm'))).height,
+        greaterThanOrEqualTo(44.0),
+      );
+
+      final paragraphs = <RenderParagraph>[];
+      void visit(RenderObject obj) {
+        if (obj is RenderParagraph) paragraphs.add(obj);
+        obj.visitChildren(visit);
+      }
+      visit(tester.binding.renderViews.first);
+      expect(paragraphs, isNotEmpty);
+      for (final p in paragraphs) {
+        final fs = p.text.style?.fontSize;
+        if (fs != null) {
+          expect(fs, greaterThanOrEqualTo(14.0), reason: 'Text "${p.text.toPlainText()}" fontSize=$fs < 14');
+        }
+      }
     });
   });
 

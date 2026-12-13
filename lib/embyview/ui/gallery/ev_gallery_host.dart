@@ -8,9 +8,14 @@ import 'package:flutter/material.dart' show MaterialApp;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
-import 'package:moonfin/embyview/contracts/preferences.dart';
+import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/player/player_bar_logic.dart';
+import 'package:moonfin/embyview/logic/player/player_gallery_preview_loader.dart';
+import 'package:moonfin/embyview/logic/shared/media_spec_badges.dart';
 import 'package:moonfin/embyview/ui/focus/focus.dart';
 import 'package:moonfin/embyview/ui/gallery/ev_component_gallery_page.dart';
+import 'package:moonfin/embyview/ui/player/controls/ev_player_popovers.dart';
+import 'package:moonfin/embyview/ui/player/ev_player_page.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_sections.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
@@ -123,6 +128,7 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
   final ScrollController _scrollController = ScrollController();
   bool _snapshotStarted = false;
   VoidCallback? _prepareFocusSnapshot;
+  Completer<void>? _previewReady;
 
   late LocalPreferences _prefs = LocalPreferences(
     theme: widget.config.themeMode,
@@ -137,6 +143,9 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
         !kIsWeb &&
         defaultTargetPlatform == TargetPlatform.macOS) {
       unawaited(_applyMacWindowSize(targetSize));
+    }
+    if (widget.config.view.startsWith('player_')) {
+      _previewReady = Completer<void>();
     }
     if (widget.config.snapshotPath != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -238,6 +247,25 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
     return (minSize: minSize, minText: minText, below28: below28);
   }
 
+  ({int backdropFilterCount, int imageFilteredCount}) _auditBlurWidgets() {
+    var backdropFilterCount = 0;
+    var imageFilteredCount = 0;
+    final ctx = _boundaryKey.currentContext;
+    if (ctx != null) {
+      void visit(Element el) {
+        final w = el.widget;
+        if (w is BackdropFilter) backdropFilterCount++;
+        if (w is ImageFiltered) imageFilteredCount++;
+        el.visitChildren(visit);
+      }
+      ctx.visitChildElements(visit);
+    }
+    return (
+      backdropFilterCount: backdropFilterCount,
+      imageFilteredCount: imageFilteredCount,
+    );
+  }
+
   String _pagedPath(String basePath, int pageIndex, int totalPages) {
     if (totalPages <= 1) return basePath;
     if (basePath.toLowerCase().endsWith('.png')) {
@@ -251,6 +279,13 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
     if (_snapshotStarted) return;
     _snapshotStarted = true;
     try {
+      if (_previewReady != null) {
+        await _previewReady!.future.timeout(
+          const Duration(seconds: 20),
+          onTimeout: () {},
+        );
+        if (!mounted) return;
+      }
       await Future<void>.delayed(const Duration(milliseconds: 600));
       if (!mounted) return;
       if (widget.config.view == 'focus_button' ||
@@ -338,7 +373,24 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
           globalBelow28['${entry['font_size']}|${entry['text']}'] = entry;
         }
 
-        final image = await activeBoundary.toImage(pixelRatio: dpr);
+        final imageCompleter = Completer<ui.Image>();
+        void captureOnFrame(Duration _) {
+          if (!mounted) {
+            if (!imageCompleter.isCompleted) {
+              imageCompleter.completeError(StateError('unmounted'));
+            }
+            return;
+          }
+          if (activeBoundary.debugNeedsPaint) {
+            SchedulerBinding.instance.scheduleFrame();
+            SchedulerBinding.instance.addPostFrameCallback(captureOnFrame);
+            return;
+          }
+          imageCompleter.complete(activeBoundary.toImage(pixelRatio: dpr));
+        }
+        SchedulerBinding.instance.scheduleFrame();
+        SchedulerBinding.instance.addPostFrameCallback(captureOnFrame);
+        final image = await imageCompleter.future.timeout(const Duration(seconds: 10));
         final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
         image.dispose();
         if (byteData == null) {
@@ -353,6 +405,7 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
         writtenFiles.add(pagePath);
       }
 
+      final blurAudit = _auditBlurWidgets();
       final meta = {
         'files': writtenFiles,
         'pages': writtenFiles.length,
@@ -361,6 +414,8 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
         'min_font_size': globalMinFont,
         'min_font_text': globalMinText,
         'below_28': globalBelow28.values.toList(),
+        'backdrop_filter_count': blurAudit.backdropFilterCount,
+        'image_filtered_count': blurAudit.imageFilteredCount,
       };
       stdout.writeln('EV_SNAPSHOT_META=${jsonEncode(meta)}');
       exit(0);
@@ -376,6 +431,17 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
     final sizeClass = EvSizeClass.resolve(_prefs.uiSize);
     final isFocusButton = widget.config.view == 'focus_button';
     final isFocusFence = widget.config.view == 'focus_fence';
+    final isPlayerKeyboard = widget.config.view.startsWith('player_') &&
+        (sizeClass == EvSizeClass.big ||
+            widget.config.view == 'player_bar_progress' ||
+            widget.config.view == 'player_bar_buttons' ||
+            widget.config.view == 'player_popover_subs' ||
+            widget.config.view == 'player_popover_speed' ||
+            widget.config.view == 'player_learning_folded' ||
+            widget.config.view == 'player_learning_expanded' ||
+            widget.config.view.startsWith('player_drawer_') ||
+            widget.config.view.startsWith('player_panel_') ||
+            widget.config.view == 'player_credits_nextup');
     final Widget page = switch (widget.config.view) {
       'settings_look' => _EvSettingsLookPreview(
         prefs: _prefs,
@@ -394,6 +460,14 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
         focusDemoOnly: true,
         onRegisterFocusSnapshotPrep: (cb) => _prepareFocusSnapshot = cb,
       ),
+      final v when v.startsWith('player_') => _EvPlayerGalleryPreview(
+        view: v,
+        onReady: () {
+          if (_previewReady != null && !_previewReady!.isCompleted) {
+            _previewReady!.complete();
+          }
+        },
+      ),
       _ => EvComponentGalleryPage(scrollController: _scrollController),
     };
 
@@ -409,7 +483,7 @@ class _EvGalleryHostState extends State<EvGalleryHost> {
           debugShowCheckedModeBanner: false,
           theme: EvTheme.of(context).toThemeData(),
           home: EvFocusRoot(
-            initialKeyboardMode: isFocusButton || isFocusFence,
+            initialKeyboardMode: isFocusButton || isFocusFence || isPlayerKeyboard,
             child: Builder(
               builder: (innerCtx) {
                 Widget content = EvScaleScope(
@@ -489,4 +563,357 @@ class _EvSettingsLookPreview extends StatelessWidget {
       ),
     );
   }
+}
+
+final Uint8List _kGalleryThumbPng = Uint8List.fromList(const [
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+  0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x38, 0x4E, 0x6E, 0xF8,
+  0x1F, 0x00, 0x03, 0x9A, 0x01, 0x5D, 0x9C, 0xA8, 0x7E, 0x41, 0x00, 0x00,
+  0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+]);
+
+class _GalleryMemArt implements ArtworkRef {
+  const _GalleryMemArt(this.cacheKey);
+  @override
+  String get id => cacheKey;
+  @override
+  final String cacheKey;
+  @override
+  ImageProvider<Object> get image => MemoryImage(_kGalleryThumbPng);
+  @override
+  ImageProvider<Object> imageForWidth(int physicalWidth) => image;
+  @override
+  double? get aspectRatio => 16 / 9;
+  @override
+  int? get width => 320;
+  @override
+  int? get height => 180;
+}
+
+class _EvPlayerGalleryPreview extends StatefulWidget {
+  const _EvPlayerGalleryPreview({required this.view, this.onReady});
+  final String view;
+  final VoidCallback? onReady;
+
+  @override
+  State<_EvPlayerGalleryPreview> createState() => _EvPlayerGalleryPreviewState();
+}
+
+class _EvPlayerGalleryPreviewState extends State<_EvPlayerGalleryPreview> {
+  _GalleryPlaybackSession? _session;
+  PlayerGalleryPreviewBundle? _liveBundle;
+  bool _readySignaled = false;
+
+  void _signalReady() {
+    if (_readySignaled) return;
+    _readySignaled = true;
+    widget.onReady?.call();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_initPreview());
+  }
+
+  Future<void> _initPreview() async {
+    final live = await loadLivePlayerGalleryPreview(view: widget.view);
+    if (!mounted) {
+      live?.dispose();
+      return;
+    }
+    if (live != null) {
+      _liveBundle = live;
+      _session = _GalleryPlaybackSession(
+        live.snapshot,
+        backdropRef: live.backdropRef,
+      );
+      setState(() {});
+      // Precache real artwork & allow drawers/panels to load live seasons/cast.
+      await Future.wait([
+        for (final ref in live.precacheRefs)
+          precacheImage(ref.image, context).catchError((_) {}),
+      ]).timeout(const Duration(seconds: 6), onTimeout: () => const []);
+      if (!mounted) return;
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      if (!mounted) return;
+      _signalReady();
+      return;
+    }
+
+    final isLoading = widget.view == 'player_loading';
+    final isInfo = widget.view == 'player_info_card';
+    final isCredits = widget.view == 'player_credits_nextup';
+    final isLearning = widget.view == 'player_learning_folded' ||
+        widget.view == 'player_learning_expanded' ||
+        widget.view == 'player_panel_learn';
+    _session = _GalleryPlaybackSession(
+      PlaybackSnapshot(
+        generation: 1,
+        target: const PlayTarget(itemId: 'ep9', seriesId: 's1', episodeNumber: 9),
+        item: const MediaCard(
+          id: 'ep9',
+          kind: MediaKind.episode,
+          title: '暴雨将至',
+          seriesId: 's1',
+          seriesName: '葬送的芙莉莲',
+          seasonNumber: 1,
+          episodeNumber: 9,
+          year: 2023,
+          score: 9.2,
+          overview: '在北方诸国边界的雨夜里，芙莉莲一行人遭遇魔族追击，修塔尔克与菲伦各自迎战强敌。',
+          genres: ['动画', '奇幻', '冒险'],
+          quality: MediaQuality(
+            origin: MediaOrigin.nasLocal,
+            resolution: '4K',
+            videoRange: 'Dolby Vision',
+            audioLabel: 'TrueHD Atmos 7.1',
+          ),
+        ),
+        phase: isLoading
+            ? PlaybackPhase.opening
+            : isInfo
+                ? PlaybackPhase.paused
+                : PlaybackPhase.playing,
+        firstFrameLatency: isLoading ? null : const Duration(milliseconds: 80),
+        position: const Duration(minutes: 9, seconds: 42),
+        duration: const Duration(minutes: 24, seconds: 15),
+        bufferedUntil: const Duration(minutes: 14, seconds: 20),
+        quality: const MediaQuality(
+          origin: MediaOrigin.nasLocal,
+          resolution: '4K',
+          videoRange: 'Dolby Vision',
+          audioLabel: 'TrueHD Atmos 7.1',
+        ),
+        chapters: const [
+          ChapterMark(start: Duration.zero, name: '片头'),
+          ChapterMark(start: Duration(minutes: 2), name: '正片'),
+          ChapterMark(start: Duration(minutes: 21, seconds: 30), name: '片尾'),
+        ],
+        audioTracks: const [
+          PlaybackTrack(
+            id: 'a1',
+            name: '日语 · TrueHD Atmos 7.1',
+            language: 'jpn',
+            format: 'TrueHD',
+            layout: '7.1',
+            source: PlaybackTrackSource.embedded,
+          ),
+          PlaybackTrack(
+            id: 'a2',
+            name: '国语 · EAC3 5.1',
+            language: 'chi',
+            format: 'EAC3',
+            layout: '5.1',
+            source: PlaybackTrackSource.embedded,
+          ),
+        ],
+        subtitleTracks: const [
+          PlaybackTrack(
+            id: 's1',
+            name: '简体中文 · ASS 特效',
+            language: 'chi',
+            format: 'ASS',
+            source: PlaybackTrackSource.nas,
+          ),
+          PlaybackTrack(
+            id: 's2',
+            name: '中日双语 · SRT',
+            language: 'chi',
+            format: 'SRT',
+            source: PlaybackTrackSource.nas,
+          ),
+          PlaybackTrack(
+            id: 's3',
+            name: 'English · SRT',
+            language: 'eng',
+            format: 'SRT',
+            source: PlaybackTrackSource.embedded,
+          ),
+        ],
+        selectedAudioId: isLearning ? 'a1' : 'a2',
+        selectedSubtitleId: 's1',
+        playbackSpeed: 1.0,
+        nextEpisode: const MediaCard(
+          id: 'ep10',
+          kind: MediaKind.episode,
+          title: '强大的魔法使',
+          seriesId: 's1',
+          seriesName: '葬送的芙莉莲',
+          seasonNumber: 1,
+          episodeNumber: 10,
+          overview: '为了帮同伴找回失去的魔力，芙莉莲展开了新的试炼。',
+        ),
+        creditsPrompt: isCredits
+            ? CreditsPromptState.countingDown
+            : CreditsPromptState.hidden,
+        anime4k: const Anime4kSnapshot(supported: true, state: Anime4kState.off),
+      ),
+    );
+    setState(() {});
+    _signalReady();
+  }
+
+  @override
+  void dispose() {
+    unawaited(_session?.close());
+    _liveBundle?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = _session;
+    if (session == null) {
+      return const ColoredBox(color: Color(0xFF0A0D14));
+    }
+    final v = widget.view;
+    final isDrawer = v.startsWith('player_drawer_');
+    final isPanel = v.startsWith('player_panel_');
+    final isLearning = v == 'player_learning_folded' ||
+        v == 'player_learning_expanded' ||
+        v == 'player_panel_learn';
+    return EvPlayerPage(
+      session: session,
+      art: _liveBundle?.art,
+      services: _liveBundle?.services,
+      holdOpening: v == 'player_loading',
+      autoTickCredits: false,
+      initialSpecBadges: v == 'player_loading'
+          ? const [
+              MediaSpecBadge.uhd4k,
+              MediaSpecBadge.dolbyVision,
+              MediaSpecBadge.dolbyAtmos,
+            ]
+          : null,
+      initialBarFocus: switch (v) {
+        'player_bar_hidden' ||
+        'player_hold_preview' ||
+        'player_loading' ||
+        'player_credits_nextup' => PlayerBarFocus.hidden,
+        'player_bar_progress' || 'player_info_card' => PlayerBarFocus.progress,
+        _ => PlayerBarFocus.buttons,
+      },
+      initialButtonIndex: v == 'player_learning_folded' ? 3 : 0,
+      initialPopover: switch (v) {
+        'player_popover_subs' => EvPlayerPopoverKind.subs,
+        'player_popover_speed' => EvPlayerPopoverKind.speed,
+        _ => null,
+      },
+      initialSheetOpen: isDrawer,
+      initialSheetTab: switch (v) {
+        'player_drawer_episodes' => 'episodes',
+        'player_drawer_cast' => 'cast',
+        _ => 'chapters',
+      },
+      initialPanelOpen: isPanel,
+      initialPanelTab: switch (v) {
+        'player_panel_audio' => 'audio',
+        'player_panel_video' => 'video',
+        'player_panel_learn' => 'learn',
+        _ => 'subs',
+      },
+      initialInfoOpen: v == 'player_info_card',
+      initialPreviewPosition:
+          v == 'player_hold_preview' ? const Duration(minutes: 14, seconds: 10) : null,
+      initialMoreExpanded:
+          v == 'player_learning_folded' || v == 'player_learning_expanded',
+      initialLearningEnabled: isLearning,
+      idleHideDelay: const Duration(days: 1),
+      pauseDelay: const Duration(days: 1),
+    );
+  }
+}
+
+class _GalleryPlaybackSession implements PlaybackSession {
+  _GalleryPlaybackSession(this._snap, {this.backdropRef});
+  final PlaybackSnapshot _snap;
+  final ArtworkRef? backdropRef;
+  final _changes = StreamController<PlaybackSnapshot>.broadcast();
+
+  @override
+  PlaybackSnapshot get snapshot => _snap;
+  @override
+  Stream<PlaybackSnapshot> get changes => _changes.stream;
+  @override
+  Widget videoSurface({Key? key}) {
+    final bg = backdropRef;
+    if (bg != null) {
+      return Stack(
+        key: key,
+        fit: StackFit.expand,
+        children: [
+          Image(image: bg.image, fit: BoxFit.cover, gaplessPlayback: true),
+          const ColoredBox(color: Color(0x33000000)),
+        ],
+      );
+    }
+    return DecoratedBox(
+      key: key,
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF141B29), Color(0xFF0A0D14), Color(0xFF1A141D)],
+        ),
+      ),
+      child: const SizedBox.expand(),
+    );
+  }
+
+  @override
+  Future<void> pause() async {}
+  @override
+  Future<void> resume() async {}
+  @override
+  Future<void> seek(Duration position) async {}
+  @override
+  Future<void> seekBy(Duration delta) async {}
+  @override
+  Future<void> setVolume(double fraction) async {}
+  @override
+  Future<void> setMuted(bool muted) async {}
+  @override
+  Future<void> setPlaybackSpeed(double speed) async {}
+  @override
+  Future<void> setZoomMode(VideoZoomMode mode) async {}
+  @override
+  Future<void> setNativeSubtitlesSuppressed(bool suppressed) async {}
+  @override
+  Future<void> setLearningCapture({required bool enabled, required bool hideNative}) async {}
+  @override
+  Future<void> selectAudio(String trackId) async {}
+  @override
+  Future<void> selectSubtitle(String? trackId) async {}
+  @override
+  Future<void> selectSecondarySubtitle(String? trackId) async {}
+  @override
+  Future<void> setAnime4k(bool enabled) async {}
+  @override
+  Future<void> setAnime4kComparison(double? split) async {}
+  @override
+  Future<void> skipIntro() async {}
+  @override
+  Future<void> toggleAudioOutput() async {}
+  @override
+  Future<void> selectAudioOutput(String deviceId) async {}
+  @override
+  Future<void> openAudioOutputSettings() async {}
+  @override
+  Future<void> setPictureInPicture(bool enabled) async {}
+  @override
+  Future<void> setFullscreen(bool enabled) async {}
+  @override
+  Future<void> playNext({bool finishCurrent = false}) async {}
+  @override
+  Future<void> dismissCreditsPrompt() async {}
+  @override
+  Future<ThumbnailFrame?> thumbnailAt(Duration position) async =>
+      ThumbnailFrame(position: position, image: _GalleryMemArt('thumb_${position.inSeconds}'));
+  @override
+  Future<void> retryOpen() async {}
+  @override
+  Future<void> close() => _changes.close();
 }

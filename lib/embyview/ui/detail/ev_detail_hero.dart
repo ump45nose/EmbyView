@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' show Colors, Tooltip;
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/detail/ev_theme_capsule.dart';
@@ -53,6 +54,8 @@ class EvDetailHero extends StatefulWidget {
     this.onOpenVersionPicker,
     this.onOpenCollection,
     this.onOpenPerson,
+    this.playFocusNode,
+    this.onUpToTopRight,
   });
 
   final MediaDetail detail;
@@ -80,6 +83,8 @@ class EvDetailHero extends StatefulWidget {
   final void Function(Rect anchorRect)? onOpenVersionPicker;
   final ValueChanged<String>? onOpenCollection;
   final ValueChanged<PersonCredit>? onOpenPerson;
+  final FocusNode? playFocusNode;
+  final bool Function()? onUpToTopRight;
 
   @override
   State<EvDetailHero> createState() => _EvDetailHeroState();
@@ -609,14 +614,29 @@ class _EvDetailHeroState extends State<EvDetailHero> {
       runSpacing: s.rem(0.5),
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Builder(
-          builder: (c) => EvButton.primary(
-            key: const Key('ev_detail_play_btn'),
-            icon: EvIcons.play,
-            label: pri,
-            secondaryLabel: sec,
-            progress: prog,
-            onPressed: () => _play(c),
+        Focus(
+          skipTraversal: true,
+          canRequestFocus: false,
+          onKeyEvent: (_, e) {
+            if (widget.onUpToTopRight == null) return KeyEventResult.ignored;
+            if (e is KeyDownEvent &&
+                EvKeyMapper.directionFor(e.logicalKey) == TraversalDirection.up) {
+              return widget.onUpToTopRight!()
+                  ? KeyEventResult.handled
+                  : KeyEventResult.ignored;
+            }
+            return KeyEventResult.ignored;
+          },
+          child: Builder(
+            builder: (c) => EvButton.primary(
+              key: const Key('ev_detail_play_btn'),
+              focusNode: widget.playFocusNode,
+              icon: EvIcons.play,
+              label: pri,
+              secondaryLabel: sec,
+              progress: prog,
+              onPressed: () => _play(c),
+            ),
           ),
         ),
         if (widget.versionCount > 1 && widget.activeVersion != null)

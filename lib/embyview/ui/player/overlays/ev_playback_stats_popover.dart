@@ -332,7 +332,7 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
     final box = Container(
       key: const Key('ev_stats_popover'),
       decoration: BoxDecoration(
-        color: bg,
+        color: s.isBig ? const Color(0xF51A1A1F) : bg,
         borderRadius: radius,
         border: Border.all(color: border),
       ),
@@ -341,13 +341,15 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
 
     return Container(
       decoration: BoxDecoration(borderRadius: radius, boxShadow: shadows),
-      child: ClipRRect(
-        borderRadius: radius,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 36, sigmaY: 36),
-          child: box,
-        ),
-      ),
+      child: s.isBig
+          ? box
+          : ClipRRect(
+              borderRadius: radius,
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 36, sigmaY: 36),
+                child: box,
+              ),
+            ),
     );
   }
 

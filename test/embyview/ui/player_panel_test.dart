@@ -163,7 +163,7 @@ void main() {
       await tester.pumpWidget(_wrap(mode: mode, child: StatefulBuilder(builder: (_, update) =>
         EvPlayerPanel(open: true, activeTab: 'subs',
           snapshot: _snap(selectedSubtitleId: primary, secondarySubtitleId: secondary, subtitleTracks: tracks),
-          onSelectTab: (_) {}, onClose: () {},
+          onClose: () {},
           onSelectSubtitle: (id) => update(() { primary = id; if (id == null || id == secondary) secondary = null; }),
           onSelectSecondarySubtitle: (id) => update(() => secondary = id),
           onSelectAudio: (_) {}, onSeek: (_) {}, onToggleAnime4k: () {}, onStartCompare: () {},
@@ -205,7 +205,7 @@ void main() {
         await tester.pumpWidget(_wrap(child: EvPlayerPanel(
           open: true, activeTab: 'subs', snapshot: _snap(generation: index + 1, item: entry.$1),
           subtitleSnapshot: const SubtitleSnapshot(generation: 1), subtitlePanel: panel,
-          onSelectTab: (_) {}, onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
+          onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
           onSeek: (_) {}, onToggleAnime4k: () {}, onStartCompare: () {},
         )));
         await tester.pumpAndSettle();
@@ -250,7 +250,7 @@ void main() {
       await tester.pumpWidget(_wrap(
         child: EvPlayerPanel(
           open: true, activeTab: 'subs', snapshot: snap, subtitleSnapshot: subSnap, subtitlePanel: panel,
-          onSelectTab: (_) {}, onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
+          onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
           onSeek: (_) {}, onToggleAnime4k: () {}, onStartCompare: () {},
         ),
       ));
@@ -305,7 +305,7 @@ void main() {
         child: EvPlayerPanel(
           open: true, activeTab: 'subs', snapshot: _snap(selectedSubtitleId: selected),
           subtitleSnapshot: null, subtitlePanel: null,
-          onSelectTab: (_) {}, onClose: () {}, onSelectSubtitle: (id) => selected = id,
+          onClose: () {}, onSelectSubtitle: (id) => selected = id,
           onSelectAudio: (_) {}, onSeek: (_) {}, onToggleAnime4k: () {}, onStartCompare: () {},
         ),
       ));
@@ -335,7 +335,7 @@ void main() {
       Widget buildWith(SubtitleSnapshot sub) => _wrap(
         child: EvPlayerPanel(
           open: true, activeTab: 'subs', snapshot: snap, subtitleSnapshot: sub, subtitlePanel: panel,
-          onSelectTab: (_) {}, onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
+          onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
           onSeek: (_) {}, onToggleAnime4k: () {}, onStartCompare: () {},
         ),
       );
@@ -414,7 +414,7 @@ void main() {
         subtitleSnapshot: const SubtitleSnapshot(generation: 1, tracks: [
           SubtitleTrackState(trackId: 'pending', origin: SubtitleOrigin.embyExternal),
         ]),
-        onSelectTab: (_) {}, onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
+        onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
         onSeek: (_) {}, onToggleAnime4k: () {}, onStartCompare: () {},
       )));
       for (final (id, title, formatTag, meta) in [
@@ -462,7 +462,7 @@ void main() {
       await tester.pumpWidget(_wrap(child: StatefulBuilder(builder: (_, update) => EvPlayerPanel(
         open: true, activeTab: 'subs', snapshot: _snap(selectedSubtitleId: selected, subtitleTracks: tracks),
         subtitleSnapshot: state, subtitlePanel: panel,
-        onSelectTab: (_) {}, onClose: () {}, onSelectSubtitle: (id) => update(() => selected = id),
+        onClose: () {}, onSelectSubtitle: (id) => update(() => selected = id),
         onSelectAudio: (_) {}, onSeek: (_) {}, onToggleAnime4k: () {}, onStartCompare: () {},
       ))));
       await tester.pump(const Duration(milliseconds: 500));
@@ -552,7 +552,7 @@ void main() {
         child: EvPlayerPanel(
           open: true, activeTab: 'subs', snapshot: _snap(position: const Duration(seconds: 50)),
           subtitleSnapshot: subSnap, subtitlePanel: panel, subtitles: subs,
-          onSelectTab: (_) {}, onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
+          onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
           onSeek: seeks.add, onToggleAnime4k: () {}, onStartCompare: () {},
           onToast: (m, {icon}) => toasts.add(m),
         ),
@@ -599,7 +599,7 @@ void main() {
         child: EvPlayerPanel(
           open: true, activeTab: 'subs', snapshot: _snap(item: _movie()),
           subtitleSnapshot: const SubtitleSnapshot(generation: 2, cues: null), subtitlePanel: panel, subtitles: subs,
-          onSelectTab: (_) {}, onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
+          onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
           onSeek: (_) {}, onToggleAnime4k: () {}, onStartCompare: () {},
           onToast: (m, {icon}) => toasts.add(m),
         ),
@@ -628,7 +628,7 @@ void main() {
       await tester.pumpWidget(_wrap(
         child: EvPlayerPanel(
           open: true, activeTab: 'video', snapshot: _snap(anime4k: failedA4k),
-          onSelectTab: (_) {}, onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
+          onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
           onSeek: (_) {}, onToggleAnime4k: () => toggled++, onStartCompare: () => compareStarted++,
         ),
       ));
@@ -654,7 +654,7 @@ void main() {
       await tester.pumpWidget(_wrap(
         child: EvPlayerPanel(
           open: true, activeTab: 'video', snapshot: _snap(anime4k: activeA4k),
-          onSelectTab: (_) {}, onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
+          onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
           onSeek: (_) {}, onToggleAnime4k: () => toggled++, onStartCompare: () => compareStarted++,
         ),
       ));
@@ -691,7 +691,6 @@ void main() {
                 open: true,
                 activeTab: 'video',
                 snapshot: snap,
-                onSelectTab: (_) {},
                 onClose: () {},
                 onSelectSubtitle: (_) {},
                 onSelectAudio: (_) {},
@@ -816,7 +815,7 @@ void main() {
                 EvLiveSubtitleLayer(snapshot: _snap(position: const Duration(seconds: 2), selectedSubtitleId: 'live-1', subtitleOverlayId: 'live-1'), subtitleSnapshot: subSnap, controlsVisible: true, panelOpen: true),
                 EvPlayerPanel(
                   open: true, activeTab: tab, snapshot: snap, subtitleSnapshot: subSnap, subtitlePanel: panel,
-                  onSelectTab: (_) {}, onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
+                  onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
                   onSeek: (_) {}, onToggleAnime4k: () {}, onStartCompare: () {},
                 ),
               ]),
@@ -832,7 +831,7 @@ void main() {
       await tester.pumpWidget(_wrap(
         child: EvPlayerPanel(
           open: true, activeTab: 'audio', snapshot: snap,
-          onSelectTab: (_) {}, onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (id) => pickedAudio = id,
+          onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (id) => pickedAudio = id,
           onSeek: (_) {}, onToggleAnime4k: () {}, onStartCompare: () {},
         ),
       ));
@@ -864,7 +863,7 @@ void main() {
         open: true, activeTab: 'subs',
         snapshot: _snap(subtitleTracks: const [PlaybackTrack(id: 't_fail', name: '外挂', language: 'zh', source: PlaybackTrackSource.online)]),
         subtitleSnapshot: sub, subtitlePanel: panel,
-        onSelectTab: (_) {}, onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
+        onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
         onSeek: (_) {}, onToggleAnime4k: () {}, onStartCompare: () {},
         onToast: (msg, {icon}) => toasts.add(msg),
       ),
@@ -920,7 +919,7 @@ void main() {
       await tester.pumpWidget(_wrap(
         child: EvPlayerPanel(
           open: true, activeTab: 'audio', snapshot: snap,
-          onSelectTab: (_) {}, onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
+          onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
           onSeek: (_) {}, onToggleAnime4k: () {}, onStartCompare: () {},
         ),
       ));
@@ -973,7 +972,7 @@ void main() {
           ),
           subtitleSnapshot: const SubtitleSnapshot(generation: 1),
           subtitlePanel: panel,
-          onSelectTab: (_) {}, onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
+          onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
           onSeek: (_) {}, onToggleAnime4k: () {}, onStartCompare: () {},
         ),
       ));
@@ -996,7 +995,7 @@ void main() {
           ),
           subtitleSnapshot: const SubtitleSnapshot(generation: 1),
           subtitlePanel: panel,
-          onSelectTab: (_) {}, onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
+          onClose: () {}, onSelectSubtitle: (_) {}, onSelectAudio: (_) {},
           onSeek: (_) {}, onToggleAnime4k: () {}, onStartCompare: () {},
         ),
       ));
@@ -1007,20 +1006,22 @@ void main() {
     });
   });
 
-  group('4-tab side panel header (V3 simplification)', () {
-    testWidgets('side panel exposes exactly 4 tabs (subs / audio / video / learn) and excludes chapters tab', (tester) async {
+  group('Single-title side panel header (A4-3)', () {
+    testWidgets('side panel shows single contextual title without tab bar', (tester) async {
       await tester.binding.setSurfaceSize(const Size(1440, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
-        String? selectedTab;
+      for (final (tab, expectedTitle) in const [
+        ('subs', '字幕 · 更多'),
+        ('audio', '音画同步'),
+        ('video', '画面'),
+        ('learn', '外语学习'),
+      ]) {
         await tester.pumpWidget(_wrap(
-          mode: mode,
           child: EvPlayerPanel(
             open: true,
-            activeTab: 'video',
+            activeTab: tab,
             snapshot: _snap(),
-            onSelectTab: (tab) => selectedTab = tab,
             onClose: () {},
             onSelectSubtitle: (_) {},
             onSelectAudio: (_) {},
@@ -1030,21 +1031,13 @@ void main() {
           ),
         ));
         await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull, reason: 'mode=$mode');
-
-        expect(find.byKey(const Key('ev_panel_tab_subs')), findsOneWidget);
-        expect(find.byKey(const Key('ev_panel_tab_audio')), findsOneWidget);
-        expect(find.byKey(const Key('ev_panel_tab_video')), findsOneWidget);
-        expect(find.byKey(const Key('ev_panel_tab_learn')), findsOneWidget);
-        expect(find.byKey(const Key('ev_panel_tab_chapters')), findsNothing);
-
-        final activeW = tester.getSize(find.byKey(const Key('ev_panel_tab_video'))).width;
-        final inactiveW = tester.getSize(find.byKey(const Key('ev_panel_tab_audio'))).width;
-        expect(activeW, greaterThan(inactiveW * 1.5));
-
-        await tester.tap(find.byKey(const Key('ev_panel_tab_audio')));
-        await tester.pump();
-        expect(selectedTab, 'audio');
+        expect(tester.takeException(), isNull, reason: 'tab=$tab');
+        expect(find.byKey(const Key('ev_panel_title')), findsOneWidget);
+        expect(find.text(expectedTitle), findsOneWidget);
+        expect(find.byKey(const Key('ev_panel_tab_subs')), findsNothing);
+        expect(find.byKey(const Key('ev_panel_tab_audio')), findsNothing);
+        expect(find.byKey(const Key('ev_panel_tab_video')), findsNothing);
+        expect(find.byKey(const Key('ev_panel_tab_learn')), findsNothing);
       }
     });
   });
@@ -1080,7 +1073,6 @@ void main() {
           open: true,
           activeTab: 'subs',
           snapshot: subSnap,
-          onSelectTab: (_) {},
           onClose: () {},
           onSelectSubtitle: (_) {},
           onSelectAudio: (_) {},
@@ -1107,7 +1099,6 @@ void main() {
           open: true,
           activeTab: 'audio',
           snapshot: subSnap,
-          onSelectTab: (_) {},
           onClose: () {},
           onSelectSubtitle: (_) {},
           onSelectAudio: (_) {},

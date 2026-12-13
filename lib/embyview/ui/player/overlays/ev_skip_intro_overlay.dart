@@ -98,41 +98,31 @@ class _EvSkipIntroOverlayState extends State<EvSkipIntroOverlay>
         MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final pillRadius = BorderRadius.circular(999);
 
-    final pill = DecoratedBox(
+    final pillInner = AnimatedContainer(
+      duration: disableAnimations ? Duration.zero : EvDurations.fast,
+      height: scale.rem(3.0),
+      padding: EdgeInsets.symmetric(horizontal: scale.rem(1.125)),
       decoration: BoxDecoration(
+        color: scale.isBig
+            ? (_hovered ? const Color(0xF52A2A32) : const Color(0xF21A1A1F))
+            : (_hovered ? pal.glassHoverBg : pal.glassBg),
         borderRadius: pillRadius,
-        boxShadow: pal.softShadow(scale),
+        border: Border.all(
+          color: _hovered ? pal.glassActiveBorder : pal.glassBorder,
+          width: 1,
+        ),
       ),
-      child: ClipRRect(
-        borderRadius: pillRadius,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(
-            sigmaX: pal.blurSigma,
-            sigmaY: pal.blurSigma,
-          ),
-          child: AnimatedContainer(
-            duration: disableAnimations ? Duration.zero : EvDurations.fast,
-            height: scale.rem(3.0),
-            padding: EdgeInsets.symmetric(horizontal: scale.rem(1.125)),
-            decoration: BoxDecoration(
-              color: _hovered ? pal.glassHoverBg : pal.glassBg,
-              borderRadius: pillRadius,
-              border: Border.all(
-                color: _hovered ? pal.glassActiveBorder : pal.glassBorder,
-                width: 1,
-              ),
-            ),
-            child: Stack(
-              fit: StackFit.passthrough,
-              alignment: Alignment.center,
-              children: [
-                if (pal.glassEdgeTop.a > 0)
-                  Positioned(
-                    left: 14,
-                    right: 14,
-                    top: 0,
-                    height: 1,
-                    child: IgnorePointer(
+      child: Stack(
+        fit: StackFit.passthrough,
+        alignment: Alignment.center,
+        children: [
+          if (pal.glassEdgeTop.a > 0)
+            Positioned(
+              left: 14,
+              right: 14,
+              top: 0,
+              height: 1,
+              child: IgnorePointer(
                       child: ColoredBox(color: pal.glassEdgeTop),
                     ),
                   ),
@@ -184,9 +174,24 @@ class _EvSkipIntroOverlayState extends State<EvSkipIntroOverlay>
                 ),
               ],
             ),
-          ),
-        ),
+    );
+    final pill = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: pillRadius,
+        boxShadow: pal.softShadow(scale),
       ),
+      child: scale.isBig
+          ? pillInner
+          : ClipRRect(
+              borderRadius: pillRadius,
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(
+                  sigmaX: pal.blurSigma,
+                  sigmaY: pal.blurSigma,
+                ),
+                child: pillInner,
+              ),
+            ),
     );
 
     Widget interactive = MouseRegion(

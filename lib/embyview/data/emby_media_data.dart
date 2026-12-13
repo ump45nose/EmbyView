@@ -19,7 +19,7 @@ import 'title_index.dart';
 
 /// One instance belongs to exactly one authorized server/user session.
 /// Its owner disposes it before replacing the authenticated client.
-class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
+class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpisodeSource {
   EmbyMediaData({
     required EmbyMediaServerClient client,
     String? serverId,
@@ -91,9 +91,13 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   late final MediaMapper _mapper;
   bool _disposed = false;
   int _revision = 0;
+  final _adjacentCache = <String, Future<AdjacentEpisodes>>{};
+  final _episodeSeries = <String, String>{};
   final _zonesCache = <String, Future<List<ZoneTile>>>{};
   final _zoneCache = <String, Future<ZoneData>>{};
   final _facetCache = <Object, Future<WallFacets>>{};
+  final _zoneRailCache = <String, ZoneRailInfo>{};
+  final _zoneRailInFlight = <String, Future<ZoneRailInfo>>{};
   final _wallCache = <Object, Future<WallListing>>{};
   final _homeInFlight = <(int, ShelfSort), Future<HomeData>>{};
   final _titleWalls = <Object, _Wall>{};
@@ -105,9 +109,13 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
 
   void _invalidateBrowse() {
     _revision++;
+    _adjacentCache.clear();
+    _episodeSeries.clear();
     _zonesCache.clear();
     _zoneCache.clear();
     _facetCache.clear();
+    _zoneRailCache.clear();
+    _zoneRailInFlight.clear();
     _wallCache.clear();
     _homeInFlight.clear();
     _titleWalls.clear();
@@ -119,6 +127,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       FeatureWallScope(:final feature) => ('feature', feature),
       GenreWallScope(:final genreId) => ('genre', genreId),
       StudioWallScope(:final studioId) => ('studio', studioId),
+      FavoritesWallScope() => ('favorites', ''),
     },
     includeSort ? q.sort : null,
     includeSort && q.sort.supportsOrder ? q.effectiveSortOrder : null,
@@ -458,6 +467,66 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     };
   }
 
+  static bool isAnimeGenres(Iterable<String> genres) {
+    for (final g in genres) {
+      final low = g.toLowerCase();
+      if (low.contains('anim') ||
+          g.contains('动画') ||
+          g.contains('動畫') ||
+          g.contains('动漫') ||
+          g.contains('動漫') ||
+          g.contains('番剧') ||
+          g.contains('番劇')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Determines whether an item (or its parent series for an episode) is anime.
+  /// Checks known library ownership first, then inspects item / parent series
+  /// Genres directly from the server without relying on prior browsing cache.
+  Future<bool> isAnimeItem(String itemId, {String? seriesId}) async {
+    _check();
+    if (itemId.isEmpty) return false;
+    final libId =
+        _library(itemId) ??
+        (seriesId != null && seriesId.isNotEmpty ? _library(seriesId) : null);
+    if (libId != null) {
+      final view = _visibleViews
+          .where((v) => v['Id'].toString() == libId)
+          .firstOrNull;
+      if (view != null && _homeCategory(view) == 'anime') return true;
+    }
+    final targetId = (seriesId != null && seriesId.isNotEmpty)
+        ? seriesId
+        : itemId;
+    final raw = await _item(targetId);
+    _check();
+    final genres =
+        (raw['Genres'] as List?)?.whereType<String>() ?? const <String>[];
+    if (isAnimeGenres(genres)) return true;
+    final parentSeriesId = raw['SeriesId']?.toString();
+    if (parentSeriesId != null &&
+        parentSeriesId.isNotEmpty &&
+        parentSeriesId != targetId) {
+      final seriesLib = _library(parentSeriesId);
+      if (seriesLib != null) {
+        final view = _visibleViews
+            .where((v) => v['Id'].toString() == seriesLib)
+            .firstOrNull;
+        if (view != null && _homeCategory(view) == 'anime') return true;
+      }
+      final seriesRaw = await _item(parentSeriesId);
+      _check();
+      final seriesGenres =
+          (seriesRaw['Genres'] as List?)?.whereType<String>() ??
+          const <String>[];
+      if (isAnimeGenres(seriesGenres)) return true;
+    }
+    return false;
+  }
+
   /// Playback uses only a visible library identity already known to browsing.
   /// Unknown ownership stays unknown; item type, genre and language are not evidence.
   bool? isAnimePlaybackItem(Map<String, dynamic> item) {
@@ -611,12 +680,16 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
         params['GenreIds'] = genreId;
       case StudioWallScope(:final studioId):
         params['StudioIds'] = studioId;
+      case FavoritesWallScope():
+        // /Users/{bound user}/Items already enforces that user's visible
+        // libraries. No ParentId: favorites span all of them recursively.
+        params['IsFavorite'] = true;
     }
     if (query.technology != null) {
       if (params['IncludeItemTypes'] == 'Series' || params['IncludeItemTypes'] == 'BoxSet') {
         throw const EmbyViewFailure('此分区不支持影片或单集的技术筛选', code: 'unsupported_filter');
       }
-      if (params['IncludeItemTypes'] == 'Movie,Series,BoxSet') {
+      if (params['IncludeItemTypes'] == 'Movie,Series,BoxSet' && query.scope is! FavoritesWallScope) {
         params['IncludeItemTypes'] = 'Movie,Episode';
       }
       _tech(params, query.technology!);
@@ -852,12 +925,24 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
       [item.id, item.library, item.raw['ParentId'], item.raw['SeriesId']].any(_forbiddenScopes.contains);
 
   String? _library(String id) => _index?.where((e) => e.id == id).firstOrNull?.library;
-  MediaCard _card(Json raw, {String? library, Json? parent, List<Json> collection = const []}) => _mapper.card(
-    raw,
-    library: library ?? _library(raw['Id'].toString()),
-    parent: parent,
-    collection: collection.isEmpty ? _collectionArt[raw['Id']] ?? const [] : collection,
-  );
+  MediaCard _card(Json raw, {String? library, Json? parent, List<Json> collection = const []}) {
+    _rememberEpisodeSeries(raw);
+    return _mapper.card(
+      raw,
+      library: library ?? _library(raw['Id'].toString()),
+      parent: parent,
+      collection: collection.isEmpty ? _collectionArt[raw['Id']] ?? const [] : collection,
+    );
+  }
+
+  void _rememberEpisodeSeries(Json raw) {
+    final id = raw['Id']?.toString(), series = raw['SeriesId']?.toString();
+    if (raw['Type'] != 'Episode' || id == null || series == null || series.isEmpty) return;
+    if (_episodeSeries.length >= 512 && !_episodeSeries.containsKey(id)) {
+      _episodeSeries.remove(_episodeSeries.keys.first);
+    }
+    _episodeSeries[id] = series;
+  }
 
   int _collectionOrder(Json a, Json b) {
     final order = (a['SortName'] ?? a['Name']).toString().toLowerCase().compareTo(
@@ -1160,6 +1245,95 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
   Future<WallFacets> wallFacets(WallQuery query) =>
       _cached(_facetCache, _queryKey(query, includeSort: false), () => _loadWallFacets(_facet(query, 'sort', null)));
 
+  @override
+  Future<ZoneRailInfo> zoneRail(String zoneId, {bool refresh = false}) async {
+    _check();
+    await _preferences();
+    _check();
+    final pending = _zoneRailInFlight[zoneId];
+    if (pending != null) return pending;
+    final cached = _zoneRailCache[zoneId];
+    if (!refresh && cached != null) return cached;
+    final revision = _revision;
+    late final Future<ZoneRailInfo> load;
+    load = () async {
+      try {
+        final result = await _loadZoneRail(zoneId);
+        _check();
+        if (revision != _revision) return await zoneRail(zoneId);
+        if (_zoneRailCache.length >= 64) _zoneRailCache.remove(_zoneRailCache.keys.first);
+        _zoneRailCache[zoneId] = result;
+        return result;
+      } finally {
+        if (identical(_zoneRailInFlight[zoneId], load)) _zoneRailInFlight.remove(zoneId);
+      }
+    }();
+    _zoneRailInFlight[zoneId] = load;
+    return load;
+  }
+
+  @override
+  Future<Map<String, ZoneRailInfo>> zoneRails(Iterable<String> zoneIds) async {
+    _check();
+    final ids = zoneIds.toSet().toList();
+    final results = await Future.wait(ids.map((id) => zoneRail(id)));
+    _check();
+    return Map.unmodifiable(Map.fromIterables(ids, results));
+  }
+
+  Future<ZoneRailInfo> _loadZoneRail(String zoneId) async {
+    final params = await _params(_query(WallScope.zone(zoneId)));
+    // Deliberately do not use _all (pagination), wallFacets (per-genre counts)
+    // or the title index (episodes/artwork/background refresh). No Limit means
+    // all matching lightweight rows in a single Emby request.
+    final response = await _get(
+      'items',
+      params: {
+        ...params,
+        'Fields': 'Genres,DateCreated',
+        'EnableImages': false,
+        'EnableUserData': false,
+        'EnableTotalRecordCount': true,
+      }..remove('EnableImageTypes'),
+    );
+    final rows = itemRecords(response);
+    final total = response is Map ? integer(response['TotalRecordCount']) : null;
+    if (total != null && total > rows.length) {
+      throw const EmbyViewFailure('服务器未返回完整分区类型，请重试', code: 'incomplete_zone_rail', retryable: true);
+    }
+    // A genre-defined zone only accepts its locked IDs as wall filters. Do
+    // not advertise co-occurring genres that _params would reject on opening.
+    final lockedIds = params['GenreIds']?.toString().split(',').toSet();
+    final counts = <String, int>{};
+    final ids = <String, Set<String>>{};
+    final now = _now().toUtc();
+    final since = now.subtract(const Duration(days: 7));
+    var added = 0;
+    for (final row in rows) {
+      final created = DateTime.tryParse(row['DateCreated']?.toString() ?? '')?.toUtc();
+      if (created != null && !created.isBefore(since) && !created.isAfter(now)) added++;
+      final names = <String>{};
+      for (final ref in records(row['GenreItems'])) {
+        final id = ref['Id']?.toString(), name = normalizedGenreName(ref['Name'] as String? ?? '');
+        if (id == null || id.isEmpty || name.isEmpty || (lockedIds != null && !lockedIds.contains(id))) continue;
+        ids.putIfAbsent(name, () => {}).add(id);
+        names.add(name);
+      }
+      for (final name in names) {
+        counts.update(name, (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
+    final names = counts.keys.toList()
+      ..sort((a, b) {
+        final count = counts[b]!.compareTo(counts[a]!);
+        return count == 0 ? a.compareTo(b) : count;
+      });
+    return ZoneRailInfo(
+      genres: [for (final name in names) NamedRef(id: (ids[name]!.toList()..sort()).join(','), name: name)],
+      addedLast7Days: added,
+    );
+  }
+
   Future<WallFacets> _loadWallFacets(WallQuery query) async {
     final params = await _params(query);
     Future<List<FacetOption<String>>> genreOptions() async {
@@ -1440,6 +1614,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
           ? '部 / 集'
           : '部',
       episodeTotal: episodeTotal,
+      supportsTechnologyFilters: !const ['Series', 'BoxSet'].contains(params['IncludeItemTypes']),
       representative: card,
       art: _representativeArt(card?.art),
     );
@@ -1666,9 +1841,12 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     return (await _cards([row])).single;
   }
 
-  Future<Json> _item(String id, {String? mediaSourceId}) async =>
-      (await _get('item', id: id, params: {'Fields': '$_fields,Chapters,Collections,Path,ExternalUrls', 'MediaSourceId': ?mediaSourceId}) as Map)
-          .cast<String, dynamic>();
+  Future<Json> _item(String id, {String? mediaSourceId}) async {
+    final raw = (await _get('item', id: id, params: {'Fields': '$_fields,Chapters,Collections,Path,ExternalUrls', 'MediaSourceId': ?mediaSourceId}) as Map)
+        .cast<String, dynamic>();
+    _rememberEpisodeSeries(raw);
+    return raw;
+  }
 
   Future<void> _ensureVersionPicksLoaded() => _versionPicksLoad ??= _readVersionPicks();
 
@@ -2200,6 +2378,65 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator {
     if (bitrate != null && bitrate > 0) return bitrate;
     final sourceBitrate = integer(records(item['MediaSources']).firstOrNull?['Bitrate']);
     return sourceBitrate != null && sourceBitrate > 0 ? sourceBitrate : null;
+  }
+
+  /// Emby 4.10.3 ignores AdjacentTo on Shows/{id}/Episodes. Its tested
+  /// bounded alternative is StartItemId + Limit=2 in each explicit sort order.
+  /// Known browse/detail context avoids a metadata read; cold IDs need one.
+  /// Futures coalesce per episode within this server/user-owned facade.
+  @override
+  Future<AdjacentEpisodes> adjacentEpisodes(String episodeId) async {
+    _check();
+    if (episodeId.isEmpty) throw ArgumentError.value(episodeId, 'episodeId');
+    final cached = _adjacentCache[episodeId];
+    if (cached != null) {
+      final value = await cached;
+      _check();
+      return value;
+    }
+    final future = _loadAdjacentEpisodes(episodeId);
+    if (_adjacentCache.length >= 64) _adjacentCache.remove(_adjacentCache.keys.first);
+    _adjacentCache[episodeId] = future;
+    try {
+      final value = await future;
+      _check();
+      return value;
+    } catch (_) {
+      if (identical(_adjacentCache[episodeId], future)) _adjacentCache.remove(episodeId);
+      rethrow;
+    }
+  }
+
+  Future<AdjacentEpisodes> _loadAdjacentEpisodes(String episodeId) async {
+    var seriesId = _episodeSeries[episodeId];
+    if (seriesId == null) {
+      final current = await _item(episodeId);
+      if (current['Type'] != 'Episode') {
+        throw const EmbyViewFailure('这一条目不是剧集', code: 'not_episode');
+      }
+      seriesId = _episodeSeries[episodeId];
+    }
+    if (seriesId == null) {
+      throw const EmbyViewFailure('这一集缺少所属剧集信息', code: 'episode_series_missing');
+    }
+    Future<List<Json>> window(String order) async => itemRecords(await _get('episodes', id: seriesId,
+      params: {'StartItemId': episodeId, 'Limit': 2, 'SortBy': 'ParentIndexNumber,IndexNumber',
+        'SortOrder': order, 'EnableTotalRecordCount': false, 'EnableUserData': false,
+        'Fields': 'SeriesId,SeasonId,ParentIndexNumber,IndexNumber,RunTimeTicks'}));
+    // Both directions must succeed. A missing or ignored StartItemId must
+    // never masquerade as a known last episode or choose another series.
+    final windows = await Future.wait([window('Ascending'), window('Descending')]);
+    _check();
+    for (final rows in windows) {
+      if (rows.isEmpty || rows.length > 2 || rows.first['Id']?.toString() != episodeId ||
+          rows.any((r) => r['Type'] != 'Episode' || r['SeriesId']?.toString() != seriesId) ||
+          rows.map((r) => r['Id']?.toString()).toSet().length != rows.length) {
+        throw const EmbyViewFailure('服务器未返回这一集的相邻剧集', code: 'adjacent_invalid');
+      }
+    }
+    return AdjacentEpisodes(current: _card(windows[0].first),
+      previous: windows[1].length > 1 ? _card(windows[1][1]) : null,
+      next: windows[0].length > 1 ? _card(windows[0][1]) : null);
   }
 
   @override

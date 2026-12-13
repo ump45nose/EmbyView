@@ -1,0 +1,164 @@
+{
+  "last": {
+    "current": {
+      "Id": "68437",
+      "Name": "第 10 集",
+      "IndexNumber": 10,
+      "ParentIndexNumber": 5,
+      "SeriesId": "68215",
+      "Type": "Episode"
+    },
+    "expectedPreviousId": "68435",
+    "expectedNextId": null,
+    "forward": [
+      {
+        "Id": "68437",
+        "Name": "第 10 集",
+        "IndexNumber": 10,
+        "ParentIndexNumber": 5,
+        "SeriesId": "68215",
+        "Type": "Episode"
+      }
+    ],
+    "backward": [
+      {
+        "Id": "68437",
+        "Name": "第 10 集",
+        "IndexNumber": 10,
+        "ParentIndexNumber": 5,
+        "SeriesId": "68215",
+        "Type": "Episode"
+      },
+      {
+        "Id": "68435",
+        "Name": "第 9 集",
+        "IndexNumber": 9,
+        "ParentIndexNumber": 5,
+        "SeriesId": "68215",
+        "Type": "Episode"
+      }
+    ]
+  },
+  "ordinary": {
+    "current": {
+      "Id": "50782",
+      "Name": "红岸",
+      "IndexNumber": 2,
+      "ParentIndexNumber": 1,
+      "SeriesId": "50128",
+      "Type": "Episode"
+    },
+    "expectedPreviousId": "50777",
+    "expectedNextId": "50780",
+    "forward": [
+      {
+        "Id": "50782",
+        "Name": "红岸",
+        "IndexNumber": 2,
+        "ParentIndexNumber": 1,
+        "SeriesId": "50128",
+        "Type": "Episode"
+      },
+      {
+        "Id": "50780",
+        "Name": "灭世者",
+        "IndexNumber": 3,
+        "ParentIndexNumber": 1,
+        "SeriesId": "50128",
+        "Type": "Episode"
+      }
+    ],
+    "backward": [
+      {
+        "Id": "50782",
+        "Name": "红岸",
+        "IndexNumber": 2,
+        "ParentIndexNumber": 1,
+        "SeriesId": "50128",
+        "Type": "Episode"
+      },
+      {
+        "Id": "50777",
+        "Name": "倒计时",
+        "IndexNumber": 1,
+        "ParentIndexNumber": 1,
+        "SeriesId": "50128",
+        "Type": "Episode"
+      }
+    ]
+  },
+  "cross_season": {
+    "current": {
+      "Id": "68472",
+      "Name": "第 8 集",
+      "IndexNumber": 8,
+      "ParentIndexNumber": 1,
+      "SeriesId": "68215",
+      "Type": "Episode"
+    },
+    "expectedPreviousId": "68471",
+    "expectedNextId": "68465",
+    "forward": [
+      {
+        "Id": "68472",
+        "Name": "第 8 集",
+        "IndexNumber": 8,
+        "ParentIndexNumber": 1,
+        "SeriesId": "68215",
+        "Type": "Episode"
+      },
+      {
+        "Id": "68465",
+        "Name": "第 1 集",
+        "IndexNumber": 1,
+        "ParentIndexNumber": 2,
+        "SeriesId": "68215",
+        "Type": "Episode"
+      }
+    ],
+    "backward": [
+      {
+        "Id": "68472",
+        "Name": "第 8 集",
+        "IndexNumber": 8,
+        "ParentIndexNumber": 1,
+        "SeriesId": "68215",
+        "Type": "Episode"
+      },
+      {
+        "Id": "68471",
+        "Name": "第 7 集",
+        "IndexNumber": 7,
+        "ParentIndexNumber": 1,
+        "SeriesId": "68215",
+        "Type": "Episode"
+      }
+    ]
+  },
+  "special": {
+    "current": {
+      "Id": "6188",
+      "Name": "Fate stay night [Heaven's Feel] I.presage flower[special disk]",
+      "SeriesId": "6186",
+      "Type": "Episode"
+    },
+    "expectedPreviousId": null,
+    "expectedNextId": null,
+    "forward": [
+      {
+        "Id": "6188",
+        "Name": "Fate stay night [Heaven's Feel] I.presage flower[special disk]",
+        "SeriesId": "6186",
+        "Type": "Episode"
+      }
+    ],
+    "backward": [
+      {
+        "Id": "6188",
+        "Name": "Fate stay night [Heaven's Feel] I.presage flower[special disk]",
+        "SeriesId": "6186",
+        "Type": "Episode"
+      }
+    ]
+  }
+}

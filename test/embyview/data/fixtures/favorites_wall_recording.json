@@ -1,0 +1,7 @@
+{
+  "source": "sfw read-only /Users/{user}/Items; IsFavorite=true; Recursive=true; IncludeItemTypes=Movie,Series,BoxSet; Years=0; empty response retained",
+  "emptyResponse": {
+    "Items": [],
+    "TotalRecordCount": 0
+  }
+}

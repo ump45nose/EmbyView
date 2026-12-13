@@ -352,7 +352,7 @@ class _EvSegmentedControlState<T> extends State<EvSegmentedControl<T>>
     final s = EvScale.of(context);
     final disableAnimations =
         MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final itemH = s.rem(1.875);
+    final itemH = s.tapHeight(1.875);
     final selectedIdx = _selectedIndex;
     final hasMeasuredIndicator = _measured && _curW > 0 && selectedIdx >= 0;
     final pillDec = _pillDecoration(t, s);
@@ -610,7 +610,7 @@ class _EvTextFieldState extends State<EvTextField> {
   Widget build(BuildContext context) {
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
-    final h = widget.height ?? s.rem(2.875);
+    final h = widget.height ?? s.tapHeight(2.875);
     final hPad = widget.horizontalPadding ?? s.rem(0.875);
     final radius = widget.borderRadius ?? BorderRadius.circular(s.rem(0.75));
     final fSize = widget.fontSize ?? s.font(0.9375);

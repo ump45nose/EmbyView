@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/shell/shell_logic.dart';
+import 'package:moonfin/embyview/ui/focus/ev_focus_modality.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/shell/ev_scope.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
@@ -65,7 +67,7 @@ class _EvAvatarButtonState extends State<EvAvatarButton> {
       child: Center(
         child: isPaper
             ? EvIcon(EvIcons.faceFor(widget.profile?.id ?? 'sfw'), size: d * 0.92, color: const Color(0xFF141413), forcePaper: true)
-            : Text(init, style: theme.bodyStyle(d * 0.42, fontWeight: FontWeight.w600, color: const Color(0xFFFFFFFF))),
+            : Text(init, style: theme.bodyStyle(math.max(scale.minFontSize, d * 0.42), fontWeight: FontWeight.w600, color: const Color(0xFFFFFFFF))),
       ),
     );
     final avatar = widget.profile?.avatar;
@@ -82,12 +84,15 @@ class _EvAvatarButtonState extends State<EvAvatarButton> {
           )
         : fallback();
 
+    final showFocusRing = _focused && EvFocusModality.isKeyboardMode(context);
     final circle = Container(
       width: d,
       height: d,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        boxShadow: isPaper ? null : const [BoxShadow(offset: Offset(0, 4), blurRadius: 16, color: Color.fromRGBO(0, 0, 0, 0.25))],
+        boxShadow: showFocusRing
+            ? [BoxShadow(color: theme.indBg, spreadRadius: 3.0)]
+            : (isPaper ? null : const [BoxShadow(offset: Offset(0, 4), blurRadius: 16, color: Color.fromRGBO(0, 0, 0, 0.25))]),
       ),
       foregroundDecoration: BoxDecoration(
         shape: BoxShape.circle,

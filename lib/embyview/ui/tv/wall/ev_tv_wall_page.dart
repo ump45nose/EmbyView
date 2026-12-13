@@ -349,6 +349,7 @@ class _EvTvWallPageState extends State<EvTvWallPage> {
     final zone = _matchedZone;
     if (zone != null) return zone.name;
     return switch (_query.scope) {
+      FavoritesWallScope() => '收藏',
       ZoneWallScope(:final zoneId) => zoneId,
       FeatureWallScope(:final feature) => feature == HomeFeature.shortHighRated ? '100 分钟以内的高分电影' : '4K 杜比视界',
       GenreWallScope(:final genreId, :final name) => (name != null && name.trim().isNotEmpty) ? name.trim() : genreId,

@@ -1,6 +1,7 @@
 import '../../contracts/media.dart';
 
 bool sameWallScope(WallScope a, WallScope b) => switch ((a, b)) {
+  (FavoritesWallScope(), FavoritesWallScope()) => true,
   (ZoneWallScope(zoneId: final x), ZoneWallScope(zoneId: final y)) => x == y,
   (FeatureWallScope(feature: final x), FeatureWallScope(feature: final y)) =>
     x == y,

@@ -2,9 +2,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shared/media_spec_badges.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
-import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
 const _kTabular = [FontFeature.tabularFigures()];
 
@@ -28,12 +28,11 @@ class EvPauseOverlayScrim extends StatelessWidget {
   }
 }
 
-/// Unified pause & film info overlay mirroring `.pausecard` and `.player.paused`.
+/// Information-only pause & film info overlay (`.pausecard`, A4-2).
 ///
-/// Shown automatically after pausing (eyebrow `已暂停`, tap resumes playback) or
-/// manually recalled during playback via the player info trigger (eyebrow `影片信息`,
-/// tap dismisses without altering playback state). Also surfaces rating/specs and
-/// quick favorite / mark-played actions directly on the card.
+/// Displays logo / title, episode heading, rating/year/duration metadata,
+/// unified [EvSpecBadgeRow] (4K, Dolby Vision, HDR10+, HDR, Dolby Atmos),
+/// and synopsis — with no action buttons.
 class EvPauseOverlay extends StatelessWidget {
   const EvPauseOverlay({
     super.key,
@@ -43,14 +42,8 @@ class EvPauseOverlay extends StatelessWidget {
     this.detail,
     this.isManualInfo = false,
     this.includeScrim = true,
-    this.isFavorite = false,
-    this.isPlayed = false,
-    this.favoriteBusy = false,
-    this.playedBusy = false,
     this.onResume,
     this.onDismiss,
-    this.onToggleFavorite,
-    this.onTogglePlayed,
     this.clock = DateTime.now,
   });
 
@@ -60,44 +53,20 @@ class EvPauseOverlay extends StatelessWidget {
   final MediaDetail? detail;
   final bool isManualInfo;
   final bool includeScrim;
-  final bool isFavorite, isPlayed, favoriteBusy, playedBusy;
   final VoidCallback? onResume;
   final VoidCallback? onDismiss;
-  final VoidCallback? onToggleFavorite;
-  final VoidCallback? onTogglePlayed;
   final DateTime Function() clock;
 
   MediaCard? get _card => detail?.card ?? snapshot.item;
 
   String? _resolveTitle(ArtworkRef? logo) {
-    final epTitle = evFormatPauseEpisodeTitle(snapshot.item ?? detail?.card, snapshot.target);
+    final epTitle = evFormatPauseEpisodeTitle(
+      snapshot.item ?? detail?.card,
+      snapshot.target,
+    );
     if (epTitle != null) return epTitle;
     final raw = _card?.title.trim() ?? '';
     return logo == null && raw.isNotEmpty ? raw : null;
-  }
-
-  Widget _metaTag(EvTheme theme, EvScale scale, String text) {
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: scale.rem(0.4), vertical: scale.rem(0.08)),
-      decoration: BoxDecoration(
-        color: const Color.fromRGBO(255, 255, 255, 0.08),
-        borderRadius: BorderRadius.circular(scale.rem(0.28)),
-        border: Border.all(
-          color: const Color.fromRGBO(255, 255, 255, 0.22),
-          width: 1,
-        ),
-      ),
-      child: Text(
-        text,
-        maxLines: 1,
-        softWrap: false,
-        style: theme.bodyStyle(
-          scale.rem(0.72),
-          fontWeight: FontWeight.w600,
-          color: const Color.fromRGBO(255, 255, 255, 0.88),
-        ),
-      ),
-    );
   }
 
   Widget _dot() => Container(
@@ -113,7 +82,6 @@ class EvPauseOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final scale = EvScale.of(context);
-    final pal = EvPanelPalette.of(theme);
     final cardData = _card;
     final logo = art?.logo ?? detail?.card.art.logo ?? snapshot.item?.art.logo;
     final title = _resolveTitle(logo);
@@ -126,23 +94,19 @@ class EvPauseOverlay extends StatelessWidget {
         ? math.max(1, (dur.inSeconds / 60).round())
         : null;
     final rating = cardData?.rating?.trim();
-    final quality = snapshot.quality ?? cardData?.quality;
-    final qRes = quality?.resolution?.trim();
-    final qRange = evNormalizeVideoRange(quality?.videoRange);
-    final qAudio = quality?.audioLabel?.trim();
-    final dvJoined = [
-      if (qRes != null && qRes.isNotEmpty) qRes,
-      if (qRange != null && qRange.isNotEmpty) qRange,
-    ].join(' · ');
+    final specBadges = playbackSpecBadges(
+      snapshot: snapshot,
+      detail: detail,
+    );
+
     final hasSpecMeta =
         (score != null && score > 0) ||
         year != null ||
         durMins != null ||
         (rating != null && rating.isNotEmpty) ||
-        dvJoined.isNotEmpty ||
-        (qAudio != null && qAudio.isNotEmpty);
+        specBadges.isNotEmpty;
 
-    final infoHeaderAndBody = Column(
+    final cardContent = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -150,7 +114,10 @@ class EvPauseOverlay extends StatelessWidget {
           Padding(
             padding: EdgeInsets.only(bottom: scale.rem(1.25)),
             child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: scale.rem(4.75), maxWidth: scale.rem(19)),
+              constraints: BoxConstraints(
+                maxHeight: scale.rem(4.75),
+                maxWidth: scale.rem(19),
+              ),
               child: Image(
                 image: logo.image,
                 fit: BoxFit.contain,
@@ -181,7 +148,7 @@ class EvPauseOverlay extends StatelessWidget {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: theme.bodyStyle(
-              scale.rem(2.0),
+              scale.font(2.0),
               fontWeight: FontWeight.w700,
               color: const Color(0xFFFFFFFF),
               height: 1.2,
@@ -212,7 +179,7 @@ class EvPauseOverlay extends StatelessWidget {
                       children: [
                         EvIcon(
                           EvIcons.star,
-                          size: scale.rem(0.75),
+                          size: scale.rem(0.8125),
                           color: const Color(0xFFF5C451),
                           forcePaper: false,
                         ),
@@ -220,7 +187,7 @@ class EvPauseOverlay extends StatelessWidget {
                           score.toStringAsFixed(1),
                           style: theme
                               .bodyStyle(
-                                scale.rem(0.75),
+                                scale.font(0.8125),
                                 fontWeight: FontWeight.w700,
                                 color: const Color(0xFFFFFFFF),
                               )
@@ -234,7 +201,7 @@ class EvPauseOverlay extends StatelessWidget {
                     '$year',
                     style: theme
                         .bodyStyle(
-                          scale.rem(0.8125),
+                          scale.font(0.8125),
                           color: const Color.fromRGBO(255, 255, 255, 0.78),
                         )
                         .copyWith(fontFeatures: _kTabular),
@@ -245,7 +212,7 @@ class EvPauseOverlay extends StatelessWidget {
                     '$durMins 分钟',
                     style: theme
                         .bodyStyle(
-                          scale.rem(0.8125),
+                          scale.font(0.8125),
                           color: const Color.fromRGBO(255, 255, 255, 0.78),
                         )
                         .copyWith(fontFeatures: _kTabular),
@@ -255,13 +222,13 @@ class EvPauseOverlay extends StatelessWidget {
                   Text(
                     rating,
                     style: theme.bodyStyle(
-                      scale.rem(0.8125),
+                      scale.font(0.8125),
                       color: const Color.fromRGBO(255, 255, 255, 0.78),
                     ),
                   ),
                 ],
-                if (dvJoined.isNotEmpty) _metaTag(theme, scale, dvJoined),
-                if (qAudio != null && qAudio.isNotEmpty) _metaTag(theme, scale, qAudio),
+                if (specBadges.isNotEmpty)
+                  EvSpecBadgeRow(badges: specBadges, onDark: true),
               ],
             ),
           ),
@@ -273,7 +240,7 @@ class EvPauseOverlay extends StatelessWidget {
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: theme.bodyStyle(
-                scale.rem(1.0),
+                scale.font(1.0),
                 color: const Color.fromRGBO(255, 255, 255, 0.78),
                 height: 1.6,
               ),
@@ -282,48 +249,8 @@ class EvPauseOverlay extends StatelessWidget {
       ],
     );
 
-    final hasActions = onToggleFavorite != null || onTogglePlayed != null;
-    final cardContent = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        infoHeaderAndBody,
-        if (hasActions)
-          Padding(
-            padding: EdgeInsets.only(top: scale.rem(0.875)),
-            child: Wrap(
-              spacing: scale.rem(0.625),
-              runSpacing: scale.rem(0.5),
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (onToggleFavorite != null)
-                  _PauseActionButton(
-                    key: const Key('ev_pause_favorite_btn'),
-                    icon: EvIcons.heart,
-                    label: isFavorite ? '已收藏' : '收藏',
-                    active: isFavorite,
-                    busy: favoriteBusy,
-                    pal: pal,
-                    onTap: onToggleFavorite,
-                  ),
-                if (onTogglePlayed != null)
-                  _PauseActionButton(
-                    key: const Key('ev_pause_played_btn'),
-                    icon: EvIcons.check,
-                    label: isPlayed ? '已看' : '标为已看',
-                    active: isPlayed,
-                    busy: playedBusy,
-                    pal: pal,
-                    onTap: onTogglePlayed,
-                  ),
-              ],
-            ),
-          ),
-      ],
-    );
+    final pgx = scale.isBig ? scale.rem(5.75) : scale.rem(3.0);
     final card = GestureDetector(
-      // Clicking the pause card itself must not accidentally resume playback.
-      // Playback resumes via the play button, Space, or clicking outside the card.
       behavior: HitTestBehavior.opaque,
       onTap: () {},
       child: cardContent,
@@ -336,9 +263,9 @@ class EvPauseOverlay extends StatelessWidget {
         children: [
           if (includeScrim) EvPauseOverlayScrim(visible: visible),
           Positioned(
-            left: scale.gutter,
-            bottom: scale.rem(12.0),
-            width: math.min(scale.rem(38), scale.size.width * 0.48),
+            left: pgx + scale.rem(0.125),
+            bottom: scale.rem(11.5),
+            width: math.min(scale.rem(38), scale.size.width * 0.56),
             child: AnimatedOpacity(
               opacity: visible ? 1.0 : 0.0,
               duration: const Duration(milliseconds: 450),
@@ -347,145 +274,17 @@ class EvPauseOverlay extends StatelessWidget {
                 key: const Key('ev_player_pause_card'),
                 duration: const Duration(milliseconds: 450),
                 curve: const Cubic(0.2, 0.8, 0.2, 1.0),
-                transform: Matrix4.translationValues(0.0, visible ? 0.0 : scale.rem(2.0), 0.0),
+                transform: Matrix4.translationValues(
+                  0.0,
+                  visible ? 0.0 : scale.rem(2.0),
+                  0.0,
+                ),
                 child: card,
               ),
             ),
           ),
         ],
       ),
-    );
-  }
-}
-
-class _PauseActionButton extends StatefulWidget {
-  const _PauseActionButton({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.active,
-    required this.busy,
-    required this.pal,
-    this.onTap,
-  });
-
-  final EvIconData icon;
-  final String label;
-  final bool active, busy;
-  final EvPanelPalette pal;
-  final VoidCallback? onTap;
-
-  @override
-  State<_PauseActionButton> createState() => _PauseActionButtonState();
-}
-
-class _PauseActionButtonState extends State<_PauseActionButton>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _popCtrl;
-  bool _down = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _popCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 420));
-  }
-
-  @override
-  void didUpdateWidget(_PauseActionButton old) {
-    super.didUpdateWidget(old);
-    if (widget.active && !old.active) {
-      _popCtrl.forward(from: 0);
-    }
-  }
-
-  @override
-  void dispose() {
-    _popCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = EvTheme.of(context), s = EvScale.of(context);
-    final enabled = widget.onTap != null && !widget.busy;
-    final radius = BorderRadius.circular(999);
-
-    return EvInteractive(
-      enabled: enabled,
-      toggled: widget.active,
-      label: widget.label,
-      onTap: widget.onTap,
-      builder: (_, hov, foc) {
-        final Color bg;
-        final Color fg;
-        Color? borderColor;
-        if (widget.active) {
-          bg = const Color(0xEBFFFFFF);
-          fg = const Color(0xFF0B0B0D);
-        } else {
-          bg = hov
-              ? const Color.fromRGBO(255, 255, 255, 0.22)
-              : const Color.fromRGBO(255, 255, 255, 0.11);
-          fg = const Color(0xF2FFFFFF);
-          borderColor = const Color.fromRGBO(255, 255, 255, 0.20);
-        }
-        return Listener(
-          onPointerDown: enabled ? (_) => setState(() => _down = true) : null,
-          onPointerUp: (_) => setState(() => _down = false),
-          onPointerCancel: (_) => setState(() => _down = false),
-          child: Opacity(
-            opacity: widget.busy ? 0.6 : 1.0,
-            child: AnimatedScale(
-              scale: _down ? 0.92 : 1.0,
-              duration: const Duration(milliseconds: 250),
-              curve: EvCurves.spring,
-              child: AnimatedContainer(
-                duration: EvDurations.fast,
-                height: s.rem(1.875),
-                padding: EdgeInsets.symmetric(horizontal: s.rem(0.75)),
-                decoration: BoxDecoration(
-                  color: bg,
-                  borderRadius: radius,
-                  border: foc
-                      ? Border.all(color: t.focusColor, width: 1.5)
-                      : (borderColor != null ? Border.all(color: borderColor, width: 1) : null),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: s.rem(0.35),
-                  children: [
-                    AnimatedBuilder(
-                      animation: _popCtrl,
-                      builder: (_, child) {
-                        final v = _popCtrl.value;
-                        final scale = v == 0 || v == 1
-                            ? 1.0
-                            : (v < 0.55
-                                ? 0.6 + (1.28 - 0.6) * (v / 0.55)
-                                : 1.28 - 0.28 * ((v - 0.55) / 0.45));
-                        return Transform.scale(scale: scale, child: child);
-                      },
-                      child: EvIcon(
-                        widget.icon,
-                        size: s.rem(0.875),
-                        color: fg,
-                        active: widget.active,
-                        forcePaper: false,
-                      ),
-                    ),
-                    Text(
-                      widget.label,
-                      maxLines: 1,
-                      softWrap: false,
-                      style: t.bodyStyle(s.rem(0.75), fontWeight: FontWeight.w600, color: fg),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
     );
   }
 }

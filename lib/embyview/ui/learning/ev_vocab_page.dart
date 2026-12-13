@@ -461,53 +461,65 @@ class _EvVocabPageState extends State<EvVocabPage> {
   }
 
   Widget _buildPlayerSafeTopBar(EvTheme t, EvScale s) {
+    final noBlur = widget.inPlayer && s.isBig;
+    final bar = Container(
+      height: s.rem(4.5),
+      padding: EdgeInsets.fromLTRB(s.rem(5.75), 0, s.gutter, 0),
+      decoration: BoxDecoration(
+        color: noBlur ? const Color(0xF5141418) : null,
+        gradient: noBlur
+            ? null
+            : LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: const [0.0, 0.72, 1.0],
+                colors: [
+                  t.bg.withValues(alpha: t.isPaper ? 0.90 : 0.84),
+                  t.bg.withValues(alpha: t.isPaper ? 0.78 : 0.66),
+                  t.bg.withValues(alpha: 0.0),
+                ],
+              ),
+        border: Border(bottom: BorderSide(color: t.line)),
+      ),
+      child: Row(
+        children: [
+          EvButton.ghost(
+            key: const Key('ev_player_vocab_back'),
+            small: true,
+            glass: !noBlur,
+            icon: EvIcons.left,
+            label: '返回播放',
+            onPressed: widget.onBackToPlayer,
+          ),
+          if (widget.playingContextLabel?.isNotEmpty == true) ...[
+            SizedBox(width: s.rem(0.875)),
+            Expanded(
+              child: Text(
+                widget.playingContextLabel!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t
+                    .bodyStyle(s.font(0.875), color: t.ink3)
+                    .copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+    if (noBlur) {
+      return KeyedSubtree(
+        key: const Key('ev_vocab_player_topbar'),
+        child: bar,
+      );
+    }
     return ClipRect(
       key: const Key('ev_vocab_player_topbar'),
       child: BackdropFilter(
         filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-        child: Container(
-          height: s.rem(4.5),
-          padding: EdgeInsets.fromLTRB(s.rem(5.75), 0, s.gutter, 0),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              stops: const [0.0, 0.72, 1.0],
-              colors: [
-                t.bg.withValues(alpha: t.isPaper ? 0.90 : 0.84),
-                t.bg.withValues(alpha: t.isPaper ? 0.78 : 0.66),
-                t.bg.withValues(alpha: 0.0),
-              ],
-            ),
-            border: Border(bottom: BorderSide(color: t.line)),
-          ),
-          child: Row(
-            children: [
-              EvButton.ghost(
-                key: const Key('ev_player_vocab_back'),
-                small: true,
-                icon: EvIcons.left,
-                label: '返回播放',
-                onPressed: widget.onBackToPlayer,
-              ),
-              if (widget.playingContextLabel?.isNotEmpty == true) ...[
-                SizedBox(width: s.rem(0.875)),
-                Expanded(
-                  child: Text(
-                    widget.playingContextLabel!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t
-                        .bodyStyle(s.font(0.875), color: t.ink3)
-                        .copyWith(
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
+        child: bar,
       ),
     );
   }
@@ -544,6 +556,7 @@ class _EvVocabPageState extends State<EvVocabPage> {
             EvButton.ghost(
               key: const Key('ev_vocab_export_anki'),
               small: true,
+              glass: !(widget.inPlayer && s.isBig),
               icon: EvIcons.download,
               label: '导出 Anki',
               onPressed: () =>
@@ -900,6 +913,7 @@ class _EvVocabPageState extends State<EvVocabPage> {
                   key: Key('ev_vocab_speak_${e.id}'),
                   small: true,
                   round: true,
+                  glass: !(widget.inPlayer && s.isBig),
                   tooltip: '发音',
                   onPressed: () =>
                       unawaited(service?.speak(e.word) ?? Future.value()),
@@ -972,6 +986,7 @@ class _EvVocabPageState extends State<EvVocabPage> {
                   key: Key('ev_vocab_delete_${e.id}'),
                   small: true,
                   round: true,
+                  glass: !(widget.inPlayer && s.isBig),
                   tooltip: '删除',
                   onPressed: () => setState(() => _confirmDeleteId = e.id),
                   child: EvIcon(EvIcons.x, size: s.rem(0.875), color: t.ink3),
@@ -1089,6 +1104,7 @@ class _EvVocabPageState extends State<EvVocabPage> {
                     EvButton.ghost(
                       key: Key('ev_vocab_expand_${e.id}'),
                       small: true,
+                      glass: !(widget.inPlayer && s.isBig),
                       label: expanded ? '收起' : '更多讲解',
                       onPressed: () => setState(() {
                         if (!_expandedIds.remove(e.id)) _expandedIds.add(e.id);
@@ -1098,6 +1114,7 @@ class _EvVocabPageState extends State<EvVocabPage> {
                     EvButton.ghost(
                       key: Key('ev_vocab_complete_${e.id}'),
                       small: true,
+                      glass: !(widget.inPlayer && s.isBig),
                       icon: EvIcons.spark,
                       label: enriching ? '补全中…' : '补全讲解',
                       onPressed: enriching ? null : () => unawaited(_completeEntry(e)),
@@ -1124,6 +1141,7 @@ class _EvVocabPageState extends State<EvVocabPage> {
               EvButton.ghost(
                 key: Key('ev_vocab_jump_${e.id}'),
                 small: true,
+                glass: !(widget.inPlayer && s.isBig),
                 icon: EvIcons.play,
                 label: '回看',
                 onPressed: () => _jumpToClip(e),
@@ -1134,11 +1152,11 @@ class _EvVocabPageState extends State<EvVocabPage> {
       ),
     );
 
-    if (t.isPaper) {
+    if (t.isPaper || (widget.inPlayer && s.isBig)) {
       return Container(
         key: Key('ev_vocab_card_${e.id}'),
         decoration: BoxDecoration(
-          color: const Color(0xFFFFFFFF),
+          color: t.isPaper ? const Color(0xFFFFFFFF) : const Color(0xF51A1A1F),
           borderRadius: cardRadius,
           border: Border.all(color: t.line),
           boxShadow: t.cardShadow,
@@ -1185,10 +1203,10 @@ class _EvVocabPageState extends State<EvVocabPage> {
       ),
     );
     final r = BorderRadius.circular(s.rem(1.25));
-    if (t.isPaper) {
+    if (t.isPaper || (widget.inPlayer && s.isBig)) {
       return Container(
         decoration: BoxDecoration(
-          color: const Color(0xFFFFFFFF),
+          color: t.isPaper ? const Color(0xFFFFFFFF) : const Color(0xF51A1A1F),
           borderRadius: r,
           border: Border.all(color: t.line),
           boxShadow: t.cardShadow,

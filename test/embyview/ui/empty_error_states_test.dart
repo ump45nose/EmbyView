@@ -277,12 +277,12 @@ void main() {
           findsOneWidget,
         );
 
-        // Top bar hides all zone tabs, leaving only Home and Search (+ avatar).
+        // Left rail hides all zone items, leaving Home, Search, Favorites, Downloads, Avatar.
         expect(shell.hasVisibleLibraries, isFalse);
-        expect(find.byKey(const Key('ev_topbar_tab_home')), findsOneWidget);
-        expect(find.byKey(const Key('ev_topbar_tab_search')), findsOneWidget);
-        expect(find.byKey(const Key('ev_topbar_tab_anime')), findsNothing);
-        expect(find.byKey(const Key('ev_topbar_tab_movie')), findsNothing);
+        expect(find.byKey(const Key('ev_rail_row_home')), findsOneWidget);
+        expect(find.byKey(const Key('ev_rail_row_search')), findsOneWidget);
+        expect(find.byKey(const Key('ev_rail_row_zone_anime')), findsNothing);
+        expect(find.byKey(const Key('ev_rail_row_zone_movie')), findsNothing);
         expect(find.byKey(const Key('ev_topbar_avatar')), findsOneWidget);
 
         // Tapping "切换用户" opens the user picker.
@@ -300,8 +300,8 @@ void main() {
         expect(shell.hasVisibleLibraries, isTrue);
         expect(find.byKey(const Key('ev_home_empty')), findsNothing);
         expect(find.byKey(const Key('ev_home_sections')), findsOneWidget);
-        expect(find.byKey(const Key('ev_topbar_tab_anime')), findsOneWidget);
-        expect(find.byKey(const Key('ev_topbar_tab_movie')), findsOneWidget);
+        expect(find.byKey(const Key('ev_rail_row_zone_anime')), findsOneWidget);
+        expect(find.byKey(const Key('ev_rail_row_zone_movie')), findsOneWidget);
         expect(searchCalls, 0);
       });
     }

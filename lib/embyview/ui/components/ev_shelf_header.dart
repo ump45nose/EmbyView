@@ -171,7 +171,7 @@ class _EvShelfMoreButton extends StatelessWidget {
             ? focus.fg
             : (hovered ? t.ink : t.ink3);
         return Container(
-          height: s.rem(s.isBig ? 1.75 : 2.0),
+          height: s.tapHeight(s.isBig ? 1.75 : 2.0),
           padding: EdgeInsets.symmetric(horizontal: s.rem(0.75)),
           alignment: Alignment.center,
           decoration: BoxDecoration(

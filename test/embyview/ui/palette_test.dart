@@ -480,27 +480,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(h.prefs.current.theme, ThemeMode.cinema);
 
-    // 2. Navigation style cycle: icon -> iconAndText -> text -> icon
-    ctrl.open();
-    await tester.pumpAndSettle();
-    expect(find.text('导航样式改为「图标 + 文字」'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey<String>('ev_palette_item_cmd_nav')));
-    await tester.pumpAndSettle();
-    expect(h.prefs.current.navigation, NavigationStyle.iconAndText);
-
-    ctrl.open();
-    await tester.pumpAndSettle();
-    expect(find.text('导航样式改为「文字」'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey<String>('ev_palette_item_cmd_nav')));
-    await tester.pumpAndSettle();
-    expect(h.prefs.current.navigation, NavigationStyle.text);
-
-    ctrl.open();
-    await tester.pumpAndSettle();
-    expect(find.text('导航样式改为「图标」'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey<String>('ev_palette_item_cmd_nav')));
-    await tester.pumpAndSettle();
-    expect(h.prefs.current.navigation, NavigationStyle.icon);
+    // 2. Navigation style command removed in A2 (replaced by left rail)
+    expect(find.byKey(const ValueKey<String>('ev_palette_item_cmd_nav')), findsNothing);
 
     // 3. Add zone (shell.onManageZones fallback)
     await openAndTap('cmd_add_zone');
