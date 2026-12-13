@@ -247,8 +247,9 @@ class _StartupScreenState extends State<StartupScreen>
             ? serverRepo.getServer(targetServerId)
             : null;
         if ((PlatformDetection.isMacOS && !isEmbyViewPhone) ||
+            isEmbyViewAndroidTv ||
             (isEmbyViewPhone && embyViewPhoneRegistration.phoneLogin != null) ||
-            (isEmbyViewTv && embyViewTvRegistration.tvLogin != null)) {
+            (isEmbyViewLegacyTv && embyViewTvRegistration.tvLogin != null)) {
           if (targetServer != null &&
               targetServer.serverType != ServerType.emby) {
             context.go('${Destinations.server}?serverId=$targetServerId');
