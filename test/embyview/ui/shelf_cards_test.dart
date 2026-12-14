@@ -225,7 +225,7 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        // 1. Fits completely -> no scrollbar rendered.
+        // 1. Fits completely -> no header slider rendered.
         final fitController = ScrollController();
         addTearDown(fitController.dispose);
         await tester.pumpWidget(
@@ -240,23 +240,48 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('ev_shelf_scrollbar_track')), findsNothing);
+        expect(find.byKey(const ValueKey('ev_shelf_header_slider')), findsNothing);
 
-        // 2. Overflows -> hidden at rest, appears on hover and scroll, click & drag move offset.
-        final controller = ScrollController();
-        addTearDown(controller.dispose);
+        // 2. Overflows -> EvShelf shows position slider in EvShelfHeader (no bottom scrollbar).
+        final shelfCtrl = ScrollController();
+        addTearDown(shelfCtrl.dispose);
         final many = List.generate(12, (i) => _card('m$i', title: '大片 $i'));
         await tester.pumpWidget(
           _harness(
             size: size,
             child: EvShelf(
               title: '热门电影',
-              badge: '12 部',
-              moreLabel: '看看这 12 部',
               onMoreTap: () {},
               items: many,
               style: EvCardStyle.landscape,
-              controller: controller,
+              controller: shelfCtrl,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('ev_shelf_header_slider')), findsOneWidget);
+        expect(find.byKey(const ValueKey('ev_shelf_scrollbar_opacity')), findsNothing);
+
+        // 3. Standalone EvShelfScrollbar (used by detail/collection rows) still supports hover, scroll, click & drag.
+        final controller = ScrollController();
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(
+          _harness(
+            size: size,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  height: 120,
+                  child: ListView.builder(
+                    controller: controller,
+                    scrollDirection: Axis.horizontal,
+                    itemCount: 12,
+                    itemBuilder: (_, i) => SizedBox(width: 240, child: Text('Item $i')),
+                  ),
+                ),
+                EvShelfScrollbar(controller: controller),
+              ],
             ),
           ),
         );
@@ -268,7 +293,6 @@ void main() {
         expect(opacityFinder, findsOneWidget);
         expect(tester.widget<AnimatedOpacity>(opacityFinder).opacity, 0.0);
 
-        // Scroll programmatically -> scrollbar shows transiently, then fades out after 900ms.
         controller.jumpTo(120);
         await tester.pump();
         expect(tester.widget<AnimatedOpacity>(opacityFinder).opacity, 1.0);
@@ -276,15 +300,13 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.widget<AnimatedOpacity>(opacityFinder).opacity, 0.0);
 
-        // Hover shelf -> scrollbar becomes visible.
         final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
         await mouse.addPointer(location: Offset.zero);
         addTearDown(mouse.removePointer);
-        await mouse.moveTo(tester.getCenter(find.byType(EvShelf)));
+        await mouse.moveTo(tester.getCenter(find.byKey(const ValueKey('ev_shelf_scrollbar_track'))));
         await tester.pumpAndSettle();
         expect(tester.widget<AnimatedOpacity>(opacityFinder).opacity, 1.0);
 
-        // Click near right end of scrollbar track -> scrolls further right.
         final trackRect = tester.getRect(
           find.byKey(const ValueKey('ev_shelf_scrollbar_track')),
         );
@@ -295,7 +317,6 @@ void main() {
         await tester.pumpAndSettle();
         expect(controller.offset, greaterThan(beforeClick));
 
-        // Drag thumb left -> scrolls back toward start.
         final thumbFinder = find.byKey(
           const ValueKey('ev_shelf_scrollbar_thumb'),
         );
@@ -407,7 +428,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('第 9 集 · 剩 9 分钟'), findsOneWidget);
+        expect(find.text('剩 9 分钟'), findsOneWidget);
         expect(find.text('剩 1 小时 25 分'), findsOneWidget);
 
         final progressBoxes = tester
@@ -818,29 +839,13 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.descendant(of: cardFinder, matching: find.byType(AnimatedContainer)), findsNothing);
 
-        // EvShelf "more" button renders arrow icon only (no text label on screen),
-        // keeps Semantics + Tooltip, and activates on Enter/Space.
-        expect(find.text('查看全部'), findsNothing);
+        // EvShelf "more" button renders always-visible 「查看全部」 via EvShelfHeader
+        // and activates on Enter/Space.
         final moreFinder = find.byKey(const ValueKey('ev_shelf_more'));
         expect(moreFinder, findsOneWidget);
-        expect(
-          find.descendant(of: moreFinder, matching: find.byType(EvIcon)),
-          findsOneWidget,
-        );
-        expect(
-          tester.widget<EvIcon>(find.descendant(of: moreFinder, matching: find.byType(EvIcon))).icon,
-          EvIcons.right,
-        );
-        expect(
-          tester.widget<Semantics>(moreFinder).properties.label,
-          '查看全部',
-        );
-        expect(
-          tester.widget<Tooltip>(find.descendant(of: moreFinder, matching: find.byType(Tooltip))).message,
-          '查看全部',
-        );
+        expect(find.descendant(of: moreFinder, matching: find.text('查看全部')), findsOneWidget);
         Focus.of(
-          tester.element(find.descendant(of: moreFinder, matching: find.byType(EvIcon))),
+          tester.element(find.descendant(of: moreFinder, matching: find.text('查看全部'))),
         ).requestFocus();
         await tester.pump();
         await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);

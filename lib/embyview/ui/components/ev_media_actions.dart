@@ -33,6 +33,7 @@ class EvMediaActions extends StatefulWidget {
     this.onLeftAtStart,
     this.onImage,
     this.playFocusNode,
+    this.playButtonKey,
   });
 
   final double progress;
@@ -52,6 +53,7 @@ class EvMediaActions extends StatefulWidget {
   final VoidCallback? onLeftAtStart;
   final bool? onImage;
   final FocusNode? playFocusNode;
+  final Key? playButtonKey;
 
   @override
   State<EvMediaActions> createState() => _EvMediaActionsState();
@@ -138,6 +140,7 @@ class _EvMediaActionsState extends State<EvMediaActions> {
         mainAxisSize: MainAxisSize.min,
         children: [
           EvPlayButton(
+            key: widget.playButtonKey,
             progress: widget.progress,
             tooltip: widget.playTooltip,
             focusNode: _playNode,

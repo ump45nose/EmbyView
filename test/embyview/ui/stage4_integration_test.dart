@@ -834,12 +834,11 @@ void main() {
       // Left rail immediately shows new custom zone item
       expect(find.byKey(Key('ev_rail_row_zone_${createdZone.id}')), findsOneWidget);
 
-      // Return to Home -> Home zone strip shows "杜比视界"
+      // Return to Home -> left rail shows new custom zone
       await tester.tap(find.byKey(const Key('ev_topbar_back')));
       await _pumpFrames(tester, 250);
       expect(find.byType(EvHomePage), findsOneWidget);
       expect(find.byKey(Key('ev_rail_row_zone_${createdZone.id}')), findsOneWidget);
-      expect(find.text('杜比视界'), findsWidgets);
 
       // Click new custom zone in left rail -> enters EvZonePage and loads custom zone content
       await tester.tap(find.byKey(Key('ev_rail_row_zone_${createdZone.id}')));

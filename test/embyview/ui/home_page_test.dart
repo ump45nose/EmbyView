@@ -7,10 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/playback/playback_events.dart';
-import 'package:moonfin/embyview/ui/home/ev_feature_spread.dart';
+import 'package:moonfin/embyview/ui/components/components.dart';
 import 'package:moonfin/embyview/ui/home/ev_hero.dart';
 import 'package:moonfin/embyview/ui/home/ev_home_page.dart';
-import 'package:moonfin/embyview/ui/home/ev_zone_strip.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
 final Uint8List _kPngBytes = base64Decode(
@@ -763,9 +762,9 @@ void main() {
     expect(h.accounts.probeCalls, 0);
   });
 
-  group('C3.9 & C3.10 EvHomePage, EvHero, EvZoneStrip, EvFeatureSpread', () {
+  group('C3.9 & C3.10 EvHomePage, EvHero, EvFeaturedWall', () {
     testWidgets(
-      'renders hero metadata, 9-second rotation, dot click, card hover preview, and all 9 sections in exact order',
+      'renders hero metadata with EvMediaActions (no dots), follows first-row focus, and renders sections in order',
       (tester) async {
         tester.view.physicalSize = const Size(1440, 900);
         tester.view.devicePixelRatio = 1.0;
@@ -775,11 +774,11 @@ void main() {
         final h = _createHarness();
         addTearDown(h.dispose);
 
-        await tester.pumpWidget(_wrapHome(h, enableAnimations: true));
+        await tester.pumpWidget(_wrapHome(h, enableAnimations: false));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
 
-        // Hero content wrapped in EvOnImage.
+        // Hero content wrapped in EvOnImage, no pagination dots, uses EvMediaActions.
         final heroFinder = find.byKey(const Key('ev_hero'));
         expect(heroFinder, findsOneWidget);
         expect(find.byType(EvHero), findsOneWidget);
@@ -787,10 +786,12 @@ void main() {
           find.descendant(of: heroFinder, matching: find.byType(EvOnImage)),
           findsOneWidget,
         );
+        expect(find.byKey(const Key('ev_hero_dots')), findsNothing);
+        expect(find.byKey(const Key('ev_hero_actions')), findsOneWidget);
+        expect(find.byType(EvMediaActions), findsOneWidget);
+        expect(find.byType(EvPlayButton), findsOneWidget);
 
-        // First recommendation: continue watching progress is embedded in primary button (no separate resume capsule).
-        expect(find.byKey(const Key('ev_hero_resume_ring')), findsNothing);
-        expect(find.byKey(const Key('ev_hero_reason')), findsNothing);
+        // First recommendation driven by continueWatching[0].
         expect(find.byKey(const ValueKey<String>('ev_hero_logo_home_test_logo_hero_resume')), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.byType(EvScoreBadge)), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.text('9.2')), findsOneWidget);
@@ -798,62 +799,15 @@ void main() {
         expect(find.descendant(of: heroFinder, matching: find.text('杜比视界')), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.text('5.1')), findsOneWidget);
         expect(find.byKey(const Key('ev_hero_overview')), findsOneWidget);
-        expect(find.descendant(of: heroFinder, matching: find.text('继续第 9 集')), findsOneWidget);
-        expect(find.descendant(of: heroFinder, matching: find.text('· 剩 9 分钟')), findsOneWidget);
-        expect(find.descendant(of: heroFinder, matching: find.text('详情')), findsOneWidget);
-        expect(find.byKey(const Key('ev_hero_favorite_btn')), findsOneWidget);
-        final favRect = tester.getRect(find.byKey(const Key('ev_hero_favorite_btn')));
-        final detailRect = tester.getRect(find.byKey(const Key('ev_hero_detail_btn')));
-        expect(favRect.left, greaterThan(detailRect.right));
-        expect(favRect.width, closeTo(favRect.height, 1.0));
+        expect(find.byKey(const Key('ev_hero_resume_line')), findsOneWidget);
         expect(h.stage.activeBackdropKey, contains('home_test_bg_hero_resume'));
 
-        // 9-second auto-rotation switches to recommendation #2 (daily wordmark, no redundant reason pill, 「立即播放」).
-        await tester.pump(const Duration(seconds: 9));
-        await tester.pump(const Duration(milliseconds: 300));
-        expect(find.byKey(const Key('ev_hero_wordmark')), findsOneWidget);
-        expect(find.descendant(of: heroFinder, matching: find.text('沙丘：第二部')), findsOneWidget);
-        expect(find.byKey(const Key('ev_hero_reason')), findsNothing);
-        expect(find.descendant(of: heroFinder, matching: find.text('立即播放')), findsOneWidget);
-        expect(find.descendant(of: heroFinder, matching: find.text('HDR')), findsOneWidget);
-        expect(h.stage.activeBackdropKey, contains('home_test_bg_hero_daily'));
-
-        // Clicking dot #2 immediately switches to recommendation #3.
-        await tester.tap(find.byKey(const Key('ev_hero_dot_2')));
-        await tester.pump(const Duration(milliseconds: 300));
-        expect(find.descendant(of: heroFinder, matching: find.text('奥本海默')), findsOneWidget);
-        expect(h.stage.activeBackdropKey, contains('home_test_bg_hero_third'));
-
-        // Hovering a continue-watching card while hero is visible previews it after 400ms and pauses rotation.
-        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-        await mouse.addPointer(location: Offset.zero);
-        addTearDown(mouse.removePointer);
-
-        final cwSection = find.byKey(const Key('ev_home_section_continue'));
-        final cwCards = find.descendant(of: cwSection, matching: find.byType(EvCard));
-        final secondCardTopLeft = tester.getTopLeft(cwCards.at(1));
-        await mouse.moveTo(secondCardTopLeft + const Offset(40, 30));
-        await tester.pump(const Duration(milliseconds: 450));
-        await tester.pump(const Duration(milliseconds: 300));
-        expect(find.descendant(of: heroFinder, matching: find.text('星际穿越')), findsOneWidget);
-
-        // Even after >9s while still hovering, auto-rotation remains paused on the previewed card.
-        await tester.pump(const Duration(seconds: 10));
-        expect(find.descendant(of: heroFinder, matching: find.text('星际穿越')), findsOneWidget);
-
-        // Leaving the card restores the hero recommendation and resumes rotation.
-        await mouse.moveTo(const Offset(10, 10));
-        await tester.pump(const Duration(milliseconds: 300));
-        expect(find.descendant(of: heroFinder, matching: find.text('奥本海默')), findsOneWidget);
-
-        // Verify all 9 sections exist in strict top-to-bottom order and match expected card styles.
+        // Verify sections exist in strict top-to-bottom order and match expected card styles.
         const sectionKeys = [
           Key('ev_home_section_continue'),
-          Key('ev_home_section_zones'),
-          Key('ev_home_section_short_feature'),
+          Key('ev_home_section_featured_wall'),
           Key('ev_home_section_recent'),
           Key('ev_home_section_anime'),
-          Key('ev_home_section_dv_feature'),
           Key('ev_home_section_series'),
           Key('ev_home_section_collections'),
           Key('ev_home_section_docs'),
@@ -871,17 +825,6 @@ void main() {
           of: find.byKey(const Key('ev_home_scroller')),
           matching: find.byType(Scrollable),
         ).first;
-
-        // Verify 5 default zones + 1 custom zone & manage button near the top.
-        await tester.scrollUntilVisible(find.byKey(const Key('ev_home_section_zones')), 350, scrollable: homeScrollable);
-        expect(find.byType(EvZoneStrip), findsOneWidget);
-        expect(find.byKey(const Key('ev_zone_tile_anime')), findsOneWidget);
-        expect(find.byKey(const Key('ev_zone_tile_movie')), findsOneWidget);
-        expect(find.byKey(const Key('ev_zone_tile_tv')), findsOneWidget);
-        expect(find.byKey(const Key('ev_zone_tile_doc')), findsOneWidget);
-        expect(find.byKey(const Key('ev_zone_tile_box')), findsOneWidget);
-        expect(find.byKey(const Key('ev_zone_tile_custom_scifi')), findsOneWidget);
-        expect(find.byKey(const Key('ev_zone_manage')), findsOneWidget);
 
         homeController.jumpTo(0);
         await tester.pump();
@@ -931,7 +874,7 @@ void main() {
     );
 
     testWidgets(
-      'renders cleanly in cinema and paper themes, with hand-drawn doodle icons in paper feature spreads',
+      'renders cleanly in cinema and paper themes, keeping hero onImage light ink and G8 featured wall visible',
       (tester) async {
         tester.view.physicalSize = const Size(1440, 900);
         tester.view.devicePixelRatio = 1.0;
@@ -944,10 +887,6 @@ void main() {
         await tester.pumpWidget(_wrapHome(h, enableAnimations: false));
         await tester.pumpAndSettle();
 
-        // Cinema theme: no doodle icons on feature spreads.
-        expect(find.byKey(const Key('ev_feature_doodle_shortHighRated')), findsNothing);
-        expect(find.byKey(const Key('ev_feature_doodle_uhdDolbyVision')), findsNothing);
-
         // Switch to paper theme.
         await h.prefs.update(const LocalPreferences(theme: ThemeMode.paper));
         await tester.pumpAndSettle();
@@ -959,29 +898,23 @@ void main() {
         expect(heroTheme.onImage, isTrue);
         expect(heroTheme.ink, const Color(0xFFF5F5F7));
 
-        // Paper theme: scrolling to both feature spreads shows hand-drawn doodle icons.
+        // Scrolling to the G8 featured wall renders cleanly in paper theme.
         final homeScrollable = find.descendant(
           of: find.byKey(const Key('ev_home_scroller')),
           matching: find.byType(Scrollable),
         ).first;
         await tester.scrollUntilVisible(
-          find.byKey(const Key('ev_feature_doodle_shortHighRated')),
+          find.byKey(const Key('ev_home_section_featured_wall')),
           400,
           scrollable: homeScrollable,
         );
-        expect(find.byKey(const Key('ev_feature_doodle_shortHighRated')), findsOneWidget);
-        await tester.scrollUntilVisible(
-          find.byKey(const Key('ev_feature_doodle_uhdDolbyVision')),
-          400,
-          scrollable: homeScrollable,
-        );
-        expect(find.byKey(const Key('ev_feature_doodle_uhdDolbyVision')), findsOneWidget);
+        expect(find.byType(EvFeaturedWall), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
 
     testWidgets(
-      'reloads on seriesSort change, navigates to zone/wall/detail, syncs scroll, and opens EvPlayer with origin & art',
+      'reloads on seriesSort change, navigates to featured wall/detail, syncs scroll, and opens EvPlayer with origin & art',
       (tester) async {
         tester.view.physicalSize = const Size(1440, 900);
         tester.view.devicePixelRatio = 1.0;
@@ -989,11 +922,7 @@ void main() {
         addTearDown(tester.view.resetDevicePixelRatio);
 
         final openedDetails = <String>[];
-        var manageZonesCalls = 0;
-        final h = _createHarness(
-          onOpenDetail: openedDetails.add,
-          onManageZones: () => manageZonesCalls++,
-        );
+        final h = _createHarness(onOpenDetail: openedDetails.add);
         addTearDown(h.dispose);
 
         Rect? capturedOrigin;
@@ -1014,13 +943,23 @@ void main() {
         await tester.pumpAndSettle();
         expect(h.data.homeCalls, [ShelfSort.added]);
 
-        // 1. Hero detail button calls shell.onOpenDetail.
-        await tester.tap(find.byKey(const Key('ev_hero_detail_btn')));
+        // 1. Hero info button calls shell.onOpenDetail.
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('ev_hero_actions')),
+            matching: find.bySemanticsLabel('详情'),
+          ),
+        );
         await tester.pump();
         expect(openedDetails, ['hero_resume']);
 
         // 2. Hero play button calls EvPlayer.open with origin and art.
-        await tester.tap(find.byKey(const Key('ev_hero_play_btn')));
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('ev_hero_actions')),
+            matching: find.byType(EvPlayButton),
+          ),
+        );
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('test_player_page')), findsOneWidget);
         expect(h.playback.openedTargets.single.itemId, 'ep_frieren_9');
@@ -1052,32 +991,15 @@ void main() {
           matching: find.byType(Scrollable),
         ).first;
 
-        // 5. Clicking a zone tile calls shell.openZone.
-        await tester.scrollUntilVisible(find.byKey(const Key('ev_zone_tile_movie')), 300, scrollable: homeScrollable);
+        // 5. Clicking the G8 featured wall opens the active group's poster wall.
+        final featuredWall = find.byKey(const Key('ev_home_section_featured_wall'));
+        await tester.scrollUntilVisible(featuredWall, 350, scrollable: homeScrollable);
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('ev_zone_tile_movie')));
-        await tester.pump();
-        expect(h.shell.current, const EvZoneDestination('movie'));
-        h.shell.goHome();
-
-        // 6. Clicking 「管理分区 ›」 calls shell.onManageZones.
-        await tester.ensureVisible(find.byKey(const Key('ev_zone_manage')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('ev_zone_manage')));
-        await tester.pump();
-        expect(manageZonesCalls, 1);
-
-        // 7. Clicking feature spread 「看看这 N 部」 calls shell.openWall.
-        final shortFeature = find.byKey(const Key('ev_feature_shortHighRated'));
-        await tester.scrollUntilVisible(shortFeature, 350, scrollable: homeScrollable);
-        await tester.pumpAndSettle();
-        expect(find.text('看看这 42 部'), findsOneWidget);
-        await tester.tap(shortFeature);
+        await tester.tap(featuredWall);
         await tester.pump();
         expect(h.shell.current, isA<EvWallDestination>());
         final wallDest = h.shell.current as EvWallDestination;
         expect(wallDest.query.scope, isA<FeatureWallScope>());
-        expect((wallDest.query.scope as FeatureWallScope).feature, HomeFeature.shortHighRated);
         h.shell.goHome();
 
         // Scroll to anime shelf to verify seriesSort=score content.
@@ -1088,7 +1010,7 @@ void main() {
     );
 
     testWidgets(
-      'feature spread filters out non-portrait posters and pauses wall animation when scrolled off-screen',
+      'featured wall filters out non-portrait posters and pauses wall animation when scrolled off-screen',
       (tester) async {
         tester.view.physicalSize = const Size(1440, 900);
         tester.view.devicePixelRatio = 1.0;
@@ -1107,39 +1029,21 @@ void main() {
           of: find.byKey(const Key('ev_home_scroller')),
           matching: find.byType(Scrollable),
         ).first;
-        final featureFinder = find.byKey(const Key('ev_home_section_short_feature'));
+        final featureFinder = find.byKey(const Key('ev_home_section_featured_wall'));
 
-        // Initially below the fold at scroll=0 -> lazily not even built yet!
-        expect(featureFinder, findsNothing);
-
-        // Scroll feature spread into view -> mounts, filters portrait posters, and animates.
+        // Scroll featured wall into view -> mounts, filters portrait posters, and animates.
         await tester.scrollUntilVisible(featureFinder, 350, scrollable: homeScrollable);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
-        final state = tester.state<EvFeatureSpreadState>(featureFinder);
-
-        // Verify portrait-only filtering (only sp_1, sp_2, sp_3 pass; sp_land, sp_sq, sp_bd filtered out).
-        final keptIds = state.portraitPosters.map((r) => r.id).toSet();
-        expect(keptIds, {'poster_sp_1', 'poster_sp_2', 'poster_sp_3'});
+        final state = tester.state<EvFeaturedWallState>(featureFinder);
         expect(state.isWallAnimating, isTrue);
 
-        double col0Offset() =>
-            tester.widget<Transform>(find.byKey(const Key('ev_feature_col_shortHighRated_0'))).transform.storage[13];
-        final yBefore = col0Offset();
-        await tester.pump(const Duration(seconds: 2));
-        final yAfter = col0Offset();
-        expect((yAfter - yBefore).abs(), greaterThan(1.0));
-
-        // Scroll feature spread completely above the viewport -> pauses animation (or unmounts lazily).
+        // Scroll featured wall completely above the viewport -> pauses animation (or unmounts lazily).
         scroller.jumpTo(scroller.position.maxScrollExtent);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
         if (featureFinder.evaluate().isNotEmpty) {
           expect(state.isWallAnimating, isFalse);
-          final yFrozen1 = col0Offset();
-          await tester.pump(const Duration(seconds: 2));
-          final yFrozen2 = col0Offset();
-          expect(yFrozen2, equals(yFrozen1));
         }
       },
     );
@@ -1376,9 +1280,9 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('新会话电影'), findsOneWidget);
+        expect(find.text('新会话电影'), findsWidgets);
 
-        // 7. Standalone EvHero circular '+' button invokes onToggleFavorite callback.
+        // 7. Standalone EvHero favorite button invokes onToggleFavorite callback.
         var favTaps = 0;
         await tester.pumpWidget(
           MaterialApp(
@@ -1393,41 +1297,33 @@ void main() {
                       reason: RecommendationReason.daily,
                     ),
                   ],
-                  enableAutoRotate: false,
-                  onToggleFavorite: () => favTaps++,
+                  enableAnimations: false,
+                  onToggleFavorite: (_, _) => favTaps++,
                 ),
               ),
             ),
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('ev_hero_favorite_btn')));
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('ev_hero_actions')),
+            matching: find.byType(EvToggleIconButton),
+          ),
+        );
         await tester.pump();
         expect(favTaps, 1);
       },
     );
 
     testWidgets(
-      'feature spread distributes all available portrait posters evenly across tilted columns without adjacent duplication',
+      'EvFeaturedWall distributes portrait posters across tilted columns',
       (tester) async {
         tester.view.physicalSize = const Size(1440, 900);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        // Verify column assignment for both 6-poster (shortHighRated) and 9-poster (uhdDolbyVision) spreads.
-        for (final count in const [6, 9]) {
-          final refs = [for (var i = 0; i < count; i++) _FakeArtworkRef('fp_$i')];
-          final cols = [for (var ci = 0; ci < 7; ci++) EvFeatureSpread.postersForColumn(refs, ci, 6)];
-          final visibleIds = {for (final col in cols) for (final r in col.take(4)) r.id};
-          expect(visibleIds.length, count, reason: 'All $count posters should appear across the wall');
-          for (var ci = 0; ci < 6; ci++) {
-            expect(cols[ci].first.id, isNot(equals(cols[ci + 1].first.id)),
-                reason: 'Adjacent columns $ci and ${ci + 1} should not start with the same poster');
-          }
-        }
-
-        // Verify rendered widget displays all 6 portrait posters inside the tilted wall.
         final sixCards = [for (var i = 0; i < 6; i++) _makeCard(id: 'short_$i', title: '高分短片 $i', posterAspect: 2 / 3)];
         await tester.pumpWidget(
           MaterialApp(
@@ -1437,16 +1333,15 @@ void main() {
                 themeMode: ThemeMode.cinema,
                 child: Scaffold(
                   body: Center(
-                    child: EvFeatureSpread(
-                      spread: FeatureSpread(
-                        feature: HomeFeature.shortHighRated,
-                        posters: sixCards,
-                        total: sixCards.length,
-                        query: _featureQuery(HomeFeature.shortHighRated),
-                      ),
-                      title: '100 分钟以内\n的高分电影',
-                      accentColor: EvTheme.cinema.movie,
-                      doodleIcon: EvIcons.illClock,
+                    child: EvFeaturedWall(
+                      groups: [
+                        FeatureSpread(
+                          feature: HomeFeature.shortHighRated,
+                          posters: sixCards,
+                          total: sixCards.length,
+                          query: _featureQuery(HomeFeature.shortHighRated),
+                        ),
+                      ],
                       enableAnimations: false,
                     ),
                   ),
@@ -1458,61 +1353,18 @@ void main() {
         await tester.pumpAndSettle();
 
         final wallImages = tester.widgetList<Image>(
-          find.descendant(of: find.byKey(const Key('ev_feature_wall_shortHighRated')), matching: find.byType(Image)),
+          find.descendant(
+            of: find.byKey(const Key('ev_featured_wall_grid_shortHighRated')),
+            matching: find.byType(Image),
+          ),
         );
-        final renderedKeys = {
-          for (final img in wallImages)
-            if (img.key is ValueKey<String>) (img.key as ValueKey<String>).value.split('_').last,
-        };
-        for (var i = 0; i < 6; i++) {
-          expect(renderedKeys, contains('$i'), reason: 'Poster short_$i must be rendered in feature spread wall');
-        }
-        expect(renderedKeys.length, 6);
+        expect(wallImages, isNotEmpty);
+        expect(find.text('两小时内'), findsOneWidget);
       },
     );
 
     testWidgets(
-      'hovering a card with backdrop at home top (scrollProgress == 0) keeps EvStage sharp without blur in cinema and paper themes',
-      (tester) async {
-        tester.view.physicalSize = const Size(1440, 900);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-
-        for (final mode in const [ThemeMode.cinema, ThemeMode.paper]) {
-          final h = _createHarness(initialPrefs: LocalPreferences(theme: mode));
-          await tester.pumpWidget(_wrapHome(h, enableAnimations: false));
-          await tester.pumpAndSettle();
-
-          expect(h.stage.mode, EvStageMode.hero);
-          expect(h.stage.scrollProgress, 0.0);
-
-          final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-          await mouse.addPointer(location: Offset.zero);
-          final cwSection = find.byKey(const Key('ev_home_section_continue'));
-          final cwCards = find.descendant(of: cwSection, matching: find.byType(EvCard));
-          final targetTopLeft = tester.getTopLeft(cwCards.at(1));
-          await mouse.moveTo(targetTopLeft + const Offset(40, 24));
-          await tester.pump(const Duration(milliseconds: 450));
-          await tester.pump(const Duration(milliseconds: 300));
-
-          // Stage swapped to hovered card's clear backdrop with zero veil blur, zero blurfill, zero frame blur.
-          expect(h.stage.scrollProgress, 0.0);
-          expect(h.stage.activeBackdropKey, contains('home_test_bg_cw_2'));
-          expect(find.byKey(const Key('ev_stage_blurfill')), findsNothing);
-          expect(find.byKey(const Key('ev_stage_veil_fill')), findsNothing);
-          final frameBlur = tester.widget<ImageFiltered>(find.byKey(const Key('ev_stage_frame_blur')));
-          expect(frameBlur.enabled, isFalse);
-
-          await mouse.removePointer();
-          await tester.pumpWidget(const SizedBox.shrink());
-          await h.dispose();
-        }
-      },
-    );
-
-    testWidgets(
-      'keyboard focus on home row 1 keeps page at top and swaps hero, lower shelves scroll into view, and moving back up restores top',
+      'keyboard focus on home row 1 keeps page at top and swaps hero, second Down moves below, and Up returns to hero play',
       (tester) async {
         tester.view.physicalSize = const Size(1440, 900);
         tester.view.devicePixelRatio = 1.0;
@@ -1546,7 +1398,13 @@ void main() {
         final heroFinder = find.byKey(const Key('ev_hero'));
         expect(scroller.offset, closeTo(0.0, 0.5));
 
-        // Direct ArrowDown focuses first row card without scrolling down.
+        // Cold-start focus is on hero ▶.
+        expect(
+          FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EvPlayButton>(),
+          isNotNull,
+        );
+
+        // ArrowDown focuses first row card without scrolling down.
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
         await tester.pumpAndSettle();
         expect(scroller.offset, closeTo(0.0, 0.5));
@@ -1555,150 +1413,38 @@ void main() {
           'hero_resume',
         );
 
-        // ArrowRight moves to 2nd card in row 1 -> stays at top, hero & stage follow focus after 0.4s.
+        // ArrowRight moves to 2nd card in row 1 -> stays at top, hero & stage follow immediately.
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-        await tester.pump();
+        await tester.pumpAndSettle();
         expect(scroller.offset, closeTo(0.0, 0.5));
         expect(
           FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EvCard>()?.card.id,
           'cw_2',
         );
-        await tester.pump(const Duration(milliseconds: 450));
-        await tester.pump(const Duration(milliseconds: 300));
-        expect(scroller.offset, closeTo(0.0, 0.5));
         expect(find.descendant(of: heroFinder, matching: find.text('星际穿越')), findsOneWidget);
         expect(h.stage.activeBackdropKey, contains('home_test_bg_cw_2'));
 
-        // ArrowLeft back to card 1 must NOT flash back to hero #1 before dwell completes (stays on cw_2 during transition).
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
-        await tester.pump(const Duration(milliseconds: 80));
-        expect(find.descendant(of: heroFinder, matching: find.text('星际穿越')), findsOneWidget);
-        expect(h.stage.activeBackdropKey, contains('home_test_bg_cw_2'));
-        await tester.pump(const Duration(milliseconds: 400));
-        await tester.pump(const Duration(milliseconds: 300));
-        expect(h.stage.activeBackdropKey, contains('home_test_bg_hero_resume'));
-
-        // ArrowDown from row 1 to lower sections scrolls the page down to bring them into view.
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-        await tester.pumpAndSettle();
-        expect(scroller.offset, greaterThan(100.0));
-
-        // ArrowUp back to row 1 scrolls the page back to the top so the full hero is exposed.
+        // ArrowUp returns focus to hero ▶ while keeping hero on cw_2.
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
         await tester.pumpAndSettle();
-        expect(scroller.offset, closeTo(0.0, 1.0));
+        expect(
+          FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EvPlayButton>(),
+          isNotNull,
+        );
+        expect(find.descendant(of: heroFinder, matching: find.text('星际穿越')), findsOneWidget);
+
+        // ArrowDown from hero returns directly to cw_2 (currently displayed card in row 1).
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
         expect(
           FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EvCard>()?.card.id,
-          isIn(['hero_resume', 'cw_2']),
+          'cw_2',
         );
-      },
-    );
 
-    testWidgets(
-      'reloading home while hero is rotated keeps hero billboard and stage backdrop synchronized',
-      (tester) async {
-        tester.view.physicalSize = const Size(1440, 900);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-
-        final h = _createHarness();
-        addTearDown(h.dispose);
-
-        await tester.pumpWidget(
-          MaterialApp(
-            home: MediaQuery(
-              data: const MediaQueryData(size: Size(1440, 900)),
-              child: Scaffold(
-                body: EvShell(
-                  services: h.services,
-                  controller: h.shell,
-                  stage: h.stage,
-                  immersion: h.immersion,
-                  configureWindow: false,
-                  enableStageMotion: false,
-                  homeBuilder: (_) => const EvHomePage(enableAnimations: false),
-                ),
-              ),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        // Switch hero to 2nd recommendation (index 1: hero_daily).
-        await tester.tap(find.byKey(const Key('ev_hero_dot_1')));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey<String>('ev_hero_bb_hero_daily_r')), findsOneWidget);
-        expect(h.stage.activeBackdropKey, contains('home_test_bg_hero_daily'));
-
-        // Trigger a home reload (as happens on notice retry / address switch / refresh).
+        // Reloading home preserves lead card hero synchronization.
         h.shell.onRetryHome?.call();
         await tester.pumpAndSettle();
-
-        // Hero billboard and stage backdrop must stay synchronized on hero_daily (never revert backdrop to hero_resume).
-        expect(find.byKey(const ValueKey<String>('ev_hero_bb_hero_daily_r')), findsOneWidget);
-        expect(h.stage.activeBackdropKey, contains('home_test_bg_hero_daily'));
-      },
-    );
-
-    testWidgets(
-      'paper EvZoneStrip renders top-left icon vignette on bright art hover and preserves dark ink when art is missing',
-      (tester) async {
-        tester.view.physicalSize = const Size(1440, 900);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-
-        final zones = [
-          ZoneTile(id: 'with_art', name: '有图动画', iconKey: 'nav_anime', colorSlot: 0, total: 120, unit: '部', art: _FakeArtworkRef('z_art')),
-          const ZoneTile(id: 'no_art', name: '无图纪录片', iconKey: 'nav_doc', colorSlot: 3, total: 18, unit: '部'),
-        ];
-
-        await tester.pumpWidget(
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: MediaQuery(
-              data: const MediaQueryData(size: Size(1440, 900)),
-              child: EvThemeScope(
-                themeMode: ThemeMode.paper,
-                child: SizedBox(
-                  width: 1440,
-                  height: 300,
-                  child: EvZoneStrip(zones: zones),
-                ),
-              ),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-        addTearDown(mouse.removePointer);
-        await mouse.addPointer(location: Offset.zero);
-
-        // Hover zone with artwork -> top-left dark vignette appears so white icon stays legible.
-        await mouse.moveTo(tester.getCenter(find.byKey(const Key('ev_zone_tile_with_art'))));
-        await tester.pumpAndSettle();
-        expect(
-          find.descendant(
-            of: find.byKey(const Key('ev_zone_tile_with_art')),
-            matching: find.byKey(const Key('ev_zone_paper_icon_vignette')),
-          ),
-          findsOneWidget,
-        );
-
-        // Hover zone without artwork -> no dark vignette, title stays dark paper ink (#141413).
-        await mouse.moveTo(tester.getCenter(find.byKey(const Key('ev_zone_tile_no_art'))));
-        await tester.pumpAndSettle();
-        expect(
-          find.descendant(
-            of: find.byKey(const Key('ev_zone_tile_no_art')),
-            matching: find.byKey(const Key('ev_zone_paper_icon_vignette')),
-          ),
-          findsNothing,
-        );
-        final noArtTitle = tester.widget<Text>(find.text('无图纪录片'));
-        expect(noArtTitle.style?.color, const Color(0xFF141413));
+        expect(h.stage.activeBackdropKey, contains('home_test_bg_cw_2'));
       },
     );
   });

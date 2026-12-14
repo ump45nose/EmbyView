@@ -89,7 +89,7 @@ class _EvGenreChipState extends State<_EvGenreChip> {
     return Semantics(
       button: true,
       focused: _focused,
-      label: widget.option.count != null ? '${widget.option.label} ${widget.option.count}' : widget.option.label,
+      label: widget.option.label,
       child: Focus(
         onFocusChange: (v) => setState(() => _focused = v),
         onKeyEvent: (_, e) {
@@ -125,15 +125,6 @@ class _EvGenreChipState extends State<_EvGenreChip> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(widget.option.label, style: theme.bodyStyle(scale.font(0.9375), fontWeight: FontWeight.w500, color: fg)),
-                    if (widget.option.count != null) ...[
-                      SizedBox(width: scale.rem(0.5)),
-                      Text(
-                        '${widget.option.count}',
-                        style: theme
-                            .bodyStyle(scale.font(0.8125), fontWeight: FontWeight.w500, color: fg.withValues(alpha: fg.a * 0.55))
-                            .copyWith(fontFeatures: const [ui.FontFeature.tabularFigures()]),
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -171,7 +162,7 @@ class _EvWallCtaCardState extends State<_EvWallCtaCard> {
     return Semantics(
       button: true,
       focused: _focused,
-      label: '浏览全部 ${evFormatCount(widget.zone.total)} ${widget.zone.unit}',
+      label: '浏览全部${widget.zone.name}',
       child: Focus(
         onFocusChange: (v) => setState(() => _focused = v),
         onKeyEvent: (_, e) {
@@ -227,7 +218,7 @@ class _EvWallCtaCardState extends State<_EvWallCtaCard> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '浏览全部 ${evFormatCount(widget.zone.total)} ${widget.zone.unit}',
+                              '浏览全部${widget.zone.name}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.bodyStyle(scale.font(1.25), fontWeight: FontWeight.w700, color: theme.ink),

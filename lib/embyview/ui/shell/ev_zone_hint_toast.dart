@@ -74,18 +74,28 @@ class _EvZoneHintToastState extends State<EvZoneHintToast> {
     _hideTimer = null;
   }
 
+  int _hintSerial = 0;
+
   void _onHint(NavZoneHint hint) {
     if (!mounted) return;
+    final serial = ++_hintSerial;
     _hideTimer?.cancel();
+    _hideTimer = null;
     setState(() {
       _activeHint = hint;
       _visible = true;
     });
-    _hideTimer = Timer(hint.displayDuration, () {
-      _hideTimer = null;
-      if (mounted && widget.previewHint == null) {
-        setState(() => _visible = false);
-      }
+    // Start the 1.4s auto-hide countdown after the visible frame paints so
+    // heavy zone transitions on slower TV hardware never eat into display time.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || serial != _hintSerial || widget.previewHint != null) return;
+      _hideTimer?.cancel();
+      _hideTimer = Timer(hint.displayDuration, () {
+        _hideTimer = null;
+        if (mounted && serial == _hintSerial && widget.previewHint == null) {
+          setState(() => _visible = false);
+        }
+      });
     });
   }
 

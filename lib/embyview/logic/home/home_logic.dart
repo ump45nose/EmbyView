@@ -223,7 +223,8 @@ final class HomeLogic extends ChangeNotifier {
       (home.collections?.items.isNotEmpty ?? false) ||
       (home.documentaries?.items.isNotEmpty ?? false) ||
       (home.shortHighRated?.total ?? 0) > 0 ||
-      (home.uhdDolbyVision?.total ?? 0) > 0;
+      (home.uhdDolbyVision?.total ?? 0) > 0 ||
+      home.featuredGroups.any((g) => g.total > 0 || g.posters.isNotEmpty);
 
   bool _isEmpty(HomeData home) =>
       !_hasHomeContent(home) ||

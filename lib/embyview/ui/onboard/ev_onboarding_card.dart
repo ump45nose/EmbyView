@@ -8,6 +8,7 @@ import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/subtitles/ai/local_subtitle_asr.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/shell/ev_avatar_menu.dart';
+import 'package:moonfin/embyview/ui/shell/ev_scope.dart';
 import 'package:moonfin/embyview/ui/theme/ev_primitives.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
@@ -262,6 +263,9 @@ class _EvOnboardingCardState extends State<EvOnboardingCard> {
   Widget build(BuildContext context) {
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
+    final isBig = s.isBig;
+    final supportsLocalAsr =
+        EvScope.maybeOf(context)?.services.subtitles?.supportsLocalAsr ?? true;
     final scrimColor = t.isPaper
         ? const Color.fromRGBO(250, 249, 245, 0.45)
         : const Color.fromRGBO(0, 0, 0, 0.58);
@@ -286,32 +290,45 @@ class _EvOnboardingCardState extends State<EvOnboardingCard> {
             Center(
               child: LayoutBuilder(
                 builder: (_, constraints) {
+                  final pad = s.rem(isBig ? 1.25 : 2.0);
                   final maxW = math.max(
                     0.0,
-                    math.min(s.rem(46.0), constraints.maxWidth - s.rem(4.0)),
+                    math.min(
+                      s.rem(isBig ? 36.0 : 46.0),
+                      constraints.maxWidth - pad * 2,
+                    ),
                   );
                   return SingleChildScrollView(
-                    padding: EdgeInsets.all(s.rem(2.0)),
+                    padding: EdgeInsets.all(pad),
                     child: SizedBox(
                       width: maxW,
                       child: EvGlass(
                         key: const Key('ev_onboarding_card'),
                         solid: true,
-                        borderRadius: BorderRadius.circular(s.rem(1.75)),
+                        borderRadius: BorderRadius.circular(s.rem(isBig ? 1.25 : 1.75)),
                         padding: EdgeInsets.fromLTRB(
-                          s.rem(2.25),
-                          s.rem(2.25),
-                          s.rem(2.25),
-                          s.rem(1.75),
+                          s.rem(isBig ? 1.5 : 2.25),
+                          s.rem(isBig ? 1.25 : 2.25),
+                          s.rem(isBig ? 1.5 : 2.25),
+                          s.rem(isBig ? 1.25 : 1.75),
                         ),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            _buildHeader(t, s, avatarProfile),
-                            SizedBox(height: s.rem(1.75)),
-                            _buildChecklist(t, s),
-                            SizedBox(height: s.rem(1.5)),
+                            _buildHeader(
+                              t,
+                              s,
+                              avatarProfile,
+                              supportsLocalAsr: supportsLocalAsr,
+                            ),
+                            SizedBox(height: s.rem(isBig ? 1.0 : 1.75)),
+                            _buildChecklist(
+                              t,
+                              s,
+                              supportsLocalAsr: supportsLocalAsr,
+                            ),
+                            SizedBox(height: s.rem(isBig ? 1.0 : 1.5)),
                             _buildFooter(t, s),
                           ],
                         ),
@@ -327,12 +344,18 @@ class _EvOnboardingCardState extends State<EvOnboardingCard> {
     );
   }
 
-  Widget _buildHeader(EvTheme t, EvScale s, AccountProfile profile) {
+  Widget _buildHeader(
+    EvTheme t,
+    EvScale s,
+    AccountProfile profile, {
+    required bool supportsLocalAsr,
+  }) {
+    final isBig = s.isBig;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        EvAvatarButton(profile: profile, size: s.rem(3.75)),
-        SizedBox(width: s.rem(1.25)),
+        EvAvatarButton(profile: profile, size: s.rem(isBig ? 2.75 : 3.75)),
+        SizedBox(width: s.rem(isBig ? 1.0 : 1.25)),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -341,15 +364,19 @@ class _EvOnboardingCardState extends State<EvOnboardingCard> {
               Text(
                 '欢迎，$_displayName',
                 key: const Key('ev_onboarding_title'),
-                style: t.displayStyle(s.font(1.875)),
+                style: t.displayStyle(isBig ? s.fontTitle : s.font(1.875)),
               ),
-              SizedBox(height: s.rem(0.375)),
+              SizedBox(height: s.rem(0.25)),
               Text(
-                '下面三件事可以现在做，也可以以后在设置里做，都不影响先看片。',
+                supportsLocalAsr
+                    ? '下面三件事可以现在做，也可以以后在设置里做，都不影响先看片。'
+                    : '字幕保存和翻译设置可以现在配，也可以以后在设置里改，都不影响先看片。',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
                 style: t.bodyStyle(
-                  s.font(1.0),
+                  isBig ? s.fontAux : s.font(1.0),
                   color: t.ink3,
-                  height: 1.55,
+                  height: isBig ? 1.35 : 1.55,
                 ),
               ),
             ],
@@ -359,8 +386,12 @@ class _EvOnboardingCardState extends State<EvOnboardingCard> {
     );
   }
 
-  Widget _buildChecklist(EvTheme t, EvScale s) {
-    final radius = BorderRadius.circular(s.rem(1.125));
+  Widget _buildChecklist(
+    EvTheme t,
+    EvScale s, {
+    required bool supportsLocalAsr,
+  }) {
+    final radius = BorderRadius.circular(s.rem(s.isBig ? 0.875 : 1.125));
     return Container(
       decoration: BoxDecoration(
         borderRadius: radius,
@@ -380,7 +411,7 @@ class _EvOnboardingCardState extends State<EvOnboardingCard> {
               title: Text(
                 '字幕存到 NAS',
                 style: t.bodyStyle(
-                  s.font(1.0625),
+                  s.isBig ? s.fontBody : s.font(1.0625),
                   fontWeight: FontWeight.w600,
                   color: t.ink,
                 ),
@@ -401,23 +432,25 @@ class _EvOnboardingCardState extends State<EvOnboardingCard> {
                     ),
             ),
             SizedBox(height: 1, child: ColoredBox(color: t.line)),
-            _buildRow(
-              t,
-              s,
-              key: const Key('ev_onboard_row_model'),
-              icon: EvIcons.download,
-              title: Text(
-                '本机听写模型',
-                style: t.bodyStyle(
-                  s.font(1.0625),
-                  fontWeight: FontWeight.w600,
-                  color: t.ink,
+            if (supportsLocalAsr) ...[
+              _buildRow(
+                t,
+                s,
+                key: const Key('ev_onboard_row_model'),
+                icon: EvIcons.download,
+                title: Text(
+                  '本机听写模型',
+                  style: t.bodyStyle(
+                    s.isBig ? s.fontBody : s.font(1.0625),
+                    fontWeight: FontWeight.w600,
+                    color: t.ink,
+                  ),
                 ),
+                subtitle: '日语、英语对白在这台 Mac 上转成文字，音频不上传。约 574 MB，后台下载。',
+                trailing: _buildModelTrailing(t, s),
               ),
-              subtitle: '日语、英语对白在这台 Mac 上转成文字，音频不上传。约 574 MB，后台下载。',
-              trailing: _buildModelTrailing(t, s),
-            ),
-            SizedBox(height: 1, child: ColoredBox(color: t.line)),
+              SizedBox(height: 1, child: ColoredBox(color: t.line)),
+            ],
             _buildRow(
               t,
               s,
@@ -429,7 +462,7 @@ class _EvOnboardingCardState extends State<EvOnboardingCard> {
                   Text(
                     '翻译通道',
                     style: t.bodyStyle(
-                      s.font(1.0625),
+                      s.isBig ? s.fontBody : s.font(1.0625),
                       fontWeight: FontWeight.w600,
                       color: t.ink,
                     ),
@@ -447,7 +480,7 @@ class _EvOnboardingCardState extends State<EvOnboardingCard> {
                     child: Text(
                       '选填',
                       style: t.bodyStyle(
-                        s.font(0.8125),
+                        s.fontAux,
                         fontWeight: FontWeight.w500,
                         color: t.ink3,
                       ),
@@ -455,7 +488,9 @@ class _EvOnboardingCardState extends State<EvOnboardingCard> {
                   ),
                 ],
               ),
-              subtitle: '填一个 OpenAI 兼容的地址和密钥，把听写出的原文译成中文。不填就只出原文字幕。',
+              subtitle: supportsLocalAsr
+                  ? '填一个 OpenAI 兼容的地址和密钥，把听写出的原文译成中文。不填就只出原文字幕。'
+                  : '填一个 OpenAI 兼容的地址和密钥，用于在线翻译字幕；已就绪的字幕可直接选用。',
               trailing: EvButton.ghost(
                 key: const Key('ev_onboard_gate_btn'),
                 small: true,
@@ -529,46 +564,49 @@ class _EvOnboardingCardState extends State<EvOnboardingCard> {
     required String subtitle,
     required Widget trailing,
   }) {
+    final isBig = s.isBig;
     return Container(
       key: key,
       color: t.fill,
       padding: EdgeInsets.symmetric(
-        horizontal: s.rem(1.25),
-        vertical: s.rem(1.125),
+        horizontal: s.rem(isBig ? 1.0 : 1.25),
+        vertical: s.rem(isBig ? 0.75 : 1.125),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Container(
-            width: s.rem(3.0),
-            height: s.rem(3.0),
+            width: s.rem(isBig ? 2.25 : 3.0),
+            height: s.rem(isBig ? 2.25 : 3.0),
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: t.fill2,
-              borderRadius: BorderRadius.circular(s.rem(0.75)),
+              borderRadius: BorderRadius.circular(s.rem(isBig ? 0.5 : 0.75)),
             ),
-            child: EvIcon(icon, size: s.rem(1.5), color: t.ink),
+            child: EvIcon(icon, size: s.rem(isBig ? 1.125 : 1.5), color: t.ink),
           ),
-          SizedBox(width: s.rem(1.125)),
+          SizedBox(width: s.rem(isBig ? 0.875 : 1.125)),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
                 title,
-                SizedBox(height: s.rem(0.3125)),
+                SizedBox(height: s.rem(isBig ? 0.1875 : 0.3125)),
                 Text(
                   subtitle,
+                  maxLines: isBig ? 2 : null,
+                  overflow: isBig ? TextOverflow.ellipsis : null,
                   style: t.bodyStyle(
-                    s.font(0.875),
+                    isBig ? s.fontAux : s.font(0.875),
                     color: t.ink3,
-                    height: 1.5,
+                    height: isBig ? 1.35 : 1.5,
                   ),
                 ),
               ],
             ),
           ),
-          SizedBox(width: s.rem(1.125)),
+          SizedBox(width: s.rem(isBig ? 0.875 : 1.125)),
           trailing,
         ],
       ),

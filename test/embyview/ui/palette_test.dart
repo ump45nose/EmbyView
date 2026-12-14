@@ -377,7 +377,7 @@ void main() {
     expect(h.data.continueLimits, contains(4));
     expect(find.text('继续观看'), findsOneWidget);
     expect(find.text('王者天下'), findsOneWidget);
-    expect(find.text('第 9 集 · 剩 9 分钟'), findsOneWidget);
+    expect(find.text('剩 9 分钟'), findsOneWidget);
     expect(find.text('盗梦空间'), findsOneWidget);
     expect(find.text('剩 41 分钟'), findsOneWidget);
     expect(find.text('星际穿越'), findsOneWidget);

@@ -22,7 +22,14 @@ enum WatchFilter { all, unplayed, played, favorite }
 
 enum TechFilter { uhd4k, dolbyVision, hdr, surround51 }
 
-enum HomeFeature { shortHighRated, uhdDolbyVision }
+enum HomeFeature {
+  topUnwatched,
+  uhdDolbyVision,
+  shortHighRated,
+  foreignOriginal,
+  dolbyAtmos,
+  longSavedUnwatched,
+}
 
 enum MediaKind { movie, series, episode, collection }
 
@@ -1065,6 +1072,7 @@ class HomeData {
     this.documentaries,
     this.shortHighRated,
     this.uhdDolbyVision,
+    this.featuredGroups = const [],
   });
 
   final List<HomeRecommendation> recommendations;
@@ -1077,6 +1085,7 @@ class HomeData {
   final HomeShelf? documentaries;
   final FeatureSpread? shortHighRated;
   final FeatureSpread? uhdDolbyVision;
+  final List<FeatureSpread> featuredGroups;
 }
 
 class ZoneData {
