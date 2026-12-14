@@ -874,6 +874,8 @@ class _GalleryPlaybackSession implements PlaybackSession {
   @override
   Future<void> setVolume(double fraction) async {}
   @override
+  Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {}
+  @override
   Future<void> setMuted(bool muted) async {}
   @override
   Future<void> setPlaybackSpeed(double speed) async {}

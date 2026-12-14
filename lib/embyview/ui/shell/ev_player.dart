@@ -82,6 +82,8 @@ abstract final class EvPlayer {
   }) async {
     if (_isOpening) return;
     final scope = EvScope.maybeOf(context);
+    final inheritedAndroidTv =
+        context.findAncestorWidgetOfExactType<EvThemeScope>()?.isAndroidTv ?? false;
     final resolvedPlayback = playback ?? scope?.services.playback;
     final resolvedImmersion = immersion ?? scope?.immersion;
     final navigator = Navigator.maybeOf(context, rootNavigator: true);
@@ -123,6 +125,7 @@ abstract final class EvPlayer {
                 return EvThemeScope(
                   preferences: scope.services.preferences,
                   host: scope.services.host,
+                  isAndroidTv: inheritedAndroidTv,
                   child: EvScope(
                     services: scope.services,
                     stage: scope.stage,

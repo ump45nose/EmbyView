@@ -60,6 +60,7 @@ import 'playback/android_clip_capturer.dart';
 import 'playback/android_immersion.dart';
 import 'playback/playback_wakelock.dart';
 import 'tv/android_tv_back_guard.dart';
+import 'tv/android_tv_subtitle_insets.dart';
 import 'ui/tv/focus/ev_tv_hold_scroll.dart';
 import 'ui/tv/focus/ev_tv_keys.dart';
 import 'ui/tv/kit/ev_tv_scale.dart';
@@ -67,7 +68,6 @@ import 'ui/tv/kit/ev_tv_shader_warmup.dart';
 import 'ui/tv/learning/learning.dart';
 import 'ui/tv/login/login.dart';
 import 'ui/tv/player/drawer/ev_tv_player_drawer_shell.dart';
-import 'ui/tv/player/ev_tv_player_page.dart';
 import 'ui/tv/player/panel/panel.dart';
 import 'ui/tv/qa/qa.dart';
 import 'ui/tv/shell/shell.dart';
@@ -1023,21 +1023,55 @@ EmbyViewRegistration _registerStageFour(EmbyViewRegistration registration) {
 }
 
 EmbyViewRegistration _registerStageFive(EmbyViewRegistration registration) {
-  registration.stageFivePlayer = (context, session, {origin, art}) {
-    final playback =
-        EvScope.maybeOf(context)?.services.playback ??
-        installedEmbyViewEntry?.services.playback;
-    final native = session is MoonfinPlaybackSession
-        ? session.native
-        : (playback is MoonfinPlaybackAdapter ? playback.native : null);
-    return EvPlayerPage(
-      session: session,
-      origin: origin,
-      art: art,
-      clipCapturer: native is MacClipNativePlayback ? native : null,
-    );
-  };
+  registration.stageFivePlayer = (context, session, {origin, art}) =>
+      buildStageFivePlayerPage(
+        context,
+        session,
+        origin: origin,
+        art: art,
+      );
   return registration;
+}
+
+/// Builds the shared [EvPlayerPage] for Stage 5 registrations.
+///
+/// On Android TV, enables transparent video surface pass-through for the
+/// layered native video view and wraps the page with the post-exit back guard.
+Widget buildStageFivePlayerPage(
+  BuildContext context,
+  PlaybackSession session, {
+  Rect? origin,
+  CardArtwork? art,
+  bool? isAndroidTvOverride,
+  AndroidTvPlayerBackGuard? backGuard,
+}) {
+  final playback =
+      EvScope.maybeOf(context)?.services.playback ??
+      installedEmbyViewEntry?.services.playback;
+  final native = session is MoonfinPlaybackSession
+      ? session.native
+      : (playback is MoonfinPlaybackAdapter ? playback.native : null);
+  final androidTv = isAndroidTvOverride ?? isEmbyViewAndroidTv;
+  final page = EvPlayerPage(
+    session: session,
+    origin: origin,
+    art: art,
+    clipCapturer: native is MacClipNativePlayback ? native : null,
+    transparentVideoSurface: androidTv,
+    onChromeLayoutChanged: androidTv
+        ? (layout) => unawaited(
+            session.setSubtitleSafeInsets(
+              resolveAndroidTvSubtitleSafeInsets(layout),
+            ),
+          )
+        : null,
+  );
+  if (!androidTv) return page;
+  return _AndroidTvPlayerBackGuardScope(
+    guard: backGuard,
+    onDispose: () => unawaited(session.setSubtitleSafeInsets(EdgeInsets.zero)),
+    child: page,
+  );
 }
 
 Widget _buildStageThreeShell(
@@ -3699,8 +3733,14 @@ class _EmbyViewHome extends StatelessWidget {
 }
 
 class _AndroidTvPlayerBackGuardScope extends StatefulWidget {
-  const _AndroidTvPlayerBackGuardScope({required this.child});
+  const _AndroidTvPlayerBackGuardScope({
+    required this.child,
+    this.guard,
+    this.onDispose,
+  });
   final Widget child;
+  final AndroidTvPlayerBackGuard? guard;
+  final VoidCallback? onDispose;
 
   @override
   State<_AndroidTvPlayerBackGuardScope> createState() =>
@@ -3709,39 +3749,24 @@ class _AndroidTvPlayerBackGuardScope extends StatefulWidget {
 
 class _AndroidTvPlayerBackGuardScopeState
     extends State<_AndroidTvPlayerBackGuardScope> {
+  AndroidTvPlayerBackGuard get _guard =>
+      widget.guard ?? androidTvPlayerBackGuard;
+
   @override
   void initState() {
     super.initState();
-    androidTvPlayerBackGuard.onPlayerOpened();
+    _guard.onPlayerOpened();
   }
 
   @override
   void dispose() {
-    androidTvPlayerBackGuard.onPlayerClosed();
+    widget.onDispose?.call();
+    _guard.onPlayerClosed();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => widget.child;
-}
-
-Widget _buildAndroidTvLegacyPlayer(
-  BuildContext context,
-  PlaybackSession session, {
-  CardArtwork? art,
-}) {
-  evTvRegisterPlayerDrawerSlots();
-  evTvRegisterPlayerPanelSlots();
-  evTvRegisterLearningSlots();
-  final services =
-      EvScope.maybeOf(context)?.services ?? installedEmbyViewEntry?.services;
-  return _AndroidTvPlayerBackGuardScope(
-    child: EvTvPlayerPage(
-      session: session,
-      services: services,
-      art: art,
-    ),
-  );
 }
 
 /// Stage three calls this while stage five has not registered a player yet.
@@ -3754,9 +3779,6 @@ Widget? buildEmbyViewPlayer(
   EmbyViewRegistration? registration,
 }) {
   final effective = registration ?? embyViewRegistration;
-  if (isEmbyViewAndroidTv && identical(effective, embyViewRegistration)) {
-    return _buildAndroidTvLegacyPlayer(context, session, art: art);
-  }
   return effective.stageFivePlayer?.call(
     context,
     session,

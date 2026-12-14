@@ -3779,9 +3779,14 @@ class MediaKitPlayerBackend extends PlayerBackend
       );
     }
     final verticalOffset = _lastVerticalOffset;
-    if (verticalOffset != null) {
-      final marginY = (verticalOffset * 720).round();
-      await _nativeSetProperty(native, 'sub-margin-y', marginY.toString());
+    if (verticalOffset != null || _embyViewSafeBottomInsetDp > 0) {
+      final baseMarginY = ((verticalOffset ?? 0.03) * 720).round();
+      final extraMarginY = (_embyViewSafeBottomInsetDp * (720.0 / 540.0)).round();
+      await _nativeSetProperty(
+        native,
+        'sub-margin-y',
+        (baseMarginY + extraMarginY).clamp(0, 600).toString(),
+      );
     }
     final fontFamily = _lastFontFamily;
     if (fontFamily != null) await _writeSubtitleFont(native, fontFamily);
@@ -3789,6 +3794,23 @@ class MediaKitPlayerBackend extends PlayerBackend
     // at all, and it writes the size.
     await _applyAssOverrideMode();
     await _refreshStackedSecondaryPosition(force: true);
+  }
+
+  double _embyViewSafeBottomInsetDp = 0;
+
+  Future<void> setEmbyViewSubtitleSafeBottomInset(double bottomDp) async {
+    final clamped = bottomDp.isFinite && bottomDp > 0 ? bottomDp : 0.0;
+    if ((_embyViewSafeBottomInsetDp - clamped).abs() < 0.5) return;
+    _embyViewSafeBottomInsetDp = clamped;
+    final native = _player.platform;
+    if (native is! NativePlayer) return;
+    final baseMarginY = ((_lastVerticalOffset ?? 0.03) * 720).round();
+    final extraMarginY = (clamped * (720.0 / 540.0)).round();
+    await _nativeSetProperty(
+      native,
+      'sub-margin-y',
+      (baseMarginY + extraMarginY).clamp(0, 600).toString(),
+    );
   }
 
   Future<void> _writeSubtitleFontSize(NativePlayer native) async {

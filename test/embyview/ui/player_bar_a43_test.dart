@@ -14,6 +14,7 @@ import 'package:moonfin/embyview/ui/player/overlays/ev_anime4k_compare.dart';
 import 'package:moonfin/embyview/ui/player/sheet/ev_player_person_overlay.dart';
 
 class _A43Session implements PlaybackSession {
+  @override Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {}
   _A43Session(this._snap);
   PlaybackSnapshot _snap;
   final _changes = StreamController<PlaybackSnapshot>.broadcast();

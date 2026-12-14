@@ -13,6 +13,7 @@ import 'package:moonfin/embyview/ui/player/ev_player_page.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_sections.dart';
 
 class _FakePlaybackSession implements PlaybackSession {
+  @override Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {}
   @override
   Future<void> skipIntro() async {}
   @override
