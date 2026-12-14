@@ -1148,10 +1148,88 @@ class EvPlaySettingsPane extends StatelessWidget {
       EvSettingsGroup(title: '进度', children: [
         EvSettingsRow(title: '回传 Emby', subtitle: '播放进度与已看状态自动同步到所有设备', trailing: evValueText(t, s, '自动同步')),
         EvSettingsRow(title: '看完判定', subtitle: '播放到片尾字幕前标为已看', trailing: evValueText(t, s, '90%')),
-        _toggleRow('ev_toggle_autoplay_next', '片尾自动下一集', '片尾时正片缩到角落，5 秒后播放下一集',
+        _toggleRow('ev_toggle_autoplay_next', '片尾自动下一集', '片尾弹出下一集卡片，5 秒后自动连播',
           prefs.autoPlayNext, (v) => onUpdatePrefs(prefs.copyWith(autoPlayNext: v))),
       ]),
     ]);
+  }
+}
+
+/// 4b. Downloads pane (`downloads`).
+class EvDownloadsSettingsPane extends StatelessWidget {
+  const EvDownloadsSettingsPane({
+    super.key,
+    required this.limitMb,
+    required this.autoDeleteWatched,
+    required this.onChangeLimitMb,
+    required this.onToggleAutoDeleteWatched,
+  });
+
+  static const _gb20 = 20 * 1024;
+  static const _gb40 = 40 * 1024;
+  static const _gb80 = 80 * 1024;
+
+  final int limitMb;
+  final bool autoDeleteWatched;
+  final ValueChanged<int> onChangeLimitMb;
+  final ValueChanged<bool> onToggleAutoDeleteWatched;
+
+  int _selectedLimit() {
+    if (limitMb <= 0) return 0;
+    return _nearest(limitMb, const [_gb20, _gb40, _gb80]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = EvTheme.of(context), s = EvScale.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        evPaneTitle(t, s, '下载'),
+        EvSettingsGroup(
+          title: '空间',
+          children: [
+            EvSettingsRow(
+              title: '空间上限',
+              subtitle: '超出后新任务排队',
+              trailing: EvSegmentedControl<int>(
+                value: _selectedLimit(),
+                onChanged: onChangeLimitMb,
+                options: const [
+                  EvSegmentOption(
+                    key: Key('ev_dl_limit_20gb'),
+                    value: _gb20,
+                    label: '20 GB',
+                  ),
+                  EvSegmentOption(
+                    key: Key('ev_dl_limit_40gb'),
+                    value: _gb40,
+                    label: '40 GB',
+                  ),
+                  EvSegmentOption(
+                    key: Key('ev_dl_limit_80gb'),
+                    value: _gb80,
+                    label: '80 GB',
+                  ),
+                  EvSegmentOption(
+                    key: Key('ev_dl_limit_unlimited'),
+                    value: 0,
+                    label: '不限',
+                  ),
+                ],
+              ),
+            ),
+            _toggleRow(
+              'ev_toggle_dl_auto_delete',
+              '看完自动删除',
+              '看完次日自动清理',
+              autoDeleteWatched,
+              onToggleAutoDeleteWatched,
+            ),
+          ],
+        ),
+      ],
+    );
   }
 }
 
@@ -1442,6 +1520,9 @@ class EvAiSettingsPane extends StatefulWidget {
     required this.configuredSecrets, required this.loadingSecrets, required this.savingAddress, required this.onSaveSecret,
     required this.asrStatus, required this.asrBusy, required this.asrError,
     required this.onRefreshAsr, required this.onDownloadAsr, required this.onCancelAsr, required this.onDeleteAsr,
+    this.translationTest,
+    this.onTestTranslation,
+    this.onClearTranslationTest,
   });
   final LocalPreferences prefs;
   final bool subtitlesAvailable, loadingUsage, loadingSecrets, savingAddress;
@@ -1457,6 +1538,9 @@ class EvAiSettingsPane extends StatefulWidget {
   final bool asrBusy;
   final String? asrError;
   final VoidCallback onRefreshAsr, onDownloadAsr, onCancelAsr, onDeleteAsr;
+  final TranslationTestState? translationTest;
+  final Future<TranslationTestState?> Function(String address, String model)? onTestTranslation;
+  final VoidCallback? onClearTranslationTest;
   @override State<EvAiSettingsPane> createState() => _EvAiSettingsPaneState();
 }
 
@@ -1476,11 +1560,34 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
   Timer? _savedFlashTimer;
   String _fmt(int m) => m % 1000000 == 0 ? '${m ~/ 1000000}' : (m / 1000000.0).toStringAsFixed(2);
 
+  String? _lastObservedAddress, _lastObservedModel;
+
   @override
   void initState() {
     super.initState();
+    _lastObservedAddress = _address.text;
+    _lastObservedModel = _model.text;
+    _address.addListener(_onTranslationInputChanged);
+    _model.addListener(_onTranslationInputChanged);
     _addressFocus.addListener(_onAddressFocusChange);
     _modelFocus.addListener(_onModelFocusChange);
+  }
+
+  void _onTranslationInputChanged() {
+    final nextAddr = _address.text;
+    final nextModel = _model.text;
+    if (nextAddr == _lastObservedAddress && nextModel == _lastObservedModel) {
+      return;
+    }
+    _lastObservedAddress = nextAddr;
+    _lastObservedModel = nextModel;
+    if (_addressError != null && parseTranslationBaseUrl(nextAddr.trim()) != null) {
+      setState(() => _addressError = null);
+    }
+    if (_modelError != null && nextModel.trim().isNotEmpty) {
+      setState(() => _modelError = null);
+    }
+    widget.onClearTranslationTest?.call();
   }
 
   void _onAddressFocusChange() {
@@ -1522,6 +1629,8 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
   }
   @override void dispose() {
     _savedFlashTimer?.cancel();
+    _address.removeListener(_onTranslationInputChanged);
+    _model.removeListener(_onTranslationInputChanged);
     _addressFocus
       ..removeListener(_onAddressFocusChange)
       ..dispose();
@@ -1604,6 +1713,163 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
     await widget.onSaveBudget(raw);
   }
 
+  Future<void> _runTranslationTest() async {
+    final address = _address.text.trim(), model = _model.text.trim();
+    final valid = parseTranslationBaseUrl(address) != null;
+    setState(() {
+      _addressError = valid ? null : '请输入有效的翻译服务地址';
+      _modelError = model.isEmpty ? '请输入翻译模型名称' : null;
+    });
+    if (!valid || model.isEmpty) return;
+    await widget.onTestTranslation?.call(address, model);
+  }
+
+  void _pickSuggestedModel(String modelName) {
+    _model.text = modelName;
+    _lastObservedModel = modelName;
+    setState(() => _modelError = null);
+    widget.onClearTranslationTest?.call();
+    unawaited(_applyTranslation());
+    unawaited(_runTranslationTest());
+  }
+
+  Widget _buildTranslationTestRow(EvTheme t, EvScale s, LocalPreferences prefs) {
+    final test = widget.translationTest;
+    final phase = test?.phase;
+    final testing = phase == TranslationTestPhase.testing;
+    final hasKey = widget.configuredSecrets.contains(SecretKind.openAi);
+    final dirty =
+        _address.text.trim() != prefs.translationBaseUrl ||
+        _model.text.trim() != prefs.translationModel;
+    final canTest =
+        !testing && hasKey && !widget.savingAddress && !widget.loadingSecrets && widget.onTestTranslation != null;
+
+    final String subtitle;
+    Color? subtitleColor;
+    Widget? statusWidget;
+    Widget? bottomWidget;
+
+    switch (phase) {
+      case TranslationTestPhase.testing:
+        subtitle = '正在连接 ${test!.host}，用 ${test.model} 试译一句';
+        statusWidget = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const EvPulseDot(),
+            SizedBox(width: s.rem(0.375)),
+            const EvStatusIndicator(
+              key: Key('ev_ai_test_status'),
+              label: '测试中',
+              tone: EvStatusTone.warn,
+            ),
+          ],
+        );
+      case TranslationTestPhase.ok:
+        final sec = ((test!.elapsed?.inMilliseconds ?? 0) / 1000.0).toStringAsFixed(1);
+        subtitle = '已连通 · ${test.model} 可用 · 用时 $sec 秒${dirty ? ' · 输入框里的改动还没保存' : ''}';
+        statusWidget = const EvStatusIndicator(
+          key: Key('ev_ai_test_status'),
+          label: '可用',
+          tone: EvStatusTone.ok,
+        );
+        bottomWidget = Container(
+          key: const Key('ev_ai_test_sample'),
+          margin: EdgeInsets.only(top: s.rem(0.625)),
+          padding: EdgeInsets.symmetric(horizontal: s.rem(0.875), vertical: s.rem(0.625)),
+          decoration: BoxDecoration(
+            color: t.isPaper ? const Color(0xFFF3F1EA) : t.fill2,
+            borderRadius: BorderRadius.circular(s.rem(0.625)),
+            border: Border.all(color: t.line, width: 1),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                test.sampleSource,
+                style: t.bodyStyle(s.font(0.875), color: t.ink3),
+              ),
+              SizedBox(height: s.rem(0.25)),
+              Text(
+                test.sampleTranslation ?? '',
+                style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w500, color: t.ink),
+              ),
+            ],
+          ),
+        );
+      case TranslationTestPhase.unreachable:
+        subtitle = '${test!.host} 10 秒没有回应：检查地址、端口和网络${test.detail != null ? '（${test.detail}）' : ''}';
+        subtitleColor = evDangerColor;
+        statusWidget = const EvStatusIndicator(
+          key: Key('ev_ai_test_status'),
+          label: '连不上',
+          tone: EvStatusTone.error,
+        );
+      case TranslationTestPhase.unauthorized:
+        subtitle = '接口返回 401：重新填写翻译密钥';
+        subtitleColor = evDangerColor;
+        statusWidget = const EvStatusIndicator(
+          key: Key('ev_ai_test_status'),
+          label: '密钥无效',
+          tone: EvStatusTone.error,
+        );
+      case TranslationTestPhase.modelNotFound:
+        subtitle = test!.availableModels.isNotEmpty
+            ? '这个接口里没有 ${test.model}，点一个换上：'
+            : '这个接口里没有 ${test.model}，请检查模型名称';
+        subtitleColor = evDangerColor;
+        statusWidget = const EvStatusIndicator(
+          key: Key('ev_ai_test_status'),
+          label: '没有这个模型',
+          tone: EvStatusTone.error,
+        );
+        if (test.availableModels.isNotEmpty) {
+          bottomWidget = Padding(
+            key: const Key('ev_ai_test_models'),
+            padding: EdgeInsets.only(top: s.rem(0.625)),
+            child: Wrap(
+              spacing: s.rem(0.5),
+              runSpacing: s.rem(0.5),
+              children: [
+                for (final m in test.availableModels)
+                  EvSettingsChip(
+                    key: Key('ev_ai_test_model_$m'),
+                    label: m,
+                    onTap: () => _pickSuggestedModel(m),
+                  ),
+              ],
+            ),
+          );
+        }
+      case null:
+        subtitle = !hasKey
+            ? '先填写翻译密钥'
+            : '连一次接口并试译一句，确认地址、模型和密钥都对${dirty ? '（测的是输入框里还没保存的值）' : ''}';
+    }
+
+    return EvSettingsRow(
+      key: const Key('ev_ai_translation_test_row'),
+      title: '连接测试',
+      subtitle: subtitle,
+      subtitleColor: subtitleColor,
+      bottom: bottomWidget,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (statusWidget != null) ...[
+            statusWidget,
+            SizedBox(width: s.rem(0.75)),
+          ],
+          EvButton.ghost(
+            key: const Key('ev_ai_translation_test_btn'),
+            small: true,
+            label: testing ? '测试中…' : phase != null ? '重新测试' : '测试',
+            onPressed: canTest ? () => unawaited(_runTranslationTest()) : null,
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context), prefs = widget.prefs;
@@ -1628,6 +1894,7 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
         return _SecretGroup(title: '翻译服务', items: const [_translationKey], origin: origin,
           keyNotice: widget.savingAddress ? '正在保存地址' : addressChanged || origin == null ? '请先保存地址' : null,
           configuredSecrets: widget.configuredSecrets, loadingSecrets: widget.loadingSecrets, onSaveSecret: widget.onSaveSecret,
+          suffix: [_buildTranslationTestRow(t, s, prefs)],
           prefix: [
             EvSettingsRow(
               title: '接口地址',
@@ -1849,10 +2116,11 @@ class EvKeysSettingsPane extends StatelessWidget {
 const _translationKey = (SecretKind.openAi, '翻译密钥', '仅存本机钥匙串');
 
 class _SecretGroup extends StatefulWidget {
-  const _SecretGroup({required this.title, this.prefix = const [], required this.items, required this.origin, this.keyNotice,
+  const _SecretGroup({required this.title, this.prefix = const [], this.suffix = const [], required this.items, required this.origin, this.keyNotice,
     required this.configuredSecrets, required this.loadingSecrets, required this.onSaveSecret});
   final String title;
   final List<Widget> prefix;
+  final List<Widget> suffix;
   final List<(SecretKind, String, String)> items;
   final String? origin, keyNotice;
   final Set<SecretKind> configuredSecrets;
@@ -1930,6 +2198,7 @@ class _SecretGroupState extends State<_SecretGroup> {
             ]),
           );
         }(),
+        ...widget.suffix,
     ]);
   }
 }
@@ -2121,6 +2390,11 @@ class _EvAboutSettingsPaneState extends State<EvAboutSettingsPane> {
                 style: t.bodyStyle(s.font(0.9375), color: t.ink3)
                     .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
               ),
+            ),
+            const EvSettingsRow(
+              key: Key('ev_about_spec_logos_attribution'),
+              title: '规格标志署名',
+              subtitle: 'HDR10+ 标志依 CC BY-SA 4.0 许可使用（Samsung）；Dolby Vision 与 Dolby Atmos 标志属公有领域',
             ),
           ]),
         ]);

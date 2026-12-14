@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
@@ -150,12 +149,11 @@ class _EvZoneEditorOverlayState extends State<EvZoneEditorOverlay> {
     Widget lbl(String text) => Padding(padding: EdgeInsets.only(top: s.rem(1.25), bottom: s.rem(0.5)),
       child: Text(text, style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w600, color: t.ink3)));
 
-    return FocusScope(
-      node: _scopeNode, autofocus: true,
-      onKeyEvent: (_, e) {
-        if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.escape) { widget.onClose(); return KeyEventResult.handled; }
-        return KeyEventResult.ignored;
-      },
+    return EvFocusFence(
+      scopeNode: _scopeNode,
+      autofocus: true,
+      onDismiss: widget.onClose,
+      debugLabel: 'ev_zone_editor_fence',
       child: Stack(fit: StackFit.expand, children: [
         Positioned.fill(child: GestureDetector(key: const Key('ev_zone_editor_scrim'), behavior: HitTestBehavior.opaque, onTap: widget.onClose, child: ColoredBox(color: bg))),
         Center(child: LayoutBuilder(builder: (_, box) => ConstrainedBox(

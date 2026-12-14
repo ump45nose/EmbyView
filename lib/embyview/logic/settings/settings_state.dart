@@ -17,6 +17,50 @@ typedef SettingsAsrStatus = ({
   String? error,
 });
 
+enum TranslationTestPhase {
+  testing,
+  ok,
+  unreachable,
+  unauthorized,
+  modelNotFound,
+}
+
+final class TranslationTestState {
+  const TranslationTestState({
+    required this.phase,
+    required this.address,
+    required this.model,
+    this.elapsed,
+    this.sampleSource = defaultSampleSource,
+    this.sampleTranslation,
+    this.availableModels = const [],
+    this.detail,
+  });
+
+  static const defaultSampleSource = 'You know nothing, Jon Snow.';
+
+  final TranslationTestPhase phase;
+  final String address;
+  final String model;
+  final Duration? elapsed;
+  final String sampleSource;
+  final String? sampleTranslation;
+  final List<String> availableModels;
+  final String? detail;
+
+  String get host {
+    final trimmed = address.trim();
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null && uri.host.isNotEmpty) {
+      return uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
+    }
+    return trimmed
+        .replaceFirst(RegExp(r'^https?://'), '')
+        .split('/')
+        .first;
+  }
+}
+
 const _keep = Object();
 
 final class SettingsState {
@@ -48,6 +92,9 @@ final class SettingsState {
     this.asrStatus,
     this.asrBusy = false,
     this.asrError,
+    this.translationTest,
+    this.downloadLimitMb = 40 * 1024,
+    this.downloadAutoDeleteWatched = true,
   });
   final LocalPreferences prefs;
   final AccountSnapshot account;
@@ -76,6 +123,9 @@ final class SettingsState {
   final SettingsAsrStatus? asrStatus;
   final bool asrBusy;
   final String? asrError;
+  final TranslationTestState? translationTest;
+  final int downloadLimitMb;
+  final bool downloadAutoDeleteWatched;
   String? get translationOrigin =>
       parseTranslationBaseUrl(prefs.translationBaseUrl)?.origin;
   String get formattedLogSize => recentLogBytes == null
@@ -151,6 +201,9 @@ final class SettingsState {
     Object? asrStatus = _keep,
     bool? asrBusy,
     Object? asrError = _keep,
+    Object? translationTest = _keep,
+    int? downloadLimitMb,
+    bool? downloadAutoDeleteWatched,
   }) => SettingsState(
     prefs: prefs ?? this.prefs,
     account: account ?? this.account,
@@ -193,5 +246,11 @@ final class SettingsState {
         : asrStatus as SettingsAsrStatus?,
     asrBusy: asrBusy ?? this.asrBusy,
     asrError: identical(asrError, _keep) ? this.asrError : asrError as String?,
+    translationTest: identical(translationTest, _keep)
+        ? this.translationTest
+        : translationTest as TranslationTestState?,
+    downloadLimitMb: downloadLimitMb ?? this.downloadLimitMb,
+    downloadAutoDeleteWatched:
+        downloadAutoDeleteWatched ?? this.downloadAutoDeleteWatched,
   );
 }
