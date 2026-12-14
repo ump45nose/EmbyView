@@ -824,15 +824,14 @@ class EvLookSettingsPane extends StatelessWidget {
     super.key,
     required this.prefs,
     required this.onUpdatePrefs,
-    this.showUiSize = true,
   });
   final LocalPreferences prefs;
   final ValueChanged<LocalPreferences> onUpdatePrefs;
-  final bool showUiSize;
 
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context);
+    final showUiSize = !s.isPhone;
     const cards = [
       (ThemeMode.cinema, '影院', '深色舞台、毛玻璃、整幅剧照铺满'),
       (ThemeMode.paper, '纸面', '暖白纸面、衬线标题、简笔画图标'),

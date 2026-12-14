@@ -4,7 +4,7 @@ import '../../contracts/media.dart';
 import '../../contracts/playback.dart';
 
 /// Independent of widgets, native engines and platform key codes.
-enum PlayerBarSize { desktop, large }
+enum PlayerBarSize { desktop, large, phone }
 
 enum PlayerBarKey { left, right, up, down, ok, space, back, other }
 
@@ -95,10 +95,12 @@ PlayerBarButtons playerBarButtons({
   ];
   return PlayerBarButtons(
     left: [
-      const PlayerBarButton(PlayerBarButtonId.playPause, action),
+      if (size != PlayerBarSize.phone)
+        const PlayerBarButton(PlayerBarButtonId.playPause, action),
       if (kind == MediaKind.episode && hasNextEpisode)
         const PlayerBarButton(PlayerBarButtonId.nextEpisode, action),
-      const PlayerBarButton(PlayerBarButtonId.information, action),
+      if (size != PlayerBarSize.phone)
+        const PlayerBarButton(PlayerBarButtonId.information, action),
       if (learningMode && drawers.isNotEmpty)
         const PlayerBarButton(PlayerBarButtonId.more, action)
       else
@@ -121,12 +123,12 @@ PlayerBarButtons playerBarButtons({
         showLabel: !learningMode,
       ),
       PlayerBarButton(PlayerBarButtonId.audio, popup, showLabel: !learningMode),
-      if (size == PlayerBarSize.desktop) ...[
+      if (size == PlayerBarSize.desktop)
         const PlayerBarButton(PlayerBarButtonId.volume, action),
-        if (pictureInPictureSupported)
-          const PlayerBarButton(PlayerBarButtonId.pictureInPicture, action),
+      if (size != PlayerBarSize.large && pictureInPictureSupported)
+        const PlayerBarButton(PlayerBarButtonId.pictureInPicture, action),
+      if (size == PlayerBarSize.desktop)
         const PlayerBarButton(PlayerBarButtonId.fullscreen, action),
-      ],
     ],
     folded: learningMode ? drawers : const [],
   );
@@ -279,7 +281,7 @@ final class PlayerBarLogic {
       overlays: [...state.overlays, overlay],
       clearPreview: true,
       focus:
-          overlay == PlayerBarOverlay.sidePanel && size == PlayerBarSize.large
+          overlay == PlayerBarOverlay.sidePanel && size != PlayerBarSize.desktop
           ? PlayerBarFocus.hidden
           : state.focus,
     );
