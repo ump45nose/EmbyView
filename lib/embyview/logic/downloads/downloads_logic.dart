@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:background_downloader/background_downloader.dart' as bgd;
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
@@ -18,6 +19,7 @@ import '../../data/media_mapper.dart';
 import '../../downloads/phone_transfer_hook.dart';
 import '../../downloads/scoped_offline_repository.dart';
 import '../../ui/phone/network/phone_mobile_network.dart';
+import 'retained_download_bytes.dart';
 
 enum DownloadCategory { series, movie, anime }
 
@@ -61,6 +63,9 @@ class PhoneDownloadedEntry {
   final DownloadCategory category;
   final PhoneDownloadStatus status;
   final int bytes, totalBytes;
+
+  /// Actual bytes retained on disk, including resumable partial transfers.
+  int get retainedBytes => bytes;
   final int? bytesPerSecond, shortfallBytes;
   final double progress;
   final String? error,
@@ -124,6 +129,7 @@ class DownloadsLogic extends ChangeNotifier
     required this.isAnime,
     this.canDownload,
     this.removeWatched,
+    @visibleForTesting this.readNativeResumeData,
     PhoneNetworkMonitor? network,
   }) : network = network ?? ConnectivityPhoneNetworkMonitor.shared;
 
@@ -138,6 +144,7 @@ class DownloadsLogic extends ChangeNotifier
   final bool? Function(Map<String, dynamic>) isAnime;
   final bool Function()? canDownload;
   final PhoneNetworkMonitor network;
+  final Future<List<bgd.ResumeData>> Function()? readNativeResumeData;
   late final _mapper = MediaMapper(
     serverUrl: () => client.baseUrl,
     serverId: repository.serverId,
@@ -268,12 +275,25 @@ class DownloadsLogic extends ChangeNotifier
       _refreshAgain = false;
       final rows = await repository.getItems();
       final all = await repository.allDeviceRows();
+      final nativeResume =
+          all.any(
+            (r) =>
+                r.downloadStatus != 2 &&
+                r.localFilePath != null &&
+                r.parsedMetadata[evSegmentedDownloadKey] == true,
+          )
+          ? await _nativeResumeData()
+          : const <bgd.ResumeData>[];
+      final retained = <(String, String), RetainedDownloadBytes>{};
       final categories = <DownloadCategory, int>{};
       var used = 0;
-      for (final row in all.where(
-        (r) => r.downloadStatus == 2 && _playable(r),
-      )) {
-        final bytes = await PhoneOfflineRepository.physicalSize(row);
+      for (final row in all.where(_playable)) {
+        final disk = await retainedDownloadBytes(
+          row,
+          nativeResumeData: nativeResume,
+        );
+        retained[(row.serverId, row.itemId)] = disk;
+        final bytes = disk.storageBytes;
         final category = _category(repository.rowToRawData(row), row.type);
         categories.update(category, (v) => v + bytes, ifAbsent: () => bytes);
         used += bytes;
@@ -282,6 +302,12 @@ class DownloadsLogic extends ChangeNotifier
       for (final row in rows.where(_playable)) {
         final raw = repository.rowToRawData(row);
         final info = service.activeDownloads[row.itemId];
+        final disk =
+            retained[(row.serverId, row.itemId)] ??
+            (storageBytes: 0, mediaBytes: 0);
+        final totalBytes = (info?.totalBytes ?? 0) > 0
+            ? info!.totalBytes
+            : row.fileSizeBytes;
         final status = row.downloadStatus == 2
             ? PhoneDownloadStatus.complete
             : info?.error != null || row.downloadStatus == 3
@@ -300,12 +326,14 @@ class DownloadsLogic extends ChangeNotifier
           title: row.name,
           category: _category(raw, row.type),
           status: status,
-          bytes: status == PhoneDownloadStatus.complete
-              ? await PhoneOfflineRepository.physicalSize(row)
-              : info?.bytesReceived ?? 0,
-          totalBytes: info?.totalBytes ?? row.fileSizeBytes,
+          bytes: disk.storageBytes,
+          totalBytes: totalBytes,
           bytesPerSecond: info?.bytesPerSecond,
-          progress: info?.progress ?? row.downloadProgress,
+          progress: status == PhoneDownloadStatus.complete
+              ? 1
+              : totalBytes > 0
+              ? (disk.mediaBytes / totalBytes).clamp(0.0, 0.999)
+              : 0,
           error: info?.error ?? row.errorMessage,
           shortfallBytes:
               service.phoneStorageShortfalls[row.itemId] ??
@@ -367,6 +395,14 @@ class DownloadsLogic extends ChangeNotifier
       );
       notifyListeners();
     } while (_refreshAgain && !_closed);
+  }
+
+  Future<List<bgd.ResumeData>> _nativeResumeData() async {
+    if (readNativeResumeData case final read?) return read();
+    if (!Platform.isAndroid) return const [];
+    // Read only: resume files belong to the native downloader.
+    // ignore: invalid_use_of_visible_for_testing_member
+    return bgd.FileDownloader().database.storage.retrieveAllResumeData();
   }
 
   bool _playable(DownloadedItem r) => r.type == 'Episode' || r.type == 'Movie';
@@ -538,6 +574,9 @@ class DownloadsLogic extends ChangeNotifier
             downloadStatus: status == null
                 ? const Value.absent()
                 : Value(status),
+            errorMessage: status == 0
+                ? const Value(null)
+                : const Value.absent(),
           ),
     );
   }
@@ -583,6 +622,44 @@ class DownloadsLogic extends ChangeNotifier
     }
   }
 
+  /// Manual cleanup ignores the automatic-removal delay/setting. Pending
+  /// offline progress stays until synced, so deleting cannot lose a watch.
+  /// Returns the number of downloads actually removed from this account.
+  Future<int> clearWatched() async {
+    if (_closed || _closing) return 0;
+    var deleted = 0;
+    for (final row in await repository.getItems(onlyCompleted: true)) {
+      if (_closed || _closing) break;
+      if (!_playable(row) ||
+          !row.progressSynced ||
+          !AggregatedItem.fromOffline(row).isPlayed)
+        continue;
+      await delete(row.itemId);
+      if (await repository.getItem(row.itemId) == null) deleted++;
+    }
+    if (deleted > 0) await _wakeStorageFailures();
+    await refresh();
+    return deleted;
+  }
+
+  Future<void> _wakeStorageFailures() async {
+    if (_closed || _closing) return;
+    for (final row in await repository.getItems()) {
+      if (_closed || _closing) return;
+      final raw = repository.rowToRawData(row);
+      final shortfall =
+          service.phoneStorageShortfalls[row.itemId] ??
+          raw[_shortfallKey] as int? ??
+          0;
+      if (row.downloadStatus == 3 &&
+          shortfall > 0 &&
+          raw[_pausedKey] != true &&
+          !transfer.isPaused(row.itemId)) {
+        await retry(row.itemId);
+      }
+    }
+  }
+
   Future<PlayTarget?> openDownloaded(String id) async {
     final row = await repository.getItem(id);
     if (row == null ||
@@ -622,7 +699,16 @@ class DownloadsLogic extends ChangeNotifier
       await SyncService.runPhoneOperation(client, false, () async {
         await sync.syncPhoneProgress(client, serverId: repository.serverId);
         if (SyncService.phoneOperationCancelled) return false;
-        await removeWatched?.runSafely(client, serverId: repository.serverId);
+        final deleted =
+            await removeWatched?.runSafely(
+              client,
+              serverId: repository.serverId,
+            ) ??
+            0;
+        if (deleted > 0) {
+          await _wakeStorageFailures();
+          await refresh();
+        }
         return true;
       });
     } catch (_) {

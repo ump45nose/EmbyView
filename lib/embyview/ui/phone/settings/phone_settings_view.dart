@@ -23,7 +23,8 @@ import 'phone_settings_subpages.dart';
 PhoneMobileNetPolicy _toUiPolicy(MobileNetworkPlaybackPolicy policy) =>
     switch (policy) {
       MobileNetworkPlaybackPolicy.original => PhoneMobileNetPolicy.original,
-      MobileNetworkPlaybackPolicy.wifiOnly => PhoneMobileNetPolicy.wifiOnly,
+      MobileNetworkPlaybackPolicy.wifiOnly || MobileNetworkPlaybackPolicy.never =>
+        PhoneMobileNetPolicy.wifiOnly,
     };
 
 MobileNetworkPlaybackPolicy _fromUiPolicy(PhoneMobileNetPolicy policy) =>

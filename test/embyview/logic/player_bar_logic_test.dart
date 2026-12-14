@@ -77,6 +77,48 @@ PlayerBarButtons table({
 );
 
 void main() {
+  test('A3-2c phone button table removes only four controls and retains PiP', () {
+    for (final learning in [false, true]) {
+      final desktop = table(size: PlayerBarSize.desktop, learning: learning);
+      final phone = table(size: PlayerBarSize.phone, learning: learning);
+      const removed = {
+        PlayerBarButtonId.playPause,
+        PlayerBarButtonId.information,
+        PlayerBarButtonId.volume,
+        PlayerBarButtonId.fullscreen,
+      };
+      for (final expanded in [false, true]) {
+        expect(phone.visible(expanded: expanded).map((b) => b.id),
+          desktop.visible(expanded: expanded).map((b) => b.id)
+              .where((id) => !removed.contains(id)));
+      }
+      expect(phone.right.map((b) => b.id), contains(PlayerBarButtonId.pictureInPicture));
+      expect(table(size: PlayerBarSize.large).right.map((b) => b.id),
+          isNot(contains(PlayerBarButtonId.pictureInPicture)));
+    }
+    expect(playerBarButtons(
+      kind: MediaKind.movie, hasNextEpisode: false, hasChapters: false,
+      hasPeople: false, isAnime: false, anime4kAvailable: false,
+      size: PlayerBarSize.phone, learningMode: false,
+      pictureInPictureSupported: false,
+    ).right.map((b) => b.id), isNot(contains(PlayerBarButtonId.pictureInPicture)));
+  });
+
+  for (final size in PlayerBarSize.values) {
+    test('A3-2c $size side panel hides phone/large bar and restores focus', () async {
+      final session = _Session();
+      final logic = PlayerBarLogic(session: session, buttons: table(size: size),
+        size: size, onButton: (_) {}, onExit: () {});
+      logic.show();
+      logic.openOverlay(PlayerBarOverlay.sidePanel);
+      expect(logic.state.visible, size == PlayerBarSize.desktop);
+      await logic.closeOverlay();
+      expect(logic.state.focus, PlayerBarFocus.progress);
+      await logic.dispose();
+      await session.events.close();
+    });
+  }
+
   test(
     'button order, availability and interaction types match both size profiles',
     () {

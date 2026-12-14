@@ -59,6 +59,7 @@ PhonePlaybackStartDecision decideMobileNetworkPlayback({
   return switch (policy) {
     MobileNetworkPlaybackPolicy.original => PhonePlaybackStartDecision.playWithPill,
     MobileNetworkPlaybackPolicy.wifiOnly => PhonePlaybackStartDecision.askWifiOnly,
+    MobileNetworkPlaybackPolicy.never => PhonePlaybackStartDecision.askWifiOnly,
   };
 }
 
@@ -74,6 +75,7 @@ PhoneNetworkSwitchAction decideInPlayerNetworkSwitch({
   return switch (policy) {
     MobileNetworkPlaybackPolicy.original => PhoneNetworkSwitchAction.showPillOnly,
     MobileNetworkPlaybackPolicy.wifiOnly => PhoneNetworkSwitchAction.showPillAndPauseAsk,
+    MobileNetworkPlaybackPolicy.never => PhoneNetworkSwitchAction.showPillAndPauseAsk,
   };
 }
 
@@ -112,6 +114,7 @@ class PhoneMobilePlaybackPermit {
     return switch (policy) {
       MobileNetworkPlaybackPolicy.original => true,
       MobileNetworkPlaybackPolicy.wifiOnly => _allowedOnce,
+      MobileNetworkPlaybackPolicy.never => false,
     };
   }
 
@@ -197,12 +200,14 @@ String formatHourlyTraffic(int? bitrateBps) {
 String mobilePolicyPillLabel(MobileNetworkPlaybackPolicy policy) => switch (policy) {
   MobileNetworkPlaybackPolicy.original => '原画',
   MobileNetworkPlaybackPolicy.wifiOnly => '只在 Wi-Fi',
+  MobileNetworkPlaybackPolicy.never => '不播',
 };
 
 /// Settings row summary text for the mobile-network policy.
 String mobilePolicySettingsSummary(MobileNetworkPlaybackPolicy policy) => switch (policy) {
   MobileNetworkPlaybackPolicy.original => '原画 · 起播提醒',
   MobileNetworkPlaybackPolicy.wifiOnly => '只在 Wi-Fi',
+  MobileNetworkPlaybackPolicy.never => '不播',
 };
 
 /// Builds the full reminder pill label: `移动网络 · <策略> · <流量>`.

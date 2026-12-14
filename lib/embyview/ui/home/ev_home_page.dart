@@ -5,6 +5,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/home/home_logic.dart';
+import 'package:moonfin/embyview/logic/shell/nav_logic.dart';
 import 'package:moonfin/embyview/ui/home/ev_feature_spread.dart';
 import 'package:moonfin/embyview/ui/home/ev_hero.dart';
 import 'package:moonfin/embyview/ui/home/ev_zone_strip.dart';
@@ -56,6 +57,7 @@ class _EvHomePageState extends State<EvHomePage> {
   MediaCard? _focusedCard;
   String? _activeInteractionCardId;
   bool _heroFocused = false;
+  bool _initialHeroFocused = false;
   bool _wasHeroVisible = true;
   EvHomeForcedState? _activeForcedState;
 
@@ -154,6 +156,7 @@ class _EvHomePageState extends State<EvHomePage> {
     _hoveredCard = null;
     _focusedCard = null;
     _heroFocused = false;
+    _initialHeroFocused = false;
     _wasHeroVisible = true;
     _hoverPaused.value = false;
     _previewCard.value = null;
@@ -210,6 +213,9 @@ class _EvHomePageState extends State<EvHomePage> {
           ..setScrollProgress(0.0);
         scope.shell.setScrollOffset(0.0);
       });
+      if (_logic?.state.home != null && !_logic!.state.emptyLibraries) {
+        _scheduleInitialHeroFocus();
+      }
     }
     unawaited(_logic?.load());
   }
@@ -336,6 +342,7 @@ class _EvHomePageState extends State<EvHomePage> {
           scope.stage
             ..setMode(nextHero != null ? EvStageMode.hero : EvStageMode.ambient)
             ..setBaseBackdrop(nextHero?.card.art.stage);
+          if (nextHero != null) _scheduleInitialHeroFocus();
         }
         _syncBrowseBgm(scope);
       }
@@ -412,12 +419,12 @@ class _EvHomePageState extends State<EvHomePage> {
     );
   }
 
-  void _scheduleClearInteraction(String cardId) {
+  void _scheduleClearInteraction(String cardId, {bool ignoreHeroFocus = false}) {
     _clearInteractionTimer?.cancel();
     _clearInteractionTimer = Timer(const Duration(milliseconds: 50), () {
       _clearInteractionTimer = null;
       if (!mounted) return;
-      if (_hoveredCard != null || _focusedCard != null || _heroFocused) return;
+      if (_hoveredCard != null || _focusedCard != null || (!ignoreHeroFocus && _heroFocused)) return;
       _clearInteraction(cardId);
     });
   }
@@ -442,7 +449,7 @@ class _EvHomePageState extends State<EvHomePage> {
       if (_focusedCard != null) {
         _activateInteraction(_focusedCard!);
       } else {
-        _scheduleClearInteraction(card.id);
+        _scheduleClearInteraction(card.id, ignoreHeroFocus: true);
       }
     }
   }
@@ -467,6 +474,29 @@ class _EvHomePageState extends State<EvHomePage> {
     if (!mounted || !_heroPlayFocus.canRequestFocus) return false;
     _heroPlayFocus.requestFocus();
     return true;
+  }
+
+  void _scheduleInitialHeroFocus() {
+    if (_initialHeroFocused) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _initialHeroFocused) return;
+      final scope = _scope;
+      if (scope == null ||
+          scope.shell.current is! EvHomeDestination ||
+          !TickerMode.valuesOf(context).enabled) {
+        return;
+      }
+      if (scope.shell.hasModalBlock ||
+          scope.shell.navLogic?.state.railMode == NavRailMode.expanded ||
+          EvFocusFenceRegistry.maybeOf(context)?.hasActiveFence == true ||
+          EvKeyMapper.isTextInputFocused()) {
+        return;
+      }
+      if (_heroPlayFocus.context != null && _heroPlayFocus.canRequestFocus) {
+        _initialHeroFocused = true;
+        _heroPlayFocus.requestFocus();
+      }
+    });
   }
 
   void _play(PlayTarget target, CardArtwork art, {Rect? origin}) =>
