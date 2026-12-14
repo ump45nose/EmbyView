@@ -927,11 +927,17 @@ void main() {
         expect(h.shell.showBack, isTrue);
         expect(find.byKey(const Key('ev_detail_status_pill')), findsNothing);
 
-        // 3. Compact v2 theme capsule visible in top bar with EQ bars and mute button.
+        // 3. Theme capsule stays hidden until trailer playback starts.
+        expect(find.byKey(const Key('ev_detail_theme_capsule')), findsNothing);
+
+        // 4. Trigger trailer video -> theme capsule appears in top bar, mute toggles.
+        await tester.tap(find.byKey(const Key('ev_detail_trailer_btn')));
+        await tester.pump();
+        await tester.pump();
+        expect(h.immersionPlayback.showVideoCalls.last?.id, 'tr_m1');
         expect(find.byKey(const Key('ev_detail_theme_capsule')), findsOneWidget);
         expect(find.byKey(const Key('ev_detail_theme_ring')), findsOneWidget);
 
-        // 4. Mute toggle calls setThemeMuted.
         await tester.tap(find.byKey(const Key('ev_detail_theme_mute')));
         await tester.pump();
         expect(h.immersionPlayback.muteCalls, [true]);
@@ -940,12 +946,7 @@ void main() {
         await tester.pump();
         expect(h.immersionPlayback.muteCalls, [true, false]);
 
-        // 5. Trigger trailer video so leaving verifies both stopTheme and stopVideo.
-        await tester.tap(find.byKey(const Key('ev_detail_trailer_btn')));
-        await tester.pump();
-        expect(h.immersionPlayback.showVideoCalls.last?.id, 'tr_m1');
-
-        // 6. Leave detail page while EvStage & EvTopBar remain mounted.
+        // 5. Leave detail page while EvStage & EvTopBar remain mounted.
         showDetail.value = false;
         await tester.pump();
         await tester.pump();
@@ -1026,10 +1027,8 @@ void main() {
               for (final btnKey in const [Key('ev_detail_favorite_btn'), Key('ev_detail_played_btn')]) {
                 final btnFinder = find.byKey(btnKey);
                 expect(btnFinder, findsOneWidget);
-                final opacity = tester.widget<Opacity>(
-                  find.descendant(of: btnFinder, matching: find.byType(Opacity)),
-                );
-                expect(opacity.opacity, 1.0, reason: '$btnKey should be clearly visible (not disabled) in $themeMode at $size');
+                final toggleBtn = tester.widget<EvToggleIconButton>(btnFinder);
+                expect(toggleBtn.onChanged, isNotNull, reason: '$btnKey should be wired in $themeMode at $size');
               }
               expect(
                 tester.takeException(),
@@ -1078,9 +1077,9 @@ void main() {
         expect(find.byKey(const ValueKey<String>('ev_detail_logo_detail_test_logo_m1')), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.textContaining('9.4')), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.text('科幻 / 动作 / 悬疑')), findsOneWidget);
-        expect(find.descendant(of: heroFinder, matching: find.text('4K')), findsOneWidget);
-        expect(find.descendant(of: heroFinder, matching: find.text('DOLBY VISION')), findsOneWidget);
-        expect(find.descendant(of: heroFinder, matching: find.text('Atmos')), findsOneWidget);
+        expect(find.descendant(of: heroFinder, matching: find.byKey(const Key('ev_spec_badge_uhd4k'))), findsOneWidget);
+        expect(find.descendant(of: heroFinder, matching: find.byKey(const Key('ev_spec_badge_dolbyVision'))), findsOneWidget);
+        expect(find.descendant(of: heroFinder, matching: find.byKey(const Key('ev_spec_badge_dolbyAtmos'))), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.text('115 直连')), findsNothing);
         expect(find.descendant(of: heroFinder, matching: find.text('你的头脑就是犯罪现场。')), findsOneWidget);
 
@@ -1095,18 +1094,20 @@ void main() {
         expect(creditsText, contains('莱昂纳多·迪卡普里奥、约瑟夫·高登-莱维特、艾略特·佩吉、汤姆·哈迪'));
         expect(creditsText, isNot(contains('第五主演')));
 
-        // Initial backdrop is index 0; after 8s rotates to index 1 (and trailer triggers at 8s).
+        // Initial backdrop is index 0; after 8s rotates to index 1 (and trailer triggers at 8s), with no backdrop dots.
         expect(h.stage.activeBackdropKey, contains('detail_test_bd_m1_0'));
+        expect(find.byKey(const Key('ev_detail_bg_dot_0')), findsNothing);
         await tester.pump(const Duration(seconds: 7));
         expect(find.text('1 秒后播放预告'), findsOneWidget);
         await tester.pump(const Duration(seconds: 1));
-        expect(find.text('预告片播放中 · 点此停止'), findsOneWidget);
+        expect(find.text('预告片'), findsOneWidget);
+        expect(find.byKey(const Key('ev_detail_trailer_stop')), findsOneWidget);
         expect(h.immersionPlayback.showVideoCalls.last?.id, 'tr_m1');
 
-        // Clicking dot #2 stops live trailer and selects backdrop #2.
-        await tester.tap(find.byKey(const Key('ev_detail_bg_dot_2')));
+        // Clicking trailer capsule stops live trailer and restores backdrop.
+        await tester.tap(find.byKey(const Key('ev_detail_trailer_btn')));
         await tester.pump();
-        expect(h.stage.activeBackdropKey, contains('detail_test_bd_m1_2'));
+        expect(find.byKey(const Key('ev_detail_trailer_stop')), findsNothing);
 
         // Movie scroll veil blurs (detailNoBlur == false).
         expect(h.stage.mode, EvStageMode.detail);
@@ -1193,29 +1194,22 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
 
         expect(find.text('8 秒后播放片段'), findsOneWidget);
-        // Tap pill early to start safe still slideshow.
+        // Tap pill early to start safe still slideshow (shown only inside the trailer capsule, no top banner).
         await tester.tap(find.byKey(const Key('ev_detail_trailer_btn')));
         await tester.pump();
 
-        final labelFinder = find.byKey(const Key('ev_detail_safe_still_label'));
-        expect(labelFinder, findsOneWidget);
-        final scale = EvScale.fromSize(const Size(1440, 900));
-        final positioned = tester.widget<Positioned>(
-          find.ancestor(of: labelFinder, matching: find.byType(Positioned)).first,
-        );
-        expect(positioned.top, closeTo(scale.rem(4.75), 0.01));
-        expect(tester.getTopLeft(labelFinder).dy, closeTo(scale.rem(4.75), 0.5));
-        expect(find.text('正片片段 · 第 2 季 第 1 集'), findsOneWidget);
-        expect(find.text('正片片段 · 点此停止'), findsOneWidget);
+        expect(find.byKey(const Key('ev_detail_safe_still_label')), findsNothing);
+        expect(find.byKey(const Key('ev_detail_trailer_stop')), findsOneWidget);
+        expect(find.text('正片片段 · S2E1'), findsOneWidget);
         expect(hMany.stage.activeBackdropKey, contains('detail_test_safe_a'));
 
         await tester.pump(const Duration(milliseconds: 3200));
         expect(hMany.stage.activeBackdropKey, contains('detail_test_safe_b'));
-        expect(find.text('正片片段 · 第 3 季 第 4 集'), findsOneWidget);
+        expect(find.text('正片片段 · E4'), findsOneWidget);
 
         await tester.pump(const Duration(milliseconds: 3200));
         expect(hMany.stage.activeBackdropKey, contains('detail_test_safe_c'));
-        expect(find.text('正片片段 · 第 7 集'), findsOneWidget);
+        expect(find.text('正片片段 · E7'), findsOneWidget);
 
         await tester.pump(const Duration(milliseconds: 3200));
         expect(hMany.stage.activeBackdropKey, contains('detail_test_safe_d'));
@@ -1224,7 +1218,7 @@ void main() {
         // Tap again to stop and restore backdrop.
         await tester.tap(find.byKey(const Key('ev_detail_trailer_btn')));
         await tester.pump();
-        expect(find.byKey(const Key('ev_detail_safe_still_label')), findsNothing);
+        expect(find.byKey(const Key('ev_detail_trailer_stop')), findsNothing);
         expect(hMany.stage.activeBackdropKey, contains('detail_test_bd_s1_0'));
       },
     );
@@ -1769,9 +1763,9 @@ void main() {
 
       // 1. Field-level quality merge keeps card fields and adds data.quality fields.
       final heroFinder = find.byKey(const Key('ev_detail_hero'));
-      expect(find.descendant(of: heroFinder, matching: find.text('4K')), findsOneWidget);
-      expect(find.descendant(of: heroFinder, matching: find.text('DOLBY VISION')), findsOneWidget);
-      expect(find.descendant(of: heroFinder, matching: find.text('Atmos')), findsOneWidget);
+      expect(find.descendant(of: heroFinder, matching: find.byKey(const Key('ev_spec_badge_uhd4k'))), findsOneWidget);
+      expect(find.descendant(of: heroFinder, matching: find.byKey(const Key('ev_spec_badge_dolbyVision'))), findsOneWidget);
+      expect(find.descendant(of: heroFinder, matching: find.byKey(const Key('ev_spec_badge_dolbyAtmos'))), findsOneWidget);
       expect(find.descendant(of: heroFinder, matching: find.text('NAS 本地')), findsNothing);
       expect(find.text('本地片库'), findsOneWidget);
 
@@ -1779,23 +1773,13 @@ void main() {
       expect(find.byKey(const Key('ev_detail_more_btn')), findsNothing);
       expect(find.byKey(const Key('ev_detail_favorite_btn')), findsOneWidget);
       expect(find.byKey(const Key('ev_detail_played_btn')), findsOneWidget);
-      expect(
-        tester.widget<Opacity>(
-          find.descendant(of: find.byKey(const Key('ev_detail_favorite_btn')), matching: find.byType(Opacity)),
-        ).opacity,
-        1.0,
-      );
-      expect(
-        tester.widget<Opacity>(
-          find.descendant(of: find.byKey(const Key('ev_detail_played_btn')), matching: find.byType(Opacity)),
-        ).opacity,
-        1.0,
-      );
+      expect(tester.widget<EvToggleIconButton>(find.byKey(const Key('ev_detail_favorite_btn'))).onChanged, isNotNull);
+      expect(tester.widget<EvToggleIconButton>(find.byKey(const Key('ev_detail_played_btn'))).onChanged, isNotNull);
 
       // 3. Start trailer, emit video failure -> resets trailerLive, restarts ticking countdown, and unlocks 7s backdrop rotation.
       await tester.tap(find.byKey(const Key('ev_detail_trailer_btn')));
       await tester.pump();
-      expect(find.text('预告片播放中 · 点此停止'), findsOneWidget);
+      expect(find.text('预告片'), findsOneWidget);
 
       h.immersionPlayback.emit(const ImmersionSnapshot(video: PreviewState.failed));
       await tester.pump();
@@ -1804,13 +1788,12 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       expect(find.text('3 秒后播放预告'), findsOneWidget);
 
-      // Stop manually after starting again, and verify 7s backdrop rotation is unlocked (not frozen).
+      // Stop manually after starting again, and verify 8s backdrop rotation is unlocked (not frozen).
       final initialBd = h.stage.activeBackdropKey;
       await tester.pump(const Duration(seconds: 2));
       expect(find.text('1 秒后播放预告'), findsOneWidget);
-      // Select dot 0 to verify countdown keeps ticking while backdrops rotate every 7s.
       await tester.pump(const Duration(seconds: 1));
-      expect(find.text('预告片播放中 · 点此停止'), findsOneWidget);
+      expect(find.text('预告片'), findsOneWidget);
       h.immersionPlayback.emit(const ImmersionSnapshot(video: PreviewState.idle));
       await tester.pump();
       expect(find.text('4 秒后播放预告'), findsOneWidget);
@@ -1889,16 +1872,15 @@ void main() {
 
         const favKey = Key('ev_detail_favorite_btn');
         expect(find.byKey(const Key('ev_detail_more_btn')), findsNothing);
-        expect(buttonIcon(tester, favKey).icon, EvIcons.plus);
-        expect(buttonTooltip(tester, favKey).message, '加入片单');
+        expect(tester.widget<EvToggleIconButton>(find.byKey(favKey)).value, isFalse);
+        expect(buttonTooltip(tester, favKey).message, '收藏');
 
-        // Start in-flight write: optimistic switch to solid star, ignore second tap while busy.
+        // Start in-flight write: optimistic switch to filled heart, ignore second tap while busy.
         inFlight = Completer<void>();
         await tester.tap(find.byKey(favKey));
         await tester.pump();
-        expect(buttonIcon(tester, favKey).icon, EvIcons.star);
-        expect(buttonIcon(tester, favKey).icon.solid, isTrue);
-        expect(buttonTooltip(tester, favKey).message, '已加入片单');
+        expect(tester.widget<EvToggleIconButton>(find.byKey(favKey)).value, isTrue);
+        expect(buttonTooltip(tester, favKey).message, '已收藏');
         expect(data.favoriteCalls, [('m_fav', true)]);
 
         await tester.tap(find.byKey(favKey));
@@ -1908,23 +1890,23 @@ void main() {
         inFlight.complete();
         inFlight = null;
         await tester.pumpAndSettle();
-        expect(buttonIcon(tester, favKey).icon, EvIcons.star);
+        expect(tester.widget<EvToggleIconButton>(find.byKey(favKey)).value, isTrue);
 
-        // Second tap unfavorites back to plus icon.
+        // Second tap unfavorites back to outline heart.
         await tester.tap(find.byKey(favKey));
         await tester.pumpAndSettle();
         expect(data.favoriteCalls, [('m_fav', true), ('m_fav', false)]);
-        expect(buttonIcon(tester, favKey).icon, EvIcons.plus);
-        expect(buttonTooltip(tester, favKey).message, '加入片单');
+        expect(tester.widget<EvToggleIconButton>(find.byKey(favKey)).value, isFalse);
+        expect(buttonTooltip(tester, favKey).message, '收藏');
 
         // Write failure rolls back immediately and shows clear error banner, dismissible by user.
         failNext = true;
         await tester.tap(find.byKey(favKey));
         await tester.pumpAndSettle();
-        expect(buttonIcon(tester, favKey).icon, EvIcons.plus);
-        expect(buttonTooltip(tester, favKey).message, '加入片单');
+        expect(tester.widget<EvToggleIconButton>(find.byKey(favKey)).value, isFalse);
+        expect(buttonTooltip(tester, favKey).message, '收藏');
         expect(find.byKey(const Key('ev_detail_action_error')), findsOneWidget);
-        expect(find.textContaining('加入片单失败：服务器拒绝写入'), findsOneWidget);
+        expect(find.textContaining('收藏失败：服务器拒绝写入'), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('ev_detail_action_error_dismiss')));
         await tester.pumpAndSettle();
@@ -3031,19 +3013,18 @@ void main() {
         for (final key in const [Key('ev_detail_favorite_btn'), Key('ev_detail_played_btn')]) {
           final btn = find.byKey(key);
           expect(btn, findsOneWidget);
-          final icon = tester.widget<EvIcon>(
-            find.descendant(of: btn, matching: find.byType(EvIcon)),
-          );
-          expect(icon.color, EvTheme.paper.ink);
-          expect(icon.color, isNot(Colors.white));
-
           final box = tester.widget<AnimatedContainer>(
             find.descendant(of: btn, matching: find.byType(AnimatedContainer)),
           );
           final deco = box.decoration as BoxDecoration;
-          expect(deco.color, EvTheme.paper.glassSolid);
+          expect(deco.color, const Color(0xFFFFFFFF));
           expect(deco.border, Border.all(color: const Color(0xFFD1CFC5), width: 1));
         }
+        final playedIcon = tester.widget<EvIcon>(
+          find.descendant(of: find.byKey(const Key('ev_detail_played_btn')), matching: find.byType(EvIcon)),
+        );
+        expect(playedIcon.color, EvTheme.paper.ink);
+        expect(playedIcon.color, isNot(Colors.white));
       },
     );
 

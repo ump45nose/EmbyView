@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/home/featured_wall_logic.dart';
 import 'package:moonfin/embyview/logic/shell/nav_logic.dart';
 import 'package:moonfin/embyview/logic/wall/wall_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
@@ -38,17 +39,25 @@ class EvWallGridMetrics {
     return (y <= 0 || rowStride <= 0) ? 0 : (y / rowStride).floor() * crossAxisCount;
   }
 
-  /// Mirrors `.grid` in `.spec/mockups/proto.css`:
-  /// `grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr))`, `gap: 2.25rem 1.5rem`.
+  /// Mirrors `.grid` in `mockups/proto/proto.css`:
+  /// - Desktop: `minmax(10.5rem, 1fr)`, `gap: 2.25rem 1.5rem`.
+  /// - Big screen: `minmax(6.25rem, 1fr)` (via [EvScale.wallMinTileWidth]),
+  ///   `gap: 1.25rem 1rem` (≥ 6 columns at 1920px).
+  /// - Phone: `minmax(6.5rem, 1fr)` (via [EvScale.wallMinTileWidth]).
   static EvWallGridMetrics compute({
     required double viewportWidth, required EvScale scale, required double gridTopOffset,
   }) {
-    final crossGap = scale.rem(1.5), mainGap = scale.rem(2.25), minW = scale.rem(10.5);
+    final crossGap = scale.isBig
+        ? scale.rem(1.0)
+        : (scale.isPhone ? scale.rem(0.75) : scale.rem(1.5));
+    final mainGap = (scale.isBig || scale.isPhone) ? scale.rem(1.25) : scale.rem(2.25);
+    final minW = (scale.isBig || scale.isPhone) ? scale.wallMinTileWidth : scale.rem(10.5);
+    final labelAllowance = (scale.isBig || scale.isPhone) ? scale.rem(3.5) : scale.rem(4.75);
     final contentW = math.max(minW, viewportWidth - scale.gutter * 2);
     final cols = math.max(1, ((contentW + crossGap) / (minW + crossGap)).floor());
     final itemW = (contentW - (cols - 1) * crossGap) / cols;
     return EvWallGridMetrics(
-      crossAxisCount: cols, itemWidth: itemW, itemHeight: itemW * 1.5 + scale.rem(4.75),
+      crossAxisCount: cols, itemWidth: itemW, itemHeight: itemW * 1.5 + labelAllowance,
       crossAxisSpacing: crossGap, mainAxisSpacing: mainGap, gridTopOffset: gridTopOffset,
     );
   }
@@ -363,7 +372,7 @@ class _EvWallPageState extends State<EvWallPage> {
     return switch (query.scope) {
       FavoritesWallScope() => '收藏',
       ZoneWallScope(:final zoneId) => zoneId,
-      FeatureWallScope(:final feature) => feature == HomeFeature.shortHighRated ? '100 分钟以内的高分电影' : '4K 杜比视界',
+      FeatureWallScope(:final feature) => featuredWallTitle(feature),
       GenreWallScope(:final genreId, :final name) => (name != null && name.trim().isNotEmpty) ? name.trim() : genreId,
       StudioWallScope(:final studioId, :final name) => (name != null && name.trim().isNotEmpty) ? name.trim() : studioId,
     };
@@ -641,15 +650,25 @@ class _EvWallPageState extends State<EvWallPage> {
         icon: evWallWatchFilterIcon(q.watched),
         remove: () => _applyQuery(without(watched: true)),
       ),
-      if (q.genreId != null) () {
-        final label = facets.genres.where((o) => o.value == q.genreId).firstOrNull?.label ?? q.genreId!;
-        return (
+      if (q.genreId != null)
+        if (resolveWallGenreLabel(
+          q.genreId!,
+          facets.genres,
+          fallbackGenres: switch (q.scope) {
+            ZoneWallScope(:final zoneId) =>
+              _scope?.shell.navLogic?.state.rails[zoneId]?.genres ?? const [],
+            GenreWallScope(:final genreId, :final name) when name != null && name.isNotEmpty =>
+              [NamedRef(id: genreId, name: name)],
+            _ => const [],
+          },
+          wallTitle: widget.title,
+          facetsLoading: state.facetsLoading,
+        ) case final label?) (
           key: 'genre',
           label: label,
           icon: evWallGenreIcon(label),
           remove: () => _applyQuery(without(genre: true)),
-        );
-      }(),
+        ),
       if (q.years != null) (
         key: 'years',
         label: facets.years.where((o) => sameYearRange(o.value, q.years)).firstOrNull?.label ??

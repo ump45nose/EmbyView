@@ -211,7 +211,7 @@ class _EvEpisodeCardState extends State<EvEpisodeCard> {
                 key: Key('ev_episode_overview_${ep.card.id}'),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: t.bodyStyle(s.rem(0.8125), color: t.ink2, height: 1.5),
+                style: t.bodyStyle(s.font(0.8125), color: t.ink2, height: 1.5),
               ),
             )
           else if (sub.isNotEmpty)
@@ -221,7 +221,7 @@ class _EvEpisodeCardState extends State<EvEpisodeCard> {
                 sub,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: t.bodyStyle(s.rem(0.8125), color: t.ink3).copyWith(fontFeatures: _kTabular),
+                style: t.bodyStyle(s.font(0.8125), color: t.ink3).copyWith(fontFeatures: _kTabular),
               ),
             ),
         ],
@@ -336,7 +336,7 @@ class _EvEpisodeCardState extends State<EvEpisodeCard> {
                 spacing: s.rem(0.25),
                 children: [
                   EvIcon(EvIcons.play, size: s.rem(0.75), color: priFg, active: true),
-                  Text('下一集', style: t.bodyStyle(s.rem(0.78), fontWeight: FontWeight.w700, color: priFg)),
+                  Text('下一集', style: t.bodyStyle(s.fontAux, fontWeight: FontWeight.w700, color: priFg)),
                 ],
               ),
             ),
@@ -477,7 +477,7 @@ class _EvEpisodeCardState extends State<EvEpisodeCard> {
         children: [
           EvIcon(icon, size: s.rem(0.95), color: ic),
           SizedBox(width: s.rem(0.3)),
-          Text(b.label, style: t.bodyStyle(s.rem(0.78), fontWeight: FontWeight.w600, color: fg, height: 1)),
+          Text(b.label, style: t.bodyStyle(s.fontAux, fontWeight: FontWeight.w600, color: fg, height: 1)),
           if (b.cancellable && widget.onCancelSubtitleJob != null) ...[
             SizedBox(width: s.rem(0.3)),
             Semantics(

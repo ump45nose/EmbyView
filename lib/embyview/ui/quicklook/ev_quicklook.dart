@@ -4,7 +4,10 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
 import 'package:moonfin/embyview/logic/quicklook/quicklook_logic.dart';
+import 'package:moonfin/embyview/logic/shared/media_spec_badges.dart';
+import 'package:moonfin/embyview/logic/shared/playback_rules.dart' as playback_rules;
 import 'package:moonfin/embyview/ui/kit.dart';
 
 /// Target payload opened inside [EvQuickLookHost].
@@ -91,11 +94,13 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
   late final Animation<double> _scaleAnim;
 
   final GlobalKey _mediaKey = GlobalKey();
+  final FocusNode _playFocusNode = FocusNode(debugLabel: 'ev_quicklook_play');
   EvScope? _scope;
   EmbyViewServices? _boundServices;
   QuickLookLogic? _logic;
   FocusNode? _restoreFocus;
   String? _activeCardId, _failedLogoKey;
+  bool? _favoriteOverride;
   bool _videoActive = false;
   bool _closingAnimActive = false;
 
@@ -189,6 +194,7 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
     if (_ownsController) _controller.dispose();
     _anim.removeStatusListener(_onAnimStatus);
     _fadeAnim.dispose(); _scaleCurve.dispose(); _anim.dispose();
+    _playFocusNode.dispose();
     _logic?.removeListener(_onLogicChanged);
     _logic?.dispose();
     if (_videoActive) { _videoActive = false; unawaited(_scope?.immersion.stopVideo()); }
@@ -219,7 +225,7 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
     final prevId = _activeCardId, wasClosing = _closingAnimActive, card = target.card;
     _closingAnimActive = false;
     if (_videoActive && prevId != card.id) { _videoActive = false; unawaited(_scope?.immersion.stopVideo()); }
-    _activeCardId = card.id; _failedLogoKey = null;
+    _activeCardId = card.id; _failedLogoKey = null; _favoriteOverride = null;
     if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
       _anim.value = 1.0;
     } else if (wasClosing && prevId == card.id && _anim.value > 0.0) {
@@ -228,6 +234,11 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
       _anim.forward(from: 0.0);
     }
     _logic?.open(card);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _controller.isOpen && _playFocusNode.canRequestFocus) {
+        _playFocusNode.requestFocus();
+      }
+    });
   }
 
   void _onTargetClosing() {
@@ -270,11 +281,26 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
     if (_controller.isOpen) {
       for (final e in message.events) {
         final k = e.logicalKey;
-        final isClose = k == LogicalKeyboardKey.space || k == LogicalKeyboardKey.escape;
-        final isPlay = k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter;
-        if (!isClose && !isPlay) continue;
-        if (e is KeyDownEvent) isClose ? _controller.close() : _playCurrent();
-        return true;
+        final isClose =
+            k == LogicalKeyboardKey.space ||
+            k == LogicalKeyboardKey.escape ||
+            k == LogicalKeyboardKey.goBack ||
+            k == LogicalKeyboardKey.browserBack ||
+            k == LogicalKeyboardKey.gameButtonB;
+        if (isClose) {
+          if (e is KeyDownEvent) _controller.close();
+          return true;
+        }
+        final isEnter = k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter;
+        if (isEnter) {
+          // Let focused action buttons inside QuickLook handle Enter themselves;
+          // only fall back to playing when focus is not on an interactive button.
+          final primary = FocusManager.instance.primaryFocus;
+          if (primary == null || primary == FocusManager.instance.rootScope) {
+            if (e is KeyDownEvent) _playCurrent();
+            return true;
+          }
+        }
       }
       return false;
     }
@@ -399,6 +425,24 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
     else { unawaited(EvPlayer.open(context, playTarget, origin: origin, art: target.card.art)); }
   }
 
+  void _restartCurrent() {
+    final target = _controller.current;
+    if (target == null) return;
+    final origin = _mediaRect();
+    final base = target.resume?.target;
+    final playTarget = PlayTarget(
+      itemId: base?.itemId ?? target.card.id,
+      startAt: Duration.zero,
+      seriesId: base?.seriesId ?? target.card.seriesId,
+      seasonId: base?.seasonId ?? target.card.seasonId,
+      episodeNumber: base?.episodeNumber ?? target.card.episodeNumber,
+    );
+    _restoreFocus = null;
+    _controller.close(immediate: true);
+    if (widget.onPlayTarget != null) { widget.onPlayTarget!(playTarget, target.card.art, origin); }
+    else { unawaited(EvPlayer.open(context, playTarget, origin: origin, art: target.card.art)); }
+  }
+
   void _openDetail() {
     final target = _controller.current;
     if (target == null) return;
@@ -451,7 +495,7 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
       child: LayoutBuilder(builder: (_, c) {
         final vw = c.hasBoundedWidth && c.maxWidth > 0 ? c.maxWidth : s.size.width;
         final vh = c.hasBoundedHeight && c.maxHeight > 0 ? c.maxHeight : s.size.height;
-        final winW = math.min(s.rem(56.0), vw * 0.92);
+        final winW = s.isBig ? vw * 0.62 : math.min(s.rem(56.0), vw * 0.80);
         final maxH = math.max(0.0, vh - s.rem(3.0));
         final align = _originAlignment(target.origin, vw, vh, winW, math.min(maxH, s.rem(44.0)));
         final radius = BorderRadius.circular(s.rem(1.5));
@@ -529,19 +573,41 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
           }),
         const IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
           begin: Alignment.bottomCenter, end: Alignment(0.0, -0.2),
-          colors: [Color.fromRGBO(0, 0, 0, 0.65), Color.fromRGBO(0, 0, 0, 0.0)],
+          colors: [Color.fromRGBO(0, 0, 0, 0.62), Color.fromRGBO(0, 0, 0, 0.0)],
         )))),
-        Positioned(left: s.rem(2.0), right: s.rem(2.0), bottom: s.rem(1.25), child: EvOnImage(child: Builder(builder: (ctx) {
+        const IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+          begin: Alignment.centerLeft, end: Alignment.center,
+          colors: [Color.fromRGBO(0, 0, 0, 0.35), Color.fromRGBO(0, 0, 0, 0.0)],
+        )))),
+        Positioned(
+          right: s.rem(1.0),
+          top: s.rem(1.0),
+          child: EvOnImage(
+            child: EvIconButton(
+              key: const Key('ev_quicklook_close_btn'),
+              icon: EvIcons.x,
+              tooltip: '关闭',
+              semanticLabel: '关闭一瞥',
+              size: s.rem(s.isBig ? 2.25 : 2.25),
+              iconSize: s.rem(1.0),
+              onImage: true,
+              backgroundColor: const Color.fromRGBO(0, 0, 0, 0.38),
+              foregroundColor: const Color(0xFFFFFFFF),
+              onPressed: _controller.close,
+            ),
+          ),
+        ),
+        Positioned(left: s.rem(2.0), right: s.rem(4.0), bottom: s.rem(1.25), child: EvOnImage(child: Builder(builder: (ctx) {
           final onImg = EvTheme.of(ctx);
           Widget fallback() => Text(
             card.title, key: const Key('ev_quicklook_title'), maxLines: 2, overflow: TextOverflow.ellipsis,
-            style: onImg.displayStyle(s.font(2.5), color: onImg.ink, height: 1.12).copyWith(
+            style: onImg.displayStyle(s.font(s.isBig ? 2.0 : 2.5), color: onImg.ink, height: 1.12).copyWith(
               fontWeight: FontWeight.w700, shadows: const [Shadow(offset: Offset(0, 2), blurRadius: 12, color: Color.fromRGBO(0, 0, 0, 0.5))],
             ),
           );
           if (logo == null || _failedLogoKey == logo.cacheKey) return fallback();
           return Align(alignment: Alignment.bottomLeft, child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: s.rem(5.0), maxWidth: s.rem(20.0)),
+            constraints: BoxConstraints(maxHeight: s.rem(s.isBig ? 3.5 : 4.5), maxWidth: s.rem(s.isBig ? 14.0 : 18.0)),
             child: Image(
               key: ValueKey<String>('ev_quicklook_logo_${logo.cacheKey}'), image: logo.image,
               fit: BoxFit.contain, alignment: Alignment.bottomLeft, gaplessPlayback: true, filterQuality: FilterQuality.medium,
@@ -559,30 +625,48 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
   Widget _buildBody(EvTheme t, EvScale s, EvQuickLookTarget target, MediaQuality? quality, SubtitleAvailability? availability, bool showSubtitles) {
     final overview = target.card.overview?.trim() ?? '';
     final subPill = showSubtitles ? _buildSubtitlePill(t, s, availability) : null;
+    final resLine = playback_rules.resumeCaption(target.resume);
+    final isSeries = target.card.kind == MediaKind.series;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(s.rem(2.0), s.rem(1.25), s.rem(2.0), s.rem(1.75)),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        Expanded(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          _buildMetaLine(t, s, target.card, quality),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildMetaLine(t, s, target, quality, subPill: subPill),
           if (overview.isNotEmpty) ...[
             SizedBox(height: s.rem(0.75)),
-            Text(overview, key: const Key('ev_quicklook_overview'), maxLines: 3, overflow: TextOverflow.ellipsis,
-                style: t.bodyStyle(s.font(1.0), color: t.ink2, height: 1.6)),
+            Text(
+              overview,
+              key: const Key('ev_quicklook_overview'),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: t.bodyStyle(s.isBig ? s.fontBody : s.font(1.0), color: t.ink2, height: 1.6),
+            ),
           ],
-          if (subPill != null) ...[
-            SizedBox(height: s.rem(0.875)),
-            Wrap(key: const Key('ev_quicklook_pills'), spacing: s.rem(0.5), runSpacing: s.rem(0.5), children: [subPill]),
+          if (isSeries && resLine.isNotEmpty) ...[
+            SizedBox(height: s.rem(0.625)),
+            Text(
+              resLine,
+              key: const Key('ev_quicklook_resume_line'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t
+                  .bodyStyle(s.fontBody, fontWeight: FontWeight.w600, color: t.ink2)
+                  .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+            ),
           ],
-        ])),
-        SizedBox(width: s.rem(1.5)),
-        _buildActions(t, s, target),
-      ]),
+          SizedBox(height: s.rem(1.125)),
+          _buildActions(t, s, target),
+        ],
+      ),
     );
   }
 
-  Widget _buildMetaLine(EvTheme t, EvScale s, MediaCard card, MediaQuality? q) {
-    final ts = t.bodyStyle(s.font(1.0), fontWeight: FontWeight.w500, color: t.ink2);
+  Widget _buildMetaLine(EvTheme t, EvScale s, EvQuickLookTarget target, MediaQuality? q, {Widget? subPill}) {
+    final card = target.card;
+    final ts = t.bodyStyle(s.isBig ? s.fontBody : s.font(1.0), fontWeight: FontWeight.w500, color: t.ink2);
     final bits = <Widget>[];
     void add(Widget w) { if (bits.isNotEmpty) bits.add(SizedBox(width: 1, height: s.rem(0.875), child: ColoredBox(color: t.fill3))); bits.add(w); }
 
@@ -592,19 +676,35 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
     if ((card.kind == MediaKind.movie || card.kind == MediaKind.episode) && (card.duration ?? Duration.zero) > Duration.zero) {
       final m = math.max(1, card.duration!.inMinutes);
       add(Text(m < 60 ? '$m 分钟' : (m % 60 == 0 ? '${m ~/ 60} 小时' : '${m ~/ 60} 小时 ${m % 60} 分'), style: ts));
+      if (card.kind == MediaKind.movie && playback_rules.hasResumeProgress(target.resume)) {
+        final rem = playback_rules.resumeCaption(target.resume);
+        if (rem.isNotEmpty) {
+          add(Text(rem, key: const Key('ev_quicklook_movie_remaining'), style: t.bodyStyle(s.isBig ? s.fontBody : s.font(1.0), fontWeight: FontWeight.w600, color: t.ink)));
+        }
+      }
     } else if (card.kind == MediaKind.series && (card.childCount ?? 0) > 0) { add(Text('${card.childCount} 季', style: ts)); }
     else if (card.kind == MediaKind.collection && (card.childCount ?? 0) > 0) { add(Text('${card.childCount} 部', style: ts)); }
     if (card.rating?.trim().isNotEmpty ?? false) add(Text(card.rating!.trim(), style: ts));
 
-    final res = q?.resolution?.trim(), rng = q?.videoRange?.trim(), aud = q?.audioLabel?.trim();
-    final badges = <Widget>[
-      if (res != null && res.isNotEmpty && res.toLowerCase() != '1080p' && res.toLowerCase() != '720p') EvQualityBadge(label: res),
-      if (rng != null && rng.isNotEmpty) EvQualityBadge(label: rng, kind: (rng.toLowerCase().contains('dolby') || rng.contains('杜比')) ? EvQualityBadgeKind.dolbyVision : EvQualityBadgeKind.standard),
-      if (aud != null && aud.isNotEmpty) EvQualityBadge(label: aud),
-    ];
+    final specBadges = q != null ? mediaSpecBadges(q) : const <MediaSpecBadge>[];
+    final onDark = !t.isPaper;
+
     return Wrap(
-      key: const Key('ev_quicklook_meta'), spacing: s.rem(0.75), runSpacing: s.rem(0.5), crossAxisAlignment: WrapCrossAlignment.center,
-      children: [...bits, if (badges.isNotEmpty) Wrap(spacing: s.rem(0.375), runSpacing: s.rem(0.375), crossAxisAlignment: WrapCrossAlignment.center, children: badges)],
+      key: const Key('ev_quicklook_meta'),
+      spacing: s.rem(0.75),
+      runSpacing: s.rem(0.5),
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        ...bits,
+        if (specBadges.isNotEmpty)
+          EvSpecBadgeRow(
+            key: const Key('ev_quicklook_spec_badges'),
+            badges: specBadges,
+            onDark: onDark,
+            spacing: s.rem(0.5),
+          ),
+        ?subPill,
+      ],
     );
   }
 
@@ -631,37 +731,44 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
       );
 
   Widget _buildActions(EvTheme t, EvScale s, EvQuickLookTarget target) {
-    final btnFont = s.rem(1.0625);
-    Widget kbd(String text, Color c) => Container(
-      padding: EdgeInsets.symmetric(horizontal: s.rem(0.45), vertical: s.rem(0.15)),
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(s.rem(0.375)), border: Border.all(color: c.withValues(alpha: 0.45))),
-      child: Text(text, style: t.bodyStyle(s.font(0.8125), fontWeight: FontWeight.w500, color: c.withValues(alpha: 0.72), height: 1.0)),
+    final hasResume = playback_rules.hasResumeProgress(target.resume);
+    final playProgress = hasResume ? (EvCard.resumeProgress(target.resume) ?? 0.0) : 0.0;
+    final resLine = playback_rules.resumeCaption(target.resume);
+    final isFavorite = _favoriteOverride ?? (target.card.favorite == true);
+    final downloads = DownloadsLogic.current;
+    final dlTarget = target.resume?.target ?? PlayTarget(itemId: target.card.id);
+    final dlEntry = downloads?.statusFor(dlTarget.itemId);
+    final dlPhase = switch (dlEntry?.status) {
+      PhoneDownloadStatus.complete => EvDownloadPhase.downloaded,
+      PhoneDownloadStatus.downloading ||
+      PhoneDownloadStatus.queued ||
+      PhoneDownloadStatus.waitingWifi => EvDownloadPhase.downloading,
+      _ => EvDownloadPhase.idle,
+    };
+
+    return EvMediaActions(
+      key: const Key('ev_quicklook_actions'),
+      playButtonKey: const Key('ev_quicklook_play_btn'),
+      playFocusNode: _playFocusNode,
+      progress: playProgress,
+      playTooltip: resLine.isNotEmpty ? resLine : '播放',
+      onPlay: _playCurrent,
+      onRestart: _restartCurrent,
+      onInfo: _openDetail,
+      isFavorite: isFavorite,
+      onToggleFavorite: (next) => setState(() => _favoriteOverride = next),
+      showDownload: target.card.kind != MediaKind.collection,
+      downloadPhase: dlPhase,
+      downloadProgress: dlEntry?.progress ?? 0.0,
+      onStartDownload: downloads != null
+          ? () => unawaited(downloads.download(dlTarget))
+          : _openDetail,
+      onDownloadingTap: _scope?.shell.onOpenDownloads ?? _openDetail,
+      onConfirmDeleteDownload: downloads != null
+          ? () => unawaited(downloads.delete(dlTarget.itemId))
+          : null,
+      onImage: false,
     );
-    return IntrinsicWidth(child: Column(
-      key: const Key('ev_quicklook_actions'), mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        EvButton.primary(
-          key: const Key('ev_quicklook_play_btn'), onPressed: _playCurrent,
-          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            Padding(padding: EdgeInsets.only(right: s.rem(1.5)), child: Row(mainAxisSize: MainAxisSize.min, children: [
-              EvIcon(EvIcons.play, size: s.rem(1.125), color: t.priFg), SizedBox(width: s.rem(0.5)),
-              Text(target.resume != null ? '继续' : '播放', style: t.bodyStyle(btnFont, fontWeight: FontWeight.w600, color: t.priFg)),
-            ])),
-            kbd('⏎', t.priFg),
-          ]),
-        ),
-        SizedBox(height: s.rem(0.5)),
-        EvButton.ghost(key: const Key('ev_quicklook_detail_btn'), label: '详情', glass: true, onPressed: _openDetail),
-        SizedBox(height: s.rem(0.5)),
-        EvButton.ghost(
-          key: const Key('ev_quicklook_close_btn'), glass: true, onPressed: _controller.close,
-          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            Padding(padding: EdgeInsets.only(right: s.rem(1.5)), child: Text('关闭', style: t.bodyStyle(btnFont, fontWeight: FontWeight.w600, color: t.ink))),
-            kbd('空格', t.ink),
-          ]),
-        ),
-      ],
-    ));
   }
 }
 

@@ -38,6 +38,8 @@ class _EvUsersPageState extends State<EvUsersPage> {
   final _serverFocus = FocusNode(debugLabel: 'ev_users_server');
   final _userFocus = FocusNode(debugLabel: 'ev_users_username');
   final _passwordFocus = FocusNode(debugLabel: 'ev_users_password');
+  final _initialTileFocus = FocusNode(debugLabel: 'ev_users_initial_tile');
+  bool _initialFocusScheduled = false;
 
   @override
   void didUpdateWidget(EvUsersPage oldWidget) {
@@ -146,6 +148,7 @@ class _EvUsersPageState extends State<EvUsersPage> {
     _logic?.dispose();
     _serverCtrl.dispose(); _userCtrl.dispose(); _passwordCtrl.dispose();
     _serverFocus.dispose(); _userFocus.dispose(); _passwordFocus.dispose();
+    _initialTileFocus.dispose();
     super.dispose();
   }
 
@@ -163,11 +166,50 @@ class _EvUsersPageState extends State<EvUsersPage> {
     final profiles = state.profiles, currentId = state.snapshot.current?.id, avatarSize = scale.rem(7.5);
     final busyPhase = state.busyPhase;
     final statusLabel = state.statusLabel;
-    final serverLabel = state.serverLabel;
+    final prefs = EvScope.maybeOf(context)?.services.preferences.current;
+    final rawAddr = state.snapshot.activeAddress?.url ?? state.snapshot.serverAddress;
+    final alias = prefs?.serverAliasFor(
+      serverId: state.snapshot.current?.serverId ?? profiles.firstOrNull?.serverId,
+      serverName: state.snapshot.serverName,
+      serverAddress: rawAddr,
+    );
+    final hasServer = (alias?.trim().isNotEmpty ?? false) ||
+        (state.snapshot.serverName?.trim().isNotEmpty ?? false) ||
+        (rawAddr?.trim().isNotEmpty ?? false);
+    final serverName = hasServer
+        ? resolveServerDisplayName(alias: alias, reportedName: state.snapshot.serverName)
+        : '';
+    final displayAddr = formatServerAddressForDisplay(rawAddr ?? '');
+    final serverLabel = [
+      if (serverName.isNotEmpty) serverName,
+      if (displayAddr.isNotEmpty) displayAddr,
+    ].join(' · ');
     final manageMode = state.manageMode;
     final formMode = state.formMode;
 
     final hasEscAction = formMode != UsersFormMode.none || state.confirmRemoveProfileId != null || manageMode;
+    final initialProfileIdx = profiles.isEmpty
+        ? -1
+        : (() {
+            final curIdx = currentId == null ? -1 : profiles.indexWhere((p) => p.id == currentId);
+            return curIdx >= 0 ? curIdx : 0;
+          })();
+    if (!_initialFocusScheduled &&
+        !manageMode &&
+        formMode == UsersFormMode.none &&
+        !busyPhase) {
+      _initialFocusScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final curFocus = FocusManager.instance.primaryFocus;
+        final alreadyInside = curFocus != null &&
+            curFocus is! FocusScopeNode &&
+            curFocus.context?.findAncestorWidgetOfExactType<EvUsersPage>() == widget;
+        if (!alreadyInside && _initialTileFocus.canRequestFocus) {
+          _initialTileFocus.requestFocus();
+        }
+      });
+    }
 
     return Shortcuts(
       shortcuts: formMode == UsersFormMode.none ? const <ShortcutActivator, Intent>{
@@ -220,6 +262,7 @@ class _EvUsersPageState extends State<EvUsersPage> {
                                     avatarSize: avatarSize,
                                     enabled: !busyPhase,
                                     interactive: !manageMode,
+                                    focusNode: !manageMode && i == initialProfileIdx ? _initialTileFocus : null,
                                     onActivate: () => unawaited(logic.activateProfile(profiles[i])),
                                     avatar: EvAvatarButton(profile: profiles[i], size: avatarSize, colorIndex: i),
                                   ),
@@ -244,6 +287,7 @@ class _EvUsersPageState extends State<EvUsersPage> {
                               label: '添加用户',
                               avatarSize: avatarSize,
                               enabled: !busyPhase,
+                              focusNode: initialProfileIdx < 0 ? _initialTileFocus : null,
                               onActivate: logic.addUser,
                               avatar: Container(
                                 width: avatarSize,
@@ -545,6 +589,7 @@ class _EvUserTile extends StatefulWidget {
     required this.enabled,
     required this.onActivate,
     this.interactive = true,
+    this.focusNode,
     this.subtitle,
     this.subtitleKey,
   });
@@ -555,6 +600,7 @@ class _EvUserTile extends StatefulWidget {
   final double avatarSize;
   final bool enabled;
   final bool interactive;
+  final FocusNode? focusNode;
   final VoidCallback onActivate;
   @override State<_EvUserTile> createState() => _EvUserTileState();
 }
@@ -572,6 +618,7 @@ class _EvUserTileState extends State<_EvUserTile> {
       button: widget.interactive, enabled: widget.enabled, focused: _focused,
       label: widget.subtitle != null ? '${widget.label}（${widget.subtitle}）' : widget.label,
       child: Focus(
+        focusNode: widget.focusNode,
         canRequestFocus: _canTap, onFocusChange: (v) => setState(() => _focused = v),
         onKeyEvent: (_, e) { if (!_canTap || !evIsActivateKey(e)) return KeyEventResult.ignored; widget.onActivate(); return KeyEventResult.handled; },
         child: MouseRegion(
@@ -585,13 +632,26 @@ class _EvUserTileState extends State<_EvUserTile> {
                 width: widget.avatarSize + scale.rem(1.75),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   AnimatedContainer(
-                    duration: EvDurations.medium, curve: EvCurves.spring, transformAlignment: Alignment.center,
+                    duration: EvDurations.medium, curve: EvCurves.out, transformAlignment: Alignment.center,
                     transform: Matrix4.identity()..translateByDouble(0.0, lift, 0.0, 1.0)..scaleByDouble(ringScale, ringScale, 1.0, 1.0),
                     padding: const EdgeInsets.all(3.0),
                     decoration: BoxDecoration(
                       shape: BoxShape.circle, color: _highlighted ? theme.bg : _kTransparent,
-                      border: Border.all(color: _highlighted ? theme.ink : _kTransparent, width: 3.0),
-                      boxShadow: _highlighted ? theme.cardShadowHi : null,
+                      border: Border.all(
+                        color: _highlighted ? (_focused ? theme.focusColor : theme.ink) : _kTransparent,
+                        width: scale.isBig && _focused ? 4.0 : 3.0,
+                      ),
+                      boxShadow: _highlighted
+                          ? [
+                              if (_focused)
+                                BoxShadow(
+                                  color: theme.focusColor.withValues(alpha: scale.isBig ? 0.35 : 0.25),
+                                  spreadRadius: scale.rem(0.2),
+                                  blurRadius: 0,
+                                ),
+                              ...theme.cardShadowHi,
+                            ]
+                          : null,
                     ),
                     child: widget.avatar,
                   ),
