@@ -2110,7 +2110,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
         _togglePlaybackIntent();
       case PlayerBarButtonId.nextEpisode:
         if (!_ensureMobilePlaybackPermitted()) return;
-        unawaited(_flow.playNext(creditsRun: _flow.state.creditsRun));
+        unawaited(_flow.playNext());
       case PlayerBarButtonId.episodes:
         _openPanel(_PhonePanelKind.episodes);
       case PlayerBarButtonId.chapters:
@@ -2611,9 +2611,10 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
 
     final mediaKind = _snap.item?.kind ??
         (flowState.hasEpisodes ? MediaKind.episode : MediaKind.movie);
+    final hasNextEpisode = flowState.nextEpisodeTargetInQueue != null;
     final barButtons = playerBarButtons(
       kind: mediaKind,
-      hasNextEpisode: flowState.nextEpisodeTargetInQueue != null,
+      hasNextEpisode: hasNextEpisode,
       hasChapters: flowState.chapters.isNotEmpty,
       hasPeople: !_isOffline && (flowState.hasPeople || flowState.detail == null),
       isAnime: false,
@@ -2854,6 +2855,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                               !panelOpen &&
                               !showCreditsNext &&
                               !_locked,
+                          showNextEpisode: hasNextEpisode,
                           chapters: flowState.chapters,
                           introRange: _snap.introRange,
                           showSkipIntro: showSkipIntro,
@@ -2876,6 +2878,13 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                               widget.session.seekBy(const Duration(seconds: 10)),
                             );
                           },
+                          onNextEpisode: hasNextEpisode
+                              ? () {
+                                  _touchControls();
+                                  if (!_ensureMobilePlaybackPermitted()) return;
+                                  unawaited(_flow.playNext());
+                                }
+                              : null,
                           onSkipIntro: () => unawaited(_flow.skipIntro()),
                           onTapSeek: _handleTapSeek,
                           onScrubStart: (pos) => _barScrubSerial = _beginScrub(pos),

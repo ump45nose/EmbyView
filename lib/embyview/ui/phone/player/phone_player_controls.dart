@@ -508,6 +508,7 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
     this.leftButtons = const [],
     this.rightButtons = const [],
     this.showCenterControls = true,
+    this.showNextEpisode = false,
     this.chapters = const [],
     this.introRange,
     this.showSkipIntro = false,
@@ -517,6 +518,7 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
     this.onTogglePlayPause,
     this.onSeekBack10,
     this.onSeekForward10,
+    this.onNextEpisode,
     this.onSkipIntro,
     this.onTapSeek,
     this.onScrubStart,
@@ -534,6 +536,7 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
   final List<PhonePlayerBarButtonData> leftButtons;
   final List<PhonePlayerBarButtonData> rightButtons;
   final bool showCenterControls;
+  final bool showNextEpisode;
   final List<ChapterMark> chapters;
   final TimeRange? introRange;
   final bool showSkipIntro;
@@ -543,6 +546,7 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
   final VoidCallback? onTogglePlayPause;
   final VoidCallback? onSeekBack10;
   final VoidCallback? onSeekForward10;
+  final VoidCallback? onNextEpisode;
   final VoidCallback? onSkipIntro;
   final ValueChanged<Duration>? onTapSeek;
   final ValueChanged<Duration>? onScrubStart;
@@ -578,7 +582,7 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
         ),
         // Floating left-center lock button
         PhonePlayerLockButton(onLock: onLock),
-        // Center transport controls (-10 ▶ +10)
+        // Center transport controls (-10 ▶ +10 [⏭])
         if (showCenterControls)
           Center(
             key: const Key('phone_player_center_controls'),
@@ -614,6 +618,17 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
                   iconSize: 26,
                   onTap: onSeekForward10,
                 ),
+                if (showNextEpisode) ...[
+                  const SizedBox(width: 44),
+                  _CenterCircleButton(
+                    key: const Key('phone_player_center_next_episode'),
+                    icon: EvIcons.next,
+                    label: '下一集',
+                    size: 56,
+                    iconSize: 26,
+                    onTap: onNextEpisode,
+                  ),
+                ],
               ],
             ),
           ),

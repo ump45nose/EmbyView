@@ -1840,4 +1840,145 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await session.close();
   });
+
+  testWidgets('W1.6 有下一集时正中控制区显示 ⏭ 且点击触发切集，让位规则与三键一致', (tester) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final coordinator = PhonePlayerPlatformCoordinator();
+    final prefs = FakeTvPreferences();
+    final accounts = FakeTvAccounts();
+    final bridge = _FakePlatformBridge();
+    final session = _FakePlaybackSession(
+      _playingSnapshot(
+        phase: PlaybackPhase.paused,
+        nextEpisode: const MediaCard(
+          id: 'ep_6',
+          kind: MediaKind.episode,
+          title: '下一集',
+          seriesId: 's1',
+          seasonNumber: 3,
+          episodeNumber: 6,
+        ),
+      ),
+    );
+    final services = EmbyViewServices(
+      preferences: prefs,
+      accounts: accounts,
+    );
+
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: session,
+          services: services,
+          platformBridge: bridge,
+          platformCoordinator: coordinator,
+        ),
+      ),
+    );
+
+    final playFinder = find.byKey(const Key('phone_player_play_pause'));
+    final fwdFinder = find.byKey(const Key('phone_player_fwd10'));
+    final nextFinder = find.byKey(const Key('phone_player_center_next_episode'));
+
+    expect(find.byKey(const Key('phone_player_center_controls')), findsOneWidget);
+    expect(find.byKey(const Key('phone_player_back10')), findsOneWidget);
+    expect(playFinder, findsOneWidget);
+    expect(fwdFinder, findsOneWidget);
+    expect(nextFinder, findsOneWidget);
+
+    // ⏭ 在 ▶ 右边、与 ±10 同级（56×56），比 ▶（74×74）小
+    expect(
+      tester.getCenter(nextFinder).dx,
+      greaterThan(tester.getCenter(playFinder).dx),
+    );
+    expect(tester.getSize(nextFinder), tester.getSize(fwdFinder));
+    expect(
+      tester.getSize(nextFinder).width,
+      lessThan(tester.getSize(playFinder).width),
+    );
+
+    // 点击 ⏭ 触发切集回调
+    await tester.tap(nextFinder);
+    await tester.pump();
+    expect(session.playNextCalls, 1);
+
+    // 锁定时与三键一起让开
+    await tester.tap(find.byKey(const Key('phone_player_lock')));
+    await tester.pump();
+    expect(find.byKey(const Key('phone_player_center_controls')), findsNothing);
+    expect(nextFinder, findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('W1.6 无下一集（最后一集与电影）时正中不显示 ⏭，三键不变', (tester) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final coordinator = PhonePlayerPlatformCoordinator();
+    final prefs = FakeTvPreferences();
+    final accounts = FakeTvAccounts();
+    final bridge = _FakePlatformBridge();
+    final session = _FakePlaybackSession(
+      _playingSnapshot(phase: PlaybackPhase.paused, nextEpisode: null),
+    );
+    final services = EmbyViewServices(
+      preferences: prefs,
+      accounts: accounts,
+    );
+
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: session,
+          services: services,
+          platformBridge: bridge,
+          platformCoordinator: coordinator,
+        ),
+      ),
+    );
+
+    // 最后一集：三键在，⏭ 不出现
+    expect(find.byKey(const Key('phone_player_back10')), findsOneWidget);
+    expect(find.byKey(const Key('phone_player_play_pause')), findsOneWidget);
+    expect(find.byKey(const Key('phone_player_fwd10')), findsOneWidget);
+    expect(
+      find.byKey(const Key('phone_player_center_next_episode')),
+      findsNothing,
+    );
+
+    // 电影：三键在，⏭ 不出现
+    session.emit(
+      const PlaybackSnapshot(
+        generation: 2,
+        target: PlayTarget(itemId: 'mov_1'),
+        item: MediaCard(
+          id: 'mov_1',
+          kind: MediaKind.movie,
+          title: '盗梦空间',
+        ),
+        phase: PlaybackPhase.paused,
+        firstFrameLatency: Duration(milliseconds: 120),
+        position: Duration(minutes: 10),
+        duration: Duration(minutes: 148),
+        bufferedUntil: Duration(minutes: 12),
+      ),
+    );
+    await tester.pump();
+    expect(find.byKey(const Key('phone_player_back10')), findsOneWidget);
+    expect(find.byKey(const Key('phone_player_play_pause')), findsOneWidget);
+    expect(find.byKey(const Key('phone_player_fwd10')), findsOneWidget);
+    expect(
+      find.byKey(const Key('phone_player_center_next_episode')),
+      findsNothing,
+    );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
 }
