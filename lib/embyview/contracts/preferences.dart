@@ -45,7 +45,8 @@ String browseBgmPresetLabel(BrowseBgmPreset preset, {String? customName}) =>
 enum DefaultVersionRule { bestQuality, lastSimilar, smallestSize }
 
 /// Mobile network playback policy (phone-only; Mac and TV ignore this field).
-enum MobileNetworkPlaybackPolicy { original, wifiOnly }
+/// Keep the persisted legacy names: original = play, wifiOnly = ask first.
+enum MobileNetworkPlaybackPolicy { original, wifiOnly, never }
 
 /// Phone bottom tab bar label display mode (phone-only; desktop and TV ignore this field).
 enum PhoneTabBarMode { iconAndText, icon, text }

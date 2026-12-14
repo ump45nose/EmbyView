@@ -242,11 +242,11 @@ class EvScale {
   /// Icon size inside [EvIconButton] (`1.625rem` desk, `1.25rem` big).
   double get iconButtonIconSize => rem(isBig ? 1.25 : 1.625);
 
-  /// Player OSD control bar button height/min-width (`3.5rem` desk, `2.875rem` big).
-  double get playerBarButtonSize => rem(isBig ? 2.875 : 3.5);
+  /// Player bar button size (`3.5rem` desk, `2.875rem` big, `2.75rem` phone).
+  double get playerBarButtonSize => rem(isPhone ? 2.75 : isBig ? 2.875 : 3.5);
 
-  /// Player OSD control bar icon size (`2.0rem` desk, `1.5rem` big).
-  double get playerBarIconSize => rem(isBig ? 1.5 : 2.0);
+  /// Player bar icon size (`2rem` desk, `1.5rem` big, `1.25rem` phone).
+  double get playerBarIconSize => rem(isPhone ? 1.25 : isBig ? 1.5 : 2.0);
 
   /// Converts `rem` units to logical pixels.
   double rem(double units) => units * remSize;

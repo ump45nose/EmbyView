@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:background_downloader/background_downloader.dart' as bgd;
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,6 +20,7 @@ import 'package:moonfin/data/services/remove_watched_service.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/downloads/phone_transfer_hook.dart';
 import 'package:moonfin/embyview/downloads/scoped_offline_repository.dart';
+import 'package:moonfin/embyview/downloads/segmented_transfer.dart';
 import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
 import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
 import 'package:moonfin/preference/user_preferences.dart';
@@ -106,6 +108,133 @@ void main() {
     await GetIt.instance.unregister<UserPreferences>();
     await db.close();
   });
+
+  test('A3-2c disk bytes survive restart/offline pause and drive cards and capacity', () async {
+    final dir = await Directory.current.createTemp('.a32c-retained-');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/media.mkv';
+    final parts = SegmentedTransfer.partsFor(path)..createSync();
+    File('${parts.path}/0.part').writeAsBytesSync(List.filled(40, 1));
+    File('${parts.path}/40.evpart-1-1.pending').writeAsBytesSync(List.filled(7, 1));
+    File('${parts.path}/manifest.json').writeAsStringSync('{}');
+    final native = File('${dir.path}/native-prefix')..writeAsBytesSync(List.filled(13, 1));
+    final resumeData = bgd.ResumeData(bgd.DownloadTask(
+      taskId: 'evpart-1-2', url: 'https://fixture.test/media',
+      group: SegmentedTransfer.group,
+      metaData: jsonEncode({'savePath': '${parts.path}/40.evpart-1-2.pending',
+        'EmbyViewJobGeneration': 0, 'EmbyViewJobServerId': 's'}),
+    ), native.path, 13);
+    await repo.upsertItem(DownloadedItemsCompanion(
+      itemId: const Value('ep'), serverId: const Value('s'),
+      type: const Value('Episode'), name: const Value('Episode'),
+      downloadStatus: const Value(1), localFilePath: Value(path),
+      fileSizeBytes: const Value(100), downloadProgress: const Value(0.95),
+      metadataJson: Value(jsonEncode({...raw, evSegmentedDownloadKey: true,
+        'EmbyViewDownloadPaused': true})),
+    ));
+    final otherPath = '${dir.path}/other.mkv';
+    File(otherPath).writeAsBytesSync(List.filled(10, 1));
+    File('${dir.path}/other_sub_en.srt').writeAsBytesSync(List.filled(3, 1));
+    await db.into(db.downloadedItems).insert(DownloadedItemsCompanion(
+      itemId: const Value('other'), serverId: const Value('other-server'),
+      type: const Value('Movie'), name: const Value('Other'),
+      downloadStatus: const Value(2), localFilePath: Value(otherPath),
+      fileSizeBytes: const Value(9000),
+      metadataJson: const Value('{}'),
+    ));
+    final service = _Service(), hook = _Transfer();
+    when(() => service.activeDownloads).thenReturn({});
+    when(() => service.phoneStorageShortfalls).thenReturn({});
+    when(() => hook.isPaused(any())).thenReturn(false);
+    DownloadsLogic makeLogic() => DownloadsLogic(client: client, repository: repo,
+      service: service, transfer: hook, prefs: prefs, sync: _Sync(),
+      isAnime: (_) => false, readNativeResumeData: () async => [resumeData]);
+    var logic = makeLogic();
+    await logic.refresh();
+    expect(logic.statusFor('ep')!.retainedBytes, 60); // 40 + 7 + 13 on disk
+    expect(logic.statusFor('ep')!.progress, 0.53); // same range counted once
+    expect(logic.statusFor('ep')!.status, PhoneDownloadStatus.paused);
+    expect(logic.usedBytes, 73); // includes other-server media and subtitles
+    expect(logic.categoryBytes[DownloadCategory.series], 60);
+    expect(logic.categoryBytes[DownloadCategory.movie], 13);
+    expect(logic.statusFor('other'), isNull);
+    logic.dispose();
+    logic = makeLogic();
+    addTearDown(logic.dispose);
+    File('${parts.path}/40.evpart-1-1.pending').deleteSync();
+    native.writeAsBytesSync(List.filled(20, 1));
+    await logic.refresh();
+    expect(logic.statusFor('ep')!.retainedBytes, 60);
+    expect(logic.statusFor('ep')!.progress, 0.60);
+    expect(logic.usedBytes, 73);
+    // Disappeared files never keep a persisted progress estimate alive.
+    File('${parts.path}/0.part').deleteSync();
+    native.deleteSync();
+    await logic.refresh();
+    expect(logic.statusFor('ep')!.retainedBytes, 0);
+    expect(logic.statusFor('ep')!.progress, 0);
+    expect(logic.usedBytes, 13);
+  });
+
+  test('A3-2c clearWatched wakes only storage failures and preserves pending watches', () async {
+    final service = _Service(), hook = _Transfer();
+    when(() => service.activeDownloads).thenReturn({});
+    when(() => service.phoneStorageShortfalls).thenReturn({});
+    when(() => service.phoneWifiRequired).thenReturn(<String>{});
+    when(() => hook.isPaused(any())).thenReturn(false);
+    when(() => service.deletePhoneJob(any())).thenAnswer((call) async {
+      await repo.deleteItem(call.positionalArguments.first as String);
+      return true;
+    });
+    final started = <String>[];
+    when(() => service.downloadItem(any(), mediaSourceId: any(named: 'mediaSourceId')))
+      .thenAnswer((call) async {
+        final id = (call.positionalArguments.first as AggregatedItem).id;
+        started.add(id);
+        await repo.updateDownloadStatus(id, 2);
+      });
+    Future<void> add(String id, {int status = 2, bool watched = false,
+      bool synced = true, bool paused = false, bool storage = false,
+      String server = 's', bool wifi = false}) async {
+      await db.into(db.downloadedItems).insert(DownloadedItemsCompanion(
+        itemId: Value(id), serverId: Value(server), type: const Value('Movie'),
+        name: Value(id), downloadStatus: Value(status), progressSynced: Value(synced),
+        errorMessage: status == 3 ? const Value('failure') : const Value(null),
+        metadataJson: Value(jsonEncode({'Id': id, 'Type': 'Movie',
+          'UserData': {'Played': watched},
+          if (storage) 'EmbyViewDownloadShortfall': 100,
+          if (paused) 'EmbyViewDownloadPaused': true,
+          if (wifi) 'EmbyViewDownloadWifi': true,
+        })),
+      ));
+    }
+    await add('watched', watched: true);
+    await add('unwatched');
+    await add('pending-watch', watched: true, synced: false);
+    await add('foreign-watch', watched: true, server: 'other-server');
+    await add('space', status: 3, storage: true);
+    await add('space-wifi', status: 3, storage: true, wifi: true);
+    await add('paused', status: 3, storage: true, paused: true);
+    await add('network-failure', status: 3);
+    await prefs.setRemoveWatchedAfterHours(-1); // manual cleanup still works
+    final logic = DownloadsLogic(client: client, repository: repo,
+      service: service, transfer: hook, prefs: prefs, sync: _Sync(), isAnime: (_) => false);
+    addTearDown(logic.dispose);
+    expect(await logic.clearWatched(), 1);
+    verify(() => service.deletePhoneJob('watched')).called(1);
+    expect(await repo.getItem('watched'), isNull);
+    expect(await repo.getItem('unwatched'), isNotNull);
+    expect(await repo.getItem('pending-watch'), isNotNull);
+    expect(await PhoneOfflineRepository(db, 'other-server').getItem('foreign-watch'), isNotNull);
+    expect(started, ['space']);
+    expect((await repo.getItem('space-wifi'))!.downloadStatus, 0);
+    expect((await repo.getItem('space-wifi'))!.errorMessage, isNull);
+    expect(logic.statusFor('space-wifi')!.status, PhoneDownloadStatus.waitingWifi);
+    expect((await repo.getItem('paused'))!.downloadStatus, 3);
+    expect((await repo.getItem('network-failure'))!.downloadStatus, 3);
+    expect(await logic.clearWatched(), 0);
+  });
+
   test(
     'forced Wi-Fi queue waits on cellular even when global Wi-Fi-only is off',
     () async {
@@ -256,7 +385,15 @@ void main() {
       when(() => service.activeDownloads).thenReturn({});
       when(() => service.phoneStorageShortfalls).thenReturn({});
       when(() => sync.state).thenReturn(SyncState.idle);
+      when(() => hook.isPaused(any())).thenReturn(false);
       await prefs.setRemoveWatchedAfterHours(0);
+      await repo.upsertItem(DownloadedItemsCompanion(
+        itemId: const Value('auto-space'), serverId: const Value('s'),
+        type: const Value('Movie'), name: const Value('Auto space retry'),
+        downloadStatus: const Value(3),
+        metadataJson: Value(jsonEncode({'Id': 'auto-space', 'Type': 'Movie',
+          'EmbyViewDownloadShortfall': 100, 'EmbyViewDownloadWifi': true})),
+      ));
       await repo.upsertItem(
         DownloadedItemsCompanion(
           itemId: const Value('ep'),
@@ -329,6 +466,8 @@ void main() {
       await logic.localPlaybackStopped();
       expect(deleted, true);
       expect(await repo.getItem('ep'), isNull);
+      expect((await repo.getItem('auto-space'))!.downloadStatus, 0);
+      expect(logic.statusFor('auto-space')!.status, PhoneDownloadStatus.waitingWifi);
     },
   );
 
