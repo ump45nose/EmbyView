@@ -7,6 +7,7 @@ import '../../contracts/preferences.dart';
 import '../../contracts/services.dart';
 import '../../logic/downloads/downloads_logic.dart';
 import '../../logic/home/home_logic.dart';
+import '../../logic/player/mobile_network_playback.dart';
 import '../../logic/search/search_logic.dart';
 import '../../logic/shell/nav_logic.dart';
 import '../icons/ev_icons.dart';
@@ -424,6 +425,13 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       _hostNoticeActionLabel = '改';
       _hostNoticeAction = () =>
           _openSettings(section: PhoneSettingsSection.downloads);
+    } else if (noticeParam == 'cellular_blocked') {
+      _hostNotice = '当前为移动网络，已设为不播';
+      _hostNoticeTone = PhoneNoticeTone.warning;
+      _hostNoticeIcon = EvIcons.cell;
+      _hostNoticeActionLabel = '去设置';
+      _hostNoticeAction = () =>
+          _openSettings(section: PhoneSettingsSection.downloads);
     } else if (noticeParam == 'switched') {
       _hostNotice = '内网连不上，已换到备用地址';
       _hostNoticeTone = PhoneNoticeTone.success;
@@ -835,13 +843,30 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       if (!mounted) return;
       final policy =
           widget.services.preferences.current.mobileNetworkPlaybackPolicy;
-      if (decideMobileNetworkPlayback(network: network, policy: policy) ==
-          PhonePlaybackStartDecision.askWifiOnly) {
-        setState(() {
-          _pendingWifiTarget = target;
-          _pendingWifiArt = art;
-        });
-        return;
+      final decision = mobileNetworkPlaybackDecision(
+        isCellular: network == PhoneNetworkKind.cellular,
+        policy: policy,
+      );
+      switch (decision) {
+        case MobileNetworkPlaybackDecision.block:
+          _showNotice(
+            '当前为移动网络，已设为不播',
+            tone: PhoneNoticeTone.warning,
+            icon: EvIcons.cell,
+            actionLabel: '去设置',
+            onAction: () =>
+                _openSettings(section: PhoneSettingsSection.downloads),
+            duration: const Duration(seconds: 4),
+          );
+          return;
+        case MobileNetworkPlaybackDecision.ask:
+          setState(() {
+            _pendingWifiTarget = target;
+            _pendingWifiArt = art;
+          });
+          return;
+        case MobileNetworkPlaybackDecision.play:
+          break;
       }
     }
     final opener = widget.services.openPlayer;
@@ -978,6 +1003,8 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
             onOpenCollection: _openCollection,
             onOpenPerson: _openPerson,
             onOpenDownloads: () => _selectNavId(PhoneNavIds.downloads),
+            onOpenDownloadSettings: () =>
+                _openSettings(section: PhoneSettingsSection.downloads),
             networkMonitor: _networkMonitor,
             downloadQueue: _downloadQueue,
           ),
@@ -1258,6 +1285,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       sizeClass: EvSizeClass.phone,
       child: EvThemeScope(
         themeMode: _routeThemeOverride,
+        sizeClass: EvSizeClass.phone,
         preferences: _routeThemeOverride == null ? widget.services.preferences : null,
         child: PopScope(
           canPop: _stack.isEmpty && _root is _PhoneHomeRoot && !_drawerOpen,

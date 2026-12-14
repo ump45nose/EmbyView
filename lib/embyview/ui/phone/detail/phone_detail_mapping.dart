@@ -255,6 +255,8 @@ PhoneDetailState mapPhoneDetailState({
   List<MediaCard> similar = const [],
   String? resumeLine,
   String Function(EpisodeCard)? episodeResumeLineOf,
+  ({bool allWatched, String? progressLabel}) Function(SeasonSummary)?
+      seasonProgressOf,
   String? actionError,
   String? nextUpEpisodeId,
   Duration? nextUpDuration,
@@ -369,14 +371,17 @@ PhoneDetailState mapPhoneDetailState({
 
   final safeSeasonIdx =
       seasons.isEmpty ? 0 : seasonIndex.clamp(0, seasons.length - 1);
-  // Only render season watched/completed badges when SeasonSummary directly
-  // provides watched counts; keep rendering slots ready in PhoneDetailSeason.
   final mappedSeasons = [
     for (final s in seasons)
-      PhoneDetailSeason(
-        id: s.id,
-        label: _seasonTabLabel(s),
-      ),
+      () {
+        final prog = seasonProgressOf?.call(s);
+        return PhoneDetailSeason(
+          id: s.id,
+          label: _seasonTabLabel(s),
+          completed: prog?.allWatched ?? false,
+          progressText: prog?.progressLabel,
+        );
+      }(),
   ];
 
   final currentSeasonId = seasons.isEmpty ? null : seasons[safeSeasonIdx].id;

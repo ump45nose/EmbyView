@@ -10,8 +10,6 @@ import '../kit/phone_widgets.dart';
 import '../shell/phone_shell.dart';
 import 'phone_settings_subpages.dart';
 
-enum PhoneMobileNetPolicy { original, wifiOnly }
-
 /// Top-level sections pushed from the phone settings ("我的") list.
 enum PhoneSettingsSection {
   look,
@@ -571,9 +569,6 @@ class PhonePlaybackSettingsPage extends StatelessWidget {
   }
 }
 
-/// Mobile network playback option in `设置 → 下载 → 移动网络播放`.
-enum PhoneDownloadMobilePlayOption { ask, direct, never }
-
 /// Downloads section subpage (`设置 → 下载`).
 /// Matches `settings:dl`: 空间上限 (20/40/80 GB/不限), 看完自动删除, 只用 Wi-Fi 下载, 移动网络播放 (先问/直接播/不播); no save path.
 class PhoneDownloadsSettingsPage extends StatelessWidget {
@@ -583,26 +578,26 @@ class PhoneDownloadsSettingsPage extends StatelessWidget {
     required this.storageLimit,
     required this.wifiOnlyDownload,
     this.storageLimitMb = 40 * 1024,
-    this.mobilePlayOption = PhoneDownloadMobilePlayOption.ask,
+    this.mobilePlayPolicy = MobileNetworkPlaybackPolicy.wifiOnly,
     this.onBack,
     this.onToggleAutoDelete,
     this.onOpenStorageLimit,
     this.onSelectStorageLimitMb,
     this.onToggleWifiOnlyDownload,
-    this.onSelectMobilePlayOption,
+    this.onSelectMobilePlayPolicy,
   });
 
   final bool autoDeleteWatched;
   final String storageLimit;
   final int storageLimitMb;
   final bool wifiOnlyDownload;
-  final PhoneDownloadMobilePlayOption mobilePlayOption;
+  final MobileNetworkPlaybackPolicy mobilePlayPolicy;
   final VoidCallback? onBack;
   final ValueChanged<bool>? onToggleAutoDelete;
   final VoidCallback? onOpenStorageLimit;
   final ValueChanged<int>? onSelectStorageLimitMb;
   final ValueChanged<bool>? onToggleWifiOnlyDownload;
-  final ValueChanged<PhoneDownloadMobilePlayOption>? onSelectMobilePlayOption;
+  final ValueChanged<MobileNetworkPlaybackPolicy>? onSelectMobilePlayPolicy;
 
   int get _selectedPresetMb {
     if (storageLimitMb <= 0) return 0;
@@ -611,10 +606,10 @@ class PhoneDownloadsSettingsPage extends StatelessWidget {
     return 80 * 1024;
   }
 
-  String get _mobilePlaySubtitle => switch (mobilePlayOption) {
-    PhoneDownloadMobilePlayOption.ask => '用移动网络时先问一次',
-    PhoneDownloadMobilePlayOption.direct => '用移动网络时直接播放',
-    PhoneDownloadMobilePlayOption.never => '用移动网络时不播放',
+  String get _mobilePlaySubtitle => switch (mobilePlayPolicy) {
+    MobileNetworkPlaybackPolicy.wifiOnly => '用移动网络时先问一次',
+    MobileNetworkPlaybackPolicy.original => '用移动网络时直接播放',
+    MobileNetworkPlaybackPolicy.never => '用移动网络时不播放',
   };
 
   @override
@@ -751,15 +746,15 @@ class PhoneDownloadsSettingsPage extends StatelessWidget {
                     style: PhoneText.meta(theme, size: 14),
                   ),
                   const SizedBox(height: 14),
-                  PhoneSegmented<PhoneDownloadMobilePlayOption>(
+                  PhoneSegmented<MobileNetworkPlaybackPolicy>(
                     key: const Key('ev_phone_settings_dl_mobile_play_seg'),
                     items: const [
-                      (PhoneDownloadMobilePlayOption.ask, '先问'),
-                      (PhoneDownloadMobilePlayOption.direct, '直接播'),
-                      (PhoneDownloadMobilePlayOption.never, '不播'),
+                      (MobileNetworkPlaybackPolicy.wifiOnly, '先问'),
+                      (MobileNetworkPlaybackPolicy.original, '直接播'),
+                      (MobileNetworkPlaybackPolicy.never, '不播'),
                     ],
-                    selected: mobilePlayOption,
-                    onChanged: onSelectMobilePlayOption,
+                    selected: mobilePlayPolicy,
+                    onChanged: onSelectMobilePlayPolicy,
                   ),
                 ],
               ),
@@ -1048,13 +1043,13 @@ class _PhoneSectionScaffold extends StatelessWidget {
 @immutable
 class PhoneMobileNetSettingsState {
   const PhoneMobileNetSettingsState({
-    this.policy = PhoneMobileNetPolicy.original,
+    this.policy = MobileNetworkPlaybackPolicy.original,
   });
 
-  final PhoneMobileNetPolicy policy;
+  final MobileNetworkPlaybackPolicy policy;
 }
 
-/// Mobile network playback settings subpage (2 options: original / Wi-Fi only).
+/// Mobile network playback settings subpage (3 options: original / Wi-Fi only / never).
 class PhoneMobileNetSettingsPage extends StatelessWidget {
   const PhoneMobileNetSettingsPage({
     super.key,
@@ -1065,12 +1060,11 @@ class PhoneMobileNetSettingsPage extends StatelessWidget {
 
   final PhoneMobileNetSettingsState state;
   final VoidCallback? onBack;
-  final ValueChanged<PhoneMobileNetPolicy>? onSelectPolicy;
+  final ValueChanged<MobileNetworkPlaybackPolicy>? onSelectPolicy;
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
-    final isOriginal = state.policy == PhoneMobileNetPolicy.original;
     return PhoneSystemUiRegion(
       child: ColoredBox(
         color: theme.bg,
@@ -1094,89 +1088,102 @@ class PhoneMobileNetSettingsPage extends StatelessWidget {
               top: 98,
               child: Text('移动网络播放', style: PhoneText.title(theme)),
             ),
-            Positioned(
-              left: 0,
-              right: 0,
+            Positioned.fill(
               top: 168,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _MobileOptionCard(
-                    selected: isOriginal,
-                    icon: EvIcons.film,
-                    title: '照常播原画',
-                    subtitle: '和 Wi-Fi 一样，起播时提醒流量',
-                    extra: '1080p 约 6 GB / 时 · 4K 约 30 GB / 时',
-                    onTap: () =>
-                        onSelectPolicy?.call(PhoneMobileNetPolicy.original),
-                  ),
-                  const SizedBox(height: 12),
-                  _MobileOptionCard(
-                    selected: !isOriginal,
-                    icon: EvIcons.wifi,
-                    title: '只在 Wi-Fi 播放',
-                    subtitle: '移动网络下每次先问，可改成下载',
-                    onTap: () =>
-                        onSelectPolicy?.call(PhoneMobileNetPolicy.wifiOnly),
-                  ),
-                  const PhoneListHeader(
-                    title: '起播提醒',
-                    icon: EvIcons.bell,
-                    margin: EdgeInsets.fromLTRB(32, 26, 20, 12),
-                  ),
-                  Center(
-                    child: Container(
-                      height: 44,
-                      padding: const EdgeInsets.symmetric(horizontal: 18),
-                      decoration: BoxDecoration(
-                        color: const Color.fromRGBO(28, 28, 33, 0.82),
-                        borderRadius: BorderRadius.circular(22),
-                        border: Border.all(
-                          color: const Color.fromRGBO(255, 255, 255, 0.10),
-                          width: 1,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.only(bottom: 36),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _MobileOptionCard(
+                      selected:
+                          state.policy == MobileNetworkPlaybackPolicy.original,
+                      icon: EvIcons.film,
+                      title: '照常播原画',
+                      subtitle: '和 Wi-Fi 一样，起播时提醒流量',
+                      extra: '1080p 约 6 GB / 时 · 4K 约 30 GB / 时',
+                      onTap: () => onSelectPolicy
+                          ?.call(MobileNetworkPlaybackPolicy.original),
+                    ),
+                    const SizedBox(height: 12),
+                    _MobileOptionCard(
+                      selected:
+                          state.policy == MobileNetworkPlaybackPolicy.wifiOnly,
+                      icon: EvIcons.wifi,
+                      title: '只在 Wi-Fi 播放',
+                      subtitle: '移动网络下每次先问，可改成下载',
+                      onTap: () => onSelectPolicy
+                          ?.call(MobileNetworkPlaybackPolicy.wifiOnly),
+                    ),
+                    const SizedBox(height: 12),
+                    _MobileOptionCard(
+                      selected:
+                          state.policy == MobileNetworkPlaybackPolicy.never,
+                      icon: EvIcons.cell,
+                      title: '不播',
+                      subtitle: '移动网络下禁止在线播放，已下载内容不受影响',
+                      onTap: () => onSelectPolicy
+                          ?.call(MobileNetworkPlaybackPolicy.never),
+                    ),
+                    const PhoneListHeader(
+                      title: '起播提醒',
+                      icon: EvIcons.bell,
+                      margin: EdgeInsets.fromLTRB(32, 26, 20, 12),
+                    ),
+                    Center(
+                      child: Container(
+                        height: 44,
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        decoration: BoxDecoration(
+                          color: const Color.fromRGBO(28, 28, 33, 0.82),
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                            color: const Color.fromRGBO(255, 255, 255, 0.10),
+                            width: 1,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const EvIcon(
+                              EvIcons.cell,
+                              size: 20,
+                              color: Color(0xFFF5F5F7),
+                              active: false,
+                              forcePaper: false,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '移动网络 · 原画 · 约 6.3 GB / 时',
+                              style: PhoneText.body(
+                                theme,
+                                size: 15,
+                                weight: FontWeight.w600,
+                                color: const Color(0xFFF5F5F7),
+                                tabular: true,
+                              ),
+                            ),
+                            Container(
+                              width: 1,
+                              height: 18,
+                              margin: const EdgeInsets.symmetric(horizontal: 10),
+                              color: const Color.fromRGBO(255, 255, 255, 0.25),
+                            ),
+                            Text(
+                              '改',
+                              style: PhoneText.body(
+                                theme,
+                                size: 15,
+                                weight: FontWeight.w600,
+                                color: const Color(0xFF64D2FF),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const EvIcon(
-                            EvIcons.cell,
-                            size: 20,
-                            color: Color(0xFFF5F5F7),
-                            active: false,
-                            forcePaper: false,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '移动网络 · 原画 · 约 6.3 GB / 时',
-                            style: PhoneText.body(
-                              theme,
-                              size: 15,
-                              weight: FontWeight.w600,
-                              color: const Color(0xFFF5F5F7),
-                              tabular: true,
-                            ),
-                          ),
-                          Container(
-                            width: 1,
-                            height: 18,
-                            margin: const EdgeInsets.symmetric(horizontal: 10),
-                            color: const Color.fromRGBO(255, 255, 255, 0.25),
-                          ),
-                          Text(
-                            '改',
-                            style: PhoneText.body(
-                              theme,
-                              size: 15,
-                              weight: FontWeight.w600,
-                              color: const Color(0xFF64D2FF),
-                            ),
-                          ),
-                        ],
-                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],

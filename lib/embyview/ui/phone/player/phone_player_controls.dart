@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../../contracts/common.dart';
 import '../../../contracts/media.dart';
+import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
@@ -691,7 +692,7 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           for (final btn in leftButtons) ...[
-                            _PhoneBarButton(
+                            EvPlayerBarButton(
                               key: btn.key,
                               icon: btn.icon,
                               label: btn.label,
@@ -699,7 +700,8 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
                               primary: btn.primary,
                               highlighted: btn.highlighted,
                               active: btn.active,
-                              onTap: btn.onTap,
+                              activeAccent: const Color(0xFFE8A87C),
+                              onPressed: btn.onTap,
                             ),
                             const SizedBox(width: 4),
                           ],
@@ -713,7 +715,7 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
                     children: [
                       for (var i = 0; i < rightButtons.length; i++) ...[
                         if (i > 0) const SizedBox(width: 4),
-                        _PhoneBarButton(
+                        EvPlayerBarButton(
                           key: rightButtons[i].key,
                           icon: rightButtons[i].icon,
                           label: rightButtons[i].label,
@@ -721,7 +723,8 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
                           primary: rightButtons[i].primary,
                           highlighted: rightButtons[i].highlighted,
                           active: rightButtons[i].active,
-                          onTap: rightButtons[i].onTap,
+                          activeAccent: const Color(0xFFE8A87C),
+                          onPressed: rightButtons[i].onTap,
                         ),
                       ],
                     ],
@@ -774,92 +777,6 @@ class _CenterCircleButton extends StatelessWidget {
               color: const Color(0xFFFFFFFF),
               forcePaper: false,
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PhoneBarButton extends StatelessWidget {
-  const _PhoneBarButton({
-    super.key,
-    required this.icon,
-    required this.semanticLabel,
-    this.label,
-    this.primary = false,
-    this.highlighted = false,
-    this.active = false,
-    this.onTap,
-  });
-
-  final EvIconData icon;
-  final String semanticLabel;
-  final String? label;
-  final bool primary;
-  final bool highlighted;
-  final bool active;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = EvTheme.of(context);
-    final hasLabel = label != null && label!.isNotEmpty;
-    final Color bg;
-    final Color fg;
-    if (primary) {
-      bg = const Color(0xFFF5F5F7);
-      fg = const Color(0xFF0B0B0D);
-    } else if (highlighted) {
-      bg = const Color.fromRGBO(245, 245, 247, 0.18);
-      fg = active ? const Color(0xFFE8A87C) : const Color(0xFFF5F5F7);
-    } else {
-      bg = const Color(0x00000000);
-      fg = active ? const Color(0xFFE8A87C) : const Color(0xFFF5F5F7);
-    }
-
-    return Semantics(
-      button: true,
-      selected: active || highlighted,
-      label: semanticLabel,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Container(
-          height: 44,
-          constraints: const BoxConstraints(minWidth: 44),
-          padding: hasLabel
-              ? const EdgeInsets.symmetric(horizontal: 10)
-              : EdgeInsets.zero,
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(22),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              EvIcon(icon, size: 20, color: fg, forcePaper: false),
-              if (hasLabel) ...[
-                const SizedBox(width: 6),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 88),
-                  child: Text(
-                    label!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    softWrap: false,
-                    style: theme
-                        .bodyStyle(
-                          14,
-                          fontWeight: FontWeight.w500,
-                          color: fg,
-                        )
-                        .copyWith(fontFeatures: PhoneMetrics.tabularNums),
-                  ),
-                ),
-              ],
-            ],
           ),
         ),
       ),

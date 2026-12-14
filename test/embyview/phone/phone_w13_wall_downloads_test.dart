@@ -97,14 +97,14 @@ void main() {
       expect(scoreFiltered.itemAt(0)?.subline, '★ 8.8');
     });
 
-    test('mapPhoneDownloadsState counts retained bytes for paused/recovering tasks (D0 fix)', () {
+    test('mapPhoneDownloadsState reads shared retained bytes and usedBytes directly (W1.5)', () {
       const gb = 1024 * 1024 * 1024;
       final state = mapPhoneDownloadsState(
         offline: true,
         pendingSyncCount: 0,
-        usedBytes: 0,
+        usedBytes: gb,
         limitMb: 40 * 1024,
-        zoneBytes: const {},
+        zoneBytes: const {PhoneStorageZone.anime: gb},
         active: const [
           PhoneDownloadEntryRecord(
             itemId: 'ep1',
@@ -115,9 +115,9 @@ void main() {
             episodeNumber: 9,
             zone: PhoneStorageZone.anime,
             status: PhoneDownloadEntryStatus.paused,
-            bytes: 0, // bytesReceived temporarily 0 while paused/recovering
+            bytes: gb,
             totalBytes: 2 * gb,
-            progress: 0.5, // persisted DB progress 50% -> 1.0 GB retained
+            progress: 0.5,
           ),
         ],
         completed: const [],
@@ -173,6 +173,7 @@ void main() {
 
     testWidgets('PhoneDownloadsSettingsPage shows 40GB segmented limit and mobile play options without save path', (tester) async {
       int? selectedLimit;
+      MobileNetworkPlaybackPolicy? selectedPolicy;
       await tester.pumpWidget(
         _wrap(
           PhoneDownloadsSettingsPage(
@@ -180,8 +181,9 @@ void main() {
             storageLimit: '40 GB',
             storageLimitMb: 40 * 1024,
             wifiOnlyDownload: true,
-            mobilePlayOption: PhoneDownloadMobilePlayOption.ask,
+            mobilePlayPolicy: MobileNetworkPlaybackPolicy.wifiOnly,
             onSelectStorageLimitMb: (mb) => selectedLimit = mb,
+            onSelectMobilePlayPolicy: (p) => selectedPolicy = p,
           ),
         ),
       );
@@ -197,6 +199,11 @@ void main() {
       await tester.tap(find.text('80 GB'));
       await tester.pump();
       expect(selectedLimit, 80 * 1024);
+
+      await tester.ensureVisible(find.text('不播'));
+      await tester.tap(find.text('不播'));
+      await tester.pump();
+      expect(selectedPolicy, MobileNetworkPlaybackPolicy.never);
     });
 
     testWidgets('PhoneNoticePill renders unified notice with optional action', (tester) async {

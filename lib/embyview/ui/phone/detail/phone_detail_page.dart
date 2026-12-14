@@ -161,6 +161,9 @@ class PhoneDetailState {
     this.languageRows = const [],
     this.actionError,
     this.toastMessage,
+    this.toastActionLabel,
+    this.toastTone = PhoneNoticeTone.info,
+    this.toastIcon,
     this.wifiAsk,
     this.downloadBadge = 0,
   });
@@ -199,6 +202,9 @@ class PhoneDetailState {
   final List<PhoneDetailInfoRow> languageRows;
   final String? actionError;
   final String? toastMessage;
+  final String? toastActionLabel;
+  final PhoneNoticeTone toastTone;
+  final EvIconData? toastIcon;
   final PhoneWifiAskState? wifiAsk;
   final int downloadBadge;
 
@@ -232,6 +238,7 @@ class PhoneDetailPage extends StatefulWidget {
     this.onWifiPlayAnyway,
     this.onWifiQueueDownload,
     this.onWifiCancel,
+    this.onToastAction,
   });
 
   final PhoneDetailState state;
@@ -255,6 +262,7 @@ class PhoneDetailPage extends StatefulWidget {
   final VoidCallback? onWifiPlayAnyway;
   final VoidCallback? onWifiQueueDownload;
   final VoidCallback? onWifiCancel;
+  final VoidCallback? onToastAction;
 
   @override
   State<PhoneDetailPage> createState() => _PhoneDetailPageState();
@@ -326,15 +334,12 @@ class _PhoneDetailPageState extends State<PhoneDetailPage> {
         right: 20,
         bottom: 24,
         child: Center(
-          child: PhoneGlass(
-            borderRadius: 20,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Builder(
-              builder: (ctx) => Text(
-                state.toastMessage!,
-                style: PhoneText.body(EvTheme.of(ctx), size: 15),
-              ),
-            ),
+          child: PhoneNoticePill(
+            message: state.toastMessage!,
+            tone: state.toastTone,
+            icon: state.toastIcon,
+            actionLabel: state.toastActionLabel,
+            onAction: widget.onToastAction,
           ),
         ),
       );

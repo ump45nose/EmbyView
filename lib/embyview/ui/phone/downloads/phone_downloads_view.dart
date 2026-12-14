@@ -33,7 +33,7 @@ PhoneDownloadEntryRecord _mapEntry(PhoneDownloadedEntry entry) =>
       title: entry.title,
       zone: _mapCategory(entry.category),
       status: _mapStatus(entry.status),
-      bytes: entry.bytes,
+      bytes: entry.retainedBytes,
       totalBytes: entry.totalBytes,
       bytesPerSecond: entry.bytesPerSecond,
       progress: entry.progress,
@@ -129,6 +129,9 @@ class DownloadsLogicPort implements PhoneDownloadsPort {
 
   @override
   Future<void> delete(String itemId) => logic.delete(itemId);
+
+  @override
+  Future<int> clearWatched() => logic.clearWatched();
 
   @override
   Future<PlayTarget?> openDownloaded(String itemId) =>
@@ -363,30 +366,20 @@ class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
   }
 
   Future<void> _clearWatched(PhoneDownloadsPort port) async {
-    final watchedIds = <String>[];
-    var freedBytes = 0;
+    var expectedFreedBytes = 0;
     for (final group in port.completed) {
       for (final entry in group.entries) {
         if (entry.deleteAt != null) {
-          watchedIds.add(entry.itemId);
-          freedBytes += entry.bytes;
+          expectedFreedBytes += entry.bytes;
         }
       }
     }
-    if (watchedIds.isEmpty) return;
-    for (final id in watchedIds) {
-      await port.delete(id);
-    }
-    // Wake up tasks paused/failed due to storage shortfall after freeing space.
-    final shortfallIds = [
-      for (final entry in port.active)
-        if (entry.shortfallBytes != null && entry.shortfallBytes! > 0)
-          entry.itemId,
-    ];
-    for (final id in shortfallIds) {
-      await port.retry(id);
-    }
-    widget.onNotice?.call('已清理已看完 · ${formatDownloadBytes(freedBytes)}');
+    final removed = await port.clearWatched();
+    if (removed <= 0) return;
+    final msg = expectedFreedBytes > 0
+        ? '已清理已看完 · ${formatDownloadBytes(expectedFreedBytes)}'
+        : '已清理 $removed 项已看完';
+    widget.onNotice?.call(msg);
   }
 
   void _toggleExpandSeries(String seriesId) {

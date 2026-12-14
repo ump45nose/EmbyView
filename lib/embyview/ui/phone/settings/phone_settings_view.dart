@@ -14,24 +14,10 @@ import '../../../logic/downloads/downloads_logic.dart';
 import '../../../logic/settings/settings_logic.dart';
 import '../../shell/ev_menu_channel.dart';
 import '../downloads/phone_downloads_mapping.dart';
-import '../shell/phone_shell.dart';
 import 'phone_anki_page.dart';
 import 'phone_settings_mapping.dart';
 import 'phone_settings_page.dart';
 import 'phone_settings_subpages.dart';
-
-PhoneMobileNetPolicy _toUiPolicy(MobileNetworkPlaybackPolicy policy) =>
-    switch (policy) {
-      MobileNetworkPlaybackPolicy.original => PhoneMobileNetPolicy.original,
-      MobileNetworkPlaybackPolicy.wifiOnly || MobileNetworkPlaybackPolicy.never =>
-        PhoneMobileNetPolicy.wifiOnly,
-    };
-
-MobileNetworkPlaybackPolicy _fromUiPolicy(PhoneMobileNetPolicy policy) =>
-    switch (policy) {
-      PhoneMobileNetPolicy.original => MobileNetworkPlaybackPolicy.original,
-      PhoneMobileNetPolicy.wifiOnly => MobileNetworkPlaybackPolicy.wifiOnly,
-    };
 
 enum _PhoneSettingsLeafSubpage {
   defaultSubtitle,
@@ -439,10 +425,7 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
             storageLimit: state.storageLimit,
             storageLimitMb: downloads?.limitMb ?? 40 * 1024,
             wifiOnlyDownload: state.wifiOnlyDownload,
-            mobilePlayOption: settings.prefs.mobileNetworkPlaybackPolicy ==
-                    MobileNetworkPlaybackPolicy.wifiOnly
-                ? PhoneDownloadMobilePlayOption.ask
-                : PhoneDownloadMobilePlayOption.direct,
+            mobilePlayPolicy: settings.prefs.mobileNetworkPlaybackPolicy,
             onBack: sectionBack,
             onToggleAutoDelete: downloads == null
                 ? null
@@ -456,21 +439,11 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
             onToggleWifiOnlyDownload: downloads == null
                 ? null
                 : (enabled) => unawaited(downloads.setWifiOnly(enabled)),
-            onSelectMobilePlayOption: (opt) {
-              if (opt == PhoneDownloadMobilePlayOption.never) {
-                // Pending contract enum MobileNetworkPlaybackPolicy.never from A.
-                setState(() => _localNotice = '「不播」待共用偏好项补充，暂保持当前策略');
-                return;
-              }
-              final policy = opt == PhoneDownloadMobilePlayOption.ask
-                  ? MobileNetworkPlaybackPolicy.wifiOnly
-                  : MobileNetworkPlaybackPolicy.original;
-              unawaited(
-                _logic.update(
-                  (p) => p.copyWith(mobileNetworkPlaybackPolicy: policy),
-                ),
-              );
-            },
+            onSelectMobilePlayPolicy: (policy) => unawaited(
+              _logic.update(
+                (p) => p.copyWith(mobileNetworkPlaybackPolicy: policy),
+              ),
+            ),
           ),
         PhoneSettingsSection.subtitles => PhoneSubtitlesHubSettingsPage(
             defaultSubtitle: state.defaultSubtitle,
@@ -648,11 +621,10 @@ class _PhoneMobileNetSettingsViewState
       listenable: _logic,
       builder: (context, _) => PhoneMobileNetSettingsPage(
         state: PhoneMobileNetSettingsState(
-          policy: _toUiPolicy(_logic.state.prefs.mobileNetworkPlaybackPolicy),
+          policy: _logic.state.prefs.mobileNetworkPlaybackPolicy,
         ),
         onBack: widget.onBack,
-        onSelectPolicy: (p) {
-          final next = _fromUiPolicy(p);
+        onSelectPolicy: (next) {
           if (next == _logic.state.prefs.mobileNetworkPlaybackPolicy) return;
           unawaited(
             _logic.update((cur) => cur.copyWith(mobileNetworkPlaybackPolicy: next)),

@@ -20,6 +20,7 @@ import '../../../contracts/services.dart';
 import '../../../contracts/subtitles.dart';
 import '../../../logic/downloads/downloads_logic.dart';
 import '../../../logic/learning/learning_logic.dart';
+import '../../../logic/player/mobile_network_playback.dart';
 import '../../../logic/player/player_bar_logic.dart';
 import '../../../logic/player/player_flow_logic.dart';
 import '../../../logic/player/player_flow_state.dart';
@@ -27,6 +28,7 @@ import '../../../logic/player/player_tracks_logic.dart';
 import '../../icons/ev_icons.dart';
 import '../../shell/ev_menu_channel.dart';
 import '../../shell/ev_player.dart';
+import '../../theme/ev_scale.dart';
 import '../../theme/ev_theme.dart';
 import '../network/phone_cell_pill.dart';
 import '../network/phone_mobile_network.dart';
@@ -463,6 +465,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   bool _lockHintVisible = false;
   bool _inPip = false;
   bool _wifiAskOpen = false;
+  bool _mobileBlockedOpen = false;
+  bool get _mobileGateOpen => _wifiAskOpen || _mobileBlockedOpen;
   bool _sessionClosedForWifiAsk = false;
   bool _exiting = false;
   bool _appInBackground = false;
@@ -791,11 +795,25 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     return _ensureMobilePlaybackPermitted();
   }
 
+  MobileNetworkPlaybackDecision _mobileDecisionFor(PhoneNetworkKind network) =>
+      mobileNetworkPlaybackDecision(
+        isCellular: network == PhoneNetworkKind.cellular,
+        policy: _mobilePolicy,
+        allowedOnceForSession: _permit.allowedOnceForSession,
+        isLocalPlayback: _isLocalDownload,
+      );
+
   void _syncNativePlaybackPermit() {
+    final blocksCellular =
+        _mobilePolicy == MobileNetworkPlaybackPolicy.wifiOnly ||
+        _mobilePolicy == MobileNetworkPlaybackPolicy.never;
+    final allowedOnce = _mobilePolicy == MobileNetworkPlaybackPolicy.never
+        ? false
+        : _permit.allowedOnceForSession;
     unawaited(
       widget.systemBridge.setPhonePlaybackPermitState(
-        wifiOnly: _mobilePolicy == MobileNetworkPlaybackPolicy.wifiOnly,
-        allowedOnce: _permit.allowedOnceForSession,
+        wifiOnly: blocksCellular,
+        allowedOnce: allowedOnce,
         sessionClosed: _sessionClosedForWifiAsk,
         owner: _platformToken,
       ),
@@ -834,26 +852,40 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
 
   bool _ensureMobilePlaybackPermitted() {
     if (_isLocalDownload) return true;
+    final network = _lastNetwork;
     if (_sessionClosedForWifiAsk) {
-      if (!_wifiAskOpen && mounted) {
-        setState(() => _wifiAskOpen = true);
+      final blocked = _mobilePolicy == MobileNetworkPlaybackPolicy.never;
+      if (mounted &&
+          ((blocked && !_mobileBlockedOpen) || (!blocked && !_wifiAskOpen))) {
+        setState(() {
+          _mobileBlockedOpen = blocked;
+          _wifiAskOpen = !blocked;
+        });
       }
       return false;
     }
-    final network = _lastNetwork;
-    if (network != null &&
-        !_permit.isPermitted(network: network, policy: _mobilePolicy)) {
-      _showCellPill();
-      _closeSessionForWifiAsk();
-      return false;
+    if (network == null) return true;
+    switch (_mobileDecisionFor(network)) {
+      case MobileNetworkPlaybackDecision.play:
+        return true;
+      case MobileNetworkPlaybackDecision.ask:
+        _showCellPill();
+        _closeSessionForMobileGate(blocked: false);
+        return false;
+      case MobileNetworkPlaybackDecision.block:
+        _closeSessionForMobileGate(blocked: true);
+        return false;
     }
-    return true;
   }
 
-  void _closeSessionForWifiAsk() {
+  void _closeSessionForMobileGate({required bool blocked}) {
     if (_sessionClosedForWifiAsk) {
-      if (!_wifiAskOpen && mounted) {
-        setState(() => _wifiAskOpen = true);
+      if (mounted &&
+          (_mobileBlockedOpen != blocked || _wifiAskOpen != !blocked)) {
+        setState(() {
+          _mobileBlockedOpen = blocked;
+          _wifiAskOpen = !blocked;
+        });
       }
       return;
     }
@@ -884,7 +916,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       }
       _clearCollectCapsule(notify: false);
       setState(() {
-        _wifiAskOpen = true;
+        _mobileBlockedOpen = blocked;
+        _wifiAskOpen = !blocked;
         _controlsVisible = false;
         _panel = _PhonePanelKind.none;
         _cellPillText = null;
@@ -894,6 +927,19 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   }
 
   void _handleWifiAskPlayAnyway() {
+    final decision = mobileNetworkPlaybackDecision(
+      isCellular: true,
+      policy: _mobilePolicy,
+      allowedOnceForSession: true,
+      isLocalPlayback: _isLocalDownload,
+    );
+    if (decision == MobileNetworkPlaybackDecision.block) {
+      setState(() {
+        _wifiAskOpen = false;
+        _mobileBlockedOpen = true;
+      });
+      return;
+    }
     _permit.grantForCurrentViewing();
     final baseTarget = _resumeTargetAfterAsk ?? _snap.target;
     PhoneMobilePlaybackPermit.armPendingLaunchGrant(
@@ -943,15 +989,28 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     final prev = _mobilePolicy;
     _mobilePolicy = next.mobileNetworkPlaybackPolicy;
     if (prev != _mobilePolicy) {
-      if (_mobilePolicy == MobileNetworkPlaybackPolicy.wifiOnly) {
+      if (_mobilePolicy == MobileNetworkPlaybackPolicy.wifiOnly ||
+          _mobilePolicy == MobileNetworkPlaybackPolicy.never) {
         _permit.revoke();
-        _syncNativePlaybackPermit();
-        if (_lastNetwork == PhoneNetworkKind.cellular &&
-            !_sessionClosedForWifiAsk) {
-          _closeSessionForWifiAsk();
+      }
+      _syncNativePlaybackPermit();
+      final network = _lastNetwork;
+      if (network != null && !_isLocalDownload) {
+        switch (_mobileDecisionFor(network)) {
+          case MobileNetworkPlaybackDecision.block:
+            _closeSessionForMobileGate(blocked: true);
+          case MobileNetworkPlaybackDecision.ask:
+            if (!_sessionClosedForWifiAsk) {
+              _closeSessionForMobileGate(blocked: false);
+            } else if (_mobileBlockedOpen) {
+              setState(() {
+                _mobileBlockedOpen = false;
+                _wifiAskOpen = true;
+              });
+            }
+          case MobileNetworkPlaybackDecision.play:
+            break;
         }
-      } else {
-        _syncNativePlaybackPermit();
       }
       if (_cellPillText != null) {
         setState(() {
@@ -974,13 +1033,17 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     _syncNativePlaybackPermit();
     if (_isLocalDownload) return;
     if (next == PhoneNetworkKind.offline) return;
-    if (!_permit.isPermitted(network: next, policy: _mobilePolicy)) {
-      _showCellPill();
-      _closeSessionForWifiAsk();
-    } else {
-      if (next == PhoneNetworkKind.cellular && prev != PhoneNetworkKind.cellular) {
+    switch (_mobileDecisionFor(next)) {
+      case MobileNetworkPlaybackDecision.block:
+        _closeSessionForMobileGate(blocked: true);
+      case MobileNetworkPlaybackDecision.ask:
         _showCellPill();
-      }
+        _closeSessionForMobileGate(blocked: false);
+      case MobileNetworkPlaybackDecision.play:
+        if (next == PhoneNetworkKind.cellular &&
+            prev != PhoneNetworkKind.cellular) {
+          _showCellPill();
+        }
     }
   }
 
@@ -1170,7 +1233,9 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
         _closeSessionAndExit();
       case 'networkBlocked':
         _lastNetwork = PhoneNetworkKind.cellular;
-        _closeSessionForWifiAsk();
+        _closeSessionForMobileGate(
+          blocked: _mobilePolicy == MobileNetworkPlaybackPolicy.never,
+        );
       case 'next':
         if (_snap.nextEpisode != null && _ensureMobilePlaybackPermitted()) {
           unawaited(_flow.playNext());
@@ -2107,8 +2172,11 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   }
 
   bool _handleBack() {
-    if (_wifiAskOpen) {
-      setState(() => _wifiAskOpen = false);
+    if (_mobileGateOpen) {
+      setState(() {
+        _wifiAskOpen = false;
+        _mobileBlockedOpen = false;
+      });
       _exitPlayer();
       return true;
     }
@@ -2326,13 +2394,6 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     return lang;
   }
 
-  static const Set<PlayerBarButtonId> _kPhoneExcludedBarIds = {
-    PlayerBarButtonId.information,
-    PlayerBarButtonId.anime4k,
-    PlayerBarButtonId.volume,
-    PlayerBarButtonId.fullscreen,
-  };
-
   List<PhonePlayerBarButtonData> _mapBarButtons(
     List<PlayerBarButton> source, {
     required List<PlayerBarButton> folded,
@@ -2346,8 +2407,6 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   }) {
     final flat = <PlayerBarButton>[];
     for (final b in source) {
-      if (_kPhoneExcludedBarIds.contains(b.id)) continue;
-      if (b.id == PlayerBarButtonId.playPause && !learningMode) continue;
       if (b.id == PlayerBarButtonId.more && _moreExpanded) {
         flat.addAll(folded);
       } else {
@@ -2526,7 +2585,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
         !isFailed &&
         _snap.phase != PlaybackPhase.ended &&
         !_sessionClosedForWifiAsk &&
-        !_wifiAskOpen;
+        !_mobileGateOpen;
 
     final showSkipIntro = flowState.showSkipIntro(
       openingDone: _hasFirstFrame,
@@ -2559,7 +2618,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       hasPeople: !_isOffline && (flowState.hasPeople || flowState.detail == null),
       isAnime: false,
       anime4kAvailable: false,
-      size: PlayerBarSize.desktop,
+      size: PlayerBarSize.phone,
       learningMode: _learningUiMode,
       pictureInPictureSupported: true,
     );
@@ -2600,7 +2659,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
         !panelOpen &&
         !_scrubbing &&
         !isFailed &&
-        !_wifiAskOpen;
+        !_mobileGateOpen;
 
     final detail = flowState.detail;
     final versions = detail?.versions ?? const <MediaVersion>[];
@@ -2614,12 +2673,14 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       canPop: _panel == _PhonePanelKind.none &&
           !lookupOpen &&
           !_locked &&
-          !_wifiAskOpen,
+          !_wifiAskOpen &&
+          !_mobileBlockedOpen,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _handleBack();
       },
       child: EvThemeScope(
         themeMode: ThemeMode.cinema,
+        sizeClass: EvSizeClass.phone,
         child: PhoneSystemUiRegion(
           hasDarkTopBackdrop: true,
           child: ColoredBox(
@@ -2708,7 +2769,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                       !_locked &&
                       !sidePanelOpen &&
                       !lookupOpen &&
-                      !_wifiAskOpen &&
+                      !_mobileGateOpen &&
                       !isFailed &&
                       (!isBuffering || _scrubbing),
                   compactPip: _inPip,
@@ -2745,7 +2806,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                     !_locked &&
                     !sidePanelOpen &&
                     !lookupOpen &&
-                    !_wifiAskOpen &&
+                    !_mobileGateOpen &&
                     !isFailed &&
                     (!isBuffering || _scrubbing) &&
                     _hasFirstFrame)
@@ -2831,7 +2892,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                   ),
 
                 // 7b. Floating skip-intro pill (when controls hidden) or credits next-episode card
-                if (!_wifiAskOpen && !isFailed && !isBuffering && _hasFirstFrame)
+                if (!_mobileGateOpen && !isFailed && !isBuffering && _hasFirstFrame)
                   PhonePlayerFloatingPrompt(
                     showSkipIntro: !_controlsVisible && showSkipIntro,
                     showCreditsNext: showCreditsNext,
@@ -3103,7 +3164,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                 // 12. Mobile-network reminder pill (U6-cell-pill)
                 // Hidden while the Wi-Fi-only ask sheet is open (the sheet itself
                 // shows the same network + traffic info and avoids overlapping).
-                if (_cellPillText != null && !isFailed && !_wifiAskOpen)
+                if (_cellPillText != null && !isFailed && !_mobileGateOpen)
                   Positioned(
                     top: 20,
                     left: 20,
@@ -3143,6 +3204,31 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                     ),
                   ),
 
+                // 13b. Mobile-network blocked notice (policy == never)
+                if (_mobileBlockedOpen && !isFailed) ...[
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: 0,
+                    child: PhonePlayerTopBar(
+                      title: title,
+                      logo: logo,
+                      onBack: _exitPlayer,
+                    ),
+                  ),
+                  Positioned.fill(
+                    child: Center(
+                      child: PhoneCellPill(
+                        key: const Key('phone_player_mobile_blocked_pill'),
+                        text: '当前为移动网络，已设为不播',
+                        actionLabel: '去设置',
+                        onChangePolicy: () =>
+                            unawaited(_openMobileNetSettingsFromPlayer()),
+                      ),
+                    ),
+                  ),
+                ],
+
                 // 12. Word lookup overlay (U7-lookup / U7-collected / U7-denied)
                 if (lookupOpen) ...[
                   if (_collectCapsuleWord == null)
@@ -3167,7 +3253,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                 if (_collectCapsuleWord != null &&
                     _collectCapsuleKind != null &&
                     !isFailed &&
-                    !_wifiAskOpen)
+                    !_mobileGateOpen)
                   PhonePlayerCollectCapsule(
                     word: _collectCapsuleWord!,
                     kind: _collectCapsuleKind!,
@@ -3176,7 +3262,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                   ),
 
                 // 14. Transient toast (action feedback)
-                if ((_nativeNetworkWaiting && !_wifiAskOpen) || _toastMessage != null)
+                if ((_nativeNetworkWaiting && !_mobileGateOpen) || _toastMessage != null)
                   Positioned(
                     top: _cellPillText != null ? 76 : 20,
                     left: 0,

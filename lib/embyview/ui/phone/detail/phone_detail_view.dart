@@ -6,8 +6,11 @@ import '../../../contracts/media.dart';
 import '../../../contracts/services.dart';
 import '../../../logic/detail/detail_logic.dart';
 import '../../../logic/downloads/downloads_logic.dart';
+import '../../../logic/player/mobile_network_playback.dart';
 import '../../../logic/shared/playback_rules.dart';
 import '../../components/components.dart';
+import '../../icons/ev_icons.dart';
+import '../kit/phone_widgets.dart';
 import '../network/phone_mobile_network.dart';
 import 'phone_detail_mapping.dart';
 import 'phone_detail_page.dart';
@@ -47,6 +50,7 @@ class PhoneDetailView extends StatefulWidget {
     this.onOpenCollection,
     this.onOpenPerson,
     this.onOpenDownloads,
+    this.onOpenDownloadSettings,
     this.networkMonitor,
     this.downloadQueue,
     this.downloadsLogic,
@@ -62,6 +66,7 @@ class PhoneDetailView extends StatefulWidget {
   final void Function(String personId, {String? name, String? roleHint})?
       onOpenPerson;
   final VoidCallback? onOpenDownloads;
+  final VoidCallback? onOpenDownloadSettings;
   final PhoneNetworkMonitor? networkMonitor;
   final PhoneDownloadQueue? downloadQueue;
   final DownloadsLogic? downloadsLogic;
@@ -76,6 +81,10 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
   PlayTarget? _pendingPlayTarget;
   CardArtwork? _pendingPlayArt;
   String? _downloadNotice;
+  String? _noticeActionLabel;
+  PhoneNoticeTone _noticeTone = PhoneNoticeTone.info;
+  EvIconData? _noticeIcon;
+  VoidCallback? _noticeAction;
   Timer? _noticeTimer;
 
   PhoneNetworkMonitor get _networkMonitor =>
@@ -116,12 +125,32 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
     super.dispose();
   }
 
-  void _showNotice(String message) {
+  void _showNotice(
+    String message, {
+    PhoneNoticeTone tone = PhoneNoticeTone.info,
+    EvIconData? icon,
+    String? actionLabel,
+    VoidCallback? onAction,
+    Duration duration = const Duration(seconds: 3),
+  }) {
     if (!mounted) return;
     _noticeTimer?.cancel();
-    setState(() => _downloadNotice = message);
-    _noticeTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted) setState(() => _downloadNotice = null);
+    setState(() {
+      _downloadNotice = message;
+      _noticeTone = tone;
+      _noticeIcon = icon;
+      _noticeActionLabel = actionLabel;
+      _noticeAction = onAction;
+    });
+    _noticeTimer = Timer(duration, () {
+      if (mounted) {
+        setState(() {
+          _downloadNotice = null;
+          _noticeActionLabel = null;
+          _noticeIcon = null;
+          _noticeAction = null;
+        });
+      }
     });
   }
 
@@ -247,22 +276,34 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
     if (!mounted) return;
     if (network == PhoneNetworkKind.offline) return;
     final policy = widget.services.preferences.current.mobileNetworkPlaybackPolicy;
-    final decision = decideMobileNetworkPlayback(
-      network: network,
+    final decision = mobileNetworkPlaybackDecision(
+      isCellular: network == PhoneNetworkKind.cellular,
       policy: policy,
     );
-    if (decision == PhonePlaybackStartDecision.askWifiOnly) {
-      final bitrateBps = _resolveBitrateBps(target);
-      setState(() {
-        _pendingPlayTarget = target;
-        _pendingPlayArt = art;
-        _pendingWifiAsk = PhoneWifiAskState(
-          playAnywayLabel: formatWifiOnlyPlayAnywayLabel(bitrateBps),
+    switch (decision) {
+      case MobileNetworkPlaybackDecision.block:
+        _showNotice(
+          '当前为移动网络，已设为不播',
+          tone: PhoneNoticeTone.warning,
+          icon: EvIcons.cell,
+          actionLabel: widget.onOpenDownloadSettings != null ? '去设置' : null,
+          onAction: widget.onOpenDownloadSettings,
+          duration: const Duration(seconds: 4),
         );
-      });
-      return;
+        return;
+      case MobileNetworkPlaybackDecision.ask:
+        final bitrateBps = _resolveBitrateBps(target);
+        setState(() {
+          _pendingPlayTarget = target;
+          _pendingPlayArt = art;
+          _pendingWifiAsk = PhoneWifiAskState(
+            playAnywayLabel: formatWifiOnlyPlayAnywayLabel(bitrateBps),
+          );
+        });
+        return;
+      case MobileNetworkPlaybackDecision.play:
+        await widget.onPlayTarget?.call(target, art: art);
     }
-    await widget.onPlayTarget?.call(target, art: art);
   }
 
   void _dismissWifiAsk() {
@@ -387,6 +428,7 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
           sampleEpisodeDetail: s.sampleEpisodeDetail,
           similar: s.similar,
           resumeLine: _logic.resumeLine,
+          seasonProgressOf: _logic.seasonProgress,
           episodeResumeLineOf: (ep) => resumeCaption(
             ResumeCard(
               card: ep.card,
@@ -445,6 +487,9 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
                 languageRows: baseState.languageRows,
                 actionError: baseState.actionError,
                 toastMessage: _downloadNotice,
+                toastActionLabel: _noticeActionLabel,
+                toastTone: _noticeTone,
+                toastIcon: _noticeIcon,
                 wifiAsk: _pendingWifiAsk,
                 downloadBadge: baseState.downloadBadge,
               );
@@ -506,6 +551,7 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
           onWifiPlayAnyway: () => unawaited(_onPlayAnyway()),
           onWifiQueueDownload: () => unawaited(_onQueueDownload()),
           onWifiCancel: _dismissWifiAsk,
+          onToastAction: _noticeAction,
         );
       },
     );

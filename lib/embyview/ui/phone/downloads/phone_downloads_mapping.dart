@@ -124,6 +124,7 @@ abstract class PhoneDownloadsPort implements Listenable {
   Future<void> resume(String itemId);
   Future<void> retry(String itemId);
   Future<void> delete(String itemId);
+  Future<int> clearWatched();
   Future<PlayTarget?> openDownloaded(String itemId);
   Future<void> setRemoveWatchedHours(int hours);
   Future<void> setLimitMb(int mb);
@@ -266,32 +267,32 @@ String formatEpisodeRowTitle(PhoneDownloadEntryRecord entry) {
 }
 
 String formatActiveProgressSubtitle(PhoneDownloadEntryRecord entry) {
-  final effectiveBytes = effectiveDownloadEntryBytes(entry);
-  final effectiveProgress = effectiveDownloadEntryProgress(entry);
+  final retainedBytes = entry.bytes > 0 ? entry.bytes : 0;
+  final progress = entry.progress.clamp(0.0, 1.0);
   final prefix = entry.status == PhoneDownloadEntryStatus.paused
       ? '已暂停 · '
       : '';
   final String sizePart;
   if (entry.totalBytes > 0) {
     if (entry.totalBytes >= _bytesPerGb) {
-      final got = (effectiveBytes / _bytesPerGb).toStringAsFixed(1);
+      final got = (retainedBytes / _bytesPerGb).toStringAsFixed(1);
       final total = (entry.totalBytes / _bytesPerGb).toStringAsFixed(1);
       sizePart = '$got / $total GB';
     } else {
-      final got = (effectiveBytes / _bytesPerMb).toStringAsFixed(0);
+      final got = (retainedBytes / _bytesPerMb).toStringAsFixed(0);
       final total = (entry.totalBytes / _bytesPerMb).toStringAsFixed(0);
       sizePart = '$got / $total MB';
     }
-  } else if (effectiveBytes > 0) {
-    sizePart = formatDownloadBytes(effectiveBytes);
-  } else if (effectiveProgress > 0) {
-    sizePart = '${(effectiveProgress * 100).round()}%';
+  } else if (retainedBytes > 0) {
+    sizePart = formatDownloadBytes(retainedBytes);
+  } else if (progress > 0) {
+    sizePart = '${(progress * 100).round()}%';
   } else if (entry.status == PhoneDownloadEntryStatus.paused) {
     return '已暂停';
   } else {
     return '准备下载…';
   }
-  final pct = effectiveProgress > 0 ? '${(effectiveProgress * 100).round()}%' : '';
+  final pct = progress > 0 ? '${(progress * 100).round()}%' : '';
   final speed = entry.status == PhoneDownloadEntryStatus.downloading &&
           (entry.bytesPerSecond ?? 0) > 0
       ? formatDownloadSpeed(entry.bytesPerSecond!)
@@ -303,24 +304,6 @@ String formatActiveProgressSubtitle(PhoneDownloadEntryRecord entry) {
     return '$prefix$sizePart · $pct';
   }
   return '$prefix$sizePart';
-}
-
-/// Computes retained bytes for an entry so paused/recovering tasks never flash 0.0.
-int effectiveDownloadEntryBytes(PhoneDownloadEntryRecord entry) {
-  if (entry.bytes > 0) return entry.bytes;
-  if (entry.totalBytes > 0 && entry.progress > 0) {
-    return (entry.totalBytes * entry.progress.clamp(0.0, 1.0)).round();
-  }
-  return 0;
-}
-
-/// Computes effective progress in `[0.0, 1.0]` from progress or retained bytes.
-double effectiveDownloadEntryProgress(PhoneDownloadEntryRecord entry) {
-  if (entry.progress > 0) return entry.progress.clamp(0.0, 1.0);
-  if (entry.totalBytes > 0 && entry.bytes > 0) {
-    return (entry.bytes / entry.totalBytes).clamp(0.0, 1.0);
-  }
-  return 0.0;
 }
 
 String formatFailedSubtitle(PhoneDownloadEntryRecord entry) {
@@ -373,24 +356,9 @@ PhoneDownloadsState mapPhoneDownloadsState({
     (PhoneStorageZone.movie, '电影'),
     (PhoneStorageZone.anime, '番剧'),
   ];
-  final effectiveZoneBytes = Map<PhoneStorageZone, int>.from(zoneBytes);
-  var retainedActiveBytes = 0;
-  for (final entry in active) {
-    if (entry.status == PhoneDownloadEntryStatus.complete) continue;
-    final retained = effectiveDownloadEntryBytes(entry);
-    if (retained > 0) {
-      retainedActiveBytes += retained;
-      effectiveZoneBytes.update(
-        entry.zone,
-        (v) => v + retained,
-        ifAbsent: () => retained,
-      );
-    }
-  }
-  final effectiveUsedBytes = usedBytes + retainedActiveBytes;
   final segments = <PhoneStorageSegment>[];
   for (final (zone, label) in orderedZones) {
-    final bytes = effectiveZoneBytes[zone] ?? 0;
+    final bytes = zoneBytes[zone] ?? 0;
     if (bytes > 0) {
       segments.add(
         PhoneStorageSegment(
@@ -433,8 +401,8 @@ PhoneDownloadsState mapPhoneDownloadsState({
         PhoneDownloadTaskStatus.active ||
         PhoneDownloadTaskStatus.paused => formatActiveProgressSubtitle(entry),
       };
-      final entryProgress = effectiveDownloadEntryProgress(entry);
-      final entryBytes = effectiveDownloadEntryBytes(entry);
+      final entryProgress = entry.progress.clamp(0.0, 1.0);
+      final entryBytes = entry.bytes > 0 ? entry.bytes : 0;
       indexed.add((
         i,
         PhoneDownloadTask(
@@ -591,7 +559,7 @@ PhoneDownloadsState mapPhoneDownloadsState({
     }
   }
 
-  final usedGb = bytesToGb(effectiveUsedBytes);
+  final usedGb = bytesToGb(usedBytes);
   final String limitLabel;
   final double barCapacityGb;
   if (limitMb > 0) {

@@ -125,6 +125,22 @@ class _FakeDownloadsPort extends ChangeNotifier implements PhoneDownloadsPort {
     notifyListeners();
   }
 
+  int clearWatchedCalls = 0;
+
+  @override
+  Future<int> clearWatched() async {
+    clearWatchedCalls++;
+    final ids = [
+      for (final g in completed)
+        for (final e in g.entries)
+          if (e.deleteAt != null) e.itemId,
+    ];
+    for (final id in ids) {
+      await delete(id);
+    }
+    return ids.length;
+  }
+
   @override
   Future<PlayTarget?> openDownloaded(String itemId) async {
     openedIds.add(itemId);
@@ -296,8 +312,8 @@ void main() {
       await tester.pump();
 
       expect(find.text('还没有下载'), findsNothing);
-      // 18.4 GB completed + 1.3 GB retained active = 19.7 GB (W1.3 #6).
-      expect(find.text('19.7'), findsOneWidget);
+      // Shared DownloadsLogic.usedBytes already includes retained active bytes.
+      expect(find.text('18.4'), findsOneWidget);
       expect(find.text('/ 40 GB'), findsOneWidget);
       expect(find.text('绝命毒师 · S3:E6'), findsOneWidget);
       expect(find.text('1.3 / 2.1 GB · 62% · 6.4 MB/s'), findsOneWidget);
