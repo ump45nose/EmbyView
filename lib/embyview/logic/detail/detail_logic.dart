@@ -7,7 +7,8 @@ import '../../contracts/media.dart';
 import '../../contracts/playback.dart';
 import '../../contracts/services.dart';
 import '../../contracts/subtitles.dart';
-import '../shared/playback_rules.dart';
+import '../shared/playback_rules.dart' hide hasResumeProgress;
+import '../shared/playback_rules.dart' as playback_rules;
 import 'detail_state.dart';
 
 export 'detail_state.dart';
@@ -139,6 +140,13 @@ final class DetailLogic extends ChangeNotifier {
     if (!_current(token) || refresh != _refreshToken) return;
     final target = state.detail?.resume?.target ?? state.detail?.playTarget;
     var chosen = seasons.indexWhere((s) => s.id == target?.seasonId);
+    // Grouped shows can expose a different season Id in NextUp. Its episode
+    // identity still supplies the season number; do not fall back to season 1.
+    if (chosen < 0 && state.detail?.resume?.card.seasonNumber != null) {
+      chosen = seasons.indexWhere(
+        (s) => s.number == state.detail!.resume!.card.seasonNumber,
+      );
+    }
     final preferred = chosen >= 0;
     if (!preferred) chosen = 0;
     _emit(
@@ -221,10 +229,15 @@ final class DetailLogic extends ChangeNotifier {
           else
             ep,
       ];
+      var playedCount = result.playedCount;
+      for (var i = 0; i < episodes.length; i++) {
+        playedCount += (episodes[i].played == true ? 1 : 0) -
+            (result.episodes[i].played == true ? 1 : 0);
+      }
       final snapshot = SeasonEpisodes(
         season: result.season,
         episodes: List.unmodifiable(episodes),
-        playedCount: episodes.where((e) => e.played == true).length,
+        playedCount: playedCount.clamp(0, result.season.total),
       );
       _emit(
         state.copyWith(
@@ -504,7 +517,10 @@ final class DetailLogic extends ChangeNotifier {
         cache[entry.key] = SeasonEpisodes(
           season: entry.value.season,
           episodes: episodes,
-          playedCount: episodes.where((e) => e.played == true).length,
+          playedCount: (entry.value.playedCount +
+            (next ? 1 : 0) -
+            (entry.value.episodes.firstWhere((e) => e.card.id == id).played == true ? 1 : 0)
+          ).clamp(0, entry.value.season.total),
         );
       }
       _emit(
@@ -612,6 +628,17 @@ final class DetailLogic extends ChangeNotifier {
   int? get nextUpSeasonNumber => _nextUp.seasonNumber;
 
   String get resumeLine => resumeCaption(state.detail?.resume);
+
+  bool get hasResumeProgress =>
+      playback_rules.hasResumeProgress(state.detail?.resume);
+
+  ({bool allWatched, String? progressLabel}) seasonProgress(
+    SeasonSummary season,
+  ) => seasonWatchProgress(
+    season,
+    current: state.currentSeason?.id == season.id,
+    loaded: state.episodesBySeason[season.id],
+  );
 
   PlayTarget? nextEpisodeAfter(
     MediaCard current, {
