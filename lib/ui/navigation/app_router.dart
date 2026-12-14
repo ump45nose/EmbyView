@@ -296,7 +296,7 @@ final appRouter = GoRouter(
       setupPath: Destinations.setup,
       homeRegistered: isEmbyViewPhone
           ? embyViewPhoneRegistration.phoneHome != null
-          : isEmbyViewTv
+          : isEmbyViewLegacyTv
               ? embyViewTvRegistration.tvHome != null
               : embyViewRegistration.stageThreeHome != null,
     );
@@ -314,7 +314,7 @@ final appRouter = GoRouter(
       path: embyViewLoginPath,
       redirect: (_, _) async {
         if (!isEmbyViewPlatform ||
-            (isEmbyViewTv && embyViewTvRegistration.tvLogin == null) ||
+            (isEmbyViewLegacyTv && embyViewTvRegistration.tvLogin == null) ||
             (isEmbyViewPhone && embyViewPhoneRegistration.phoneLogin == null)) {
           return Destinations.serverSelect;
         }
@@ -329,7 +329,7 @@ final appRouter = GoRouter(
             EvLoginStep.server;
         final phoneLogin =
             isEmbyViewPhone ? embyViewPhoneRegistration.phoneLogin : null;
-        final tvLogin = isEmbyViewTv ? embyViewTvRegistration.tvLogin : null;
+        final tvLogin = isEmbyViewLegacyTv ? embyViewTvRegistration.tvLogin : null;
         final entry = installedEmbyViewEntry;
         if (phoneLogin != null && entry != null) {
           return phoneLogin(context, entry.services, initialStep: step,
@@ -349,8 +349,9 @@ final appRouter = GoRouter(
       path: Destinations.serverSelect,
       redirect: (context, state) {
         if ((!PlatformDetection.isMacOS || isEmbyViewPhone) &&
+            !isEmbyViewAndroidTv &&
             !(isEmbyViewPhone && embyViewPhoneRegistration.phoneLogin != null) &&
-            !(isEmbyViewTv && embyViewTvRegistration.tvLogin != null)) {
+            !(isEmbyViewLegacyTv && embyViewTvRegistration.tvLogin != null)) {
           return null;
         }
         final servers = GetIt.instance<ServerRepository>().servers;
@@ -386,8 +387,9 @@ final appRouter = GoRouter(
       path: Destinations.server,
       redirect: (context, state) {
         if ((!PlatformDetection.isMacOS || isEmbyViewPhone) &&
+            !isEmbyViewAndroidTv &&
             !(isEmbyViewPhone && embyViewPhoneRegistration.phoneLogin != null) &&
-            !(isEmbyViewTv && embyViewTvRegistration.tvLogin != null)) {
+            !(isEmbyViewLegacyTv && embyViewTvRegistration.tvLogin != null)) {
           return null;
         }
         final serverId = state.uri.queryParameters['serverId'];
@@ -420,7 +422,7 @@ final appRouter = GoRouter(
         }
         if (isEmbyViewPlatform &&
             (!isEmbyViewPhone || embyViewPhoneRegistration.phoneLogin != null) &&
-            (!isEmbyViewTv || embyViewTvRegistration.tvLogin != null) &&
+            (!isEmbyViewLegacyTv || embyViewTvRegistration.tvLogin != null) &&
             server?.serverType == ServerType.emby) {
           return embyViewLoginRoute(
             step: EvLoginStep.users,

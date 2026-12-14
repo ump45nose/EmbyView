@@ -59,6 +59,7 @@ import 'playback/media3_native_playback.dart';
 import 'playback/android_clip_capturer.dart';
 import 'playback/android_immersion.dart';
 import 'playback/playback_wakelock.dart';
+import 'tv/android_tv_back_guard.dart';
 import 'ui/tv/focus/ev_tv_hold_scroll.dart';
 import 'ui/tv/focus/ev_tv_keys.dart';
 import 'ui/tv/kit/ev_tv_scale.dart';
@@ -66,6 +67,7 @@ import 'ui/tv/kit/ev_tv_shader_warmup.dart';
 import 'ui/tv/learning/learning.dart';
 import 'ui/tv/login/login.dart';
 import 'ui/tv/player/drawer/ev_tv_player_drawer_shell.dart';
+import 'ui/tv/player/ev_tv_player_page.dart';
 import 'ui/tv/player/panel/panel.dart';
 import 'ui/tv/qa/qa.dart';
 import 'ui/tv/shell/shell.dart';
@@ -861,7 +863,7 @@ EmbyViewRegistration _registerTv(EmbyViewRegistration registration) {
   evTvRegisterPlayerDrawerSlots();
   evTvRegisterPlayerPanelSlots();
   evTvRegisterLearningSlots();
-  if (isEmbyViewTv) {
+  if (isEmbyViewLegacyTv) {
     unawaited(EvTvQa.attach());
   }
   registration.tvHome = (context, services) => _buildTvAppHost(context, services);
@@ -1676,6 +1678,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
 
   bool get _isShowingOnboarding =>
       widget.showOnboardingOverlay &&
+      !isEmbyViewAndroidTv &&
       _s4Stack.isEmpty &&
       !_onboardingDismissedLocally &&
       !_prefs.onboardingDismissed &&
@@ -1707,6 +1710,13 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     }
     final nav = _nav;
     if (nav != null) {
+      if (isEmbyViewAndroidTv &&
+          _s4Stack.isEmpty &&
+          _shell.current is EvHomeDestination &&
+          nav.state.railMode == NavRailMode.expanded) {
+        unawaited(SystemNavigator.pop());
+        return true;
+      }
       final isWall = _s4Stack.isNotEmpty
           ? _s4Stack.last.entry is _S4Wall
           : _shell.current is EvWallDestination;
@@ -1717,7 +1727,9 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
           nav.state.railMode != NavRailMode.expanded &&
           atTop &&
           Navigator.canPop(context)) {
-        unawaited(Navigator.maybePop(context));
+        unawaited(
+          androidTvPlayerBackGuard.clearAndMaybePop(Navigator.of(context)),
+        );
         return true;
       }
       final hadS4 = _s4Stack.isNotEmpty;
@@ -1752,7 +1764,9 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
       return true;
     }
     if (Navigator.canPop(context)) {
-      unawaited(Navigator.maybePop(context));
+      unawaited(
+        androidTvPlayerBackGuard.clearAndMaybePop(Navigator.of(context)),
+      );
       return true;
     }
     return false;
@@ -2084,7 +2098,11 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     final shortcutsOpen = _shell.shortcutsOpen;
     final railExpanded = _nav?.state.railMode == NavRailMode.expanded;
     final hideRail = showOnboarding || _s4Stack.lastOrNull?.entry is _S4Users;
-    return EvFocusRoot(
+    return AndroidTvPlayerBackGuardScope(
+      enabled: isEmbyViewAndroidTv,
+      guard: androidTvPlayerBackGuard,
+      child: EvFocusRoot(
+      initialKeyboardMode: isEmbyViewAndroidTv,
       isHeroContext: (ctx) => EvScope.maybeOf(ctx)?.stage.mode == EvStageMode.hero,
       fenceRegistry: _fences,
       fallbackScope: showingStageFour ? _s4Scope : _shellScope,
@@ -2100,6 +2118,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
       child: EvThemeScope(
         preferences: widget.services.preferences,
         host: widget.services.host,
+        isAndroidTv: isEmbyViewAndroidTv,
         child: EvScope(
         services: widget.services, stage: _runtime.stage, immersion: _runtime.immersion, shell: _shell,
         child: EvScreensaverHost(
@@ -2136,6 +2155,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                             child: EvShell(
                               services: widget.services, initialDestination: widget.initialDestination,
                               controller: _shell, navLogic: _nav, renderRail: false,
+                              isAndroidTv: isEmbyViewAndroidTv,
                               stage: _runtime.stage, immersion: _runtime.immersion,
                               focusScopeNode: _shellScope,
                               renderGlobalOverlays: false,
@@ -2237,6 +2257,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
           ]),
             ),
         ),
+      ),
       ),
       ),
     );
@@ -2562,10 +2583,12 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
     beforeSessionChange: () => entry.releaseCurrentSession(),
     chooseUserOnStartup: () => preferences.current.chooseUserOnStartup,
   );
-  final tv = isEmbyViewTv;
+  final legacyTv = isEmbyViewLegacyTv;
+  final androidTv = isEmbyViewAndroidTv;
+  final tv = legacyTv || androidTv;
   final phone = isEmbyViewPhone;
   final isWindows = PlatformDetection.isWindows;
-  final useAndroidRuntime = PlatformDetection.isAndroid && (tv || phone);
+  final useAndroidRuntime = PlatformDetection.isAndroid && (androidTv || phone);
   late final EmbyViewHost? host;
   if (isWindows) {
     host = WindowsEmbyViewHost(
@@ -2600,9 +2623,14 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
   entry = EmbyViewEntry(
     preferences: preferences,
     accounts: accounts,
-    registration: phone
-        ? embyViewPhoneRegistration
-        : (tv ? embyViewTvRegistration : embyViewRegistration),
+    registration: resolveEmbyViewRegistration(
+      isAndroid: PlatformDetection.isAndroid,
+      isTV: PlatformDetection.isTvDevice || PlatformDetection.isTV,
+      flavor: appFlavor,
+      isMacOS: PlatformDetection.isMacOS,
+      isWindows: isWindows,
+      forcePhone: kEmbyViewForcePhone,
+    ),
     voice: voice,
     host: host,
     createSession: (account) {
@@ -3135,18 +3163,85 @@ String embyViewLoginRoute({
 
 const bool kEmbyViewForcePhone = bool.fromEnvironment('EMBYVIEW_FORCE_PHONE');
 
+bool isEmbyViewAndroidTvDevice({
+  required bool isAndroid,
+  required bool isTV,
+  required String? flavor,
+}) => isAndroid && isTV && flavor == 'embyview';
+
+bool isEmbyViewLegacyTvDevice({
+  bool isWindows = false,
+}) => isWindows;
+
 bool isEmbyViewTvDevice({
   required bool isAndroid,
   required bool isTV,
   required String? flavor,
   bool isWindows = false,
-}) => isWindows || (isAndroid && isTV && flavor == 'embyview');
+}) => isEmbyViewLegacyTvDevice(isWindows: isWindows) ||
+    isEmbyViewAndroidTvDevice(isAndroid: isAndroid, isTV: isTV, flavor: flavor);
+
+bool get isEmbyViewAndroidTv => isEmbyViewAndroidTvDevice(
+  isAndroid: PlatformDetection.isAndroid,
+  isTV: PlatformDetection.isTV && !PlatformDetection.canUsePhoneLayout,
+  flavor: appFlavor,
+);
+
+bool get isEmbyViewLegacyTv => isEmbyViewLegacyTvDevice(
+  isWindows: PlatformDetection.isWindows,
+);
+
 bool get isEmbyViewTv => isEmbyViewTvDevice(
   isAndroid: PlatformDetection.isAndroid,
   isTV: PlatformDetection.isTV && !PlatformDetection.canUsePhoneLayout,
   flavor: appFlavor,
   isWindows: PlatformDetection.isWindows,
 );
+
+enum EmbyViewRegistrationKind { shared, legacyTv, phone }
+
+EmbyViewRegistrationKind resolveEmbyViewRegistrationKind({
+  required bool isAndroid,
+  required bool isTV,
+  required String? flavor,
+  bool isMacOS = false,
+  bool isWindows = false,
+  bool forcePhone = false,
+}) {
+  if (isEmbyViewPhoneDevice(
+    isAndroid: isAndroid,
+    isTV: isTV,
+    flavor: flavor,
+    isMacOS: isMacOS,
+    forcePhone: forcePhone,
+  )) {
+    return EmbyViewRegistrationKind.phone;
+  }
+  if (isEmbyViewLegacyTvDevice(isWindows: isWindows)) {
+    return EmbyViewRegistrationKind.legacyTv;
+  }
+  return EmbyViewRegistrationKind.shared;
+}
+EmbyViewRegistration resolveEmbyViewRegistration({
+  required bool isAndroid,
+  required bool isTV,
+  required String? flavor,
+  bool isMacOS = false,
+  bool isWindows = false,
+  bool forcePhone = false,
+}) => switch (resolveEmbyViewRegistrationKind(
+  isAndroid: isAndroid,
+  isTV: isTV,
+  flavor: flavor,
+  isMacOS: isMacOS,
+  isWindows: isWindows,
+  forcePhone: forcePhone,
+)) {
+  EmbyViewRegistrationKind.phone => embyViewPhoneRegistration,
+  EmbyViewRegistrationKind.legacyTv => embyViewTvRegistration,
+  EmbyViewRegistrationKind.shared => embyViewRegistration,
+};
+
 bool isEmbyViewPhoneDevice({
   required bool isAndroid,
   required bool isTV,
@@ -3307,6 +3402,7 @@ class _EmbyViewSplashHostState extends State<EmbyViewSplashHost> {
     return EvThemeScope(
       preferences: prefs,
       host: installedEmbyViewEntry?.services.host,
+      isAndroidTv: isEmbyViewAndroidTv,
       themeMode: prefs == null ? ThemeMode.cinema : null,
       child: Stack(
         fit: StackFit.expand,
@@ -3434,6 +3530,13 @@ class _EmbyViewLoginHostState extends State<EmbyViewLoginHost> {
     GoRouter.maybeOf(context)?.go(embyViewHomePath);
   }
 
+  void _handleLoginBack() {
+    if (_loginKey.currentState?.handleBack() ?? false) return;
+    if (isEmbyViewAndroidTv) {
+      unawaited(SystemNavigator.pop());
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (EvGalleryLaunchConfig.isEnabled) {
@@ -3441,9 +3544,12 @@ class _EmbyViewLoginHostState extends State<EmbyViewLoginHost> {
     }
     final prefs = _effectivePrefs;
     return EvFocusRoot(
+      initialKeyboardMode: isEmbyViewAndroidTv,
+      onBack: _handleLoginBack,
       child: EvThemeScope(
         preferences: prefs,
         host: installedEmbyViewEntry?.services.host,
+        isAndroidTv: isEmbyViewAndroidTv,
         themeMode: prefs == null ? ThemeMode.cinema : null,
         child: EvLoginPage(
           key: _loginKey,
@@ -3463,11 +3569,14 @@ List<RouteBase> buildEmbyViewRoutes({
   EmbyViewRegistration? registration,
 }) {
   final routes = registration ??
-      (isEmbyViewPhone
-          ? embyViewPhoneRegistration
-          : isEmbyViewTv
-              ? embyViewTvRegistration
-              : embyViewRegistration);
+      resolveEmbyViewRegistration(
+        isAndroid: PlatformDetection.isAndroid,
+        isTV: PlatformDetection.isTvDevice || PlatformDetection.isTV,
+        flavor: appFlavor,
+        isMacOS: PlatformDetection.isMacOS,
+        isWindows: PlatformDetection.isWindows,
+        forcePhone: kEmbyViewForcePhone,
+      );
   final childRoutes = routes.isPhoneRegistered
       ? routes.phoneRoutes
       : routes.isTvRegistered
@@ -3589,6 +3698,52 @@ class _EmbyViewHome extends StatelessWidget {
   }
 }
 
+class _AndroidTvPlayerBackGuardScope extends StatefulWidget {
+  const _AndroidTvPlayerBackGuardScope({required this.child});
+  final Widget child;
+
+  @override
+  State<_AndroidTvPlayerBackGuardScope> createState() =>
+      _AndroidTvPlayerBackGuardScopeState();
+}
+
+class _AndroidTvPlayerBackGuardScopeState
+    extends State<_AndroidTvPlayerBackGuardScope> {
+  @override
+  void initState() {
+    super.initState();
+    androidTvPlayerBackGuard.onPlayerOpened();
+  }
+
+  @override
+  void dispose() {
+    androidTvPlayerBackGuard.onPlayerClosed();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+Widget _buildAndroidTvLegacyPlayer(
+  BuildContext context,
+  PlaybackSession session, {
+  CardArtwork? art,
+}) {
+  evTvRegisterPlayerDrawerSlots();
+  evTvRegisterPlayerPanelSlots();
+  evTvRegisterLearningSlots();
+  final services =
+      EvScope.maybeOf(context)?.services ?? installedEmbyViewEntry?.services;
+  return _AndroidTvPlayerBackGuardScope(
+    child: EvTvPlayerPage(
+      session: session,
+      services: services,
+      art: art,
+    ),
+  );
+}
+
 /// Stage three calls this while stage five has not registered a player yet.
 /// Returning `null` lets [EvPlayer.open] fall back to its built-in minimal page.
 Widget? buildEmbyViewPlayer(
@@ -3597,12 +3752,18 @@ Widget? buildEmbyViewPlayer(
   Rect? origin,
   CardArtwork? art,
   EmbyViewRegistration? registration,
-}) => (registration ?? embyViewRegistration).stageFivePlayer?.call(
-  context,
-  session,
-  origin: origin,
-  art: art,
-);
+}) {
+  final effective = registration ?? embyViewRegistration;
+  if (isEmbyViewAndroidTv && identical(effective, embyViewRegistration)) {
+    return _buildAndroidTvLegacyPlayer(context, session, art: art);
+  }
+  return effective.stageFivePlayer?.call(
+    context,
+    session,
+    origin: origin,
+    art: art,
+  );
+}
 
 /// Parsed CLI / secondary-launch arguments for Windows TV mode.
 @immutable
