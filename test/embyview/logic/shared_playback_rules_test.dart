@@ -104,6 +104,42 @@ void main() {
       expect(resumeCaption(resume(e2, const Duration(minutes: 5))), 'S1 E2');
     });
   });
+  test('下一集零进度保留身份，续看符号只跟真实进度走', () {
+    expect(resumeCaption(resume(e1, Duration.zero)), 'S1 E1');
+    expect(resumeCaption(resume(special, Duration.zero)), '特别篇原名');
+    expect(resumeCaption(resume(e1, const Duration(seconds: -1))), 'S1 E1');
+    expect(hasResumeProgress(null), isFalse);
+    expect(hasResumeProgress(resume(e1, Duration.zero)), isFalse);
+    expect(hasResumeProgress(resume(e1, const Duration(seconds: 1))), isTrue);
+  });
+  test('季进度覆盖未打开季、当前季、全看完与空季', () {
+    const partial = SeasonSummary(
+      id: 's',
+      name: '季',
+      total: 10,
+      playedCount: 3,
+    );
+    const done = SeasonSummary(id: 's', name: '季', total: 10, playedCount: 10);
+    const empty = SeasonSummary(id: 's', name: '季', total: 0);
+    expect(seasonWatchProgress(partial).progressLabel, isNull);
+    expect(seasonWatchProgress(partial, current: true).progressLabel, '3 / 10');
+    expect(seasonWatchProgress(done).allWatched, isTrue);
+    expect(seasonWatchProgress(done, current: true).progressLabel, isNull);
+    expect(seasonWatchProgress(empty).allWatched, isFalse);
+    expect(seasonWatchProgress(empty).progressLabel, isNull);
+    expect(seasonWatchProgress(s1, current: true).progressLabel, '0 / 2');
+    expect(
+      seasonWatchProgress(
+        partial,
+        loaded: const SeasonEpisodes(
+          season: done,
+          episodes: [],
+          playedCount: 10,
+        ),
+      ).allWatched,
+      isTrue,
+    );
+  });
   group('详情定位', () {
     test('优先服务端目标，跨季同时返回季和首张完整显示的集', () {
       final result = selectDetailNextUp(

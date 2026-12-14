@@ -1,0 +1,79 @@
+{
+  "nextUp": {
+    "Id": "69162",
+    "Name": "北境不忘",
+    "IndexNumber": 1,
+    "ParentIndexNumber": 2,
+    "SeriesId": "68224",
+    "Type": "Episode",
+    "UserData": {
+      "PlaybackPositionTicks": 932000000,
+      "Played": false
+    },
+    "MediaSources": [
+      {
+        "Id": "mediasource_69162",
+        "ItemId": "69162"
+      }
+    ]
+  },
+  "firstEpisode": {
+    "Id": "69152",
+    "Name": "凛冬将至",
+    "IndexNumber": 1,
+    "ParentIndexNumber": 1,
+    "SeriesId": "68224",
+    "Type": "Episode",
+    "UserData": {
+      "PlaybackPositionTicks": 0,
+      "Played": false
+    }
+  },
+  "nextUpEpisode": {
+    "Id": "69162",
+    "Name": "北境不忘",
+    "IndexNumber": 1,
+    "ParentIndexNumber": 2,
+    "SeriesId": "68224",
+    "Type": "Episode",
+    "UserData": {
+      "PlaybackPositionTicks": 932000000,
+      "Played": false
+    }
+  },
+  "seasons": [
+    {
+      "Id": "60430",
+      "Name": "季 1",
+      "IndexNumber": 1,
+      "SeriesId": "60069",
+      "Type": "Season",
+      "UserData": {
+        "PlaybackPositionTicks": 0,
+        "Played": false,
+        "UnplayedItemCount": 10
+      }
+    },
+    {
+      "Id": "60435",
+      "Name": "季 2",
+      "IndexNumber": 2,
+      "SeriesId": "60069",
+      "Type": "Season",
+      "UserData": {
+        "PlaybackPositionTicks": 0,
+        "Played": false,
+        "UnplayedItemCount": 10
+      }
+    }
+  ],
+  "episodePlaybackInfo": {
+    "MediaSources": [
+      {
+        "Id": "mediasource_69162",
+        "RunTimeTicks": 31642240000,
+        "ItemId": "69162"
+      }
+    ]
+  }
+}
