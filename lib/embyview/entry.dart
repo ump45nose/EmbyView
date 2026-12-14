@@ -47,6 +47,7 @@ import 'embyview.dart';
 import 'anki/anki_push_service.dart';
 import 'learning/ecdict_dictionary.dart';
 import 'learning/learning_service.dart';
+import 'logic/living_room/living_room_logic.dart';
 import 'logic/shell/nav_logic.dart';
 import 'logic/shell/shell_logic.dart';
 import 'playback/immersion.dart';
@@ -1235,6 +1236,8 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
   late AccountSnapshot _account;
   ShellLogic? _shellLogic;
   EvDownloadsPort? _downloadsPort;
+  LivingRoomLogic? _livingRoom;
+  StreamSubscription<void>? _guideSub;
   StreamSubscription<LocalPreferences>? _prefsSub;
   StreamSubscription<AccountSnapshot>? _accountsSub;
   StreamSubscription<ConnectionNoticeEvent>? _noticeSub;
@@ -1349,6 +1352,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
       _shell.handleConnectionNotice,
     );
     _bindDownloadsPort();
+    _attachLivingRoom(services);
     if (!_shellMounted && _shell.zones.isEmpty) unawaited(_loadZones(services, force: false));
   }
 
@@ -1378,6 +1382,52 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
   void _syncNavDownloads() {
     final active = _downloadsPort?.hasActiveTransfer ?? false;
     _nav?.setDownloadActivity(active: active);
+  }
+
+  void _attachLivingRoom(EmbyViewServices services) {
+    _detachLivingRoom();
+    final winHost = services.host;
+    if (winHost is! WindowsEmbyViewHost) return;
+    final lr = LivingRoomLogic(
+      host: winHost,
+      preferences: services.preferences,
+      gamepadInputEvents: winHost.gamepadInputEvents,
+      playbackSession: EvPlayer.activeSessionListenable.value,
+    );
+    _livingRoom = lr;
+    lr.state.addListener(_onLivingRoomChanged);
+    _guideSub = lr.openGamepadGuide.listen((_) {
+      if (mounted) _shell.showShortcuts(gamepad: true);
+    });
+    EvPlayer.activeSessionListenable.addListener(_onActivePlaybackChanged);
+  }
+
+  void _detachLivingRoom() {
+    if (_livingRoom == null) return;
+    EvPlayer.activeSessionListenable.removeListener(_onActivePlaybackChanged);
+    unawaited(_guideSub?.cancel());
+    _guideSub = null;
+    _livingRoom!.state.removeListener(_onLivingRoomChanged);
+    _livingRoom!.dispose();
+    _livingRoom = null;
+    EvPlayer.setPersistentNotice(null);
+  }
+
+  void _onActivePlaybackChanged() =>
+      _livingRoom?.bindPlayback(EvPlayer.activeSessionListenable.value);
+
+  void _onLivingRoomChanged() {
+    final notice = _livingRoom?.state.value.disconnectNotice;
+    EvPlayer.setPersistentNotice(
+      notice == LivingRoomDisconnectNotice.playerPaused
+          ? const EvPlayerNotice(
+              message: '手柄已断开 · 已暂停，连上后按播放继续',
+              icon: EvIcons.warn,
+              iconColor: Color(0xFFFFB547),
+            )
+          : null,
+    );
+    if (mounted) setState(() {});
   }
 
   void _recreateNav(EmbyViewServices services) {
@@ -1662,6 +1712,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     _railWake.dispose();
     _shellLogic?.dispose();
     _shellLogic = null;
+    _detachLivingRoom();
     unawaited(_prefsSub?.cancel());
     unawaited(_accountsSub?.cancel());
     unawaited(_noticeSub?.cancel());
@@ -1824,7 +1875,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
         case NavBackResult.popped:
           return true;
         case NavBackResult.confirmExit:
-          // C1-2 dispatches this to the Windows living-room controller.
+          _livingRoom?.onConfirmExit();
           return true;
         case NavBackResult.none:
           if (nav.rootBackPolicy == RootBackPolicy.system) {
@@ -1933,7 +1984,22 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     if (!mounted) return false;
     if (_shell.screensaverActive) return false;
     if (EvMenuChannel.instance.isRecordingShortcut) return false;
-    if (ModalRoute.of(context)?.isCurrent == false) return false;
+    final lr = _livingRoom;
+    final routeCurrent = ModalRoute.of(context)?.isCurrent != false;
+    if (lr != null && event is KeyDownEvent && !evIsModifierKey(event.logicalKey)) {
+      if (!routeCurrent) {
+        if (lr.state.value.disconnectNotice == LivingRoomDisconnectNotice.playerPaused) {
+          lr.onOtherKey();
+        }
+        return false;
+      }
+      final editingKey = evIsTextInputFocused();
+      if (!EvKeyMapper.isBackKey(event.logicalKey, isEditingText: editingKey) &&
+          (lr.state.value.exitCapsule != null || lr.state.value.disconnectNotice != null)) {
+        lr.onOtherKey();
+      }
+    }
+    if (!routeCurrent) return false;
     final editing = evIsTextInputFocused();
     if (event is KeyDownEvent && EvKeyMapper.isDirectionalKey(event.logicalKey)) {
       _wakeRail();
@@ -2177,7 +2243,13 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     _bindDownloadsPort(deferSync: true);
     final showingStageFour = _s4Stack.isNotEmpty;
     final showOnboarding = _isShowingOnboarding;
-    final activeNotice = _shell.notice;
+    final lrState = _livingRoom?.state.value;
+    final livingRoomNotice = lrState?.exitCapsule != null
+        ? EvNoticeState.exitConfirm(message: lrState!.exitCapsule!.message)
+        : lrState?.disconnectNotice == LivingRoomDisconnectNotice.browsing
+        ? const EvNoticeState.gamepadDisconnected()
+        : null;
+    final activeNotice = livingRoomNotice == null ? _shell.notice : null;
     final shortcutsOpen = _shell.shortcutsOpen;
     final railExpanded = _nav?.state.railMode == NavRailMode.expanded;
     final hideRail = showOnboarding || _s4Stack.lastOrNull?.entry is _S4Users;
@@ -2324,6 +2396,23 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                         onDismiss: _shell.dismissNotice,
                       ),
                     ),
+                  if (_livingRoom != null)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        ignoring: livingRoomNotice == null,
+                        child: AnimatedSwitcher(
+                          duration: EvDurations.normal,
+                          switchInCurve: EvCurves.soft,
+                          switchOutCurve: EvCurves.soft,
+                          child: livingRoomNotice == null
+                              ? const SizedBox.shrink()
+                              : EvNoticeCapsule(
+                                  key: ValueKey(livingRoomNotice),
+                                  notice: livingRoomNotice,
+                                ),
+                        ),
+                      ),
+                    ),
                 ]),
               ),
             ),
@@ -2332,15 +2421,23 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                 child: EvFocusFence(
                   debugLabel: 'ev_shortcuts_fence',
                   onDismiss: () {
+                    _livingRoom?.markGuideSeen();
                     _shell.closeShortcuts();
                     _restoreActiveContentFocus();
                   },
                   child: EvShortcutsOverlay(
                     onClose: () {
+                      _livingRoom?.markGuideSeen();
                       _shell.closeShortcuts();
                       _restoreActiveContentFocus();
                     },
                     shortcuts: _prefs.shortcuts,
+                    initialTab: _shell.shortcutsStartOnGamepad
+                        ? EvShortcutsTab.gamepad
+                        : EvShortcutsTab.keyboard,
+                    showGamepadTab: _livingRoom != null,
+                    gamepadProfile:
+                        lrState?.gamepadProfile ?? EvGamepadProfile.ds5,
                   ),
                 ),
               ),
@@ -2450,6 +2547,9 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                       onOpenVocab: _openVocab,
                       onOpenLook: () => _openSettings(section: EvSettingsSection.look),
                       onManageZones: () => _openSettings(section: EvSettingsSection.zones),
+                      onOpenShortcuts: () => _shell.showShortcuts(
+                        gamepad: _livingRoom?.state.value.gamepadConnected ?? false,
+                      ),
                       onOpenSettings: _openSettings,
                       onSignOut: _shell.onSignedOutToUserPicker,
                       onDismiss: () {
@@ -2780,7 +2880,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
       final downloadPlatform = DownloadPlatform.resolve(
         isAndroid: PlatformDetection.isAndroid,
         isPhone: phone,
-        isTv: tv,
+        isTv: androidTv,
         isMacOS: PlatformDetection.isMacOS,
         isWindows: isWindows,
       );

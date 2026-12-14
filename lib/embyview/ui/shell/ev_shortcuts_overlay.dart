@@ -4,8 +4,10 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/ui/living_room/ev_gamepad_keycap.dart';
 import 'package:moonfin/embyview/ui/shell/ev_scope.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
+import 'package:moonfin/embyview/ui/theme/ev_primitives.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 
@@ -276,19 +278,29 @@ class EvKeycapSequence extends StatelessWidget {
   }
 }
 
-/// Full-screen centered keyboard shortcut quick-reference card (`shortcuts`)
-/// matching `.keys`, `.kcard`, `.khead`, `.kcols`, and `.krow` in `proto.css`.
+/// Active tab inside [EvShortcutsOverlay].
+enum EvShortcutsTab { keyboard, gamepad }
+
+/// Full-screen centered keyboard / gamepad shortcut quick-reference card
+/// (`shortcuts`) matching `.keys`, `.kcard`, `.kcard.pad`, `.khead`, `.kcols`,
+/// `.krow`, and `.kfoot` in `proto.css`.
 class EvShortcutsOverlay extends StatefulWidget {
   const EvShortcutsOverlay({
     super.key,
     required this.onClose,
     this.groups,
     this.shortcuts,
+    this.initialTab = EvShortcutsTab.keyboard,
+    this.showGamepadTab = false,
+    this.gamepadProfile = EvGamepadProfile.ds5,
   });
 
   final VoidCallback onClose;
   final List<EvShortcutGroup>? groups;
   final ShortcutBindings? shortcuts;
+  final EvShortcutsTab initialTab;
+  final bool showGamepadTab;
+  final EvGamepadProfile gamepadProfile;
 
   @override
   State<EvShortcutsOverlay> createState() => _EvShortcutsOverlayState();
@@ -299,10 +311,15 @@ class _EvShortcutsOverlayState extends State<EvShortcutsOverlay>
   late final AnimationController _enter;
   late final CurvedAnimation _fade, _spring;
   final _focusNode = FocusNode(debugLabel: 'ev_shortcuts_overlay');
+  late EvShortcutsTab _tab;
+
+  bool get _hasTabs =>
+      widget.showGamepadTab || widget.initialTab == EvShortcutsTab.gamepad;
 
   @override
   void initState() {
     super.initState();
+    _tab = widget.initialTab;
     _enter = AnimationController(vsync: this, duration: EvDurations.medium)
       ..forward();
     _fade = CurvedAnimation(
@@ -313,6 +330,14 @@ class _EvShortcutsOverlayState extends State<EvShortcutsOverlay>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _focusNode.canRequestFocus) _focusNode.requestFocus();
     });
+  }
+
+  @override
+  void didUpdateWidget(EvShortcutsOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialTab != widget.initialTab) {
+      _tab = widget.initialTab;
+    }
   }
 
   @override
@@ -333,8 +358,29 @@ class _EvShortcutsOverlayState extends State<EvShortcutsOverlay>
   }
 
   KeyEventResult _handleKey(FocusNode _, KeyEvent event) {
-    if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape ||
+        key == LogicalKeyboardKey.goBack ||
+        key == LogicalKeyboardKey.browserBack ||
+        key == LogicalKeyboardKey.gameButtonB) {
       widget.onClose();
+      return KeyEventResult.handled;
+    }
+    if (_hasTabs &&
+        (key == LogicalKeyboardKey.arrowLeft ||
+            key == LogicalKeyboardKey.gameButtonLeft1)) {
+      if (_tab != EvShortcutsTab.keyboard) {
+        setState(() => _tab = EvShortcutsTab.keyboard);
+      }
+      return KeyEventResult.handled;
+    }
+    if (_hasTabs &&
+        (key == LogicalKeyboardKey.arrowRight ||
+            key == LogicalKeyboardKey.gameButtonRight1)) {
+      if (_tab != EvShortcutsTab.gamepad) {
+        setState(() => _tab = EvShortcutsTab.gamepad);
+      }
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -343,12 +389,13 @@ class _EvShortcutsOverlayState extends State<EvShortcutsOverlay>
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context);
+    final isPad = _tab == EvShortcutsTab.gamepad;
     final scrimColor = t.isPaper
         ? const Color.fromRGBO(250, 249, 245, 0.45)
         : const Color.fromRGBO(0, 0, 0, 0.55);
     final cardWidth = math.max(
       280.0,
-      math.min(s.rem(70.0), s.size.width - s.rem(6.0)),
+      math.min(s.rem(isPad ? 52.0 : 70.0), s.size.width - s.rem(6.0)),
     );
     final cardRadius = BorderRadius.circular(s.rem(1.75));
     final shadows = t.isPaper
@@ -417,32 +464,52 @@ class _EvShortcutsOverlayState extends State<EvShortcutsOverlay>
                             ),
                           ),
                         SingleChildScrollView(
-                          padding: EdgeInsets.fromLTRB(
-                            s.rem(2.25),
-                            s.rem(2.0),
-                            s.rem(2.25),
-                            s.rem(1.75),
-                          ),
+                          padding: isPad
+                              ? EdgeInsets.fromLTRB(
+                                  s.rem(2.0),
+                                  s.rem(1.5),
+                                  s.rem(2.0),
+                                  s.rem(1.25),
+                                )
+                              : EdgeInsets.fromLTRB(
+                                  s.rem(2.25),
+                                  s.rem(2.0),
+                                  s.rem(2.25),
+                                  s.rem(1.75),
+                                ),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              _buildHeader(t, s),
-                              SizedBox(height: s.rem(1.25)),
-                              _buildColumns(
-                                t,
-                                s,
-                                widget.groups ??
-                                    evBuildShortcutGroups(
-                                      widget.shortcuts ??
-                                          EvScope.maybeOf(context)
-                                              ?.services
-                                              .preferences
-                                              .current
-                                              .shortcuts ??
-                                          const ShortcutBindings.defaults(),
-                                    ),
-                              ),
+                              _buildHeader(t, s, isPad: isPad),
+                              SizedBox(height: s.rem(isPad ? 0.75 : 1.25)),
+                              if (isPad) ...[
+                                _buildGamepadColumns(t, s),
+                                SizedBox(height: s.rem(0.75)),
+                                Text(
+                                  evGamepadGuideFootnote,
+                                  key: const Key('ev_shortcuts_gamepad_footnote'),
+                                  style: t.bodyStyle(
+                                    s.font(0.875),
+                                    color: t.ink3,
+                                    height: 1.6,
+                                  ),
+                                ),
+                              ] else
+                                _buildColumns(
+                                  t,
+                                  s,
+                                  widget.groups ??
+                                      evBuildShortcutGroups(
+                                        widget.shortcuts ??
+                                            EvScope.maybeOf(context)
+                                                ?.services
+                                                .preferences
+                                                .current
+                                                .shortcuts ??
+                                            const ShortcutBindings.defaults(),
+                                      ),
+                                ),
                             ],
                           ),
                         ),
@@ -458,11 +525,20 @@ class _EvShortcutsOverlayState extends State<EvShortcutsOverlay>
     );
   }
 
-  Widget _buildHeader(EvTheme t, EvScale s) => Row(
+  Widget _buildHeader(EvTheme t, EvScale s, {required bool isPad}) => Row(
     mainAxisAlignment: MainAxisAlignment.spaceBetween,
     crossAxisAlignment: CrossAxisAlignment.center,
     children: [
-      Text('快捷键', style: t.displayStyle(s.font(1.875))),
+      Expanded(child: Text('快捷键', style: t.displayStyle(s.font(1.875)))),
+      if (_hasTabs) ...[
+        _ShortcutsTabSegment(
+          selected: _tab,
+          onSelect: (next) {
+            if (_tab != next) setState(() => _tab = next);
+          },
+        ),
+        SizedBox(width: s.rem(1.25)),
+      ],
       Semantics(
         button: true,
         label: '关闭快捷键速查卡',
@@ -475,12 +551,39 @@ class _EvShortcutsOverlayState extends State<EvShortcutsOverlay>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const EvKeycapSequence('Esc'),
+                if (isPad)
+                  EvGamepadKeycapSequence('○', profile: widget.gamepadProfile)
+                else
+                  const EvKeycapSequence('Esc'),
                 SizedBox(width: s.rem(0.5)),
                 Text('关闭', style: t.bodyStyle(s.font(0.875), color: t.ink3)),
               ],
             ),
           ),
+        ),
+      ),
+    ],
+  );
+
+  Widget _buildGamepadColumns(EvTheme t, EvScale s) => Row(
+    key: const Key('ev_shortcuts_gamepad_columns'),
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Expanded(
+        child: _buildGroupColumn(
+          t,
+          s,
+          evGamepadShortcutGroups[0],
+          isGamepad: true,
+        ),
+      ),
+      SizedBox(width: s.rem(2.5)),
+      Expanded(
+        child: _buildGroupColumn(
+          t,
+          s,
+          evGamepadShortcutGroups[1],
+          isGamepad: true,
         ),
       ),
     ],
@@ -556,7 +659,12 @@ class _EvShortcutsOverlayState extends State<EvShortcutsOverlay>
     );
   }
 
-  Widget _buildGroupColumn(EvTheme t, EvScale s, EvShortcutGroup group) =>
+  Widget _buildGroupColumn(
+    EvTheme t,
+    EvScale s,
+    EvShortcutGroup group, {
+    bool isGamepad = false,
+  }) =>
       Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -574,7 +682,9 @@ class _EvShortcutsOverlayState extends State<EvShortcutsOverlay>
           ),
           for (var i = 0; i < group.items.length; i++)
             Container(
-              constraints: BoxConstraints(minHeight: s.rem(2.875)),
+              constraints: BoxConstraints(
+                minHeight: s.rem(isGamepad ? 2.375 : 2.875),
+              ),
               decoration: i == 0
                   ? null
                   : BoxDecoration(
@@ -590,10 +700,137 @@ class _EvShortcutsOverlayState extends State<EvShortcutsOverlay>
                     ),
                   ),
                   SizedBox(width: s.rem(1.0)),
-                  EvKeycapSequence(group.items[i].keys),
+                  if (isGamepad)
+                    EvGamepadKeycapSequence(
+                      group.items[i].keys,
+                      profile: widget.gamepadProfile,
+                    )
+                  else
+                    EvKeycapSequence(group.items[i].keys),
                 ],
               ),
             ),
         ],
       );
+}
+
+class _ShortcutsTabSegment extends StatelessWidget {
+  const _ShortcutsTabSegment({
+    required this.selected,
+    required this.onSelect,
+  });
+
+  final EvShortcutsTab selected;
+  final ValueChanged<EvShortcutsTab> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = EvTheme.of(context), s = EvScale.of(context);
+    return Container(
+      key: const Key('ev_shortcuts_tab_segment'),
+      padding: EdgeInsets.all(s.rem(0.1875)),
+      decoration: BoxDecoration(
+        color: t.fill2,
+        borderRadius: BorderRadius.circular(s.rem(0.625)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _TabPillButton(
+            key: const Key('ev_shortcuts_tab_keyboard'),
+            label: '键盘',
+            active: selected == EvShortcutsTab.keyboard,
+            onTap: () => onSelect(EvShortcutsTab.keyboard),
+          ),
+          _TabPillButton(
+            key: const Key('ev_shortcuts_tab_gamepad'),
+            label: '手柄',
+            active: selected == EvShortcutsTab.gamepad,
+            onTap: () => onSelect(EvShortcutsTab.gamepad),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TabPillButton extends StatefulWidget {
+  const _TabPillButton({
+    super.key,
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  State<_TabPillButton> createState() => _TabPillButtonState();
+}
+
+class _TabPillButtonState extends State<_TabPillButton> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = EvTheme.of(context), s = EvScale.of(context);
+    final activeBg = t.isPaper ? const Color(0xFFFFFFFF) : t.glassSolid;
+    return Semantics(
+      button: true,
+      selected: widget.active,
+      label: widget.label,
+      child: Focus(
+        onFocusChange: (v) => setState(() => _focused = v),
+        onKeyEvent: (_, e) {
+          if (!evIsActivateKey(e)) return KeyEventResult.ignored;
+          widget.onTap();
+          return KeyEventResult.handled;
+        },
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: AnimatedContainer(
+              duration: EvDurations.fast,
+              curve: EvCurves.soft,
+              height: s.rem(1.875),
+              padding: EdgeInsets.symmetric(horizontal: s.rem(0.8125)),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: widget.active ? activeBg : const Color(0x00000000),
+                borderRadius: BorderRadius.circular(s.rem(0.4375)),
+                border: _focused
+                    ? Border.all(color: t.focusColor, width: 1.5)
+                    : null,
+                boxShadow: widget.active
+                    ? [
+                        BoxShadow(
+                          offset: const Offset(0, 1),
+                          blurRadius: t.isPaper ? 2 : 3,
+                          color: t.isPaper
+                              ? const Color.fromRGBO(20, 20, 19, 0.12)
+                              : const Color.fromRGBO(0, 0, 0, 0.15),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Text(
+                widget.label,
+                maxLines: 1,
+                softWrap: false,
+                style: t.bodyStyle(
+                  s.font(0.875),
+                  fontWeight: widget.active ? FontWeight.w600 : FontWeight.w500,
+                  color: widget.active ? t.ink : t.ink2,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

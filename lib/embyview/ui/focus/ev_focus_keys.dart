@@ -75,6 +75,7 @@ const Map<ShortcutActivator, Intent> evDefaultNavShortcuts =
       SingleActivator(LogicalKeyboardKey.keyF): EvMenuIntent(),
       SingleActivator(LogicalKeyboardKey.contextMenu): EvMenuIntent(),
       SingleActivator(LogicalKeyboardKey.gameButtonY): EvMenuIntent(),
+      SingleActivator(LogicalKeyboardKey.gameButtonStart): EvMenuIntent(),
     };
 
 /// Navigation shortcuts excluding back keys, used when [EvFocusRoot] handles
@@ -104,6 +105,7 @@ const Map<ShortcutActivator, Intent> evNavShortcutsWithoutBack =
       SingleActivator(LogicalKeyboardKey.keyF): EvMenuIntent(),
       SingleActivator(LogicalKeyboardKey.contextMenu): EvMenuIntent(),
       SingleActivator(LogicalKeyboardKey.gameButtonY): EvMenuIntent(),
+      SingleActivator(LogicalKeyboardKey.gameButtonStart): EvMenuIntent(),
     };
 
 /// Maps keyboard, TV remote, and gamepad keys to unified [EvNavAction]s.
