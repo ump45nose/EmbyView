@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:moonfin/embyview/logic/login/login_logic.dart';
+import 'package:moonfin/embyview/ui/focus/ev_spatial_policy.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/login/ev_login_models.dart';
 import 'package:moonfin/embyview/ui/shell/ev_avatar_menu.dart';
@@ -479,6 +480,7 @@ class EvLoginPageState extends State<EvLoginPage>
                       focusNode: _addressFocus,
                       bad: isBadAddr,
                       enabled: !busy,
+                      textInputAction: TextInputAction.go,
                       placeholder:
                           '192.168.1.20:8096 或 https://emby.example.com',
                       onSubmitted: (v) => unawaited(_logic.connect(v)),
@@ -865,24 +867,54 @@ class EvLoginPageState extends State<EvLoginPage>
                             ),
                           ),
                         ),
-                      EditableText(
-                        key: const Key('ev_login_password_input'),
-                        controller: _passwordCtrl,
-                        focusNode: _passwordFocus,
-                        obscureText: true,
-                        maxLines: 1,
-                        onSubmitted: (_) => unawaited(
-                          _logic.submitPassword(
-                            username: _usernameCtrl.text,
-                            password: _passwordCtrl.text,
-                          ),
+                      Focus(
+                        canRequestFocus: false,
+                        skipTraversal: true,
+                        onKeyEvent: (_, event) {
+                          final dirResult = evHandleTextFieldDirectionalKey(
+                            _passwordFocus,
+                            event,
+                            value: _passwordCtrl.value,
+                          );
+                          if (dirResult != KeyEventResult.ignored) {
+                            return dirResult;
+                          }
+                          if (!busy &&
+                              event is KeyDownEvent &&
+                              _isTextSubmitKey(event.logicalKey)) {
+                            unawaited(
+                              _logic.submitPassword(
+                                username: _usernameCtrl.text,
+                                password: _passwordCtrl.text,
+                              ),
+                            );
+                            return KeyEventResult.handled;
+                          }
+                          return KeyEventResult.ignored;
+                        },
+                        child: EditableText(
+                          key: const Key('ev_login_password_input'),
+                          controller: _passwordCtrl,
+                          focusNode: _passwordFocus,
+                          obscureText: true,
+                          readOnly: busy,
+                          textInputAction: TextInputAction.go,
+                          maxLines: 1,
+                          onSubmitted: busy
+                              ? null
+                              : (_) => unawaited(
+                                  _logic.submitPassword(
+                                    username: _usernameCtrl.text,
+                                    password: _passwordCtrl.text,
+                                  ),
+                                ),
+                          style: t
+                              .bodyStyle(s.font(1.0625), color: t.ink)
+                              .copyWith(letterSpacing: s.font(1.0625) * 0.12),
+                          cursorColor: t.isPaper ? t.brand : t.ink,
+                          backgroundCursorColor: t.ink4,
+                          selectionColor: t.brand.withValues(alpha: 0.28),
                         ),
-                        style: t
-                            .bodyStyle(s.font(1.0625), color: t.ink)
-                            .copyWith(letterSpacing: s.font(1.0625) * 0.12),
-                        cursorColor: t.isPaper ? t.brand : t.ink,
-                        backgroundCursorColor: t.ink4,
-                        selectionColor: t.brand.withValues(alpha: 0.28),
                       ),
                     ],
                   ),
@@ -929,6 +961,7 @@ class EvLoginPageState extends State<EvLoginPage>
               focusNode: _usernameFocus,
               icon: EvIcons.users,
               enabled: !busy,
+              textInputAction: TextInputAction.next,
               placeholder: '输入用户名',
               onSubmitted: (_) => _passwordFocus.requestFocus(),
             ),
@@ -943,6 +976,7 @@ class EvLoginPageState extends State<EvLoginPage>
                     icon: EvIcons.lock,
                     obscureText: true,
                     enabled: !busy,
+                    textInputAction: TextInputAction.go,
                     placeholder: '密码（无密码可留空）',
                     onSubmitted: (_) => unawaited(
                       _logic.submitPassword(
@@ -1159,6 +1193,12 @@ class _DiscoveredServerRowState extends State<_DiscoveredServerRow> {
   }
 }
 
+bool _isTextSubmitKey(LogicalKeyboardKey key) =>
+    key == LogicalKeyboardKey.enter ||
+    key == LogicalKeyboardKey.numpadEnter ||
+    key == LogicalKeyboardKey.select ||
+    key == LogicalKeyboardKey.gameButtonA;
+
 class _AddressInputField extends StatelessWidget {
   const _AddressInputField({
     super.key,
@@ -1169,6 +1209,7 @@ class _AddressInputField extends StatelessWidget {
     this.bad = false,
     this.obscureText = false,
     this.enabled = true,
+    this.textInputAction,
     this.onSubmitted,
   });
 
@@ -1179,6 +1220,7 @@ class _AddressInputField extends StatelessWidget {
   final bool bad;
   final bool obscureText;
   final bool enabled;
+  final TextInputAction? textInputAction;
   final ValueChanged<String>? onSubmitted;
 
   @override
@@ -1224,17 +1266,40 @@ class _AddressInputField extends StatelessWidget {
                             style: t.bodyStyle(s.font(1.0), color: t.ink4),
                           ),
                         ),
-                      EditableText(
-                        controller: controller,
-                        focusNode: focusNode,
-                        obscureText: obscureText,
-                        readOnly: !enabled,
-                        maxLines: 1,
-                        onSubmitted: enabled ? onSubmitted : null,
-                        style: t.bodyStyle(s.font(1.0), color: t.ink),
-                        cursorColor: t.isPaper ? t.brand : t.ink,
-                        backgroundCursorColor: t.ink4,
-                        selectionColor: t.brand.withValues(alpha: 0.28),
+                      Focus(
+                        canRequestFocus: false,
+                        skipTraversal: true,
+                        onKeyEvent: (_, event) {
+                          final dirResult = evHandleTextFieldDirectionalKey(
+                            focusNode,
+                            event,
+                            value: controller.value,
+                          );
+                          if (dirResult != KeyEventResult.ignored) {
+                            return dirResult;
+                          }
+                          if (enabled &&
+                              onSubmitted != null &&
+                              event is KeyDownEvent &&
+                              _isTextSubmitKey(event.logicalKey)) {
+                            onSubmitted!(controller.text);
+                            return KeyEventResult.handled;
+                          }
+                          return KeyEventResult.ignored;
+                        },
+                        child: EditableText(
+                          controller: controller,
+                          focusNode: focusNode,
+                          obscureText: obscureText,
+                          readOnly: !enabled,
+                          textInputAction: textInputAction,
+                          maxLines: 1,
+                          onSubmitted: enabled ? onSubmitted : null,
+                          style: t.bodyStyle(s.font(1.0), color: t.ink),
+                          cursorColor: t.isPaper ? t.brand : t.ink,
+                          backgroundCursorColor: t.ink4,
+                          selectionColor: t.brand.withValues(alpha: 0.28),
+                        ),
                       ),
                     ],
                   ),
