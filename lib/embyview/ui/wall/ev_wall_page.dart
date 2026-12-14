@@ -85,6 +85,7 @@ class _EvWallPageState extends State<EvWallPage> {
   final GlobalKey _filterButtonKey = GlobalKey();
   final FocusNode _sortFocusNode = FocusNode(debugLabel: 'ev_wall_sort_focus');
   final FocusNode _filterFocusNode = FocusNode(debugLabel: 'ev_wall_filter_focus');
+  final FocusNode _errorRetryFocusNode = FocusNode(debugLabel: 'ev_wall_error_retry');
   late ScrollController _scrollController;
   late bool _ownsScrollController;
 
@@ -95,10 +96,12 @@ class _EvWallPageState extends State<EvWallPage> {
   final ValueNotifier<bool> _scrolling = ValueNotifier<bool>(false);
 
   EvScope? _scope;
+  ValueNotifier<int>? _shellMenuSignal;
   EvStageController? _guardedStage;
   EmbyViewServices? _boundServices;
   WallLogic? _logic;
   WallInfo? _lastInfo;
+  EmbyViewFailure? _lastError;
   int? _lastCenterPage;
   (int, int)? _lastVisiblePages;
   double _lastScrollOffset = 0.0;
@@ -130,6 +133,7 @@ class _EvWallPageState extends State<EvWallPage> {
     _pendingHoverCard = null;
     _stageSeeded = false;
     _lastInfo = null;
+    _lastError = null;
     _lastCenterPage = null;
     _lastVisiblePages = null;
     _lastScrollOffset = 0.0;
@@ -170,6 +174,22 @@ class _EvWallPageState extends State<EvWallPage> {
       _stageSeeded = false;
       _activeLetter.value = state.info != null ? logic.letterForIndex(0) : '';
     }
+    if (_openPopover == _WallPopover.sort && state.facets.sorts.isEmpty) {
+      setState(() => _openPopover = _WallPopover.none);
+    }
+    final errorChanged = !identical(state.error, _lastError);
+    _lastError = state.error;
+    if (errorChanged && state.error != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_logic?.state.error != null &&
+            _openPopover == _WallPopover.none &&
+            _errorRetryFocusNode.context != null &&
+            _errorRetryFocusNode.canRequestFocus) {
+          _errorRetryFocusNode.requestFocus();
+        }
+      });
+    }
     if (!_stageSeeded && state.pages.isNotEmpty) {
       for (final page in state.pages.values) {
         for (final item in page) {
@@ -209,6 +229,12 @@ class _EvWallPageState extends State<EvWallPage> {
       _guardedStage = scope.stage;
       _guardedStage!.addListener(_enforceAmbientStage);
     }
+    final menuSignal = EvShellMenuSignal.maybeOf(context);
+    if (!identical(_shellMenuSignal, menuSignal)) {
+      _shellMenuSignal?.removeListener(_handleShellMenuSignal);
+      _shellMenuSignal = menuSignal;
+      _shellMenuSignal?.addListener(_handleShellMenuSignal);
+    }
     if (first) {
       _boundServices = scope.services;
       _rebuildLogic(scope.services);
@@ -228,6 +254,13 @@ class _EvWallPageState extends State<EvWallPage> {
       _rebuildLogic(scope.services, query: _logic?.state.query ?? widget.initialQuery);
       unawaited(_logic!.reload());
     }
+  }
+
+  void _handleShellMenuSignal() {
+    if (!mounted) return;
+    if (_scope?.shell.current is! EvWallDestination) return;
+    if (EvKeyMapper.isTextInputFocused()) return;
+    _toggleFilterPopover();
   }
 
   void _enforceAmbientStage() {
@@ -271,6 +304,10 @@ class _EvWallPageState extends State<EvWallPage> {
       if (!mounted) return;
       if (_sortFocusNode.context != null && _sortFocusNode.canRequestFocus) {
         _sortFocusNode.requestFocus();
+      } else if (_filterFocusNode.context != null && _filterFocusNode.canRequestFocus) {
+        _filterFocusNode.requestFocus();
+      } else if (_errorRetryFocusNode.context != null && _errorRetryFocusNode.canRequestFocus) {
+        _errorRetryFocusNode.requestFocus();
       }
     }
     if (_scrollController.hasClients && _scrollController.offset > 0) {
@@ -294,8 +331,11 @@ class _EvWallPageState extends State<EvWallPage> {
     _scope?.shell.unregisterWallScrollHooks(this);
     _sortFocusNode.dispose();
     _filterFocusNode.dispose();
+    _errorRetryFocusNode.dispose();
     _guardedStage?.removeListener(_enforceAmbientStage);
     _guardedStage = null;
+    _shellMenuSignal?.removeListener(_handleShellMenuSignal);
+    _shellMenuSignal = null;
     _logic?.removeListener(_onLogicChanged);
     _logic?.dispose();
     _scrollIdleTimer?.cancel();
@@ -492,9 +532,14 @@ class _EvWallPageState extends State<EvWallPage> {
     logic.requestPage(idx ~/ widget.pageSize);
   }
 
-  void _toggleSortMenu() => setState(() {
-    _openPopover = _openPopover == _WallPopover.sort ? _WallPopover.none : _WallPopover.sort;
-  });
+  void _toggleSortMenu() {
+    if (_openPopover == _WallPopover.sort) {
+      _closePopover();
+      return;
+    }
+    if ((_logic?.state.facets.sorts ?? const []).isEmpty) return;
+    setState(() => _openPopover = _WallPopover.sort);
+  }
 
   void _toggleFilterPopover() => setState(() {
     _openPopover = _openPopover == _WallPopover.filter ? _WallPopover.none : _WallPopover.filter;
@@ -660,9 +705,23 @@ class _EvWallPageState extends State<EvWallPage> {
         final showBack = !scale.isBig &&
             ((_scope?.shell.canPop ?? false) || (Navigator.maybeOf(context)?.canPop() ?? false));
 
-        return CallbackShortcuts(
-          bindings: {if (_openPopover != _WallPopover.none) const SingleActivator(LogicalKeyboardKey.escape): _closePopover},
-          child: LayoutBuilder(
+        return Actions(
+          actions: <Type, Action<Intent>>{
+            EvMenuIntent: CallbackAction<EvMenuIntent>(
+              onInvoke: (_) {
+                if (EvKeyMapper.isTextInputFocused()) return null;
+                _toggleFilterPopover();
+                return null;
+              },
+            ),
+          },
+          child: CallbackShortcuts(
+            bindings: {
+              if (_openPopover != _WallPopover.none)
+                const SingleActivator(LogicalKeyboardKey.escape): _closePopover,
+              const SingleActivator(LogicalKeyboardKey.gameButtonStart): _toggleFilterPopover,
+            },
+            child: LayoutBuilder(
             builder: (context, constraints) {
               final vw = constraints.hasBoundedWidth && constraints.maxWidth > 0 ? constraints.maxWidth : scale.size.width;
               final vh = constraints.hasBoundedHeight && constraints.maxHeight > 0 ? constraints.maxHeight : scale.size.height;
@@ -810,6 +869,7 @@ class _EvWallPageState extends State<EvWallPage> {
               );
             },
           ),
+          ),
         );
       },
     );
@@ -817,6 +877,7 @@ class _EvWallPageState extends State<EvWallPage> {
 
   Widget _buildHeaderTools(EvTheme theme, EvScale scale, WallState state, int filterCount) {
     final query = state.query;
+    final canOpenSort = state.facets.sorts.isNotEmpty;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -854,7 +915,7 @@ class _EvWallPageState extends State<EvWallPage> {
                 ),
               ],
             ),
-            onTap: _toggleSortMenu,
+            onTap: canOpenSort ? _toggleSortMenu : null,
           ),
         ),
         SizedBox(width: scale.rem(0.5)),
@@ -990,7 +1051,13 @@ class _EvWallPageState extends State<EvWallPage> {
       children: [
         Text(error.reason, textAlign: TextAlign.center, style: theme.displayStyle(scale.font(1.5), color: theme.ink)),
         SizedBox(height: scale.rem(1.25)),
-        EvButton.ghost(small: true, label: '重试', onPressed: () => unawaited(_logic?.reload())),
+        EvButton.ghost(
+          key: const Key('ev_wall_error_retry'),
+          focusNode: _errorRetryFocusNode,
+          small: true,
+          label: '重试',
+          onPressed: () => unawaited(_logic?.reload()),
+        ),
       ],
     ),
   );
@@ -1307,7 +1374,7 @@ class _EvWallToolButton extends StatefulWidget {
   final bool active;
   final bool animateContent;
   final FocusNode? focusNode;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   State<_EvWallToolButton> createState() => _EvWallToolButtonState();
@@ -1315,7 +1382,8 @@ class _EvWallToolButton extends StatefulWidget {
 
 class _EvWallToolButtonState extends State<_EvWallToolButton> {
   bool _hovered = false, _focused = false, _pressed = false;
-  bool get _hi => _hovered || _focused || widget.active;
+  bool get _enabled => widget.onTap != null;
+  bool get _hi => _enabled && (_hovered || _focused || widget.active);
 
   @override
   Widget build(BuildContext context) {
@@ -1336,27 +1404,31 @@ class _EvWallToolButtonState extends State<_EvWallToolButton> {
       style: theme.bodyStyle(scale.font(0.9375), fontWeight: FontWeight.w500, color: theme.ink),
     );
     return Semantics(
-      button: true, focused: _focused, selected: widget.active, label: widget.label,
+      button: true, enabled: _enabled, focused: _focused, selected: widget.active, label: widget.label,
       child: Focus(
         focusNode: widget.focusNode,
+        canRequestFocus: _enabled,
+        skipTraversal: !_enabled,
         onFocusChange: (v) => setState(() => _focused = v),
         onKeyEvent: (_, e) {
-          if (!evIsActivateKey(e)) return KeyEventResult.ignored;
-          widget.onTap();
+          if (!_enabled || !evIsActivateKey(e)) return KeyEventResult.ignored;
+          widget.onTap!();
           return KeyEventResult.handled;
         },
         child: MouseRegion(
-          cursor: SystemMouseCursors.click,
+          cursor: _enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
           onEnter: (_) => setState(() => _hovered = true),
           onExit: (_) => setState(() { _hovered = false; _pressed = false; }),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTapDown: (_) => setState(() => _pressed = true),
-            onTapUp: (_) => setState(() => _pressed = false),
-            onTapCancel: () => setState(() => _pressed = false),
+            onTapDown: _enabled ? (_) => setState(() => _pressed = true) : null,
+            onTapUp: _enabled ? (_) => setState(() => _pressed = false) : null,
+            onTapCancel: _enabled ? () => setState(() => _pressed = false) : null,
             onTap: widget.onTap,
-            child: AnimatedScale(
-              scale: _pressed ? 0.95 : (_hovered || _focused ? 1.03 : 1.0),
+            child: Opacity(
+              opacity: _enabled ? 1.0 : 0.45,
+              child: AnimatedScale(
+                scale: _enabled && _pressed ? 0.95 : (_enabled && (_hovered || _focused) ? 1.03 : 1.0),
               duration: disableAnim ? Duration.zero : (_pressed ? const Duration(milliseconds: 90) : const Duration(milliseconds: 240)),
               curve: _pressed ? EvCurves.soft : EvCurves.spring,
               child: EvGlass(
@@ -1430,6 +1502,7 @@ class _EvWallToolButtonState extends State<_EvWallToolButton> {
                   ),
                 ),
               ),
+            ),
             ),
           ),
         ),

@@ -42,6 +42,7 @@ class EvShell extends StatefulWidget {
     this.configureWindow = true, this.onConfigureWindow, this.windowDragBuilder,
     this.enableStageMotion = true, this.renderGlobalOverlays = true,
     this.renderRail = true,
+    this.isAndroidTv = false,
     this.previewZoneHint,
     this.screensaverClock = DateTime.now,
     this.screensaverCycleDuration = EvDurations.heroCycle,
@@ -57,7 +58,7 @@ class EvShell extends StatefulWidget {
   final WidgetBuilder? homeBuilder;
   final Widget Function(BuildContext context, String zoneId)? zoneBuilder;
   final Widget Function(BuildContext context, WallQuery query, String? title)? wallBuilder;
-  final bool configureWindow, enableStageMotion, renderGlobalOverlays, renderRail;
+  final bool configureWindow, enableStageMotion, renderGlobalOverlays, renderRail, isAndroidTv;
   final NavZoneHint? previewZoneHint;
   final FutureOr<void> Function()? onConfigureWindow;
   final WidgetBuilder? windowDragBuilder;
@@ -79,6 +80,7 @@ class _EvShellState extends State<EvShell> {
   bool _syncingNav = false;
   List<NavDestination> _lastNavStack = const [];
   final ValueNotifier<int> _railWake = ValueNotifier<int>(0);
+  final ValueNotifier<int> _menuSignal = ValueNotifier<int>(0);
   late EvShellDestination _lastDestination;
   late List<ZoneTile> _lastZones;
   late bool _lastHasVisibleLibraries;
@@ -630,6 +632,11 @@ class _EvShellState extends State<EvShell> {
     _nav?.expandRail();
   }
 
+  void _handleMenu() {
+    if (_avatarMenuOpen || _shell.shortcutsOpen || _shell.hasModalBlock) return;
+    _menuSignal.value++;
+  }
+
   void _handleRailSelectRow(NavRailRow row) {
     _closeMenu();
     final nav = _nav;
@@ -766,6 +773,7 @@ class _EvShellState extends State<EvShell> {
     }
     _nav = null;
     _railWake.dispose();
+    _menuSignal.dispose();
     _logic?.removeListener(_onLogicChanged);
     _logic?.dispose();
     _logic = null;
@@ -795,9 +803,19 @@ class _EvShellState extends State<EvShell> {
           onPointerHover: (e) {
             if (widget.renderRail && e.localPosition.dx < scale.rem(8.0)) _wakeRail();
           },
-          child: FocusScope(
-            node: _shellScope,
-            autofocus: true,
+          child: Actions(
+            actions: <Type, Action<Intent>>{
+              EvMenuIntent: CallbackAction<EvMenuIntent>(
+                onInvoke: (_) {
+                  if (EvKeyMapper.isTextInputFocused()) return null;
+                  _handleMenu();
+                  return null;
+                },
+              ),
+            },
+            child: FocusScope(
+              node: _shellScope,
+              autofocus: true,
             child: FocusTraversalGroup(
               policy: EvSpatialTraversalPolicy(
                 isHeroContext: _evShellIsHeroContext,
@@ -960,6 +978,7 @@ class _EvShellState extends State<EvShell> {
                       ),
                     ),
                   ),
+                ),
                 );
         return hasFocusModality
             ? inner
@@ -979,20 +998,48 @@ class _EvShellState extends State<EvShell> {
               );
       },
     );
+    final outerSizeClass = EvScaleScope.maybeOf(context);
+    final inheritAndroidTv =
+        widget.isAndroidTv ||
+        (outerSizeClass == EvSizeClass.big &&
+            widget.services.preferences.current.uiSize == null);
     return EvThemeScope(
       preferences: widget.services.preferences,
       host: widget.services.host,
+      isAndroidTv: inheritAndroidTv,
       child: Material(
         type: MaterialType.transparency,
-        child: EvScope(
-          services: widget.services, stage: _stage, immersion: _immersion, shell: _shell,
-          child: widget.renderGlobalOverlays
-              ? EvScreensaverHost(services: widget.services, shell: _shell, immersion: _immersion, clock: widget.screensaverClock, cycleDuration: widget.screensaverCycleDuration, child: body)
-              : body,
+        child: EvShellMenuSignal(
+          notifier: _menuSignal,
+          child: EvScope(
+            services: widget.services, stage: _stage, immersion: _immersion, shell: _shell,
+            child: widget.renderGlobalOverlays
+                ? EvScreensaverHost(services: widget.services, shell: _shell, immersion: _immersion, clock: widget.screensaverClock, cycleDuration: widget.screensaverCycleDuration, child: body)
+                : body,
+          ),
         ),
       ),
     );
   }
+}
+
+/// Broadcasts unhandled [EvMenuIntent] presses from [EvShell]'s [EvFocusRoot]
+/// down to active pages (e.g. [EvWallPage]) even when focus is on [EvTopBar].
+class EvShellMenuSignal extends InheritedWidget {
+  const EvShellMenuSignal({
+    super.key,
+    required this.notifier,
+    required super.child,
+  });
+
+  final ValueNotifier<int> notifier;
+
+  static ValueNotifier<int>? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<EvShellMenuSignal>()?.notifier;
+
+  @override
+  bool updateShouldNotify(EvShellMenuSignal oldWidget) =>
+      !identical(notifier, oldWidget.notifier);
 }
 
 bool _evShellIsHeroContext(BuildContext context) =>
@@ -1007,6 +1054,10 @@ FocusNode? evShellInitialFocusTarget(FocusScopeNode scope) {
     if (!n.canRequestFocus || n.skipTraversal) continue;
     final r = n.rect;
     if (r.isEmpty || r.width <= 0 || r.height <= 0) continue;
+    if (n.debugLabel == 'ev_home_hero_play') {
+      final top = r.top - scopeTop;
+      if (top >= 0 && top < vh + 400) return n;
+    }
     firstAny ??= n;
     final ctx = n.context;
     if (ctx != null && ctx.findAncestorWidgetOfExactType<EvCard>() != null) {

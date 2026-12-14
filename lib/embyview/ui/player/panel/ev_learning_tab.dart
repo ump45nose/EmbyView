@@ -942,7 +942,7 @@ class _EvLearningTabState extends State<EvLearningTab> {
                     child: Padding(
                       padding: EdgeInsets.symmetric(horizontal: s.rem(0.35)),
                       child: Text(
-                        '▶ ${evFormatPlayerTime(e.timestamp)}',
+                        '► ${evFormatPlayerTime(e.timestamp)}',
                         style: t
                             .bodyStyle(
                               s.font(0.8125),
