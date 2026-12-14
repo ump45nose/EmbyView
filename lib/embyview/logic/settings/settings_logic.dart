@@ -1,6 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../contracts/accounts.dart';
 import '../../contracts/common.dart';
@@ -11,6 +15,7 @@ import '../../contracts/services.dart';
 import '../../contracts/shortcuts.dart';
 import '../../data/build_info.dart';
 import '../../data/diagnostics_exporter.dart';
+import '../../prefs/machine_preferences.dart';
 import 'settings_state.dart';
 
 export 'settings_state.dart';
@@ -59,6 +64,12 @@ final class SettingsLogic extends ChangeNotifier {
     Future<void> Function()? deleteAsr,
     Future<({String path, String name})?> Function()? importBgm,
     Future<void> Function(String? currentPath)? clearBgm,
+    Future<String?> Function(Uri base)? readTranslationKey,
+    http.Client? httpClient,
+    Duration translationTestTimeout = const Duration(seconds: 10),
+    Future<({int limitMb, bool autoDeleteWatched})> Function()? readDownloadPrefs,
+    Future<void> Function(int limitMb)? writeDownloadLimitMb,
+    Future<void> Function(bool autoDeleteWatched)? writeDownloadAutoDeleteWatched,
   }) : _services = services,
        // ignore: prefer_initializing_formals
        _actionNotices = actionNotices,
@@ -74,6 +85,18 @@ final class SettingsLogic extends ChangeNotifier {
        _importBgm = importBgm,
        // ignore: prefer_initializing_formals
        _clearBgm = clearBgm,
+       // ignore: prefer_initializing_formals
+       _readTranslationKey = readTranslationKey,
+       // ignore: prefer_initializing_formals
+       _httpClient = httpClient,
+       // ignore: prefer_initializing_formals
+       _translationTestTimeout = translationTestTimeout,
+       // ignore: prefer_initializing_formals
+       _readDownloadPrefs = readDownloadPrefs,
+       // ignore: prefer_initializing_formals
+       _writeDownloadLimitMb = writeDownloadLimitMb,
+       // ignore: prefer_initializing_formals
+       _writeDownloadAutoDeleteWatched = writeDownloadAutoDeleteWatched,
        _state = SettingsState(
          prefs: _freeze(services.preferences.current),
          account: services.accounts.snapshot,
@@ -115,6 +138,20 @@ final class SettingsLogic extends ChangeNotifier {
   final Future<void> Function()? _downloadAsr, _cancelAsr, _deleteAsr;
   final Future<({String path, String name})?> Function()? _importBgm;
   final Future<void> Function(String?)? _clearBgm;
+  final Future<String?> Function(Uri base)? _readTranslationKey;
+  final http.Client? _httpClient;
+  final Duration _translationTestTimeout;
+  final Future<({int limitMb, bool autoDeleteWatched})> Function()?
+  _readDownloadPrefs;
+  final Future<void> Function(int limitMb)? _writeDownloadLimitMb;
+  final Future<void> Function(bool autoDeleteWatched)?
+  _writeDownloadAutoDeleteWatched;
+  static const _kDownloadLimitKey = 'download_storage_limit_mb';
+  static const _kDownloadRemoveWatchedKey =
+      'download_remove_watched_after_hours';
+  static const _kDownloadRemoveWatchedSinceKey =
+      'download_remove_watched_since';
+  static const defaultDownloadLimitMb = 40 * 1024;
   final List<StreamSubscription<dynamic>> _subs = [];
   final Map<String, int> _tokens = {};
   SettingsState _state;
@@ -253,6 +290,7 @@ final class SettingsLogic extends ChangeNotifier {
       refreshUsage(),
       refreshLogSize(),
       refreshAsr(),
+      if (_readDownloadPrefs != null) refreshDownloadPrefs(),
     ]);
   }
 
@@ -442,6 +480,10 @@ final class SettingsLogic extends ChangeNotifier {
           throw const EmbyViewFailure('翻译服务地址已更改，请为当前服务填写密钥。');
         }
         await _prefs.setSecret(kind, clean);
+        if (kind == SecretKind.openAi) {
+          _token('ai_test');
+          _emit(_state.copyWith(translationTest: null));
+        }
         await refreshSecrets();
       },
       notice: clean == null ? '已从本机钥匙串清除密钥' : '已保存密钥到本机钥匙串',
@@ -940,6 +982,332 @@ final class SettingsLogic extends ChangeNotifier {
       _emit(_state.copyWith(error: _reason(e, '导出诊断日志失败，请重试。')));
     } finally {
       _emit(_state.copyWith(exporting: false));
+    }
+  }
+
+  void clearTranslationTest() {
+    if (_disposed) return;
+    _token('ai_test');
+    if (_state.translationTest != null) {
+      _emit(_state.copyWith(translationTest: null));
+    }
+  }
+
+  Future<String?> _resolveTranslationKey(Uri base) async {
+    if (_readTranslationKey != null) {
+      final k = (await _readTranslationKey(base))?.trim();
+      if (k != null && k.isNotEmpty) return k;
+      return null;
+    }
+    final prefs = _services.preferences;
+    if (prefs is MachinePreferences) {
+      try {
+        final direct = (await prefs.readTranslationKey(base))?.trim();
+        if (direct != null && direct.isNotEmpty) return direct;
+      } catch (_) {}
+      try {
+        final fallback = (await prefs.readSecret(SecretKind.openAi))?.trim();
+        if (fallback != null && fallback.isNotEmpty) return fallback;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static Uri _joinEndpoint(Uri base, String suffix) {
+    final cleanPath = base.path.endsWith('/')
+        ? base.path.substring(0, base.path.length - 1)
+        : base.path;
+    return base.replace(path: '$cleanPath/$suffix');
+  }
+
+  static bool _isModelNotFoundResponse(int status, String body) {
+    if (status == 404) return true;
+    if (status != 400) return false;
+    final lower = body.toLowerCase();
+    return lower.contains('model_not_found') ||
+        (lower.contains('model') &&
+            (lower.contains('not found') ||
+                lower.contains('does not exist') ||
+                lower.contains('not exist') ||
+                lower.contains('invalid model') ||
+                lower.contains('unknown')));
+  }
+
+  static String? _extractTranslationText(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is! Map) return null;
+      final choices = decoded['choices'];
+      if (choices is! List || choices.isEmpty) return null;
+      final first = choices.first;
+      if (first is! Map) return null;
+      final message = first['message'];
+      if (message is Map) {
+        final content = message['content'];
+        if (content is String && content.trim().isNotEmpty) {
+          return content.trim();
+        }
+        if (content is List) {
+          final joined = content
+              .whereType<Map>()
+              .map((part) => part['text'])
+              .whereType<String>()
+              .join()
+              .trim();
+          if (joined.isNotEmpty) return joined;
+        }
+      }
+      final text = first['text'];
+      if (text is String && text.trim().isNotEmpty) return text.trim();
+    } catch (_) {}
+    return null;
+  }
+
+  Future<List<String>> _fetchAvailableModels(
+    http.Client client,
+    Uri base,
+    String apiKey,
+  ) async {
+    try {
+      final res = await client
+          .get(
+            _joinEndpoint(base, 'models'),
+            headers: {
+              'Authorization': 'Bearer $apiKey',
+              'Accept': 'application/json',
+            },
+          )
+          .timeout(const Duration(seconds: 5));
+      if (res.statusCode != 200) return const [];
+      final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+      if (decoded is! Map) return const [];
+      final data = decoded['data'];
+      if (data is! List) return const [];
+      final seen = <String>{};
+      final models = <String>[];
+      for (final entry in data) {
+        if (entry is Map && entry['id'] is String) {
+          final id = (entry['id'] as String).trim();
+          if (id.isNotEmpty && seen.add(id)) {
+            models.add(id);
+          }
+        }
+      }
+      models.sort();
+      return List.unmodifiable(models.take(12));
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Sends a live one-line translation probe against [address] & [model]
+  /// (even before saving) using the key stored in the local keychain.
+  Future<TranslationTestState?> testTranslation(
+    String address,
+    String model,
+  ) async {
+    if (_disposed) return null;
+    final cleanAddress = address.trim();
+    final cleanModel = model.trim();
+    final base = parseTranslationBaseUrl(cleanAddress);
+    if (base == null || cleanModel.isEmpty) {
+      return null;
+    }
+    final token = _token('ai_test');
+    final testing = TranslationTestState(
+      phase: TranslationTestPhase.testing,
+      address: cleanAddress,
+      model: cleanModel,
+    );
+    _emit(_state.copyWith(translationTest: testing));
+
+    final apiKey = await _resolveTranslationKey(base);
+    if (!_valid('ai_test', token)) return null;
+    if (apiKey == null || apiKey.isEmpty) {
+      _emit(_state.copyWith(translationTest: null));
+      return null;
+    }
+
+    final ownsClient = _httpClient == null;
+    final client = _httpClient ?? http.Client();
+    final sw = Stopwatch()..start();
+    try {
+      final res = await client
+          .post(
+            _joinEndpoint(base, 'chat/completions'),
+            headers: {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Authorization': 'Bearer $apiKey',
+            },
+            body: jsonEncode({
+              'model': cleanModel,
+              'temperature': 0,
+              'max_tokens': 64,
+              'messages': [
+                {
+                  'role': 'system',
+                  'content': 'Translate the user sentence into natural Simplified Chinese. Reply with only the translation.',
+                },
+                {
+                  'role': 'user',
+                  'content': TranslationTestState.defaultSampleSource,
+                },
+              ],
+            }),
+          )
+          .timeout(_translationTestTimeout);
+      sw.stop();
+      if (!_valid('ai_test', token)) return null;
+
+      final bodyText = utf8.decode(res.bodyBytes, allowMalformed: true);
+      if (res.statusCode == 401 || res.statusCode == 403) {
+        final next = TranslationTestState(
+          phase: TranslationTestPhase.unauthorized,
+          address: cleanAddress,
+          model: cleanModel,
+          elapsed: sw.elapsed,
+        );
+        _emit(_state.copyWith(translationTest: next));
+        return next;
+      }
+      if (_isModelNotFoundResponse(res.statusCode, bodyText)) {
+        final models = await _fetchAvailableModels(client, base, apiKey);
+        if (!_valid('ai_test', token)) return null;
+        final next = TranslationTestState(
+          phase: TranslationTestPhase.modelNotFound,
+          address: cleanAddress,
+          model: cleanModel,
+          elapsed: sw.elapsed,
+          availableModels: models,
+        );
+        _emit(_state.copyWith(translationTest: next));
+        return next;
+      }
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final translated = _extractTranslationText(bodyText);
+        if (translated != null && translated.isNotEmpty) {
+          final next = TranslationTestState(
+            phase: TranslationTestPhase.ok,
+            address: cleanAddress,
+            model: cleanModel,
+            elapsed: sw.elapsed,
+            sampleSource: TranslationTestState.defaultSampleSource,
+            sampleTranslation: translated,
+          );
+          _emit(_state.copyWith(translationTest: next));
+          return next;
+        }
+      }
+      final next = TranslationTestState(
+        phase: TranslationTestPhase.unreachable,
+        address: cleanAddress,
+        model: cleanModel,
+        elapsed: sw.elapsed,
+        detail: 'HTTP ${res.statusCode}',
+      );
+      _emit(_state.copyWith(translationTest: next));
+      return next;
+    } on TimeoutException {
+      if (!_valid('ai_test', token)) return null;
+      final next = TranslationTestState(
+        phase: TranslationTestPhase.unreachable,
+        address: cleanAddress,
+        model: cleanModel,
+        elapsed: _translationTestTimeout,
+      );
+      _emit(_state.copyWith(translationTest: next));
+      return next;
+    } on SocketException {
+      if (!_valid('ai_test', token)) return null;
+      final next = TranslationTestState(
+        phase: TranslationTestPhase.unreachable,
+        address: cleanAddress,
+        model: cleanModel,
+      );
+      _emit(_state.copyWith(translationTest: next));
+      return next;
+    } catch (_) {
+      if (!_valid('ai_test', token)) return null;
+      final next = TranslationTestState(
+        phase: TranslationTestPhase.unreachable,
+        address: cleanAddress,
+        model: cleanModel,
+      );
+      _emit(_state.copyWith(translationTest: next));
+      return next;
+    } finally {
+      if (ownsClient) client.close();
+    }
+  }
+
+  Future<void> refreshDownloadPrefs() async {
+    if (_disposed) return;
+    final token = _token('dl_prefs');
+    try {
+      if (_readDownloadPrefs != null) {
+        final r = await _readDownloadPrefs();
+        if (_valid('dl_prefs', token)) {
+          _emit(
+            _state.copyWith(
+              downloadLimitMb: r.limitMb,
+              downloadAutoDeleteWatched: r.autoDeleteWatched,
+            ),
+          );
+        }
+        return;
+      }
+      final sp = await SharedPreferences.getInstance();
+      if (!_valid('dl_prefs', token)) return;
+      final storedLimit = sp.getInt(_kDownloadLimitKey);
+      final storedHours = sp.getInt(_kDownloadRemoveWatchedKey);
+      _emit(
+        _state.copyWith(
+          downloadLimitMb: storedLimit ?? defaultDownloadLimitMb,
+          downloadAutoDeleteWatched: storedHours == null ? true : storedHours >= 0,
+        ),
+      );
+    } catch (_) {
+      // Keep defaults when SharedPreferences is unavailable (e.g. unit tests).
+    }
+  }
+
+  Future<bool> setDownloadLimitMb(int limitMb) async {
+    if (_disposed) return false;
+    final normalized = limitMb < 0 ? 0 : limitMb;
+    _emit(_state.copyWith(downloadLimitMb: normalized));
+    try {
+      if (_writeDownloadLimitMb != null) {
+        await _writeDownloadLimitMb(normalized);
+      } else {
+        final sp = await SharedPreferences.getInstance();
+        await sp.setInt(_kDownloadLimitKey, normalized);
+      }
+      return true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<bool> setDownloadAutoDeleteWatched(bool enabled) async {
+    if (_disposed) return false;
+    _emit(_state.copyWith(downloadAutoDeleteWatched: enabled));
+    try {
+      if (_writeDownloadAutoDeleteWatched != null) {
+        await _writeDownloadAutoDeleteWatched(enabled);
+      } else {
+        final sp = await SharedPreferences.getInstance();
+        final prevHours = sp.getInt(_kDownloadRemoveWatchedKey) ?? -1;
+        if (prevHours < 0 && enabled) {
+          await sp.setString(
+            _kDownloadRemoveWatchedSinceKey,
+            DateTime.now().toUtc().toIso8601String(),
+          );
+        }
+        await sp.setInt(_kDownloadRemoveWatchedKey, enabled ? 24 : -1);
+      }
+      return true;
+    } catch (_) {
+      return true;
     }
   }
 

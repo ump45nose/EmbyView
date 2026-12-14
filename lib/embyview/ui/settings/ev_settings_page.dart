@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
@@ -10,10 +11,10 @@ import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_sections.dart';
 import 'package:moonfin/embyview/ui/settings/ev_zone_editor.dart';
 
-/// All 11 settings navigation sections aligned with `.spec/mockups/proto.js`.
-enum EvSettingsSection { account, look, zones, play, immerse, subs, ai, video, keys, shortcuts, about }
+/// All 12 settings navigation sections aligned with `mockups/proto/proto.js`.
+enum EvSettingsSection { account, look, zones, play, downloads, immerse, subs, ai, video, keys, shortcuts, about }
 
-/// Full EmbyView settings page with sidebar navigation, 10 live-bound panes,
+/// Full EmbyView settings page with sidebar navigation, live-bound panes,
 /// and inline custom zone editor overlay.
 class EvSettingsPage extends StatefulWidget {
   const EvSettingsPage({
@@ -21,6 +22,7 @@ class EvSettingsPage extends StatefulWidget {
     this.initialSection = EvSettingsSection.account,
     this.openZoneEditorOnMount = false,
     this.editZoneId,
+    this.logic,
     this.onOpenUsers,
     this.onSignedOutToUserPicker,
     this.onSwitchServer,
@@ -30,6 +32,7 @@ class EvSettingsPage extends StatefulWidget {
   final EvSettingsSection initialSection;
   final bool openZoneEditorOnMount;
   final String? editZoneId;
+  final SettingsLogic? logic;
   final VoidCallback? onOpenUsers;
   final VoidCallback? onSignedOutToUserPicker;
   final VoidCallback? onSwitchServer;
@@ -45,8 +48,10 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
       ? EvSettingsSection.zones : widget.initialSection;
   EmbyViewServices? _boundServices;
   SettingsLogic? _logic;
+  bool _ownsLogic = false;
 
   final GlobalKey _navListKey = GlobalKey();
+  final GlobalKey _paneFocusKey = GlobalKey();
   final Map<EvSettingsSection, GlobalKey> _navItemKeys = {
     for (final s in EvSettingsSection.values) s: GlobalKey(),
   };
@@ -143,16 +148,19 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
   void _bindServices(EvScope scope) {
     final services = scope.services;
     _boundServices = services;
-    _logic?.dispose();
-    final logic = SettingsLogic(
-      services: services,
-      readAsrStatus: _readAsrStatus,
-      downloadAsr: _asr.downloadModel,
-      cancelAsr: _asr.cancelDownload,
-      deleteAsr: _asr.deleteModel,
-      importBgm: EvBrowseBgmStore.instance.importLocalAudio,
-      clearBgm: (path) => EvBrowseBgmStore.instance.clearCustomAudio(currentPath: path),
-    );
+    if (_ownsLogic) _logic?.dispose();
+    final externalLogic = widget.logic;
+    final logic = externalLogic ??
+        SettingsLogic(
+          services: services,
+          readAsrStatus: _readAsrStatus,
+          downloadAsr: _asr.downloadModel,
+          cancelAsr: _asr.cancelDownload,
+          deleteAsr: _asr.deleteModel,
+          importBgm: EvBrowseBgmStore.instance.importLocalAudio,
+          clearBgm: (path) => EvBrowseBgmStore.instance.clearCustomAudio(currentPath: path),
+        );
+    _ownsLogic = externalLogic == null;
     _logic = logic;
     unawaited(logic.load());
 
@@ -173,10 +181,29 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
 
   @override
   void dispose() {
-    _logic?.dispose();
+    if (_ownsLogic) _logic?.dispose();
     _navIndCurve.dispose();
     _navIndCtrl.dispose();
     super.dispose();
+  }
+
+  void _focusSelectedNav() {
+    final ctx = _navItemKeys[_section]?.currentContext;
+    if (ctx == null || !ctx.mounted) return;
+    FocusNode? target;
+    void visit(Element el) {
+      if (target != null) return;
+      if (el.widget is MouseRegion) {
+        final node = Focus.maybeOf(el);
+        if (node != null && node.canRequestFocus && !node.skipTraversal) {
+          target = node;
+          return;
+        }
+      }
+      el.visitChildren(visit);
+    }
+    (ctx as Element).visitChildren(visit);
+    target?.requestFocus();
   }
 
   @override
@@ -193,15 +220,20 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
         final editTile = _editingZone != null ? state.tilesById[_editingZone!.id] : null;
         return Stack(fit: StackFit.expand, children: [
           Padding(
-            padding: EdgeInsets.fromLTRB(s.gutter, s.rem(6.0), s.gutter, 0),
+            padding: EdgeInsets.fromLTRB(s.gutter, s.rem(6.0), s.isBig ? s.rem(3.0) : s.gutter, 0),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               EvFocusGroup(
-                child: SizedBox(width: s.rem(15.5), child: _sidebar(scope, t, s, disableAnimations, logic, state)),
+                child: SizedBox(
+                  width: s.rem(s.isBig ? 12.0 : 15.5),
+                  child: _sidebar(scope, t, s, disableAnimations, logic, state),
+                ),
               ),
-              SizedBox(width: s.rem(2.5)),
-              Expanded(child: EvFocusGroup(
+              SizedBox(width: s.rem(s.isBig ? 2.0 : 2.5)),
+              Expanded(child: _EvSettingsPaneFocusArea(
+                key: _paneFocusKey,
+                onExitLeft: _focusSelectedNav,
                 child: Align(alignment: Alignment.topLeft, child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: s.rem(48.0)),
+                constraints: BoxConstraints(maxWidth: s.isBig ? double.infinity : s.rem(48.0)),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -274,6 +306,7 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
     const navItems = [
       (EvSettingsSection.account, '用户与服务器', EvIcons.users), (EvSettingsSection.look, '外观', EvIcons.palette),
       (EvSettingsSection.zones, '分区', EvIcons.zones), (EvSettingsSection.play, '播放', EvIcons.play),
+      (EvSettingsSection.downloads, '下载', EvIcons.download),
       (EvSettingsSection.immerse, '沉浸', EvIcons.film), (EvSettingsSection.subs, '字幕', EvIcons.cc),
       (EvSettingsSection.ai, 'AI 字幕', EvIcons.spark), (EvSettingsSection.video, '画面增强', EvIcons.a4k),
       (EvSettingsSection.keys, '密钥', EvIcons.key),
@@ -368,6 +401,7 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
                             _measureNavIndicator();
                             if (sec == EvSettingsSection.ai) unawaited(logic.refreshUsage());
                             if (sec == EvSettingsSection.keys || sec == EvSettingsSection.ai) unawaited(logic.refreshSecrets());
+                            if (sec == EvSettingsSection.downloads) unawaited(logic.refreshDownloadPrefs());
                           },
                           builder: (_, hovered, focused) {
                             final sel = _section == sec, fg = (sel || hovered || focused) ? t.ink : t.ink2;
@@ -525,6 +559,12 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
         onResetZones: () => unawaited(logic.resetZones()),
       ),
       EvSettingsSection.play => EvPlaySettingsPane(prefs: state.prefs, onUpdatePrefs: update),
+      EvSettingsSection.downloads => EvDownloadsSettingsPane(
+        limitMb: state.downloadLimitMb,
+        autoDeleteWatched: state.downloadAutoDeleteWatched,
+        onChangeLimitMb: (mb) => unawaited(logic.setDownloadLimitMb(mb)),
+        onToggleAutoDeleteWatched: (v) => unawaited(logic.setDownloadAutoDeleteWatched(v)),
+      ),
       EvSettingsSection.immerse => EvImmerseSettingsPane(
         prefs: state.prefs,
         onUpdatePrefs: update,
@@ -559,6 +599,9 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
         onDownloadAsr: () => unawaited(logic.downloadAsr()),
         onCancelAsr: () => unawaited(logic.cancelAsr()),
         onDeleteAsr: () => unawaited(logic.deleteAsr()),
+        translationTest: state.translationTest,
+        onTestTranslation: logic.testTranslation,
+        onClearTranslationTest: logic.clearTranslationTest,
       ),
       EvSettingsSection.video => EvVideoSettingsPane(prefs: state.prefs, onUpdatePrefs: update),
       EvSettingsSection.keys => EvKeysSettingsPane(
@@ -574,5 +617,192 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
       ),
       EvSettingsSection.about => EvAboutSettingsPane(logic: logic),
     };
+  }
+}
+
+/// Settings content focus container ensuring ↑ / ↓ move strictly to the
+/// immediately adjacent visual row without skipping intermediate rows whose
+/// controls do not overlap horizontally (e.g. a left-aligned chip or wide card
+/// moving down to a right-aligned toggle).
+class _EvSettingsPaneFocusArea extends StatelessWidget {
+  const _EvSettingsPaneFocusArea({
+    super.key,
+    required this.onExitLeft,
+    required this.child,
+  });
+
+  final VoidCallback onExitLeft;
+  final Widget child;
+
+  static FocusNode? _findRowNeighbor(
+    FocusNode cur,
+    FocusNode containerNode,
+    TraversalDirection dir,
+  ) {
+    final a = cur.rect;
+    if (a.isEmpty) return null;
+    final ax = a.center.dx;
+    final ay = a.center.dy;
+    final horiz =
+        dir == TraversalDirection.left || dir == TraversalDirection.right;
+    final sign =
+        (dir == TraversalDirection.right || dir == TraversalDirection.down)
+            ? 1.0
+            : -1.0;
+
+    final descendants = containerNode.traversalDescendants.where((n) {
+      if (n == cur || !n.canRequestFocus || n.skipTraversal) return false;
+      final b = n.rect;
+      return !b.isEmpty && b.width > 0 && b.height > 0;
+    }).toList();
+
+    if (horiz) {
+      FocusNode? best;
+      var bestScore = double.infinity;
+      for (final n in descendants) {
+        final b = n.rect;
+        final dx = b.center.dx - ax;
+        final dy = b.center.dy - ay;
+        if (dx * sign <= 1.0 ||
+            dy.abs() > math.max(a.height, b.height) * 0.65) {
+          continue;
+        }
+        final score = dx.abs() + dy.abs() * 3.0;
+        if (score < bestScore) {
+          bestScore = score;
+          best = n;
+        }
+      }
+      return best;
+    }
+
+    // Vertical: pick the single nearest visual row regardless of X overlap,
+    // then choose the horizontally closest control within that row band.
+    final candidates = <({FocusNode node, Rect rect, double edgeGap, double dy})>[];
+    for (final n in descendants) {
+      final b = n.rect;
+      final dy = b.center.dy - ay;
+      if (dy * sign <= 1.0 || dy.abs() <= math.min(a.height, b.height) * 0.45) {
+        continue;
+      }
+      if (dir == TraversalDirection.down && b.top < a.bottom - 2.0) continue;
+      if (dir == TraversalDirection.up && b.bottom > a.top + 2.0) continue;
+      final edgeGap = dir == TraversalDirection.down
+          ? math.max(0.0, b.top - a.bottom)
+          : math.max(0.0, a.top - b.bottom);
+      candidates.add((node: n, rect: b, edgeGap: edgeGap, dy: dy.abs()));
+    }
+    if (candidates.isEmpty) return null;
+
+    var nearest = candidates.first;
+    for (final c in candidates.skip(1)) {
+      if (c.edgeGap < nearest.edgeGap - 1.0 ||
+          ((c.edgeGap - nearest.edgeGap).abs() <= 1.0 && c.dy < nearest.dy)) {
+        nearest = c;
+      }
+    }
+
+    final refRect = nearest.rect;
+    final band = candidates.where((c) {
+      final b = c.rect;
+      final overlapY =
+          math.min(b.bottom, refRect.bottom) - math.max(b.top, refRect.top);
+      final minH = math.min(b.height, refRect.height);
+      final maxH = math.max(b.height, refRect.height);
+      if (overlapY > minH * 0.35) return true;
+      return (b.center.dy - refRect.center.dy).abs() <= maxH * 0.5;
+    });
+
+    FocusNode? best;
+    var bestDx = double.infinity;
+    var bestDy = double.infinity;
+    for (final c in band) {
+      final dx = (c.rect.center.dx - ax).abs();
+      if (best == null ||
+          dx < bestDx - 0.5 ||
+          ((dx - bestDx).abs() <= 0.5 && c.dy < bestDy)) {
+        best = c.node;
+        bestDx = dx;
+        bestDy = c.dy;
+      }
+    }
+    return best;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return EvFocusGroup(
+      child: Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        child: Builder(
+          builder: (innerContext) => Actions(
+            actions: <Type, Action<Intent>>{
+              DirectionalFocusIntent: _EvSettingsDirectionalAction(
+                containerContext: innerContext,
+                onExitLeft: onExitLeft,
+              ),
+            },
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EvSettingsDirectionalAction extends Action<DirectionalFocusIntent> {
+  _EvSettingsDirectionalAction({
+    required this.containerContext,
+    required this.onExitLeft,
+  });
+
+  final BuildContext containerContext;
+  final VoidCallback onExitLeft;
+
+  @override
+  bool isEnabled(DirectionalFocusIntent intent) {
+    final primary = FocusManager.instance.primaryFocus;
+    final editable = evEditableTextStateFor(primary);
+    if (editable != null) {
+      return evShouldExitTextField(
+        editable.textEditingValue,
+        intent.direction,
+        isSingleLine: editable.widget.maxLines == 1,
+      );
+    }
+    return true;
+  }
+
+  @override
+  void invoke(DirectionalFocusIntent intent) {
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null) return;
+    final containerNode = Focus.maybeOf(containerContext);
+    if (containerNode == null) return;
+
+    final target = _EvSettingsPaneFocusArea._findRowNeighbor(
+      primary,
+      containerNode,
+      intent.direction,
+    );
+    if (target != null) {
+      target.requestFocus();
+      final ctx = target.context;
+      if (ctx != null && ctx.mounted) {
+        try {
+          Scrollable.ensureVisible(
+            ctx,
+            alignment: 0.5,
+            duration: EvDurations.normal,
+            curve: EvCurves.out,
+          );
+        } catch (_) {}
+      }
+      return;
+    }
+    if (intent.direction == TraversalDirection.left) {
+      onExitLeft();
+    }
   }
 }
