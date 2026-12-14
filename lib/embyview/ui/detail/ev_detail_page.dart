@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/detail/detail_logic.dart';
+import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_episodes.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_hero.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_popovers.dart';
@@ -238,7 +238,14 @@ class _EvDetailPageState extends State<EvDetailPage> {
   void _syncTopBarThemeCapsule() {
     final scope = _scope, d = _state.detail;
     if (scope == null || !_ownsChrome) return;
-    final showTheme = d != null && _themeStarted && _state.themeMedia.songs.isNotEmpty && _prefs.themeMusic;
+    final isBig = mounted && EvScale.of(context).isBig;
+    final showTheme =
+        !isBig &&
+        d != null &&
+        _trailerLive &&
+        _themeStarted &&
+        _state.themeMedia.songs.isNotEmpty &&
+        _prefs.themeMusic;
     final actions = showTheme
         ? <Widget>[
             ListenableBuilder(
@@ -408,6 +415,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
         _trailerStarting = true;
         _cdSec = 0;
       });
+      _syncTopBarThemeCapsule();
       unawaited((_scope?.immersion.showMutedVideo(_state.themeMedia.trailer, label: '预告片 · 静音') ?? Future<void>.value()).whenComplete(() {
         _trailerStarting = false;
         if (mounted && identical(_logic, logic)) _onImmersionChanged();
@@ -419,6 +427,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
       _trailerLive = _stillLive = true;
       _cdSec = 0;
     });
+    _syncTopBarThemeCapsule();
     void show() {
       final stills = _state.safeStills;
       if (stills.isEmpty) return;
@@ -439,17 +448,13 @@ class _EvDetailPageState extends State<EvDetailPage> {
     });
   }
 
-  String _safeStillLabel() {
+  String _safeStillShortLabel() {
     final stills = _state.safeStills;
     if (stills.isEmpty) return '正片片段';
     final still = stills[_stillIdx % stills.length];
     final sn = still.seasonNumber, ep = still.episodeNumber;
-    if (sn != null && ep != null) return '正片片段 · 第 $sn 季 第 $ep 集';
-    final rawName = still.seasonName?.trim();
-    if (rawName != null && rawName.isNotEmpty && ep != null) {
-      return '正片片段 · ${EvDetailEpisodesSection.formatSeasonName(SeasonSummary(id: '', name: rawName, total: 0))} 第 $ep 集';
-    }
-    if (ep != null) return '正片片段 · 第 $ep 集';
+    if (sn != null && ep != null) return '正片片段 · S${sn}E$ep';
+    if (ep != null) return '正片片段 · E$ep';
     return '正片片段';
   }
 
@@ -461,6 +466,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
     if (wasLive) {
       if (!wasStill) unawaited(_scope?.immersion.stopVideo());
       _scope?.stage.setBaseBackdrop(_bdPlan(_bdIdx));
+      _syncTopBarThemeCapsule();
     }
     if (restartCountdown) {
       _resetCountdown();
@@ -761,8 +767,12 @@ class _EvDetailPageState extends State<EvDetailPage> {
   Widget build(BuildContext context) {
     final logic = _logic;
     if (logic == null) return const SizedBox.shrink();
+    final downloads = DownloadsLogic.current;
+    final listenable = downloads != null
+        ? Listenable.merge([logic, downloads])
+        : logic;
     return ListenableBuilder(
-      listenable: logic,
+      listenable: listenable,
       builder: (context, _) {
         final state = logic.state;
         final t = EvTheme.of(context), s = EvScale.of(context), d = state.detail;
@@ -800,39 +810,6 @@ class _EvDetailPageState extends State<EvDetailPage> {
                 child: _buildBody(t, s, logic, state),
               ),
             ),
-            if (_stillLive)
-              Positioned(
-                left: 0,
-                right: 0,
-                top: s.rem(4.75),
-                child: IgnorePointer(
-                  child: Center(
-                    child: ClipRRect(
-                      key: const Key('ev_detail_safe_still_label'),
-                      borderRadius: BorderRadius.circular(999),
-                      child: BackdropFilter(
-                        filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                        child: Container(
-                          height: s.rem(2),
-                          padding: EdgeInsets.symmetric(horizontal: s.rem(0.875)),
-                          color: const Color.fromRGBO(0, 0, 0, 0.42),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              EvIcon(EvIcons.film, size: s.rem(0.875), color: const Color(0xFFFFFFFF)),
-                              SizedBox(width: s.rem(0.5)),
-                              Text(
-                                _safeStillLabel(),
-                                style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w500, color: const Color(0xFFFFFFFF)),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
             if (_versionPopoverOpen && d != null && d.versions.length > 1 && activeVer != null && _versionAnchorRect != null)
               Positioned.fill(
                 child: EvVersionPopover(
@@ -966,6 +943,22 @@ class _EvDetailPageState extends State<EvDetailPage> {
     final effectiveQuality = activeVer?.toQuality() ?? state.quality ?? d.card.quality;
     final nextUpEp = logic.nextUpEpisode;
     final curSeasonError = state.currentSeason != null ? state.seasonErrors[state.currentSeason!.id] : null;
+    final primaryTarget = logic.primaryTarget();
+    final downloads = DownloadsLogic.current;
+    final dlEntry = downloads?.statusFor(primaryTarget.itemId);
+    final dlPhase = switch (dlEntry?.status) {
+      PhoneDownloadStatus.complete => EvDownloadPhase.downloaded,
+      PhoneDownloadStatus.downloading ||
+      PhoneDownloadStatus.queued ||
+      PhoneDownloadStatus.waitingWifi => EvDownloadPhase.downloading,
+      _ => EvDownloadPhase.idle,
+    };
+    final dlSizeLabel = dlEntry != null && dlEntry.bytes > 0
+        ? (dlEntry.bytes >= 1024 * 1024 * 1024
+            ? '${(dlEntry.bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB'
+            : '${math.max(1, (dlEntry.bytes / (1024 * 1024)).round())} MB')
+        : null;
+    final showDownload = d.card.kind != MediaKind.collection;
 
     void open(MediaCard c) {
       if (c.kind == MediaKind.collection && (widget.onOpenCollection != null || _scope?.shell.onOpenCollection != null)) {
@@ -985,6 +978,8 @@ class _EvDetailPageState extends State<EvDetailPage> {
           quality: effectiveQuality,
           nextUpSeasonNumber: logic.nextUpSeasonNumber,
           nextUpEpisode: nextUpEp,
+          resumeLine: logic.resumeLine,
+          hasResumeProgress: logic.hasResumeProgress,
           subtitleChipLabel: state.subtitleSelection.chipLabel,
           showSubtitlePicker: d.card.kind != MediaKind.collection,
           subtitleButtonKey: _subtitleBtnKey,
@@ -995,14 +990,41 @@ class _EvDetailPageState extends State<EvDetailPage> {
           canTrailer: _canTrailer,
           isTrailerClip: _hasTrailer,
           trailerLive: _trailerLive,
+          trailerShortLabel: _safeStillShortLabel(),
           countdownSeconds: _cdSec,
           countdownTotalSeconds: _cdTotal,
           onToggleTrailer: () => _trailerLive ? _stopLive() : _startLive(),
-          onPlay: (_, art, origin) => _playTarget(logic.primaryTarget(), art, origin),
+          onPlay: (_, art, origin) => _playTarget(primaryTarget, art, origin),
+          onRestart: (origin) => _playTarget(
+            PlayTarget(
+              itemId: primaryTarget.itemId,
+              startAt: Duration.zero,
+              seriesId: primaryTarget.seriesId,
+              seasonId: primaryTarget.seasonId,
+              episodeNumber: primaryTarget.episodeNumber,
+              mediaSourceId: primaryTarget.mediaSourceId,
+              queueItemIds: primaryTarget.queueItemIds,
+              preferredSubtitleStreamIndex: primaryTarget.preferredSubtitleStreamIndex,
+              preferredSubtitleOff: primaryTarget.preferredSubtitleOff,
+            ),
+            d.card.art,
+            origin,
+          ),
           isFavorite: state.favorite,
           isPlayed: state.played,
           favoriteBusy: state.savingFavorite,
           playedBusy: state.savingPlayed,
+          showDownload: showDownload,
+          downloadPhase: dlPhase,
+          downloadProgress: dlEntry?.progress ?? 0.0,
+          downloadSizeLabel: dlSizeLabel,
+          onStartDownload: downloads != null
+              ? () => unawaited(downloads.download(primaryTarget))
+              : _scope?.shell.onOpenDownloads,
+          onDownloadingTap: _scope?.shell.onOpenDownloads,
+          onConfirmDeleteDownload: downloads != null
+              ? () => unawaited(downloads.delete(primaryTarget.itemId))
+              : null,
           actionError: state.actionError,
           onDismissActionError: logic.clearActionError,
           onToggleFavorite: () => unawaited(logic.toggleFavorite()),
@@ -1015,6 +1037,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
           onOpenPerson: _openPerson,
           playFocusNode: _playFocusNode,
           onUpToTopRight: () => _scope?.shell.onFocusTopRightSearch?.call() ?? false,
+          onLeftAtStart: () => _scope?.shell.navLogic?.expandRail(),
         ),
         if (d.card.kind == MediaKind.series && (state.seasons.isNotEmpty || state.loadingEpisodes))
           EvDetailEpisodesSection(
@@ -1024,6 +1047,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
             selectedSeasonIndex: state.seasonIndex,
             seasonEpisodes: state.currentEpisodes,
             episodesBySeason: state.episodesBySeason,
+            seasonProgress: logic.seasonProgress,
             nextUpEpisodeId: nextUpEp?.card.id ?? d.resume?.target.itemId ?? d.playTarget?.itemId,
             seasonLoadError: curSeasonError,
             onRetrySeason: () => unawaited(logic.retrySeason()),

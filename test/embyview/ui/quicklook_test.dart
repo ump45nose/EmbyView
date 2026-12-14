@@ -320,7 +320,8 @@ void main() {
 
     expect(controller.isOpen, isTrue);
     expect(find.byKey(const Key('ev_quicklook_overlay')), findsOneWidget);
-    expect(find.text('继续'), findsOneWidget);
+    expect(find.byKey(const Key('ev_quicklook_play_btn')), findsOneWidget);
+    expect(find.byKey(const Key('ev_quicklook_movie_remaining')), findsOneWidget);
     expect(playback.openedTargets, isEmpty);
     expect(detailOpens, isEmpty);
     expect(playedCalls, isEmpty);
@@ -358,7 +359,8 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await tester.pumpAndSettle();
     expect(controller.isOpen, isTrue);
-    expect(find.text('播放'), findsOneWidget);
+    expect(find.byKey(const Key('ev_quicklook_play_btn')), findsOneWidget);
+    expect(find.byKey(const Key('ev_quicklook_movie_remaining')), findsNothing);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
@@ -440,8 +442,11 @@ void main() {
     expect(playback.openedTargets, isEmpty);
     expect(detailOpens, isEmpty);
 
-    // Click Detail button -> closes QuickLook and invokes shell.onOpenDetail.
-    await tester.tap(find.byKey(const Key('ev_quicklook_detail_btn')));
+    // Click Detail (ⓘ) button -> closes QuickLook and invokes shell.onOpenDetail.
+    await tester.tap(find.descendant(
+      of: find.byKey(const Key('ev_quicklook_actions')),
+      matching: find.byTooltip('详情'),
+    ));
     await tester.pumpAndSettle();
     expect(controller.isOpen, isFalse);
     expect(detailOpens, ['z_movie']);
@@ -645,9 +650,9 @@ void main() {
     expect(immersionPlayback.showVideoCalls.last, clip);
     expect(find.byKey(const Key('fake_immersion_video_surface')), findsOneWidget);
     expect(find.byKey(ValueKey<String>('ev_quicklook_logo_${cComplete.art.logo!.cacheKey}')), findsOneWidget);
-    expect(find.text('4K'), findsOneWidget);
-    expect(find.text('DOLBY VISION'), findsOneWidget);
-    expect(find.text('Atmos'), findsOneWidget);
+    expect(find.byKey(const Key('ev_spec_badge_uhd4k')), findsOneWidget);
+    expect(find.byKey(const Key('ev_spec_badge_dolbyVision')), findsOneWidget);
+    expect(find.byKey(const Key('ev_spec_badge_dolbyAtmos')), findsOneWidget);
     expect(find.text('115 直连'), findsNothing);
     expect(find.text('中字已就绪 · NAS 外挂'), findsOneWidget);
     expect(find.byKey(const Key('ev_quicklook_origin_pill')), findsNothing);
@@ -669,7 +674,7 @@ void main() {
     controller.open(EvQuickLookTarget(card: cGen));
     await tester.pumpAndSettle();
     expect(find.text('没有中字 · 可一键 AI 生成'), findsOneWidget);
-    expect(find.text('HDR'), findsOneWidget);
+    expect(find.byKey(const Key('ev_spec_badge_hdr')), findsOneWidget);
     expect(find.byKey(const Key('ev_quicklook_origin_pill')), findsNothing);
     await tester.tap(find.byKey(const Key('ev_quicklook_close_btn')));
     await tester.pumpAndSettle();
@@ -872,7 +877,7 @@ void main() {
         expect(find.text('中字已就绪 · AI 中字'), findsOneWidget);
         expect(find.byKey(const Key('ev_quicklook_origin_pill')), findsNothing);
         final overviewWidget = tester.widget<Text>(find.byKey(const Key('ev_quicklook_overview')));
-        expect(overviewWidget.maxLines, 3);
+        expect(overviewWidget.maxLines, 2);
         expect(overviewWidget.overflow, TextOverflow.ellipsis);
         expect(tester.takeException(), isNull);
       });
@@ -951,7 +956,7 @@ void main() {
     expect(find.byKey(ValueKey<String>('ev_quicklook_logo_${logo.cacheKey}')), findsOneWidget);
     expect(find.byKey(ValueKey<String>('ev_art_logo_0_${logo.cacheKey}')), findsNothing);
 
-    // 2. Layout: 56rem width (896px at 1440), 2.2:1 media ratio, two-column body with vertically stacked actions on right.
+    // 2. Layout: 56rem width (896px at 1440), 2.2:1 media ratio, horizontal EvMediaActions bar below overview + top-right × close button.
     final scale = EvScale.fromSize(const Size(1440, 900));
     final winRect = tester.getRect(find.byKey(const Key('ev_quicklook_window')));
     expect(winRect.width, closeTo(scale.rem(56.0), 0.5));
@@ -961,11 +966,11 @@ void main() {
     final ovRect = tester.getRect(find.byKey(const Key('ev_quicklook_overview')));
     final actRect = tester.getRect(find.byKey(const Key('ev_quicklook_actions')));
     final playRect = tester.getRect(find.byKey(const Key('ev_quicklook_play_btn')));
-    final detailRect = tester.getRect(find.byKey(const Key('ev_quicklook_detail_btn')));
     final closeRect = tester.getRect(find.byKey(const Key('ev_quicklook_close_btn')));
-    expect(actRect.left, greaterThan(ovRect.left));
-    expect(detailRect.top, greaterThanOrEqualTo(playRect.bottom));
-    expect(closeRect.top, greaterThanOrEqualTo(detailRect.bottom));
+    expect(actRect.top, greaterThanOrEqualTo(ovRect.bottom));
+    expect(playRect.left, greaterThanOrEqualTo(actRect.left));
+    expect(closeRect.top, lessThan(mediaRect.bottom));
+    expect(closeRect.right, lessThanOrEqualTo(mediaRect.right));
 
     // 3. Unmount remaining Host B -> original keyMessageHandler restored cleanly.
     showB.value = false;

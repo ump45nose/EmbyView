@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/wall/wall_query.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
 /// Value equality for [WallScope] (contracts do not override `==`).
@@ -22,7 +23,7 @@ bool evSameWallQuery(WallQuery a, WallQuery b) =>
     a.sort == b.sort &&
     a.effectiveSortOrder == b.effectiveSortOrder &&
     a.watched == b.watched &&
-    a.genreId == b.genreId &&
+    sameWallGenreId(a.genreId, b.genreId) &&
     evSameYearRange(a.years, b.years) &&
     a.technology == b.technology;
 
@@ -570,8 +571,8 @@ class EvWallFilterPopover extends StatelessWidget {
                               key: Key('ev_wall_facet_genre_${o.value}'),
                               icon: evWallGenreIcon(o.label),
                               label: o.label, count: o.count,
-                              compact: true, selected: current.genreId == o.value, dimmed: o.count == 0,
-                              onTap: () => onChanged(_patch(genreId: current.genreId == o.value ? null : o.value)),
+                              compact: true, selected: sameWallGenreId(current.genreId, o.value), dimmed: o.count == 0,
+                              onTap: () => onChanged(_patch(genreId: sameWallGenreId(current.genreId, o.value) ? null : o.value)),
                             ),
                         ]),
                       if (facets.years.isNotEmpty)

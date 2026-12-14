@@ -2,10 +2,12 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 // ignore: deprecated_member_use
-import 'package:flutter/material.dart' show Colors, Tooltip;
+import 'package:flutter/material.dart' show Colors;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shared/media_spec_badges.dart';
+import 'package:moonfin/embyview/logic/shared/playback_rules.dart' as playback_rules;
 import 'package:moonfin/embyview/ui/detail/ev_theme_capsule.dart';
 import 'package:moonfin/embyview/ui/detail/ev_version_popover.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
@@ -26,6 +28,8 @@ class EvDetailHero extends StatefulWidget {
     this.quality,
     this.nextUpSeasonNumber,
     this.nextUpEpisode,
+    this.resumeLine,
+    this.hasResumeProgress,
     this.subtitleChipLabel = '中文',
     this.showSubtitlePicker = true,
     this.subtitleButtonKey,
@@ -36,14 +40,23 @@ class EvDetailHero extends StatefulWidget {
     required this.canTrailer,
     required this.isTrailerClip,
     required this.trailerLive,
+    this.trailerShortLabel,
     required this.countdownSeconds,
     required this.countdownTotalSeconds,
     required this.onToggleTrailer,
     required this.onPlay,
+    this.onRestart,
     this.isFavorite = false,
     this.isPlayed = false,
     this.favoriteBusy = false,
     this.playedBusy = false,
+    this.showDownload = true,
+    this.downloadPhase = EvDownloadPhase.idle,
+    this.downloadProgress = 0.0,
+    this.downloadSizeLabel,
+    this.onStartDownload,
+    this.onDownloadingTap,
+    this.onConfirmDeleteDownload,
     this.actionError,
     this.onDismissActionError,
     this.onToggleFavorite,
@@ -56,6 +69,7 @@ class EvDetailHero extends StatefulWidget {
     this.onOpenPerson,
     this.playFocusNode,
     this.onUpToTopRight,
+    this.onLeftAtStart,
   });
 
   final MediaDetail detail;
@@ -64,18 +78,27 @@ class EvDetailHero extends StatefulWidget {
   final MediaQuality? quality;
   final int? nextUpSeasonNumber;
   final EpisodeCard? nextUpEpisode;
+  final String? resumeLine;
+  final bool? hasResumeProgress;
   final String subtitleChipLabel;
   final bool showSubtitlePicker;
   final GlobalKey? subtitleButtonKey;
   final void Function(Rect anchorRect)? onOpenSubtitlePicker;
   final int backdropCount, backdropIndex, countdownSeconds, countdownTotalSeconds;
   final bool canTrailer, isTrailerClip, trailerLive;
+  final String? trailerShortLabel;
   final bool isFavorite, isPlayed, favoriteBusy, playedBusy;
+  final bool showDownload;
+  final EvDownloadPhase downloadPhase;
+  final double downloadProgress;
+  final String? downloadSizeLabel;
+  final VoidCallback? onStartDownload, onDownloadingTap, onConfirmDeleteDownload;
   final String? actionError;
   final VoidCallback? onDismissActionError;
   final ValueChanged<int> onSelectBackdrop;
   final VoidCallback onToggleTrailer;
   final void Function(PlayTarget target, CardArtwork art, Rect? origin) onPlay;
+  final void Function(Rect? origin)? onRestart;
   final VoidCallback? onToggleFavorite, onTogglePlayed;
   final MediaVersion? activeVersion;
   final int versionCount;
@@ -85,6 +108,7 @@ class EvDetailHero extends StatefulWidget {
   final ValueChanged<PersonCredit>? onOpenPerson;
   final FocusNode? playFocusNode;
   final bool Function()? onUpToTopRight;
+  final VoidCallback? onLeftAtStart;
 
   @override
   State<EvDetailHero> createState() => _EvDetailHeroState();
@@ -103,6 +127,10 @@ class _EvDetailHeroState extends State<EvDetailHero> {
   }
 
   void _play(BuildContext ctx) {
+    final playNode = widget.playFocusNode;
+    if (playNode != null && playNode.canRequestFocus) {
+      playNode.requestFocus();
+    }
     final box = ctx.findRenderObject() as RenderBox?, d = widget.detail;
     final nextEp = widget.nextUpEpisode;
     final base = d.resume?.target ??
@@ -130,6 +158,49 @@ class _EvDetailHeroState extends State<EvDetailHero> {
     widget.onPlay(target, d.card.art, box != null && box.hasSize ? (box.localToGlobal(Offset.zero) & box.size) : null);
   }
 
+  void _restart(BuildContext ctx) {
+    final box = ctx.findRenderObject() as RenderBox?;
+    final origin = box != null && box.hasSize ? (box.localToGlobal(Offset.zero) & box.size) : null;
+    if (widget.onRestart != null) {
+      widget.onRestart!(origin);
+      return;
+    }
+    final d = widget.detail;
+    final base = d.resume?.target ?? d.playTarget ?? PlayTarget(itemId: d.card.id);
+    widget.onPlay(
+      PlayTarget(
+        itemId: base.itemId,
+        startAt: Duration.zero,
+        seriesId: base.seriesId,
+        seasonId: base.seasonId,
+        episodeNumber: base.episodeNumber,
+        mediaSourceId: widget.activeVersion?.id ?? base.mediaSourceId,
+        queueItemIds: base.queueItemIds,
+      ),
+      d.card.art,
+      origin,
+    );
+  }
+
+  bool get _hasResume =>
+      widget.hasResumeProgress ?? playback_rules.hasResumeProgress(widget.detail.resume);
+
+  String get _resumeLine =>
+      widget.resumeLine ?? playback_rules.resumeCaption(widget.detail.resume);
+
+  double get _resumeFraction {
+    final res = widget.detail.resume;
+    if (res != null && playback_rules.hasResumeProgress(res)) {
+      return EvCard.resumeProgress(res) ?? 0.0;
+    }
+    final epPos = widget.nextUpEpisode?.resumePosition;
+    final epDur = widget.nextUpEpisode?.card.duration;
+    if (epPos != null && epPos > Duration.zero && epDur != null && epDur > Duration.zero) {
+      return (epPos.inMilliseconds / epDur.inMilliseconds).clamp(0.0, 1.0);
+    }
+    return 0.0;
+  }
+
   ArtworkPlan? _paperBackdropPlan() {
     final art = widget.detail.card.art;
     if (art.backdrops.isNotEmpty) {
@@ -153,9 +224,12 @@ class _EvDetailHeroState extends State<EvDetailHero> {
     final outerTheme = EvTheme.of(context);
     final isPaper = outerTheme.isPaper;
     final s = EvScale.of(context);
+    final isBig = s.isBig;
     final isSeries = widget.detail.card.kind == MediaKind.series;
-    final stripReserve = isSeries ? s.rem(19.25) : s.rem(10.5);
-    final heroH = math.max(s.rem(22.0), s.vh(100) - stripReserve);
+    final stripReserve = isBig
+        ? (isSeries ? s.rem(10.0) : s.peek)
+        : (isSeries ? s.rem(19.25) : s.rem(10.5));
+    final heroH = math.max(s.rem(isBig ? 18.0 : 22.0), s.vh(100) - stripReserve);
     final compactH = s.size.height <= 860;
     final paperPlan = isPaper ? _paperBackdropPlan() : null;
 
@@ -167,7 +241,13 @@ class _EvDetailHeroState extends State<EvDetailHero> {
         enabled: !isPaper,
         child: LayoutBuilder(builder: (ctx, c) {
           final t = EvTheme.of(ctx), maxW = c.maxWidth > 0 ? c.maxWidth : s.size.width;
-          final infoW = math.min(math.min(s.rem(44), maxW * 0.50), math.max(0.0, maxW - s.gutter * 2));
+          final maxH = c.maxHeight > 0 ? c.maxHeight : heroH;
+          final infoW = isBig
+              ? math.min(maxW * 0.62, math.max(0.0, maxW - s.gutter * 2))
+              : math.min(math.min(s.rem(44), maxW * 0.50), math.max(0.0, maxW - s.gutter * 2));
+          final topPad = s.rem(isBig ? 1.5 : 5.75);
+          final bottomPad = s.rem(isBig ? 0.75 : 1.25);
+          final availH = math.max(0.0, maxH - topPad - bottomPad);
           return Stack(
             fit: StackFit.expand,
             children: [
@@ -179,7 +259,7 @@ class _EvDetailHeroState extends State<EvDetailHero> {
                     right: 0,
                     top: 0,
                     bottom: 0,
-                    width: maxW * 0.66,
+                    width: maxW * 0.58,
                     child: IgnorePointer(
                       child: Stack(
                         fit: StackFit.expand,
@@ -217,22 +297,19 @@ class _EvDetailHeroState extends State<EvDetailHero> {
               ],
               Positioned(
                 left: s.gutter,
-                top: s.rem(5.75),
-                bottom: s.rem(1.25),
+                top: topPad,
+                bottom: bottomPad,
                 width: infoW,
                 child: Align(
                   alignment: Alignment.bottomLeft,
-                  child: SingleChildScrollView(
-                    physics: const NeverScrollableScrollPhysics(),
-                    reverse: true,
-                    child: _buildInfo(ctx, t, s, compactH: compactH),
-                  ),
+                  child: _buildInfo(ctx, t, s, compactH: compactH, availH: availH),
                 ),
               ),
-              if (widget.backdropCount > 1 || widget.canTrailer)
+              if (widget.canTrailer)
                 Positioned(
                   right: s.gutter,
-                  bottom: s.rem(1.5),
+                  top: isBig ? s.rem(2.25) : null,
+                  bottom: isBig ? null : s.rem(1.5),
                   child: EvOnImage(
                     enabled: true,
                     child: Builder(builder: (ctlCtx) => _buildBgCtl(EvTheme.of(ctlCtx), s)),
@@ -245,35 +322,69 @@ class _EvDetailHeroState extends State<EvDetailHero> {
     );
   }
 
-  Widget _buildInfo(BuildContext ctx, EvTheme t, EvScale s, {required bool compactH}) {
+  Widget _buildInfo(
+    BuildContext ctx,
+    EvTheme t,
+    EvScale s, {
+    required bool compactH,
+    required double availH,
+  }) {
     final d = widget.detail, card = d.card;
-    final gap = s.rem(compactH ? 0.85 : 1.05);
+    final isBig = s.isBig;
+    final isSeries = card.kind == MediaKind.series;
+    final gap = s.rem(isBig ? 0.65 : (compactH ? 0.85 : 1.05));
     List<PersonCredit> byRole(List<String> keys, int cap) =>
         widget.people.where((p) => keys.contains(p.role.trim().toLowerCase()) && p.name.trim().isNotEmpty).take(cap).toList();
-    final dirs = byRole(const ['director', '导演'], 2), acts = byRole(const ['actor', '主演', '演员'], 4);
+    final dirs = isBig ? const <PersonCredit>[] : byRole(const ['director', '导演'], 2);
+    final acts = isBig ? const <PersonCredit>[] : byRole(const ['actor', '主演', '演员'], 4);
     final credLbl = t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w500, color: t.ink2, height: 1.5);
     final sepStyle = t.bodyStyle(s.font(0.9375), color: t.ink3, height: 1.5);
+    final resLine = _resumeLine;
+
+    // Dynamically cap logo height so it never overflows or clips at the top.
+    final reservedBelowLogo = s.rem(isBig ? 10.5 : (compactH ? 13.0 : 14.5)) +
+        (isBig && isSeries && resLine.isNotEmpty ? s.rem(2.2) : 0.0);
+    final targetLogoH = s.rem(isBig ? 4.5 : (compactH ? 6.0 : 7.5));
+    final logoMaxH = availH > 0
+        ? math.min(targetLogoH, math.max(s.rem(2.5), availH - reservedBelowLogo))
+        : targetLogoH;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildTitleArt(t, s, card, compactH: compactH),
-        if (d.tagline?.trim().isNotEmpty ?? false) ...[
+        _buildTitleArt(t, s, card, compactH: compactH, maxH: logoMaxH),
+        if (!isBig && (d.tagline?.trim().isNotEmpty ?? false)) ...[
           SizedBox(height: gap),
           Text(
             d.tagline!.trim(),
             key: const Key('ev_detail_tagline'),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: t.displayStyle(s.rem(1.2), color: t.ink, height: 1.35).copyWith(fontWeight: FontWeight.w600),
+            style: t.displayStyle(s.font(1.2), color: t.ink, height: 1.35).copyWith(fontWeight: FontWeight.w600),
           ),
         ],
         SizedBox(height: gap),
         _buildMetaLine(t, s, card),
         if (card.overview?.trim().isNotEmpty ?? false) ...[
           SizedBox(height: gap),
-          _buildOverview(ctx, t, s, card.overview!.trim(), maxLines: compactH ? 2 : 3),
+          _buildOverview(ctx, t, s, card.overview!.trim(), maxLines: (isBig || compactH) ? 2 : 3),
+        ],
+        if (isSeries && resLine.isNotEmpty) ...[
+          SizedBox(height: s.rem(isBig ? 0.5 : 0.75)),
+          Text(
+            resLine,
+            key: const Key('ev_detail_resume_line'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: t
+                .bodyStyle(
+                  isBig ? s.fontLabel : s.font(0.9375),
+                  fontWeight: FontWeight.w600,
+                  color: t.ink2,
+                )
+                .copyWith(fontFeatures: const [ui.FontFeature.tabularFigures()]),
+          ),
         ],
         SizedBox(height: gap),
         _buildActions(t, s),
@@ -357,12 +468,18 @@ class _EvDetailHeroState extends State<EvDetailHero> {
   }
 
   Widget _buildOverview(BuildContext ctx, EvTheme t, EvScale s, String overview, {required int maxLines}) {
-    final style = t.bodyStyle(s.rem(1.0), color: t.ink2, height: 1.65);
+    final isBig = s.isBig;
+    final maxWLimit = s.rem(isBig ? 30 : 40);
+    final style = t.bodyStyle(
+      isBig ? s.fontBody : s.font(1.0),
+      color: t.ink2,
+      height: isBig ? 1.5 : 1.65,
+    );
     return ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: s.rem(40)),
+      constraints: BoxConstraints(maxWidth: maxWLimit),
       child: LayoutBuilder(
         builder: (layoutCtx, constraints) {
-          final maxW = constraints.hasBoundedWidth && constraints.maxWidth > 0 ? constraints.maxWidth : s.rem(40);
+          final maxW = constraints.hasBoundedWidth && constraints.maxWidth > 0 ? constraints.maxWidth : maxWLimit;
           final painter = TextPainter(
             text: TextSpan(text: overview, style: style),
             maxLines: maxLines,
@@ -412,7 +529,7 @@ class _EvDetailHeroState extends State<EvDetailHero> {
                         padding: EdgeInsets.symmetric(vertical: s.rem(0.1)),
                         child: Text(
                           '展开全部',
-                          style: t.bodyStyle(s.rem(0.9375), fontWeight: FontWeight.w600, color: t.ink),
+                          style: t.bodyStyle(s.fontBody, fontWeight: FontWeight.w600, color: t.ink),
                         ),
                       ),
                     ),
@@ -445,26 +562,44 @@ class _EvDetailHeroState extends State<EvDetailHero> {
     );
   }
 
-  Widget _buildTitleArt(EvTheme t, EvScale s, MediaCard card, {required bool compactH}) {
+  Widget _buildTitleArt(
+    EvTheme t,
+    EvScale s,
+    MediaCard card, {
+    required bool compactH,
+    required double maxH,
+  }) {
+    final isBig = s.isBig;
     final logo = card.art.logo;
-    final maxH = s.rem(compactH ? 6.0 : 7.5);
+    final maxW = s.rem(isBig ? 14.0 : 25.0);
     Widget wm() => Text(
       card.title,
       key: const Key('ev_detail_wordmark'),
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
-      style: t.displayStyle(s.rem(compactH ? 3.1 : 3.6), color: t.ink, height: 1.06),
+      style: t.displayStyle(
+        s.font(isBig ? 2.25 : (compactH ? 3.1 : 3.6)),
+        color: t.ink,
+        height: 1.06,
+      ),
     );
     if (logo == null || _failedLogoKey == logo.cacheKey) {
       return ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxH),
-        child: Align(alignment: Alignment.bottomLeft, child: wm()),
+        child: Align(
+          alignment: Alignment.bottomLeft,
+          widthFactor: 1,
+          heightFactor: 1,
+          child: wm(),
+        ),
       );
     }
     return ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: s.rem(25), maxHeight: maxH),
+      constraints: BoxConstraints(maxWidth: maxW, maxHeight: maxH),
       child: Align(
         alignment: Alignment.bottomLeft,
+        widthFactor: 1,
+        heightFactor: 1,
         child: Stack(
           alignment: Alignment.bottomLeft,
           children: [
@@ -472,7 +607,7 @@ class _EvDetailHeroState extends State<EvDetailHero> {
               ExcludeSemantics(
                 child: IgnorePointer(
                   child: Transform.translate(
-                    offset: Offset(0, s.rem(0.3)),
+                    offset: Offset(0, s.rem(0.25)),
                     child: ImageFiltered(
                       imageFilter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
                       child: ColorFiltered(
@@ -511,13 +646,15 @@ class _EvDetailHeroState extends State<EvDetailHero> {
   }
 
   Widget _buildMetaLine(EvTheme t, EvScale s, MediaCard card) {
-    final ts = t.bodyStyle(s.rem(1.0), fontWeight: FontWeight.w500, color: t.ink2);
+    final isBig = s.isBig;
+    final metaFont = isBig ? s.fontBody : s.font(1.0);
+    final ts = t.bodyStyle(metaFont, fontWeight: FontWeight.w500, color: t.ink2);
     final items = <Widget>[];
     if (card.score != null && card.score! > 0) {
       items.add(
         Text(
           '★ ${card.score!.toStringAsFixed(1)}',
-          style: t.bodyStyle(s.rem(1.0), fontWeight: FontWeight.w700, color: const Color(0xFFF5C451)),
+          style: t.bodyStyle(metaFont, fontWeight: FontWeight.w700, color: const Color(0xFFF5C451)),
         ),
       );
     }
@@ -525,6 +662,17 @@ class _EvDetailHeroState extends State<EvDetailHero> {
     if (card.genres.isNotEmpty) items.add(Text(card.genres.take(3).join(' / '), style: ts));
     if (card.kind == MediaKind.movie && card.duration != null && card.duration! > Duration.zero) {
       items.add(Text('${math.max(1, card.duration!.inMinutes)} 分钟', style: ts));
+      if (_hasResume && _resumeLine.isNotEmpty) {
+        items.add(
+          Text(
+            _resumeLine,
+            key: const Key('ev_detail_movie_remaining'),
+            style: t
+                .bodyStyle(metaFont, fontWeight: FontWeight.w600, color: t.ink)
+                .copyWith(fontFeatures: const [ui.FontFeature.tabularFigures()]),
+          ),
+        );
+      }
     } else if (card.kind == MediaKind.series) {
       final sc = widget.seasonsCount ?? card.childCount, ec = widget.detail.episodeCount;
       final parts = [if (sc != null && sc > 0) '$sc 季', if (ec != null && ec > 0) '$ec 集'];
@@ -536,13 +684,29 @@ class _EvDetailHeroState extends State<EvDetailHero> {
     if (card.rating?.trim().isNotEmpty ?? false) items.add(Text(card.rating!.trim(), style: ts));
 
     final q = widget.quality ?? card.quality;
-    final res = q?.resolution?.trim(), rng = q?.videoRange?.trim(), aud = q?.audioLabel?.trim();
-    if (rng != null && rng.isNotEmpty) {
-      final isDv = rng.toLowerCase().contains('dolby') || rng.contains('杜比');
-      items.add(EvQualityBadge(label: isDv ? 'DOLBY VISION' : rng, kind: isDv ? EvQualityBadgeKind.dolbyVision : EvQualityBadgeKind.standard));
+    final activeVer = widget.activeVersion;
+    final specBadges = activeVer != null
+        ? loadingSpecBadges(activeVer)
+        : (q != null ? mediaSpecBadges(q) : const <MediaSpecBadge>[]);
+    final onDark = !t.isPaper || t.onImage;
+    if (specBadges.isNotEmpty) {
+      items.add(
+        EvSpecBadgeRow(
+          key: const Key('ev_detail_spec_badges'),
+          badges: specBadges,
+          onDark: onDark,
+          spacing: s.rem(0.5),
+        ),
+      );
     }
-    if (res != null && res.isNotEmpty) items.add(EvQualityBadge(label: res));
-    if (aud != null && aud.isNotEmpty) items.add(EvQualityBadge(label: aud));
+    final res = q?.resolution?.trim();
+    if (res != null && res.isNotEmpty && !specBadges.contains(MediaSpecBadge.uhd4k)) {
+      items.add(EvNeutralSpecBadge(label: res, onDark: onDark));
+    }
+    final aud = q?.audioLabel?.trim();
+    if (aud != null && aud.isNotEmpty && !specBadges.contains(MediaSpecBadge.dolbyAtmos)) {
+      items.add(EvNeutralSpecBadge(label: aud, onDark: onDark));
+    }
 
     // Inline movie franchise/collection link (single mention per v2 spec)
     final col = widget.detail.collection;
@@ -558,7 +722,7 @@ class _EvDetailHeroState extends State<EvDetailHero> {
             ),
             child: Text(
               '${col.displayName} · 第 ${col.position} 部',
-              style: t.bodyStyle(s.rem(1.0), fontWeight: FontWeight.w500, color: t.ink),
+              style: t.bodyStyle(metaFont, fontWeight: FontWeight.w500, color: t.ink),
             ),
           ),
         ),
@@ -575,42 +739,16 @@ class _EvDetailHeroState extends State<EvDetailHero> {
   }
 
   Widget _buildActions(EvTheme t, EvScale s) {
-    final d = widget.detail, res = d.resume;
-    final isSeries = d.card.kind == MediaKind.series;
-
-    String pri;
-    String? sec;
-    double? prog;
-
-    if (isSeries) {
-      final targetEpNum = res?.target.episodeNumber ?? d.playTarget?.episodeNumber ?? widget.nextUpEpisode?.episodeNumber;
-      final targetSeasonNum = widget.nextUpSeasonNumber ?? res?.card.seasonNumber ?? widget.nextUpEpisode?.card.seasonNumber;
-      if (targetSeasonNum != null && targetEpNum != null) {
-        pri = '第 $targetSeasonNum 季 第 $targetEpNum 集';
-      } else if (targetEpNum != null) {
-        pri = '第 $targetEpNum 集';
-      } else {
-        pri = '播放';
-      }
-      final resPos = res?.position ?? widget.nextUpEpisode?.resumePosition;
-      final resDur = res?.duration ?? widget.nextUpEpisode?.card.duration;
-      if (resPos != null && resPos > Duration.zero && resDur != null && resDur > Duration.zero) {
-        final rem = resDur > resPos ? resDur - resPos : Duration.zero;
-        sec = '· 剩 ${math.max(1, rem.inMinutes)} 分钟';
-        prog = (resPos.inMilliseconds / resDur.inMilliseconds).clamp(0.0, 1.0);
-      }
-    } else {
-      pri = '播放';
-      final tot = res?.duration ?? d.card.duration;
-      if (res != null && res.position > Duration.zero && tot != null && tot > Duration.zero) {
-        final rem = tot > res.position ? tot - res.position : Duration.zero;
-        sec = '· 剩 ${math.max(1, rem.inMinutes)} 分钟';
-        prog = EvCard.resumeProgress(res);
-      }
-    }
+    final isBig = s.isBig;
+    final onImage = !t.isPaper;
+    final hasResume = _hasResume;
+    final resLine = _resumeLine;
+    final playProgress = hasResume ? _resumeFraction : 0.0;
+    final playTooltip = resLine.isNotEmpty ? resLine : '播放';
 
     return Wrap(
-      spacing: s.rem(0.65),
+      key: const Key('ev_detail_actions'),
+      spacing: s.rem(isBig ? 0.5 : 0.625),
       runSpacing: s.rem(0.5),
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
@@ -618,27 +756,66 @@ class _EvDetailHeroState extends State<EvDetailHero> {
           skipTraversal: true,
           canRequestFocus: false,
           onKeyEvent: (_, e) {
-            if (widget.onUpToTopRight == null) return KeyEventResult.ignored;
-            if (e is KeyDownEvent &&
-                EvKeyMapper.directionFor(e.logicalKey) == TraversalDirection.up) {
+            if (e is! KeyDownEvent) return KeyEventResult.ignored;
+            final dir = EvKeyMapper.directionFor(e.logicalKey);
+            if (dir == TraversalDirection.up && widget.onUpToTopRight != null) {
               return widget.onUpToTopRight!()
                   ? KeyEventResult.handled
                   : KeyEventResult.ignored;
             }
+            if (dir == TraversalDirection.left && widget.onLeftAtStart != null) {
+              widget.onLeftAtStart!();
+              return KeyEventResult.handled;
+            }
             return KeyEventResult.ignored;
           },
           child: Builder(
-            builder: (c) => EvButton.primary(
+            builder: (c) => EvPlayButton(
               key: const Key('ev_detail_play_btn'),
               focusNode: widget.playFocusNode,
-              icon: EvIcons.play,
-              label: pri,
-              secondaryLabel: sec,
-              progress: prog,
+              progress: playProgress,
+              tooltip: playTooltip,
+              semanticLabel: playTooltip,
+              onImage: onImage,
               onPressed: () => _play(c),
             ),
           ),
         ),
+        if (hasResume)
+          Builder(
+            builder: (c) => EvIconButton.restart(
+              key: const Key('ev_detail_restart_btn'),
+              onImage: onImage,
+              onPressed: () => _restart(c),
+            ),
+          ),
+        EvToggleIconButton.favorite(
+          key: const Key('ev_detail_favorite_btn'),
+          value: widget.isFavorite,
+          onImage: onImage,
+          onChanged: widget.favoriteBusy || widget.onToggleFavorite == null
+              ? null
+              : (_) => widget.onToggleFavorite!(),
+        ),
+        EvToggleIconButton.watched(
+          key: const Key('ev_detail_played_btn'),
+          value: widget.isPlayed,
+          onImage: onImage,
+          onChanged: widget.playedBusy || widget.onTogglePlayed == null
+              ? null
+              : (_) => widget.onTogglePlayed!(),
+        ),
+        if (widget.showDownload)
+          EvDownloadButton(
+            key: const Key('ev_detail_download_btn'),
+            phase: widget.downloadPhase,
+            progress: widget.downloadProgress,
+            sizeLabel: widget.downloadSizeLabel,
+            onImage: onImage,
+            onStartDownload: widget.onStartDownload,
+            onDownloadingTap: widget.onDownloadingTap,
+            onConfirmDelete: widget.onConfirmDeleteDownload,
+          ),
         if (widget.versionCount > 1 && widget.activeVersion != null)
           Builder(
             key: widget.versionButtonKey,
@@ -670,130 +847,91 @@ class _EvDetailHeroState extends State<EvDetailHero> {
               },
             ),
           ),
-        _EvDetailActionButton(
-          key: const Key('ev_detail_favorite_btn'),
-          icon: widget.isFavorite ? EvIcons.star : EvIcons.plus,
-          tooltip: widget.isFavorite ? '已加入片单' : '加入片单',
-          active: widget.isFavorite,
-          busy: widget.favoriteBusy,
-          kind: _EvDetailActionKind.favorite,
-          onPressed: widget.onToggleFavorite,
-        ),
-        _EvDetailActionButton(
-          key: const Key('ev_detail_played_btn'),
-          icon: EvIcons.check,
-          tooltip: widget.isPlayed ? '已看' : '标为已看',
-          active: widget.isPlayed,
-          busy: widget.playedBusy,
-          kind: _EvDetailActionKind.played,
-          onPressed: widget.onTogglePlayed,
-        ),
       ],
     );
   }
 
   Widget _buildBgCtl(EvTheme t, EvScale s) {
-    final hasDots = widget.backdropCount > 1;
     final trText = widget.trailerLive
-        ? (widget.isTrailerClip ? '预告片播放中 · 点此停止' : '正片片段 · 点此停止')
+        ? (widget.isTrailerClip
+            ? '预告片'
+            : (widget.trailerShortLabel ?? '正片片段'))
         : '${widget.countdownSeconds} 秒后播放${widget.isTrailerClip ? '预告' : '片段'}';
     final ringP = widget.trailerLive
         ? 1.0
         : (widget.countdownTotalSeconds > 0
             ? (1.0 - widget.countdownSeconds / widget.countdownTotalSeconds).clamp(0.0, 1.0)
             : 0.0);
-    final liveBg = t.isPaper ? const Color(0xFFB5532F) : t.indBg;
-    final liveFg = t.isPaper ? const Color(0xFFFFFFFF) : t.indFg;
 
     return Row(
       key: const Key('ev_detail_bgctl'),
       mainAxisSize: MainAxisSize.min,
-      spacing: s.rem(0.9),
       children: [
-        if (hasDots)
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: s.rem(0.4),
-            children: [
-              for (var i = 0; i < widget.backdropCount; i++)
-                Semantics(
-                  button: true,
-                  selected: i == widget.backdropIndex,
-                  label: '第 ${i + 1} 张剧照',
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      key: Key('ev_detail_bg_dot_$i'),
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => widget.onSelectBackdrop(i),
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(vertical: s.rem(0.4)),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 300),
-                          curve: EvCurves.out,
-                          width: i == widget.backdropIndex ? s.rem(1.4) : s.rem(0.45),
-                          height: s.rem(0.45),
-                          clipBehavior: Clip.antiAlias,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(999),
-                            color: t.ink.withValues(alpha: 0.35),
-                          ),
-                          child: i == widget.backdropIndex
-                              ? FractionallySizedBox(
-                                  alignment: Alignment.centerLeft,
-                                  widthFactor: widget.canTrailer && !widget.trailerLive ? ringP.clamp(0.12, 1.0) : 1.0,
-                                  child: ColoredBox(color: t.ink),
-                                )
-                              : null,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
         if (widget.canTrailer)
           Semantics(
             button: true,
-            label: trText,
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
-                key: const Key('ev_detail_trailer_btn'),
-                behavior: HitTestBehavior.opaque,
-                onTap: widget.onToggleTrailer,
-                child: EvGlass(
-                  borderRadius: BorderRadius.circular(999),
-                  color: widget.trailerLive ? liveBg : null,
-                  padding: EdgeInsets.fromLTRB(s.rem(0.4), 0, s.rem(0.9), 0),
-                  child: SizedBox(
-                    height: s.rem(2.25),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: s.rem(0.55),
-                      children: [
-                        SizedBox(
-                          key: const Key('ev_detail_trailer_ring'),
-                          width: s.rem(1.4),
-                          height: s.rem(1.4),
-                          child: CustomPaint(
-                            painter: EvRingProgressPainter(
-                              progress: ringP,
-                              trackColor: widget.trailerLive ? liveFg.withValues(alpha: 0.25) : t.ink.withValues(alpha: 0.25),
-                              progressColor: widget.trailerLive ? liveFg : t.ink,
-                              strokeWidth: 2.2,
+            label: widget.trailerLive ? '$trText，点击停止' : trText,
+            child: Focus(
+              onKeyEvent: (_, e) {
+                if (!evIsActivateKey(e)) return KeyEventResult.ignored;
+                widget.onToggleTrailer();
+                return KeyEventResult.handled;
+              },
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  key: const Key('ev_detail_trailer_btn'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: widget.onToggleTrailer,
+                  child: EvGlass(
+                    borderRadius: BorderRadius.circular(999),
+                    padding: EdgeInsets.fromLTRB(s.rem(0.45), 0, s.rem(0.9), 0),
+                    child: SizedBox(
+                      height: s.rem(2.25),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: s.rem(0.55),
+                        children: [
+                          if (widget.trailerLive)
+                            SizedBox(
+                              key: const Key('ev_detail_trailer_stop'),
+                              width: s.rem(1.4),
+                              height: s.rem(1.4),
+                              child: Center(
+                                child: Container(
+                                  width: s.rem(0.625),
+                                  height: s.rem(0.625),
+                                  decoration: BoxDecoration(
+                                    color: t.ink,
+                                    borderRadius: BorderRadius.circular(s.rem(0.125)),
+                                  ),
+                                ),
+                              ),
+                            )
+                          else
+                            SizedBox(
+                              key: const Key('ev_detail_trailer_ring'),
+                              width: s.rem(1.4),
+                              height: s.rem(1.4),
+                              child: CustomPaint(
+                                painter: EvRingProgressPainter(
+                                  progress: ringP,
+                                  trackColor: t.ink.withValues(alpha: 0.25),
+                                  progressColor: t.ink,
+                                  strokeWidth: 2.2,
+                                ),
+                              ),
+                            ),
+                          Text(
+                            trText,
+                            style: t.bodyStyle(
+                              s.font(0.875),
+                              fontWeight: FontWeight.w500,
+                              color: widget.trailerLive ? t.ink : t.ink2,
                             ),
                           ),
-                        ),
-                        Text(
-                          trText,
-                          style: t.bodyStyle(
-                            s.rem(0.875),
-                            fontWeight: FontWeight.w500,
-                            color: widget.trailerLive ? liveFg : t.ink2,
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -849,20 +987,20 @@ class _EvSubtitleChipButtonState extends State<_EvSubtitleChipButton> {
     }
 
     final inner = SizedBox(
-      height: s.rem(3.0),
+      height: s.buttonHeight,
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: s.rem(1.15)),
+        padding: EdgeInsets.symmetric(horizontal: s.rem(1.0)),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           spacing: s.rem(0.45),
           children: [
-            EvIcon(EvIcons.cc, size: s.rem(1.15), color: fgColor),
+            EvIcon(EvIcons.cc, size: s.rem(1.125), color: fgColor),
             Text(
               widget.label,
               maxLines: 1,
-              style: t.bodyStyle(s.rem(1.0), fontWeight: FontWeight.w600, color: fgColor),
+              style: t.bodyStyle(s.fontBody, fontWeight: FontWeight.w600, color: fgColor),
             ),
-            EvIcon(EvIcons.down, size: s.rem(0.9), color: fgColor.withValues(alpha: fgColor.a * 0.6)),
+            EvIcon(EvIcons.down, size: s.rem(0.875), color: fgColor.withValues(alpha: fgColor.a * 0.6)),
           ],
         ),
       ),
@@ -909,8 +1047,6 @@ class _EvSubtitleChipButtonState extends State<_EvSubtitleChipButton> {
     );
   }
 }
-
-enum _EvDetailActionKind { favorite, played }
 
 class _EvOverviewDialog extends StatelessWidget {
   const _EvOverviewDialog({
@@ -977,131 +1113,6 @@ class _EvOverviewDialog extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-class _EvDetailActionButton extends StatefulWidget {
-  const _EvDetailActionButton({
-    super.key,
-    required this.icon,
-    required this.tooltip,
-    required this.active,
-    required this.busy,
-    required this.kind,
-    required this.onPressed,
-  });
-
-  final EvIconData icon;
-  final String tooltip;
-  final bool active;
-  final bool busy;
-  final _EvDetailActionKind kind;
-  final VoidCallback? onPressed;
-
-  @override
-  State<_EvDetailActionButton> createState() => _EvDetailActionButtonState();
-}
-
-class _EvDetailActionButtonState extends State<_EvDetailActionButton> {
-  bool _hovered = false, _focused = false, _pressed = false;
-  bool get _enabled => widget.onPressed != null;
-  bool get _interactive => _enabled && !widget.busy;
-  bool get _highlighted => _hovered || _focused;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = EvTheme.of(context), s = EvScale.of(context);
-    final size = s.rem(3.0);
-    final radius = BorderRadius.circular(999.0);
-
-    final Color bg;
-    final Color fg;
-    Color? border;
-    List<BoxShadow>? shadows;
-    var useGlass = false;
-
-    if (widget.active) {
-      if (widget.kind == _EvDetailActionKind.favorite) {
-        bg = _highlighted ? const Color(0xFFFFFFFF) : t.indBg;
-        fg = t.isPaper ? const Color(0xFFB5532F) : t.indFg;
-        border = t.isPaper ? const Color.fromRGBO(255, 255, 255, 0.45) : null;
-      } else {
-        bg = _highlighted ? (t.isPaper ? const Color(0xFFCC6848) : const Color(0xFFE08566)) : t.brand;
-        fg = Colors.white;
-        border = Color.fromRGBO(255, 255, 255, t.isPaper ? 0.30 : 0.22);
-      }
-    } else if (t.isPaper && t.onImage) {
-      fg = Colors.white;
-      bg = Color.fromRGBO(255, 255, 255, _highlighted ? 0.24 : 0.14);
-      border = const Color.fromRGBO(255, 255, 255, 0.28);
-      useGlass = true;
-    } else if (t.isPaper) {
-      fg = t.ink;
-      bg = _highlighted ? t.fill2 : t.glassSolid;
-      border = const Color(0xFFD1CFC5);
-    } else {
-      fg = t.ink;
-      bg = _highlighted ? t.fill3 : t.fill2;
-      border = t.glassBorder;
-      shadows = t.glassShadow;
-      useGlass = !_highlighted;
-    }
-
-    final body = SizedBox(
-      width: size,
-      height: size,
-      child: Center(child: EvIcon(widget.icon, size: s.rem(1.125), color: fg)),
-    );
-
-    final surface = useGlass
-        ? EvGlass(borderRadius: radius, color: bg, borderColor: border, shadows: shadows, blurSigma: t.isPaper ? 20 : null, child: body)
-        : AnimatedContainer(
-            duration: EvDurations.fast,
-            curve: EvCurves.soft,
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: radius,
-              border: border != null ? Border.all(color: border, width: 1) : null,
-              boxShadow: shadows,
-            ),
-            child: body,
-          );
-
-    Widget button = Focus(
-      canRequestFocus: _enabled,
-      onFocusChange: (v) => setState(() => _focused = v),
-      onKeyEvent: (_, event) {
-        if (!_interactive || !evIsActivateKey(event)) return KeyEventResult.ignored;
-        widget.onPressed!();
-        return KeyEventResult.handled;
-      },
-      child: MouseRegion(
-        cursor: _interactive ? SystemMouseCursors.click : SystemMouseCursors.basic,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() { _hovered = false; _pressed = false; }),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: _interactive ? (_) => setState(() => _pressed = true) : null,
-          onTapUp: _interactive ? (_) => setState(() => _pressed = false) : null,
-          onTapCancel: _interactive ? () => setState(() => _pressed = false) : null,
-          onTap: _interactive ? widget.onPressed : null,
-          child: AnimatedScale(
-            scale: !_interactive ? 1.0 : _pressed ? 0.94 : _highlighted ? 1.04 : 1.0,
-            duration: EvDurations.normal,
-            curve: EvCurves.spring,
-            child: Opacity(opacity: _enabled ? 1.0 : 0.45, child: surface),
-          ),
-        ),
-      ),
-    );
-    if (Overlay.maybeOf(context) != null) {
-      button = Tooltip(
-        message: widget.tooltip,
-        waitDuration: const Duration(milliseconds: 350),
-        child: button,
-      );
-    }
-    return Semantics(button: true, toggled: widget.active, enabled: _interactive, label: widget.tooltip, child: button);
   }
 }
 
