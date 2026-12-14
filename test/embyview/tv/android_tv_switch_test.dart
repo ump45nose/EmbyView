@@ -13,14 +13,13 @@ import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 
 void main() {
   group('B1-1 TV platform split & production registration routing', () {
-    test('separates Android TV from Windows legacy TV while preserving isEmbyViewTvDevice', () {
+    test('TV identity is Android-only; Windows uses shared desktop registration', () {
       expect(
         isEmbyViewAndroidTvDevice(isAndroid: true, isTV: true, flavor: 'embyview'),
         isTrue,
       );
-      expect(isEmbyViewLegacyTvDevice(isWindows: false), isFalse);
       expect(
-        isEmbyViewTvDevice(isAndroid: true, isTV: true, flavor: 'embyview', isWindows: false),
+        isEmbyViewTvDevice(isAndroid: true, isTV: true, flavor: 'embyview'),
         isTrue,
       );
 
@@ -29,7 +28,7 @@ void main() {
         isFalse,
       );
       expect(
-        isEmbyViewTvDevice(isAndroid: true, isTV: true, flavor: 'moonfin', isWindows: false),
+        isEmbyViewTvDevice(isAndroid: true, isTV: true, flavor: 'moonfin'),
         isFalse,
       );
 
@@ -37,10 +36,9 @@ void main() {
         isEmbyViewAndroidTvDevice(isAndroid: false, isTV: false, flavor: null),
         isFalse,
       );
-      expect(isEmbyViewLegacyTvDevice(isWindows: true), isTrue);
       expect(
-        isEmbyViewTvDevice(isAndroid: false, isTV: false, flavor: null, isWindows: true),
-        isTrue,
+        isEmbyViewTvDevice(isAndroid: false, isTV: false, flavor: null),
+        isFalse,
       );
     });
 
@@ -63,21 +61,22 @@ void main() {
           .toList();
       expect(androidTvChildPaths, containsAll(['zone/:zoneId', 'wall', 'detail/:itemId', 'person/:personId', 'settings', 'users']));
 
-      // Windows -> legacy embyViewTvRegistration
+      // Windows -> the same real registration and routes as Mac / Android TV
       final windowsReg = resolveEmbyViewRegistration(
         isAndroid: false,
         isTV: false,
         flavor: null,
         isWindows: true,
       );
-      expect(identical(windowsReg, embyViewTvRegistration), isTrue);
-      expect(windowsReg.isTvRegistered, isTrue);
+      expect(identical(windowsReg, embyViewRegistration), isTrue);
+      expect(windowsReg.isTvRegistered, isFalse);
       final windowsRoutes = buildEmbyViewRoutes(
         legacyHome: (_) => const SizedBox.shrink(),
         registration: windowsReg,
       );
       final windowsRoot = windowsRoutes.single as GoRoute;
-      expect(windowsRoot.routes.length, greaterThanOrEqualTo(windowsReg.tvRoutes.length));
+      expect(windowsRoot.routes.whereType<GoRoute>().map((r) => r.path),
+        containsAll(['zone/:zoneId', 'wall', 'detail/:itemId', 'person/:personId', 'settings', 'users']));
 
       // Android Phone -> embyViewPhoneRegistration
       final phoneReg = resolveEmbyViewRegistration(

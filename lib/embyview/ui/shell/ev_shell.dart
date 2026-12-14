@@ -591,6 +591,8 @@ class _EvShellState extends State<EvShell> {
         case NavBackResult.railExpanded:
         case NavBackResult.railCollapsed:
           return true;
+        case NavBackResult.confirmExit:
+          return true; // Exit confirmation is dispatched by the composition host.
         case NavBackResult.none:
           break;
       }
