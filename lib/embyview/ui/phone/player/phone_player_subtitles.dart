@@ -18,6 +18,7 @@ class PhonePlayerSubtitleLayer extends StatelessWidget {
     required this.primaryText,
     this.secondaryText,
     this.panelOpen = false,
+    this.creditsOpen = false,
     this.lookupOpen = false,
     this.controlsVisible = false,
     this.compactPip = false,
@@ -29,6 +30,7 @@ class PhonePlayerSubtitleLayer extends StatelessWidget {
   final String? primaryText;
   final String? secondaryText;
   final bool panelOpen;
+  final bool creditsOpen;
   final bool lookupOpen;
   final bool controlsVisible;
   final bool compactPip;
@@ -152,10 +154,9 @@ class PhonePlayerSubtitleLayer extends StatelessWidget {
       ),
     ];
 
-    final rightShift = panelOpen || lookupOpen;
     final primarySize = compactPip
         ? 11.0
-        : (lookupOpen ? 22.0 : (panelOpen ? 20.0 : 22.0));
+        : (lookupOpen ? 22.0 : (panelOpen || creditsOpen ? 20.0 : 22.0));
     final secondarySize = compactPip ? 9.5 : (lookupOpen ? 17.0 : 18.0);
     final canTapWords = !compactPip && interactiveWords && onWordTap != null;
     final renderTokenized = !compactPip &&
@@ -287,22 +288,28 @@ class PhonePlayerSubtitleLayer extends StatelessWidget {
 
     final media = MediaQuery.of(context);
     final controlsBottom =
-        math.max(16.0, media.padding.bottom + 10.0) + 52.0;
+        math.max(10.0, media.padding.bottom + 4.0) + 98.0;
     final leftInset = compactPip
         ? 8.0
-        : (lookupOpen
-            ? 24.0
-            : (controlsVisible && !panelOpen ? 104.0 : 20.0));
+        : (lookupOpen || panelOpen || creditsOpen
+            ? 20.0
+            : (controlsVisible ? 80.0 : 20.0));
     final rightInset = compactPip
         ? 8.0
         : (lookupOpen
             ? 396.0
-            : (rightShift
-                ? 380.0
-                : (controlsVisible ? 104.0 : 20.0)));
+            : (panelOpen
+                ? 344.0
+                : (creditsOpen
+                    ? 324.0
+                    : (controlsVisible ? 80.0 : 20.0))));
     final bottomInset = compactPip
         ? 8.0
-        : (lookupOpen ? 46.0 : (controlsVisible ? controlsBottom : 34.0));
+        : (lookupOpen
+            ? 46.0
+            : (panelOpen || creditsOpen
+                ? 22.0
+                : (controlsVisible ? controlsBottom : 18.0)));
 
     Widget subtitleChild = canTapWords ? content : IgnorePointer(child: content);
     if (controlsVisible && !compactPip && !lookupOpen) {

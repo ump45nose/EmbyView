@@ -25,6 +25,7 @@ import 'network/phone_mobile_network.dart';
 import 'network/phone_wifi_ask_sheet.dart';
 import 'person/phone_person_view.dart';
 import 'phone_portrait_orientation.dart';
+import 'player/phone_player_page.dart';
 import 'search/phone_search_view.dart';
 import 'settings/phone_settings_page.dart';
 import 'settings/phone_settings_view.dart';
@@ -184,6 +185,9 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   TechFilter? _routeWallTech;
   bool _routeWallError = false;
   bool _routeDownloadsOffline = false;
+  String? _routePlayerItemId;
+  String? _routePlayerSeriesId;
+  String? _routePlayerState;
   Object? _menuToken;
   PlayTarget? _pendingWifiTarget;
   CardArtwork? _pendingWifiArt;
@@ -261,6 +265,21 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     );
     if (_root is! _PhoneHomeRoot || _stack.isNotEmpty) {
       _bootstrapZonesIfNeeded();
+    }
+    if (_routePlayerItemId != null && _routePlayerItemId!.isNotEmpty) {
+      final itemId = _routePlayerItemId!;
+      final seriesId = _routePlayerSeriesId;
+      final demoState = _routePlayerState;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        PhonePlayerPage.pendingDemoState = demoState;
+        unawaited(
+          _openPlayer(
+            PlayTarget(itemId: itemId, seriesId: seriesId),
+            bypassWifiCheck: true,
+          ),
+        );
+      });
     }
   }
 
@@ -513,6 +532,10 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
         }
       case 'users':
         _stack.add(const _PhoneUsersRoute());
+      case 'player':
+        _routePlayerItemId = uri.queryParameters['itemId']?.trim();
+        _routePlayerSeriesId = uri.queryParameters['seriesId']?.trim();
+        _routePlayerState = uri.queryParameters['state']?.trim();
     }
   }
 

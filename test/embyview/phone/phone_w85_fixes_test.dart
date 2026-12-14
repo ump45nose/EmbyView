@@ -338,12 +338,11 @@ void main() {
                   const Positioned.fill(
                     child: PhonePlayerControlsOverlay(
                       title: 'Test Show',
-                      subtitle: '第 1 季第 1 集',
+                      episodeMeta: 'S1E1 · Test Episode',
                       isPlaying: true,
                       position: Duration(minutes: 5),
                       duration: Duration(minutes: 24),
                       bufferedUntil: Duration(minutes: 8),
-                      playbackSpeed: 1.0,
                     ),
                   ),
               ],

@@ -288,6 +288,7 @@ EmbyViewRegistration _registerPhone(EmbyViewRegistration registration) {
       clipCapturer: clipCapturer,
       onClipCaptureEnabledChanged: clipCapturer.setEnabled,
       onDisposeClipCapturer: clipCapturer.dispose,
+      initialDemoState: PhonePlayerPage.takePendingDemoState(),
     );
   };
   Widget phoneHost(String route) => _EmbyViewHome(
@@ -337,6 +338,10 @@ EmbyViewRegistration _registerPhone(EmbyViewRegistration registration) {
     ),
     GoRoute(
       path: 'downloads',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'player',
       builder: (_, state) => phoneHost(state.uri.toString()),
     ),
   ]);

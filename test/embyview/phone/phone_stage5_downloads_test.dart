@@ -466,24 +466,17 @@ void main() {
       expect(find.byKey(const Key('ev_phone_dl_inline_ep_ep_5')), findsNothing);
     });
 
-    testWidgets('离线时播放器字幕与更多面板隐藏联网入口并显示离线不可用', (tester) async {
+    testWidgets('离线时播放器字幕弹层隐藏联网搜索并显示离线不可用', (tester) async {
       await tester.pumpWidget(
         _wrapPhone(
-          Stack(
+          const Stack(
             children: [
-              PhonePlayerTracksPanel(
+              PhonePlayerSubtitlePopup(
                 offline: true,
                 subtitlesOff: false,
-                subtitleRows: const [
+                subtitleRows: [
                   PhoneTrackRowData(id: 'sub1', title: '中文 · 本地', selected: true),
                 ],
-                audioRows: const [
-                  PhoneTrackRowData(id: 'aud1', title: '英语 5.1', selected: true),
-                ],
-                aiRow: const PhoneAiSubtitleRowData(
-                  title: 'AI 翻译中文字幕',
-                  subtitle: '在线翻译',
-                ),
                 showSearchEntry: true,
               ),
             ],
@@ -496,37 +489,6 @@ void main() {
       expect(find.byKey(const Key('phone_sub_row_ai')), findsNothing);
       expect(find.byKey(const Key('phone_tracks_search_entry')), findsNothing);
       expect(find.byKey(const Key('phone_tracks_offline_notice')), findsOneWidget);
-      expect(find.textContaining('离线不可用'), findsOneWidget);
-
-      await tester.pumpWidget(
-        _wrapPhone(
-          Stack(
-            children: [
-              PhonePlayerMorePanel(
-                offline: true,
-                currentItemId: 'ep_5',
-                playbackSpeed: 1.0,
-                hasEpisodes: true,
-                seasons: const [],
-                seasonIndex: 0,
-                episodes: const [],
-                loadingEpisodes: false,
-                chapters: const [],
-                activeChapterIndex: -1,
-                people: const [],
-                loadingPeople: false,
-                versions: const [],
-              ),
-            ],
-          ),
-          size: const Size(844, 390),
-        ),
-      );
-
-      expect(find.byKey(const Key('phone_more_cast')), findsNothing);
-      expect(find.byKey(const Key('phone_more_speed')), findsOneWidget);
-      expect(find.byKey(const Key('phone_more_from_beginning')), findsOneWidget);
-      expect(find.byKey(const Key('phone_more_offline_notice')), findsOneWidget);
       expect(find.textContaining('离线不可用'), findsOneWidget);
     });
 

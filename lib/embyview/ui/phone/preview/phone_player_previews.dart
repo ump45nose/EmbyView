@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/common.dart';
+import '../../icons/ev_icons.dart';
 import '../network/phone_cell_pill.dart';
 import '../player/phone_player_controls.dart';
 import '../player/phone_player_gestures.dart';
@@ -41,7 +42,6 @@ Widget _videoFrame({String kind = 'e', String id = '60735', double dim = 0.0}) {
 }
 
 const _kTitle = '绝命毒师';
-const _kSubtitle = '第 3 季第 5 集 · 重操旧业';
 const _kDuration = Duration(minutes: 48);
 const _kIntro = TimeRange(start: Duration.zero, end: Duration(seconds: 98));
 
@@ -58,12 +58,65 @@ void registerW31PlayerPreviews() {
           _videoFrame(),
           const PhonePlayerControlsOverlay(
             title: _kTitle,
-            subtitle: _kSubtitle,
+            episodeMeta: 'S3E5 · 重操旧业',
             isPlaying: true,
             position: Duration(minutes: 1, seconds: 10),
             duration: _kDuration,
             bufferedUntil: Duration(minutes: 5, seconds: 30),
-            playbackSpeed: 1.0,
+            leftButtons: [
+              PhonePlayerBarButtonData(
+                key: Key('phone_player_next_episode_bar'),
+                icon: EvIcons.next,
+                semanticLabel: '下一集',
+              ),
+              PhonePlayerBarButtonData(
+                key: Key('phone_player_episodes'),
+                icon: EvIcons.eps,
+                label: 'S3E5',
+                semanticLabel: '选集',
+              ),
+              PhonePlayerBarButtonData(
+                key: Key('phone_player_chapters'),
+                icon: EvIcons.chapters,
+                label: '1/8',
+                semanticLabel: '章节',
+              ),
+              PhonePlayerBarButtonData(
+                key: Key('phone_player_people'),
+                icon: EvIcons.users,
+                semanticLabel: '人物',
+              ),
+              PhonePlayerBarButtonData(
+                key: Key('phone_player_learning'),
+                icon: EvIcons.learn,
+                semanticLabel: '外语学习',
+              ),
+            ],
+            rightButtons: [
+              PhonePlayerBarButtonData(
+                key: Key('phone_player_speed'),
+                icon: EvIcons.speed,
+                label: '1.0×',
+                semanticLabel: '倍速',
+              ),
+              PhonePlayerBarButtonData(
+                key: Key('phone_player_cc'),
+                icon: EvIcons.cc,
+                label: '中文',
+                semanticLabel: '字幕',
+              ),
+              PhonePlayerBarButtonData(
+                key: Key('phone_player_audio'),
+                icon: EvIcons.audio,
+                label: '英语 5.1',
+                semanticLabel: '音轨',
+              ),
+              PhonePlayerBarButtonData(
+                key: Key('phone_player_pip'),
+                icon: EvIcons.pipPhone,
+                semanticLabel: '画中画',
+              ),
+            ],
             introRange: _kIntro,
             showSkipIntro: true,
           ),
@@ -84,7 +137,7 @@ void registerW31PlayerPreviews() {
           _videoFrame(),
           PhonePlayerSeekOverlay(
             title: _kTitle,
-            subtitle: _kSubtitle,
+            episodeMeta: 'S3E5 · 重操旧业',
             targetPosition: const Duration(minutes: 24, seconds: 30),
             delta: const Duration(minutes: 8, seconds: 12),
             duration: _kDuration,
@@ -133,7 +186,7 @@ void registerW31PlayerPreviews() {
             secondaryText: 'Are you sure you want to do this?',
             panelOpen: true,
           ),
-          const PhonePlayerTracksPanel(
+          const PhonePlayerSubtitlePopup(
             subtitlesOff: false,
             subtitleRows: [
               PhoneTrackRowData(
@@ -149,21 +202,9 @@ void registerW31PlayerPreviews() {
                 selected: false,
               ),
             ],
-            audioRows: [
-              PhoneTrackRowData(
-                id: 'en_dts',
-                title: 'English',
-                meta: 'DTS-HD · 5.1 · 原声',
-                selected: true,
-              ),
-            ],
-            aiRow: PhoneAiSubtitleRowData(
-              title: 'AI 中文',
-              subtitle: '由英文翻译',
-            ),
             showOverlayToggle: true,
             overlayEnabled: true,
-            overlayLabel: '叠加 English',
+            overlayLabel: '叠加 英语',
             showSearchEntry: false,
           ),
         ],
@@ -179,7 +220,6 @@ void registerW31PlayerPreviews() {
       color: const Color(0xFF000000),
       child: PhonePlayerLoadingOverlay(
         title: _kTitle,
-        subtitle: _kSubtitle,
         bufferPercent: 42,
         backdrop: _fixtureImage('b', '60077'),
         animate: false,
@@ -195,7 +235,6 @@ void registerW31PlayerPreviews() {
       color: const Color(0xFF000000),
       child: PhonePlayerErrorOverlay(
         title: _kTitle,
-        subtitle: _kSubtitle,
         reason: '直连地址过期 · 403 · 已重取 1 次',
         backdrop: _fixtureImage('b', '60077'),
       ),
