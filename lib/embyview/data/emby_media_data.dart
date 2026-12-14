@@ -675,12 +675,24 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
         }
       case FeatureWallScope(:final feature):
         params['IncludeItemTypes'] = 'Movie';
-        if (feature == HomeFeature.shortHighRated) {
-          params['MinCommunityRating'] = 7;
-          params['IsPlayed'] = false;
-        } else {
-          params['Is4K'] = true;
-          _tech(params, TechFilter.dolbyVision);
+        switch (feature) {
+          case HomeFeature.topUnwatched:
+            params['MinCommunityRating'] = 8;
+            params['IsPlayed'] = false;
+          case HomeFeature.uhdDolbyVision:
+            params['Is4K'] = true;
+            _tech(params, TechFilter.dolbyVision);
+          case HomeFeature.shortHighRated:
+            params['MinCommunityRating'] = 7;
+            params['IsPlayed'] = false;
+          case HomeFeature.foreignOriginal:
+            params['MinCommunityRating'] = 7;
+          case HomeFeature.dolbyAtmos:
+            params['MinCommunityRating'] = 7.5;
+          case HomeFeature.longSavedUnwatched:
+            params['IsPlayed'] = false;
+            params['SortBy'] = 'DateCreated';
+            params['SortOrder'] = 'Ascending';
         }
       case GenreWallScope(:final genreId):
         params['GenreIds'] = genreId;
@@ -1023,19 +1035,63 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
     return rows.map((row) => _card(row, library: library)).toList();
   }
 
+  static final _asciiOriginalTitle = RegExp(r'^[\x20-\x7e]+$');
+
+  static bool _hasAtmosOrSurround(Json item) {
+    final streams = item['MediaStreams'];
+    if (streams is List) {
+      var has51 = false;
+      for (final raw in streams) {
+        if (raw is! Map) continue;
+        if (raw['Type']?.toString().toLowerCase() != 'audio') continue;
+        final text = [
+          raw['DisplayTitle'],
+          raw['Title'],
+          raw['Codec'],
+          raw['Profile'],
+        ].whereType<String>().join(' ').toLowerCase();
+        if (text.contains('atmos') || text.contains('truehd') || text.contains('joc')) {
+          return true;
+        }
+        final channels = (raw['Channels'] as num?)?.toInt() ?? 0;
+        if (channels >= 6) has51 = true;
+      }
+      if (has51) return true;
+    }
+    return false;
+  }
+
   bool _featureMatch(Json item, HomeFeature feature) {
     final ratio = (item['PrimaryImageAspectRatio'] as num?)?.toDouble();
     if (_mapper.image(item, 'Primary') == null || ratio == null || ratio <= 0 || ratio >= 1) {
       return false;
     }
-    if (feature == HomeFeature.uhdDolbyVision) {
-      return true; // Server applies both predicates.
+    final userData = item['UserData'] as Map?;
+    final rating = (item['CommunityRating'] as num? ?? 0).toDouble();
+    switch (feature) {
+      case HomeFeature.topUnwatched:
+        return rating >= 8 && userData?['Played'] == false;
+      case HomeFeature.uhdDolbyVision:
+        return true; // Server applies both predicates.
+      case HomeFeature.shortHighRated:
+        final duration = ticks(item['RunTimeTicks']);
+        return duration != null &&
+            duration <= const Duration(minutes: 120) &&
+            rating >= 7 &&
+            userData?['Played'] == false;
+      case HomeFeature.foreignOriginal:
+        final orig = (item['OriginalTitle'] as String? ?? '').trim();
+        return orig.isNotEmpty && _asciiOriginalTitle.hasMatch(orig) && rating >= 7;
+      case HomeFeature.dolbyAtmos:
+        return rating >= 7.5 && _hasAtmosOrSurround(item);
+      case HomeFeature.longSavedUnwatched:
+        if (userData?['Played'] == true) return false;
+        final posTicks = (userData?['PlaybackPositionTicks'] as num?)?.toInt() ?? 0;
+        if (posTicks > 0) return false;
+        final created = DateTime.tryParse(item['DateCreated']?.toString() ?? '');
+        if (created == null) return false;
+        return DateTime.now().toUtc().difference(created.toUtc()) > const Duration(days: 180);
     }
-    final duration = ticks(item['RunTimeTicks']);
-    return duration != null &&
-        duration <= const Duration(minutes: 100) &&
-        (item['CommunityRating'] as num? ?? 0) >= 7 &&
-        (item['UserData'] as Map?)?['Played'] == false;
   }
 
   @override
@@ -1075,7 +1131,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
       var rows = await _all({
         ...params,
         'Fields': query.scope is FeatureWallScope
-            ? 'PrimaryImageAspectRatio,RunTimeTicks,CommunityRating,UserData'
+            ? 'PrimaryImageAspectRatio,RunTimeTicks,CommunityRating,UserData,OriginalTitle,DateCreated,MediaStreams'
             : 'Id',
         if (query.sort == WallSort.random) 'SortBy': 'SortName',
       });
@@ -1543,10 +1599,22 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
       _buildShelf(await _shelfRaw(id, title, query, limit: limit));
 
   Future<FeatureSpread> _homeFeature(HomeFeature feature) async {
-    final query = _query(WallScope.feature(feature), sort: WallSort.score);
+    final sort = feature == HomeFeature.longSavedUnwatched ? WallSort.added : WallSort.score;
+    final query = _query(
+      WallScope.feature(feature),
+      sort: sort,
+      sortOrder: feature == HomeFeature.longSavedUnwatched ? WallSortOrder.ascending : null,
+    );
     final params = await _params(query);
-    final pageLimit = feature == HomeFeature.shortHighRated ? 100 : 32;
-    final maxPages = feature == HomeFeature.shortHighRated ? 2 : 1;
+    final needsClientFilter = feature != HomeFeature.uhdDolbyVision && feature != HomeFeature.topUnwatched;
+    final pageLimit = needsClientFilter ? 100 : 32;
+    final maxPages = needsClientFilter ? 2 : 1;
+    final extraFields = switch (feature) {
+      HomeFeature.foreignOriginal => '$_cardFields,OriginalTitle',
+      HomeFeature.dolbyAtmos => '$_cardFields,MediaStreams',
+      HomeFeature.longSavedUnwatched => '$_cardFields,DateCreated',
+      _ => _cardFields,
+    };
     final matched = <Json>[];
     var offset = 0;
     int? serverTotal;
@@ -1554,7 +1622,13 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
     for (var page = 0; page < maxPages; page++) {
       final response = await _get(
         'items',
-        params: {...params, 'StartIndex': offset, 'Limit': pageLimit, 'EnableTotalRecordCount': true},
+        params: {
+          ...params,
+          'Fields': extraFields,
+          'StartIndex': offset,
+          'Limit': pageLimit,
+          'EnableTotalRecordCount': true,
+        },
       );
       final rows = itemRecords(response);
       serverTotal ??= response is Map ? integer(response['TotalRecordCount']) : null;
@@ -1566,12 +1640,12 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
         exhausted = true;
         break;
       }
-      if (matched.length >= 16) break;
+      if (matched.length >= 24) break;
     }
     final int total;
     if (exhausted || serverTotal == null) {
       total = matched.length;
-    } else if (feature == HomeFeature.uhdDolbyVision) {
+    } else if (!needsClientFilter) {
       total = serverTotal;
     } else if (offset > 0 && matched.isNotEmpty) {
       total = math.max(matched.length, (serverTotal * matched.length / offset).round());
@@ -1580,10 +1654,23 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
     }
     return FeatureSpread(
       feature: feature,
-      posters: await _cards(matched.take(16).toList(), resolveCollectionIndex: false),
+      posters: await _cards(matched.take(24).toList(), resolveCollectionIndex: false),
       total: total,
       query: query,
     );
+  }
+
+  Future<FeatureSpread> _safeHomeFeature(HomeFeature feature) async {
+    try {
+      return await _homeFeature(feature);
+    } catch (_) {
+      return FeatureSpread(
+        feature: feature,
+        posters: const [],
+        total: 0,
+        query: _query(WallScope.feature(feature), sort: WallSort.score),
+      );
+    }
   }
 
   ArtworkRef? _representativeArt(CardArtwork? art) => art?.stage.layers.firstOrNull?.source;
@@ -1766,11 +1853,20 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
       );
     }
 
-    // Fire zones, shelves, continue watching, and feature spreads in parallel.
+    // Fire zones, shelves, continue watching, and the 6 featured wall groups in parallel.
     final tilesFuture = zones();
     final resumeFuture = _continueWatchingInternal(awaitBackdrops: false);
-    final shortFeatureFuture = _homeFeature(HomeFeature.shortHighRated);
-    final dvFeatureFuture = _homeFeature(HomeFeature.uhdDolbyVision);
+    const featureOrder = [
+      HomeFeature.topUnwatched,
+      HomeFeature.uhdDolbyVision,
+      HomeFeature.shortHighRated,
+      HomeFeature.foreignOriginal,
+      HomeFeature.dolbyAtmos,
+      HomeFeature.longSavedUnwatched,
+    ];
+    final featuresFuture = Future.wait<FeatureSpread>([
+      for (final f in featureOrder) _safeHomeFeature(f),
+    ]);
     final shelfFutures = <String, Future<({String id, String title, WallQuery more, int total, List<Json> rows, String? library})>>{
       for (final entry in shelfSpecs.entries)
         entry.key: _homeShelfRaw(
@@ -1783,8 +1879,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
     final homeResults = await Future.wait<Object?>([
       tilesFuture,
       resumeFuture,
-      shortFeatureFuture,
-      dvFeatureFuture,
+      featuresFuture,
       Future.wait([
         for (final entry in shelfFutures.entries)
           entry.value.then((raw) => MapEntry(entry.key, raw)),
@@ -1792,9 +1887,10 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
     ]);
     final tiles = homeResults[0] as List<ZoneTile>;
     final resumePage = homeResults[1] as Page<ResumeCard>;
-    final shortHighRated = homeResults[2] as FeatureSpread;
-    final uhdDolbyVision = homeResults[3] as FeatureSpread;
-    final rawShelfEntries = homeResults[4]
+    final featuredGroups = homeResults[2] as List<FeatureSpread>;
+    final shortHighRated = featuredGroups.firstWhere((g) => g.feature == HomeFeature.shortHighRated);
+    final uhdDolbyVision = featuredGroups.firstWhere((g) => g.feature == HomeFeature.uhdDolbyVision);
+    final rawShelfEntries = homeResults[3]
         as List<MapEntry<String, ({String id, String title, WallQuery more, int total, List<Json> rows, String? library})>>;
 
     final resume = resumePage.items;
@@ -1835,6 +1931,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
       documentaries: shelves['documentaries'],
       shortHighRated: shortHighRated,
       uhdDolbyVision: uhdDolbyVision,
+      featuredGroups: featuredGroups,
     );
   }
 

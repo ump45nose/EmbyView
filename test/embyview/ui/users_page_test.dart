@@ -608,10 +608,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Verify sfw Home data.
-    expect(find.text('SFW 专属推荐'), findsOneWidget);
-    expect(find.text('SFW 继续观看片'), findsOneWidget);
-    expect(find.text('家人专属推荐'), findsNothing);
+    // Verify sfw Home data (hero driven by continueWatching).
+    expect(find.text('SFW 继续观看片'), findsWidgets);
+    expect(find.text('家人继续观看片'), findsNothing);
 
     // Open Wall for sfw: 星际穿越 watched (check icon), 盗梦空间 unwatched, SFW 独占片 present.
     const wallQuery = (
@@ -648,9 +647,7 @@ void main() {
     expect(accounts.snapshot.sessionId, 'sess_family');
 
     // Home page now shows ONLY family data, zero sfw residue.
-    expect(find.text('家人专属推荐'), findsOneWidget);
-    expect(find.text('家人继续观看片'), findsOneWidget);
-    expect(find.text('SFW 专属推荐'), findsNothing);
+    expect(find.text('家人继续观看片'), findsWidgets);
     expect(find.text('SFW 继续观看片'), findsNothing);
 
     // Open Wall for family: watched marks flipped and SFW-only item gone!

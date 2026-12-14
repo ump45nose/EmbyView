@@ -1,14 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart' show Tooltip;
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
-import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
+import 'package:moonfin/embyview/ui/components/ev_shelf_header.dart';
 import 'package:moonfin/embyview/ui/shelf/ev_card.dart';
 import 'package:moonfin/embyview/ui/shelf/ev_skeleton.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
-import 'package:moonfin/embyview/ui/theme/ev_primitives.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 
@@ -22,11 +20,18 @@ abstract final class EvShelfLayout {
   static const double gapRem = 1.25;
   static const double peekFraction = 0.25;
 
-  static double baseRemFor(EvCardStyle style) =>
-      style == EvCardStyle.landscape ? landscapeBaseRem : posterBaseRem;
+  static double baseRemFor(
+    EvCardStyle style, {
+    EvSizeClass sizeClass = EvSizeClass.desk,
+  }) => switch (sizeClass) {
+    EvSizeClass.big => style == EvCardStyle.landscape ? 11.0 : 6.5,
+    EvSizeClass.phone => style == EvCardStyle.landscape ? 15.0 : 6.5,
+    EvSizeClass.desk =>
+      style == EvCardStyle.landscape ? landscapeBaseRem : posterBaseRem,
+  };
 
-  /// Inter-card gap (`1.25rem`).
-  static double gap(EvScale scale) => scale.rem(gapRem);
+  /// Inter-card gap (`1.25rem` desk, `1.0rem` big, `0.75rem` phone).
+  static double gap(EvScale scale) => scale.cardGap;
 
   /// Integer count of full cards visible inside `viewportWidth - gutter`.
   static int visibleFullCards({
@@ -36,7 +41,9 @@ abstract final class EvShelfLayout {
     double? baseRem,
   }) {
     final avail = math.max(0.0, viewportWidth - scale.gutter);
-    final unit = scale.rem(baseRem ?? baseRemFor(style)) + gap(scale);
+    final unit =
+        scale.rem(baseRem ?? baseRemFor(style, sizeClass: scale.sizeClass)) +
+        gap(scale);
     return unit <= 0 ? 1 : math.max(1, (avail / unit - peekFraction).round());
   }
 
@@ -270,9 +277,9 @@ class _EvShelfScrollbarState extends State<EvShelfScrollbar> {
   }
 }
 
-/// Horizontal media shelf without arrow buttons: uses [EvShelfLayout] for
-/// `N + 0.25` peek width, reveals [EvShelfScrollbar] on hover/scroll, and
-/// auto-scrolls keyboard-focused cards into view with `--g` scroll padding.
+/// Horizontal media shelf using [EvShelfHeader] (position slider + always-visible
+/// 「查看全部」), [EvShelfLayout] for `N + 0.25` peek width, and auto-scroll for
+/// keyboard-focused cards with `--g` scroll padding.
 class EvShelf extends StatefulWidget {
   const EvShelf({
     super.key,
@@ -283,6 +290,7 @@ class EvShelf extends StatefulWidget {
     this.itemBuilder,
     this.style = EvCardStyle.poster,
     this.badge,
+    this.newBadge,
     this.moreLabel,
     this.onMoreTap,
     this.loading = false,
@@ -293,6 +301,8 @@ class EvShelf extends StatefulWidget {
     this.onCardActivateWithOrigin,
     this.onCardHoverChanged,
     this.onCardFocusChanged,
+    this.cardFocusNodeBuilder,
+    this.onCardKeyEvent,
     this.controller,
   });
 
@@ -303,6 +313,7 @@ class EvShelf extends StatefulWidget {
   final IndexedWidgetBuilder? itemBuilder;
   final EvCardStyle style;
   final String? badge;
+  final String? newBadge;
   final String? moreLabel;
   final VoidCallback? onMoreTap;
   final bool loading;
@@ -313,6 +324,8 @@ class EvShelf extends StatefulWidget {
   final void Function(MediaCard card, Rect origin)? onCardActivateWithOrigin;
   final void Function(MediaCard card, bool hovered)? onCardHoverChanged;
   final void Function(MediaCard card, bool focused)? onCardFocusChanged;
+  final FocusNode? Function(int index)? cardFocusNodeBuilder;
+  final KeyEventResult Function(int index, KeyEvent event)? onCardKeyEvent;
   final ScrollController? controller;
 
   @override
@@ -321,15 +334,57 @@ class EvShelf extends StatefulWidget {
 
 class _EvShelfState extends State<EvShelf> {
   ScrollController? _ownedController;
-  bool _hovered = false, _moreHovered = false, _moreFocused = false;
-  int _metricsVersion = 0;
+  double? _sliderFraction;
+  double _sliderOffset = 0.0;
 
   ScrollController get _controller => widget.controller ?? (_ownedController ??= ScrollController());
 
   @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_syncHeaderSlider);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncHeaderSlider());
+  }
+
+  @override
+  void didUpdateWidget(EvShelf oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      (oldWidget.controller ?? _ownedController)?.removeListener(_syncHeaderSlider);
+      _controller.addListener(_syncHeaderSlider);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncHeaderSlider());
+  }
+
+  @override
   void dispose() {
+    _controller.removeListener(_syncHeaderSlider);
     _ownedController?.dispose();
     super.dispose();
+  }
+
+  void _syncHeaderSlider() {
+    if (!mounted) return;
+    if (!_controller.hasClients) {
+      if (_sliderFraction != null) setState(() => _sliderFraction = null);
+      return;
+    }
+    final pos = _controller.position;
+    if (!pos.hasViewportDimension || !pos.hasContentDimensions) return;
+    final viewport = pos.viewportDimension, maxExtent = pos.maxScrollExtent;
+    final total = viewport + maxExtent;
+    final frac = total <= 0 ? 1.0 : (viewport / total).clamp(0.0, 1.0);
+    final overflows = frac <= 0.995 && maxExtent > 0.5;
+    final nextFrac = overflows ? frac : null;
+    final nextOffset = overflows
+        ? (pos.pixels / maxExtent).clamp(0.0, 1.0) * (1.0 - frac).clamp(0.0, 1.0)
+        : 0.0;
+    if (nextFrac != _sliderFraction || (nextOffset - _sliderOffset).abs() > 0.002) {
+      setState(() {
+        _sliderFraction = nextFrac;
+        _sliderOffset = nextOffset;
+      });
+    }
   }
 
   int get _effectiveCount => widget.itemBuilder != null
@@ -363,126 +418,57 @@ class _EvShelfState extends State<EvShelf> {
       );
     }
 
-    final theme = EvTheme.of(context);
     final scale = EvScale.of(context);
     final gutter = scale.gutter, gap = EvShelfLayout.gap(scale);
     final count = _effectiveCount;
 
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: Padding(
-        padding: EdgeInsets.only(bottom: scale.rem(1.75)),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final vw = constraints.hasBoundedWidth && constraints.maxWidth > 0
-                ? constraints.maxWidth
-                : scale.size.width;
-            final cardW = EvShelfLayout.cardWidth(
-              viewportWidth: vw, scale: scale, style: widget.style, baseRem: widget.cardBaseRem,
-            );
+    return Padding(
+      padding: EdgeInsets.only(bottom: scale.rem(scale.isBig ? 0.5 : 0.75)),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final vw = constraints.hasBoundedWidth && constraints.maxWidth > 0
+              ? constraints.maxWidth
+              : scale.size.width;
+          final cardW = EvShelfLayout.cardWidth(
+            viewportWidth: vw, scale: scale, style: widget.style, baseRem: widget.cardBaseRem,
+          );
 
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _buildHeader(theme, scale, gutter),
-                NotificationListener<ScrollMetricsNotification>(
-                  onNotification: (_) {
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted) setState(() => _metricsVersion++);
-                    });
-                    return false;
-                  },
-                  child: ScrollConfiguration(
-                    behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-                    child: _buildShelfRail(context, scale, count, cardW, gap, gutter, vw),
-                  ),
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildHeader(scale, gutter),
+              NotificationListener<ScrollMetricsNotification>(
+                onNotification: (_) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) => _syncHeaderSlider());
+                  return false;
+                },
+                child: ScrollConfiguration(
+                  behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+                  child: _buildShelfRail(context, scale, count, cardW, gap, gutter, vw),
                 ),
-                Transform.translate(
-                  offset: Offset(0, -scale.rem(0.375)),
-                  child: EvShelfScrollbar(
-                    controller: _controller,
-                    shelfHovered: _hovered,
-                    margin: EdgeInsets.symmetric(horizontal: gutter),
-                    metricsRevision: _metricsVersion,
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 
-  Widget _buildHeader(EvTheme theme, EvScale scale, double gutter) {
-    final hasMore = widget.onMoreTap != null || widget.moreLabel != null;
-    final moreVisible = _hovered || _moreHovered || _moreFocused;
+  Widget _buildHeader(EvScale scale, double gutter) {
+    final hasMore = widget.onMoreTap != null;
     final rawMoreLabel = widget.moreLabel?.trim() ?? '';
-    final moreLabel = rawMoreLabel.isNotEmpty ? rawMoreLabel : '查看全部';
+    final moreLabel = hasMore ? (rawMoreLabel.isNotEmpty ? rawMoreLabel : '查看全部') : '';
     return Padding(
-      padding: EdgeInsets.fromLTRB(gutter, 0, gutter, scale.rem(0.25)),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Text(widget.title, style: theme.shelfStyle(scale.font(1.5))),
-              if (widget.badge != null && widget.badge!.isNotEmpty) ...[
-                SizedBox(width: scale.rem(0.75)),
-                Text(
-                  widget.badge!,
-                  style: theme.bodyStyle(scale.font(0.9375), fontWeight: FontWeight.w500, color: theme.ink3),
-                ),
-              ],
-            ],
-          ),
-          const Spacer(),
-          if (hasMore)
-            Semantics(
-              key: const ValueKey('ev_shelf_more'),
-              button: true,
-              label: moreLabel,
-              child: Tooltip(
-                message: moreLabel,
-                child: Focus(
-                  canRequestFocus: widget.onMoreTap != null,
-                  onFocusChange: (v) => setState(() => _moreFocused = v),
-                  onKeyEvent: (_, event) {
-                    if (widget.onMoreTap == null || !evIsActivateKey(event)) return KeyEventResult.ignored;
-                    widget.onMoreTap!();
-                    return KeyEventResult.handled;
-                  },
-                  child: MouseRegion(
-                    cursor: widget.onMoreTap != null ? SystemMouseCursors.click : SystemMouseCursors.basic,
-                    onEnter: (_) => setState(() => _moreHovered = true),
-                    onExit: (_) => setState(() => _moreHovered = false),
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: widget.onMoreTap,
-                      child: AnimatedOpacity(
-                        opacity: moreVisible ? 1.0 : 0.0,
-                        duration: EvDurations.normal,
-                        curve: EvCurves.soft,
-                        child: Padding(
-                          padding: EdgeInsets.all(scale.rem(0.25)),
-                          child: EvIcon(
-                            EvIcons.right,
-                            size: scale.rem(1.125),
-                            color: _moreHovered || _moreFocused ? theme.ink : theme.ink3,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
+      padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 0),
+      child: EvShelfHeader(
+        title: widget.title,
+        subtitle: widget.badge,
+        newBadge: widget.newBadge,
+        sliderOffset: _sliderOffset,
+        sliderFraction: _sliderFraction,
+        showAllLabel: moreLabel,
+        onShowAll: widget.onMoreTap,
       ),
     );
   }
@@ -496,8 +482,8 @@ class _EvShelfState extends State<EvShelf> {
     double gutter,
     double vw,
   ) {
-    final topPad = scale.rem(1.0);
-    final bottomPad = scale.rem(1.25);
+    final topPad = scale.rem(scale.isBig ? 0.5 : 0.875);
+    final bottomPad = scale.rem(0.75);
     if (widget.itemBuilder != null) {
       return SingleChildScrollView(
         controller: _controller,
@@ -520,13 +506,15 @@ class _EvShelfState extends State<EvShelf> {
     // itemExtent so only visible + adjacent cards mount and fetch covers.
     final artHeight = cardW / EvCard.aspectRatioFor(widget.style);
     final collectionTopPad = widget.style == EvCardStyle.collection ? scale.rem(0.625) : 0.0;
-    final hasSubtitle = widget.resumeItems != null ||
-        widget.style == EvCardStyle.collection ||
-        widget.items.any((c) => c.year != null || c.genres.isNotEmpty);
-    final titleBlockHeight = scale.rem(0.875) +
+    final isLandscape = widget.style == EvCardStyle.landscape;
+    final hasSubtitle = isLandscape &&
+        (widget.resumeItems != null ||
+            widget.items.any((c) => c.year != null || c.genres.isNotEmpty));
+    // Extra vertical allowance covers 7% focus scale + Bravia CJK 1.28x line height.
+    final titleBlockHeight = scale.rem(0.375) +
         scale.font(1.0) * 1.45 +
-        (hasSubtitle ? scale.rem(0.25) + scale.font(0.875) * 1.45 : 0.0) +
-        scale.rem(0.4);
+        (hasSubtitle ? scale.rem(0.1875) + scale.font(0.875) * 1.45 : 0.0) +
+        scale.rem(scale.isBig ? 0.75 : 0.5);
     final listHeight = topPad + collectionTopPad + artHeight + titleBlockHeight + bottomPad;
 
     return SizedBox(
@@ -560,11 +548,15 @@ class _EvShelfState extends State<EvShelf> {
     }
     final resume = widget.resumeItems?[i];
     final card = resume?.card ?? widget.items[i];
-    return EvCard(
+    final isLandscape = widget.style == EvCardStyle.landscape;
+    Widget item = EvCard(
       card: card,
       style: widget.style,
       resume: resume,
       width: cardW,
+      alwaysShowLabel: true,
+      showSubtitle: isLandscape,
+      focusNode: widget.cardFocusNodeBuilder?.call(i),
       onTap: widget.onCardTap != null ? () => widget.onCardTap!(card) : null,
       onPlay: widget.onCardPlay != null ? () => widget.onCardPlay!(card) : null,
       onActivateWithOrigin: widget.onCardActivateWithOrigin != null
@@ -578,5 +570,14 @@ class _EvShelfState extends State<EvShelf> {
         widget.onCardFocusChanged?.call(card, f);
       },
     );
+    if (widget.onCardKeyEvent != null) {
+      item = Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: (_, event) => widget.onCardKeyEvent!(i, event),
+        child: item,
+      );
+    }
+    return item;
   }
 }

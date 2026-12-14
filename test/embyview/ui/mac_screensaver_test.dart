@@ -432,7 +432,8 @@ void main() {
 
       // 1. Open Home avatar menu -> modal blocked; jump to Stage 4 Settings -> modal block released!
       await tester.tap(find.byKey(const Key('ev_topbar_avatar')));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
       expect(env.idle.snapshot.blockers, contains(IdleBlock.modal));
       shell.onOpenSettings?.call();
       await tester.pump();

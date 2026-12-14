@@ -89,22 +89,17 @@ class EvTopBar extends StatelessWidget {
                 duration: const Duration(milliseconds: 300),
                 curve: EvCurves.soft,
                 child: barOpacity > 0.0
-                    ? ClipRect(
-                        child: BackdropFilter(
-                          filter: ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                stops: const [0.0, 0.70, 1.0],
-                                colors: [
-                                  theme.bg.withValues(alpha: theme.isPaper ? 0.85 : 0.68),
-                                  theme.bg.withValues(alpha: theme.isPaper ? 0.72 : 0.52),
-                                  theme.bg.withValues(alpha: 0.0),
-                                ],
-                              ),
-                            ),
+                    ? DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            stops: const [0.0, 0.55, 1.0],
+                            colors: [
+                              theme.bg.withValues(alpha: theme.isPaper ? 0.92 : 0.88),
+                              theme.bg.withValues(alpha: theme.isPaper ? 0.62 : 0.54),
+                              theme.bg.withValues(alpha: 0.0),
+                            ],
                           ),
                         ),
                       )

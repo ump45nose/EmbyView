@@ -2,366 +2,471 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shared/playback_rules.dart';
+import 'package:moonfin/embyview/ui/components/components.dart';
 import 'package:moonfin/embyview/ui/detail/ev_theme_capsule.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
-/// Reusable full-bleed first-screen hero shared by the home page and zone pages.
-/// Height is strictly `100vh - peek` so the first content row peeks at the bottom.
+/// Full-bleed first-screen hero shared by the home page and zone pages.
+///
+/// Follows the "first row drives hero" model (no carousel, no pagination dots):
+/// displays [active] (or [previewCard] while hovering/focusing a lower shelf
+/// card) with a non-clipping title logo, metadata row, 2-line overview,
+/// shared [resumeCaption] line, and [EvMediaActions] (`▶ ↺ ⓘ ♥ ⬇`).
 class EvHero extends StatefulWidget {
   const EvHero({
     super.key,
-    required this.recommendations,
+    this.active,
+    this.recommendations = const [],
     this.previewCard,
-    this.defaultReasonLabel = '今日推荐',
+    this.isFavorite,
     this.onDetail,
     this.onPlay,
+    this.onRestart,
     this.onToggleFavorite,
-    this.onActiveChanged,
-    this.enableAutoRotate = true,
-    this.pauseAutoRotate,
+    this.onDownload,
+    this.onOpenRail,
+    this.onDownToLead,
+    this.enableAnimations = true,
     this.playFocusNode,
   });
 
+  /// Currently active hero recommendation (driven by the first shelf row).
+  final HomeRecommendation? active;
+
+  /// Fallback list when [active] is omitted (uses `.firstOrNull`).
   final List<HomeRecommendation> recommendations;
+
+  /// Temporary preview card when hovering/focusing a card in a lower shelf.
   final MediaCard? previewCard;
-  final String defaultReasonLabel;
+
+  /// Optional optimistic favorite override for the displayed item.
+  final bool? isFavorite;
+
   final VoidCallback? onDetail;
   final void Function(HomeRecommendation recommendation, Rect? origin)? onPlay;
-  final VoidCallback? onToggleFavorite;
-  final ValueChanged<HomeRecommendation>? onActiveChanged;
-  final bool enableAutoRotate;
-  final ValueListenable<bool>? pauseAutoRotate;
+  final void Function(HomeRecommendation recommendation, Rect? origin)? onRestart;
+  final void Function(HomeRecommendation recommendation, bool favorite)? onToggleFavorite;
+  final ValueChanged<HomeRecommendation>? onDownload;
+
+  /// Called when pressing Left on `▶` to expand the left navigation rail.
+  final VoidCallback? onOpenRail;
+
+  /// Called when pressing Down from the hero actions to enter the first row.
+  final VoidCallback? onDownToLead;
+
+  final bool enableAnimations;
   final FocusNode? playFocusNode;
 
   @override
   State<EvHero> createState() => _EvHeroState();
 }
 
-class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
-  late final AnimationController _cycleController;
-  int _activeIndex = 0;
+class _EvHeroState extends State<EvHero> {
   String? _failedLogoKey;
-  bool _disableAnimations = false;
-  bool _billboardHovered = false;
+  bool _longPressHandled = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _cycleController = AnimationController(vsync: this, duration: EvDurations.heroCycle)
-      ..addStatusListener(_onCycleStatus);
-    widget.pauseAutoRotate?.addListener(_onPauseChanged);
-    _syncRotation();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _disableAnimations = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    _syncRotation();
+  HomeRecommendation? get _displayed {
+    final preview = widget.previewCard;
+    if (preview != null) {
+      return HomeRecommendation(
+        card: preview,
+        reason: RecommendationReason.daily,
+      );
+    }
+    return widget.active ?? widget.recommendations.firstOrNull;
   }
 
   @override
   void didUpdateWidget(EvHero oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.pauseAutoRotate != widget.pauseAutoRotate) {
-      oldWidget.pauseAutoRotate?.removeListener(_onPauseChanged);
-      widget.pauseAutoRotate?.addListener(_onPauseChanged);
-    }
-    final oldRecs = oldWidget.recommendations, newRecs = widget.recommendations;
-    final oldActiveRec = (_activeIndex >= 0 && _activeIndex < oldRecs.length)
-        ? oldRecs[_activeIndex]
-        : null;
-    var activeChanged = false;
-    var restartRotation = false;
-    if (newRecs.isEmpty) {
-      _activeIndex = 0;
-    } else {
-      final preservedIdx = oldActiveRec == null
-          ? -1
-          : newRecs.indexWhere((r) => r.card.id == oldActiveRec.card.id);
-      if (preservedIdx >= 0) {
-        _activeIndex = preservedIdx;
-        if (stageArtworkKey(oldActiveRec!.card.art.stage) !=
-            stageArtworkKey(newRecs[preservedIdx].card.art.stage)) {
-          activeChanged = true;
-        }
-      } else {
-        _activeIndex = 0;
-        _failedLogoKey = null;
-        activeChanged = true;
-        restartRotation = true;
-      }
-    }
-    if (activeChanged && newRecs.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && widget.recommendations.isNotEmpty) {
-          widget.onActiveChanged?.call(
-            widget.recommendations[_activeIndex.clamp(0, widget.recommendations.length - 1)],
-          );
-        }
-      });
-    }
-    if (oldWidget.previewCard?.id != widget.previewCard?.id) _failedLogoKey = null;
-    _syncRotation(restart: restartRotation || (oldWidget.previewCard != null && widget.previewCard == null));
-  }
-
-  bool get _isPaused => (widget.pauseAutoRotate?.value ?? false) || _billboardHovered;
-
-  bool get _shouldRotate =>
-      widget.enableAutoRotate &&
-      !_isPaused &&
-      !_disableAnimations &&
-      widget.recommendations.length > 1 &&
-      widget.previewCard == null;
-
-  void _setBillboardHovered(bool hovered) {
-    if (_billboardHovered == hovered) return;
-    setState(() => _billboardHovered = hovered);
-    _syncRotation(restart: false);
-  }
-
-  void _onPauseChanged() {
-    if (!mounted) return;
-    setState(() {});
-    _syncRotation(restart: false);
-  }
-
-  void _syncRotation({bool restart = false}) {
-    if (_shouldRotate) {
-      if (restart) {
-        _cycleController.forward(from: 0.0);
-      } else if (!_cycleController.isAnimating) {
-        if (_cycleController.value >= 1.0) {
-          _cycleController.forward(from: 0.0);
-        } else {
-          _cycleController.forward();
-        }
-      }
-    } else if (_cycleController.isAnimating) {
-      _cycleController.stop();
-    }
-  }
-
-  void _onCycleStatus(AnimationStatus status) {
-    if (status != AnimationStatus.completed || !mounted || !_shouldRotate) return;
-    final next = (_activeIndex + 1) % widget.recommendations.length;
-    setState(() { _activeIndex = next; _failedLogoKey = null; });
-    widget.onActiveChanged?.call(widget.recommendations[next]);
-    _cycleController.forward(from: 0.0);
-  }
-
-  void _selectIndex(int index) {
-    if (index < 0 || index >= widget.recommendations.length) return;
-    if (_activeIndex != index) {
-      setState(() { _activeIndex = index; _failedLogoKey = null; });
-      widget.onActiveChanged?.call(widget.recommendations[index]);
-    }
-    if (_shouldRotate) _cycleController.forward(from: 0.0);
-  }
-
-  HomeRecommendation? get _displayed {
-    final preview = widget.previewCard;
-    if (preview != null) {
-      for (final r in widget.recommendations) {
-        if (r.card.id == preview.id) return r;
-      }
-      return HomeRecommendation(card: preview, reason: RecommendationReason.daily);
-    }
-    if (widget.recommendations.isEmpty) return null;
-    return widget.recommendations[_activeIndex.clamp(0, widget.recommendations.length - 1)];
+    final oldId = (oldWidget.previewCard ??
+            oldWidget.active?.card ??
+            oldWidget.recommendations.firstOrNull?.card)
+        ?.id;
+    final newId = _displayed?.card.id;
+    if (oldId != newId) _failedLogoKey = null;
   }
 
   void _handlePlay(HomeRecommendation rec, BuildContext btnContext) {
     final box = btnContext.findRenderObject() as RenderBox?;
-    final origin = box != null && box.hasSize ? (box.localToGlobal(Offset.zero) & box.size) : null;
-    if (widget.onPlay != null) { widget.onPlay!(rec, origin); return; }
+    final origin = box != null && box.hasSize
+        ? (box.localToGlobal(Offset.zero) & box.size)
+        : null;
+    if (widget.onPlay != null) {
+      widget.onPlay!(rec, origin);
+      return;
+    }
     final target = rec.resume?.target ?? PlayTarget(itemId: rec.card.id);
     unawaited(EvPlayer.open(context, target, origin: origin, art: rec.card.art));
   }
 
+  void _handleRestart(HomeRecommendation rec, BuildContext btnContext) {
+    final box = btnContext.findRenderObject() as RenderBox?;
+    final origin = box != null && box.hasSize
+        ? (box.localToGlobal(Offset.zero) & box.size)
+        : null;
+    if (widget.onRestart != null) {
+      widget.onRestart!(rec, origin);
+      return;
+    }
+    final base = rec.resume?.target;
+    final target = PlayTarget(
+      itemId: base?.itemId ?? rec.card.id,
+      startAt: Duration.zero,
+      seriesId: base?.seriesId ?? rec.card.seriesId,
+      seasonId: base?.seasonId ?? rec.card.seasonId,
+      episodeNumber: base?.episodeNumber ?? rec.card.episodeNumber,
+    );
+    unawaited(EvPlayer.open(context, target, origin: origin, art: rec.card.art));
+  }
+
   void _handleDetail(HomeRecommendation rec) {
-    if (widget.onDetail != null) { widget.onDetail!(); return; }
+    if (widget.onDetail != null) {
+      widget.onDetail!();
+      return;
+    }
     EvScope.maybeOf(context)?.shell.openCard(rec.card);
   }
 
-  @override
-  void dispose() {
-    widget.pauseAutoRotate?.removeListener(_onPauseChanged);
-    _cycleController.dispose();
-    super.dispose();
+  bool _isOkKey(LogicalKeyboardKey key) =>
+      key == LogicalKeyboardKey.enter ||
+      key == LogicalKeyboardKey.numpadEnter ||
+      key == LogicalKeyboardKey.select ||
+      key == LogicalKeyboardKey.gameButtonA;
+
+  KeyEventResult _handleHeroKey(FocusNode _, KeyEvent event) {
+    final key = event.logicalKey;
+    if (event is KeyUpEvent && _isOkKey(key)) {
+      _longPressHandled = false;
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyRepeatEvent && _isOkKey(key)) {
+      if (!_longPressHandled) {
+        _longPressHandled = true;
+        final rec = _displayed;
+        if (rec != null) _handleDetail(rec);
+      }
+      return KeyEventResult.handled;
+    }
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (key == LogicalKeyboardKey.arrowDown && widget.onDownToLead != null) {
+      widget.onDownToLead!();
+      return KeyEventResult.handled;
+    }
+    // Keep ← / → strictly inside the action row (EvMediaActions already handles
+    // internal movement and ← at ▶; consume any unhandled → at the end).
+    if (key == LogicalKeyboardKey.arrowRight) {
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   @override
   Widget build(BuildContext context) {
     final scale = EvScale.of(context);
+    final isBig = scale.isBig;
     final displayed = _displayed;
+    final heroHeight = math.max(0.0, scale.vh(100) - scale.peek);
+
     return SizedBox(
       key: const Key('ev_hero'),
-      height: math.max(0.0, scale.vh(100) - scale.peek),
+      height: heroHeight,
       width: double.infinity,
       child: EvOnImage(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final maxW = constraints.maxWidth > 0 ? constraints.maxWidth : scale.size.width;
-            final bbW = math.min(math.min(scale.rem(46.0), maxW * 0.52), math.max(0.0, maxW - scale.gutter * 2));
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                if (displayed != null)
-                  Positioned(
-                    left: scale.gutter, bottom: scale.rem(2.25), width: bbW,
-                    child: MouseRegion(
-                      key: const Key('ev_hero_billboard_hover'),
-                      onEnter: (_) => _setBillboardHovered(true),
-                      onExit: (_) => _setBillboardHovered(false),
-                      child: AnimatedSwitcher(
-                        duration: EvDurations.heroSwap, switchInCurve: EvCurves.out, switchOutCurve: EvCurves.soft,
-                        layoutBuilder: (cur, prev) => Stack(alignment: Alignment.bottomLeft, children: [...prev, ?cur]),
-                        child: _buildBillboard(context, displayed, scale),
+        child: Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onKeyEvent: _handleHeroKey,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final maxW = constraints.maxWidth > 0
+                  ? constraints.maxWidth
+                  : scale.size.width;
+              final maxH = constraints.maxHeight > 0
+                  ? constraints.maxHeight
+                  : heroHeight;
+              final bbW = math.min(
+                math.min(
+                  scale.rem(isBig ? 32.0 : 46.0),
+                  maxW * (isBig ? 0.62 : 0.52),
+                ),
+                math.max(0.0, maxW - scale.gutter * 2),
+              );
+              final topSafe = scale.rem(isBig ? 1.5 : 2.0);
+              final bottomPad = scale.rem(isBig ? 1.5 : 2.25);
+              final availH = math.max(0.0, maxH - topSafe - bottomPad);
+
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (displayed != null)
+                    Positioned(
+                      left: scale.gutter,
+                      top: topSafe,
+                      bottom: bottomPad,
+                      width: bbW,
+                      child: Align(
+                        alignment: Alignment.bottomLeft,
+                        child: AnimatedSwitcher(
+                          duration: widget.enableAnimations
+                              ? EvDurations.heroSwap
+                              : Duration.zero,
+                          switchInCurve: EvCurves.out,
+                          switchOutCurve: EvCurves.soft,
+                          layoutBuilder: (cur, prev) => Stack(
+                            alignment: Alignment.bottomLeft,
+                            children: [...prev, ?cur],
+                          ),
+                          child: _buildBillboard(
+                            context,
+                            displayed,
+                            scale,
+                            availH: availH,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                Positioned(
-                  right: scale.gutter,
-                  bottom: scale.rem(2.5),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _buildBgmControl(context, scale),
-                      if (widget.recommendations.length > 1) _buildDots(context, scale),
-                    ],
-                  ),
-                ),
-              ],
-            );
-          },
+                  if (!isBig)
+                    Positioned(
+                      right: scale.gutter,
+                      bottom: scale.rem(2.5),
+                      child: _buildBgmControl(context, scale),
+                    ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildBillboard(BuildContext context, HomeRecommendation rec, EvScale scale) {
-    final theme = EvTheme.of(context), card = rec.card;
-    final isPreview = widget.previewCard != null && widget.previewCard!.id == card.id;
+  Widget _buildBillboard(
+    BuildContext context,
+    HomeRecommendation rec,
+    EvScale scale, {
+    required double availH,
+  }) {
+    final theme = EvTheme.of(context);
+    final isBig = scale.isBig;
+    final card = rec.card;
+    final isPreview =
+        widget.previewCard != null && widget.previewCard!.id == card.id;
+    final resLine = resumeCaption(rec.resume);
+
+    // Reserve enough vertical space for meta, overview, resume line, and
+    // actions so the title logo never overflows or clips at the top.
+    final reservedBelowLogo = scale.rem(isBig ? 11.5 : 15.0);
+    final targetLogoH = scale.rem(isBig ? 4.5 : 11.0);
+    final logoMaxH = availH > 0
+        ? math.min(targetLogoH, math.max(scale.rem(2.5), availH - reservedBelowLogo))
+        : targetLogoH;
 
     return Column(
       key: ValueKey<String>('ev_hero_bb_${card.id}_${isPreview ? 'p' : 'r'}'),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildTitleArtwork(theme, scale, card),
-        SizedBox(height: scale.rem(1.25)),
+        _buildTitleArtwork(theme, scale, card, maxH: logoMaxH),
+        SizedBox(height: scale.rem(isBig ? 0.625 : 1.25)),
         _buildMetaLine(theme, scale, card),
         if (card.overview != null && card.overview!.trim().isNotEmpty) ...[
-          SizedBox(height: scale.rem(1.0)),
+          SizedBox(height: scale.rem(isBig ? 0.5 : 1.0)),
           ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: scale.rem(38.0)),
+            constraints: BoxConstraints(
+              maxWidth: scale.rem(isBig ? 28.0 : 38.0),
+            ),
             child: Text(
-              card.overview!.trim(), key: const Key('ev_hero_overview'),
-              maxLines: 2, overflow: TextOverflow.ellipsis,
-              style: theme.bodyStyle(scale.font(1.125), color: theme.ink2, height: 1.62),
+              card.overview!.trim(),
+              key: const Key('ev_hero_overview'),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.bodyStyle(
+                isBig ? scale.fontBody : scale.font(1.125),
+                color: theme.ink2,
+                height: isBig ? 1.45 : 1.62,
+              ),
             ),
           ),
         ],
-        SizedBox(height: scale.rem(1.5)),
-        _buildActions(scale, rec),
+        if (resLine.isNotEmpty) ...[
+          SizedBox(height: scale.rem(isBig ? 0.5 : 0.875)),
+          Text(
+            resLine,
+            key: const Key('ev_hero_resume_line'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme
+                .bodyStyle(
+                  isBig ? scale.fontLabel : scale.font(0.9375),
+                  fontWeight: FontWeight.w600,
+                  color: theme.ink2,
+                )
+                .copyWith(fontFeatures: const [ui.FontFeature.tabularFigures()]),
+          ),
+        ],
+        SizedBox(height: scale.rem(isBig ? 0.875 : 1.5)),
+        _buildActions(context, scale, rec, resLine),
       ],
     );
   }
 
-  Widget _buildTitleArtwork(EvTheme theme, EvScale scale, MediaCard card) {
+  Widget _buildTitleArtwork(
+    EvTheme theme,
+    EvScale scale,
+    MediaCard card, {
+    required double maxH,
+  }) {
+    final isBig = scale.isBig;
     final logo = card.art.logo;
-    final boxH = scale.rem(11.0);
+    final maxW = scale.rem(isBig ? 14.0 : 32.0);
     if (logo == null || _failedLogoKey == logo.cacheKey) {
-      return SizedBox(height: boxH, child: Align(alignment: Alignment.bottomLeft, child: _wordmark(theme, scale, card.title)));
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxH),
+        child: Align(
+          alignment: Alignment.bottomLeft,
+          widthFactor: 1,
+          heightFactor: 1,
+          child: _wordmark(theme, scale, card.title),
+        ),
+      );
     }
-    return SizedBox(
-      height: boxH,
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxW, maxHeight: maxH),
       child: Align(
         alignment: Alignment.bottomLeft,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: scale.rem(32.0), maxHeight: boxH),
-          child: Stack(
-            alignment: Alignment.bottomLeft,
-            children: [
-              ExcludeSemantics(
-                child: IgnorePointer(
-                  child: Transform.translate(
-                    offset: Offset(0, scale.rem(0.35)),
-                    child: ImageFiltered(
-                      imageFilter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                      child: ColorFiltered(
-                        colorFilter: const ColorFilter.mode(Color.fromRGBO(0, 0, 0, 0.40), BlendMode.srcIn),
-                        child: Image(image: logo.image, fit: BoxFit.contain, alignment: Alignment.bottomLeft, gaplessPlayback: true, filterQuality: FilterQuality.low, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+        widthFactor: 1,
+        heightFactor: 1,
+        child: Stack(
+          alignment: Alignment.bottomLeft,
+          children: [
+            ExcludeSemantics(
+              child: IgnorePointer(
+                child: Transform.translate(
+                  offset: Offset(0, scale.rem(0.25)),
+                  child: ImageFiltered(
+                    imageFilter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                    child: ColorFiltered(
+                      colorFilter: const ColorFilter.mode(
+                        Color.fromRGBO(0, 0, 0, 0.40),
+                        BlendMode.srcIn,
+                      ),
+                      child: Image(
+                        image: logo.image,
+                        fit: BoxFit.contain,
+                        alignment: Alignment.bottomLeft,
+                        gaplessPlayback: true,
+                        filterQuality: FilterQuality.low,
+                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
                       ),
                     ),
                   ),
                 ),
               ),
-              Image(
-                key: ValueKey<String>('ev_hero_logo_${logo.cacheKey}'),
-                image: logo.image, fit: BoxFit.contain, alignment: Alignment.bottomLeft,
-                gaplessPlayback: true, filterQuality: FilterQuality.medium,
-                errorBuilder: (_, _, _) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted && _failedLogoKey != logo.cacheKey) setState(() => _failedLogoKey = logo.cacheKey);
-                  });
-                  return _wordmark(theme, scale, card.title);
-                },
-              ),
-            ],
-          ),
+            ),
+            Image(
+              key: ValueKey<String>('ev_hero_logo_${logo.cacheKey}'),
+              image: logo.image,
+              fit: BoxFit.contain,
+              alignment: Alignment.bottomLeft,
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.medium,
+              errorBuilder: (_, _, _) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted && _failedLogoKey != logo.cacheKey) {
+                    setState(() => _failedLogoKey = logo.cacheKey);
+                  }
+                });
+                return _wordmark(theme, scale, card.title);
+              },
+            ),
+          ],
         ),
       ),
     );
   }
 
   Widget _wordmark(EvTheme theme, EvScale scale, String title) => Text(
-    title, key: const Key('ev_hero_wordmark'), maxLines: 2, overflow: TextOverflow.ellipsis,
-    style: theme.displayStyle(scale.rem(theme.isPaper ? 4.5 : 4.75), color: theme.ink, height: theme.isPaper ? 1.12 : 1.06),
+    title,
+    key: const Key('ev_hero_wordmark'),
+    maxLines: 2,
+    overflow: TextOverflow.ellipsis,
+    style: theme.displayStyle(
+      scale.isBig ? scale.rem(2.25) : scale.rem(theme.isPaper ? 4.5 : 4.75),
+      color: theme.ink,
+      height: theme.isPaper ? 1.12 : 1.06,
+    ),
   );
 
   Widget _buildMetaLine(EvTheme theme, EvScale scale, MediaCard card) {
-    final ts = theme.bodyStyle(scale.font(1.0625), fontWeight: FontWeight.w500, color: theme.ink2);
+    final ts = theme.bodyStyle(
+      scale.isBig ? scale.fontBody : scale.font(1.0625),
+      fontWeight: FontWeight.w500,
+      color: theme.ink2,
+    );
     final bits = <Widget>[];
     void add(Widget w) {
-      if (bits.isNotEmpty) bits.add(SizedBox(width: 1, height: scale.rem(0.875), child: ColoredBox(color: theme.fill3)));
+      if (bits.isNotEmpty) {
+        bits.add(
+          SizedBox(
+            width: 1,
+            height: scale.rem(0.875),
+            child: ColoredBox(color: theme.fill3),
+          ),
+        );
+      }
       bits.add(w);
     }
 
     if (card.score != null && card.score! > 0) add(EvScoreBadge(score: card.score!));
     if (card.year != null) add(Text('${card.year}', style: ts));
     if (card.genres.isNotEmpty) add(Text(card.genres.take(2).join(' / '), style: ts));
-    if (card.kind == MediaKind.movie && card.duration != null && card.duration! > Duration.zero) {
+    if (card.kind == MediaKind.movie &&
+        card.duration != null &&
+        card.duration! > Duration.zero) {
       add(Text(_formatDuration(card.duration!), style: ts));
     } else if (card.kind == MediaKind.series && (card.childCount ?? 0) > 0) {
       add(Text('${card.childCount} 季', style: ts));
     } else if (card.kind == MediaKind.collection && (card.childCount ?? 0) > 0) {
       add(Text('${card.childCount} 部', style: ts));
     }
-    if (card.rating != null && card.rating!.trim().isNotEmpty) add(Text(card.rating!.trim(), style: ts));
+    if (card.rating != null && card.rating!.trim().isNotEmpty) {
+      add(Text(card.rating!.trim(), style: ts));
+    }
 
     final badges = _qualityBadges(card.quality);
     return Wrap(
       key: const Key('ev_hero_meta'),
-      spacing: scale.rem(0.875), runSpacing: scale.rem(0.5),
+      spacing: scale.rem(0.875),
+      runSpacing: scale.rem(0.5),
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         ...bits,
         if (badges.isNotEmpty)
-          Wrap(spacing: scale.rem(0.375), runSpacing: scale.rem(0.375), crossAxisAlignment: WrapCrossAlignment.center, children: badges),
+          Wrap(
+            spacing: scale.rem(0.375),
+            runSpacing: scale.rem(0.375),
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: badges,
+          ),
       ],
     );
   }
 
   List<Widget> _qualityBadges(MediaQuality? q) {
     if (q == null) return const [];
-    final res = q.resolution?.trim(), range = q.videoRange?.trim(), audio = q.audioLabel?.trim();
+    final res = q.resolution?.trim(),
+        range = q.videoRange?.trim(),
+        audio = q.audioLabel?.trim();
     return [
-      if (res != null && res.isNotEmpty && res.toLowerCase() != '1080p' && res.toLowerCase() != '720p')
+      if (res != null &&
+          res.isNotEmpty &&
+          res.toLowerCase() != '1080p' &&
+          res.toLowerCase() != '720p')
         EvQualityBadge(label: res),
       if (range != null && range.isNotEmpty)
         EvQualityBadge(
@@ -374,43 +479,35 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
     ];
   }
 
-  Widget _buildActions(EvScale scale, HomeRecommendation rec) {
-    final resume = rec.resume;
-    String primaryLabel = '立即播放';
-    String? secondaryLabel;
-    double? progress;
-    if (resume != null) {
-      final ep = resume.target.episodeNumber ?? rec.card.episodeNumber;
-      primaryLabel = ep != null ? '继续第 $ep 集' : '继续';
-      final total = resume.duration ?? rec.card.duration;
-      if (total != null && total > Duration.zero) {
-        secondaryLabel = '· ${EvCard.formatRemaining(total > resume.position ? total - resume.position : Duration.zero)}';
-      }
-      progress = EvCard.resumeProgress(resume);
-    }
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Builder(
-          builder: (btnCtx) => EvButton.primary(
-            key: const Key('ev_hero_play_btn'), icon: EvIcons.play,
-            focusNode: widget.playFocusNode,
-            label: primaryLabel, secondaryLabel: secondaryLabel, progress: progress,
-            onPressed: () => _handlePlay(rec, btnCtx),
-          ),
-        ),
-        SizedBox(width: scale.rem(0.75)),
-        EvButton.ghost(key: const Key('ev_hero_detail_btn'), label: '详情', glass: true, onPressed: () => _handleDetail(rec)),
-        SizedBox(width: scale.rem(0.75)),
-        EvButton.ghost(
-          key: const Key('ev_hero_favorite_btn'),
-          round: true,
-          glass: true,
-          icon: EvIcons.plus,
-          tooltip: '加入片单',
-          onPressed: () => widget.onToggleFavorite?.call(),
-        ),
-      ],
+  Widget _buildActions(
+    BuildContext context,
+    EvScale scale,
+    HomeRecommendation rec,
+    String resLine,
+  ) {
+    final hasProgress = hasResumeProgress(rec.resume);
+    final rawProgress = EvCard.resumeProgress(rec.resume);
+    final progress = hasProgress ? (rawProgress ?? 0.01).clamp(0.01, 1.0) : 0.0;
+    final fav = widget.isFavorite ?? (rec.card.favorite == true);
+
+    return Builder(
+      builder: (btnCtx) => EvMediaActions(
+        key: const Key('ev_hero_actions'),
+        progress: progress,
+        playTooltip: resLine.isNotEmpty ? resLine : (hasProgress ? '继续播放' : '播放'),
+        playFocusNode: widget.playFocusNode,
+        playButtonKey: const Key('ev_hero_play_btn'),
+        onImage: true,
+        isFavorite: fav,
+        showDownload: true,
+        onPlay: () => _handlePlay(rec, btnCtx),
+        onRestart: hasProgress ? () => _handleRestart(rec, btnCtx) : null,
+        onInfo: () => _handleDetail(rec),
+        onToggleFavorite: (next) => widget.onToggleFavorite?.call(rec, next),
+        onStartDownload: widget.onDownload != null ? () => widget.onDownload!(rec) : null,
+        onLeftAtStart: widget.onOpenRail ??
+            () => EvScope.maybeOf(context)?.shell.navLogic?.expandRail(),
+      ),
     );
   }
 
@@ -423,83 +520,16 @@ class _EvHeroState extends State<EvHero> with SingleTickerProviderStateMixin {
         if (!immersion.isBrowseBgmPlaying) return const SizedBox.shrink();
         final title = immersion.activeThemeLabel ?? '背景音乐';
         final label = immersion.activeThemeIsPreset ? '背景音乐' : '主题曲';
-        return Padding(
-          padding: EdgeInsets.only(right: widget.recommendations.length > 1 ? scale.rem(0.625) : 0),
-          child: EvThemeCapsule(
-            key: const Key('ev_hero_bgm_capsule'),
-            label: label,
-            title: title,
-            snapshot: immersion.snapshot,
-            enableAnimations: widget.enableAutoRotate,
-            onToggleMute: () => unawaited(immersion.setThemeMuted(!immersion.snapshot.themeMuted)),
-          ),
+        return EvThemeCapsule(
+          key: const Key('ev_hero_bgm_capsule'),
+          label: label,
+          title: title,
+          snapshot: immersion.snapshot,
+          enableAnimations: widget.enableAnimations,
+          onToggleMute: () =>
+              unawaited(immersion.setThemeMuted(!immersion.snapshot.themeMuted)),
         );
       },
-    );
-  }
-
-  Widget _buildDots(BuildContext context, EvScale scale) {
-    final theme = EvTheme.of(context), n = widget.recommendations.length, active = _activeIndex.clamp(0, n - 1);
-    final showProgress = widget.enableAutoRotate && !_disableAnimations && widget.previewCard == null;
-    final showPaused = showProgress && _isPaused;
-    return EvGlass(
-      key: const Key('ev_hero_dots'),
-      borderRadius: BorderRadius.circular(999),
-      padding: EdgeInsets.symmetric(horizontal: scale.rem(0.625)),
-      child: SizedBox(
-        height: scale.rem(2.5),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < n; i++) ...[
-              Semantics(
-                button: true, selected: i == active, label: '第 ${i + 1} 部推荐',
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: GestureDetector(
-                    key: Key('ev_hero_dot_$i'), behavior: HitTestBehavior.opaque, onTap: () => _selectIndex(i),
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(horizontal: scale.rem(0.3125)),
-                      child: SizedBox(
-                        height: scale.rem(2.5),
-                        child: Center(
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 550), curve: EvCurves.spring,
-                            width: scale.rem(i == active ? 2.25 : 0.5), height: scale.rem(0.5),
-                            decoration: BoxDecoration(color: theme.fill3, borderRadius: BorderRadius.circular(999)),
-                            clipBehavior: Clip.antiAlias,
-                            child: i == active
-                                ? AnimatedBuilder(
-                                    animation: widget.pauseAutoRotate == null
-                                        ? _cycleController
-                                        : Listenable.merge([_cycleController, widget.pauseAutoRotate!]),
-                                    builder: (_, _) => Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: FractionallySizedBox(
-                                        widthFactor: (showProgress ? _cycleController.value : 1.0).clamp(0.0, 1.0),
-                                        heightFactor: 1.0,
-                                        child: ColoredBox(color: theme.ink),
-                                      ),
-                                    ),
-                                  )
-                                : const SizedBox.shrink(),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              if (i == active && showPaused)
-                Padding(
-                  key: const Key('ev_hero_dots_paused'),
-                  padding: EdgeInsets.symmetric(horizontal: scale.rem(0.125)),
-                  child: EvIcon(EvIcons.pause, size: scale.rem(0.75), color: theme.ink2),
-                ),
-            ],
-          ],
-        ),
-      ),
     );
   }
 
