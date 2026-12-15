@@ -109,7 +109,7 @@ class PhoneDownloadGroup {
   String? get posterPath => seriesPosterPath ?? entries.first.posterPath;
 }
 
-/// W5.2 API: use current (injected for Android embyview phone), listen with
+/// Use current (injected for Android phone, Mac and Windows), listen with
 /// ChangeNotifier, read usedBytes/limitBytes/categoryBytes, active/completed,
 /// offline/pendingSyncCount, statusFor(itemId), removeWatchedHours/wifiOnly.
 /// Actions: download(PlayTarget), enqueueWhenWifi(PlayTarget), pause/resume/
@@ -128,12 +128,14 @@ class DownloadsLogic extends ChangeNotifier
     required this.sync,
     required this.isAnime,
     this.canDownload,
+    this.supportsWifiOnly = true,
     this.removeWatched,
     @visibleForTesting this.readNativeResumeData,
     PhoneNetworkMonitor? network,
   }) : network = network ?? ConnectivityPhoneNetworkMonitor.shared;
 
   static DownloadsLogic? current;
+  final bool supportsWifiOnly;
   final MediaServerClient client;
   final PhoneOfflineRepository repository;
   final DownloadService service;
@@ -186,9 +188,20 @@ class DownloadsLogic extends ChangeNotifier
   int get limitBytes => limitMb * 1024 * 1024;
   int get removeWatchedHours =>
       prefs.get(UserPreferences.downloadRemoveWatchedAfterHours);
-  bool get wifiOnly => prefs.get(UserPreferences.downloadWifiOnly);
+  bool get wifiOnly =>
+      supportsWifiOnly && prefs.get(UserPreferences.downloadWifiOnly);
 
   Future<void> start() async {
+    // Desktop opts into the agreed rules once. Preserve explicit unlimited /
+    // disabled values and leave the phone's existing preferences untouched.
+    if (!supportsWifiOnly) {
+      if (!prefs.containsPreference(UserPreferences.downloadStorageLimitMb)) {
+        await prefs.set(UserPreferences.downloadStorageLimitMb, 40 * 1024);
+      }
+      if (!prefs.containsPreference(UserPreferences.downloadRemoveWatchedAfterHours)) {
+        await prefs.setRemoveWatchedAfterHours(24);
+      }
+    }
     transfer.refreshNetworkPolicy = () async {
       final kind = await network.currentNetwork();
       if (_closed || _closing) return;
@@ -249,7 +262,8 @@ class DownloadsLogic extends ChangeNotifier
       ..clear()
       ..addAll(activeIds);
     for (final id in activeIds) {
-      final needsWifi = wifiOnly || service.phoneWifiRequired.contains(id);
+      final needsWifi = wifiOnly ||
+          supportsWifiOnly && service.phoneWifiRequired.contains(id);
       final blocked = offline || needsWifi && _kind != PhoneNetworkKind.wifi;
       transfer.setWifiPolicy(id, needsWifi: needsWifi, blocked: blocked);
       service.setPhoneNetworkBlocked(id, blocked);
@@ -413,7 +427,7 @@ class DownloadsLogic extends ChangeNotifier
       ? DownloadCategory.movie
       : DownloadCategory.series;
   bool _waitForWifi(Map<String, dynamic> raw) =>
-      (wifiOnly || raw[_wifiKey] == true) && _kind != PhoneNetworkKind.wifi;
+      (wifiOnly || supportsWifiOnly && raw[_wifiKey] == true) && _kind != PhoneNetworkKind.wifi;
   DateTime? _deleteAt(DownloadedItem row) {
     if (removeWatchedHours < 0 ||
         !row.progressSynced ||
@@ -466,7 +480,7 @@ class DownloadsLogic extends ChangeNotifier
     if (!const {'Movie', 'Episode'}.contains(raw['Type'])) return '只能下载影片或单集';
     service.phoneWifiRequired.remove(target.itemId);
     raw[_queueKey] = true;
-    raw[_wifiKey] = forceWifi;
+    raw[_wifiKey] = supportsWifiOnly && forceWifi;
     raw[evDownloadMediaSourceKey] = target.mediaSourceId;
     var anime = isAnime(raw);
     if (anime == null) {
@@ -524,10 +538,12 @@ class DownloadsLogic extends ChangeNotifier
           continue;
         if (raw[_pausedKey] == true || _waitForWifi(raw)) continue;
         service.phoneWifiRequired.remove(row.itemId);
-        if (raw[_wifiKey] == true) service.phoneWifiRequired.add(row.itemId);
+        if (supportsWifiOnly && raw[_wifiKey] == true) {
+          service.phoneWifiRequired.add(row.itemId);
+        }
         transfer.setWifiPolicy(
           row.itemId,
-          needsWifi: wifiOnly || raw[_wifiKey] == true,
+          needsWifi: wifiOnly || supportsWifiOnly && raw[_wifiKey] == true,
           blocked: false,
         );
         final job = _run(row, raw);

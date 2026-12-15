@@ -40,12 +40,18 @@ class EmbyViewServices {
   /// Per-account foreign language learning & vocabulary service.
   final EmbyViewLearning? learning;
   final EmbyViewPlayerOpener? openPlayer;
+
   /// Device recognizer remains available while signed out.
   final VoiceInput? voice;
+
   /// Single account-scoped inactivity timer.
   final IdleService? idle;
+
   /// Platform host capabilities (launcher identity, gamepad state, graceful exit).
   final EmbyViewHost? host;
+
+  /// Platform capability; TV hides all download actions, even in desktop size.
+  bool get supportsDownloads => host?.snapshot.supportsDownloads ?? true;
 
   bool get signedIn => sessionId != null && data != null;
 }

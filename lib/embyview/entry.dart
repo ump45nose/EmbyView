@@ -28,8 +28,8 @@ import '../data/services/download_service.dart';
 import '../data/services/sync_service.dart';
 import '../data/services/remove_watched_service.dart';
 import 'downloads/download_source.dart';
+import 'downloads/download_platform.dart';
 import 'downloads/phone_transfer_hook.dart';
-import 'downloads/scoped_offline_repository.dart';
 import 'logic/downloads/downloads_logic.dart';
 import 'playback/phone_local_playback.dart';
 import '../playback/aether_backend.dart';
@@ -2631,6 +2631,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
   } else if (tv) {
     host = const _StaticEmbyViewHost(
       EmbyViewHostSnapshot(
+        supportsDownloads: false,
         exitsToLauncher: false,
         gamepadPrimary: false,
       ),
@@ -2711,8 +2712,21 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
       final wakelock = PlaybackWakelockBinding();
       final settings = preferences.current;
       final subtitleMemory = SubtitleSelectionMemory(profileScopeId: profileId);
-      final phoneRepo = phone && PlatformDetection.isAndroid
-          ? (SyncService.phoneRepositoryFor(client) ?? PhoneOfflineRepository(dependencies<OfflineDatabase>(), sessions.activeServerId!, userId: sessions.activeUserId!))
+      final downloadPlatform = DownloadPlatform.resolve(
+        isAndroid: PlatformDetection.isAndroid,
+        isPhone: phone,
+        isTv: tv,
+        isMacOS: PlatformDetection.isMacOS,
+        isWindows: isWindows,
+      );
+      final phoneRepo = downloadPlatform.supportsDownloads &&
+              dependencies.isRegistered<DownloadService>()
+          ? downloadPlatform.repository(
+              dependencies<OfflineDatabase>(),
+              sessions.activeServerId!,
+              sessions.activeUserId!,
+              phoneRepository: SyncService.phoneRepositoryFor(client),
+            )
           : null;
       DownloadsLogic? downloads;
       final playback = MoonfinPlaybackAdapter(
@@ -2759,11 +2773,18 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
           subtitles: subtitles,
           isAnime: data.isAnimePlaybackItem,
         );
-        service.installPhoneTransfer(phoneRepo, transfer);
+        service.installPhoneTransfer(
+          phoneRepo, transfer,
+          supportsWifiOnly: downloadPlatform.supportsWifiOnly,
+          storage: downloadPlatform == DownloadPlatform.desktop
+              ? DesktopDownloadStorage()
+              : null,
+        );
         downloads = DownloadsLogic(
           client: client, repository: phoneRepo, service: service, transfer: transfer,
           prefs: dependencies<UserPreferences>(), sync: dependencies<SyncService>(),
           isAnime: data.isAnimePlaybackItem, canDownload: userCanDownload,
+          supportsWifiOnly: downloadPlatform.supportsWifiOnly,
           removeWatched: dependencies<RemoveWatchedService>(),
         );
         SyncService.openPhoneWrites(client, repository: phoneRepo);
