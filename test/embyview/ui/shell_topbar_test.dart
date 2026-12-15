@@ -382,7 +382,7 @@ void main() {
         );
         expect(frostedBar().opacity, 0.0);
 
-        // Scroll down -> frosted bar activates with BackdropFilter.
+        // Scroll down -> full-width top gradient fade activates (no hard-edged BackdropFilter).
         scrollController.jumpTo(200);
         await tester.pumpAndSettle();
         expect(frostedBar().opacity, closeTo(1.0, 0.01));
@@ -390,6 +390,13 @@ void main() {
           find.descendant(
             of: find.byKey(const Key('ev_topbar_frosted_bar')),
             matching: find.byType(BackdropFilter),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('ev_topbar_frosted_bar')),
+            matching: find.byType(DecoratedBox),
           ),
           findsOneWidget,
         );

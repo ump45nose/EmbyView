@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shared/playback_rules.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/shelf/ev_artwork.dart';
 import 'package:moonfin/embyview/ui/shell/ev_scope.dart';
@@ -84,17 +85,10 @@ class EvCard extends StatefulWidget {
     return (resume.position.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0);
   }
 
-  /// Subtitle for a resume card (optional episode prefix + remaining time).
+  /// Subtitle for a resume card using shared [resumeCaption] (`S3 E5 · 剩 N 分钟`).
   static String? resumeSubtitle(ResumeCard? resume) {
-    if (resume == null) return null;
-    final total = resume.duration ?? resume.card.duration;
-    final ep = resume.target.episodeNumber ?? resume.card.episodeNumber;
-    final parts = <String>[
-      if (ep != null) '第 $ep 集',
-      if (total != null && total > Duration.zero)
-        formatRemaining(total > resume.position ? total - resume.position : Duration.zero),
-    ];
-    return parts.isEmpty ? null : parts.join(' · ');
+    final text = resumeCaption(resume);
+    return text.isEmpty ? null : text;
   }
 
   @override
@@ -201,28 +195,28 @@ class _EvCardState extends State<EvCard> {
 
     final labelVisible = isLandscape || widget.alwaysShowLabel || _highlighted;
     final labelOffset = _highlighted
-        ? (theme.isPaper ? Offset(-scale.rem(0.3125), scale.rem(0.125)) : Offset(0, scale.rem(0.375)))
+        ? (theme.isPaper ? Offset(-scale.rem(0.3125), scale.rem(0.125)) : Offset(0, scale.rem(0.25)))
         : Offset.zero;
 
     Widget? titleBlock;
     if (widget.showTitle) {
       Widget label = Padding(
-        padding: EdgeInsets.only(top: scale.rem(0.875)),
+        padding: EdgeInsets.only(top: scale.rem(0.375)),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               widget.card.title, maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: theme.bodyStyle(scale.font(1.0), fontWeight: FontWeight.w600, color: theme.ink).copyWith(
+              style: theme.bodyStyle(scale.font(1.0), fontWeight: FontWeight.w600, color: theme.ink, height: 1.25).copyWith(
                 decoration: theme.isPaper && _highlighted ? TextDecoration.underline : TextDecoration.none,
                 decorationColor: theme.brand, decorationThickness: 2.0,
               ),
             ),
             if (sub.isNotEmpty)
               Padding(
-                padding: EdgeInsets.only(top: scale.rem(0.25)),
-                child: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.bodyStyle(scale.font(0.875), color: theme.ink3)),
+                padding: EdgeInsets.only(top: scale.rem(0.1875)),
+                child: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.bodyStyle(scale.font(0.875), color: theme.ink3, height: 1.25)),
               ),
           ],
         ),

@@ -422,7 +422,7 @@ void main() {
     expect(spans.any((sp) => sp.text == '盗梦' && sp.style?.color == EvTheme.cinema.brand), isTrue);
     expect(find.byType(EvScoreBadge), findsOneWidget);
     expect(find.text('115 直连'), findsNothing);
-    expect(find.text('DOLBY VISION'), findsOneWidget);
+    expect(find.byKey(const Key('ev_spec_badge_dolbyVision')), findsOneWidget);
     expect(find.byKey(const Key('ev_search_group_anime')), findsOneWidget);
     expect(find.byKey(const ValueKey<String>('ev_search_card_anime_m2')), findsOneWidget);
 
@@ -911,36 +911,20 @@ void main() {
       );
       expect(identical(built, sentinel), isTrue);
 
-      final opacityFinder = find.descendant(
-        of: shelfFinder,
-        matching: find.byKey(const ValueKey('ev_shelf_scrollbar_opacity')),
+      expect(
+        find.descendant(
+          of: shelfFinder,
+          matching: find.byKey(const ValueKey('ev_shelf_header_slider')),
+        ),
+        findsOneWidget,
       );
-      expect(opacityFinder, findsOneWidget);
-      expect(tester.widget<AnimatedOpacity>(opacityFinder).opacity, 0.0);
-
-      // Horizontal scroll reveals scrollbar transiently, then fades out after 900ms idle timeout.
-      final horizWidget = tester.widget(horizFinder);
-      final sc = horizWidget is SingleChildScrollView
-          ? horizWidget.controller!
-          : (horizWidget as ListView).controller!;
-      sc.jumpTo(120);
-      await tester.pump();
-      expect(tester.widget<AnimatedOpacity>(opacityFinder).opacity, 1.0);
-      await tester.pump(const Duration(milliseconds: 950));
-      await tester.pumpAndSettle();
-      expect(tester.widget<AnimatedOpacity>(opacityFinder).opacity, 0.0);
-
-      // Mouse hover reveals scrollbar; moving mouse off hides it again.
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: const Offset(-10, -10));
-      addTearDown(mouse.removePointer);
-      await mouse.moveTo(tester.getCenter(shelfFinder));
-      await tester.pumpAndSettle();
-      expect(tester.widget<AnimatedOpacity>(opacityFinder).opacity, 1.0);
-
-      await mouse.moveTo(const Offset(-10, -10));
-      await tester.pumpAndSettle();
-      expect(tester.widget<AnimatedOpacity>(opacityFinder).opacity, 0.0);
+      expect(
+        find.descendant(
+          of: shelfFinder,
+          matching: find.byKey(const ValueKey('ev_shelf_scrollbar_opacity')),
+        ),
+        findsNothing,
+      );
     },
   );
 

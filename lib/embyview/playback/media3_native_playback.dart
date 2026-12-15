@@ -191,6 +191,15 @@ class Media3NativePlayback implements EmbyViewNativePlayback {
   );
 
   @override
+  Future<void> setSubtitleSafeInsets(EdgeInsets insets) =>
+      backend.setSubtitleSafeInsets(
+        left: insets.left,
+        top: insets.top,
+        right: insets.right,
+        bottom: insets.bottom,
+      );
+
+  @override
   Widget videoSurface({Key? key, required VideoZoomMode zoomMode}) =>
       _Media3Surface(key: key, backend: backend, zoomMode: zoomMode);
   @override

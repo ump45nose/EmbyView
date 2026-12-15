@@ -26,18 +26,25 @@ class EvSearchPage extends StatefulWidget {
 class _EvSearchPageState extends State<EvSearchPage> {
   late final _controller = TextEditingController(text: widget.initialQuery ?? '');
   final _inputFocus = FocusNode(debugLabel: 'ev_search_input');
+  final _micFocus = FocusNode(debugLabel: 'ev_search_mic');
   final _scrollController = ScrollController();
 
   EvScope? _scope;
   EmbyViewServices? _boundServices;
   String? _boundSessionId;
   SearchLogic? _logic;
+  VoiceInput? _boundVoice;
+  StreamSubscription<VoiceSnapshot>? _voiceSub;
   late TextEditingValue _lastInput = _controller.value;
   bool get _isComposing => _controller.value.composing.isValid && !_controller.value.composing.isCollapsed;
   int _playSeq = 0;
   bool _inputFocused = false;
+  bool _didRequestInitialFocus = false;
+  bool _voiceListening = false;
+  String _initials = '';
 
-  bool _isQueryMode(SearchState state) => _controller.text.trim().isNotEmpty || state.activeQuery.isNotEmpty;
+  bool _isQueryMode(SearchState state) =>
+      _controller.text.trim().isNotEmpty || _initials.isNotEmpty || state.activeQuery.isNotEmpty;
 
   SearchLogic _createLogic(EmbyViewServices services) =>
       SearchLogic(services: services, zoneId: widget.zoneId, supplementPeople: false);
@@ -49,7 +56,6 @@ class _EvSearchPageState extends State<EvSearchPage> {
     _controller.addListener(_onInputValue);
     _inputFocus.addListener(_onInputFocus);
     _scrollController.addListener(_onScroll);
-    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _inputFocus.requestFocus(); });
   }
 
   @override
@@ -57,9 +63,22 @@ class _EvSearchPageState extends State<EvSearchPage> {
     super.didChangeDependencies();
     final scope = EvScope.of(context), first = _scope == null;
     final switched = _boundSessionId != scope.services.sessionId || !identical(_boundServices, scope.services);
+    final isBig = EvScale.of(context).isBig;
     _scope = scope;
     _boundSessionId = scope.services.sessionId;
     _boundServices = scope.services;
+    _bindVoice(scope.services.voice);
+    if (!_didRequestInitialFocus) {
+      _didRequestInitialFocus = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (isBig) {
+          _micFocus.requestFocus();
+        } else {
+          _inputFocus.requestFocus();
+        }
+      });
+    }
     if (first) {
       _logic = _createLogic(scope.services);
       _syncStageAndChrome(scope);
@@ -72,6 +91,7 @@ class _EvSearchPageState extends State<EvSearchPage> {
       }
     } else if (switched) {
       _playSeq++;
+      _initials = '';
       _logic?.dispose();
       _logic = _createLogic(scope.services);
       _controller.clear();
@@ -100,11 +120,70 @@ class _EvSearchPageState extends State<EvSearchPage> {
 
   @override
   void dispose() {
+    _cancelVoiceIfActive();
+    unawaited(_voiceSub?.cancel());
     _logic?.dispose();
     _inputFocus..removeListener(_onInputFocus)..dispose();
+    _micFocus.dispose();
     _scrollController..removeListener(_onScroll)..dispose();
     _controller..removeListener(_onInputValue)..dispose();
     super.dispose();
+  }
+
+  void _bindVoice(VoiceInput? voice) {
+    if (identical(_boundVoice, voice)) return;
+    _cancelVoiceIfActive(_boundVoice);
+    unawaited(_voiceSub?.cancel());
+    _voiceSub = null;
+    _boundVoice = voice;
+    if (voice != null) {
+      _voiceSub = voice.changes.listen(_onVoiceSnapshot);
+    }
+  }
+
+  void _cancelVoiceIfActive([VoiceInput? target]) {
+    final v = target ?? _boundVoice;
+    if (v != null &&
+        (v.snapshot.phase == VoicePhase.listening ||
+            v.snapshot.phase == VoicePhase.finishing)) {
+      unawaited(v.cancel());
+    }
+    _voiceListening = false;
+  }
+
+  void _onVoiceSnapshot(VoiceSnapshot snap) {
+    if (!mounted) return;
+    final listening =
+        snap.phase == VoicePhase.listening || snap.phase == VoicePhase.finishing;
+    if (_voiceListening != listening) {
+      setState(() => _voiceListening = listening);
+    }
+    final spoken = (snap.finalText ?? snap.partialText).trim();
+    if (spoken.isNotEmpty &&
+        (snap.phase == VoicePhase.listening ||
+            snap.phase == VoicePhase.completed)) {
+      _initials = '';
+      _controller.value = TextEditingValue(
+        text: spoken,
+        selection: TextSelection.collapsed(offset: spoken.length),
+      );
+      _lastInput = _controller.value;
+      if (snap.phase == VoicePhase.completed) {
+        _submitNow(spoken);
+      } else {
+        _onQueryChanged(spoken);
+      }
+    }
+  }
+
+  void _toggleVoice() {
+    final voice = _boundVoice;
+    if (voice == null) return;
+    if (_voiceListening) {
+      unawaited(voice.stop());
+    } else {
+      unawaited(voice.start());
+    }
   }
 
   void _onInputFocus() { if (mounted && _inputFocused != _inputFocus.hasFocus) setState(() => _inputFocused = _inputFocus.hasFocus); }
@@ -128,6 +207,7 @@ class _EvSearchPageState extends State<EvSearchPage> {
 
   void _onQueryChanged(String value) {
     _playSeq++;
+    if (_initials.isNotEmpty) setState(() => _initials = '');
     _logic?.updateInput(value, composing: _isComposing);
   }
 
@@ -136,22 +216,52 @@ class _EvSearchPageState extends State<EvSearchPage> {
     final term = (overrideTerm ?? _controller.text).trim();
     if (term.isEmpty) { _clearQuery(); return; }
     _playSeq++;
+    if (_initials.isNotEmpty) setState(() => _initials = '');
     if (_logic?.state.composing == true) _logic?.updateInput(term, composing: false);
     unawaited(_logic?.submit(term));
   }
 
   void _pickRecentTerm(String term) {
+    _initials = '';
     _controller.value = TextEditingValue(text: term, selection: TextSelection.collapsed(offset: term.length));
     _lastInput = _controller.value;
     _submitNow(term);
+  }
+
+  void _appendInitial(String letter) {
+    _playSeq++;
+    if (_controller.text.isNotEmpty) {
+      _controller.clear();
+      _lastInput = _controller.value;
+    }
+    if (_initials.length >= 8) return;
+    setState(() => _initials = '$_initials$letter');
+    unawaited(_logic?.searchNow(_initials));
+  }
+
+  void _backspaceInitial() {
+    if (_initials.isEmpty) return;
+    _playSeq++;
+    final next = _initials.substring(0, _initials.length - 1);
+    setState(() => _initials = next);
+    if (next.isEmpty) {
+      _logic?.updateInput('', composing: false);
+    } else {
+      unawaited(_logic?.searchNow(next));
+    }
   }
 
   void _clearQuery() {
     _playSeq++;
     _controller.clear();
     _lastInput = _controller.value;
+    if (_initials.isNotEmpty) setState(() => _initials = '');
     _logic?.updateInput('', composing: false);
-    _inputFocus.requestFocus();
+    if (EvScale.of(context).isBig) {
+      _micFocus.requestFocus();
+    } else {
+      _inputFocus.requestFocus();
+    }
   }
 
   void _openCard(MediaCard card) {
@@ -199,6 +309,8 @@ class _EvSearchPageState extends State<EvSearchPage> {
             key: const Key('ev_search_scroller'), controller: _scrollController, padding: EdgeInsets.only(top: s.rem(7.0), bottom: s.rem(6.0)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Padding(padding: EdgeInsets.symmetric(horizontal: s.gutter), child: _buildSearchField(t, s)),
+              if (s.isBig)
+                Padding(padding: EdgeInsets.symmetric(horizontal: s.gutter), child: _buildInitialsKeyboard(t, s)),
               _isQueryMode(state) ? _buildResults(t, s, state) : _buildLanding(t, s, state),
             ]),
           ),
@@ -208,7 +320,8 @@ class _EvSearchPageState extends State<EvSearchPage> {
   }
 
   Widget _buildSearchField(EvTheme t, EvScale s) {
-    final hasText = _controller.text.isNotEmpty;
+    final hasText = _controller.text.isNotEmpty || _initials.isNotEmpty;
+    final showKbdHint = !s.isBig && !s.isPhone;
     return Center(child: ConstrainedBox(constraints: BoxConstraints(maxWidth: s.rem(46.0)), child: GestureDetector(
       behavior: HitTestBehavior.opaque, onTap: _inputFocus.requestFocus,
       child: EvGlass(
@@ -218,7 +331,7 @@ class _EvSearchPageState extends State<EvSearchPage> {
           EvIcon(EvIcons.search, size: s.rem(1.5), color: t.ink.withValues(alpha: 0.65)),
           SizedBox(width: s.rem(1.0)),
           Expanded(child: Stack(alignment: Alignment.centerLeft, children: [
-            if (!hasText) IgnorePointer(child: Text('电影、剧集、番剧、演员', maxLines: 1, overflow: TextOverflow.ellipsis,
+            if (_controller.text.isEmpty) IgnorePointer(child: Text('电影、剧集、番剧、演员', maxLines: 1, overflow: TextOverflow.ellipsis,
               style: t.bodyStyle(s.font(1.5), fontWeight: FontWeight.w500, color: t.ink3))),
             Focus(
               canRequestFocus: false,
@@ -229,7 +342,7 @@ class _EvSearchPageState extends State<EvSearchPage> {
                 value: _controller.value,
               ),
               child: EditableText(
-                key: const Key('ev_search_input'), controller: _controller, focusNode: _inputFocus, autofocus: true,
+                key: const Key('ev_search_input'), controller: _controller, focusNode: _inputFocus, autofocus: !s.isBig,
                 maxLines: 1, textInputAction: TextInputAction.search, onChanged: _onQueryChanged, onSubmitted: (_) => _submitNow(),
                 style: t.bodyStyle(s.font(1.5), fontWeight: FontWeight.w500, color: t.ink),
                 cursorColor: t.isPaper ? t.brand : t.ink, backgroundCursorColor: t.ink4,
@@ -244,14 +357,170 @@ class _EvSearchPageState extends State<EvSearchPage> {
                 decoration: BoxDecoration(shape: BoxShape.circle, color: hi ? t.fill2 : const Color(0x00000000)),
                 alignment: Alignment.center, child: EvIcon(EvIcons.x, size: s.rem(1.0), color: hi ? t.ink : t.ink2))),
           ],
-          SizedBox(width: s.rem(0.75)),
-          _EvSearchAction(key: const Key('ev_search_palette_kbd'), label: '命令面板', onTap: widget.onOpenPalette, builder: (_, hi, _, _) =>
-            AnimatedContainer(duration: EvDurations.fast, curve: EvCurves.soft, padding: EdgeInsets.symmetric(horizontal: s.rem(0.5), vertical: s.rem(0.2)),
-              decoration: BoxDecoration(color: hi ? t.fill2 : const Color(0x00000000), borderRadius: BorderRadius.circular(s.rem(0.375)), border: Border.all(color: hi ? t.ink3 : t.fill3)),
-              child: Text('⌘ K 命令', maxLines: 1, softWrap: false, style: t.bodyStyle(s.font(0.8125), color: hi ? t.ink : t.ink3)))),
+          if (showKbdHint) ...[
+            SizedBox(width: s.rem(0.75)),
+            _EvSearchAction(key: const Key('ev_search_palette_kbd'), label: '命令面板', onTap: widget.onOpenPalette, builder: (_, hi, _, _) =>
+              AnimatedContainer(duration: EvDurations.fast, curve: EvCurves.soft, padding: EdgeInsets.symmetric(horizontal: s.rem(0.5), vertical: s.rem(0.2)),
+                decoration: BoxDecoration(color: hi ? t.fill2 : const Color(0x00000000), borderRadius: BorderRadius.circular(s.rem(0.375)), border: Border.all(color: hi ? t.ink3 : t.fill3)),
+                child: Text('⌘ K 命令', maxLines: 1, softWrap: false, style: t.bodyStyle(s.font(0.8125), color: hi ? t.ink : t.ink3)))),
+          ],
+          if (s.isBig) ...[
+            SizedBox(width: s.rem(0.75)),
+            _EvSearchAction(
+              key: const Key('ev_search_mic'),
+              focusNode: _micFocus,
+              label: _voiceListening ? '停止语音搜索' : '语音搜索',
+              onTap: _toggleVoice,
+              builder: (_, hi, focused, pressed) {
+                final active = focused || _voiceListening;
+                final bg = active
+                    ? (t.isPaper ? const Color(0xFF141413) : const Color(0xFFF5F5F7))
+                    : (hi ? t.fill3 : t.fill2);
+                final fg = active
+                    ? (t.isPaper ? const Color(0xFFFAF9F5) : const Color(0xFF0B0B0D))
+                    : t.ink;
+                final ringColor = t.isPaper
+                    ? const Color.fromRGBO(20, 20, 19, 0.16)
+                    : const Color.fromRGBO(255, 255, 255, 0.30);
+                return AnimatedScale(
+                  scale: pressed ? 0.95 : (focused ? 1.08 : 1.0),
+                  duration: EvDurations.normal,
+                  curve: EvCurves.spring,
+                  child: AnimatedContainer(
+                    duration: EvDurations.fast,
+                    curve: EvCurves.soft,
+                    width: s.rem(2.5),
+                    height: s.rem(2.5),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: bg,
+                      boxShadow: focused
+                          ? [BoxShadow(color: ringColor, spreadRadius: s.rem(0.25))]
+                          : null,
+                    ),
+                    alignment: Alignment.center,
+                    child: EvIcon(EvIcons.mic, size: s.rem(1.125), color: fg),
+                  ),
+                );
+              },
+            ),
+          ],
         ])),
       ),
     )));
+  }
+
+  Widget _buildInitialsKeyboard(EvTheme t, EvScale s) {
+    const row1 = 'ABCDEFGHIJKLMN';
+    const row2 = 'OPQRSTUVWXYZ';
+    final gap = s.rem(0.25);
+    Widget buildKey(String letter) => Expanded(
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: gap / 2),
+        child: _EvSearchAction(
+          key: Key('ev_search_key_$letter'),
+          label: letter,
+          onTap: () => _appendInitial(letter),
+          builder: (_, hi, focused, pressed) => AnimatedScale(
+            scale: pressed ? 0.94 : 1.0,
+            duration: EvDurations.fast,
+            curve: EvCurves.spring,
+            child: AnimatedContainer(
+              duration: EvDurations.fast,
+              curve: EvCurves.soft,
+              height: s.rem(2.25),
+              decoration: BoxDecoration(
+                color: (hi || focused) ? t.indBg : const Color(0x00000000),
+                borderRadius: BorderRadius.circular(s.rem(0.625)),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                letter,
+                maxLines: 1,
+                softWrap: false,
+                style: t.bodyStyle(
+                  s.font(0.875),
+                  fontWeight: FontWeight.w600,
+                  color: (hi || focused) ? t.indFg : t.ink2,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return Center(
+      child: ConstrainedBox(
+        key: const Key('ev_search_soft_keyboard'),
+        constraints: BoxConstraints(maxWidth: s.rem(48.0)),
+        child: Padding(
+          padding: EdgeInsets.only(top: s.rem(1.0)),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ConstrainedBox(
+                constraints: BoxConstraints(minHeight: s.rem(1.5)),
+                child: Center(
+                  child: Text(
+                    _initials,
+                    key: const Key('ev_search_initials_display'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.bodyStyle(
+                      s.font(1.25),
+                      fontWeight: FontWeight.w700,
+                      color: t.ink,
+                    ).copyWith(letterSpacing: s.rem(0.4)),
+                  ),
+                ),
+              ),
+              SizedBox(height: gap),
+              Row(children: [for (var i = 0; i < row1.length; i++) buildKey(row1[i])]),
+              SizedBox(height: gap),
+              Row(
+                children: [
+                  for (var i = 0; i < row2.length; i++) buildKey(row2[i]),
+                  Expanded(
+                    flex: 2,
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: gap / 2),
+                      child: _EvSearchAction(
+                        key: const Key('ev_search_key_bksp'),
+                        label: '删一个',
+                        onTap: _backspaceInitial,
+                        builder: (_, hi, focused, pressed) => AnimatedScale(
+                          scale: pressed ? 0.94 : 1.0,
+                          duration: EvDurations.fast,
+                          curve: EvCurves.spring,
+                          child: AnimatedContainer(
+                            duration: EvDurations.fast,
+                            curve: EvCurves.soft,
+                            height: s.rem(2.25),
+                            decoration: BoxDecoration(
+                              color: (hi || focused) ? t.indBg : const Color(0x00000000),
+                              borderRadius: BorderRadius.circular(s.rem(0.625)),
+                            ),
+                            alignment: Alignment.center,
+                            child: CustomPaint(
+                              size: Size.square(s.rem(1.25)),
+                              painter: _EvBackspaceIconPainter(
+                                color: (hi || focused) ? t.indFg : t.ink2,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildLanding(EvTheme t, EvScale s, SearchState state) {
@@ -268,7 +537,7 @@ class _EvSearchPageState extends State<EvSearchPage> {
       else SizedBox(height: s.rem(2.5)),
       for (final sh in landing.shelves.where((sh) => sh.items.isNotEmpty))
         EvShelf(key: ValueKey<String>('ev_search_landing_shelf_${sh.id}'), title: sh.title,
-          badge: sh.total != null ? '${sh.total}' : null, items: sh.items, onCardTap: _openCard, onCardPlay: _playCard),
+          items: sh.items, onCardTap: _openCard, onCardPlay: _playCard),
     ]);
   }
 
@@ -306,7 +575,7 @@ class _EvSearchPageState extends State<EvSearchPage> {
             onPlay: (origin) => unawaited(_playBestMatch(res.bestMatch!, origin: origin)), onOpenDetail: () => _openCard(res.bestMatch!)),
         ],
         for (final g in groups) ...[
-          _heading(t, s, g.name, count: g.total),
+          _heading(t, s, g.name),
           _buildGroupGrid(s, g),
           if (g.items.length < g.total && g.nextOffset != null)
             Padding(padding: EdgeInsets.only(top: s.rem(1.5)), child: Align(alignment: Alignment.centerLeft, child: EvButton.ghost(
@@ -318,19 +587,15 @@ class _EvSearchPageState extends State<EvSearchPage> {
     );
   }
 
-  Widget _heading(EvTheme t, EvScale s, String title, {int? count}) => Padding(
+  Widget _heading(EvTheme t, EvScale s, String title) => Padding(
     padding: EdgeInsets.only(top: s.rem(2.5), bottom: s.rem(1.0)),
-    child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-      Text(title, style: t.shelfStyle(s.font(1.5))),
-      if (count != null) ...[
-        SizedBox(width: s.rem(0.75)),
-        Text('$count', style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w500, color: t.ink3).copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
-      ],
-    ]),
+    child: Text(title, style: t.shelfStyle(s.font(1.5))),
   );
 
   Widget _buildGroupGrid(EvScale s, SearchGroup group) {
-    final gap = s.rem(1.25), runGap = s.rem(1.75), minW = s.rem(10.5);
+    final gap = s.cardGap;
+    final runGap = s.isBig ? s.rem(1.25) : s.rem(1.75);
+    final minW = s.isBig ? s.wallMinTileWidth : s.rem(10.5);
     return LayoutBuilder(key: Key('ev_search_group_${group.libraryId}'), builder: (_, c) {
       final avail = c.maxWidth > 0 ? c.maxWidth : s.size.width - s.gutter * 2;
       final cols = math.max(1, ((avail + gap) / (minW + gap)).floor());
@@ -359,7 +624,8 @@ class _EvSearchPageState extends State<EvSearchPage> {
 }
 
 class _EvSearchAction extends StatefulWidget {
-  const _EvSearchAction({super.key, required this.label, required this.onTap, required this.builder});
+  const _EvSearchAction({super.key, this.focusNode, required this.label, required this.onTap, required this.builder});
+  final FocusNode? focusNode;
   final String label; final VoidCallback? onTap;
   final Widget Function(BuildContext context, bool highlighted, bool focused, bool pressed) builder;
   @override State<_EvSearchAction> createState() => _EvSearchActionState();
@@ -370,7 +636,7 @@ class _EvSearchActionState extends State<_EvSearchAction> {
   bool get _enabled => widget.onTap != null;
   @override
   Widget build(BuildContext context) => Semantics(button: true, enabled: _enabled, focused: _focused, label: widget.label,
-    child: Focus(canRequestFocus: _enabled, onFocusChange: (v) => setState(() => _focused = v),
+    child: Focus(focusNode: widget.focusNode, canRequestFocus: _enabled, onFocusChange: (v) => setState(() => _focused = v),
       onKeyEvent: (_, e) { if (!_enabled || !evIsActivateKey(e)) return KeyEventResult.ignored; widget.onTap!(); return KeyEventResult.handled; },
       child: MouseRegion(cursor: _enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
         onEnter: (_) => setState(() => _hovered = true), onExit: (_) => setState(() { _hovered = false; _pressed = false; }),
@@ -379,4 +645,34 @@ class _EvSearchActionState extends State<_EvSearchAction> {
           onTapUp: _enabled ? (_) => setState(() => _pressed = false) : null,
           onTapCancel: _enabled ? () => setState(() => _pressed = false) : null,
           child: widget.builder(context, _enabled && (_hovered || _focused), _focused, _pressed)))));
+}
+
+class _EvBackspaceIconPainter extends CustomPainter {
+  const _EvBackspaceIconPainter({required this.color});
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sx = size.width / 24.0;
+    final sy = size.height / 24.0;
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.75 * ((sx + sy) / 2)
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final outline = Path()
+      ..moveTo(9 * sx, 5.5 * sy)
+      ..lineTo(20 * sx, 5.5 * sy)
+      ..lineTo(20 * sx, 18.5 * sy)
+      ..lineTo(9 * sx, 18.5 * sy)
+      ..lineTo(3.5 * sx, 12 * sy)
+      ..close();
+    canvas.drawPath(outline, paint);
+    canvas.drawLine(Offset(11.6 * sx, 9.6 * sy), Offset(16.4 * sx, 14.4 * sy), paint);
+    canvas.drawLine(Offset(16.4 * sx, 9.6 * sy), Offset(11.6 * sx, 14.4 * sy), paint);
+  }
+
+  @override
+  bool shouldRepaint(_EvBackspaceIconPainter oldDelegate) => oldDelegate.color != color;
 }

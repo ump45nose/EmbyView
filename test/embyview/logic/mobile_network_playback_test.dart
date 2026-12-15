@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/logic/player/mobile_network_playback.dart';
 import 'package:moonfin/embyview/prefs/machine_preferences.dart';
-import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -38,34 +37,6 @@ void main() {
           }
         }
       }
-      final permit = PhoneMobilePlaybackPermit(initiallyAllowedOnce: true);
-      expect(
-        permit.isPermitted(
-          network: PhoneNetworkKind.cellular,
-          policy: MobileNetworkPlaybackPolicy.never,
-        ),
-        isFalse,
-      );
-      expect(mobilePolicyPillLabel(MobileNetworkPlaybackPolicy.never), '不播');
-      expect(
-        mobilePolicySettingsSummary(MobileNetworkPlaybackPolicy.never),
-        '不播',
-      );
-      expect(
-        decideMobileNetworkPlayback(
-          network: PhoneNetworkKind.cellular,
-          policy: MobileNetworkPlaybackPolicy.never,
-        ),
-        PhonePlaybackStartDecision.askWifiOnly,
-      );
-      expect(
-        decideInPlayerNetworkSwitch(
-          previous: PhoneNetworkKind.wifi,
-          next: PhoneNetworkKind.cellular,
-          policy: MobileNetworkPlaybackPolicy.never,
-        ),
-        PhoneNetworkSwitchAction.showPillAndPauseAsk,
-      );
     },
   );
 

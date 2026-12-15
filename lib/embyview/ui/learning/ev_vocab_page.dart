@@ -28,6 +28,7 @@ class EvVocabPage extends StatefulWidget {
     this.onJumpToClip,
     this.onExportFile,
     this.preferences,
+    this.returnFocusNode,
   });
 
   final EmbyViewLearning? learning;
@@ -43,6 +44,9 @@ class EvVocabPage extends StatefulWidget {
     required String content,
   })? onExportFile;
 
+  /// Focus target restored when the in-player overlay closes.
+  final FocusNode? returnFocusNode;
+
   @override
   State<EvVocabPage> createState() => _EvVocabPageState();
 }
@@ -51,6 +55,18 @@ class _EvVocabPageState extends State<EvVocabPage> {
   final _scrollCtrl = ScrollController();
   final _searchCtrl = TextEditingController();
   final _searchFocus = FocusNode(debugLabel: 'ev_vocab_search');
+  final _backToPlayerFocus = FocusNode(debugLabel: 'ev_vocab_back_to_player');
+  final Map<String, FocusNode> _deleteFocusNodes = {};
+
+  FocusNode _deleteFocusFor(String id) => _deleteFocusNodes.putIfAbsent(
+    id,
+    () => FocusNode(debugLabel: 'ev_vocab_delete_$id'),
+  );
+
+  void _cancelDeleteConfirm() {
+    if (_confirmDeleteId == null) return;
+    setState(() => _confirmDeleteId = null);
+  }
 
   _VocabFilter _filter = _VocabFilter.all;
   _VocabSort _sort = _VocabSort.recent;
@@ -207,6 +223,11 @@ class _EvVocabPageState extends State<EvVocabPage> {
     _scrollCtrl.dispose();
     _searchCtrl.dispose();
     _searchFocus.dispose();
+    _backToPlayerFocus.dispose();
+    for (final node in _deleteFocusNodes.values) {
+      node.dispose();
+    }
+    _deleteFocusNodes.clear();
     super.dispose();
   }
 
@@ -281,9 +302,11 @@ class _EvVocabPageState extends State<EvVocabPage> {
             },
           });
 
-        final topContentPad = widget.inPlayer ? s.rem(5.75) : s.rem(6.25);
+        final topContentPad = widget.inPlayer
+            ? s.rem(5.75)
+            : (s.isBig ? s.rem(3.5) : s.rem(6.25));
 
-        return Stack(
+        final content = Stack(
           key: const Key('ev_vocab_page'),
           fit: StackFit.expand,
           children: [
@@ -295,7 +318,9 @@ class _EvVocabPageState extends State<EvVocabPage> {
                     ? (constraints.maxWidth - maxInnerW) / 2
                     : s.gutter;
                 final innerWidth = constraints.maxWidth - horizontalPad * 2;
-                final twoCols = innerWidth >= 760;
+                final twoCols = s.isBig
+                    ? innerWidth >= s.rem(52.0)
+                    : innerWidth >= 760;
                 final rowCount = twoCols
                     ? (filtered.length + 1) ~/ 2
                     : filtered.length;
@@ -456,6 +481,19 @@ class _EvVocabPageState extends State<EvVocabPage> {
               ),
           ],
         );
+
+        if (widget.inPlayer) {
+          return EvFocusFence(
+            onDismiss: widget.onBackToPlayer,
+            returnFocusNode: widget.returnFocusNode,
+            debugLabel: 'ev_player_vocab_fence',
+            child: content,
+          );
+        }
+        return FocusTraversalGroup(
+          policy: EvSpatialTraversalPolicy(),
+          child: content,
+        );
       },
     );
   }
@@ -464,9 +502,16 @@ class _EvVocabPageState extends State<EvVocabPage> {
     final noBlur = widget.inPlayer && s.isBig;
     final bar = Container(
       height: s.rem(4.5),
-      padding: EdgeInsets.fromLTRB(s.rem(5.75), 0, s.gutter, 0),
+      padding: EdgeInsets.fromLTRB(
+        s.isBig ? s.gutter : s.rem(5.75),
+        0,
+        s.gutter,
+        0,
+      ),
       decoration: BoxDecoration(
-        color: noBlur ? const Color(0xF5141418) : null,
+        color: noBlur
+            ? (t.isPaper ? const Color(0xF5FAF9F5) : const Color(0xF5141418))
+            : null,
         gradient: noBlur
             ? null
             : LinearGradient(
@@ -485,6 +530,7 @@ class _EvVocabPageState extends State<EvVocabPage> {
         children: [
           EvButton.ghost(
             key: const Key('ev_player_vocab_back'),
+            focusNode: _backToPlayerFocus,
             small: true,
             glass: !noBlur,
             icon: EvIcons.left,
@@ -538,17 +584,7 @@ class _EvVocabPageState extends State<EvVocabPage> {
       spacing: s.rem(1.0),
       runSpacing: s.rem(0.75),
       children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('生词本', style: t.displayStyle(s.font(2.25))),
-            SizedBox(height: s.rem(0.3)),
-            Text(
-              '共 $total 条记录 · 待复习 $review · 已掌握 $mastered',
-              style: t.bodyStyle(s.font(0.9375), color: t.ink3),
-            ),
-          ],
-        ),
+        Text('生词本', style: t.displayStyle(s.font(2.25))),
         Row(
           mainAxisSize: MainAxisSize.min,
           spacing: s.rem(0.5),
@@ -585,70 +621,55 @@ class _EvVocabPageState extends State<EvVocabPage> {
     Map<String, ({String title, int count})> films,
     Map<ExamTag, int> tagCounts,
   ) {
-    Widget filmChip(
+    Widget chipItem(
       String keyId,
       String label,
       int count,
       bool active,
       VoidCallback onTap,
-    ) {
-      final fg = active ? t.indFg : t.ink2;
-      return EvInteractive(
-        key: Key(keyId),
-        selected: active,
-        label: '$label $count',
-        onTap: onTap,
-        builder: (_, hovered, focused) => AnimatedContainer(
-          duration: EvDurations.fast,
-          curve: EvCurves.soft,
-          height: s.rem(2.0),
-          padding: EdgeInsets.symmetric(horizontal: s.rem(0.8125)),
-          decoration: BoxDecoration(
-            color: active
-                ? t.indBg
-                : (hovered
-                      ? t.fill2
-                      : (t.isPaper ? const Color(0xFFFFFFFF) : t.fill)),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color: focused ? t.focusColor : (active ? t.indBg : t.line),
-              width: focused ? 1.5 : 1.0,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: s.rem(0.35),
-            children: [
-              ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: s.rem(12.0)),
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.bodyStyle(
-                    s.font(0.8125),
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                    color: hovered && !active ? t.ink : fg,
-                  ),
-                ),
-              ),
-              Text(
-                '$count',
-                style: t
-                    .bodyStyle(
-                      s.font(0.8125),
-                      fontWeight: FontWeight.w500,
-                      color: fg.withValues(alpha: fg.a * 0.62),
-                    )
-                    .copyWith(
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-              ),
-            ],
-          ),
+    ) => EvChip(
+      key: Key(keyId),
+      label: label,
+      count: count,
+      selected: active,
+      onPressed: onTap,
+    );
+
+    final sortControl = EvSegmentedControl<_VocabSort>(
+      value: _sort,
+      onChanged: (v) => setState(() => _sort = v),
+      options: const [
+        EvSegmentOption(
+          key: Key('ev_vocab_sort_recent'),
+          value: _VocabSort.recent,
+          label: '收藏时间',
         ),
-      );
-    }
+        EvSegmentOption(
+          key: Key('ev_vocab_sort_frequency'),
+          value: _VocabSort.frequency,
+          label: '词频（常见优先）',
+        ),
+      ],
+    );
+
+    final tagChips = <Widget>[
+      if (tagCounts.isNotEmpty)
+        chipItem(
+          'ev_vocab_tag_all',
+          '全部词表',
+          total,
+          _tagFilter == null,
+          () => setState(() => _tagFilter = null),
+        ),
+      for (final entry in tagCounts.entries)
+        chipItem(
+          'ev_vocab_tag_${entry.key.name}',
+          entry.key.label,
+          entry.value,
+          _tagFilter == entry.key,
+          () => setState(() => _tagFilter = entry.key),
+        ),
+    ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -706,62 +727,47 @@ class _EvVocabPageState extends State<EvVocabPage> {
             ),
           ],
         ),
-        SizedBox(height: s.rem(0.875)),
-        Row(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  spacing: s.rem(0.45),
-                  children: [
-                    if (tagCounts.isNotEmpty)
-                      filmChip(
-                        'ev_vocab_tag_all',
-                        '全部词表',
-                        total,
-                        _tagFilter == null,
-                        () => setState(() => _tagFilter = null),
-                      ),
-                    for (final entry in tagCounts.entries)
-                      filmChip(
-                        'ev_vocab_tag_${entry.key.name}',
-                        entry.key.label,
-                        entry.value,
-                        _tagFilter == entry.key,
-                        () => setState(() => _tagFilter = entry.key),
-                      ),
-                  ],
+        if (total > 0) ...[
+          SizedBox(height: s.rem(0.875)),
+          if (s.isBig)
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: s.rem(0.75),
+              runSpacing: s.rem(0.625),
+              children: [
+                if (tagChips.isNotEmpty)
+                  Wrap(
+                    spacing: s.rem(0.45),
+                    runSpacing: s.rem(0.45),
+                    children: tagChips,
+                  ),
+                sortControl,
+              ],
+            )
+          else
+            Row(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      spacing: s.rem(0.45),
+                      children: tagChips,
+                    ),
+                  ),
                 ),
-              ),
-            ),
-            SizedBox(width: s.rem(0.75)),
-            EvSegmentedControl<_VocabSort>(
-              value: _sort,
-              onChanged: (v) => setState(() => _sort = v),
-              options: const [
-                EvSegmentOption(
-                  key: Key('ev_vocab_sort_recent'),
-                  value: _VocabSort.recent,
-                  label: '收藏时间',
-                ),
-                EvSegmentOption(
-                  key: Key('ev_vocab_sort_frequency'),
-                  value: _VocabSort.frequency,
-                  label: '词频（常见优先）',
-                ),
+                SizedBox(width: s.rem(0.75)),
+                sortControl,
               ],
             ),
-          ],
-        ),
-        if (films.length > 1) ...[
-          SizedBox(height: s.rem(0.875)),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
+          if (films.length > 1) ...[
+            SizedBox(height: s.rem(0.875)),
+            Wrap(
               spacing: s.rem(0.45),
+              runSpacing: s.rem(0.45),
               children: [
-                filmChip(
+                chipItem(
                   'ev_vocab_film_all',
                   '全部影片',
                   total,
@@ -769,7 +775,7 @@ class _EvVocabPageState extends State<EvVocabPage> {
                   () => setState(() => _selectedFilmId = null),
                 ),
                 for (final entry in films.entries)
-                  filmChip(
+                  chipItem(
                     'ev_vocab_film_${entry.key}',
                     entry.value.title,
                     entry.value.count,
@@ -778,7 +784,7 @@ class _EvVocabPageState extends State<EvVocabPage> {
                   ),
               ],
             ),
-          ),
+          ],
         ],
       ],
     );
@@ -885,28 +891,33 @@ class _EvVocabPageState extends State<EvVocabPage> {
               ),
               SizedBox(width: s.rem(0.35)),
               if (confirmingDelete)
-                EvInlineConfirm(
-                  key: Key('ev_vocab_confirm_${e.id}'),
-                  confirmKey: Key('ev_vocab_delete_confirm_${e.id}'),
-                  cancelKey: Key('ev_vocab_delete_cancel_${e.id}'),
-                  onConfirm: () {
-                    if (service == null) return;
-                    unawaited(() async {
-                      try {
-                        await service.removeVocab(e.id);
-                        if (mounted && _confirmDeleteId == e.id) {
-                          setState(() => _confirmDeleteId = null);
+                EvFocusFence(
+                  onDismiss: _cancelDeleteConfirm,
+                  returnFocusNode: _deleteFocusFor(e.id),
+                  debugLabel: 'ev_vocab_delete_fence_${e.id}',
+                  child: EvInlineConfirm(
+                    key: Key('ev_vocab_confirm_${e.id}'),
+                    confirmKey: Key('ev_vocab_delete_confirm_${e.id}'),
+                    cancelKey: Key('ev_vocab_delete_cancel_${e.id}'),
+                    onConfirm: () {
+                      if (service == null) return;
+                      unawaited(() async {
+                        try {
+                          await service.removeVocab(e.id);
+                          if (mounted && _confirmDeleteId == e.id) {
+                            setState(() => _confirmDeleteId = null);
+                          }
+                        } catch (error) {
+                          _showNotice(
+                            error is EmbyViewFailure
+                                ? error.reason
+                                : '生词本操作失败，请重试。',
+                          );
                         }
-                      } catch (error) {
-                        _showNotice(
-                          error is EmbyViewFailure
-                              ? error.reason
-                              : '生词本操作失败，请重试。',
-                        );
-                      }
-                    }());
-                  },
-                  onCancel: () => setState(() => _confirmDeleteId = null),
+                      }());
+                    },
+                    onCancel: _cancelDeleteConfirm,
+                  ),
                 )
               else ...[
                 EvButton.ghost(
@@ -937,53 +948,74 @@ class _EvVocabPageState extends State<EvVocabPage> {
                       );
                     }
                   },
-                  builder: (_, hovered, focused) => AnimatedContainer(
-                    duration: EvDurations.fast,
-                    padding: EdgeInsets.symmetric(
-                      horizontal: s.rem(0.625),
-                      vertical: s.rem(0.28),
-                    ),
-                    decoration: BoxDecoration(
-                      color: e.mastered
-                          ? t.indBg
-                          : (hovered
-                                ? t.fill2
-                                : (t.isPaper
-                                      ? const Color(0xFFFFFFFF)
-                                      : t.fill)),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: focused
-                            ? t.focusColor
-                            : (e.mastered ? t.indBg : t.line),
-                        width: focused ? 1.5 : 1.0,
+                  builder: (ctx, hovered, focused) {
+                    final showFocus =
+                        focused && EvFocusModality.isKeyboardMode(ctx);
+                    final focusColors = evComponentFocusColors(t);
+                    final bg = showFocus
+                        ? focusColors.bg
+                        : e.mastered
+                        ? t.indBg
+                        : (hovered
+                              ? t.fill2
+                              : (t.isPaper
+                                    ? const Color(0xFFFFFFFF)
+                                    : t.fill));
+                    final fg = showFocus
+                        ? focusColors.fg
+                        : (e.mastered ? t.indFg : t.ink3);
+                    return AnimatedContainer(
+                      duration: EvDurations.fast,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: s.rem(0.625),
+                        vertical: s.rem(0.28),
                       ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: s.rem(0.25),
-                      children: [
-                        if (e.mastered)
-                          EvIcon(
-                            EvIcons.check,
-                            size: s.rem(0.75),
-                            color: t.indFg,
+                      decoration: BoxDecoration(
+                        color: bg,
+                        borderRadius: BorderRadius.circular(999),
+                        border: showFocus
+                            ? null
+                            : Border.all(
+                                color: e.mastered ? t.indBg : t.line,
+                                width: 1.0,
+                              ),
+                        boxShadow: showFocus
+                            ? [
+                                BoxShadow(
+                                  color: focusColors.halo,
+                                  spreadRadius: s.rem(0.2),
+                                  blurRadius: 0,
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: s.rem(0.25),
+                        children: [
+                          if (e.mastered)
+                            EvIcon(
+                              EvIcons.check,
+                              size: s.rem(0.75),
+                              color: fg,
+                            ),
+                          Text(
+                            e.mastered ? '已掌握' : '待复习',
+                            style: t.bodyStyle(
+                              s.font(0.8125),
+                              fontWeight: FontWeight.w600,
+                              color: fg,
+                            ),
                           ),
-                        Text(
-                          e.mastered ? '已掌握' : '待复习',
-                          style: t.bodyStyle(
-                            s.font(0.8125),
-                            fontWeight: FontWeight.w600,
-                            color: e.mastered ? t.indFg : t.ink3,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
                 SizedBox(width: s.rem(0.35)),
                 EvButton.ghost(
                   key: Key('ev_vocab_delete_${e.id}'),
+                  focusNode: _deleteFocusFor(e.id),
                   small: true,
                   round: true,
                   glass: !(widget.inPlayer && s.isBig),

@@ -24,12 +24,51 @@ typedef _Syscall = int Function(
 typedef _ErrnoNative = Pointer<Int32> Function();
 typedef _Errno = Pointer<Int32> Function();
 
-/// Publish a closed, verified phone draft in one exclusive rename. Unlike
+typedef _MoveFileNative = Int32 Function(
+  Pointer<Utf16>,
+  Pointer<Utf16>,
+  Uint32,
+);
+typedef _MoveFile = int Function(Pointer<Utf16>, Pointer<Utf16>, int);
+typedef _LastErrorNative = Uint32 Function();
+typedef _LastError = int Function();
+
+/// Publish a closed, verified download draft in one exclusive rename. Unlike
 /// exists()+rename(), this cannot replace a late native worker's output.
 /// No copy or ordinary rename fallback: unsupported filesystems keep the draft.
 bool publishVerifiedDownload(File draft, File target, int expectedBytes) {
   if (expectedBytes <= 0 || draft.lengthSync() != expectedBytes) {
     throw const HttpException('Invalid completed download length');
+  }
+  if (Platform.isWindows) {
+    final kernel = DynamicLibrary.open('kernel32.dll');
+    final from = draft.absolute.path.toNativeUtf16();
+    final to = target.absolute.path.toNativeUtf16();
+    try {
+      // No REPLACE_EXISTING or COPY_ALLOWED: keep publication exclusive and
+      // atomic on the destination volume, like renamex_np / renameat2.
+      final moved = kernel.lookupFunction<_MoveFileNative, _MoveFile>(
+        'MoveFileExW',
+      )(from, to, 0);
+      if (moved != 0) return true;
+      final error = kernel.lookupFunction<_LastErrorNative, _LastError>(
+        'GetLastError',
+      )();
+      if (error == 80 || error == 183) {
+        if (target.lengthSync() != expectedBytes) {
+          throw const HttpException('Existing download length mismatch');
+        }
+        return false;
+      }
+      throw FileSystemException(
+        'Cannot publish complete download',
+        target.path,
+        OSError('Exclusive move failed', error),
+      );
+    } finally {
+      calloc.free(from);
+      calloc.free(to);
+    }
   }
   final from = draft.path.toNativeUtf8(), to = target.path.toNativeUtf8();
   try {
@@ -62,7 +101,7 @@ bool publishVerifiedDownload(File draft, File target, int expectedBytes) {
         1,
       ); // AT_FDCWD, RENAME_NOREPLACE
     } else {
-      throw UnsupportedError('Exclusive phone download publication platform');
+      throw UnsupportedError('Exclusive download publication platform');
     }
     if (result == 0) return true;
     final errno = libc

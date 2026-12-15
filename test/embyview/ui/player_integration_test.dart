@@ -36,6 +36,7 @@ class _FakeArt implements ArtworkRef {
 }
 
 class _TestSession implements PlaybackSession {
+  @override Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {}
   int skipIntroCalls = 0;
 
   @override

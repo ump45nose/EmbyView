@@ -299,6 +299,7 @@ class _EvPersonPageState extends State<EvPersonPage> {
             ? '${years.first}'
             : '${years.reduce(math.min)}–${years.reduce(math.max)}');
 
+    final isBig = s.isBig;
     final portRadius = BorderRadius.circular(s.rem(t.isPaper ? 0.5 : 1.25));
     final portShadows = t.isPaper
         ? [BoxShadow(offset: Offset(s.rem(0.625), s.rem(0.625)), color: const Color(0xFFD97757))]
@@ -306,7 +307,7 @@ class _EvPersonPageState extends State<EvPersonPage> {
 
     final portrait = Container(
       key: const Key('ev_person_portrait'),
-      width: s.rem(17),
+      width: s.rem(isBig ? 9.0 : 17.0),
       decoration: BoxDecoration(
         color: t.fill2,
         borderRadius: portRadius,
@@ -331,7 +332,7 @@ class _EvPersonPageState extends State<EvPersonPage> {
                       if (mounted && !_portraitFailed) setState(() => _portraitFailed = true);
                     });
                     return Center(
-                      child: Text(initial, style: t.displayStyle(s.rem(6), color: t.ink3)),
+                      child: Text(initial, style: t.displayStyle(s.font(isBig ? 3.5 : 6.0), color: t.ink3)),
                     );
                   },
                 )
@@ -339,7 +340,7 @@ class _EvPersonPageState extends State<EvPersonPage> {
                   child: Text(
                     initial,
                     key: const Key('ev_person_portrait_fallback'),
-                    style: t.displayStyle(s.rem(6), color: t.ink3),
+                    style: t.displayStyle(s.font(isBig ? 3.5 : 6.0), color: t.ink3),
                   ),
                 ),
         ),
@@ -352,7 +353,7 @@ class _EvPersonPageState extends State<EvPersonPage> {
       children: [
         Text(
           value,
-          style: t.displayStyle(s.rem(2), color: t.ink, height: 1.1).copyWith(
+          style: t.displayStyle(s.font(isBig ? 1.5 : 2.0), color: t.ink, height: 1.1).copyWith(
             fontWeight: t.isPaper ? FontWeight.w500 : FontWeight.w700,
             fontFeatures: const [FontFeature.tabularFigures()],
           ),
@@ -362,17 +363,17 @@ class _EvPersonPageState extends State<EvPersonPage> {
     );
 
     return ConstrainedBox(
-      constraints: BoxConstraints(minHeight: math.max(0.0, s.vh(68))),
+      constraints: BoxConstraints(minHeight: isBig ? 0.0 : math.max(0.0, s.vh(68))),
       child: Padding(
         key: const Key('ev_person_header'),
-        padding: EdgeInsets.fromLTRB(s.gutter, s.rem(8.5), s.gutter, s.rem(2.5)),
+        padding: EdgeInsets.fromLTRB(s.gutter, s.rem(isBig ? 3.0 : 8.5), s.gutter, s.rem(2.5)),
         child: Align(
           alignment: Alignment.bottomLeft,
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
+            crossAxisAlignment: isBig ? CrossAxisAlignment.center : CrossAxisAlignment.end,
             children: [
               portrait,
-              SizedBox(width: s.rem(3.5)),
+              SizedBox(width: s.rem(isBig ? 2.5 : 3.5)),
               Expanded(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(maxWidth: s.rem(50)),
@@ -397,7 +398,7 @@ class _EvPersonPageState extends State<EvPersonPage> {
                           key: const Key('ev_person_name'),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: t.displayStyle(s.rem(4.5), color: t.ink, height: 1.05),
+                          style: t.displayStyle(s.font(isBig ? 2.5 : 4.5), color: t.ink, height: 1.05),
                         ),
                         if (facts.isNotEmpty) ...[
                           SizedBox(height: s.rem(1)),
@@ -409,7 +410,7 @@ class _EvPersonPageState extends State<EvPersonPage> {
                             children: [
                               for (var i = 0; i < facts.length; i++) ...[
                                 if (i > 0) SizedBox(width: 1, height: s.rem(0.875), child: ColoredBox(color: t.fill3)),
-                                Text(facts[i], style: t.bodyStyle(s.font(1.0625), color: t.ink2)),
+                                Text(facts[i], style: t.bodyStyle(isBig ? s.fontBody : s.font(1.0625), color: t.ink2)),
                               ],
                             ],
                           ),
@@ -513,19 +514,7 @@ class _EvPersonPageState extends State<EvPersonPage> {
               spacing: s.rem(1),
               runSpacing: s.rem(0.75),
               children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Text('在你的片库里', style: t.shelfStyle(s.font(1.5))),
-                    SizedBox(width: s.rem(0.75)),
-                    Text(
-                      '${works.length} 部',
-                      style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w500, color: t.ink3),
-                    ),
-                  ],
-                ),
+                Text('在你的片库里', style: t.shelfStyle(s.font(1.5))),
                 Wrap(
                   spacing: s.rem(1),
                   runSpacing: s.rem(0.5),
@@ -539,7 +528,6 @@ class _EvPersonPageState extends State<EvPersonPage> {
                         EvSettingsChip(
                           key: const Key('ev_person_filter_all'),
                           label: '全部',
-                          count: works.length,
                           selected: state.filter == 'all',
                           onTap: () => _logic?.setFilter('all'),
                         ),
@@ -548,7 +536,6 @@ class _EvPersonPageState extends State<EvPersonPage> {
                             EvSettingsChip(
                               key: Key('ev_person_filter_${k.name}'),
                               label: personRoleFilterLabel(k),
-                              count: works.where((w) => w.hasRole(k)).length,
                               selected: state.filter == k.name,
                               onTap: () => _logic?.setFilter(k.name),
                             ),
@@ -556,7 +543,6 @@ class _EvPersonPageState extends State<EvPersonPage> {
                           EvSettingsChip(
                             key: const Key('ev_person_filter_tv'),
                             label: '剧集',
-                            count: works.where((w) => w.card.kind == MediaKind.series).length,
                             selected: state.filter == 'tv',
                             onTap: () => _logic?.setFilter('tv'),
                           ),
@@ -599,7 +585,9 @@ class _EvPersonPageState extends State<EvPersonPage> {
               child: LayoutBuilder(
                 builder: (_, constraints) {
                   final avail = constraints.maxWidth > 0 ? constraints.maxWidth : (s.size.width - s.gutter * 2);
-                  final gap = s.rem(1.25), runGap = s.rem(1.75), minW = s.rem(10.5);
+                  final gap = s.isBig ? s.rem(1.0) : s.rem(1.25);
+                  final runGap = s.isBig ? s.rem(1.25) : s.rem(1.75);
+                  final minW = s.isBig ? s.wallMinTileWidth : s.rem(10.5);
                   final cols = math.max(1, ((avail + gap) / (minW + gap)).floor());
                   final cardW = math.max(1.0, (avail - (cols - 1) * gap) / cols);
                   return Wrap(

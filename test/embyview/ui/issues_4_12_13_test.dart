@@ -323,7 +323,8 @@ void main() {
     expect(find.byKey(const Key('ev_collection_status_pill')), findsOneWidget);
     expect(find.byKey(const Key('ev_collection_status_thumb')), findsNothing);
     expect(find.text('看过 1 / 3 部'), findsOneWidget);
-    expect(find.text('接着看第 2 部'), findsOneWidget);
+    final colPlayBtn = tester.widget<EvPlayButton>(find.byKey(const Key('ev_collection_play_btn')));
+    expect(colPlayBtn.tooltip, contains('接着看第 2 部'));
     expect(find.byKey(const Key('ev_collection_grid')), findsOneWidget);
     expect(find.byKey(const Key('ev_collection_horizontal_track')), findsNothing);
 

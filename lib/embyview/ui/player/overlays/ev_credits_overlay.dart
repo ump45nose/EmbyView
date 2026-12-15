@@ -17,6 +17,7 @@ class EvCreditsVideoFrame extends StatelessWidget {
     required this.creditsActive,
     required this.panelOpen,
     this.sheetOpen = false,
+    this.transparent = false,
     required this.child,
     this.videoAspectRatio = 16 / 9,
     this.onTapMiniVideo,
@@ -25,6 +26,7 @@ class EvCreditsVideoFrame extends StatelessWidget {
   final bool creditsActive;
   final bool panelOpen;
   final bool sheetOpen;
+  final bool transparent;
   final Widget child;
   final double videoAspectRatio;
   final VoidCallback? onTapMiniVideo;
@@ -49,8 +51,8 @@ class EvCreditsVideoFrame extends StatelessWidget {
             transform: Matrix4.identity(),
             transformAlignment: Alignment.bottomLeft,
             clipBehavior: Clip.hardEdge,
-            decoration: const BoxDecoration(
-              color: Color(0xFF000000),
+            decoration: BoxDecoration(
+              color: transparent ? const Color(0x00000000) : const Color(0xFF000000),
               borderRadius: BorderRadius.zero,
             ),
             child: child,

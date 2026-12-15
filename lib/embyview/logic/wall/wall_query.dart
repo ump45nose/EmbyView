@@ -15,12 +15,75 @@ bool sameWallScope(WallScope a, WallScope b) => switch ((a, b)) {
 bool sameYearRange(YearRange? a, YearRange? b) =>
     a?.from == b?.from && a?.to == b?.to;
 
+bool sameWallGenreId(String? a, String? b) {
+  if (a == b) return true;
+  if (a == null || b == null) return false;
+  final sa = a.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toSet();
+  final sb = b.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toSet();
+  if (sa.isEmpty || sb.isEmpty) return sa.isEmpty && sb.isEmpty;
+  return sa.length == sb.length && sa.containsAll(sb);
+}
+
+final _kNumericGenreIdPattern = RegExp(r'^\d+(?:\s*,\s*\d+)*$');
+
+/// Resolves a human-readable genre name for [genreId] (which may be a
+/// comma-separated merged ID such as `"597,73"` whose ordering can differ
+/// between zone rail and wall facets).
+///
+/// Returns `null` while facets are still loading and [genreId] looks like a raw
+/// numeric ID so the chip never flashes `"597,73 ×"`.
+String? resolveWallGenreLabel(
+  String genreId,
+  List<FacetOption<String>> genreFacets, {
+  List<NamedRef> fallbackGenres = const [],
+  String? wallTitle,
+  bool facetsLoading = false,
+}) {
+  final trimmed = genreId.trim();
+  if (trimmed.isEmpty) return null;
+
+  for (final option in genreFacets) {
+    if (option.value == trimmed || sameWallGenreId(option.value, trimmed)) {
+      if (option.label.trim().isNotEmpty) return option.label.trim();
+    }
+  }
+
+  final parts = trimmed.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+  if (parts.length > 1) {
+    final labels = <String>[];
+    for (final part in parts) {
+      final hit = genreFacets.where((o) =>
+          o.value == part ||
+          o.value.split(',').map((s) => s.trim()).contains(part)).firstOrNull;
+      if (hit != null && hit.label.trim().isNotEmpty && !labels.contains(hit.label.trim())) {
+        labels.add(hit.label.trim());
+      }
+    }
+    if (labels.isNotEmpty) return labels.join(' · ');
+  }
+
+  for (final ref in fallbackGenres) {
+    if (ref.id == trimmed || sameWallGenreId(ref.id, trimmed)) {
+      if (ref.name.trim().isNotEmpty) return ref.name.trim();
+    }
+  }
+
+  final looksNumeric = _kNumericGenreIdPattern.hasMatch(trimmed);
+  if (looksNumeric && wallTitle != null && wallTitle.contains('·')) {
+    final suffix = wallTitle.split('·').last.trim();
+    if (suffix.isNotEmpty) return suffix;
+  }
+
+  if (looksNumeric && facetsLoading) return null;
+  return trimmed;
+}
+
 bool sameWallQuery(WallQuery a, WallQuery b) =>
     sameWallScope(a.scope, b.scope) &&
     a.sort == b.sort &&
     a.effectiveSortOrder == b.effectiveSortOrder &&
     a.watched == b.watched &&
-    a.genreId == b.genreId &&
+    sameWallGenreId(a.genreId, b.genreId) &&
     sameYearRange(a.years, b.years) &&
     a.technology == b.technology;
 

@@ -76,6 +76,16 @@ class _FakePrefs implements EmbyViewPreferences {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _FakeSubtitles implements EmbyViewSubtitles {
+  _FakeSubtitles({this.supportsLocalAsr = false});
+
+  @override
+  final bool supportsLocalAsr;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _FakeAccounts implements EmbyViewAccounts {
   _FakeAccounts({
     AccountPhase phase = AccountPhase.signedIn,
@@ -643,6 +653,60 @@ void main() {
         expect(find.text('218 / 574 MB'), findsOneWidget);
       }
     });
+
+    testWidgets(
+      'hides local ASR row and uses alternate header copy when supportsLocalAsr is false',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final prefs = _FakePrefs();
+        final accounts = _FakeAccounts();
+        final services = EmbyViewServices(
+          preferences: prefs,
+          accounts: accounts,
+          sessionId: 'sess-no-asr',
+          subtitles: _FakeSubtitles(supportsLocalAsr: false),
+        );
+        final stage = EvStageController();
+        final shell = EvShellController();
+        final immersion = Immersion(stage: stage, services: services);
+        addTearDown(() async {
+          immersion.dispose();
+          stage.dispose();
+          shell.dispose();
+          await prefs.close();
+          await accounts.close();
+        });
+
+        await tester.pumpWidget(
+          _wrap(
+            ThemeMode.cinema,
+            EvScope(
+              services: services,
+              stage: stage,
+              immersion: immersion,
+              shell: shell,
+              child: const EvOnboardingCard(
+                demoOverride: EvOnboardingSnapshot.demoInitial(userName: 'sfw'),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(find.text('字幕存到 NAS'), findsOneWidget);
+        expect(find.text('翻译通道'), findsOneWidget);
+        expect(find.text('本机听写模型'), findsNothing);
+        expect(find.textContaining('下面三件事'), findsNothing);
+        expect(
+          find.text('字幕保存和翻译设置可以现在配，也可以以后在设置里改，都不影响先看片。'),
+          findsOneWidget,
+        );
+      },
+    );
 
     testWidgets(
       'triggers folder authorization, ASR download progress, AI settings jump, and persists onboardingDismissed',

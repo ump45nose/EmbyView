@@ -5,12 +5,16 @@ enum EvGamepadProfile { ds5, xbox }
 @immutable
 class EmbyViewHostSnapshot {
   const EmbyViewHostSnapshot({
+    this.supportsDownloads = true,
     this.launcherName,
     this.exitsToLauncher = false,
     this.gamepadPrimary = false,
     this.gamepadProfile = EvGamepadProfile.ds5,
     this.gamepadConnected = false,
   });
+
+  /// Android TV disables downloads in every layout size.
+  final bool supportsDownloads;
 
   /// 启动器名称（由 `--launcher=<Name>` 传入，如 `SOFALUD`；独立启动时为 `null`）。
   final String? launcherName;
@@ -28,6 +32,7 @@ class EmbyViewHostSnapshot {
   final bool gamepadConnected;
 
   EmbyViewHostSnapshot copyWith({
+    bool? supportsDownloads,
     String? launcherName,
     bool clearLauncherName = false,
     bool? exitsToLauncher,
@@ -35,7 +40,10 @@ class EmbyViewHostSnapshot {
     EvGamepadProfile? gamepadProfile,
     bool? gamepadConnected,
   }) => EmbyViewHostSnapshot(
-    launcherName: clearLauncherName ? null : (launcherName ?? this.launcherName),
+    supportsDownloads: supportsDownloads ?? this.supportsDownloads,
+    launcherName: clearLauncherName
+        ? null
+        : (launcherName ?? this.launcherName),
     exitsToLauncher: exitsToLauncher ?? this.exitsToLauncher,
     gamepadPrimary: gamepadPrimary ?? this.gamepadPrimary,
     gamepadProfile: gamepadProfile ?? this.gamepadProfile,
@@ -46,6 +54,7 @@ class EmbyViewHostSnapshot {
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is EmbyViewHostSnapshot &&
+          other.supportsDownloads == supportsDownloads &&
           other.launcherName == launcherName &&
           other.exitsToLauncher == exitsToLauncher &&
           other.gamepadPrimary == gamepadPrimary &&
@@ -54,6 +63,7 @@ class EmbyViewHostSnapshot {
 
   @override
   int get hashCode => Object.hash(
+    supportsDownloads,
     launcherName,
     exitsToLauncher,
     gamepadPrimary,

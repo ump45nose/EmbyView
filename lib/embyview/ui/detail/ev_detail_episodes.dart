@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shared/playback_rules.dart';
 import 'package:moonfin/embyview/ui/detail/ev_episode_card.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
@@ -18,6 +19,7 @@ class EvDetailEpisodesSection extends StatefulWidget {
     required this.selectedSeasonIndex,
     required this.seasonEpisodes,
     this.episodesBySeason = const {},
+    this.seasonProgress,
     this.nextUpEpisodeId,
     this.seasonLoadError,
     this.onRetrySeason,
@@ -46,6 +48,7 @@ class EvDetailEpisodesSection extends StatefulWidget {
   final int selectedSeasonIndex;
   final SeasonEpisodes? seasonEpisodes;
   final Map<String, SeasonEpisodes> episodesBySeason;
+  final ({bool allWatched, String? progressLabel}) Function(SeasonSummary season)? seasonProgress;
   final String? nextUpEpisodeId;
   final String? seasonLoadError;
   final VoidCallback? onRetrySeason;
@@ -129,8 +132,8 @@ class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_track.hasClients || !_track.position.hasContentDimensions) return;
       final s = EvScale.of(context);
-      final cardW = s.rem(17.0);
-      final gap = s.rem(1.1);
+      final cardW = s.isBig ? s.episodeCardWidth : s.rem(17.0);
+      final gap = s.isBig ? s.cardGap : s.rem(1.1);
       // Show previous watched episode peeking on the left when idx > 0.
       final targetIdx = math.max(0, idx - 1);
       final offset = (targetIdx * (cardW + gap)).clamp(0.0, _track.position.maxScrollExtent);
@@ -213,8 +216,8 @@ class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
         padding: EdgeInsets.only(bottom: s.rem(1.5)),
         child: LayoutBuilder(builder: (ctx, c) {
           final vw = c.hasBoundedWidth && c.maxWidth > 0 ? c.maxWidth : s.size.width;
-          final cardW = s.rem(17.0);
-          final gap = s.rem(1.1);
+          final cardW = s.isBig ? s.episodeCardWidth : s.rem(17.0);
+          final gap = s.isBig ? s.cardGap : s.rem(1.1);
 
           return Column(
             mainAxisSize: MainAxisSize.min,
@@ -383,21 +386,19 @@ class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
   }
 
   Widget _buildSeasonTab(SeasonSummary season, int index) {
-    final cached = widget.episodesBySeason[season.id] ??
+    final selected = index == widget.selectedSeasonIndex;
+    final loaded = widget.episodesBySeason[season.id] ??
         (widget.seasonEpisodes?.season.id == season.id ? widget.seasonEpisodes : null);
-    final played = cached?.playedCount ?? 0;
-    final total = cached != null
-        ? (cached.season.total > 0 ? cached.season.total : cached.episodes.length)
-        : season.total;
-    final allWatched = cached != null && total > 0 && played >= total;
-    final partialLabel = (!allWatched && played > 0 && total > 0) ? '$played / $total' : null;
+    final prog = widget.seasonProgress != null
+        ? widget.seasonProgress!(season)
+        : seasonWatchProgress(season, current: selected, loaded: loaded);
 
     return _SeasonTab(
       key: Key('ev_detail_season_tab_${season.id}'),
       label: EvDetailEpisodesSection.formatSeasonName(season),
-      selected: index == widget.selectedSeasonIndex,
-      allWatched: allWatched,
-      progressLabel: partialLabel,
+      selected: selected,
+      allWatched: prog.allWatched,
+      progressLabel: prog.progressLabel,
       onTap: () => widget.onSelectSeason(index),
     );
   }
@@ -422,13 +423,13 @@ class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title, style: t.bodyStyle(s.rem(1.0), fontWeight: FontWeight.w600, color: t.ink)),
+                    Text(title, style: t.bodyStyle(s.font(1.0), fontWeight: FontWeight.w600, color: t.ink)),
                     SizedBox(height: s.rem(0.25)),
                     Text(
                       widget.seasonLoadError!,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: t.bodyStyle(s.rem(0.875), color: t.ink3),
+                      style: t.bodyStyle(s.font(0.875), color: t.ink3),
                     ),
                   ],
                 ),
@@ -545,7 +546,7 @@ class _SeasonTabState extends State<_SeasonTab> {
                 children: [
                   Text(
                     widget.label,
-                    style: t.bodyStyle(s.rem(0.9375), fontWeight: FontWeight.w500, color: fg),
+                    style: t.bodyStyle(s.fontBody, fontWeight: FontWeight.w500, color: fg),
                   ),
                   if (widget.allWatched)
                     EvIcon(EvIcons.check, size: s.rem(0.9), color: widget.selected ? priFg : okColor)
@@ -554,7 +555,7 @@ class _SeasonTabState extends State<_SeasonTab> {
                       widget.progressLabel!,
                       style: t
                           .bodyStyle(
-                            s.rem(0.78),
+                            s.fontAux,
                             fontWeight: FontWeight.w500,
                             color: widget.selected ? priFg.withValues(alpha: 0.65) : t.ink3,
                           )
@@ -659,7 +660,7 @@ class _AiSeasonPillState extends State<_AiSeasonPill> {
                     Text(
                       label,
                       style: t
-                          .bodyStyle(s.rem(0.875), fontWeight: FontWeight.w600, color: t.ink2)
+                          .bodyStyle(s.font(0.875), fontWeight: FontWeight.w600, color: t.ink2)
                           .copyWith(fontFeatures: _kTabular),
                     ),
                     if (widget.active)

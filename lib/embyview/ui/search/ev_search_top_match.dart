@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shared/media_spec_badges.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
 /// Top-match spotlight banner mirroring `.topmatch` in `.spec/mockups/proto.css` / `proto.js`.
@@ -63,15 +64,32 @@ class EvSearchTopMatch extends StatelessWidget {
     }
     if (card.rating?.trim().isNotEmpty ?? false) add(Text(card.rating!.trim(), style: ts));
 
-    final q = card.quality, res = q?.resolution?.trim(), rng = q?.videoRange?.trim(), aud = q?.audioLabel?.trim();
-    final badges = <Widget>[
-      if (res != null && res.isNotEmpty && res.toLowerCase() != '1080p' && res.toLowerCase() != '720p') EvQualityBadge(label: res),
-      if (rng != null && rng.isNotEmpty) EvQualityBadge(label: rng,
-          kind: (rng.toLowerCase().contains('dolby') || rng.contains('杜比')) ? EvQualityBadgeKind.dolbyVision : EvQualityBadgeKind.standard),
-      if (aud != null && aud.isNotEmpty) EvQualityBadge(label: aud),
-    ];
-    return Wrap(key: const Key('ev_search_top_match_meta'), spacing: s.rem(0.875), runSpacing: s.rem(0.5),
-      crossAxisAlignment: WrapCrossAlignment.center, children: [...bits, if (badges.isNotEmpty) Wrap(spacing: s.rem(0.375), runSpacing: s.rem(0.375), children: badges)]);
+    final q = card.quality;
+    final specBadges = q != null ? mediaSpecBadges(q) : const <MediaSpecBadge>[];
+    final aud = q?.audioLabel?.trim();
+    final hasAtmos = specBadges.contains(MediaSpecBadge.dolbyAtmos);
+    final showNeutralAud = !hasAtmos && aud != null && aud.isNotEmpty;
+    return Wrap(
+      key: const Key('ev_search_top_match_meta'),
+      spacing: s.rem(0.875),
+      runSpacing: s.rem(0.5),
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        ...bits,
+        if (specBadges.isNotEmpty || showNeutralAud)
+          Wrap(
+            spacing: s.rem(0.5),
+            runSpacing: s.rem(0.375),
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (specBadges.isNotEmpty)
+                EvSpecBadgeRow(badges: specBadges, onDark: !t.isPaper, spacing: s.rem(0.5)),
+              if (showNeutralAud)
+                EvNeutralSpecBadge(label: aud, onDark: !t.isPaper),
+            ],
+          ),
+      ],
+    );
   }
 
   @override

@@ -16,7 +16,7 @@ import 'package:server_core/server_core.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../l10n/current_app_localizations.dart';
-// EmbyView: optional Android phone transfer adapter.
+// EmbyView: optional shared phone/desktop transfer adapter.
 import '../../embyview/downloads/phone_recovery.dart';
 import '../../embyview/downloads/phone_transfer_hook.dart';
 import '../../embyview/contracts/common.dart' show EmbyViewFailure;
@@ -324,17 +324,21 @@ class _QueuedDownload {
 
 class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   final MediaServerClient _client;
-  // EmbyView: unset on every other platform/flavor.
+  // EmbyView: shared rules for Android phone, Mac and Windows.
   PhoneTransferHook? phoneTransferHook;
   PhoneOfflineRepository? phoneRepository;
+  StoragePathService? _embyViewStorage;
+  bool _embyViewWifiOnly = true;
   final bool deferPhoneRecovery;
   @visibleForTesting
   Stream<FileSystemEvent> Function(Directory)? phoneFileEvents;
   final _phoneRecovery = PhoneRecoveryBarrier();
   bool _phoneRecoveryFinished = false;
 
-  void installPhoneTransfer(PhoneOfflineRepository repository, PhoneTransferHook hook) {
+  void installPhoneTransfer(PhoneOfflineRepository repository, PhoneTransferHook hook, {StoragePathService? storage, bool supportsWifiOnly = true}) {
     phoneRepository = repository;
+    _embyViewStorage = storage;
+    _embyViewWifiOnly = supportsWifiOnly;
     phoneTransferHook = hook;
     _phoneRecovery.install();
   }
@@ -952,6 +956,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   }
 
   Future<bool> _checkWifiPolicy() async {
+    if (!_embyViewWifiOnly) return true;
     if (!_prefs.get(UserPreferences.downloadWifiOnly)) return true;
     if (PlatformDetection.isAppleTV) return true;
     final results = await Connectivity().checkConnectivity();
@@ -965,7 +970,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     return (used + _reservedBytes + estimatedBytes) <= limitMb * 1024 * 1024;
   }
 
-  StoragePathService get _storagePath => GetIt.instance<StoragePathService>();
+  StoragePathService get _storagePath =>
+      _embyViewStorage ?? GetIt.instance<StoragePathService>();
   // EmbyView: scope the original pipeline's item-id-only writes to this server.
   PhoneOfflineRepository? get _phoneRepo =>
       PhoneOfflineRepository.activeJobRepository ?? phoneRepository;
@@ -1522,8 +1528,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       },
     });
     // EmbyView: the playback prompt may request Wi-Fi for this item alone.
-    final requiresWiFi = _prefs.get(UserPreferences.downloadWifiOnly) ||
-        (phoneTransferHook != null && phoneWifiRequired.contains(ctx.itemId));
+    final requiresWiFi = _embyViewWifiOnly &&
+        (_prefs.get(UserPreferences.downloadWifiOnly) ||
+        (phoneTransferHook != null && phoneWifiRequired.contains(ctx.itemId)));
 
     // Always a plain single-connection DownloadTask, which issues a direct
     // GET. ParallelDownloadTask first sends a HEAD request to size the file,

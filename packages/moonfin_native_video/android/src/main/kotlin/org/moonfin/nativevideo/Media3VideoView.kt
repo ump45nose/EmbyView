@@ -864,6 +864,10 @@ class Media3VideoView(
     private var secondarySubtitleUrl: String? = null
     private var secondarySubtitleCodec: String? = null
     private var secondarySubtitleDelayMs = 0L
+    private var subtitleSafeLeftDp = 0f
+    private var subtitleSafeTopDp = 0f
+    private var subtitleSafeRightDp = 0f
+    private var subtitleSafeBottomDp = 0f
     private val containerView: FrameLayout = object : FrameLayout(context) {
         override fun onVisibilityAggregated(isVisible: Boolean) {
             super.onVisibilityAggregated(isVisible)
@@ -3595,6 +3599,10 @@ class Media3VideoView(
                     setEmbyViewLearningCapture(call.arguments as? Map<*, *>)
                     result.success(null)
                 }
+                "setSubtitleSafeInsets" -> {
+                    updateSubtitleSafeInsets(call.arguments as? Map<*, *>)
+                    result.success(null)
+                }
                 "setSubtitleTrack" -> {
                     handleSetSubtitleTrack(call.arguments as? Map<*, *>)
                     result.success(null)
@@ -3796,6 +3804,10 @@ class Media3VideoView(
 
                 "setSubtitleDelay" -> {
                     updateSubtitleDelay(args)
+                }
+
+                "setSubtitleSafeInsets" -> {
+                    updateSubtitleSafeInsets(args as? Map<*, *>)
                 }
 
                 "setRepeatMode" -> {
@@ -5325,6 +5337,25 @@ class Media3VideoView(
         return false
     }
 
+    private fun updateSubtitleSafeInsets(args: Map<*, *>?) {
+        val left = (args?.get("left") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f
+        val top = (args?.get("top") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f
+        val right = (args?.get("right") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f
+        val bottom = (args?.get("bottom") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f
+        if (left == subtitleSafeLeftDp &&
+            top == subtitleSafeTopDp &&
+            right == subtitleSafeRightDp &&
+            bottom == subtitleSafeBottomDp
+        ) {
+            return
+        }
+        subtitleSafeLeftDp = left
+        subtitleSafeTopDp = top
+        subtitleSafeRightDp = right
+        subtitleSafeBottomDp = bottom
+        applyVideoLayout()
+    }
+
     private fun applyVideoLayout() {
         val videoLayoutParams = videoView.layoutParams as? FrameLayout.LayoutParams
             ?: FrameLayout.LayoutParams(
@@ -5338,6 +5369,39 @@ class Media3VideoView(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 Gravity.CENTER,
             )
+        val secondarySubtitleLayoutParams = secondarySubtitleView.layoutParams as? FrameLayout.LayoutParams
+            ?: FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER,
+            )
+
+        val density = containerView.resources.displayMetrics.density
+        val containerW = containerView.width
+        val containerH = containerView.height
+        var safeLeftPx = (subtitleSafeLeftDp * density).roundToInt().coerceAtLeast(0)
+        var safeTopPx = (subtitleSafeTopDp * density).roundToInt().coerceAtLeast(0)
+        var safeRightPx = (subtitleSafeRightDp * density).roundToInt().coerceAtLeast(0)
+        var safeBottomPx = (subtitleSafeBottomDp * density).roundToInt().coerceAtLeast(0)
+        if (containerW > 0 && safeLeftPx + safeRightPx >= containerW) {
+            safeRightPx = (containerW - safeLeftPx - 1).coerceAtLeast(0)
+        }
+        if (containerH > 0 && safeTopPx + safeBottomPx >= containerH) {
+            safeBottomPx = (containerH - safeTopPx - 1).coerceAtLeast(0)
+        }
+        val hasSafeInsets = safeLeftPx > 0 || safeTopPx > 0 || safeRightPx > 0 || safeBottomPx > 0
+
+        applyLayoutBounds(
+            secondarySubtitleView,
+            secondarySubtitleLayoutParams,
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            gravity = Gravity.TOP or Gravity.START,
+            leftMargin = safeLeftPx,
+            topMargin = safeTopPx,
+            rightMargin = safeRightPx,
+            bottomMargin = safeBottomPx,
+        )
 
         // ASS is positioned against the video picture, so its overlay tracks
         // the video box. Everything else belongs on the full frame: PGS and
@@ -5372,12 +5436,41 @@ class Media3VideoView(
                     leftMargin,
                     topMargin,
                 )
+                if (!hasSafeInsets || containerW <= 0 || containerH <= 0) {
+                    subtitleView.scaleX = 1f
+                    subtitleView.scaleY = 1f
+                    subtitleView.translationX = 0f
+                    subtitleView.translationY = 0f
+                } else {
+                    val boxW = (if (width == FrameLayout.LayoutParams.MATCH_PARENT) containerW else width).coerceAtLeast(1)
+                    val boxH = (if (height == FrameLayout.LayoutParams.MATCH_PARENT) containerH else height).coerceAtLeast(1)
+                    val boxLeft = if (gravity == Gravity.CENTER) (containerW - boxW) / 2f else leftMargin.toFloat()
+                    val boxTop = if (gravity == Gravity.CENTER) (containerH - boxH) / 2f else topMargin.toFloat()
+                    val safeW = (containerW - safeLeftPx - safeRightPx).coerceAtLeast(1).toFloat()
+                    val safeH = (containerH - safeTopPx - safeBottomPx).coerceAtLeast(1).toFloat()
+                    val scale = minOf(safeW / boxW.toFloat(), safeH / boxH.toFloat()).coerceIn(0.1f, 1f)
+                    subtitleView.pivotX = 0f
+                    subtitleView.pivotY = 0f
+                    subtitleView.scaleX = scale
+                    subtitleView.scaleY = scale
+                    subtitleView.translationX = safeLeftPx + (safeW - boxW * scale) / 2f - boxLeft
+                    subtitleView.translationY = safeTopPx + (safeH - boxH * scale) - boxTop
+                }
             } else {
+                subtitleView.scaleX = 1f
+                subtitleView.scaleY = 1f
+                subtitleView.translationX = 0f
+                subtitleView.translationY = 0f
                 applyLayoutBounds(
                     subtitleView,
                     subtitleLayoutParams,
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT,
+                    gravity = if (hasSafeInsets) Gravity.TOP or Gravity.START else Gravity.CENTER,
+                    leftMargin = safeLeftPx,
+                    topMargin = safeTopPx,
+                    rightMargin = safeRightPx,
+                    bottomMargin = safeBottomPx,
                 )
             }
         }
@@ -5476,6 +5569,8 @@ class Media3VideoView(
         gravity: Int = Gravity.CENTER,
         leftMargin: Int = 0,
         topMargin: Int = 0,
+        rightMargin: Int = 0,
+        bottomMargin: Int = 0,
     ) {
         if (
             layoutParams.width == width &&
@@ -5483,8 +5578,8 @@ class Media3VideoView(
             layoutParams.gravity == gravity &&
             layoutParams.leftMargin == leftMargin &&
             layoutParams.topMargin == topMargin &&
-            layoutParams.rightMargin == 0 &&
-            layoutParams.bottomMargin == 0
+            layoutParams.rightMargin == rightMargin &&
+            layoutParams.bottomMargin == bottomMargin
         ) {
             return
         }
@@ -5494,8 +5589,8 @@ class Media3VideoView(
         layoutParams.gravity = gravity
         layoutParams.leftMargin = leftMargin
         layoutParams.topMargin = topMargin
-        layoutParams.rightMargin = 0
-        layoutParams.bottomMargin = 0
+        layoutParams.rightMargin = rightMargin
+        layoutParams.bottomMargin = bottomMargin
         view.layoutParams = layoutParams
     }
 

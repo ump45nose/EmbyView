@@ -142,6 +142,7 @@ class _FakeData extends Fake implements EmbyViewData {
 }
 
 class _FakeSession implements PlaybackSession, PlaybackQueueControl {
+  @override Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {}
   _FakeSession(this._snap);
   PlaybackSnapshot _snap;
   final _ctrl = StreamController<PlaybackSnapshot>.broadcast(sync: true);

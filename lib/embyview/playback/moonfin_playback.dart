@@ -61,7 +61,7 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
     EvDiagnosticsLog? diagnosticLog,
     NativePlaybackAudioInput? audioInput,
     this.supportsLocalAsr = true,
-    // EmbyView: optional phone-local source, absent on Mac/TV.
+    // EmbyView: shared local source for phone, Mac and Windows; absent on TV.
     this.phoneLocalPlayback,
   }) : _serverId = serverId,
        _activeServerId = activeServerId,
@@ -1605,6 +1605,14 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
         enabled: _learningCaptureEnabled,
         hideNative: _nativeSubtitlesSuppressed,
       );
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {
+    if (!_current) return;
+    try {
+      await _owner.native.setSubtitleSafeInsets(insets);
     } catch (_) {}
   }
 

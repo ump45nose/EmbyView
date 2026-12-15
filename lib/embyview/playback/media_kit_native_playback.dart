@@ -276,6 +276,14 @@ class MediaKitNativePlayback implements EmbyViewNativePlayback {
     }
   }
 
+  @override
+  Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {
+    if (_disposed || !Platform.isAndroid) return;
+    // mpv's sub-margin-x is symmetric and cannot inset only the right side
+    // for a side panel; apply bottom inset via sub-margin-y on Android.
+    await backend.setEmbyViewSubtitleSafeBottomInset(insets.bottom);
+  }
+
   void _onSubtitle(List<String> lines) {
     if (_disposed || !_learningCaptureEnabled) return;
     final primaryRaw = lines.isNotEmpty ? lines[0].trim() : '';

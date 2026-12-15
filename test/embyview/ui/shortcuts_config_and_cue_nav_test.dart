@@ -109,6 +109,7 @@ class _FakeAccounts implements EmbyViewAccounts {
 }
 
 class _FakePlaybackSession implements PlaybackSession {
+  @override Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {}
   @override
   Future<void> skipIntro() async {}
   @override

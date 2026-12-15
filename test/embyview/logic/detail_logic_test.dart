@@ -310,7 +310,7 @@ void main() {
       await favorite;
       expect(logic.state.favorite, isFalse);
       expect(logic.state.savingFavorite, isFalse);
-      expect(logic.state.actionError, '加入片单失败：离线');
+      expect(logic.state.actionError, '收藏失败：离线');
       await tester.pump(const Duration(seconds: 4));
       expect(logic.state.actionError, isNotNull);
       await tester.pump(const Duration(seconds: 1));

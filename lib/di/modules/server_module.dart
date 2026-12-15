@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart' show appFlavor;
 import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
 
@@ -92,7 +93,10 @@ Future<void> setActiveServerClient(
       ? client.onlineClient
       : client;
   final phoneRecovery =
-      !background && PlatformDetection.isAndroid && isEmbyViewPhone;
+      !background && rawClient.serverType == ServerType.emby &&
+      ((PlatformDetection.isAndroid && isEmbyViewPhone) ||
+       ((PlatformDetection.isMacOS || PlatformDetection.isWindows) &&
+        (appFlavor == null || appFlavor == 'embyview')));
   final factory = _getIt<MediaServerClientFactory>();
   final serverId = factory.serverIdOf(rawClient);
   // EmbyView: downloads belong to the device, but offline browse state

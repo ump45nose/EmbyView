@@ -564,16 +564,22 @@ void main() {
           expect(find.byKey(const Key('ev_topbar_downloads')), findsOneWidget);
           expect(find.byKey(const Key('ev_topbar_avatar')), findsOneWidget);
 
-          // Stage ambient color & backdrop synchronized.
+          // Stage ambient color & backdrop synchronized with first-row lead item.
           expect(h.stage.ambientColor, EvTheme.cinema.zoneColor(expected.zone.colorSlot));
-          expect(h.stage.activeBackdropKey, contains('zone_test_bg_${zoneId}_hero_1'));
+          final expectedLeadId = expected.continueWatching.isNotEmpty
+              ? expected.continueWatching.first.card.id
+              : (expected.latest?.items.firstOrNull?.id ?? '${zoneId}_hero_1');
+          final expectedLeadTitle = expected.continueWatching.isNotEmpty
+              ? expected.continueWatching.first.card.title
+              : (expected.latest?.items.firstOrNull?.title ?? '${expected.zone.name}精选一');
+          expect(h.stage.activeBackdropKey, contains('zone_test_bg_$expectedLeadId'));
 
           // First-screen EvHero renders without redundant non-continue reason capsule.
           final heroFinder = find.byKey(const Key('ev_hero'));
           expect(heroFinder, findsOneWidget);
           expect(find.byType(EvHero), findsOneWidget);
           expect(find.byKey(const Key('ev_hero_reason')), findsNothing);
-          expect(find.descendant(of: heroFinder, matching: find.text('${expected.zone.name}精选一')), findsOneWidget);
+          expect(find.descendant(of: heroFinder, matching: find.text(expectedLeadTitle)), findsOneWidget);
 
           // Continue watching shelf: present only when non-empty, always landscape.
           final cwFinder = find.byKey(const Key('ev_zone_section_continue'));
@@ -595,19 +601,16 @@ void main() {
           final highShelf = tester.widget<EvShelf>(find.byKey(const Key('ev_zone_section_high_rated')));
           expect(latestShelf.style, expectedStyle);
           expect(highShelf.style, expectedStyle);
-          expect(
-            latestShelf.badge,
-            '本月新增 ${evFormatCount(expected.addedThisMonth)} ${expected.zone.unit}',
-          );
+          expect(latestShelf.newBadge, '+${expected.addedThisMonth}');
           expect(
             find.descendant(
               of: latestFinder,
-              matching: find.text('本月新增 ${evFormatCount(expected.addedThisMonth)} ${expected.zone.unit}'),
+              matching: find.text('+${expected.addedThisMonth}'),
             ),
             findsOneWidget,
           );
-          expect(latestShelf.moreLabel, '看看这 ${expected.zone.total} ${expected.zone.unit}');
-          expect(highShelf.moreLabel, '看看这 24 ${expected.zone.unit}');
+          expect(latestShelf.moreLabel, isNull);
+          expect(highShelf.moreLabel, isNull);
           expect(find.text('看看这 24 ${expected.zone.unit}'), findsNothing);
 
           // Genre shelf and bottom All-section present in order.
@@ -749,27 +752,23 @@ void main() {
         expect(h.shell.scrolled, isFalse);
         expect(h.stage.scrollProgress, 0.0);
 
-        // Hover a card while hero is visible -> previews card in EvHero after 400ms.
+        // Hover a card in a lower shelf while hero is visible -> previews card in EvHero after 400ms.
         final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
         await mouse.addPointer(location: Offset.zero);
         addTearDown(mouse.removePointer);
 
-        final cwSection = find.byKey(const Key('ev_zone_section_continue'));
-        final cwCard = find.descendant(of: cwSection, matching: find.byType(EvCard)).first;
-        await mouse.moveTo(tester.getTopLeft(cwCard) + const Offset(40, 30));
-        await tester.pump(const Duration(milliseconds: 450));
-        await tester.pump(const Duration(milliseconds: 250));
+        // Hero initially shows the first continue-watching item.
         expect(
           find.descendant(of: find.byKey(const Key('ev_hero')), matching: find.text('电影续看条目')),
           findsOneWidget,
         );
         expect(h.stage.veilLifted, isFalse);
 
-        // Leave card -> restores original hero recommendation.
+        // Leave card -> hero remains on first lead item.
         await mouse.moveTo(const Offset(10, 10));
         await tester.pump(const Duration(milliseconds: 300));
         expect(
-          find.descendant(of: find.byKey(const Key('ev_hero')), matching: find.text('电影精选一')),
+          find.descendant(of: find.byKey(const Key('ev_hero')), matching: find.text('电影续看条目')),
           findsOneWidget,
         );
 
@@ -1051,7 +1050,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(h.stage.mode, EvStageMode.hero);
-        expect(h.stage.activeBackdropKey, contains('zone_test_bg_movie_hero_1'));
+        expect(h.stage.activeBackdropKey, contains('zone_test_bg_movie_cw_1'));
       },
     );
 

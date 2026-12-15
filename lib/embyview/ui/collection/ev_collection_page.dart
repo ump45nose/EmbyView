@@ -298,17 +298,42 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
     final avgScore = scores.isEmpty ? null : scores.reduce((a, b) => a + b) / scores.length;
     final allDone = items.isNotEmpty && seen == items.length;
 
+    final isPaper = hostTheme.isPaper;
+    final isBig = s.isBig;
+    ArtworkPlan? paperBackdrop() {
+      if (!isPaper) return null;
+      if (d.card.art.backdrops.isNotEmpty) {
+        return ArtworkPlan(
+          layers: [ArtworkLayer(source: d.card.art.backdrops.first, fit: ArtworkFit.cover)],
+          fallbackColor: d.card.art.stage.fallbackColor,
+        );
+      }
+      for (final item in items) {
+        if (item.card.art.backdrops.isNotEmpty) {
+          return ArtworkPlan(
+            layers: [ArtworkLayer(source: item.card.art.backdrops.first, fit: ArtworkFit.cover)],
+            fallbackColor: item.card.art.stage.fallbackColor,
+          );
+        }
+      }
+      return null;
+    }
+    final paperPlan = paperBackdrop();
+
     return SizedBox(
       key: const Key('ev_collection_hero'),
       height: math.max(0.0, s.vh(100) - s.peek),
       width: double.infinity,
       child: EvOnImage(
+        enabled: !isPaper,
         child: LayoutBuilder(
           builder: (ctx, c) {
             final t = EvTheme.of(ctx);
             final maxW = c.maxWidth > 0 ? c.maxWidth : s.size.width;
-            final infoW = math.min(math.min(s.rem(46), maxW * 0.52), math.max(0.0, maxW - s.gutter * 2));
-            final metaStyle = t.bodyStyle(s.font(1.0625), fontWeight: FontWeight.w500, color: t.ink2);
+            final infoW = isBig
+                ? math.min(maxW * 0.62, math.max(0.0, maxW - s.gutter * 2))
+                : math.min(math.min(s.rem(46), maxW * 0.52), math.max(0.0, maxW - s.gutter * 2));
+            final metaStyle = t.bodyStyle(isBig ? s.fontBody : s.font(1.0625), fontWeight: FontWeight.w500, color: t.ink2);
             final metaBits = <Widget>[];
             void addMeta(Widget w) {
               if (metaBits.isNotEmpty) {
@@ -322,87 +347,136 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
 
             final logo = !t.isPaper ? d.card.art.logo : null;
             final showLogo = logo != null && _failedLogoKey != logo.cacheKey;
+            final logoMaxH = s.rem(isBig ? 4.5 : 11.0);
+            final logoMaxW = s.rem(isBig ? 14.0 : 32.0);
             final wordmark = Text(
               d.displayName,
               key: const Key('ev_collection_wordmark'),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: t.displayStyle(
-                s.rem(t.isPaper ? 4.5 : 4.75),
+                s.font(isBig ? 2.25 : (t.isPaper ? 4.5 : 4.75)),
                 color: t.ink,
                 height: t.isPaper ? 1.12 : 1.06,
               ),
             );
             final titleArt = showLogo
-                ? SizedBox(
-                    height: s.rem(11),
+                ? ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: logoMaxW, maxHeight: logoMaxH),
                     child: Align(
                       alignment: Alignment.bottomLeft,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: s.rem(32), maxHeight: s.rem(11)),
-                        child: Stack(
-                          alignment: Alignment.bottomLeft,
-                          children: [
-                            ExcludeSemantics(
-                              child: IgnorePointer(
-                                child: Transform.translate(
-                                  offset: Offset(0, s.rem(0.35)),
-                                  child: ImageFiltered(
-                                    imageFilter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                                    child: ColorFiltered(
-                                      colorFilter: const ColorFilter.mode(
-                                        Color.fromRGBO(0, 0, 0, 0.40),
-                                        BlendMode.srcIn,
-                                      ),
-                                      child: Image(
-                                        image: logo.image,
-                                        fit: BoxFit.contain,
-                                        alignment: Alignment.bottomLeft,
-                                        gaplessPlayback: true,
-                                        filterQuality: FilterQuality.low,
-                                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                                      ),
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      child: Stack(
+                        alignment: Alignment.bottomLeft,
+                        children: [
+                          ExcludeSemantics(
+                            child: IgnorePointer(
+                              child: Transform.translate(
+                                offset: Offset(0, s.rem(0.3)),
+                                child: ImageFiltered(
+                                  imageFilter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                                  child: ColorFiltered(
+                                    colorFilter: const ColorFilter.mode(
+                                      Color.fromRGBO(0, 0, 0, 0.40),
+                                      BlendMode.srcIn,
+                                    ),
+                                    child: Image(
+                                      image: logo.image,
+                                      fit: BoxFit.contain,
+                                      alignment: Alignment.bottomLeft,
+                                      gaplessPlayback: true,
+                                      filterQuality: FilterQuality.low,
+                                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
                                     ),
                                   ),
                                 ),
                               ),
                             ),
-                            Image(
-                              key: ValueKey<String>('ev_collection_logo_${logo.cacheKey}'),
-                              image: logo.image,
-                              fit: BoxFit.contain,
-                              alignment: Alignment.bottomLeft,
-                              gaplessPlayback: true,
-                              filterQuality: FilterQuality.medium,
-                              errorBuilder: (_, _, _) {
-                                WidgetsBinding.instance.addPostFrameCallback((_) {
-                                  if (mounted && _failedLogoKey != logo.cacheKey) {
-                                    setState(() => _failedLogoKey = logo.cacheKey);
-                                  }
-                                });
-                                return wordmark;
-                              },
+                          ),
+                          Image(
+                            key: ValueKey<String>('ev_collection_logo_${logo.cacheKey}'),
+                            image: logo.image,
+                            fit: BoxFit.contain,
+                            alignment: Alignment.bottomLeft,
+                            gaplessPlayback: true,
+                            filterQuality: FilterQuality.medium,
+                            errorBuilder: (_, _, _) {
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (mounted && _failedLogoKey != logo.cacheKey) {
+                                  setState(() => _failedLogoKey = logo.cacheKey);
+                                }
+                              });
+                              return wordmark;
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: logoMaxH),
+                    child: Align(
+                      alignment: Alignment.bottomLeft,
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      child: wordmark,
+                    ),
+                  );
+
+            final barWidth = math.min(items.length * s.rem(2.5), s.rem(24));
+            final segActive = t.isPaper ? const Color(0xFFD97757) : t.ink;
+            final segHalfTrack = t.isPaper ? const Color.fromRGBO(20, 20, 19, 0.16) : t.fill3;
+
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                if (isPaper) ...[
+                  Positioned.fill(child: ColoredBox(color: t.bg)),
+                  if (paperPlan != null)
+                    Positioned(
+                      right: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: maxW * 0.58,
+                      child: IgnorePointer(
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            EvArtwork(
+                              plan: paperPlan,
+                              overrideFit: BoxFit.cover,
+                              animateFade: false,
+                              showFallbackTitle: false,
+                            ),
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.centerLeft,
+                                  end: Alignment.centerRight,
+                                  stops: const [0.0, 0.38],
+                                  colors: [t.bg, t.bg.withValues(alpha: 0.0)],
+                                ),
+                              ),
+                            ),
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.bottomCenter,
+                                  end: Alignment.topCenter,
+                                  stops: const [0.0, 0.26],
+                                  colors: [t.bg, t.bg.withValues(alpha: 0.0)],
+                                ),
+                              ),
                             ),
                           ],
                         ),
                       ),
                     ),
-                  )
-                : ConstrainedBox(
-                    constraints: BoxConstraints(maxHeight: s.rem(11)),
-                    child: Align(alignment: Alignment.bottomLeft, child: wordmark),
-                  );
-
-            final barWidth = math.min(items.length * s.rem(2.5), s.rem(24));
-            final segActive = t.isPaper ? const Color(0xFFD97757) : t.ink;
-            final segHalfTrack = t.isPaper ? const Color.fromRGBO(255, 255, 255, 0.30) : t.fill3;
-
-            return Stack(
-              fit: StackFit.expand,
-              children: [
+                ],
                 Positioned(
                   left: s.gutter,
-                  bottom: s.rem(2.25),
+                  bottom: s.rem(isBig ? 1.5 : 2.25),
                   width: infoW,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -498,20 +572,20 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
                           ],
                         ),
                       ],
-                      SizedBox(height: s.rem(1.5)),
+                      SizedBox(height: s.rem(isBig ? 0.875 : 1.5)),
                       Wrap(
-                        spacing: s.rem(0.75),
+                        spacing: s.rem(isBig ? 0.5 : 0.625),
                         runSpacing: s.rem(0.5),
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           if (next != null)
                             Builder(
-                              builder: (btnCtx) => EvButton.primary(
+                              builder: (btnCtx) => EvPlayButton(
                                 key: const Key('ev_collection_play_btn'),
-                                icon: EvIcons.play,
-                                label: next.buttonLabel,
-                                secondaryLabel: '· ${next.item.card.title}',
-                                progress: next.item.isInProgress ? next.item.resumeFraction : null,
+                                progress: next.item.isInProgress ? (next.item.resumeFraction ?? 0.0) : 0.0,
+                                tooltip: '${next.buttonLabel} · ${next.item.card.title}',
+                                semanticLabel: '${next.buttonLabel} · ${next.item.card.title}',
+                                onImage: !isPaper,
                                 onPressed: () => _playPrimary(btnCtx, next),
                               ),
                             ),
@@ -524,12 +598,14 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
                                 onPressed: () => _playPrimary(btnCtx, next, sequential: true),
                               ),
                             ),
-                          EvButton.ghost(
+                          EvToggleIconButton.watched(
                             key: const Key('ev_collection_mark_all_btn'),
-                            icon: EvIcons.check,
-                            round: true,
+                            value: allDone,
                             tooltip: allDone ? '全部标为未看' : '全部标为已看',
-                            onPressed: state.saving || items.isEmpty ? null : () => unawaited(_logic?.toggleAllPlayed()),
+                            onImage: !isPaper,
+                            onChanged: state.saving || items.isEmpty
+                                ? null
+                                : (_) => unawaited(_logic?.toggleAllPlayed()),
                           ),
                         ],
                       ),
@@ -562,18 +638,7 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
         children: [
           Padding(
             padding: EdgeInsets.fromLTRB(s.gutter, 0, s.gutter, s.rem(0.25)),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Text('按上映顺序', style: t.shelfStyle(s.font(1.5))),
-                SizedBox(width: s.rem(0.75)),
-                Text(
-                  '${items.length} 部',
-                  style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w500, color: t.ink3),
-                ),
-              ],
-            ),
+            child: Text('按上映顺序', style: t.shelfStyle(s.font(1.5))),
           ),
           if (horizontal)
             MouseRegion(

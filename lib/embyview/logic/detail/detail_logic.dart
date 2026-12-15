@@ -465,7 +465,7 @@ final class DetailLogic extends ChangeNotifier {
       );
       final reason = error is EmbyViewFailure ? error.reason : '请稍后重试';
       _showActionError(
-        '${favorite ? (next ? "加入片单" : "移出片单") : (next ? "标为已看" : "取消已看")}失败：$reason',
+        '${favorite ? (next ? "收藏" : "取消收藏") : (next ? "标为已看" : "取消已看")}失败：$reason',
       );
       return;
     }
