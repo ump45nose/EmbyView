@@ -221,7 +221,7 @@ class _StartupScreenState extends State<StartupScreen>
         if (!mounted) return;
         final chooseUser =
             entry.services.preferences.current.chooseUserOnStartup;
-        if (!(chooseUser && !isEmbyViewTv && !isEmbyViewPhone)) {
+        if (!(chooseUser && !isEmbyViewAndroidTv && !PlatformDetection.isWindows && !isEmbyViewPhone)) {
           final data = entry.services.data;
           if (data != null) {
             unawaited(
@@ -235,7 +235,7 @@ class _StartupScreenState extends State<StartupScreen>
         }
         context.go(
           resolveEmbyViewColdStartRoute(
-            chooseUserOnStartup: chooseUser && !isEmbyViewTv && !isEmbyViewPhone,
+            chooseUserOnStartup: chooseUser && !isEmbyViewAndroidTv && !PlatformDetection.isWindows && !isEmbyViewPhone,
           ),
         );
       } else {
@@ -247,9 +247,9 @@ class _StartupScreenState extends State<StartupScreen>
             ? serverRepo.getServer(targetServerId)
             : null;
         if ((PlatformDetection.isMacOS && !isEmbyViewPhone) ||
+            PlatformDetection.isWindows ||
             isEmbyViewAndroidTv ||
-            (isEmbyViewPhone && embyViewPhoneRegistration.phoneLogin != null) ||
-            (isEmbyViewLegacyTv && embyViewTvRegistration.tvLogin != null)) {
+            (isEmbyViewPhone && embyViewPhoneRegistration.phoneLogin != null)) {
           if (targetServer != null &&
               targetServer.serverType != ServerType.emby) {
             context.go('${Destinations.server}?serverId=$targetServerId');

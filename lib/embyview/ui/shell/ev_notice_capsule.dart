@@ -10,7 +10,7 @@ import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 
 /// Display mode for [EvNoticeCapsule].
-enum EvNoticeKind { offline, switched }
+enum EvNoticeKind { offline, switched, exitConfirm, gamepadDisconnected }
 
 /// Immutable state driving [EvNoticeCapsule], aligned with `notice()` in
 /// `.spec/mockups/proto.js` L1584-1599.
@@ -37,8 +37,29 @@ class EvNoticeState {
        triedAddressCount = 0,
        autoTick = false;
 
+  const EvNoticeState.exitConfirm({
+    required String this.message,
+    this.autoDismissAfter,
+  }) : kind = EvNoticeKind.exitConfirm,
+       serverName = null,
+       initialCountdownSeconds = 0,
+       retryIntervalSeconds = 0,
+       triedAddressCount = 0,
+       autoTick = false;
+
+  const EvNoticeState.gamepadDisconnected({
+    String this.message = defaultGamepadDisconnectedMessage,
+    this.autoDismissAfter,
+  }) : kind = EvNoticeKind.gamepadDisconnected,
+       serverName = null,
+       initialCountdownSeconds = 0,
+       retryIntervalSeconds = 0,
+       triedAddressCount = 0,
+       autoTick = false;
+
   static const String defaultServerName = defaultFriendlyServerName;
   static const String defaultSwitchedMessage = '内网连不上，已换到 Tailscale 地址';
+  static const String defaultGamepadDisconnectedMessage = '手柄已断开 · 键盘也能操作';
 
   factory EvNoticeState.fromConnectionEvent(ConnectionNoticeEvent event) {
     switch (event.kind) {
@@ -267,6 +288,11 @@ class _EvNoticeCapsuleState extends State<EvNoticeCapsule>
     final t = EvTheme.of(context), s = EvScale.of(context);
     final notice = widget.notice;
     final isSwitched = notice.kind == EvNoticeKind.switched;
+    final isExitConfirm = notice.kind == EvNoticeKind.exitConfirm;
+    final isGamepadDisconnected =
+        notice.kind == EvNoticeKind.gamepadDisconnected;
+    final isSimpleMessage =
+        isSwitched || isExitConfirm || isGamepadDisconnected;
 
     final dotColor = isSwitched
         ? (t.isPaper && !t.onImage
@@ -275,9 +301,13 @@ class _EvNoticeCapsuleState extends State<EvNoticeCapsule>
         : (t.isPaper ? const Color(0xFFD97757) : const Color(0xFFFFB547));
 
     final dotSize = s.rem(0.5);
-    final Widget dot = isSwitched
+    final Widget? dot = isExitConfirm
+        ? null
+        : (isSwitched || isGamepadDisconnected)
         ? Container(
-            key: const Key('ev_notice_dot_ok'),
+            key: Key(
+              isSwitched ? 'ev_notice_dot_ok' : 'ev_notice_dot_gamepad_off',
+            ),
             width: dotSize,
             height: dotSize,
             decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
@@ -314,24 +344,36 @@ class _EvNoticeCapsuleState extends State<EvNoticeCapsule>
           );
 
     final padding = EdgeInsets.fromLTRB(
-      s.rem(1.125),
+      isExitConfirm ? s.rem(1.25) : s.rem(1.125),
       s.rem(0.375),
-      isSwitched ? s.rem(1.25) : s.rem(0.375),
+      isSimpleMessage ? s.rem(1.25) : s.rem(0.375),
       s.rem(0.375),
     );
 
+    final pillKey = switch (notice.kind) {
+      EvNoticeKind.switched => const Key('ev_notice_switched'),
+      EvNoticeKind.offline => const Key('ev_notice_offline'),
+      EvNoticeKind.exitConfirm => const Key('ev_notice_exit_confirm'),
+      EvNoticeKind.gamepadDisconnected =>
+        const Key('ev_notice_gamepad_disconnected'),
+    };
+
     final pill = EvGlass(
-      key: Key(isSwitched ? 'ev_notice_switched' : 'ev_notice_offline'),
+      key: pillKey,
       borderRadius: BorderRadius.circular(999),
       padding: padding,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          dot,
-          SizedBox(width: s.rem(0.75)),
-          if (isSwitched)
+          if (dot != null) ...[
+            dot,
+            SizedBox(width: s.rem(0.75)),
+          ],
+          if (isSimpleMessage)
             Text(
-              notice.displaySwitchedMessage,
+              isSwitched
+                  ? notice.displaySwitchedMessage
+                  : (notice.message ?? ''),
               key: const Key('ev_notice_message'),
               maxLines: 1,
               softWrap: false,

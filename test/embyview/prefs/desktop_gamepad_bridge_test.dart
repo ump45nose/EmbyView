@@ -8,7 +8,8 @@ import 'package:gamepads/gamepads.dart';
 
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/prefs/desktop_gamepad_bridge.dart';
-import 'package:moonfin/embyview/ui/tv/focus/ev_tv_keys.dart';
+import 'package:moonfin/embyview/ui/focus/ev_focus_keys.dart';
+import 'package:moonfin/embyview/ui/focus/ev_focus_root.dart';
 import 'package:moonfin/util/focus/gamepad/gamepad_suppressor.dart';
 
 class _FakeController extends Fake implements GamepadController {
@@ -77,7 +78,7 @@ NormalizedGamepadEvent _axis(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('maps all 11 TV actions through EvTvGamepadMapper and suppresses upstream scope', () async {
+  test('maps all shared actions through EvKeyMapper and suppresses upstream scope', () async {
     final events = StreamController<NormalizedGamepadEvent>.broadcast(sync: true);
     final connections = StreamController<GamepadConnectionEvent>.broadcast(sync: true);
     final dispatched = <KeyEvent>[];
@@ -99,23 +100,23 @@ void main() {
     expect(GamepadSuppressor.depth.value, initialDepth + 1);
     expect(GamepadSuppressor.suppressed, isTrue);
 
-    const cases = <(GamepadButton, LogicalKeyboardKey, EvTvAction)>[
-      (GamepadButton.dpadUp, LogicalKeyboardKey.arrowUp, EvTvAction.up),
-      (GamepadButton.dpadDown, LogicalKeyboardKey.arrowDown, EvTvAction.down),
-      (GamepadButton.dpadLeft, LogicalKeyboardKey.arrowLeft, EvTvAction.left),
-      (GamepadButton.dpadRight, LogicalKeyboardKey.arrowRight, EvTvAction.right),
-      (GamepadButton.a, LogicalKeyboardKey.gameButtonA, EvTvAction.select),
-      (GamepadButton.b, LogicalKeyboardKey.gameButtonB, EvTvAction.back),
-      (GamepadButton.x, LogicalKeyboardKey.gameButtonX, EvTvAction.playPause),
-      (GamepadButton.y, LogicalKeyboardKey.gameButtonY, EvTvAction.menu),
-      (GamepadButton.start, LogicalKeyboardKey.gameButtonStart, EvTvAction.menu),
-      (GamepadButton.back, LogicalKeyboardKey.gameButtonSelect, EvTvAction.search),
-      (GamepadButton.touchpad, LogicalKeyboardKey.gameButtonSelect, EvTvAction.search),
-      (GamepadButton.leftBumper, LogicalKeyboardKey.gameButtonLeft1, EvTvAction.pagePrev),
-      (GamepadButton.rightBumper, LogicalKeyboardKey.gameButtonRight1, EvTvAction.pageNext),
+    const cases = <(GamepadButton, LogicalKeyboardKey, EvNavAction)>[
+      (GamepadButton.dpadUp, LogicalKeyboardKey.arrowUp, EvNavAction.up),
+      (GamepadButton.dpadDown, LogicalKeyboardKey.arrowDown, EvNavAction.down),
+      (GamepadButton.dpadLeft, LogicalKeyboardKey.arrowLeft, EvNavAction.left),
+      (GamepadButton.dpadRight, LogicalKeyboardKey.arrowRight, EvNavAction.right),
+      (GamepadButton.a, LogicalKeyboardKey.gameButtonA, EvNavAction.select),
+      (GamepadButton.b, LogicalKeyboardKey.gameButtonB, EvNavAction.back),
+      (GamepadButton.x, LogicalKeyboardKey.gameButtonX, EvNavAction.playPause),
+      (GamepadButton.y, LogicalKeyboardKey.gameButtonY, EvNavAction.menu),
+      (GamepadButton.start, LogicalKeyboardKey.gameButtonStart, EvNavAction.menu),
+      (GamepadButton.back, LogicalKeyboardKey.gameButtonSelect, EvNavAction.search),
+      (GamepadButton.touchpad, LogicalKeyboardKey.gameButtonSelect, EvNavAction.search),
+      (GamepadButton.leftBumper, LogicalKeyboardKey.gameButtonLeft1, EvNavAction.prevZone),
+      (GamepadButton.rightBumper, LogicalKeyboardKey.gameButtonRight1, EvNavAction.nextZone),
     ];
 
-    final resolvedActions = <EvTvAction>{};
+    final resolvedActions = <EvNavAction>{};
     for (final (button, expectedKey, expectedAction) in cases) {
       dispatched.clear();
       events.add(_btn(button, pressed: true));
@@ -124,11 +125,11 @@ void main() {
       expect(dispatched[0], isA<KeyDownEvent>());
       expect(dispatched[1], isA<KeyUpEvent>());
       expect(dispatched[0].logicalKey, expectedKey);
-      expect(EvTvGamepadMapper.resolve(dispatched[0].logicalKey), expectedAction);
+      expect(EvKeyMapper.resolve(dispatched[0].logicalKey), expectedAction);
       resolvedActions.add(expectedAction);
     }
 
-    expect(resolvedActions, EvTvAction.values.toSet());
+    expect(resolvedActions, EvNavAction.values.toSet());
     expect(inputCallbacks, cases.length);
 
     await bridge.dispose();
@@ -224,6 +225,51 @@ void main() {
       unawaited(events.close());
       unawaited(connections.close());
     });
+  });
+
+  testWidgets('bridge B down/up reaches shared hold timer without firing short Back', (tester) async {
+    final events = StreamController<NormalizedGamepadEvent>.broadcast(sync: true);
+    final connections = StreamController<GamepadConnectionEvent>.broadcast(sync: true);
+    var shortBack = 0, heldBack = 0;
+    const holdDuration = Duration(milliseconds: 600);
+    await tester.pumpWidget(Directionality(
+      textDirection: TextDirection.ltr,
+      child: EvFocusRoot(
+        backHoldDuration: holdDuration,
+        onBack: () => shortBack++,
+        onBackHold: () => heldBack++,
+        child: const Focus(autofocus: true, child: SizedBox(width: 100, height: 100)),
+      ),
+    ));
+    await tester.pump();
+    final bridge = DesktopGamepadBridge(
+      events: events.stream,
+      connectionEvents: connections.stream,
+      listGamepads: () async => const [],
+    )..start();
+    await tester.pump();
+    events.add(_btn(GamepadButton.b, pressed: true));
+    await tester.pump(holdDuration + const Duration(milliseconds: 50));
+    expect(heldBack, 1);
+    expect(shortBack, 0);
+    events.add(_btn(GamepadButton.b, pressed: false));
+    await tester.pump();
+    expect(heldBack, 1);
+    expect(shortBack, 0);
+    expect(bridge.pressedLogicalKeys, isEmpty);
+
+    events.add(_btn(GamepadButton.b, pressed: true));
+    await tester.pump(const Duration(milliseconds: 100));
+    events.add(_btn(GamepadButton.b, pressed: false));
+    await tester.pump();
+    expect(shortBack, 1);
+    expect(heldBack, 1);
+    await tester.runAsync(() async {
+      await bridge.dispose();
+      await events.close();
+      await connections.close();
+    });
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   test('resolveGamepadProfile identifies DS5, Xbox, and launcher defaults', () {

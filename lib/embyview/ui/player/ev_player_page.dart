@@ -1605,7 +1605,13 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         key == LogicalKeyboardKey.gameButtonA) {
       return PlayerBarKey.ok;
     }
-    if (key == LogicalKeyboardKey.space) return PlayerBarKey.space;
+    if (key == LogicalKeyboardKey.space ||
+        key == LogicalKeyboardKey.gameButtonX ||
+        key == LogicalKeyboardKey.mediaPlayPause ||
+        key == LogicalKeyboardKey.mediaPlay ||
+        key == LogicalKeyboardKey.mediaPause) {
+      return PlayerBarKey.space;
+    }
     if (key == LogicalKeyboardKey.escape ||
         key == LogicalKeyboardKey.goBack ||
         key == LogicalKeyboardKey.browserBack ||
@@ -1685,6 +1691,10 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     final allowWhenPanelOpen =
         EvKeyMapper.isBackKey(key) ||
         key == LogicalKeyboardKey.space ||
+        key == LogicalKeyboardKey.gameButtonX ||
+        key == LogicalKeyboardKey.mediaPlayPause ||
+        key == LogicalKeyboardKey.mediaPlay ||
+        key == LogicalKeyboardKey.mediaPause ||
         (event is KeyUpEvent &&
             (_learnState?.peeking ?? false) &&
             (peekBinding == null ||
@@ -2363,11 +2373,23 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                         toastVisible: _toastVisible,
                       ),
               ),
-            Positioned.fill(child: EvPlayerToast(
-              visible: _toastVisible && !_barState.hasOpenThing && !creditsActive,
-              message: _toastMessage,
-              icon: _toastIcon,
-            )),
+            Positioned.fill(
+              child: ValueListenableBuilder<EvPlayerNotice?>(
+                valueListenable: EvPlayer.persistentNoticeListenable,
+                builder: (_, persistent, _) {
+                  final showPersistent = persistent != null;
+                  return EvPlayerToast(
+                    visible:
+                        (showPersistent || _toastVisible) &&
+                        !_barState.hasOpenThing &&
+                        !creditsActive,
+                    message: showPersistent ? persistent.message : _toastMessage,
+                    icon: showPersistent ? persistent.icon : _toastIcon,
+                    iconColor: showPersistent ? persistent.iconColor : null,
+                  );
+                },
+              ),
+            ),
           ]),
         ),
       ),

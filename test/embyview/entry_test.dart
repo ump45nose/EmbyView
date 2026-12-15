@@ -984,27 +984,19 @@ void main() {
     expect(EvMenuChannel.instance.hasHandler, isFalse);
   });
 
-  test('isEmbyViewTvDevice enables Windows regardless of flavor while keeping Android TV strict', () {
+  test('TV identity stays Android-only and Windows selects the shared registration', () {
     for (final android in [true, false]) {
       for (final tv in [true, false]) {
         for (final flavor in ['embyview', 'moonfin', null]) {
           expect(
-            isEmbyViewTvDevice(
-              isAndroid: android,
-              isTV: tv,
-              flavor: flavor,
-              isWindows: true,
-            ),
-            isTrue,
+            isEmbyViewTvDevice(isAndroid: android, isTV: tv, flavor: flavor),
+            android && tv && flavor == 'embyview',
           );
           expect(
-            isEmbyViewTvDevice(
-              isAndroid: android,
-              isTV: tv,
-              flavor: flavor,
-              isWindows: false,
+            resolveEmbyViewRegistration(
+              isAndroid: false, isTV: tv, flavor: flavor, isWindows: true,
             ),
-            android && tv && flavor == 'embyview',
+            same(embyViewRegistration),
           );
         }
       }
@@ -1137,9 +1129,6 @@ void main() {
       '--tv-qa=case=home&theme=paper&fake=1',
     ]);
     expect(parsed1.launcherName, 'SOFALUD');
-    expect(parsed1.tvQa?.caseId, 'home');
-    expect(parsed1.tvQa?.theme, ev.ThemeMode.paper);
-    expect(parsed1.tvQa?.fake, isTrue);
 
     final parsed2 = parseEmbyViewLaunchArgs([
       '--launcher',
@@ -1147,15 +1136,12 @@ void main() {
       'embyview://tv-qa?case=detail&item=42',
     ]);
     expect(parsed2.launcherName, 'BigPicture');
-    expect(parsed2.tvQa?.caseId, 'detail');
-    expect(parsed2.tvQa?.itemId, '42');
 
     final parsed3 = parseEmbyViewLaunchArgs([
       '--launcher=',
       'moonfin://tv-qa?case=search',
     ]);
     expect(parsed3.launcherName, isNull);
-    expect(parsed3.tvQa?.caseId, 'search');
 
     const channel = MethodChannel('embyview/windows_host_test');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -1169,8 +1155,8 @@ void main() {
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-    final qaLaunches = <EvTvQaLaunch>[];
-    var normalRelaunches = 0;
+    EvTvQa.resetForTest();
+    addTearDown(EvTvQa.resetForTest);
     final exitOrder = <String>[];
 
     final host = WindowsEmbyViewHost(
@@ -1184,22 +1170,25 @@ void main() {
       closeActivePlayer: () async => exitOrder.add('player'),
       closeEntry: () async => exitOrder.add('entry'),
       prepareForExit: () async => exitOrder.add('prepareForExit'),
-      onTvQaLaunch: qaLaunches.add,
-      onNormalRelaunch: () => normalRelaunches++,
       exitStepTimeout: const Duration(milliseconds: 200),
     );
 
+    final snapshots = <ev.EmbyViewHostSnapshot>[];
+    final subscription = host.changes.listen(snapshots.add);
+    addTearDown(subscription.cancel);
+    expect(host.exitsToLauncher, isFalse);
     host.start();
     await host.initialLaunchArgsReady;
+    await Future<void>.delayed(Duration.zero);
 
+    expect(snapshots.any((s) => s.launcherName == 'SOFALUD' && s.exitsToLauncher), isTrue);
     expect(host.exitsToLauncher, isTrue);
     expect(host.gamepadPrimary, isTrue);
     expect(host.launcherName, 'SOFALUD');
     expect(host.gamepadProfile, ev.EvGamepadProfile.ds5);
-    expect(qaLaunches.map((l) => l.caseId), ['home']);
-    expect(normalRelaunches, 0);
+    expect(EvTvQa.current.value, isNull);
 
-    // Secondary normal launch via onLaunchArgs clears QA and refreshes launcher.
+    // Secondary launches update identity without running legacy QA or navigating.
     final codec = const StandardMethodCodec();
     await messenger.handlePlatformMessage(
       channel.name,
@@ -1208,7 +1197,13 @@ void main() {
     );
     expect(host.launcherName, 'Standalone');
     expect(host.gamepadProfile, ev.EvGamepadProfile.xbox);
-    expect(normalRelaunches, 1);
+    expect(EvTvQa.current.value, isNull);
+    host.applyLaunchArgs(['embyview://tv-qa?case=detail&item=42'], isRelaunch: true);
+    await Future<void>.delayed(Duration.zero);
+    expect(host.launcherName, isNull);
+    expect(host.exitsToLauncher, isFalse);
+    expect(snapshots.last.exitsToLauncher, isFalse);
+    expect(EvTvQa.current.value, isNull);
 
     // Graceful exit order: player -> entry -> prepareForExit -> exitProcess({'code': 0}).
     await host.exit();

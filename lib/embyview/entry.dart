@@ -47,6 +47,7 @@ import 'embyview.dart';
 import 'anki/anki_push_service.dart';
 import 'learning/ecdict_dictionary.dart';
 import 'learning/learning_service.dart';
+import 'logic/living_room/living_room_logic.dart';
 import 'logic/shell/nav_logic.dart';
 import 'logic/shell/shell_logic.dart';
 import 'playback/immersion.dart';
@@ -865,9 +866,6 @@ EmbyViewRegistration _registerTv(EmbyViewRegistration registration) {
   evTvRegisterPlayerDrawerSlots();
   evTvRegisterPlayerPanelSlots();
   evTvRegisterLearningSlots();
-  if (isEmbyViewLegacyTv) {
-    unawaited(EvTvQa.attach());
-  }
   registration.tvHome = (context, services) => _buildTvAppHost(context, services);
   registration.tvLearning = (context, services) => _buildTvAppHost(
     context,
@@ -1238,6 +1236,8 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
   late AccountSnapshot _account;
   ShellLogic? _shellLogic;
   EvDownloadsPort? _downloadsPort;
+  LivingRoomLogic? _livingRoom;
+  StreamSubscription<void>? _guideSub;
   StreamSubscription<LocalPreferences>? _prefsSub;
   StreamSubscription<AccountSnapshot>? _accountsSub;
   StreamSubscription<ConnectionNoticeEvent>? _noticeSub;
@@ -1352,6 +1352,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
       _shell.handleConnectionNotice,
     );
     _bindDownloadsPort();
+    _attachLivingRoom(services);
     if (!_shellMounted && _shell.zones.isEmpty) unawaited(_loadZones(services, force: false));
   }
 
@@ -1383,12 +1384,66 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     _nav?.setDownloadActivity(active: active);
   }
 
+  void _attachLivingRoom(EmbyViewServices services) {
+    _detachLivingRoom();
+    final winHost = services.host;
+    if (winHost is! WindowsEmbyViewHost) return;
+    final lr = LivingRoomLogic(
+      host: winHost,
+      preferences: services.preferences,
+      gamepadInputEvents: winHost.gamepadInputEvents,
+      playbackSession: EvPlayer.activeSessionListenable.value,
+    );
+    _livingRoom = lr;
+    lr.state.addListener(_onLivingRoomChanged);
+    _guideSub = lr.openGamepadGuide.listen((_) {
+      if (mounted) _shell.showShortcuts(gamepad: true);
+    });
+    EvPlayer.activeSessionListenable.addListener(_onActivePlaybackChanged);
+  }
+
+  void _detachLivingRoom() {
+    if (_livingRoom == null) return;
+    EvPlayer.activeSessionListenable.removeListener(_onActivePlaybackChanged);
+    unawaited(_guideSub?.cancel());
+    _guideSub = null;
+    _livingRoom!.state.removeListener(_onLivingRoomChanged);
+    _livingRoom!.dispose();
+    _livingRoom = null;
+    EvPlayer.setPersistentNotice(null);
+  }
+
+  void _onActivePlaybackChanged() =>
+      _livingRoom?.bindPlayback(EvPlayer.activeSessionListenable.value);
+
+  void _onLivingRoomChanged() {
+    final notice = _livingRoom?.state.value.disconnectNotice;
+    EvPlayer.setPersistentNotice(
+      notice == LivingRoomDisconnectNotice.playerPaused
+          ? const EvPlayerNotice(
+              message: '手柄已断开 · 已暂停，连上后按播放继续',
+              icon: EvIcons.warn,
+              iconColor: Color(0xFFFFB547),
+            )
+          : null,
+    );
+    if (mounted) setState(() {});
+  }
+
   void _recreateNav(EmbyViewServices services) {
     _downloadsPort?.removeListener(_onDownloadsChanged);
     _downloadsPort = null;
     _nav?.removeListener(_onNavChanged);
     _nav?.dispose();
-    final nav = NavLogic.forServices(services, zones: _shell.zones);
+    final nav = NavLogic.forServices(
+      services,
+      zones: _shell.zones,
+      rootBackPolicy: services.host is WindowsEmbyViewHost
+          ? RootBackPolicy.confirmExit
+          : isEmbyViewAndroidTv
+          ? RootBackPolicy.system
+          : RootBackPolicy.collapseRail,
+    );
     _seedNavFromCurrent(nav);
     _nav = nav;
     _shell.navLogic = nav;
@@ -1657,6 +1712,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     _railWake.dispose();
     _shellLogic?.dispose();
     _shellLogic = null;
+    _detachLivingRoom();
     unawaited(_prefsSub?.cancel());
     unawaited(_accountsSub?.cancel());
     unawaited(_noticeSub?.cancel());
@@ -1783,13 +1839,6 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     }
     final nav = _nav;
     if (nav != null) {
-      if (isEmbyViewAndroidTv &&
-          _s4Stack.isEmpty &&
-          _shell.current is EvHomeDestination &&
-          nav.state.railMode == NavRailMode.expanded) {
-        unawaited(SystemNavigator.pop());
-        return true;
-      }
       final isWall = _s4Stack.isNotEmpty
           ? _s4Stack.last.entry is _S4Wall
           : _shell.current is EvWallDestination;
@@ -1825,7 +1874,14 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
         case NavBackResult.railExpanded:
         case NavBackResult.popped:
           return true;
+        case NavBackResult.confirmExit:
+          _livingRoom?.onConfirmExit();
+          return true;
         case NavBackResult.none:
+          if (nav.rootBackPolicy == RootBackPolicy.system) {
+            unawaited(SystemNavigator.pop());
+            return true;
+          }
           break;
       }
     }
@@ -1928,7 +1984,22 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     if (!mounted) return false;
     if (_shell.screensaverActive) return false;
     if (EvMenuChannel.instance.isRecordingShortcut) return false;
-    if (ModalRoute.of(context)?.isCurrent == false) return false;
+    final lr = _livingRoom;
+    final routeCurrent = ModalRoute.of(context)?.isCurrent != false;
+    if (lr != null && event is KeyDownEvent && !evIsModifierKey(event.logicalKey)) {
+      if (!routeCurrent) {
+        if (lr.state.value.disconnectNotice == LivingRoomDisconnectNotice.playerPaused) {
+          lr.onOtherKey();
+        }
+        return false;
+      }
+      final editingKey = evIsTextInputFocused();
+      if (!EvKeyMapper.isBackKey(event.logicalKey, isEditingText: editingKey) &&
+          (lr.state.value.exitCapsule != null || lr.state.value.disconnectNotice != null)) {
+        lr.onOtherKey();
+      }
+    }
+    if (!routeCurrent) return false;
     final editing = evIsTextInputFocused();
     if (event is KeyDownEvent && EvKeyMapper.isDirectionalKey(event.logicalKey)) {
       _wakeRail();
@@ -2172,11 +2243,22 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     _bindDownloadsPort(deferSync: true);
     final showingStageFour = _s4Stack.isNotEmpty;
     final showOnboarding = _isShowingOnboarding;
-    final activeNotice = _shell.notice;
+    final lrState = _livingRoom?.state.value;
+    final livingRoomNotice = lrState?.exitCapsule != null
+        ? EvNoticeState.exitConfirm(message: lrState!.exitCapsule!.message)
+        : lrState?.disconnectNotice == LivingRoomDisconnectNotice.browsing
+        ? const EvNoticeState.gamepadDisconnected()
+        : null;
+    final activeNotice = livingRoomNotice == null ? _shell.notice : null;
     final shortcutsOpen = _shell.shortcutsOpen;
     final railExpanded = _nav?.state.railMode == NavRailMode.expanded;
     final hideRail = showOnboarding || _s4Stack.lastOrNull?.entry is _S4Users;
-    return AndroidTvPlayerBackGuardScope(
+    return EmbyViewAutoHideCursor(
+      enabled: PlatformDetection.isWindows || widget.services.host is WindowsEmbyViewHost,
+      gamepadInputEvents: widget.services.host is WindowsEmbyViewHost
+          ? (widget.services.host! as WindowsEmbyViewHost).gamepadInputEvents
+          : null,
+      child: AndroidTvPlayerBackGuardScope(
       enabled: isEmbyViewAndroidTv,
       guard: androidTvPlayerBackGuard,
       child: EvFocusRoot(
@@ -2314,6 +2396,23 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                         onDismiss: _shell.dismissNotice,
                       ),
                     ),
+                  if (_livingRoom != null)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        ignoring: livingRoomNotice == null,
+                        child: AnimatedSwitcher(
+                          duration: EvDurations.normal,
+                          switchInCurve: EvCurves.soft,
+                          switchOutCurve: EvCurves.soft,
+                          child: livingRoomNotice == null
+                              ? const SizedBox.shrink()
+                              : EvNoticeCapsule(
+                                  key: ValueKey(livingRoomNotice),
+                                  notice: livingRoomNotice,
+                                ),
+                        ),
+                      ),
+                    ),
                 ]),
               ),
             ),
@@ -2322,21 +2421,30 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                 child: EvFocusFence(
                   debugLabel: 'ev_shortcuts_fence',
                   onDismiss: () {
+                    _livingRoom?.markGuideSeen();
                     _shell.closeShortcuts();
                     _restoreActiveContentFocus();
                   },
                   child: EvShortcutsOverlay(
                     onClose: () {
+                      _livingRoom?.markGuideSeen();
                       _shell.closeShortcuts();
                       _restoreActiveContentFocus();
                     },
                     shortcuts: _prefs.shortcuts,
+                    initialTab: _shell.shortcutsStartOnGamepad
+                        ? EvShortcutsTab.gamepad
+                        : EvShortcutsTab.keyboard,
+                    showGamepadTab: _livingRoom != null,
+                    gamepadProfile:
+                        lrState?.gamepadProfile ?? EvGamepadProfile.ds5,
                   ),
                 ),
               ),
           ]),
             ),
         ),
+      ),
       ),
       ),
       ),
@@ -2439,6 +2547,9 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                       onOpenVocab: _openVocab,
                       onOpenLook: () => _openSettings(section: EvSettingsSection.look),
                       onManageZones: () => _openSettings(section: EvSettingsSection.zones),
+                      onOpenShortcuts: () => _shell.showShortcuts(
+                        gamepad: _livingRoom?.state.value.gamepadConnected ?? false,
+                      ),
                       onOpenSettings: _openSettings,
                       onSignOut: _shell.onSignedOutToUserPicker,
                       onDismiss: () {
@@ -2673,9 +2784,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
     beforeSessionChange: () => entry.releaseCurrentSession(),
     chooseUserOnStartup: () => preferences.current.chooseUserOnStartup,
   );
-  final legacyTv = isEmbyViewLegacyTv;
   final androidTv = isEmbyViewAndroidTv;
-  final tv = legacyTv || androidTv;
   final phone = isEmbyViewPhone;
   final isWindows = PlatformDetection.isWindows;
   final useAndroidRuntime = PlatformDetection.isAndroid && (androidTv || phone);
@@ -2684,7 +2793,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
     host = WindowsEmbyViewHost(
       closeEntry: () => entry.close(),
     )..start();
-  } else if (tv) {
+  } else if (androidTv) {
     host = const _StaticEmbyViewHost(
       EmbyViewHostSnapshot(
         supportsDownloads: false,
@@ -2695,7 +2804,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
   } else {
     host = null;
   }
-  final voice = tv
+  final voice = (isWindows || androidTv)
       ? SpeechVoiceInput(
           beforeStart: () async {
             await entry.services.immersion?.stop();
@@ -2709,7 +2818,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
     dependencies<MediaServerClientFactory>().deviceInfo,
     dependencies<PlaybackManager>(),
     mediaDirectory: preferences.mediaDirectory,
-    supportsLocalAsr: !tv && !useAndroidRuntime,
+    supportsLocalAsr: !isWindows && !androidTv && !useAndroidRuntime,
   );
   entry = EmbyViewEntry(
     preferences: preferences,
@@ -2749,7 +2858,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         activeServerId: () => sessions.activeServerId,
         zonePreferences: () => preferences.current.zones,
       );
-      final ImmersionPlayback immersion = (tv || useAndroidRuntime) ? MediaKitImmersionPlayback(
+      final ImmersionPlayback immersion = (isWindows || useAndroidRuntime) ? MediaKitImmersionPlayback(
         preferences: preferences,
         legacyThemeMusic: dependencies.isRegistered<ThemeMusicService>() ? dependencies<ThemeMusicService>() : null,
         mainPlaybackChanges: manager.state.playingStream,
@@ -2771,7 +2880,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
       final downloadPlatform = DownloadPlatform.resolve(
         isAndroid: PlatformDetection.isAndroid,
         isPhone: phone,
-        isTv: tv,
+        isTv: androidTv,
         isMacOS: PlatformDetection.isMacOS,
         isWindows: isWindows,
       );
@@ -2797,7 +2906,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
           idle.watchPlayback(session);
           wakelock.watch(session);
         },
-        supportsLocalAsr: !tv && !useAndroidRuntime,
+        supportsLocalAsr: !isWindows && !androidTv && !useAndroidRuntime,
         preferences: () => preferences.current,
         preferenceChanges: preferences.changes,
         userPreferences: dependencies.isRegistered<UserPreferences>()
@@ -3280,17 +3389,11 @@ bool isEmbyViewAndroidTvDevice({
   required String? flavor,
 }) => isAndroid && isTV && flavor == 'embyview';
 
-bool isEmbyViewLegacyTvDevice({
-  bool isWindows = false,
-}) => isWindows;
-
 bool isEmbyViewTvDevice({
   required bool isAndroid,
   required bool isTV,
   required String? flavor,
-  bool isWindows = false,
-}) => isEmbyViewLegacyTvDevice(isWindows: isWindows) ||
-    isEmbyViewAndroidTvDevice(isAndroid: isAndroid, isTV: isTV, flavor: flavor);
+}) => isEmbyViewAndroidTvDevice(isAndroid: isAndroid, isTV: isTV, flavor: flavor);
 
 bool get isEmbyViewAndroidTv => isEmbyViewAndroidTvDevice(
   isAndroid: PlatformDetection.isAndroid,
@@ -3298,18 +3401,13 @@ bool get isEmbyViewAndroidTv => isEmbyViewAndroidTvDevice(
   flavor: appFlavor,
 );
 
-bool get isEmbyViewLegacyTv => isEmbyViewLegacyTvDevice(
-  isWindows: PlatformDetection.isWindows,
-);
-
 bool get isEmbyViewTv => isEmbyViewTvDevice(
   isAndroid: PlatformDetection.isAndroid,
   isTV: PlatformDetection.isTV && !PlatformDetection.canUsePhoneLayout,
   flavor: appFlavor,
-  isWindows: PlatformDetection.isWindows,
 );
 
-enum EmbyViewRegistrationKind { shared, legacyTv, phone }
+enum EmbyViewRegistrationKind { shared, phone }
 
 EmbyViewRegistrationKind resolveEmbyViewRegistrationKind({
   required bool isAndroid,
@@ -3327,9 +3425,6 @@ EmbyViewRegistrationKind resolveEmbyViewRegistrationKind({
     forcePhone: forcePhone,
   )) {
     return EmbyViewRegistrationKind.phone;
-  }
-  if (isEmbyViewLegacyTvDevice(isWindows: isWindows)) {
-    return EmbyViewRegistrationKind.legacyTv;
   }
   return EmbyViewRegistrationKind.shared;
 }
@@ -3349,7 +3444,6 @@ EmbyViewRegistration resolveEmbyViewRegistration({
   forcePhone: forcePhone,
 )) {
   EmbyViewRegistrationKind.phone => embyViewPhoneRegistration,
-  EmbyViewRegistrationKind.legacyTv => embyViewTvRegistration,
   EmbyViewRegistrationKind.shared => embyViewRegistration,
 };
 
@@ -3367,15 +3461,16 @@ bool get isEmbyViewPhone => isEmbyViewPhoneDevice(
   isMacOS: PlatformDetection.isMacOS,
   forcePhone: kEmbyViewForcePhone,
 );
-bool get isEmbyViewPlatform => PlatformDetection.isMacOS || isEmbyViewTv || isEmbyViewPhone;
+bool get isEmbyViewPlatform => PlatformDetection.isMacOS || PlatformDetection.isWindows || isEmbyViewAndroidTv || isEmbyViewPhone;
 
 /// Whether the legacy 5-step Moonfin setup wizard must be bypassed for EmbyView.
 bool shouldSkipSetupWizardForEmbyView({
   required bool isMacOS,
+  bool isWindows = false,
   required bool isEmby,
   bool isEmbyTV = false,
   bool isEmbyPhone = false,
-}) => (isMacOS || isEmbyTV || isEmbyPhone) && isEmby;
+}) => (isMacOS || isWindows || isEmbyTV || isEmbyPhone) && isEmby;
 
 /// Cold-start destination after restoring an EmbyView session.
 String resolveEmbyViewColdStartRoute({required bool chooseUserOnStartup}) =>
@@ -3395,6 +3490,7 @@ bool isEmbyViewRoutePath(String path) =>
 bool isEmbyViewAppMode({
   required String path,
   required bool isMacOS,
+  bool isWindows = false,
   bool isEmbyTV = false,
   bool isEmbyPhone = false,
   bool? embyServersOnly,
@@ -3402,7 +3498,7 @@ bool isEmbyViewAppMode({
 }) {
   if (isEmbyViewRoutePath(path)) return true;
   if (isEmbyPhone) return false; // Phone keeps legacy auth screens outside EmbyView routes.
-  if (!isMacOS && !isEmbyTV) return false;
+  if (!isMacOS && !isWindows && !isEmbyTV) return false;
   if (activeServerType != null) return activeServerType == ServerType.emby;
   if (embyServersOnly != null) return embyServersOnly;
   try {
@@ -3430,6 +3526,7 @@ bool isEmbyViewAppMode({
 String? embyViewRouteRedirect({
   required String path,
   required bool isMacOS,
+  bool isWindows = false,
   required bool isEmby,
   required bool authenticated,
   bool isEmbyTV = false,
@@ -3442,7 +3539,7 @@ String? embyViewRouteRedirect({
   if (kEmbyViewPhonePreview && path == embyViewPhonePreviewPath) {
     return null;
   }
-  final allowed = (isMacOS || isEmbyTV || isEmbyPhone) && isEmby && authenticated;
+  final allowed = (isMacOS || isWindows || isEmbyTV || isEmbyPhone) && isEmby && authenticated;
   if (isEmbyViewPath(path) && !allowed) {
     return authenticated ? legacyHome : signedOut;
   }
@@ -3654,12 +3751,16 @@ class _EmbyViewLoginHostState extends State<EmbyViewLoginHost> {
       return EvGalleryHost(config: EvGalleryLaunchConfig.fromEnvironment());
     }
     final prefs = _effectivePrefs;
-    return EvFocusRoot(
+    final host = installedEmbyViewEntry?.services.host;
+    return EmbyViewAutoHideCursor(
+      enabled: PlatformDetection.isWindows || host is WindowsEmbyViewHost,
+      gamepadInputEvents: host is WindowsEmbyViewHost ? host.gamepadInputEvents : null,
+      child: EvFocusRoot(
       initialKeyboardMode: isEmbyViewAndroidTv,
       onBack: _handleLoginBack,
       child: EvThemeScope(
         preferences: prefs,
-        host: installedEmbyViewEntry?.services.host,
+        host: host,
         isAndroidTv: isEmbyViewAndroidTv,
         themeMode: prefs == null ? ThemeMode.cinema : null,
         child: EvLoginPage(
@@ -3670,6 +3771,7 @@ class _EmbyViewLoginHostState extends State<EmbyViewLoginHost> {
           windowDragBuilder: _buildMacWindowDragArea,
           onSignedIn: () => unawaited(_handleSignedIn()),
         ),
+      ),
       ),
     );
   }
@@ -3864,74 +3966,32 @@ Widget? buildEmbyViewPlayer(
   );
 }
 
-/// Parsed CLI / secondary-launch arguments for Windows TV mode.
+/// Parsed launcher identity from Windows launch arguments.
 @immutable
 class EmbyViewLaunchArgs {
-  const EmbyViewLaunchArgs({this.launcherName, this.tvQa});
+  const EmbyViewLaunchArgs({this.launcherName});
 
   final String? launcherName;
-  final EvTvQaLaunch? tvQa;
 }
 
-EvTvQaLaunch? _parseTvQaArgValue(String raw) {
-  final trimmed = raw.trim();
-  if (trimmed.isEmpty) return null;
-  final lower = trimmed.toLowerCase();
-  if (lower.startsWith('embyview://') || lower.startsWith('moonfin://')) {
-    final uri = Uri.tryParse(trimmed);
-    return uri == null ? null : EvTvQaLaunch.fromUri(uri);
-  }
-  final query = trimmed.startsWith('?') ? trimmed.substring(1) : trimmed;
-  if (query.isEmpty) return null;
-  try {
-    return EvTvQaLaunch.fromMap(Uri.splitQueryString(query));
-  } catch (_) {
-    return null;
-  }
-}
-
-/// Parses `--launcher=<Name>` (or `--launcher <Name>`) and `--tv-qa=<query>`
-/// or `embyview://tv-qa?...` / `moonfin://tv-qa?...` from launch arguments.
+/// Parses `--launcher=<Name>` or `--launcher <Name>`; old TV QA inputs are ignored.
 EmbyViewLaunchArgs parseEmbyViewLaunchArgs(List<String> args) {
   String? launcherName;
-  EvTvQaLaunch? tvQa;
   for (var i = 0; i < args.length; i++) {
     final arg = args[i].trim();
-    if (arg.isEmpty) continue;
     if (arg.startsWith('--launcher=')) {
       final value = arg.substring('--launcher='.length).trim();
       launcherName = value.isEmpty ? null : value;
-      continue;
-    }
-    if (arg == '--launcher') {
+    } else if (arg == '--launcher') {
       if (i + 1 < args.length && !args[i + 1].trim().startsWith('--')) {
         final value = args[++i].trim();
         launcherName = value.isEmpty ? null : value;
       } else {
         launcherName = null;
       }
-      continue;
-    }
-    if (arg.startsWith('--tv-qa=')) {
-      final parsed = _parseTvQaArgValue(arg.substring('--tv-qa='.length));
-      if (parsed != null) tvQa = parsed;
-      continue;
-    }
-    if (arg == '--tv-qa') {
-      if (i + 1 < args.length && !args[i + 1].trim().startsWith('--')) {
-        final parsed = _parseTvQaArgValue(args[++i]);
-        if (parsed != null) tvQa = parsed;
-      }
-      continue;
-    }
-    final lower = arg.toLowerCase();
-    if (lower.startsWith('embyview://') || lower.startsWith('moonfin://')) {
-      final uri = Uri.tryParse(arg);
-      final parsed = uri == null ? null : EvTvQaLaunch.fromUri(uri);
-      if (parsed != null) tvQa = parsed;
     }
   }
-  return EmbyViewLaunchArgs(launcherName: launcherName, tvQa: tvQa);
+  return EmbyViewLaunchArgs(launcherName: launcherName);
 }
 
 class _StaticEmbyViewHost implements EmbyViewHost {
@@ -3962,8 +4022,8 @@ class _StaticEmbyViewHost implements EmbyViewHost {
   Future<void> exit() => AppExit.closeApp();
 }
 
-/// Windows TV host coordinating `embyview/windows_host`, [DesktopGamepadBridge],
-/// `--launcher` / `--tv-qa` launch arguments, and graceful process exit.
+/// Windows host coordinating `embyview/windows_host`, [DesktopGamepadBridge],
+/// launcher identity and graceful process exit.
 class WindowsEmbyViewHost implements EmbyViewHost {
   WindowsEmbyViewHost({
     MethodChannel? channel,
@@ -3971,21 +4031,16 @@ class WindowsEmbyViewHost implements EmbyViewHost {
     Future<void> Function()? closeActivePlayer,
     Future<void> Function()? closeEntry,
     Future<void> Function()? prepareForExit,
-    void Function(EvTvQaLaunch launch)? onTvQaLaunch,
-    VoidCallback? onNormalRelaunch,
     Duration exitStepTimeout = const Duration(seconds: 3),
   }) : _channel = channel ?? const MethodChannel(channelName),
        _closeActivePlayer = closeActivePlayer ?? EvPlayer.closeActiveSession,
        _closeEntry = closeEntry,
        _prepareForExit = prepareForExit ?? AppExit.prepareForExit,
-       _onTvQaLaunch = onTvQaLaunch ?? EvTvQa.startLaunch,
-       _onNormalRelaunch = onNormalRelaunch ?? EvTvQa.handleNormalLaunch,
        _exitStepTimeout = exitStepTimeout {
     _bridge =
         bridgeFactory?.call(notifyGamepadInput) ??
         DesktopGamepadBridge(onGamepadInput: notifyGamepadInput);
     _snapshot = EmbyViewHostSnapshot(
-      exitsToLauncher: true,
       gamepadPrimary: true,
       gamepadProfile: _bridge.state.profile,
       gamepadConnected: _bridge.state.connected,
@@ -3999,8 +4054,6 @@ class WindowsEmbyViewHost implements EmbyViewHost {
   final Future<void> Function() _closeActivePlayer;
   final Future<void> Function()? _closeEntry;
   final Future<void> Function() _prepareForExit;
-  final void Function(EvTvQaLaunch launch) _onTvQaLaunch;
-  final VoidCallback _onNormalRelaunch;
   final Duration _exitStepTimeout;
 
   final StreamController<EmbyViewHostSnapshot> _changes =
@@ -4092,15 +4145,13 @@ class WindowsEmbyViewHost implements EmbyViewHost {
       _snapshot.copyWith(
         launcherName: parsed.launcherName,
         clearLauncherName: parsed.launcherName == null,
+        exitsToLauncher: parsed.launcherName != null,
         gamepadProfile: _bridge.state.profile,
         gamepadConnected: _bridge.state.connected,
       ),
     );
-    if (parsed.tvQa != null) {
-      _onTvQaLaunch(parsed.tvQa!);
-    } else if (isRelaunch) {
-      _onNormalRelaunch();
-    }
+    // The native host already restores and foregrounds the existing window
+    // on a secondary launch. No route change or QA dispatch is needed here.
   }
 
   void _onGamepadStateChanged(DesktopGamepadState _) {

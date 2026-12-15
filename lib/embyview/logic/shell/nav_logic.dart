@@ -115,7 +115,11 @@ final class NavRailRow {
 /// Back is an explicit UI instruction: for [scrollWallToTop], scroll the wall
 /// and focus its sort/filter controls, then report the new top position on the
 /// next press. This result never changes the stack itself.
-enum NavBackResult { popped, scrollWallToTop, railExpanded, railCollapsed, none }
+enum NavBackResult { popped, scrollWallToTop, railExpanded, railCollapsed, confirmExit, none }
+
+/// Host choice for Back at a channel root with the rail already expanded.
+/// Secondary pages and search retain their existing collapse/pop behavior.
+enum RootBackPolicy { collapseRail, confirmExit, system }
 
 /// One event for each successful adjacent-zone step. Display for approximately
 /// [displayDuration], restarting the host's timer when another event arrives.
@@ -221,15 +225,20 @@ final class NavState {
 /// Supply zones in Settings -> Zones order and call [setZones] after reordering.
 /// Data failures never prevent expanding, focusing or collapsing the rail.
 final class NavLogic extends ChangeNotifier {
-  NavLogic({List<ZoneTile> zones = const [], EmbyViewData? data}) : _data = data {
+  NavLogic({List<ZoneTile> zones = const [], EmbyViewData? data, this.rootBackPolicy = RootBackPolicy.collapseRail})
+    : _data = data {
     _zones = List.of(zones);
   }
 
   /// Creates a [NavLogic] bound to [services]'s session-scoped data facade.
-  factory NavLogic.forServices(EmbyViewServices services, {List<ZoneTile> zones = const []}) =>
-      NavLogic(zones: zones, data: services.data);
+  factory NavLogic.forServices(
+    EmbyViewServices services, {
+    List<ZoneTile> zones = const [],
+    RootBackPolicy rootBackPolicy = RootBackPolicy.collapseRail,
+  }) => NavLogic(zones: zones, data: services.data, rootBackPolicy: rootBackPolicy);
 
   final EmbyViewData? _data;
+  final RootBackPolicy rootBackPolicy;
   final _stack = <NavDestination>[const NavHome()];
   late List<ZoneTile> _zones;
   final _rails = <String, ZoneRailInfo>{};
@@ -331,13 +340,25 @@ final class NavLogic extends ChangeNotifier {
     _emit();
   }
 
-  /// Short Back after overlay fences: expanded rail collapses first; a deep
+  /// Short Back after overlay fences: expanded rail follows [rootBackPolicy]
+  /// only at a home/zone/favorites root, otherwise collapses first; a deep
   /// wall requests scrolling first; otherwise pop one secondary page. At a
   /// channel root it expands the rail (also gives search/favorites a way out).
   /// The host must supply the wall's actual [wallAtTop] on every wall press.
   NavBackResult back({bool wallAtTop = true}) {
     if (_disposed) return NavBackResult.none;
     if (_expanded) {
+      final root = _stack.last;
+      if (_stack.length == 1 && (root is NavHome || root is NavZone || root is NavFavorites)) {
+        switch (rootBackPolicy) {
+          case RootBackPolicy.confirmExit:
+            return NavBackResult.confirmExit;
+          case RootBackPolicy.system:
+            return NavBackResult.none;
+          case RootBackPolicy.collapseRail:
+            break;
+        }
+      }
       collapseRail();
       return NavBackResult.railCollapsed;
     }

@@ -38,7 +38,7 @@ import 'util/silo_image_hooks.dart';
 import 'util/webview_environment.dart';
 import 'data/services/theme_store_service.dart';
 import 'di/injection.dart';
-import 'embyview/entry.dart' show isEmbyViewTv;
+import 'embyview/entry.dart' show isEmbyViewPlatform;
 import 'playback/appletv_audio_now_playing_feeder.dart';
 import 'playback/native_apple_player_backend.dart';
 import 'playback/audio_capability_probe.dart';
@@ -896,7 +896,7 @@ void main() async {
   ScrollSensitivityBinding.ensureInitialized();
   MacosTouchInput.install();
 
-  final skipDesktopChromeStartup = isEmbyViewTv && PlatformDetection.isWindows;
+  final skipDesktopChromeStartup = PlatformDetection.isWindows;
 
   // Pre-warms the liquid_glass_widgets shader programs so the first glass
   // pane doesn't white-flash. Cheap no-op on tiers where the package
@@ -1080,7 +1080,7 @@ void main() async {
 Future<void> _initDeferredStartupServices(UserPreferences prefs) async {
   if (!PlatformDetection.isWeb &&
       PlatformDetection.isWindows &&
-      !isEmbyViewTv) {
+      !isEmbyViewPlatform) {
     try {
       final appDataDir = await getApplicationSupportDirectory();
       final customPath = '${appDataDir.path}\\WebView2Data';

@@ -591,6 +591,8 @@ class _EvShellState extends State<EvShell> {
         case NavBackResult.railExpanded:
         case NavBackResult.railCollapsed:
           return true;
+        case NavBackResult.confirmExit:
+          return true; // Exit confirmation is dispatched by the composition host.
         case NavBackResult.none:
           break;
       }
@@ -958,6 +960,9 @@ class _EvShellState extends State<EvShell> {
                                     onOpenVocab: _shell.onOpenVocab,
                                     onOpenLook: _shell.onOpenLook,
                                     onManageZones: _shell.onManageZones,
+                                    onOpenShortcuts: () => _shell.showShortcuts(
+                                      gamepad: widget.services.host?.gamepadConnected ?? false,
+                                    ),
                                     onOpenSettings: _shell.onOpenSettings,
                                     onSignOut: _shell.onSignedOutToUserPicker,
                                     onDismiss: _closeMenu,

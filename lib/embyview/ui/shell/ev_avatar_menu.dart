@@ -136,6 +136,7 @@ class EvAvatarMenu extends StatefulWidget {
     this.onOpenVocab,
     this.onOpenLook,
     this.onManageZones,
+    this.onOpenShortcuts,
     this.onOpenSettings,
     this.onSignOut,
     this.onDismiss,
@@ -144,7 +145,7 @@ class EvAvatarMenu extends StatefulWidget {
   final EmbyViewServices? services;
   final ThemeMode? themeMode;
   final ValueChanged<AccountProfile>? onSelectProfile;
-  final VoidCallback? onSwitchUsers, onOpenVocab, onOpenLook, onManageZones, onOpenSettings, onSignOut, onDismiss;
+  final VoidCallback? onSwitchUsers, onOpenVocab, onOpenLook, onManageZones, onOpenShortcuts, onOpenSettings, onSignOut, onDismiss;
 
   @override
   State<EvAvatarMenu> createState() => _EvAvatarMenuState();
@@ -353,6 +354,16 @@ class _EvAvatarMenuState extends State<EvAvatarMenu> {
                     onTap: () {
                       widget.onDismiss?.call();
                       widget.onManageZones?.call();
+                    },
+                  ),
+                if (widget.onOpenShortcuts != null)
+                  _EvMenuItem(
+                    key: const Key('ev_avatar_menu_shortcuts'),
+                    leading: EvIcon(EvIcons.keyboard, size: scale.rem(1.125), color: theme.ink),
+                    label: '快捷键',
+                    onTap: () {
+                      widget.onDismiss?.call();
+                      widget.onOpenShortcuts?.call();
                     },
                   ),
                 _EvMenuItem(

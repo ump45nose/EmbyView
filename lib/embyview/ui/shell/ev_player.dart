@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/util/platform_detection.dart';
@@ -18,6 +19,32 @@ typedef EvPlayerPageBuilder = Widget? Function(
   BuildContext context, PlaybackSession session, {Rect? origin, CardArtwork? art}
 );
 
+/// Persistent top-center notice displayed in the player toast slot (e.g.
+/// gamepad disconnected while playing).
+@immutable
+class EvPlayerNotice {
+  const EvPlayerNotice({
+    required this.message,
+    this.icon,
+    this.iconColor,
+  });
+
+  final String message;
+  final EvIconData? icon;
+  final Color? iconColor;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EvPlayerNotice &&
+          other.message == message &&
+          other.icon == icon &&
+          other.iconColor == iconColor;
+
+  @override
+  int get hashCode => Object.hash(message, icon, iconColor);
+}
+
 /// Single playback entry point used by browse, detail, and search pages.
 abstract final class EvPlayer {
   static EvPlayerPageBuilder? pageBuilder;
@@ -29,6 +56,21 @@ abstract final class EvPlayer {
   static EvPlayerMenuDelegate? get activePlayerActions => _activePlayerActions;
 
   static PlaybackSession? _activeSession;
+  static final ValueNotifier<PlaybackSession?> _activeSessionNotifier =
+      ValueNotifier<PlaybackSession?>(null);
+  static ValueListenable<PlaybackSession?> get activeSessionListenable =>
+      _activeSessionNotifier;
+
+  static final ValueNotifier<EvPlayerNotice?> _persistentNotice =
+      ValueNotifier<EvPlayerNotice?>(null);
+  static ValueListenable<EvPlayerNotice?> get persistentNoticeListenable =>
+      _persistentNotice;
+
+  static void setPersistentNotice(EvPlayerNotice? notice) {
+    if (_persistentNotice.value == notice) return;
+    _persistentNotice.value = notice;
+  }
+
   static Future<void>? _closingSession;
   static bool _externalCloseRequested = false;
 
@@ -104,6 +146,7 @@ abstract final class EvPlayer {
         try {
           session = resolvedPlayback.open(openingTarget);
           _activeSession = session;
+          _activeSessionNotifier.value = session;
           final active = session;
           final customBuilder = builder ?? pageBuilder;
           final isOriginalTarget = identical(openingTarget, target);
@@ -166,6 +209,7 @@ abstract final class EvPlayer {
               debugPrint('[EvPlayer] Closing playback session failed: $e\n$st');
             } finally {
               _activeSession = null;
+              _activeSessionNotifier.value = null;
               _closingSession = null;
               final eventBus = events ?? scope?.services.playbackEvents;
               if (eventBus is PlaybackEventBus) {
