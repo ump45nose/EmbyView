@@ -1787,6 +1787,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                             }
                           },
                           onOpenAiSettings: () => _openSettings(section: EvSettingsSection.ai),
+                          onOpenSubsSettings: () => _openSettings(section: EvSettingsSection.subs),
                         ),
                       ),
                     ),
@@ -1823,18 +1824,17 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                       child: EvZoneHintToast(navLogic: _nav!),
                     ),
                   ],
-                  if (activeNotice != null)
-                    Positioned.fill(
-                      child: EvNoticeCapsule(
-                        notice: activeNotice,
-                        onRetry: _shell.triggerConnectionRetry,
-                        onOpenServerSettings: () {
-                          _shell.dismissNotice();
-                          _openSettings(section: EvSettingsSection.account);
-                        },
-                        onDismiss: _shell.dismissNotice,
-                      ),
+                  Positioned.fill(
+                    child: EvNoticeCapsuleHost(
+                      notice: activeNotice,
+                      onRetry: _shell.triggerConnectionRetry,
+                      onOpenServerSettings: () {
+                        _shell.dismissNotice();
+                        _openSettings(section: EvSettingsSection.account);
+                      },
+                      onDismiss: _shell.dismissNotice,
                     ),
+                  ),
                   if (_livingRoom != null)
                     Positioned.fill(
                       child: IgnorePointer(
@@ -1855,31 +1855,24 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                 ]),
               ),
             ),
-            if (shortcutsOpen)
-              Positioned.fill(
-                child: EvFocusFence(
-                  debugLabel: 'ev_shortcuts_fence',
-                  onDismiss: () {
-                    _livingRoom?.markGuideSeen();
-                    _shell.closeShortcuts();
-                    _restoreActiveContentFocus();
-                  },
-                  child: EvShortcutsOverlay(
-                    onClose: () {
-                      _livingRoom?.markGuideSeen();
-                      _shell.closeShortcuts();
-                      _restoreActiveContentFocus();
-                    },
-                    shortcuts: _prefs.shortcuts,
-                    initialTab: _shell.shortcutsStartOnGamepad
-                        ? EvShortcutsTab.gamepad
-                        : EvShortcutsTab.keyboard,
-                    showGamepadTab: _livingRoom != null,
-                    gamepadProfile:
-                        lrState?.gamepadProfile ?? EvGamepadProfile.ds5,
-                  ),
-                ),
+            Positioned.fill(
+              child: EvShortcutsOverlayHost(
+                open: shortcutsOpen,
+                fenceFocus: true,
+                onClose: () {
+                  _livingRoom?.markGuideSeen();
+                  _shell.closeShortcuts();
+                },
+                onExitComplete: _restoreActiveContentFocus,
+                shortcuts: _prefs.shortcuts,
+                initialTab: _shell.shortcutsStartOnGamepad
+                    ? EvShortcutsTab.gamepad
+                    : EvShortcutsTab.keyboard,
+                showGamepadTab: _livingRoom != null,
+                gamepadProfile:
+                    lrState?.gamepadProfile ?? EvGamepadProfile.ds5,
               ),
+            ),
           ]),
             ),
         ),

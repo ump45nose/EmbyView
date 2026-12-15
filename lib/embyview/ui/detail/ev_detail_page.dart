@@ -181,6 +181,21 @@ class _EvDetailPageState extends State<EvDetailPage> {
           });
         });
       }
+      if (!widget.openVersionPopoverOnMount) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted ||
+              !_ownsChrome ||
+              _versionPopoverOpen ||
+              _subtitlePopoverOpen ||
+              _epInfoCard != null ||
+              _aiPopoverAnchorRect != null ||
+              _scope?.shell.shortcutsOpen == true ||
+              _scope?.shell.navLogic?.state.railMode.name == 'expanded') {
+            return;
+          }
+          _focusPrimaryPlay();
+        });
+      }
       _scope?.stage
         ?..setMode(EvStageMode.detail, detailNoBlur: isSeries)
         ..setScrollProgress(0)

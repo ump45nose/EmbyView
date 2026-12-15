@@ -212,7 +212,19 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
     final services = _boundServices ?? scope.services;
     final logic = _logic!;
     final disableAnimations = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final paneKey = ValueKey<EvSettingsSection>(_section);
+    final effectiveSection =
+        (!services.supportsDownloads &&
+            _section == EvSettingsSection.downloads)
+        ? EvSettingsSection.account
+        : _section;
+    if (effectiveSection != _section) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _section == EvSettingsSection.downloads) {
+          setState(() => _section = EvSettingsSection.account);
+        }
+      });
+    }
+    final paneKey = ValueKey<EvSettingsSection>(effectiveSection);
     return ListenableBuilder(
       listenable: logic,
       builder: (context, _) {
@@ -303,12 +315,17 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
 
   Widget _sidebar(EvScope scope, EvTheme t, EvScale s, bool disableAnimations, SettingsLogic logic, SettingsState state) {
     final cur = state.account.current;
-    const navItems = [
-      (EvSettingsSection.account, '用户与服务器', EvIcons.users), (EvSettingsSection.look, '外观', EvIcons.palette),
-      (EvSettingsSection.zones, '分区', EvIcons.zones), (EvSettingsSection.play, '播放', EvIcons.play),
-      (EvSettingsSection.downloads, '下载', EvIcons.download),
-      (EvSettingsSection.immerse, '沉浸', EvIcons.film), (EvSettingsSection.subs, '字幕', EvIcons.cc),
-      (EvSettingsSection.ai, 'AI 字幕', EvIcons.spark), (EvSettingsSection.video, '画面增强', EvIcons.a4k),
+    final navItems = [
+      (EvSettingsSection.account, '用户与服务器', EvIcons.users),
+      (EvSettingsSection.look, '外观', EvIcons.palette),
+      (EvSettingsSection.zones, '分区', EvIcons.zones),
+      (EvSettingsSection.play, '播放', EvIcons.play),
+      if (scope.services.supportsDownloads)
+        (EvSettingsSection.downloads, '下载', EvIcons.download),
+      (EvSettingsSection.immerse, '沉浸', EvIcons.film),
+      (EvSettingsSection.subs, '字幕', EvIcons.cc),
+      (EvSettingsSection.ai, 'AI 字幕', EvIcons.spark),
+      (EvSettingsSection.video, '画面增强', EvIcons.a4k),
       (EvSettingsSection.keys, '密钥', EvIcons.key),
       (EvSettingsSection.shortcuts, '快捷键', EvIcons.keyboard),
       (EvSettingsSection.about, '关于', EvIcons.info),
@@ -518,7 +535,19 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
       logic.clearNotice();
       return err;
     }
-    return switch (_section) {
+    final effectiveSection =
+        (!services.supportsDownloads &&
+            _section == EvSettingsSection.downloads)
+        ? EvSettingsSection.account
+        : _section;
+    if (effectiveSection != _section) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _section == EvSettingsSection.downloads) {
+          setState(() => _section = EvSettingsSection.account);
+        }
+      });
+    }
+    return switch (effectiveSection) {
       EvSettingsSection.account => EvAccountSettingsPane(
         snapshot: state.account,
         prefs: state.prefs,

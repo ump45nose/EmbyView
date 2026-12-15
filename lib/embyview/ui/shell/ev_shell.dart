@@ -970,10 +970,10 @@ class _EvShellState extends State<EvShell> {
                                 ),
                               ),
                             ],
-                            if (widget.renderGlobalOverlays && _shell.notice != null)
+                            if (widget.renderGlobalOverlays)
                               Positioned.fill(
-                                child: EvNoticeCapsule(
-                                  notice: _shell.notice!,
+                                child: EvNoticeCapsuleHost(
+                                  notice: _shell.notice,
                                   onRetry: () {
                                     if (_shell.onRetryConnection != null || _shell.onRetryHome != null) {
                                       unawaited(_shell.triggerConnectionRetry());
@@ -992,9 +992,10 @@ class _EvShellState extends State<EvShell> {
                                   },
                                 ),
                               ),
-                            if (widget.renderGlobalOverlays && _shell.shortcutsOpen)
+                            if (widget.renderGlobalOverlays)
                               Positioned.fill(
-                                child: EvShortcutsOverlay(
+                                child: EvShortcutsOverlayHost(
+                                  open: _shell.shortcutsOpen,
                                   onClose: _shell.closeShortcuts,
                                   shortcuts: _logic!.state.preferences.shortcuts,
                                 ),

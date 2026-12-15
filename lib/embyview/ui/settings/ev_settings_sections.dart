@@ -1396,13 +1396,12 @@ class _EvSubtitlesSettingsPaneState extends State<EvSubtitlesSettingsPane> {
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context), prefs = widget.prefs, folder = _folder;
-    final (fLabel, fTone) = switch (folder.state) {
-      MediaFolderState.authorized => folder.writable == false ? ('已挂载 · 只读', EvStatusTone.warn)
-          : folder.writable == true ? ('已挂载 · 可写', EvStatusTone.ok) : ('已授权', EvStatusTone.ok),
-      MediaFolderState.unmounted => ('未挂载', EvStatusTone.warn),
-      MediaFolderState.denied => ('拒绝访问', EvStatusTone.error),
-      MediaFolderState.invalid => ('授权失效', EvStatusTone.error),
-      MediaFolderState.unconfigured => ('未配置', EvStatusTone.warn),
+    final display = MediaFolderDisplay.fromStatus(folder);
+    final fLabel = display.statusLabel;
+    final fTone = switch (display.statusTone) {
+      MediaFolderBadgeTone.ok => EvStatusTone.ok,
+      MediaFolderBadgeTone.warn => EvStatusTone.warn,
+      MediaFolderBadgeTone.error => EvStatusTone.error,
     };
     const sources = [
       (SubtitleSource.xunlei, '迅雷字幕', '无需密钥'), (SubtitleSource.assrt, '射手网 assrt', '需要 ASSRT_TOKEN'),
@@ -1489,22 +1488,42 @@ class _EvSubtitlesSettingsPaneState extends State<EvSubtitlesSettingsPane> {
       ]),
       EvSettingsGroup(title: '保存位置', children: [
         EvSettingsRow(
+          key: const Key('ev_subs_nas_row'),
           title: '写到 NAS 片子同目录',
-          subtitle: '${folder.localRoot?.isNotEmpty == true ? folder.localRoot! : '尚未授权本机目录'} · 文件名按 Emby 规则（片名.zh.ass），写完通知 Emby 重新识别',
+          subtitle: display.settingsSubtitle,
           bottom: folder.reason?.isNotEmpty == true ? Padding(padding: EdgeInsets.only(top: s.rem(0.375)),
             child: Text(folder.reason!, style: t.bodyStyle(s.font(0.8125), color: fTone == EvStatusTone.error ? evDangerColor : const Color(0xFFE3A03C)))) : null,
           trailing: EvStatusIndicator(key: const Key('ev_subs_folder_status'), label: fLabel, tone: fTone),
         ),
         EvSettingsRow(
-          title: 'Emby 媒体根路径映射', subtitle: '将 Emby 返回的媒体根路径（默认 /mnt/media）映射到本机已挂载目录',
-          bottom: Padding(padding: EdgeInsets.only(top: s.rem(0.625)), child: Row(children: [
-            Expanded(child: EvSettingsTextField(key: const Key('ev_subs_emby_root_input'), controller: _rootCtrl, placeholder: '/mnt/media')),
-            SizedBox(width: s.rem(0.625)),
-            EvButton.primary(key: const Key('ev_subs_authorize_folder'), small: true, label: '授权目录',
-              onPressed: _busy ? null : () => _runBusy(() => widget.onAuthorizeFolder(_rootCtrl.text.trim().isEmpty ? '/mnt/media' : _rootCtrl.text.trim()))),
-            SizedBox(width: s.rem(0.5)),
-            EvButton.ghost(key: const Key('ev_subs_recheck_folder'), small: true, label: '重新检测', onPressed: _busy ? null : () => _runBusy(widget.onRecheckFolder)),
-          ])),
+          key: const Key('ev_subs_mapping_row'),
+          title: display.mappingTitle,
+          subtitle: display.mappingSubtitle,
+          bottom: Padding(
+            padding: EdgeInsets.only(top: s.rem(0.625)),
+            child: display.usesLocalFolderPicker
+                ? Row(children: [
+                    Expanded(child: EvSettingsTextField(key: const Key('ev_subs_emby_root_input'), controller: _rootCtrl, placeholder: '/mnt/media')),
+                    SizedBox(width: s.rem(0.625)),
+                    EvButton.primary(key: const Key('ev_subs_authorize_folder'), small: true, label: '授权目录',
+                      onPressed: _busy ? null : () => _runBusy(() => widget.onAuthorizeFolder(_rootCtrl.text.trim().isEmpty ? '/mnt/media' : _rootCtrl.text.trim()))),
+                    SizedBox(width: s.rem(0.5)),
+                    EvButton.ghost(key: const Key('ev_subs_recheck_folder'), small: true, label: '重新检测', onPressed: _busy ? null : () => _runBusy(widget.onRecheckFolder)),
+                  ])
+                : Row(children: [
+                    Expanded(
+                      child: Text(
+                        display.locationSummary,
+                        key: const Key('ev_subs_smb_location'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.bodyStyle(s.font(0.9375), color: t.ink2),
+                      ),
+                    ),
+                    SizedBox(width: s.rem(0.625)),
+                    EvButton.ghost(key: const Key('ev_subs_recheck_folder'), small: true, label: '重新检测', onPressed: _busy ? null : () => _runBusy(widget.onRecheckFolder)),
+                  ]),
+          ),
         ),
       ]),
     ]);
