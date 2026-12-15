@@ -424,7 +424,7 @@ void main() {
     final h = _Harness(
       prefs: const LocalPreferences(
         theme: ThemeMode.cinema,
-        navigation: NavigationStyle.icon,
+
         themeVolume: 0.42,
         translationBaseUrl: 'https://gateway.example/custom/v1',
         translationModel: 'custom-model',

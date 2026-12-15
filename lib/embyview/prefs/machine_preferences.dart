@@ -461,7 +461,6 @@ class MachinePreferences implements EmbyViewPreferences {
     },
     'theme': p.theme.name,
     'uiSize': p.uiSize?.name,
-    'navigation': p.navigation.name,
     'seriesSort': p.seriesSort.name,
     'chooseUser': p.chooseUserOnStartup,
     'onboardingDismissed': p.onboardingDismissed,
@@ -520,7 +519,6 @@ class MachinePreferences implements EmbyViewPreferences {
     return LocalPreferences(
       theme: _enum(ThemeMode.values, p['theme'], d.theme),
       uiSize: _nullableEnum(UiSizePreference.values, p['uiSize']),
-      navigation: _enum(NavigationStyle.values, p['navigation'], d.navigation),
       seriesSort: _enum(ShelfSort.values, p['seriesSort'], d.seriesSort),
       chooseUserOnStartup: p['chooseUser'] as bool,
       onboardingDismissed: p['onboardingDismissed'] is bool

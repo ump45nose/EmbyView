@@ -9,7 +9,7 @@ import 'package:moonfin/embyview/ui/phone/wall/phone_wall_page.dart';
 import 'package:moonfin/embyview/ui/phone/wall/phone_wall_view.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 
-import '../tv/tv_test_helpers.dart';
+import 'shared_test_helpers.dart';
 
 class _AzWallListing implements WallListing {
   _AzWallListing(this._items, {required Map<String, int> letterOffsets})
@@ -33,7 +33,7 @@ class _AzWallListing implements WallListing {
 
 class _FakePlayback extends Fake implements EmbyViewPlayback {}
 
-class _AzWallData extends FakeTvData {
+class _AzWallData extends FakeData {
   _AzWallData(this._listing);
 
   final WallListing _listing;
@@ -75,11 +75,11 @@ void main() {
     );
     final services = EmbyViewServices(
       sessionId: 'phone_az_test',
-      accounts: FakeTvAccounts(),
+      accounts: FakeAccounts(),
       data: _AzWallData(listing),
       playback: _FakePlayback(),
-      preferences: FakeTvPreferences(),
-      immersion: FakeTvImmersion(),
+      preferences: FakePreferences(),
+      immersion: FakeImmersion(),
     );
 
     await tester.pumpWidget(

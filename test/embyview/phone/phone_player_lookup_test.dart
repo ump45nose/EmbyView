@@ -16,7 +16,7 @@ import 'package:moonfin/embyview/ui/phone/player/phone_player_system_bridge.dart
 import 'package:moonfin/embyview/ui/phone/preview/phone_player_previews.dart';
 import 'package:moonfin/embyview/ui/phone/preview/phone_preview.dart';
 
-import '../tv/tv_test_helpers.dart';
+import 'shared_test_helpers.dart';
 
 class _StubPlatformBridge extends PhonePlayerPlatformBridge {
   const _StubPlatformBridge();
@@ -436,8 +436,8 @@ void main() {
     Duration ankiPushOutcomeTimeout = const Duration(milliseconds: 120),
   }) {
     final services = EmbyViewServices(
-      preferences: FakeTvPreferences(),
-      accounts: FakeTvAccounts(),
+      preferences: FakePreferences(),
+      accounts: FakeAccounts(),
       subtitles: _FakeSubtitles(panel),
       learning: learning,
     );
