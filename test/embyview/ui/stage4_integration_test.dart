@@ -126,7 +126,7 @@ class _FakePrefs implements EmbyViewPreferences {
 }
 
 LocalPreferences _copyPrefs(LocalPreferences b, {List<ZonePreference>? zones}) => LocalPreferences(
-  theme: b.theme, navigation: b.navigation, seriesSort: b.seriesSort, chooseUserOnStartup: b.chooseUserOnStartup,
+  theme: b.theme, seriesSort: b.seriesSort, chooseUserOnStartup: b.chooseUserOnStartup,
   onboardingDismissed: b.onboardingDismissed,
   backgroundVideo: b.backgroundVideo, backgroundVideoDelay: b.backgroundVideoDelay, detailTrailerDelay: b.detailTrailerDelay,
   themeMusic: b.themeMusic, themeVolume: b.themeVolume, quickLook: b.quickLook, hideUnwatchedOverview: b.hideUnwatchedOverview,

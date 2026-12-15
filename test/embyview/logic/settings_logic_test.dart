@@ -335,7 +335,7 @@ void main() {
       await logic.update(
         (p) => p.copyWith(
           theme: ThemeMode.paper,
-          navigation: NavigationStyle.text,
+
           seriesSort: ShelfSort.title,
           chooseUserOnStartup: false,
           autoSwitchServerAddress: false,
@@ -370,7 +370,7 @@ void main() {
       final saved = prefs.current;
       expect(prefs.writes, 1);
       expect(saved.theme, ThemeMode.paper);
-      expect(saved.navigation, NavigationStyle.text);
+
       expect(saved.seriesSort, ShelfSort.title);
       expect(saved.chooseUserOnStartup, false);
       expect(saved.autoSwitchServerAddress, false);

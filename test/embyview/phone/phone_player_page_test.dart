@@ -14,7 +14,7 @@ import 'package:moonfin/embyview/ui/phone/player/phone_player_page.dart';
 import 'package:moonfin/embyview/ui/phone/preview/phone_player_previews.dart';
 import 'package:moonfin/embyview/ui/phone/preview/phone_preview.dart';
 
-import '../tv/tv_test_helpers.dart';
+import 'shared_test_helpers.dart';
 
 class _FakePlatformBridge extends PhonePlayerPlatformBridge {
   int enterCount = 0;
@@ -468,7 +468,7 @@ void main() {
     navKey.currentState!.push(PageRouteBuilder<void>(
       pageBuilder: (_, _, _) => PhonePlayerPage(
         session: session,
-        services: EmbyViewServices(preferences: FakeTvPreferences(), accounts: FakeTvAccounts()),
+        services: EmbyViewServices(preferences: FakePreferences(), accounts: FakeAccounts()),
         platformBridge: _FakePlatformBridge(),
         platformCoordinator: coordinator,
       ),
@@ -495,8 +495,8 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final session = _FakePlaybackSession(_playingSnapshot());
     final services = EmbyViewServices(preferences: prefs, accounts: accounts);
@@ -531,8 +531,8 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final session = _FakePlaybackSession(_playingSnapshot());
     final services = EmbyViewServices(preferences: prefs, accounts: accounts);
@@ -583,8 +583,8 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final session = _FakePlaybackSession(_playingSnapshot());
     final services = EmbyViewServices(preferences: prefs, accounts: accounts);
@@ -629,8 +629,8 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final session = _FakePlaybackSession(
       _playingSnapshot(
@@ -688,8 +688,8 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final nextEp = const MediaCard(
       id: 'ep2',
@@ -750,8 +750,8 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final subPanel = _FakeSubtitlePanel(
       const SubtitleSnapshot(generation: 1, selectedTrackId: 'sub_zh'),
@@ -839,8 +839,8 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final subPanel = _FakeSubtitlePanel(
       const SubtitleSnapshot(
@@ -962,8 +962,8 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final subPanel = _FakeSubtitlePanel(
       const SubtitleSnapshot(generation: 1, selectedTrackId: 'sub_zh'),
@@ -1000,8 +1000,8 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final session = _FakePlaybackSession(
       _playingSnapshot(position: const Duration(minutes: 9, seconds: 31)),
@@ -1043,8 +1043,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     final coordinator = PhonePlayerPlatformCoordinator();
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final session = _FakePlaybackSession(
       _playingSnapshot(
@@ -1127,8 +1127,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     final coordinator = PhonePlayerPlatformCoordinator();
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final session = _FakePlaybackSession(
       _playingSnapshot(
@@ -1207,8 +1207,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     final coordinator = PhonePlayerPlatformCoordinator();
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final session = _FakePlaybackSession(
       _playingSnapshot(
@@ -1271,8 +1271,8 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final services = EmbyViewServices(
       preferences: prefs,
       accounts: accounts,
@@ -1404,8 +1404,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     final coordinator = PhonePlayerPlatformCoordinator();
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge()
       ..volume = 0.5
       ..brightness = 0.5;
@@ -1455,8 +1455,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     final coordinator = PhonePlayerPlatformCoordinator();
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final session = _FakePlaybackSession(_playingSnapshot());
     final services = EmbyViewServices(
@@ -1510,8 +1510,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     final coordinator = PhonePlayerPlatformCoordinator();
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final session = _FakePlaybackSession(_playingSnapshot(itemId: 'ep1'));
     final services = EmbyViewServices(
@@ -1562,8 +1562,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     final coordinator = PhonePlayerPlatformCoordinator();
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final session = _FakePlaybackSession(_playingSnapshot());
     final services = EmbyViewServices(
@@ -1617,8 +1617,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     final coordinator = PhonePlayerPlatformCoordinator();
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final session = _FakePlaybackSession(_playingSnapshot());
     final services = EmbyViewServices(
@@ -1671,8 +1671,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     final coordinator = PhonePlayerPlatformCoordinator();
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final session = _FakePlaybackSession(_playingSnapshot());
     final services = EmbyViewServices(
@@ -1723,8 +1723,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     final coordinator = PhonePlayerPlatformCoordinator();
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final session = _FakePlaybackSession(_playingSnapshot());
     final services = EmbyViewServices(

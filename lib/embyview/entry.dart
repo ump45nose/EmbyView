@@ -62,16 +62,6 @@ import 'playback/android_immersion.dart';
 import 'playback/playback_wakelock.dart';
 import 'tv/android_tv_back_guard.dart';
 import 'tv/android_tv_subtitle_insets.dart';
-import 'ui/tv/focus/ev_tv_hold_scroll.dart';
-import 'ui/tv/focus/ev_tv_keys.dart';
-import 'ui/tv/kit/ev_tv_scale.dart';
-import 'ui/tv/kit/ev_tv_shader_warmup.dart';
-import 'ui/tv/learning/learning.dart';
-import 'ui/tv/login/login.dart';
-import 'ui/tv/player/drawer/ev_tv_player_drawer_shell.dart';
-import 'ui/tv/player/panel/panel.dart';
-import 'ui/tv/qa/qa.dart';
-import 'ui/tv/shell/shell.dart';
 import 'prefs/account_idle.dart';
 import 'prefs/desktop_gamepad_bridge.dart';
 import 'prefs/machine_preferences.dart';
@@ -124,7 +114,7 @@ typedef EmbyViewHomeBuilder = Widget Function(
   BuildContext context,
   EmbyViewServices services,
 );
-typedef EmbyViewTvLoginBuilder = Widget Function(
+typedef EmbyViewLoginBuilder = Widget Function(
   BuildContext context, EmbyViewServices services, {
   required EvLoginStep initialStep, String? serverId,
 });
@@ -166,18 +156,11 @@ class EmbyViewSessionServices {
 class EmbyViewRegistration {
   // Phone registration is independent of Mac and TV UI.
   EmbyViewHomeBuilder? phoneHome;
-  EmbyViewTvLoginBuilder? phoneLogin;
+  EmbyViewLoginBuilder? phoneLogin;
   EmbyViewPlayerBuilder? phonePlayer;
   final List<RouteBase> phoneRoutes = [];
   bool get isPhoneRegistered => phoneHome != null;
 
-  // TV registration is independent of the Mac stage-three/five UI.
-  EmbyViewHomeBuilder? tvHome;
-  EmbyViewTvLoginBuilder? tvLogin;
-  EmbyViewHomeBuilder? tvLearning;
-  EmbyViewPlayerBuilder? tvPlayer;
-  final List<RouteBase> tvRoutes = [];
-  bool get isTvRegistered => tvHome != null;
   // Stage two: subtitle capability.
   EmbyViewSubtitlesFactory? stageTwoSubtitles;
 
@@ -206,55 +189,6 @@ final embyViewRegistration = _registerStageFive(
     ),
   ),
 );
-EmbyViewServices _qaServicesFor(EmbyViewServices base) {
-  final qa = EvTvQa.servicesFor(base) ?? base;
-  if (identical(qa, base) || qa.host != null || base.host == null) return qa;
-  return EmbyViewServices(
-    preferences: qa.preferences,
-    accounts: qa.accounts,
-    sessionId: qa.sessionId,
-    data: qa.data,
-    playback: qa.playback,
-    immersion: qa.immersion,
-    subtitles: qa.subtitles,
-    learning: qa.learning,
-    openPlayer: qa.openPlayer,
-    voice: qa.voice,
-    idle: qa.idle,
-    host: base.host,
-  );
-}
-
-final embyViewTvRegistration = _registerTv(
-  EmbyViewRegistration()
-    ..tvPlayer = ((context, session, {origin, art}) {
-      final base = EvTvScope.maybeOf(context)?.services ?? installedEmbyViewEntry?.services;
-      final qa = base == null ? null : _qaServicesFor(base);
-      final subs = qa?.subtitles;
-      final wrapped = qa == null || subs == null
-          ? qa
-          : EmbyViewServices(
-              preferences: qa.preferences,
-              accounts: qa.accounts,
-              sessionId: qa.sessionId,
-              data: qa.data,
-              playback: qa.playback,
-              immersion: qa.immersion,
-              subtitles: _TvQaUnwrapSubtitles(subs),
-              learning: qa.learning,
-              openPlayer: qa.openPlayer,
-              voice: qa.voice,
-              idle: qa.idle,
-              host: qa.host,
-            );
-      return EvTvQaPlayerHost(
-        session: session,
-        services: wrapped,
-        art: art,
-      );
-    })
-    ..stageTwoSubtitles = (services) => services.subtitles,
-);
 final embyViewPhoneRegistration = _registerPhone(
   EmbyViewRegistration()
     ..stageTwoSubtitles = (services) => services.subtitles,
@@ -264,17 +198,17 @@ EmbyViewRegistration _registerPhone(EmbyViewRegistration registration) {
   registration.phoneHome = (context, services) => EvPhoneHost(
     services: services,
     downloadQueue: DownloadsLogic.current,
-    loginBackendBuilder: _createTvLoginBackend,
-    onLoginSignedIn: _handleTvLoginSignedIn,
-    onCloseActivePlayer: () => _closeTvActivePlayer(context),
+    loginBackendBuilder: _createLoginBackend,
+    onLoginSignedIn: _handleLoginSignedIn,
+    onCloseActivePlayer: () => _closeActivePlayer(context),
   );
   registration.phoneLogin = (context, services, {required initialStep, serverId}) =>
       EmbyViewPhoneLoginHost(
         services: services,
-        backend: _createTvLoginBackend(),
+        backend: _createLoginBackend(),
         initialStep: initialStep,
         initialServerId: serverId,
-        onSignedIn: () => unawaited(_handleTvLoginSignedIn(context)),
+        onSignedIn: () => unawaited(_handleLoginSignedIn(context)),
       );
   registration.phonePlayer = (context, session, {origin, art}) {
     final services = installedEmbyViewEntry?.services;
@@ -336,24 +270,7 @@ EmbyViewRegistration _registerPhone(EmbyViewRegistration registration) {
   return registration;
 }
 
-class _TvQaUnwrapSubtitles implements EmbyViewSubtitles {
-  const _TvQaUnwrapSubtitles(this._inner);
-  final EmbyViewSubtitles _inner;
-
-  @override bool get supportsLocalAsr => _inner.supportsLocalAsr;
-  @override Future<MediaDirectoryVerification> verifyMediaDirectory(String itemId, {String? mediaSourceId}) =>
-      _inner.verifyMediaDirectory(itemId, mediaSourceId: mediaSourceId);
-  @override Future<SubtitleAvailability> availability(String itemId) => _inner.availability(itemId);
-  @override SubtitlePanel bind(PlaybackSession session) =>
-      _inner.bind(session is EvTvQaSession ? session.real : session);
-  @override Future<SeasonQuote> quoteSeason(String seriesId, String seasonId) => _inner.quoteSeason(seriesId, seasonId);
-  @override Future<String> queueSeason(SeasonQuote quote) => _inner.queueSeason(quote);
-  @override Future<AiUsage> usage() => _inner.usage();
-  @override Stream<List<SeasonJob>> get jobs => _inner.jobs;
-  @override Future<void> cancelJob(String jobId, {String? episodeId}) => _inner.cancelJob(jobId, episodeId: episodeId);
-}
-
-EvLoginBackend? _createTvLoginBackend() {
+EvLoginBackend? _createLoginBackend() {
   final di = GetIt.instance;
   if (!di.isRegistered<ServerRepository>() ||
       !di.isRegistered<AuthRepository>() ||
@@ -372,7 +289,7 @@ EvLoginBackend? _createTvLoginBackend() {
   }
 }
 
-Future<void> _handleTvLoginSignedIn(BuildContext context) async {
+Future<void> _handleLoginSignedIn(BuildContext context) async {
   try {
     final entry = await ensureMoonfinEmbyViewEntry();
     await entry.services.accounts.restore();
@@ -381,9 +298,9 @@ Future<void> _handleTvLoginSignedIn(BuildContext context) async {
   GoRouter.maybeOf(context)?.go(embyViewHomePath);
 }
 
-bool _poppingTvPlayer = false;
+bool _poppingPlayer = false;
 
-void _closeTvActivePlayer(BuildContext context) {
+void _closeActivePlayer(BuildContext context) {
   if (!EvPlayer.isOpening) return;
   unawaited(EvPlayer.closeActiveSession());
   final closePlayer = EvPlayer.activePlayerActions?.closePlayer;
@@ -399,187 +316,14 @@ void _closeTvActivePlayer(BuildContext context) {
   }
   final nav = context.mounted ? Navigator.maybeOf(context, rootNavigator: true) : null;
   void popRoute() {
-    if (_poppingTvPlayer || !EvPlayer.isOpening || nav == null || !nav.mounted || !nav.canPop()) return;
-    _poppingTvPlayer = true;
-    unawaited(nav.maybePop().whenComplete(() => _poppingTvPlayer = false));
+    if (_poppingPlayer || !EvPlayer.isOpening || nav == null || !nav.mounted || !nav.canPop()) return;
+    _poppingPlayer = true;
+    unawaited(nav.maybePop().whenComplete(() => _poppingPlayer = false));
   }
   if (WidgetsBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
     WidgetsBinding.instance.addPostFrameCallback((_) => popRoute());
   } else {
     popRoute();
-  }
-}
-
-class _EmbyViewTvAppHost extends StatefulWidget {
-  const _EmbyViewTvAppHost({
-    required this.services,
-    required this.initialRoute,
-  });
-
-  final EmbyViewServices services;
-  final EvTvRoute initialRoute;
-
-  @override
-  State<_EmbyViewTvAppHost> createState() => _EmbyViewTvAppHostState();
-}
-
-class _EmbyViewTvAppHostState extends State<_EmbyViewTvAppHost> {
-  final _hostKey = GlobalKey<EvTvAppHostState>();
-  late final EvTvNavController _nav = _createNavController();
-
-  EvTvNavController _createNavController() {
-    if (widget.initialRoute is EvTvVocabRoute) {
-      final nav = EvTvNavController(
-        initialRoute: const EvTvHomeRoute(),
-        idle: widget.services.idle,
-      );
-      nav.push(const EvTvVocabRoute());
-      return nav;
-    }
-    return EvTvNavController(
-      initialRoute: widget.initialRoute,
-      idle: widget.services.idle,
-    );
-  }
-  late AccountSnapshot _lastAccount;
-  StreamSubscription<AccountSnapshot>? _accountsSub;
-  Object? _menuToken;
-  int? _lastQaRunId;
-
-  @override
-  void initState() {
-    super.initState();
-    _lastAccount = widget.services.accounts.snapshot;
-    EvTvShaderWarmup.schedule();
-    _menuToken = EvMenuChannel.instance.registerHandler(
-      (action, _) => action == EvMenuAction.back ? _handleTvBack() : false,
-    );
-    _attachAccounts(widget.services);
-    EvTvQa.current.addListener(_onQaChanged);
-    _scheduleQaRunIfNeeded();
-  }
-
-  void _attachAccounts(EmbyViewServices services) {
-    unawaited(_accountsSub?.cancel());
-    _accountsSub = services.accounts.changes.listen((next) {
-      if (EvTvQa.accountIdentityChanged(_lastAccount, next)) {
-        _lastAccount = next;
-        EvTvQa.handleAccountChanged();
-      } else {
-        _lastAccount = next;
-      }
-    });
-  }
-
-  void _onQaChanged() {
-    if (!mounted) return;
-    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        setState(() {});
-        _scheduleQaRunIfNeeded();
-      });
-      return;
-    }
-    setState(() {});
-    _scheduleQaRunIfNeeded();
-  }
-
-  void _scheduleQaRunIfNeeded() {
-    final run = EvTvQa.current.value;
-    if (run == null || run.ended || run.runId == _lastQaRunId) return;
-    if (widget.initialRoute is EvTvVocabRoute && run.spec.start.routeSpec == 'vocab') {
-      _lastQaRunId = run.runId;
-      return;
-    }
-    if (run.spec.start.isPlayback && widget.services.openPlayer == null && widget.services.playback == null) {
-      return;
-    }
-    _lastQaRunId = run.runId;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || run.ended) return;
-      unawaited(EvTvQa.dispatchRun(
-        run: run,
-        context: context,
-        nav: _nav,
-        services: widget.services,
-        closeActivePlayer: () => _closeTvActivePlayer(context),
-      ));
-    });
-  }
-
-  @override
-  void didUpdateWidget(_EmbyViewTvAppHost oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.services, widget.services)) {
-      _nav.attachIdle(widget.services.idle);
-      final next = widget.services.accounts.snapshot;
-      if (EvTvQa.accountIdentityChanged(_lastAccount, next)) {
-        _lastAccount = next;
-        EvTvQa.handleAccountChanged();
-      } else {
-        _lastAccount = next;
-      }
-      _attachAccounts(widget.services);
-      _scheduleQaRunIfNeeded();
-    }
-  }
-
-  bool _handleTvBack() {
-    final player = EvPlayer.activePlayerActions;
-    if (player != null) {
-      final backHandler = player.handleBack ?? player.closePlayer;
-      if (backHandler != null) {
-        backHandler();
-        return true;
-      }
-    }
-    if (_hostKey.currentState?.handleBack() ?? false) return true;
-    final nav = Navigator.maybeOf(context);
-    if (nav != null && nav.canPop()) {
-      nav.pop();
-      return true;
-    }
-    return false;
-  }
-
-  @override
-  void dispose() {
-    EvTvQa.current.removeListener(_onQaChanged);
-    unawaited(_accountsSub?.cancel());
-    _nav.dispose();
-    if (_menuToken != null) {
-      EvMenuChannel.instance.unregisterHandler(_menuToken!);
-      _menuToken = null;
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final host = widget.services.host;
-    final child = EvTvAppHost(
-      key: _hostKey,
-      services: _qaServicesFor(widget.services),
-      initialRoute: widget.initialRoute,
-      navController: _nav,
-      loginBackendBuilder: _createTvLoginBackend,
-      onLoginSignedIn: _handleTvLoginSignedIn,
-      onCloseActivePlayer: () => _closeTvActivePlayer(context),
-      onColdStartUserSelected: (ctx) {
-        final router = GoRouter.maybeOf(ctx);
-        if (router == null) return false;
-        router.go(embyViewHomePath);
-        return true;
-      },
-    );
-    return EmbyViewAutoHideCursor(
-      enabled: PlatformDetection.isWindows || host?.gamepadPrimary == true,
-      gamepadInputEvents: host is WindowsEmbyViewHost
-          ? host.gamepadInputEvents
-          : null,
-      child: child,
-    );
   }
 }
 
@@ -648,311 +392,6 @@ class _EmbyViewPhoneLoginHostState extends State<EmbyViewPhoneLoginHost> {
       ),
     ),
   );
-}
-
-/// Hosts standalone [EvTvLoginPage] and wires Android TV system back via [EvMenuChannel].
-class EmbyViewTvLoginHost extends StatefulWidget {
-  const EmbyViewTvLoginHost({
-    super.key,
-    required this.services,
-    required this.initialStep,
-    this.backend,
-    this.initialServerId,
-    this.onSignedIn,
-  });
-
-  final EmbyViewServices services;
-  final EvLoginBackend? backend;
-  final EvLoginStep initialStep;
-  final String? initialServerId;
-  final VoidCallback? onSignedIn;
-
-  @override
-  State<EmbyViewTvLoginHost> createState() => _EmbyViewTvLoginHostState();
-}
-
-class _EmbyViewTvLoginHostState extends State<EmbyViewTvLoginHost> {
-  final _loginKey = GlobalKey<EvTvLoginPageState>();
-  Object? _menuToken;
-  StreamSubscription<EmbyViewHostSnapshot>? _hostSub;
-  late EmbyViewHostSnapshot _hostSnapshot =
-      widget.services.host?.snapshot ?? const EmbyViewHostSnapshot();
-  bool _backConfirmVisible = false;
-  Timer? _backConfirmTimer;
-
-  @override
-  void initState() {
-    super.initState();
-    EvTvShaderWarmup.schedule();
-    _menuToken = EvMenuChannel.instance.registerHandler(_handleMenuAction);
-    HardwareKeyboard.instance.addHandler(_onHardwareKey);
-    _attachHost(widget.services.host);
-  }
-
-  @override
-  void didUpdateWidget(EmbyViewTvLoginHost oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.services.host, widget.services.host)) {
-      _attachHost(widget.services.host);
-    }
-  }
-
-  void _attachHost(EmbyViewHost? host) {
-    unawaited(_hostSub?.cancel());
-    _hostSub = null;
-    _hostSnapshot = host?.snapshot ?? const EmbyViewHostSnapshot();
-    if (!_hostSnapshot.exitsToLauncher && _backConfirmVisible) {
-      _dismissBackConfirm();
-    }
-    if (host != null) {
-      _hostSub = host.changes.listen((next) {
-        if (!mounted) return;
-        setState(() => _hostSnapshot = next);
-        if (!next.exitsToLauncher && _backConfirmVisible) {
-          _dismissBackConfirm();
-        }
-      });
-    }
-  }
-
-  void _showBackConfirm() {
-    _backConfirmTimer?.cancel();
-    if (mounted) setState(() => _backConfirmVisible = true);
-    _backConfirmTimer = Timer(const Duration(seconds: 3), _dismissBackConfirm);
-  }
-
-  void _dismissBackConfirm() {
-    _backConfirmTimer?.cancel();
-    _backConfirmTimer = null;
-    if (mounted && _backConfirmVisible) {
-      setState(() => _backConfirmVisible = false);
-    }
-  }
-
-  bool _handleBack() {
-    if (_loginKey.currentState?.handleBack() ?? false) {
-      _dismissBackConfirm();
-      return true;
-    }
-    final host = widget.services.host;
-    if (host != null && host.exitsToLauncher) {
-      if (_backConfirmVisible) {
-        _dismissBackConfirm();
-        unawaited(host.exit());
-        return true;
-      }
-      _showBackConfirm();
-      return true;
-    }
-    return false;
-  }
-
-  bool _handleMenuAction(String action, EvMenuActionSource _) {
-    if (action != EvMenuAction.back) return false;
-    _handleBack();
-    return true;
-  }
-
-  bool _onHardwareKey(KeyEvent event) {
-    if (!mounted || ModalRoute.of(context)?.isCurrent == false) return false;
-    final editing = EvTvGamepadMapper.isTextInputFocused();
-    if (event is KeyDownEvent &&
-        _backConfirmVisible &&
-        !EvTvGamepadMapper.isBackEvent(event, isEditingText: editing)) {
-      _dismissBackConfirm();
-    }
-    if (FocusManager.instance.primaryFocus == null &&
-        EvTvGamepadMapper.isBackEvent(event, isEditingText: false)) {
-      return _handleBack();
-    }
-    return false;
-  }
-
-  KeyEventResult _handleKeyEvent(FocusNode _, KeyEvent event) {
-    final editing = EvTvGamepadMapper.isTextInputFocused();
-    if (EvTvGamepadMapper.isBackEvent(event, isEditingText: editing)) {
-      return _handleBack() ? KeyEventResult.handled : KeyEventResult.ignored;
-    }
-    if (event is KeyDownEvent && _backConfirmVisible) {
-      _dismissBackConfirm();
-    }
-    return KeyEventResult.ignored;
-  }
-
-  @override
-  void dispose() {
-    _backConfirmTimer?.cancel();
-    _backConfirmTimer = null;
-    HardwareKeyboard.instance.removeHandler(_onHardwareKey);
-    unawaited(_hostSub?.cancel());
-    _hostSub = null;
-    if (_menuToken != null) {
-      EvMenuChannel.instance.unregisterHandler(_menuToken!);
-      _menuToken = null;
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final host = widget.services.host;
-    final child = Focus(
-      skipTraversal: true,
-      canRequestFocus: false,
-      onKeyEvent: _handleKeyEvent,
-      child: PopScope(
-        canPop: false,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) _handleBack();
-        },
-        child: EvThemeScope(
-          preferences: widget.services.preferences,
-          host: widget.services.host,
-          child: Builder(
-            builder: (ctx) {
-              final scale = EvTvScale.of(ctx);
-              return Stack(
-                fit: StackFit.expand,
-                children: [
-                  EvTvLoginPage(
-                    key: _loginKey,
-                    services: widget.services,
-                    backend: widget.backend,
-                    initialStep: widget.initialStep,
-                    initialServerId: widget.initialServerId,
-                    onSignedIn: widget.onSignedIn,
-                  ),
-                  if (_backConfirmVisible)
-                    Positioned(
-                      left: scale.safeHorizontal,
-                      right: scale.safeHorizontal,
-                      top: scale.px4k(270),
-                      child: IgnorePointer(
-                        child: Center(
-                          child: EvTvBackConfirmCapsule(
-                            profile: _hostSnapshot.gamepadProfile,
-                            launcherName: _hostSnapshot.launcherName,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              );
-            },
-          ),
-        ),
-      ),
-    );
-    return EmbyViewAutoHideCursor(
-      enabled: PlatformDetection.isWindows || host?.gamepadPrimary == true,
-      gamepadInputEvents: host is WindowsEmbyViewHost
-          ? host.gamepadInputEvents
-          : null,
-      child: child,
-    );
-  }
-}
-
-Widget _buildTvAppHost(
-  BuildContext context,
-  EmbyViewServices services, {
-  EvTvRoute initialRoute = const EvTvHomeRoute(),
-}) => _EmbyViewTvAppHost(
-  services: services,
-  initialRoute: initialRoute,
-);
-
-EmbyViewRegistration _registerTv(EmbyViewRegistration registration) {
-  evTvRegisterPlayerDrawerSlots();
-  evTvRegisterPlayerPanelSlots();
-  evTvRegisterLearningSlots();
-  registration.tvHome = (context, services) => _buildTvAppHost(context, services);
-  registration.tvLearning = (context, services) => _buildTvAppHost(
-    context,
-    services,
-    initialRoute: const EvTvVocabRoute(),
-  );
-  registration.tvLogin = (context, services, {required initialStep, serverId}) =>
-      EmbyViewTvLoginHost(
-        services: services,
-        backend: _createTvLoginBackend(),
-        initialStep: initialStep,
-        initialServerId: serverId,
-        onSignedIn: () => unawaited(_handleTvLoginSignedIn(context)),
-      );
-  Widget tvHost(EvTvRoute route) =>
-      _EmbyViewHome(registration: registration, initialTvRoute: route);
-  registration.tvRoutes.addAll([
-    GoRoute(
-      path: 'wall',
-      builder: (_, state) {
-        final dest = _wallDestinationFromRoute(state);
-        final zoneId = switch (dest.query.scope) {
-          ZoneWallScope(:final zoneId) when zoneId.isNotEmpty => zoneId,
-          _ => null,
-        };
-        return tvHost(EvTvWallRoute(dest.query, zoneId: zoneId, title: dest.title));
-      },
-    ),
-    GoRoute(
-      path: 'detail/:itemId',
-      builder: (_, state) {
-        final id = state.pathParameters['itemId'] ?? '';
-        return tvHost(id.isNotEmpty ? EvTvDetailRoute(id) : const EvTvHomeRoute());
-      },
-    ),
-    GoRoute(
-      path: 'collection/:collectionId',
-      builder: (_, state) {
-        final id = state.pathParameters['collectionId'] ?? '';
-        return tvHost(id.isNotEmpty ? EvTvCollectionRoute(id) : const EvTvHomeRoute());
-      },
-    ),
-    GoRoute(
-      path: 'person/:personId',
-      builder: (_, state) {
-        final id = state.pathParameters['personId'] ?? '';
-        final qp = state.uri.queryParameters;
-        return tvHost(id.isNotEmpty
-            ? EvTvPersonRoute(id, name: qp['name'], roleHint: qp['role'])
-            : const EvTvHomeRoute());
-      },
-    ),
-    GoRoute(
-      path: 'search',
-      builder: (_, state) {
-        final qp = state.uri.queryParameters;
-        return tvHost(EvTvSearchRoute(
-          zoneId: qp['zone']?.isNotEmpty == true ? qp['zone'] : null,
-          initialQuery: qp['q'],
-        ));
-      },
-    ),
-    GoRoute(
-      path: 'settings',
-      builder: (_, state) => tvHost(
-        EvTvSettingsRoute(initialSection: state.uri.queryParameters['section']),
-      ),
-    ),
-    GoRoute(
-      path: 'users',
-      builder: (_, _) => tvHost(const EvTvUsersRoute()),
-    ),
-    GoRoute(
-      path: 'learning',
-      builder: (context, _) => ValueListenableBuilder<EmbyViewEntry?>(
-        valueListenable: _installedEntry,
-        builder: (ctx, entry, _) {
-          final services = entry?.services;
-          if (services == null || registration.tvLearning == null) {
-            return const SizedBox.shrink();
-          }
-          return registration.tvLearning!(ctx, services);
-        },
-      ),
-    ),
-  ]);
-  return registration;
 }
 
 final _installedEntry = ValueNotifier<EmbyViewEntry?>(null);
@@ -3232,44 +2671,7 @@ class EmbyViewEntry extends ChangeNotifier {
             voice: _voice,
             idle: created.idle,
             host: _host,
-            openPlayer: registration.tvPlayer != null
-                ? (context, target, {origin, art}) async {
-                    if (_closed || revision != _revision || !identical(_session, created)) return;
-                    final tvScope = EvTvScope.maybeOf(context);
-                    final baseBuilder = registration.tvPlayer!;
-                    await EvPlayer.open(
-                      context,
-                      target,
-                      origin: origin,
-                      art: art,
-                      playback: created.playback,
-                      events: events,
-                      builder: (innerCtx, session, {origin, art}) {
-                        if (tvScope != null && EvTvScope.maybeOf(innerCtx) == null) {
-                          return EvTvHoldScrollScope(
-                            controller: tvScope.holdScroll,
-                            child: EvTvScope(
-                              services: tvScope.services,
-                              nav: tvScope.nav,
-                              holdScroll: tvScope.holdScroll,
-                              requestTopBarFocus: tvScope.requestTopBarFocus,
-                              reportActivity: tvScope.reportActivity,
-                              child: Builder(
-                                builder: (scopedCtx) => baseBuilder(
-                                  scopedCtx,
-                                  session,
-                                  origin: origin,
-                                  art: art,
-                                ),
-                              ),
-                            ),
-                          );
-                        }
-                        return baseBuilder(innerCtx, session, origin: origin, art: art);
-                      },
-                    );
-                  }
-                : registration.isPhoneRegistered
+            openPlayer: registration.isPhoneRegistered
                 ? (context, target, {origin, art}) async {
                     if (_closed || revision != _revision || !identical(_session, created)) return;
                     final phoneBuilder = registration.phonePlayer;
@@ -3792,9 +3194,7 @@ List<RouteBase> buildEmbyViewRoutes({
       );
   final childRoutes = routes.isPhoneRegistered
       ? routes.phoneRoutes
-      : routes.isTvRegistered
-          ? routes.tvRoutes
-          : routes.routes;
+      : routes.routes;
   return [
     GoRoute(
       path: embyViewHomePath,
@@ -3812,13 +3212,11 @@ class _EmbyViewHome extends StatelessWidget {
   const _EmbyViewHome({
     required this.registration,
     this.legacyHome,
-    this.initialTvRoute,
     this.initialPhoneRoute,
   });
 
   final WidgetBuilder? legacyHome;
   final EmbyViewRegistration registration;
-  final EvTvRoute? initialTvRoute;
   final String? initialPhoneRoute;
 
   @override
@@ -3834,8 +3232,8 @@ class _EmbyViewHome extends StatelessWidget {
           listenable: entry,
           builder: (context, _) {
             final services = entry.services;
-            final home = registration.phoneHome ?? registration.tvHome ?? registration.stageThreeHome;
-            if (home == null && initialTvRoute == null) {
+            final home = registration.phoneHome ?? registration.stageThreeHome;
+            if (home == null) {
               return legacyHome?.call(context) ?? const SizedBox.shrink();
             }
             final snap = services.accounts.snapshot;
@@ -3861,28 +3259,10 @@ class _EmbyViewHome extends StatelessWidget {
                 services: services,
                 initialRoute: initialPhoneRoute,
                 downloadQueue: DownloadsLogic.current,
-                loginBackendBuilder: _createTvLoginBackend,
-                onLoginSignedIn: _handleTvLoginSignedIn,
-                onCloseActivePlayer: () => _closeTvActivePlayer(context),
+                loginBackendBuilder: _createLoginBackend,
+                onLoginSignedIn: _handleLoginSignedIn,
+                onCloseActivePlayer: () => _closeActivePlayer(context),
               );
-            }
-            if (registration.isTvRegistered && !services.signedIn) {
-              final login = registration.tvLogin;
-              if (login != null && (snap.phase == AccountPhase.signedOut || snap.phase == AccountPhase.choosing)) {
-                return login(context, services,
-                  initialStep: snap.phase == AccountPhase.choosing ? EvLoginStep.users : EvLoginStep.server,
-                  serverId: snap.profiles.firstOrNull?.serverId);
-              }
-              // Stage one uses the existing Android authentication routes.
-              if (initialTvRoute == null && (snap.phase == AccountPhase.signedOut || snap.phase == AccountPhase.choosing)) {
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (context.mounted) GoRouter.maybeOf(context)?.go('/');
-                });
-              }
-              return const Center(child: Text('正在连接…', textDirection: TextDirection.ltr));
-            }
-            if (initialTvRoute != null) {
-              return _buildTvAppHost(context, services, initialRoute: initialTvRoute!);
             }
             if (!services.signedIn &&
                 snap.phase != AccountPhase.switching &&
@@ -3903,7 +3283,7 @@ class _EmbyViewHome extends StatelessWidget {
                 ),
               };
             }
-            return home!(context, services);
+            return home(context, services);
           },
         );
       },

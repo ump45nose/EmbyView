@@ -69,7 +69,6 @@ void main() {
         isWindows: true,
       );
       expect(identical(windowsReg, embyViewRegistration), isTrue);
-      expect(windowsReg.isTvRegistered, isFalse);
       final windowsRoutes = buildEmbyViewRoutes(
         legacyHome: (_) => const SizedBox.shrink(),
         registration: windowsReg,

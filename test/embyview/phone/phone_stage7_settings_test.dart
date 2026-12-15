@@ -21,11 +21,11 @@ import 'package:moonfin/embyview/ui/phone/settings/phone_settings_view.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 
-import '../tv/tv_test_helpers.dart';
+import 'shared_test_helpers.dart';
 
 class _FakePlayback extends Fake implements EmbyViewPlayback {}
 
-class _SettingsFakePreferences extends FakeTvPreferences {
+class _SettingsFakePreferences extends FakePreferences {
   _SettingsFakePreferences([super.initial]);
 
   Object? updateError;
@@ -120,7 +120,7 @@ class _SettingsFakeSubtitles extends Fake implements EmbyViewSubtitles {
   }) async => verifyResult;
 }
 
-class _SettingsFakeData extends FakeTvData {
+class _SettingsFakeData extends FakeData {
   @override
   Future<HomeData> home({ShelfSort seriesSort = ShelfSort.added}) async =>
       const HomeData(
@@ -155,7 +155,7 @@ EmbyViewServices _makeServices({
   required _SettingsFakePreferences prefs,
   _SettingsFakeSubtitles? subtitles,
 }) {
-  final accounts = FakeTvAccounts(
+  final accounts = FakeAccounts(
     initial: const AccountSnapshot(
       phase: AccountPhase.signedIn,
       current: AccountProfile(

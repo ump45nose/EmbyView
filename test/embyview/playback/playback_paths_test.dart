@@ -8,8 +8,6 @@ import 'package:moonfin/embyview/playback/playback_events.dart';
 import 'package:moonfin/embyview/ui/shell/ev_player.dart';
 import 'package:moonfin/embyview/ui/shell/ev_scope.dart';
 import 'package:moonfin/embyview/ui/stage/immersion.dart';
-import 'package:moonfin/embyview/ui/tv/focus/ev_tv_hold_scroll.dart';
-import 'package:moonfin/embyview/ui/tv/shell/ev_tv_nav.dart';
 
 AccountSnapshot signedIn(String id) => AccountSnapshot(
   phase: AccountPhase.signedIn,
@@ -118,19 +116,12 @@ Future<void> changeTo(EmbyViewEntry entry, Accounts accounts, AccountSnapshot ne
 
 void main() {
   LiveTestWidgetsFlutterBinding().framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps;
-  for (final tv in [true, false]) {
-    group(tv ? 'TV' : 'Mac', () {
+  group('shared player', () {
     late Accounts accounts;
     late EmbyViewEntry entry;
     late PlaybackSession delivered;
-    EvScope? deliveredMacScope;
-    EvTvScope? deliveredTvScope;
     Widget player(BuildContext ctx, PlaybackSession session, {Rect? origin, CardArtwork? art}) {
       delivered = session;
-      if (tv) {
-        deliveredMacScope = EvScope.maybeOf(ctx);
-        deliveredTvScope = EvTvScope.maybeOf(ctx);
-      }
       return GestureDetector(
         key: const Key('close-probe-player'),
         behavior: HitTestBehavior.opaque,
@@ -141,7 +132,6 @@ void main() {
     setUp(() async {
       accounts = Accounts();
       final registration = EmbyViewRegistration();
-      if (tv) registration.tvPlayer = player;
       entry = makeEntry(accounts, registration: registration);
       await entry.ready;
     });
@@ -150,7 +140,7 @@ void main() {
       entry.dispose();
       await accounts.controller.close();
     });
-    testWidgets('${tv ? "TV entry openPlayer" : "Mac EvScope"}: same session, close drain, targets, cache before event', (tester) async {
+    testWidgets('shared player: same session, close drain, targets, cache before event', (tester) async {
       final services = entry.services;
       final data = services.data! as Data;
       final playback = services.playback! as Playback;
@@ -164,28 +154,17 @@ void main() {
       });
       final shell = EvShellController();
       final immersion = Immersion();
-      final nav = EvTvNavController();
-      final hold = EvTvHoldScrollController();
       late BuildContext context;
       final body = Builder(builder: (ctx) {
         context = ctx;
         return const SizedBox.expand();
       });
-      await tester.pumpWidget(MaterialApp(home: tv
-        ? EvTvScope(services: services, nav: nav, holdScroll: hold,
-            requestTopBarFocus: () {}, reportActivity: () {}, child: body)
-        : EvScope(services: services, stage: immersion.stage,
+      await tester.pumpWidget(MaterialApp(home: EvScope(services: services, stage: immersion.stage,
             immersion: immersion, shell: shell, child: body)));
       print('PROBE: scope mounted'); const opening = PlayTarget(itemId: 'opening', seriesId: 'series');
-      final play = tv
-          ? services.openPlayer!(context, opening)
-          : EvPlayer.open(context, opening, builder: player);
+      final play = EvPlayer.open(context, opening, builder: player);
       await tester.pumpAndSettle();
       print('PROBE: player mounted'); expect(find.byKey(const Key('close-probe-player')), findsOneWidget);
-      if (tv) {
-        expect(deliveredMacScope, isNull);
-        expect(deliveredTvScope?.services.sessionId, 'account-a');
-      }
       expect(delivered, same(playback.session));
       expect(delivered, isA<PlaybackQueueControl>());
       expect(await (delivered as PlaybackQueueControl).playEpisode('final'), isTrue);
@@ -210,12 +189,10 @@ void main() {
       await sub.cancel(); print('PROBE: cancelled sub');
       shell.dispose();
       immersion.dispose();
-      nav.dispose();
-      hold.dispose();
 
     });
 
-    testWidgets('${tv ? "TV entry openPlayer" : "Mac EvScope"}: emits PlaybackEnded once even when session.close throws', (tester) async {
+    testWidgets('shared player: emits PlaybackEnded once even when session.close throws', (tester) async {
       final services = entry.services;
       final data = services.data! as Data;
       final playback = (services.playback! as Playback)..nextCloseError = StateError('close failed');
@@ -223,22 +200,15 @@ void main() {
       final sub = services.playbackEvents!.ended.listen(received.add);
       final shell = EvShellController();
       final immersion = Immersion();
-      final nav = EvTvNavController();
-      final hold = EvTvHoldScrollController();
       late BuildContext context;
       final body = Builder(builder: (ctx) {
         context = ctx;
         return const SizedBox.expand();
       });
-      await tester.pumpWidget(MaterialApp(home: tv
-        ? EvTvScope(services: services, nav: nav, holdScroll: hold,
-            requestTopBarFocus: () {}, reportActivity: () {}, child: body)
-        : EvScope(services: services, stage: immersion.stage,
+      await tester.pumpWidget(MaterialApp(home: EvScope(services: services, stage: immersion.stage,
             immersion: immersion, shell: shell, child: body)));
       const opening = PlayTarget(itemId: 'opening', seriesId: 'series');
-      final play = tv
-          ? services.openPlayer!(context, opening)
-          : EvPlayer.open(context, opening, builder: player);
+      final play = EvPlayer.open(context, opening, builder: player);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('close-probe-player')));
       await tester.pumpAndSettle();
@@ -259,7 +229,7 @@ void main() {
       playback.nextCloseError = null;
       playback.nextOpenError = StateError('open failed');
       await expectLater(
-        tv ? services.openPlayer!(context, opening) : EvPlayer.open(context, opening, builder: player),
+        EvPlayer.open(context, opening, builder: player),
         throwsStateError,
       );
       expect(received, hasLength(1));
@@ -269,11 +239,8 @@ void main() {
       await sub.cancel();
       shell.dispose();
       immersion.dispose();
-      nav.dispose();
-      hold.dispose();
     });
-    });
-  }
+  });
 
   test('entry switch, release/logout and shutdown close old buses; late events isolated', () async {
     final accounts = Accounts();
