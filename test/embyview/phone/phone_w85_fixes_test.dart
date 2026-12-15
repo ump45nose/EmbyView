@@ -109,8 +109,7 @@ void main() {
                   title: 'Test Movie',
                   kind: MediaKind.movie,
                 ),
-                metaLine: '2024',
-                actionLabel: '播放',
+                metaItems: const ['2024'],
                 backdrop: _fakeBackdrop,
               ),
             ),
@@ -194,11 +193,11 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 900));
       expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
 
       navKey.currentState!.pop();
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 900));
       expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.dark);
     });
 
@@ -234,25 +233,34 @@ void main() {
                 ),
                 backdrop: _fakeBackdrop,
                 episodes: episodes,
+                cast: const [
+                  PhoneDetailCastMember(id: 'c1', name: '演员 A', role: '主角'),
+                ],
+                infoRows: const [
+                  PhoneDetailInfoRow(label: '类型', value: '剧情 · 犯罪'),
+                  PhoneDetailInfoRow(label: '出品', value: 'AMC'),
+                ],
               ),
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 900));
         expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
 
         final detailScroll = tester.state<ScrollableState>(
-          find.descendant(
-            of: find.byType(SingleChildScrollView),
-            matching: find.byType(Scrollable),
-          ),
+          find
+              .descendant(
+                of: find.byKey(const Key('ev_phone_detail_scroll')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
         );
-        detailScroll.position.jumpTo(300);
-        await tester.pumpAndSettle();
+        detailScroll.position.jumpTo(160);
+        await tester.pump(const Duration(milliseconds: 900));
         expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.dark);
 
         detailScroll.position.jumpTo(0);
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 900));
         expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
 
         final entries = [
@@ -281,7 +289,7 @@ void main() {
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 900));
         expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
 
         final collScroll = tester.state<ScrollableState>(
@@ -291,11 +299,11 @@ void main() {
           ),
         );
         collScroll.position.jumpTo(300);
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 900));
         expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.dark);
 
         collScroll.position.jumpTo(0);
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 900));
         expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
       },
     );
@@ -330,12 +338,11 @@ void main() {
                   const Positioned.fill(
                     child: PhonePlayerControlsOverlay(
                       title: 'Test Show',
-                      subtitle: '第 1 季第 1 集',
+                      episodeMeta: 'S1E1 · Test Episode',
                       isPlaying: true,
                       position: Duration(minutes: 5),
                       duration: Duration(minutes: 24),
                       bufferedUntil: Duration(minutes: 8),
-                      playbackSpeed: 1.0,
                     ),
                   ),
               ],
@@ -344,7 +351,7 @@ void main() {
         }
 
         await tester.pumpWidget(buildPlayer(controlsVisible: true));
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 900));
 
         final subRectVisible = tester.getRect(
           find.byKey(const Key('phone_player_subtitles')),
@@ -368,7 +375,7 @@ void main() {
         );
 
         await tester.pumpWidget(buildPlayer(controlsVisible: false));
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 900));
 
         final subRectHidden = tester.getRect(
           find.byKey(const Key('phone_player_subtitles')),
@@ -419,23 +426,28 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 900));
 
-      final scrollFinder = find.byType(SingleChildScrollView);
+      final epRailFinder = find.byKey(const Key('ev_phone_detail_episodes'));
       final scrollable = tester.state<ScrollableState>(
-        find.descendant(of: scrollFinder, matching: find.byType(Scrollable)),
+        find.descendant(of: epRailFinder, matching: find.byType(Scrollable)),
       );
       scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 900));
 
-      final lastEpRect = tester.getRect(find.textContaining('第 12 集标题'));
-      final tabBarRect = tester.getRect(
+      expect(
         find.byKey(const Key('ev_phone_tabbar')),
+        findsNothing,
+        reason: 'Detail is a pushed secondary page and hides the bottom tab bar',
+      );
+      final lastEpRect = tester.getRect(
+        find.byKey(const Key('ev_phone_ep_card_ep_12')),
       );
       expect(
         lastEpRect.bottom,
-        lessThan(tabBarRect.top),
-        reason: 'Last episode row must be fully visible above the floating tab bar',
+        lessThan(844),
+        reason: 'Last episode card must be fully visible inside viewport',
       );
     });
   });

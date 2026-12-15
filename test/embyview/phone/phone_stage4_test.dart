@@ -14,6 +14,7 @@ import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/playback.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/contracts/services.dart';
+import 'package:moonfin/embyview/logic/player/mobile_network_playback.dart';
 import 'package:moonfin/embyview/prefs/machine_preferences.dart';
 import 'package:moonfin/embyview/ui/phone/network/phone_cell_pill.dart';
 import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
@@ -480,41 +481,57 @@ void main() {
   });
 
   group('C4.2 Mobile network decision table & traffic calculation', () {
-    test('policy x network decision table', () {
+    test('shared policy x network decision table', () {
       expect(
-        decideMobileNetworkPlayback(
-          network: PhoneNetworkKind.wifi,
+        mobileNetworkPlaybackDecision(
+          isCellular: false,
           policy: MobileNetworkPlaybackPolicy.original,
         ),
-        PhonePlaybackStartDecision.playDirectly,
+        MobileNetworkPlaybackDecision.play,
       );
       expect(
-        decideMobileNetworkPlayback(
-          network: PhoneNetworkKind.wifi,
+        mobileNetworkPlaybackDecision(
+          isCellular: false,
           policy: MobileNetworkPlaybackPolicy.wifiOnly,
         ),
-        PhonePlaybackStartDecision.playDirectly,
+        MobileNetworkPlaybackDecision.play,
       );
       expect(
-        decideMobileNetworkPlayback(
-          network: PhoneNetworkKind.cellular,
+        mobileNetworkPlaybackDecision(
+          isCellular: false,
+          policy: MobileNetworkPlaybackPolicy.never,
+        ),
+        MobileNetworkPlaybackDecision.play,
+      );
+      expect(
+        mobileNetworkPlaybackDecision(
+          isCellular: true,
           policy: MobileNetworkPlaybackPolicy.original,
         ),
-        PhonePlaybackStartDecision.playWithPill,
+        MobileNetworkPlaybackDecision.play,
       );
       expect(
-        decideMobileNetworkPlayback(
-          network: PhoneNetworkKind.cellular,
+        mobileNetworkPlaybackDecision(
+          isCellular: true,
           policy: MobileNetworkPlaybackPolicy.wifiOnly,
         ),
-        PhonePlaybackStartDecision.askWifiOnly,
+        MobileNetworkPlaybackDecision.ask,
       );
       expect(
-        decideMobileNetworkPlayback(
-          network: PhoneNetworkKind.offline,
+        mobileNetworkPlaybackDecision(
+          isCellular: true,
           policy: MobileNetworkPlaybackPolicy.wifiOnly,
+          allowedOnceForSession: true,
         ),
-        PhonePlaybackStartDecision.playDirectly,
+        MobileNetworkPlaybackDecision.play,
+      );
+      expect(
+        mobileNetworkPlaybackDecision(
+          isCellular: true,
+          policy: MobileNetworkPlaybackPolicy.never,
+          allowedOnceForSession: true,
+        ),
+        MobileNetworkPlaybackDecision.block,
       );
     });
 
@@ -559,39 +576,17 @@ void main() {
       );
     });
 
-    test('in-player network switch decision', () {
-      expect(
-        decideInPlayerNetworkSwitch(
-          previous: PhoneNetworkKind.wifi,
-          next: PhoneNetworkKind.cellular,
-          policy: MobileNetworkPlaybackPolicy.original,
-        ),
-        PhoneNetworkSwitchAction.showPillOnly,
-      );
-      expect(
-        decideInPlayerNetworkSwitch(
-          previous: PhoneNetworkKind.wifi,
-          next: PhoneNetworkKind.cellular,
-          policy: MobileNetworkPlaybackPolicy.wifiOnly,
-        ),
-        PhoneNetworkSwitchAction.showPillAndPauseAsk,
-      );
-      expect(
-        decideInPlayerNetworkSwitch(
-          previous: PhoneNetworkKind.cellular,
-          next: PhoneNetworkKind.cellular,
-          policy: MobileNetworkPlaybackPolicy.wifiOnly,
-        ),
-        PhoneNetworkSwitchAction.none,
-      );
-      expect(
-        decideInPlayerNetworkSwitch(
-          previous: PhoneNetworkKind.cellular,
-          next: PhoneNetworkKind.wifi,
-          policy: MobileNetworkPlaybackPolicy.wifiOnly,
-        ),
-        PhoneNetworkSwitchAction.none,
-      );
+    test('local playback bypasses cellular gate under all policies', () {
+      for (final policy in MobileNetworkPlaybackPolicy.values) {
+        expect(
+          mobileNetworkPlaybackDecision(
+            isCellular: true,
+            policy: policy,
+            isLocalPlayback: true,
+          ),
+          MobileNetworkPlaybackDecision.play,
+        );
+      }
     });
 
     test('MachinePreferences persists mobileNetworkPlaybackPolicy', () async {
@@ -1542,6 +1537,8 @@ void main() {
           ),
         );
         await tester.pump();
+        await tester.tap(find.byKey(const Key('ev_phone_settings_sec_look')));
+        await tester.pump();
         final paperText = find.text('纸面');
         expect(paperText, findsOneWidget);
         await tester.tap(paperText);
@@ -2426,19 +2423,11 @@ void main() {
       (tester) async {
         PhoneMobilePlaybackPermit.clearPendingLaunchGrant();
         expect(
-          decideMobileNetworkPlayback(
-            network: PhoneNetworkKind.offline,
+          mobileNetworkPlaybackDecision(
+            isCellular: false,
             policy: MobileNetworkPlaybackPolicy.wifiOnly,
           ),
-          PhonePlaybackStartDecision.playDirectly,
-        );
-        expect(
-          decideInPlayerNetworkSwitch(
-            previous: PhoneNetworkKind.wifi,
-            next: PhoneNetworkKind.offline,
-            policy: MobileNetworkPlaybackPolicy.wifiOnly,
-          ),
-          PhoneNetworkSwitchAction.none,
+          MobileNetworkPlaybackDecision.play,
         );
 
         final prefs = _FakePreferences(

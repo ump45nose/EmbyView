@@ -13,10 +13,12 @@ class PhoneCellPill extends StatelessWidget {
   const PhoneCellPill({
     super.key,
     required this.text,
+    this.actionLabel = '改',
     this.onChangePolicy,
   });
 
   final String text;
+  final String actionLabel;
   final VoidCallback? onChangePolicy;
 
   @override
@@ -72,7 +74,7 @@ class PhoneCellPill extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   child: Center(
                     child: Text(
-                      '改',
+                      actionLabel,
                       style: PhoneText.body(
                         theme,
                         size: 15,

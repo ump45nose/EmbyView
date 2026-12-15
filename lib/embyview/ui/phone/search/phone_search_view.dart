@@ -6,7 +6,6 @@ import '../../../contracts/media.dart';
 import '../../../contracts/services.dart';
 import '../../../logic/downloads/downloads_logic.dart';
 import '../../../logic/search/search_logic.dart';
-import '../shell/phone_shell.dart';
 import 'phone_search_mapping.dart';
 import 'phone_search_page.dart';
 
@@ -24,7 +23,7 @@ class PhoneSearchView extends StatefulWidget {
     this.onOpenPerson,
     this.onOpenWallQuery,
     this.onPlayTarget,
-    this.onSelectTab,
+    this.onBack,
     this.downloadsLogic,
   });
 
@@ -41,7 +40,7 @@ class PhoneSearchView extends StatefulWidget {
       onOpenWallQuery;
   final Future<void> Function(PlayTarget target, {CardArtwork? art})?
       onPlayTarget;
-  final ValueChanged<PhoneTab>? onSelectTab;
+  final VoidCallback? onBack;
   final DownloadsLogic? downloadsLogic;
 
   @override
@@ -282,7 +281,7 @@ class _PhoneSearchViewState extends State<PhoneSearchView> {
           onPlayBestMatch: (card) => unawaited(_onPlayBestMatch(card)),
           onLoadMore: _onLoadMore,
           onRetry: _onRetry,
-          onSelectTab: widget.onSelectTab,
+          onBack: widget.onBack,
         );
       },
     );

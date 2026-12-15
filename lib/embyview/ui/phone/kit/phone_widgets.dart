@@ -1,12 +1,498 @@
-import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
 import '../../icons/ev_icons.dart';
+import '../../theme/ev_motion.dart';
 import '../../theme/ev_theme.dart';
 import 'phone_metrics.dart';
+import 'phone_motion.dart';
+
+/// Linear stroke play triangle matching the stroke weight of other list icons
+/// in both cinema and paper themes (unlike solid [EvIcons.play]).
+const EvIconData phoneLinearPlayIcon = EvIconData(
+  'play_outline',
+  'B 7,4.6 19.6,12 7,19.4',
+);
+
+/// Resolves the vertical poster image for full-bleed phone hero/detail backdrops,
+/// falling back to stage / backdrop / landscape when a poster is unavailable.
+ImageProvider<Object>? resolvePhoneHeroPoster(
+  MediaCard card, {
+  required int physicalWidth,
+}) =>
+    resolveArtworkImage(card.art.poster, physicalWidth: physicalWidth) ??
+    resolveArtworkImage(card.art.stage, physicalWidth: physicalWidth) ??
+    (card.art.backdrops.isNotEmpty
+        ? card.art.backdrops.first.imageForWidth(physicalWidth)
+        : null) ??
+    resolveArtworkImage(card.art.landscape, physicalWidth: physicalWidth);
+
+/// Full-bleed vertical poster backdrop pinned behind phone home, zone, detail,
+/// collection, and person screens:
+/// - Covers the viewport (`BoxFit.cover`), slightly cropped horizontally,
+///   aligned toward the top (`Alignment(0, -0.58)`) so portraits/faces stay visible.
+/// - Slow Ken Burns (`EvDurations.kenBurns` 30s, scale 1.03→1.14 + gentle drift),
+///   page-enter settle (`EvDurations.ambient`, scale 1.07→1 + brightness lift),
+///   and 1.1s crossfade when the hero image swaps.
+/// - Automatically stops its Ken Burns ticker when scrolled off-screen
+///   (`scrollOffset > 220`), when [TickerMode] is disabled (route off-top),
+///   when app is not resumed, or when system animations are disabled.
+/// - Accepts [scrollOffsetListenable] so scroll updates repaint only the
+///   backdrop without rebuilding the entire page.
+class PhonePosterBackdrop extends StatefulWidget {
+  const PhonePosterBackdrop({
+    super.key,
+    required this.image,
+    this.scrollOffset = 0,
+    this.scrollOffsetListenable,
+    this.paperFadeStart = 0.28,
+    this.paperFadeEnd = 0.56,
+    this.cinemaFadeStart = 0.36,
+    this.cinemaFadeEnd = 0.78,
+    this.alignment = const Alignment(0, -0.58),
+    this.blurMax = 22.0,
+    this.baseBlur = 0.0,
+    this.enableKenBurns = true,
+  });
+
+  final ImageProvider<Object>? image;
+  final double scrollOffset;
+  final ValueListenable<double>? scrollOffsetListenable;
+  final double paperFadeStart;
+  final double paperFadeEnd;
+  final double cinemaFadeStart;
+  final double cinemaFadeEnd;
+  final Alignment alignment;
+  final double blurMax;
+  final double baseBlur;
+  final bool enableKenBurns;
+
+  @override
+  State<PhonePosterBackdrop> createState() => _PhonePosterBackdropState();
+}
+
+class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  late final AnimationController _kbController;
+  late final AnimationController _settleController;
+  late final AnimationController _swapController;
+  ImageProvider<Object>? _previousImage;
+  AppLifecycleState _lifecycleState = AppLifecycleState.resumed;
+  bool _initialized = false;
+  bool _disableAnimations = false;
+  bool _tickerEnabled = true;
+
+  double get _currentScrollOffset =>
+      widget.scrollOffsetListenable?.value ?? widget.scrollOffset;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _kbController = AnimationController(
+      vsync: this,
+      duration: EvDurations.kenBurns,
+    );
+    _settleController = AnimationController(
+      vsync: this,
+      duration: EvDurations.ambient,
+      value: 0.0,
+    );
+    _swapController = AnimationController(
+      vsync: this,
+      duration: EvDurations.crossfade,
+      value: 1.0,
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && _previousImage != null) {
+          if (mounted) setState(() => _previousImage = null);
+        }
+      });
+    widget.scrollOffsetListenable?.addListener(_onScrollChanged);
+  }
+
+  void _onScrollChanged() {
+    _syncKenBurns();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _disableAnimations = PhoneMotion.isDisabled(context);
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    if (!_initialized) {
+      _initialized = true;
+      if (_disableAnimations || !_tickerEnabled) {
+        _settleController.value = 1.0;
+      } else if (widget.image != null) {
+        _settleController.forward();
+      } else {
+        _settleController.value = 1.0;
+      }
+    } else if (_disableAnimations) {
+      _settleController.value = 1.0;
+      _swapController.value = 1.0;
+      _previousImage = null;
+    }
+    _syncKenBurns();
+  }
+
+  @override
+  void didUpdateWidget(PhonePosterBackdrop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scrollOffsetListenable != widget.scrollOffsetListenable) {
+      oldWidget.scrollOffsetListenable?.removeListener(_onScrollChanged);
+      widget.scrollOffsetListenable?.addListener(_onScrollChanged);
+    }
+    if (oldWidget.image != widget.image) {
+      if (_disableAnimations || !_tickerEnabled) {
+        _previousImage = null;
+        _swapController.value = 1.0;
+      } else {
+        _previousImage = oldWidget.image;
+        _swapController.forward(from: 0.0);
+        if (oldWidget.image == null && widget.image != null) {
+          _settleController.forward(from: 0.0);
+        }
+      }
+    }
+    _syncKenBurns();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycleState = state;
+    _syncKenBurns();
+  }
+
+  void _syncKenBurns() {
+    final shouldRun =
+        widget.enableKenBurns &&
+        widget.image != null &&
+        !_disableAnimations &&
+        _tickerEnabled &&
+        _lifecycleState == AppLifecycleState.resumed &&
+        _currentScrollOffset <= 220.0;
+    if (shouldRun) {
+      if (!_kbController.isAnimating) {
+        _kbController.repeat(reverse: true);
+      }
+    } else if (_kbController.isAnimating) {
+      _kbController.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.scrollOffsetListenable?.removeListener(_onScrollChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    _kbController.dispose();
+    _settleController.dispose();
+    _swapController.dispose();
+    super.dispose();
+  }
+
+  Widget _buildImageWidget(
+    ImageProvider<Object> provider,
+    EvTheme theme, {
+    Key? key,
+  }) {
+    return Image(
+      key: key,
+      image: provider,
+      fit: BoxFit.cover,
+      alignment: widget.alignment,
+      errorBuilder: (_, _, _) => ColoredBox(color: PhoneColors.muted(theme)),
+    );
+  }
+
+  Widget _buildForOffset(BuildContext context, double scrollOffset) {
+    final theme = EvTheme.of(context);
+    if (widget.image == null && _previousImage == null) {
+      return const PhoneAmbient();
+    }
+    final progress = (scrollOffset / 260.0).clamp(0.0, 1.0);
+    final sigma = widget.baseBlur + progress * widget.blurMax;
+    final topScrimAlpha = theme.isPaper
+        ? (0.30 * (1.0 - (scrollOffset / 80.0).clamp(0.0, 1.0)))
+        : 0.42;
+    final fadeStart = theme.isPaper ? widget.paperFadeStart : widget.cinemaFadeStart;
+    final fadeEnd = theme.isPaper ? widget.paperFadeEnd : widget.cinemaFadeEnd;
+    final fadeMid = fadeStart + (fadeEnd - fadeStart) * 0.55;
+    final fogAlpha = theme.isPaper ? (progress * 0.94) : (progress * 0.64);
+
+    final currentImg = widget.image == null
+        ? ColoredBox(color: PhoneColors.muted(theme))
+        : _buildImageWidget(
+            widget.image!,
+            theme,
+            key: const Key('ev_phone_poster_backdrop_img'),
+          );
+
+    Widget artworkLayer;
+    if (_previousImage != null && _swapController.value < 1.0) {
+      final prevImg = _buildImageWidget(_previousImage!, theme);
+      artworkLayer = AnimatedBuilder(
+        animation: _swapController,
+        builder: (_, _) {
+          final fade = EvCurves.soft.transform(_swapController.value).clamp(0.0, 1.0);
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              prevImg,
+              Opacity(opacity: fade, child: currentImg),
+            ],
+          );
+        },
+      );
+    } else {
+      artworkLayer = currentImg;
+    }
+
+    // Apply Ken Burns (scale 1.03→1.14 + subtle drift) and page-enter settle
+    // (scale 1.07→1 + brightness lift) when animations are enabled.
+    Widget poster = artworkLayer;
+    if (!_disableAnimations) {
+      poster = LayoutBuilder(
+        builder: (context, constraints) {
+          final w = constraints.maxWidth.isFinite ? constraints.maxWidth : 390.0;
+          final h = constraints.maxHeight.isFinite ? constraints.maxHeight : 844.0;
+          return AnimatedBuilder(
+            animation: Listenable.merge([_kbController, _settleController]),
+            child: artworkLayer,
+            builder: (_, child) {
+              final kbT = widget.enableKenBurns
+                  ? Curves.easeInOut.transform(_kbController.value)
+                  : 0.0;
+              final kbScale = widget.enableKenBurns ? (1.03 + 0.11 * kbT) : 1.0;
+              final dx = widget.enableKenBurns ? (-0.016 * w * kbT) : 0.0;
+              final dy = widget.enableKenBurns ? (-0.012 * h * kbT) : 0.0;
+              final settleT = EvCurves.out.transform(_settleController.value);
+              final settleScale = 1.07 - 0.07 * settleT;
+              final dimAlpha = (1.0 - settleT) * 0.35;
+              Widget transformed = Transform.translate(
+                offset: Offset(dx, dy),
+                child: Transform.scale(
+                  scale: kbScale * settleScale,
+                  child: child,
+                ),
+              );
+              if (dimAlpha > 0.005) {
+                transformed = Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    transformed,
+                    ColoredBox(color: Color.fromRGBO(0, 0, 0, dimAlpha)),
+                  ],
+                );
+              }
+              return ClipRect(child: transformed);
+            },
+          );
+        },
+      );
+    }
+
+    if (sigma > 0.1) {
+      poster = ImageFiltered(
+        imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+        child: poster,
+      );
+    }
+
+    return Positioned.fill(
+      key: const Key('ev_phone_poster_backdrop'),
+      child: IgnorePointer(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            poster,
+            // Subtle top scrim for status bar legibility over bright posters.
+            if (topScrimAlpha > 0.01)
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: const [0.0, 0.14],
+                    colors: [
+                      Color.fromRGBO(11, 11, 13, topScrimAlpha),
+                      const Color(0x00000000),
+                    ],
+                  ),
+                ),
+              ),
+            // Bottom fade into theme.bg.
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: [fadeStart, fadeMid, fadeEnd, 1.0],
+                  colors: [
+                    theme.bg.withValues(alpha: 0.0),
+                    theme.bg.withValues(alpha: theme.isPaper ? 0.78 : 0.70),
+                    theme.bg,
+                    theme.bg,
+                  ],
+                ),
+              ),
+            ),
+            // Progressive scroll fog.
+            if (fogAlpha > 0.01)
+              ColoredBox(color: theme.bg.withValues(alpha: fogAlpha)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final listenable = widget.scrollOffsetListenable;
+    if (listenable != null) {
+      return ValueListenableBuilder<double>(
+        valueListenable: listenable,
+        builder: (context, offset, _) => _buildForOffset(context, offset),
+      );
+    }
+    return _buildForOffset(context, widget.scrollOffset);
+  }
+}
+
+/// Top status-bar + floating top-bar backdrop shield that fades in once the
+/// user scrolls past the home/zone hero poster, preventing scrolled content
+/// from bleeding between top-bar buttons while keeping status-bar icons crisp.
+class PhoneTopBarBackdropShield extends StatelessWidget {
+  const PhoneTopBarBackdropShield({
+    super.key,
+    this.scrollOffset = 0,
+    this.scrollOffsetListenable,
+    this.rampStart = 16.0,
+    this.rampDistance = 80.0,
+  });
+
+  final double scrollOffset;
+  final ValueListenable<double>? scrollOffsetListenable;
+  final double rampStart;
+  final double rampDistance;
+
+  Widget _buildForOffset(BuildContext context, double offset) {
+    final opacity = ((offset - rampStart) / rampDistance).clamp(0.0, 1.0);
+    if (opacity <= 0.01) return const SizedBox.shrink();
+    final theme = EvTheme.of(context);
+    final topInset = MediaQuery.paddingOf(context).top;
+    final barTop = topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop;
+    final totalHeight = barTop + 52.0 + 18.0;
+
+    return Positioned(
+      key: const Key('ev_phone_topbar_shield'),
+      left: 0,
+      right: 0,
+      top: 0,
+      height: totalHeight,
+      child: IgnorePointer(
+        child: Opacity(
+          opacity: opacity,
+          child: ClipRect(
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: const [0.0, 0.78, 1.0],
+                    colors: [
+                      theme.bg.withValues(alpha: theme.isPaper ? 0.96 : 0.92),
+                      theme.bg.withValues(alpha: theme.isPaper ? 0.92 : 0.86),
+                      theme.bg.withValues(alpha: 0.0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final listenable = scrollOffsetListenable;
+    if (listenable != null) {
+      return ValueListenableBuilder<double>(
+        valueListenable: listenable,
+        builder: (context, offset, _) => _buildForOffset(context, offset),
+      );
+    }
+    return _buildForOffset(context, scrollOffset);
+  }
+}
+
+/// Top status-bar background shield that fades in once the user scrolls past
+/// the hero poster, keeping status-bar text crisp over scrolled content.
+class PhoneStatusBarShield extends StatelessWidget {
+  const PhoneStatusBarShield({
+    super.key,
+    this.scrollOffset = 0,
+    this.scrollOffsetListenable,
+    this.rampDistance = 72.0,
+  });
+
+  final double scrollOffset;
+  final ValueListenable<double>? scrollOffsetListenable;
+  final double rampDistance;
+
+  Widget _buildForOffset(BuildContext context, double offset) {
+    final topInset = MediaQuery.paddingOf(context).top;
+    if (topInset <= 0) return const SizedBox.shrink();
+    final opacity = (offset / rampDistance).clamp(0.0, 1.0);
+    if (opacity <= 0.01) return const SizedBox.shrink();
+    final theme = EvTheme.of(context);
+    final totalHeight = topInset + 16;
+    return Positioned(
+      left: 0,
+      right: 0,
+      top: 0,
+      height: totalHeight,
+      child: IgnorePointer(
+        child: Opacity(
+          opacity: opacity,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: [0.0, topInset / totalHeight, 1.0],
+                colors: [
+                  theme.bg,
+                  theme.bg,
+                  theme.bg.withValues(alpha: 0.0),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final listenable = scrollOffsetListenable;
+    if (listenable != null) {
+      return ValueListenableBuilder<double>(
+        valueListenable: listenable,
+        builder: (context, offset, _) => _buildForOffset(context, offset),
+      );
+    }
+    return _buildForOffset(context, scrollOffset);
+  }
+}
 
 /// Resolves solid media icons (`play`, `pause`, `next`) to hand-drawn doodle
 /// strokes in paper theme (`proto.js` DSPEC), keeping solid geometry in cinema.
@@ -264,66 +750,6 @@ class PhoneAmbientImage extends StatelessWidget {
   }
 }
 
-/// Circular 44×44 (or 40×40) glass / secondary icon button (`.ibtn`).
-class PhoneIconButton extends StatelessWidget {
-  const PhoneIconButton({
-    super.key,
-    required this.icon,
-    this.onTap,
-    this.size = PhoneMetrics.iconBtnSize,
-    this.iconSize = 22,
-    this.glass = true,
-    this.semanticLabel,
-    this.color,
-  });
-
-  final EvIconData icon;
-  final VoidCallback? onTap;
-  final double size;
-  final double iconSize;
-  final bool glass;
-  final String? semanticLabel;
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = EvTheme.of(context);
-    final iconWidget = Center(
-      child: EvIcon(
-        resolvePhoneIcon(icon, isPaper: theme.isPaper),
-        size: iconSize,
-        color: color ?? theme.ink,
-        active: false,
-      ),
-    );
-    final Widget body = glass
-        ? PhoneGlass(
-            width: size,
-            height: size,
-            borderRadius: size / 2,
-            child: iconWidget,
-          )
-        : Container(
-            width: size,
-            height: size,
-            decoration: BoxDecoration(
-              color: PhoneColors.secondary(theme),
-              shape: BoxShape.circle,
-            ),
-            child: iconWidget,
-          );
-    return Semantics(
-      button: true,
-      label: semanticLabel,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: body,
-      ),
-    );
-  }
-}
-
 enum PhoneButtonStyle { primary, secondary, ghost, plain }
 
 /// Pill action button (`.btn`) with optional bottom progress bar.
@@ -375,10 +801,12 @@ class PhoneButton extends StatelessWidget {
     final effectiveFg = textColor ?? fg;
     final radius = BorderRadius.circular(height / 2);
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: ClipRRect(
+    return PhonePressScale(
+      enabled: onTap != null,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: ClipRRect(
         borderRadius: radius,
         child: Container(
           width: expand ? double.infinity : null,
@@ -445,112 +873,7 @@ class PhoneButton extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// Filter or navigation chip (`.chip`).
-class PhoneChip extends StatelessWidget {
-  const PhoneChip({
-    super.key,
-    required this.label,
-    this.count,
-    this.leading,
-    this.trailing,
-    this.selected = false,
-    this.glass = false,
-    this.height = PhoneMetrics.chipHeight,
-    this.padding,
-    this.onTap,
-  });
-
-  final String label;
-  final String? count;
-  final Widget? leading;
-  final Widget? trailing;
-  final bool selected;
-  final bool glass;
-  final double height;
-  final EdgeInsetsGeometry? padding;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = EvTheme.of(context);
-    final fg = selected ? theme.bg : theme.ink;
-    final row = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (leading != null) ...[
-          IconTheme.merge(data: IconThemeData(color: fg), child: leading!),
-          const SizedBox(width: 6),
-        ],
-        Text(
-          label,
-          maxLines: 1,
-          style: PhoneText.body(
-            theme,
-            size: 15,
-            weight: selected ? FontWeight.w600 : FontWeight.w400,
-            color: fg,
-          ),
-        ),
-        if (count != null) ...[
-          const SizedBox(width: 5),
-          Text(
-            count!,
-            maxLines: 1,
-            style: PhoneText.body(
-              theme,
-              size: 15,
-              weight: selected ? FontWeight.w600 : FontWeight.w400,
-              color: fg.withValues(alpha: 0.60),
-              tabular: true,
-            ),
-          ),
-        ],
-        if (trailing != null) ...[
-          const SizedBox(width: 5),
-          IconTheme.merge(data: IconThemeData(color: fg), child: trailing!),
-        ],
-      ],
-    );
-
-    final effectivePadding =
-        padding ?? EdgeInsets.symmetric(horizontal: leading != null ? 12 : 14);
-
-    final Widget box;
-    if (glass && !selected) {
-      box = PhoneGlass(
-        height: height,
-        borderRadius: height / 2,
-        padding: effectivePadding,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [row],
-        ),
-      );
-    } else {
-      box = Container(
-        height: height,
-        padding: effectivePadding,
-        decoration: BoxDecoration(
-          color: selected ? theme.ink : PhoneColors.secondary(theme),
-          borderRadius: BorderRadius.circular(height / 2),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [row],
-        ),
-      );
-    }
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: box,
+    ),
     );
   }
 }
@@ -720,7 +1043,9 @@ class PhonePoster extends StatelessWidget {
     );
 
     if (onTap != null) {
-      card = GestureDetector(onTap: onTap, child: card);
+      card = PhonePressScale(
+        child: GestureDetector(onTap: onTap, child: card),
+      );
     }
     return card;
   }
@@ -818,7 +1143,9 @@ class PhoneThumb extends StatelessWidget {
     );
 
     if (onTap != null) {
-      card = GestureDetector(onTap: onTap, child: card);
+      card = PhonePressScale(
+        child: GestureDetector(onTap: onTap, child: card),
+      );
     }
     return card;
   }
@@ -995,39 +1322,6 @@ class PhoneAvatar extends StatelessWidget {
   }
 }
 
-/// User avatar button in the top bar.
-class PhoneUserButton extends StatelessWidget {
-  const PhoneUserButton({
-    super.key,
-    this.profileId = 'sfw',
-    this.size = 40,
-    this.onTap,
-  });
-
-  final String profileId;
-  final double size;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: PhoneGlass(
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        child: Center(
-          child: PhoneAvatar(
-            profileId: profileId,
-            size: size - 6,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Section header row (`.sh`) with optional monochrome leading icon and chevron.
 class PhoneSectionHeader extends StatelessWidget {
   const PhoneSectionHeader({
@@ -1174,9 +1468,9 @@ class PhoneEmptyState extends StatelessWidget {
   }
 }
 
-/// Bottom gradient fade into `theme.bg` under the floating tab bar (`.bfade`).
+/// Bottom gradient fade into `theme.bg` under the floating tab bar (`.pfade`).
 class PhoneBottomFade extends StatelessWidget {
-  const PhoneBottomFade({super.key, this.height = 90});
+  const PhoneBottomFade({super.key, this.height = 108});
 
   final double height;
 
@@ -1194,8 +1488,12 @@ class PhoneBottomFade extends StatelessWidget {
             gradient: LinearGradient(
               begin: Alignment.bottomCenter,
               end: Alignment.topCenter,
-              stops: const [0.18, 1.0],
-              colors: [theme.bg, theme.bg.withValues(alpha: 0.0)],
+              stops: const [0.0, 0.55, 1.0],
+              colors: [
+                theme.bg,
+                theme.bg.withValues(alpha: 0.82),
+                theme.bg.withValues(alpha: 0.0),
+              ],
             ),
           ),
         ),
@@ -1204,94 +1502,370 @@ class PhoneBottomFade extends StatelessWidget {
   }
 }
 
-/// Scrim + frosted bottom sheet (`.scrim` + `.sheet`).
-class PhoneBottomSheetOverlay extends StatelessWidget {
-  const PhoneBottomSheetOverlay({
+/// Visual tone for [PhoneNoticePill].
+enum PhoneNoticeTone { info, warning, success }
+
+/// Unified floating notice pill shown above the bottom tab bar for offline,
+/// mobile-network, connection-switched/recovered, and delete/action feedback.
+class PhoneNoticePill extends StatelessWidget {
+  const PhoneNoticePill({
     super.key,
-    required this.child,
-    this.onDismiss,
+    required this.message,
+    this.tone = PhoneNoticeTone.info,
+    this.icon,
+    this.actionLabel,
+    this.onAction,
   });
 
-  final Widget child;
-  final VoidCallback? onDismiss;
+  final String message;
+  final PhoneNoticeTone tone;
+  final EvIconData? icon;
+  final String? actionLabel;
+  final VoidCallback? onAction;
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
-    const radius = BorderRadius.vertical(top: Radius.circular(24));
-    return Positioned.fill(
-      child: Stack(
+    final dotColor = switch (tone) {
+      PhoneNoticeTone.success =>
+        theme.isPaper ? const Color(0xFF3E8E41) : const Color(0xFF30D158),
+      PhoneNoticeTone.warning => PhoneColors.warning(theme),
+      PhoneNoticeTone.info => PhoneColors.mutedFg(theme),
+    };
+    final actionBg = theme.isPaper ? const Color(0xFFC6613F) : theme.ink;
+    final actionFg = theme.isPaper ? const Color(0xFFFFFFFF) : theme.bg;
+
+    return PhoneGlass(
+      key: const Key('ev_phone_notice_pill'),
+      borderRadius: 24,
+      padding: EdgeInsets.fromLTRB(
+        16,
+        actionLabel != null ? 6 : 11,
+        actionLabel != null ? 8 : 16,
+        actionLabel != null ? 6 : 11,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Positioned.fill(
-            child: GestureDetector(
-              onTap: onDismiss,
-              child: const ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.40)),
+          if (icon != null)
+            EvIcon(icon!, size: 18, color: dotColor, active: false)
+          else
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: dotColor,
+                shape: BoxShape.circle,
+              ),
+            ),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Text(
+              message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: PhoneText.body(
+                theme,
+                size: 14,
+                weight: FontWeight.w500,
+                color: theme.ink,
+                tabular: true,
+              ),
             ),
           ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: Container(
-              decoration: BoxDecoration(
-                borderRadius: radius,
-                boxShadow: theme.isPaper
-                    ? const [
-                        BoxShadow(
-                          offset: Offset(0, -8),
-                          blurRadius: 32,
-                          color: Color.fromRGBO(20, 20, 19, 0.14),
-                        ),
-                      ]
-                    : const [
-                        BoxShadow(
-                          offset: Offset(0, -12),
-                          blurRadius: 48,
-                          color: Color.fromRGBO(0, 0, 0, 0.55),
-                        ),
-                      ],
-              ),
-              child: ClipRRect(
-                borderRadius: radius,
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(20, 10, 20, 34),
-                    decoration: BoxDecoration(
-                      color: PhoneColors.sheetBg(theme),
-                      borderRadius: radius,
-                      border: Border(
-                        top: BorderSide(
-                          color: PhoneColors.glassBorder(theme),
-                          width: 1,
-                        ),
-                      ),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Center(
-                          child: Container(
-                            width: 40,
-                            height: 5,
-                            margin: const EdgeInsets.only(bottom: 18),
-                            decoration: BoxDecoration(
-                              color: PhoneColors.faint(theme),
-                              borderRadius: BorderRadius.circular(3),
-                            ),
-                          ),
-                        ),
-                        child,
-                      ],
+          if (actionLabel != null && onAction != null) ...[
+            const SizedBox(width: 12),
+            Semantics(
+              button: true,
+              label: actionLabel,
+              child: GestureDetector(
+                key: const Key('ev_phone_notice_pill_action'),
+                behavior: HitTestBehavior.opaque,
+                onTap: onAction,
+                child: Container(
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: actionBg,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    actionLabel!,
+                    style: PhoneText.body(
+                      theme,
+                      size: 14,
+                      weight: FontWeight.w600,
+                      color: actionFg,
+                      height: 1.0,
                     ),
                   ),
                 ),
               ),
             ),
-          ),
+          ],
         ],
       ),
+    );
+  }
+}
+
+/// Scrim + frosted bottom sheet (`.scrim` + `.sheet`) with bottom slide + popin
+/// entrance (`EvDurations.normal`, spring/out, origin bottomCenter) and
+/// reversible dismiss animation.
+///
+/// Pass [visible] = `false` to animate out cleanly before unmounting; tapping
+/// the scrim also plays the reverse animation before invoking [onDismiss].
+class PhoneBottomSheetOverlay extends StatefulWidget {
+  const PhoneBottomSheetOverlay({
+    super.key,
+    required this.child,
+    this.onDismiss,
+    this.visible = true,
+  });
+
+  final Widget child;
+  final VoidCallback? onDismiss;
+  final bool visible;
+
+  @override
+  State<PhoneBottomSheetOverlay> createState() => _PhoneBottomSheetOverlayState();
+}
+
+class _PhoneBottomSheetOverlayState extends State<PhoneBottomSheetOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  bool _initialized = false;
+  bool _dismissing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: EvDurations.normal,
+      reverseDuration: EvDurations.fast,
+      value: 0.0,
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.dismissed) {
+          final wasDismissing = _dismissing;
+          _dismissing = false;
+          if (wasDismissing) {
+            widget.onDismiss?.call();
+          } else if (mounted) {
+            setState(() {});
+          }
+        }
+      });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initialized) {
+      _initialized = true;
+      if (widget.visible) {
+        if (PhoneMotion.isDisabled(context)) {
+          _controller.value = 1.0;
+        } else {
+          _controller.forward();
+        }
+      }
+    } else if (PhoneMotion.isDisabled(context)) {
+      _controller.value = widget.visible ? 1.0 : 0.0;
+    }
+  }
+
+  @override
+  void didUpdateWidget(PhoneBottomSheetOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.visible != oldWidget.visible) {
+      _dismissing = false;
+      if (PhoneMotion.isDisabled(context)) {
+        _controller.value = widget.visible ? 1.0 : 0.0;
+      } else if (widget.visible) {
+        _controller.forward();
+      } else {
+        _controller.reverse();
+      }
+    }
+  }
+
+  void _handleScrimTap() {
+    if (widget.onDismiss == null || _dismissing) return;
+    if (PhoneMotion.isDisabled(context)) {
+      widget.onDismiss!();
+      return;
+    }
+    _dismissing = true;
+    _controller.reverse();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.visible && _controller.isDismissed) {
+      return const SizedBox.shrink();
+    }
+    final theme = EvTheme.of(context);
+    const radius = BorderRadius.vertical(top: Radius.circular(24));
+    final enterCurve = PhoneMotion.emphasizedCurve(context);
+
+    final sheetCard = Container(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: theme.isPaper
+            ? const [
+                BoxShadow(
+                  offset: Offset(0, -8),
+                  blurRadius: 32,
+                  color: Color.fromRGBO(20, 20, 19, 0.14),
+                ),
+              ]
+            : const [
+                BoxShadow(
+                  offset: Offset(0, -12),
+                  blurRadius: 48,
+                  color: Color.fromRGBO(0, 0, 0, 0.55),
+                ),
+              ],
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 34),
+            decoration: BoxDecoration(
+              color: PhoneColors.sheetBg(theme),
+              borderRadius: radius,
+              border: Border(
+                top: BorderSide(
+                  color: PhoneColors.glassBorder(theme),
+                  width: 1,
+                ),
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 5,
+                    margin: const EdgeInsets.only(bottom: 18),
+                    decoration: BoxDecoration(
+                      color: PhoneColors.faint(theme),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ),
+                widget.child,
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return Positioned.fill(
+      child: IgnorePointer(
+        ignoring: !widget.visible || _dismissing,
+        child: AnimatedBuilder(
+          animation: _controller,
+          child: sheetCard,
+          builder: (context, child) {
+            final v = _controller.value;
+            final scrimAlpha = 0.40 * EvCurves.soft.transform(v).clamp(0.0, 1.0);
+            final curveT = _controller.status == AnimationStatus.reverse
+                ? EvCurves.soft.transform(v)
+                : enterCurve.transform(v);
+            final slideY = (1.0 - curveT).clamp(0.0, 1.0);
+            final scale = 0.96 + 0.04 * curveT.clamp(0.0, 1.08);
+            final opacity = EvCurves.soft.transform((v * 1.6).clamp(0.0, 1.0));
+            return Stack(
+              children: [
+                Positioned.fill(
+                  child: GestureDetector(
+                    onTap: _handleScrimTap,
+                    child: ColoredBox(
+                      color: Color.fromRGBO(0, 0, 0, scrimAlpha),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Opacity(
+                    opacity: opacity.clamp(0.0, 1.0),
+                    child: FractionalTranslation(
+                      translation: Offset(0, slideY * 0.35),
+                      child: Transform.scale(
+                        scale: scale,
+                        alignment: Alignment.bottomCenter,
+                        child: child,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// Hosts an optional [child] inside [PhoneBottomSheetOverlay] so closing it
+/// (setting [child] to `null` via any action, scrim tap, or back press) plays
+/// the reverse slide-down & scrim-fade animation before unmounting.
+class PhoneBottomSheetHost extends StatefulWidget {
+  const PhoneBottomSheetHost({
+    super.key,
+    required this.child,
+    this.onDismiss,
+  });
+
+  final Widget? child;
+  final VoidCallback? onDismiss;
+
+  @override
+  State<PhoneBottomSheetHost> createState() => _PhoneBottomSheetHostState();
+}
+
+class _PhoneBottomSheetHostState extends State<PhoneBottomSheetHost> {
+  Widget? _retainedChild;
+
+  @override
+  void initState() {
+    super.initState();
+    _retainedChild = widget.child;
+  }
+
+  @override
+  void didUpdateWidget(PhoneBottomSheetHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.child != null) {
+      _retainedChild = widget.child;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activeChild = widget.child ?? _retainedChild;
+    if (activeChild == null) return const SizedBox.shrink();
+    return PhoneBottomSheetOverlay(
+      visible: widget.child != null,
+      onDismiss: widget.onDismiss,
+      child: activeChild,
     );
   }
 }
@@ -1312,137 +1886,81 @@ class PhoneSegmented<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
+    final duration = PhoneMotion.resolve(context, EvDurations.fast);
+    final curve = PhoneMotion.emphasizedCurve(context);
+    final count = items.length;
+    final selectedIndex = items.indexWhere((item) => item.$1 == selected);
+    final alignX = count > 1 && selectedIndex >= 0
+        ? -1.0 + 2.0 * (selectedIndex / (count - 1))
+        : 0.0;
+
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: PhoneColors.secondary(theme),
         borderRadius: BorderRadius.circular(22),
       ),
-      child: Row(
+      child: Stack(
         children: [
-          for (final (value, label) in items)
-            Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => onChanged?.call(value),
-                child: Container(
-                  height: 40,
-                  alignment: Alignment.center,
-                  decoration: value == selected
-                      ? BoxDecoration(
-                          color: theme.isPaper
-                              ? theme.bg
-                              : const Color.fromRGBO(255, 255, 255, 0.20),
-                          borderRadius: BorderRadius.circular(18),
-                          boxShadow: const [
-                            BoxShadow(
-                              offset: Offset(0, 1),
-                              blurRadius: 3,
-                              color: Color.fromRGBO(0, 0, 0, 0.18),
-                            ),
-                          ],
-                        )
-                      : null,
-                  child: Text(
-                    label,
-                    style: PhoneText.body(
-                      theme,
-                      size: 15,
-                      weight: value == selected ? FontWeight.w600 : FontWeight.w400,
-                      color: value == selected
-                          ? theme.ink
-                          : PhoneColors.subtle(theme),
+          if (count > 0 && selectedIndex >= 0)
+            Positioned.fill(
+              child: AnimatedAlign(
+                alignment: Alignment(alignX, 0),
+                duration: duration,
+                curve: curve,
+                child: FractionallySizedBox(
+                  widthFactor: 1.0 / count,
+                  heightFactor: 1.0,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: theme.isPaper
+                          ? theme.bg
+                          : const Color.fromRGBO(255, 255, 255, 0.20),
+                      borderRadius: BorderRadius.circular(18),
+                      boxShadow: const [
+                        BoxShadow(
+                          offset: Offset(0, 1),
+                          blurRadius: 3,
+                          color: Color.fromRGBO(0, 0, 0, 0.18),
+                        ),
+                      ],
                     ),
                   ),
                 ),
               ),
             ),
+          Row(
+            children: [
+              for (final (value, label) in items)
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => onChanged?.call(value),
+                    child: Container(
+                      height: 40,
+                      alignment: Alignment.center,
+                      child: AnimatedDefaultTextStyle(
+                        duration: duration,
+                        curve: EvCurves.soft,
+                        style: PhoneText.body(
+                          theme,
+                          size: 15,
+                          weight: value == selected ? FontWeight.w600 : FontWeight.w400,
+                          color: value == selected
+                              ? theme.ink
+                              : PhoneColors.subtle(theme),
+                        ),
+                        child: Text(label),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ],
       ),
     );
   }
-}
-
-/// Circular download progress ring (`.ring`, 34×34).
-class PhoneProgressRing extends StatelessWidget {
-  const PhoneProgressRing({
-    super.key,
-    required this.percent,
-    this.size = 34,
-  });
-
-  final int percent;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = EvTheme.of(context);
-    return SizedBox(
-      width: size,
-      height: size,
-      child: CustomPaint(
-        painter: _RingPainter(
-          progress: (percent / 100).clamp(0.0, 1.0),
-          activeColor: theme.ink,
-          trackColor: PhoneColors.track(theme),
-        ),
-        child: Center(
-          child: Text(
-            '$percent',
-            style: PhoneText.body(
-              theme,
-              size: 11,
-              weight: FontWeight.w700,
-              color: theme.ink,
-              tabular: true,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RingPainter extends CustomPainter {
-  const _RingPainter({
-    required this.progress,
-    required this.activeColor,
-    required this.trackColor,
-  });
-
-  final double progress;
-  final Color activeColor;
-  final Color trackColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const strokeWidth = 3.0;
-    final rect = Offset.zero & size;
-    final inset = rect.deflate(strokeWidth / 2);
-    final trackPaint = Paint()
-      ..color = trackColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth;
-    final activePaint = Paint()
-      ..color = activeColor
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = strokeWidth;
-    canvas.drawArc(inset, 0, math.pi * 2, false, trackPaint);
-    canvas.drawArc(
-      inset,
-      -math.pi / 2,
-      math.pi * 2 * progress,
-      false,
-      activePaint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_RingPainter old) =>
-      old.progress != progress ||
-      old.activeColor != activeColor ||
-      old.trackColor != trackColor;
 }
 
 /// Section header above grouped lists (`.lhead`), added for W1.3.

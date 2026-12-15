@@ -5,6 +5,7 @@ import '../../../contracts/preferences.dart';
 import '../../../contracts/subtitles.dart';
 import '../downloads/phone_downloads_mapping.dart';
 import '../network/phone_mobile_network.dart';
+import '../shell/phone_shell.dart';
 import 'phone_anki_page.dart';
 import 'phone_settings_page.dart';
 import 'phone_settings_subpages.dart';
@@ -24,12 +25,8 @@ String formatSubtitleLanguagesSummary(
   return '$first 等 ${languages.length} 项';
 }
 
-String formatSubtitleSourcesSummary(
-  Set<SubtitleSource> sources, {
-  required bool missingSecrets,
-}) {
+String formatSubtitleSourcesSummary(Set<SubtitleSource> sources) {
   if (sources.isEmpty) return '已关闭';
-  if (missingSecrets) return '已启用 ${sources.length} 项 · 缺密钥';
   return '已启用 ${sources.length} / ${SubtitleSource.values.length}';
 }
 
@@ -176,10 +173,10 @@ PhoneSettingsState mapPhoneSettingsState({
   required MediaFolderStatus mediaStatus,
   required Set<SecretKind> configuredSecrets,
   required bool loadingSecrets,
-  required bool hasMissingSecrets,
   required String versionLabel,
   required String upstreamLabel,
   required String logSizeLabel,
+  PhoneTabBarMode tabBarMode = PhoneTabBarMode.iconAndText,
   bool exportingLogs = false,
   MediaDirectoryVerification? verification,
   String? verifiedItemTitle,
@@ -213,11 +210,6 @@ PhoneSettingsState mapPhoneSettingsState({
       ? resolvedName
       : (displayAddr.isNotEmpty ? displayAddr : 'Emby 服务器');
 
-  final nas = mapPhoneNasStatus(
-    status: mediaStatus,
-    verification: verification,
-    verifiedItemTitle: verifiedItemTitle,
-  );
   final anki = _mapAnkiRowSummary(
     availability: ankiAvailability,
     pushedCount: ankiPushedCount,
@@ -230,6 +222,8 @@ PhoneSettingsState mapPhoneSettingsState({
     profileName: profileName,
     serverName: serverName,
     themeMode: prefs.theme,
+    tabBarMode: tabBarMode,
+    seriesSort: prefs.seriesSort,
     mobileNetSummary: mobilePolicySettingsSummary(
       prefs.mobileNetworkPlaybackPolicy,
     ),
@@ -253,16 +247,7 @@ PhoneSettingsState mapPhoneSettingsState({
     ),
     subtitleSourcesSummary: formatSubtitleSourcesSummary(
       prefs.subtitleSources,
-      missingSecrets: hasMissingSecrets,
     ),
-    subtitleSourcesWarning: hasMissingSecrets,
-    aiSummary: formatAiSummary(
-      apiKeyConfigured: configuredSecrets.contains(SecretKind.openAi),
-      loadingSecrets: loadingSecrets,
-      model: prefs.translationModel,
-    ),
-    nasSummary: nas.label,
-    nasTone: nas.tone,
     versionLabel: versionLabel,
     upstreamLabel: upstreamLabel,
     logSizeLabel: logSizeLabel,

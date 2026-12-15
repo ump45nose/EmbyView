@@ -66,7 +66,8 @@ void main() {
       ),
     );
     expect(find.byKey(const ValueKey('phone_artwork_fallback')), findsOneWidget);
-    expect(find.text('缺海报番剧'), findsOneWidget);
+    // Title renders on both the poster fallback and the 2-line caption below it.
+    expect(find.text('缺海报番剧'), findsAtLeastNWidgets(1));
   });
 
   testWidgets('PhoneHomePage renders fallback title for posterless continue watching and shelf cards', (tester) async {
@@ -80,8 +81,7 @@ void main() {
             zones: [PhoneHomeZoneChip(id: 'z-1', label: '番剧', icon: EvIcons.byKey('anime'))],
             hero: PhoneHomeHero(
               card: heroCard,
-              metaLine: '2026',
-              actionLabel: '播放',
+              metaItems: const ['2026'],
             ),
             continueWatching: [
               PhoneHomeResumeItem(card: cwCard, subtitle: 'E1 · 剩 20 分', progress: 0.3),

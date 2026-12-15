@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
@@ -741,11 +742,13 @@ class _PhoneLoginPageState extends State<PhoneLoginPage> {
                   ),
                   child: Align(
                     alignment: Alignment.centerLeft,
-                    child: PhoneIconButton(
+                    child: EvIconButton(
                       key: const Key('ev_phone_login_back_btn'),
                       icon: EvIcons.left,
+                      size: PhoneMetrics.iconBtnSize,
+                      iconSize: 22,
                       semanticLabel: '返回',
-                      onTap: state.busy ? null : widget.onBack,
+                      onPressed: state.busy ? null : widget.onBack,
                     ),
                   ),
                 ),

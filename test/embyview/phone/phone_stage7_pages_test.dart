@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart' hide Page;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/ui/components/components.dart';
 import 'package:moonfin/embyview/ui/phone/collection/phone_collection_mapping.dart';
 import 'package:moonfin/embyview/ui/phone/collection/phone_collection_page.dart';
 import 'package:moonfin/embyview/ui/phone/collection/phone_collection_view.dart';
@@ -362,7 +363,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('接着看第 2 部'), findsOneWidget);
-      expect(find.text('全部已看'), findsOneWidget);
+      expect(
+        find.byKey(const Key('ev_phone_collection_all_played')),
+        findsOneWidget,
+      );
 
       // Next play
       await tester.tap(find.byKey(const Key('ev_phone_collection_next')));
@@ -385,7 +389,14 @@ void main() {
       await tester.tap(find.byKey(const Key('ev_phone_collection_all_played')));
       await tester.pumpAndSettle();
       expect(data.setPlayedCalls, [('m2', true)]);
-      expect(find.text('取消全部已看'), findsOneWidget);
+      expect(
+        tester
+            .widget<EvToggleIconButton>(
+              find.byKey(const Key('ev_phone_collection_all_played')),
+            )
+            .value,
+        isTrue,
+      );
 
       // Playback ended refreshes collection
       data.collectionResult = const CollectionDetail(
@@ -404,7 +415,14 @@ void main() {
       );
       events.emitEnded(const PlaybackEnded([PlayTarget(itemId: 'm2')]));
       await tester.pumpAndSettle();
-      expect(find.text('全部已看'), findsOneWidget);
+      expect(
+        tester
+            .widget<EvToggleIconButton>(
+              find.byKey(const Key('ev_phone_collection_all_played')),
+            )
+            .value,
+        isFalse,
+      );
     });
 
     testWidgets('PhonePersonView filters and sorts via PersonLogic', (tester) async {

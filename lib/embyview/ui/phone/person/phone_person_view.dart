@@ -6,7 +6,6 @@ import '../../../contracts/media.dart';
 import '../../../contracts/services.dart';
 import '../../../logic/downloads/downloads_logic.dart';
 import '../../../logic/person/person_logic.dart';
-import '../shell/phone_shell.dart';
 import 'phone_person_mapping.dart';
 import 'phone_person_page.dart';
 
@@ -22,7 +21,6 @@ class PhonePersonView extends StatefulWidget {
     this.onBack,
     this.onOpenDetail,
     this.onOpenCollection,
-    this.onSelectTab,
     this.downloadsLogic,
   });
 
@@ -34,7 +32,6 @@ class PhonePersonView extends StatefulWidget {
   final VoidCallback? onBack;
   final ValueChanged<String>? onOpenDetail;
   final ValueChanged<String>? onOpenCollection;
-  final ValueChanged<PhoneTab>? onSelectTab;
   final DownloadsLogic? downloadsLogic;
 
   @override
@@ -124,7 +121,6 @@ class _PhonePersonViewState extends State<PhonePersonView> {
           onToggleSort: _toggleSort,
           onTapWork: _openWork,
           onRetry: () => unawaited(_logic.load()),
-          onSelectTab: widget.onSelectTab,
         );
       },
     );

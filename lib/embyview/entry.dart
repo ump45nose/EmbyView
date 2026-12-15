@@ -227,6 +227,7 @@ EmbyViewRegistration _registerPhone(EmbyViewRegistration registration) {
       clipCapturer: clipCapturer,
       onClipCaptureEnabledChanged: clipCapturer.setEnabled,
       onDisposeClipCapturer: clipCapturer.dispose,
+      initialDemoState: PhonePlayerPage.takePendingDemoState(),
     );
   };
   Widget phoneHost(String route) => _EmbyViewHome(
@@ -234,6 +235,14 @@ EmbyViewRegistration _registerPhone(EmbyViewRegistration registration) {
     initialPhoneRoute: route,
   );
   registration.phoneRoutes.addAll([
+    GoRoute(
+      path: 'home',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'zone',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
     GoRoute(
       path: 'wall',
       builder: (_, state) => phoneHost(state.uri.toString()),
@@ -255,6 +264,10 @@ EmbyViewRegistration _registerPhone(EmbyViewRegistration registration) {
       builder: (_, state) => phoneHost(state.uri.toString()),
     ),
     GoRoute(
+      path: 'vocab',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
       path: 'settings',
       builder: (_, state) => phoneHost(state.uri.toString()),
     ),
@@ -264,6 +277,10 @@ EmbyViewRegistration _registerPhone(EmbyViewRegistration registration) {
     ),
     GoRoute(
       path: 'downloads',
+      builder: (_, state) => phoneHost(state.uri.toString()),
+    ),
+    GoRoute(
+      path: 'player',
       builder: (_, state) => phoneHost(state.uri.toString()),
     ),
   ]);

@@ -3,31 +3,65 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import '../../contracts/media.dart';
+import '../../contracts/preferences.dart';
 import '../../contracts/services.dart';
 import '../../logic/downloads/downloads_logic.dart';
 import '../../logic/home/home_logic.dart';
+import '../../logic/player/mobile_network_playback.dart';
 import '../../logic/search/search_logic.dart';
+import '../../logic/shell/nav_logic.dart';
 import '../icons/ev_icons.dart';
 import '../login/ev_login_models.dart';
 import '../shell/ev_menu_channel.dart';
+import '../theme/ev_motion.dart';
+import '../theme/ev_scale.dart';
 import '../theme/ev_theme.dart';
 import 'collection/phone_collection_view.dart';
 import 'detail/phone_detail_view.dart';
 import 'downloads/phone_downloads_view.dart';
 import 'home/phone_home_view.dart';
-import 'kit/phone_metrics.dart';
+import 'kit/phone_motion.dart';
 import 'kit/phone_widgets.dart';
+import 'learning/phone_vocab_view.dart';
 import 'login/phone_login_view.dart';
 import 'network/phone_mobile_network.dart';
 import 'network/phone_wifi_ask_sheet.dart';
 import 'person/phone_person_view.dart';
+import 'phone_portrait_orientation.dart';
+import 'player/phone_player_page.dart';
 import 'search/phone_search_view.dart';
 import 'settings/phone_settings_page.dart';
-import 'phone_portrait_orientation.dart';
 import 'settings/phone_settings_view.dart';
 import 'shell/phone_shell.dart';
 import 'users/phone_users_view.dart';
 import 'wall/phone_wall_view.dart';
+import 'zone/phone_zone_view.dart';
+
+sealed class _PhoneRoot {
+  const _PhoneRoot();
+}
+
+final class _PhoneHomeRoot extends _PhoneRoot {
+  const _PhoneHomeRoot();
+}
+
+final class _PhoneFavRoot extends _PhoneRoot {
+  const _PhoneFavRoot();
+}
+
+final class _PhoneZoneHomeRoot extends _PhoneRoot {
+  const _PhoneZoneHomeRoot(this.zoneId);
+  final String zoneId;
+}
+
+final class _PhoneZoneWallRoot extends _PhoneRoot {
+  const _PhoneZoneWallRoot(this.zoneId);
+  final String zoneId;
+}
+
+final class _PhoneDownloadsRoot extends _PhoneRoot {
+  const _PhoneDownloadsRoot();
+}
 
 sealed class _PhoneRoute {
   const _PhoneRoute();
@@ -66,6 +100,15 @@ final class _PhonePersonRoute extends _PhoneRoute {
   final String? roleHint;
 }
 
+final class _PhoneSearchRoute extends _PhoneRoute {
+  const _PhoneSearchRoute({this.initialQuery});
+  final String? initialQuery;
+}
+
+final class _PhoneVocabRoute extends _PhoneRoute {
+  const _PhoneVocabRoute();
+}
+
 final class _PhoneSettingsRoute extends _PhoneRoute {
   const _PhoneSettingsRoute({this.initialSection});
   final PhoneSettingsSection? initialSection;
@@ -90,8 +133,9 @@ final class _PhoneLoginRoute extends _PhoneRoute {
 }
 
 /// Top-level phone host for EmbyView Android phone (and macOS forced phone mode).
-/// Owns a single [HomeCache], manages tab/push navigation, locks orientation to
-/// portrait while browsing (unlocking during playback and restoring on return).
+/// Owns a single [HomeCache], manages Navigation v3 chrome (top bar, bottom tab
+/// bar, zone drawer) and pushed secondary routes, and locks orientation to
+/// portrait while browsing.
 class EvPhoneHost extends StatefulWidget {
   const EvPhoneHost({
     super.key,
@@ -100,6 +144,7 @@ class EvPhoneHost extends StatefulWidget {
     this.child,
     this.networkMonitor,
     this.downloadQueue,
+    this.downloadsLogic,
     this.loginBackendBuilder,
     this.onLoginSignedIn,
     this.onCloseActivePlayer,
@@ -110,6 +155,7 @@ class EvPhoneHost extends StatefulWidget {
   final Widget? child;
   final PhoneNetworkMonitor? networkMonitor;
   final PhoneDownloadQueue? downloadQueue;
+  final DownloadsLogic? downloadsLogic;
   final EvLoginBackend? Function()? loginBackendBuilder;
   final FutureOr<void> Function(BuildContext context)? onLoginSignedIn;
   final VoidCallback? onCloseActivePlayer;
@@ -120,45 +166,167 @@ class EvPhoneHost extends StatefulWidget {
 
 class _EvPhoneHostState extends State<EvPhoneHost> {
   final HomeCache _homeCache = HomeCache();
+  HomeLogic? _bootstrapHomeLogic;
+  NavLogic? _navLogic;
   SearchLogic? _searchLogic;
   final TextEditingController _searchController = TextEditingController();
-  PhoneTab _tab = PhoneTab.home;
+  _PhoneRoot _root = const _PhoneHomeRoot();
   final List<_PhoneRoute> _stack = [];
+  PhoneRouteDirection _navDirection = PhoneRouteDirection.push;
   List<ZoneTile> _zones = const [];
   String? _lastZoneId;
-  String? _initialSearchQuery;
+  String _profileId = 'sfw';
+  bool _drawerOpen = false;
+  ThemeMode? _routeThemeOverride;
+  PhoneTabBarMode? _routeTabModeOverride;
+  PhoneTabBarMode _prefTabMode = PhoneTabBarMode.iconAndText;
+  StreamSubscription<LocalPreferences>? _prefsSub;
+  double _routeScrollOffset = 0;
+  String? _routeWallSheet;
+  WallSort? _routeWallSort;
+  WatchFilter? _routeWallWatched;
+  YearRange? _routeWallYears;
+  TechFilter? _routeWallTech;
+  bool _routeWallError = false;
+  bool _routeDownloadsOffline = false;
+  String? _routePlayerItemId;
+  String? _routePlayerSeriesId;
+  String? _routePlayerState;
   Object? _menuToken;
   PlayTarget? _pendingWifiTarget;
   CardArtwork? _pendingWifiArt;
-  String? _hostToast;
-  Timer? _hostToastTimer;
+  String? _hostNotice;
+  PhoneNoticeTone _hostNoticeTone = PhoneNoticeTone.info;
+  EvIconData? _hostNoticeIcon;
+  String? _hostNoticeActionLabel;
+  VoidCallback? _hostNoticeAction;
+  Timer? _hostNoticeTimer;
   StreamSubscription<PhoneNetworkKind>? _networkSub;
   bool _offline = false;
-  bool _avatarMenuOpen = false;
   final _usersKey = GlobalKey<PhoneUsersViewState>();
   final _loginKey = GlobalKey<PhoneLoginViewState>();
 
   PhoneNetworkMonitor get _networkMonitor =>
       widget.networkMonitor ?? ConnectivityPhoneNetworkMonitor.shared;
+  DownloadsLogic? get _downloadsLogic =>
+      widget.downloadsLogic ?? DownloadsLogic.current;
   PhoneDownloadQueue? get _downloadQueue =>
-      widget.downloadQueue ?? DownloadsLogic.current;
+      widget.downloadQueue ?? _downloadsLogic;
 
   @override
   void initState() {
     super.initState();
     PhonePortraitOrientation.acquire(this);
-    _applyInitialRoute(widget.initialRoute);
-    _offline = DownloadsLogic.current?.offline ?? false;
+    _navLogic = NavLogic.forServices(widget.services);
+    _prefTabMode = widget.services.preferences.current.phoneTabBarMode;
+    _prefsSub = widget.services.preferences.changes.listen((p) {
+      if (mounted && p.phoneTabBarMode != _prefTabMode) {
+        setState(() => _prefTabMode = p.phoneTabBarMode);
+      }
+    });
+    final platformRoute = WidgetsBinding.instance.platformDispatcher.defaultRouteName;
+    final effectiveInitialRoute = widget.initialRoute ??
+        (platformRoute.startsWith('/embyview/') ? platformRoute : null);
+    _applyInitialRoute(effectiveInitialRoute);
+    _offline = _downloadsLogic?.offline ?? false;
     unawaited(_initNetwork());
     _networkSub = _networkMonitor.onNetworkChanged.listen((kind) {
       final nextOffline = kind == PhoneNetworkKind.offline;
+      final wasOffline = _offline;
       if (mounted && nextOffline != _offline) {
         setState(() => _offline = nextOffline);
+      }
+      if (!mounted) return;
+      if (nextOffline && !wasOffline) {
+        _showNotice(
+          '已断开连接 · 仅可看已下载',
+          tone: PhoneNoticeTone.warning,
+          icon: EvIcons.airplane,
+          actionLabel: _root is _PhoneDownloadsRoot ? null : '去下载',
+          onAction: _root is _PhoneDownloadsRoot
+              ? null
+              : () => _selectNavId(PhoneNavIds.downloads),
+          persistent: true,
+        );
+      } else if (!nextOffline && wasOffline) {
+        _showNotice(
+          '已重新连接',
+          tone: PhoneNoticeTone.success,
+        );
+      } else if (kind == PhoneNetworkKind.cellular) {
+        _showNotice(
+          '正在使用移动网络',
+          tone: PhoneNoticeTone.warning,
+          icon: EvIcons.cell,
+          actionLabel: '改',
+          onAction: () => _openSettings(section: PhoneSettingsSection.downloads),
+          duration: const Duration(seconds: 4),
+        );
       }
     });
     _menuToken = EvMenuChannel.instance.registerHandler(
       (action, _) => action == EvMenuAction.back ? _handleBack() : false,
     );
+    if (_root is! _PhoneHomeRoot || _stack.isNotEmpty) {
+      _bootstrapZonesIfNeeded();
+    }
+    if (_routePlayerItemId != null && _routePlayerItemId!.isNotEmpty) {
+      final itemId = _routePlayerItemId!;
+      final seriesId = _routePlayerSeriesId;
+      final demoState = _routePlayerState;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        PhonePlayerPage.pendingDemoState = demoState;
+        unawaited(
+          _openPlayer(
+            PlayTarget(itemId: itemId, seriesId: seriesId),
+            bypassWifiCheck: true,
+          ),
+        );
+      });
+    }
+  }
+
+  void _bootstrapZonesIfNeeded() {
+    if (_zones.isNotEmpty || _bootstrapHomeLogic != null) return;
+    final logic = HomeLogic(services: widget.services, cache: _homeCache);
+    _bootstrapHomeLogic = logic;
+    void onUpdate() {
+      final s = logic.state;
+      final zones = s.zones.isNotEmpty ? s.zones : (s.home?.zones ?? const <ZoneTile>[]);
+      final pid = s.account.current?.id ?? '';
+      if (pid.isNotEmpty && pid != _profileId && mounted) {
+        setState(() => _profileId = pid);
+      }
+      if (zones.isNotEmpty && mounted) {
+        _onZonesLoaded(zones);
+      }
+    }
+
+    logic.addListener(onUpdate);
+    if (logic.state.home == null) {
+      unawaited(logic.load(refreshZones: true));
+    } else {
+      onUpdate();
+    }
+  }
+
+  void _onZonesLoaded(List<ZoneTile> zones) {
+    if (zones.isEmpty) return;
+    final nav = _navLogic;
+    if (nav != null) {
+      nav.setZones(zones);
+      unawaited(nav.prefetchZoneRails());
+    }
+    setState(() {
+      _zones = zones;
+      _lastZoneId ??= zones.first.id;
+      if (_root case _PhoneZoneHomeRoot(:final zoneId) when zoneId.isEmpty) {
+        _root = _PhoneZoneHomeRoot(zones.first.id);
+      } else if (_root case _PhoneZoneWallRoot(:final zoneId) when zoneId.isEmpty) {
+        _root = _PhoneZoneWallRoot(zones.first.id);
+      }
+    });
   }
 
   Future<void> _initNetwork() async {
@@ -175,6 +343,17 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     if (oldWidget.services.sessionId != widget.services.sessionId) {
       widget.onCloseActivePlayer?.call();
       PhoneMobilePlaybackPermit.clearPendingLaunchGrant();
+      _bootstrapHomeLogic?.dispose();
+      _bootstrapHomeLogic = null;
+      _navLogic?.dispose();
+      _navLogic = NavLogic.forServices(widget.services);
+      unawaited(_prefsSub?.cancel());
+      _prefTabMode = widget.services.preferences.current.phoneTabBarMode;
+      _prefsSub = widget.services.preferences.changes.listen((p) {
+        if (mounted && p.phoneTabBarMode != _prefTabMode) {
+          setState(() => _prefTabMode = p.phoneTabBarMode);
+        }
+      });
       _homeCache.clear();
       _searchLogic?.dispose();
       _searchLogic = null;
@@ -182,19 +361,25 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       _stack.clear();
       _zones = const [];
       _lastZoneId = null;
-      _avatarMenuOpen = false;
-      _tab = PhoneTab.home;
+      _profileId = 'sfw';
+      _drawerOpen = false;
+      _root = const _PhoneHomeRoot();
     }
   }
 
   @override
   void dispose() {
-    _hostToastTimer?.cancel();
+    _hostNoticeTimer?.cancel();
+    unawaited(_prefsSub?.cancel());
     unawaited(_networkSub?.cancel());
     if (_menuToken != null) {
       EvMenuChannel.instance.unregisterHandler(_menuToken!);
       _menuToken = null;
     }
+    _bootstrapHomeLogic?.dispose();
+    _bootstrapHomeLogic = null;
+    _navLogic?.dispose();
+    _navLogic = null;
     _homeCache.clear();
     _searchLogic?.dispose();
     _searchLogic = null;
@@ -207,23 +392,119 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     if (raw == null || raw.isEmpty) return;
     final uri = Uri.tryParse(raw);
     if (uri == null) return;
+
+    final themeParam = uri.queryParameters['theme']?.trim().toLowerCase();
+    if (themeParam == 'paper' || themeParam == 'anthropic') {
+      _routeThemeOverride = ThemeMode.paper;
+    } else if (themeParam == 'cinema') {
+      _routeThemeOverride = ThemeMode.cinema;
+    }
+
+    final tabModeParam = uri.queryParameters['tabMode'];
+    if (tabModeParam != null && tabModeParam.isNotEmpty) {
+      _routeTabModeOverride = parsePhoneTabBarMode(tabModeParam);
+    }
+
+    if (uri.queryParameters['drawer'] == '1') {
+      _drawerOpen = true;
+    }
+
+    final scrollParam = double.tryParse(uri.queryParameters['scroll'] ?? '');
+    if (scrollParam != null && scrollParam > 0) {
+      _routeScrollOffset = scrollParam;
+    }
+
+    final noticeParam = uri.queryParameters['notice']?.trim().toLowerCase();
+    if (noticeParam == 'offline') {
+      _hostNotice = '连不上 Emby · 10 秒后重试';
+      _hostNoticeTone = PhoneNoticeTone.warning;
+      _hostNoticeIcon = EvIcons.airplane;
+      _hostNoticeActionLabel = '立即重试';
+      _hostNoticeAction = () => _showNotice('正在重试连接…');
+    } else if (noticeParam == 'cellular') {
+      _hostNotice = '正在使用移动网络 · 原画';
+      _hostNoticeTone = PhoneNoticeTone.warning;
+      _hostNoticeIcon = EvIcons.cell;
+      _hostNoticeActionLabel = '改';
+      _hostNoticeAction = () =>
+          _openSettings(section: PhoneSettingsSection.downloads);
+    } else if (noticeParam == 'cellular_blocked') {
+      _hostNotice = '当前为移动网络，已设为不播';
+      _hostNoticeTone = PhoneNoticeTone.warning;
+      _hostNoticeIcon = EvIcons.cell;
+      _hostNoticeActionLabel = '去设置';
+      _hostNoticeAction = () =>
+          _openSettings(section: PhoneSettingsSection.downloads);
+    } else if (noticeParam == 'switched') {
+      _hostNotice = '内网连不上，已换到备用地址';
+      _hostNoticeTone = PhoneNoticeTone.success;
+    } else if (noticeParam == 'recovered') {
+      _hostNotice = '已重新连接';
+      _hostNoticeTone = PhoneNoticeTone.success;
+    }
+
+    final sheetParam = uri.queryParameters['sheet']?.trim().toLowerCase();
+    if (sheetParam == 'sort' || sheetParam == 'filter') {
+      _routeWallSheet = sheetParam;
+    }
+    final sortParam = uri.queryParameters['sort']?.trim().toLowerCase();
+    if (sortParam != null && sortParam.isNotEmpty) {
+      _routeWallSort = WallSort.values
+          .where((s) => s.name == sortParam)
+          .firstOrNull;
+    }
+    final filterParam = uri.queryParameters['filter']?.trim().toLowerCase();
+    if (filterParam != null && filterParam.isNotEmpty) {
+      _routeWallWatched = WatchFilter.values
+          .where((w) => w.name == filterParam)
+          .firstOrNull;
+    }
+    final yearParam = int.tryParse(uri.queryParameters['year'] ?? '');
+    if (yearParam != null && yearParam > 0) {
+      _routeWallYears = YearRange(from: yearParam, to: yearParam);
+    }
+    final techParam = uri.queryParameters['tech']?.trim();
+    if (techParam != null && techParam.isNotEmpty) {
+      _routeWallTech = TechFilter.values
+          .where((t) => t.name == techParam)
+          .firstOrNull;
+    }
+    if (uri.queryParameters['error'] == '1') {
+      _routeWallError = true;
+    }
+    if (uri.queryParameters['offline'] == '1') {
+      _routeDownloadsOffline = true;
+    }
+
     final segs = uri.pathSegments;
     final idx = segs.indexOf('embyview');
     final rest = idx >= 0 ? segs.sublist(idx + 1) : segs;
     if (rest.isEmpty) return;
     switch (rest.first) {
-      case 'wall':
+      case 'home':
+        _root = const _PhoneHomeRoot();
+      case 'zone':
         final zoneId = uri.queryParameters['zone'] ?? '';
-        if (zoneId.isNotEmpty) {
-          _lastZoneId = zoneId;
-          _stack.add(
-            _PhoneWallRoute(
-              query: _defaultWallQuery(ZoneWallScope(zoneId)),
-              title: uri.queryParameters['title'] ?? '片库',
-              iconKey: 'nav_movie',
-              zoneId: zoneId,
-            ),
-          );
+        if (zoneId.isNotEmpty) _lastZoneId = zoneId;
+        _root = _PhoneZoneHomeRoot(zoneId);
+      case 'wall':
+        if (uri.queryParameters['fav'] == '1') {
+          _root = const _PhoneFavRoot();
+        } else {
+          final zoneId = uri.queryParameters['zone'] ?? '';
+          if (zoneId.isNotEmpty) _lastZoneId = zoneId;
+          if (uri.queryParameters['pushed'] == '1' && zoneId.isNotEmpty) {
+            _stack.add(
+              _PhoneWallRoute(
+                query: _defaultWallQuery(ZoneWallScope(zoneId)),
+                title: uri.queryParameters['title'] ?? '片库',
+                iconKey: 'nav_movie',
+                zoneId: zoneId,
+              ),
+            );
+          } else {
+            _root = _PhoneZoneWallRoot(zoneId);
+          }
         }
       case 'detail':
         if (rest.length > 1 && rest[1].isNotEmpty) {
@@ -244,23 +525,34 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
           );
         }
       case 'search':
-        _tab = PhoneTab.search;
-        _initialSearchQuery = uri.queryParameters['q'];
+        _stack.add(_PhoneSearchRoute(initialQuery: uri.queryParameters['q']));
+      case 'vocab':
+        _stack.add(const _PhoneVocabRoute());
       case 'downloads':
-        _tab = PhoneTab.downloads;
+        _root = const _PhoneDownloadsRoot();
       case 'settings':
-        _stack.add(const _PhoneSettingsRoute());
-        if (uri.queryParameters['section'] == 'mobile') {
+        final secParam = uri.queryParameters['section'];
+        if (secParam == 'mobile') {
+          _stack.add(const _PhoneSettingsRoute());
           _stack.add(const _PhoneMobileNetRoute());
+        } else {
+          final section = PhoneSettingsSection.values
+              .where((s) => s.name == secParam)
+              .firstOrNull;
+          _stack.add(_PhoneSettingsRoute(initialSection: section));
         }
       case 'users':
         _stack.add(const _PhoneUsersRoute());
+      case 'player':
+        _routePlayerItemId = uri.queryParameters['itemId']?.trim();
+        _routePlayerSeriesId = uri.queryParameters['seriesId']?.trim();
+        _routePlayerState = uri.queryParameters['state']?.trim();
     }
   }
 
   bool _handleBack() {
-    if (_avatarMenuOpen) {
-      setState(() => _avatarMenuOpen = false);
+    if (_drawerOpen) {
+      setState(() => _drawerOpen = false);
       return true;
     }
     if (_pendingWifiTarget != null) {
@@ -281,117 +573,260 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
           (_loginKey.currentState?.handleBack() ?? false)) {
         return true;
       }
-      setState(() => _stack.removeLast());
+      setState(() {
+        _navDirection = PhoneRouteDirection.pop;
+        _stack.removeLast();
+      });
       return true;
     }
-    if (_tab != PhoneTab.home) {
-      setState(() => _tab = PhoneTab.home);
+    if (_root is! _PhoneHomeRoot) {
+      setState(() {
+        _navDirection = PhoneRouteDirection.pop;
+        _root = const _PhoneHomeRoot();
+      });
       return true;
     }
     return false;
   }
 
-  static WallQuery _defaultWallQuery(WallScope scope) => (
+  static WallQuery _defaultWallQuery(
+    WallScope scope, {
+    WatchFilter watched = WatchFilter.all,
+  }) => (
     scope: scope,
     sort: WallSort.title,
     sortOrder: WallSortOrder.ascending,
-    watched: WatchFilter.all,
+    watched: watched,
     genreId: null,
     years: null,
     technology: null,
   );
 
-  void _selectTab(PhoneTab next) {
-    if (_offline && next != PhoneTab.downloads) return;
+  void _selectNavId(String id) {
+    if (_offline && id != PhoneNavIds.downloads) return;
     setState(() {
+      _drawerOpen = false;
+      _navDirection = PhoneRouteDirection.switchTab;
       _stack.clear();
-      _tab = next;
+      if (id == PhoneNavIds.home) {
+        _root = const _PhoneHomeRoot();
+      } else if (id == PhoneNavIds.favorites) {
+        _root = const _PhoneFavRoot();
+      } else if (id == PhoneNavIds.downloads) {
+        _root = const _PhoneDownloadsRoot();
+      } else {
+        // 点分区默认进「全部」海报墙（首页除外）
+        _lastZoneId = id;
+        _root = _PhoneZoneWallRoot(id);
+      }
     });
   }
 
-  void _openZoneWall(ZoneTile zone) {
+  void _selectTopSegment(String segId) {
     setState(() {
-      _lastZoneId = zone.id;
-      _stack.add(
-        _PhoneWallRoute(
-          query: _defaultWallQuery(ZoneWallScope(zone.id)),
-          title: zone.name,
-          iconKey: zone.iconKey,
-          unit: zone.unit,
-          zoneId: zone.id,
-        ),
-      );
+      _navDirection = PhoneRouteDirection.switchTab;
+      if (segId == PhoneNavIds.home) {
+        _root = const _PhoneHomeRoot();
+      } else if (segId == PhoneNavIds.favorites) {
+        _root = const _PhoneFavRoot();
+      } else if (segId == 'zone') {
+        final zoneId = _activeZoneId;
+        if (zoneId != null && zoneId.isNotEmpty) {
+          _root = _PhoneZoneHomeRoot(zoneId);
+        }
+      } else if (segId == 'wall') {
+        final zoneId = _activeZoneId;
+        if (zoneId != null && zoneId.isNotEmpty) {
+          _root = _PhoneZoneWallRoot(zoneId);
+        }
+      }
+    });
+  }
+
+  String? get _activeZoneId => switch (_root) {
+    _PhoneZoneHomeRoot(:final zoneId) => zoneId.isNotEmpty ? zoneId : _lastZoneId ?? _zones.firstOrNull?.id,
+    _PhoneZoneWallRoot(:final zoneId) => zoneId.isNotEmpty ? zoneId : _lastZoneId ?? _zones.firstOrNull?.id,
+    _ => _lastZoneId ?? _zones.firstOrNull?.id,
+  };
+
+  String get _activeNavId => switch (_root) {
+    _PhoneHomeRoot() => PhoneNavIds.home,
+    _PhoneFavRoot() => PhoneNavIds.favorites,
+    _PhoneZoneHomeRoot(:final zoneId) => zoneId.isNotEmpty ? zoneId : (_zones.firstOrNull?.id ?? PhoneNavIds.home),
+    _PhoneZoneWallRoot(:final zoneId) => zoneId.isNotEmpty ? zoneId : (_zones.firstOrNull?.id ?? PhoneNavIds.home),
+    _PhoneDownloadsRoot() => PhoneNavIds.downloads,
+  };
+
+  double? _activeDownloadProgress() {
+    final dl = _downloadsLogic;
+    if (dl == null) return null;
+    for (final entry in dl.active) {
+      if (entry.status == PhoneDownloadStatus.downloading) {
+        return entry.progress.clamp(0.0, 1.0);
+      }
+    }
+    return null;
+  }
+
+  List<PhoneNavTabItem> _buildNavTabs() => [
+    const PhoneNavTabItem(
+      id: PhoneNavIds.home,
+      label: '首页',
+      icon: EvIcons.navHome,
+    ),
+    for (final z in _zones.take(3))
+      PhoneNavTabItem(
+        id: z.id,
+        label: z.name,
+        icon: EvIcons.byKey(z.iconKey),
+        isZone: true,
+      ),
+    const PhoneNavTabItem(
+      id: PhoneNavIds.downloads,
+      label: '下载',
+      icon: EvIcons.download,
+    ),
+  ];
+
+  List<PhoneDrawerItem> _buildDrawerItems(double? downloadProgress) => [
+    const PhoneDrawerItem(
+      id: PhoneNavIds.home,
+      label: '首页',
+      icon: EvIcons.navHome,
+    ),
+    const PhoneDrawerItem(
+      id: PhoneNavIds.favorites,
+      label: '收藏',
+      icon: EvIcons.heart,
+    ),
+    for (var i = 0; i < _zones.length; i++)
+      PhoneDrawerItem(
+        id: _zones[i].id,
+        label: _zones[i].name,
+        icon: EvIcons.byKey(_zones[i].iconKey),
+        isZone: true,
+        gapBefore: i == 0,
+        newCount: _navLogic?.state.rails[_zones[i].id]?.addedLast7Days ?? 0,
+      ),
+    PhoneDrawerItem(
+      id: PhoneNavIds.downloads,
+      label: '下载',
+      icon: EvIcons.download,
+      gapBefore: true,
+      downloadProgress: downloadProgress,
+    ),
+  ];
+
+  PhoneTopBarConfig? _buildTopBarConfig() {
+    if (_stack.isNotEmpty) return null;
+    if (_offline || _root is _PhoneDownloadsRoot) return null;
+
+    final profileId = _profileId;
+    final List<PhoneTopBarSegment> segments;
+    final bool showBackdropFade;
+    switch (_root) {
+      case _PhoneHomeRoot():
+        segments = const [
+          PhoneTopBarSegment(id: PhoneNavIds.home, label: '首页', selected: true),
+          PhoneTopBarSegment(id: PhoneNavIds.favorites, label: '收藏', selected: false),
+        ];
+        showBackdropFade = false;
+      case _PhoneFavRoot():
+        segments = const [
+          PhoneTopBarSegment(id: PhoneNavIds.home, label: '首页', selected: false),
+          PhoneTopBarSegment(id: PhoneNavIds.favorites, label: '收藏', selected: true),
+        ];
+        showBackdropFade = true;
+      case _PhoneZoneHomeRoot():
+        segments = const [
+          PhoneTopBarSegment(id: 'zone', label: '主页', selected: true),
+          PhoneTopBarSegment(id: 'wall', label: '全部', selected: false),
+        ];
+        showBackdropFade = false;
+      case _PhoneZoneWallRoot():
+        segments = const [
+          PhoneTopBarSegment(id: 'zone', label: '主页', selected: false),
+          PhoneTopBarSegment(id: 'wall', label: '全部', selected: true),
+        ];
+        showBackdropFade = true;
+      case _PhoneDownloadsRoot():
+        return null;
+    }
+
+    return PhoneTopBarConfig(
+      segments: segments,
+      onSelectSegment: _selectTopSegment,
+      onOpenDrawer: () => setState(() => _drawerOpen = true),
+      onOpenSearch: _openSearch,
+      onOpenSettings: _openSettings,
+      profileId: profileId,
+      showBackdropFade: showBackdropFade,
+    );
+  }
+
+  void _openZoneWall(ZoneTile zone) {
+    _selectNavId(zone.id);
+  }
+
+  void _pushRoute(_PhoneRoute route) {
+    setState(() {
+      _navDirection = PhoneRouteDirection.push;
+      _stack.add(route);
     });
   }
 
   void _openWallQuery(WallQuery query, String title, String iconKey, String unit) {
-    setState(() {
-      _stack.add(
-        _PhoneWallRoute(
-          query: query,
-          title: title,
-          iconKey: iconKey,
-          unit: unit,
-        ),
-      );
-    });
+    _pushRoute(
+      _PhoneWallRoute(
+        query: query,
+        title: title,
+        iconKey: iconKey,
+        unit: unit,
+      ),
+    );
   }
 
   void _openDetail(String itemId) {
     if (itemId.isEmpty) return;
-    setState(() {
-      _stack.add(_PhoneDetailRoute(itemId));
-    });
+    _pushRoute(_PhoneDetailRoute(itemId));
   }
 
   void _openCollection(String collectionId) {
     if (collectionId.isEmpty) return;
-    setState(() {
-      _stack.add(_PhoneCollectionRoute(collectionId));
-    });
+    _pushRoute(_PhoneCollectionRoute(collectionId));
   }
 
   void _openPerson(String personId, {String? name, String? roleHint}) {
     if (personId.isEmpty) return;
-    setState(() {
-      _stack.add(_PhonePersonRoute(personId, name: name, roleHint: roleHint));
-    });
+    _pushRoute(_PhonePersonRoute(personId, name: name, roleHint: roleHint));
+  }
+
+  void _openSearch() {
+    _pushRoute(const _PhoneSearchRoute());
+  }
+
+  void _openVocab() {
+    _pushRoute(const _PhoneVocabRoute());
   }
 
   void _openSettings({PhoneSettingsSection? section}) {
-    setState(() {
-      _stack.add(_PhoneSettingsRoute(initialSection: section));
-    });
+    _pushRoute(_PhoneSettingsRoute(initialSection: section));
   }
 
   void _openMobileNetSettings() {
-    setState(() {
-      _stack.add(const _PhoneMobileNetRoute());
-    });
+    _pushRoute(const _PhoneMobileNetRoute());
   }
 
   void _openStorageLimitSettings() {
-    setState(() {
-      _stack.add(const _PhoneStorageLimitRoute());
-    });
+    _pushRoute(const _PhoneStorageLimitRoute());
   }
 
   void _openUsers() {
-    setState(() {
-      _avatarMenuOpen = false;
-      _stack.add(const _PhoneUsersRoute());
-    });
+    _pushRoute(const _PhoneUsersRoute());
   }
 
   void _openLogin(EvLoginStep step, {String? serverId}) {
-    setState(() {
-      _avatarMenuOpen = false;
-      _stack.add(_PhoneLoginRoute(initialStep: step, serverId: serverId));
-    });
-  }
-
-  void _openAvatarMenu() {
-    setState(() => _avatarMenuOpen = true);
+    _pushRoute(_PhoneLoginRoute(initialStep: step, serverId: serverId));
   }
 
   Future<void> _openPlayer(
@@ -404,13 +839,30 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       if (!mounted) return;
       final policy =
           widget.services.preferences.current.mobileNetworkPlaybackPolicy;
-      if (decideMobileNetworkPlayback(network: network, policy: policy) ==
-          PhonePlaybackStartDecision.askWifiOnly) {
-        setState(() {
-          _pendingWifiTarget = target;
-          _pendingWifiArt = art;
-        });
-        return;
+      final decision = mobileNetworkPlaybackDecision(
+        isCellular: network == PhoneNetworkKind.cellular,
+        policy: policy,
+      );
+      switch (decision) {
+        case MobileNetworkPlaybackDecision.block:
+          _showNotice(
+            '当前为移动网络，已设为不播',
+            tone: PhoneNoticeTone.warning,
+            icon: EvIcons.cell,
+            actionLabel: '去设置',
+            onAction: () =>
+                _openSettings(section: PhoneSettingsSection.downloads),
+            duration: const Duration(seconds: 4),
+          );
+          return;
+        case MobileNetworkPlaybackDecision.ask:
+          setState(() {
+            _pendingWifiTarget = target;
+            _pendingWifiArt = art;
+          });
+          return;
+        case MobileNetworkPlaybackDecision.play:
+          break;
       }
     }
     final opener = widget.services.openPlayer;
@@ -435,6 +887,38 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     }
   }
 
+  void _showNotice(
+    String message, {
+    PhoneNoticeTone tone = PhoneNoticeTone.info,
+    EvIconData? icon,
+    String? actionLabel,
+    VoidCallback? onAction,
+    bool persistent = false,
+    Duration duration = const Duration(seconds: 3),
+  }) {
+    _hostNoticeTimer?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _hostNotice = message;
+      _hostNoticeTone = tone;
+      _hostNoticeIcon = icon;
+      _hostNoticeActionLabel = actionLabel;
+      _hostNoticeAction = onAction;
+    });
+    if (!persistent) {
+      _hostNoticeTimer = Timer(duration, () {
+        if (mounted) {
+          setState(() {
+            _hostNotice = null;
+            _hostNoticeActionLabel = null;
+            _hostNoticeAction = null;
+            _hostNoticeIcon = null;
+          });
+        }
+      });
+    }
+  }
+
   Future<void> _confirmHostWifiQueueDownload() async {
     final target = _pendingWifiTarget;
     setState(() {
@@ -447,11 +931,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
         ? '下载服务未就绪'
         : await queue.enqueueWhenWifi(target);
     if (!mounted) return;
-    _hostToastTimer?.cancel();
-    setState(() => _hostToast = msg);
-    _hostToastTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted) setState(() => _hostToast = null);
-    });
+    _showNotice(msg);
   }
 
   SearchLogic _ensureSearchLogic() {
@@ -459,10 +939,18 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       ..loadLanding();
   }
 
-  ZoneTile? _resolveLibraryRootZone() {
+  ZoneTile? _findZone(String zoneId) {
     if (_zones.isEmpty) return null;
-    if (_lastZoneId != null) {
-      final hit = _zones.where((z) => z.id == _lastZoneId).firstOrNull;
+    if (zoneId.isNotEmpty) {
+      final hit = _zones
+          .where(
+            (z) =>
+                z.id == zoneId ||
+                z.name == zoneId ||
+                z.iconKey == zoneId ||
+                z.iconKey == 'nav_$zoneId',
+          )
+          .firstOrNull;
       if (hit != null) return hit;
     }
     return _zones.first;
@@ -477,11 +965,12 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
           top is! _PhoneMobileNetRoute &&
           top is! _PhoneStorageLimitRoute &&
           top is! _PhoneUsersRoute &&
-          top is! _PhoneLoginRoute) {
+          top is! _PhoneLoginRoute &&
+          top is! _PhoneVocabRoute) {
         return PhoneOfflineNoticePage(
-          currentTab: _tab,
-          onSelectTab: _selectTab,
-          onOpenDownloads: () => _selectTab(PhoneTab.downloads),
+          activeTabId: _activeNavId,
+          onSelectTabId: _selectNavId,
+          onOpenDownloads: () => _selectNavId(PhoneNavIds.downloads),
         );
       }
       return switch (top) {
@@ -493,20 +982,25 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
             iconKey: top.iconKey,
             unit: top.unit,
             showBack: true,
+            showTopBar: false,
             canSwitchZone: false,
             onBack: _handleBack,
             onOpenDetail: top.iconKey == 'nav_box' ? _openCollection : _openDetail,
-            onSelectTab: _selectTab,
           ),
         _PhoneDetailRoute(:final itemId) => PhoneDetailView(
             key: ValueKey('detail_${itemId}_${_stack.length}'),
             services: widget.services,
             itemId: itemId,
+            initialScrollOffset: _stack.length == 1 ? _routeScrollOffset : 0,
             onBack: _handleBack,
             onPlayTarget: (t, {art}) =>
                 _openPlayer(t, art: art, bypassWifiCheck: true),
+            onOpenDetail: _openDetail,
+            onOpenCollection: _openCollection,
             onOpenPerson: _openPerson,
-            onSelectTab: _selectTab,
+            onOpenDownloads: () => _selectNavId(PhoneNavIds.downloads),
+            onOpenDownloadSettings: () =>
+                _openSettings(section: PhoneSettingsSection.downloads),
             networkMonitor: _networkMonitor,
             downloadQueue: _downloadQueue,
           ),
@@ -517,7 +1011,6 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
             onBack: _handleBack,
             onOpenDetail: _openDetail,
             onPlayTarget: _openPlayer,
-            onSelectTab: _selectTab,
           ),
         _PhonePersonRoute(:final personId, :final name, :final roleHint) =>
           PhonePersonView(
@@ -529,14 +1022,52 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
             onBack: _handleBack,
             onOpenDetail: _openDetail,
             onOpenCollection: _openCollection,
-            onSelectTab: _selectTab,
+          ),
+        _PhoneSearchRoute(:final initialQuery) => (initialQuery != null &&
+                initialQuery.trim().isNotEmpty)
+            ? PhoneSearchView(
+                key: ValueKey('search_${initialQuery}_${_stack.length}'),
+                services: widget.services,
+                initialQuery: initialQuery,
+                onBack: _handleBack,
+                onOpenDetail: _openDetail,
+                onOpenCollection: _openCollection,
+                onOpenPerson: _openPerson,
+                onOpenWallQuery: _openWallQuery,
+                onPlayTarget: _openPlayer,
+              )
+            : PhoneSearchView(
+                key: ValueKey('search_${_stack.length}'),
+                services: widget.services,
+                logic: _ensureSearchLogic(),
+                controller: _searchController,
+                onBack: _handleBack,
+                onOpenDetail: _openDetail,
+                onOpenCollection: _openCollection,
+                onOpenPerson: _openPerson,
+                onOpenWallQuery: _openWallQuery,
+                onPlayTarget: _openPlayer,
+              ),
+        _PhoneVocabRoute() => PhoneVocabView(
+            key: ValueKey('vocab_${_stack.length}'),
+            services: widget.services,
+            onBack: _handleBack,
           ),
         _PhoneSettingsRoute(:final initialSection) => PhoneSettingsView(
             key: ValueKey('settings_${_stack.length}'),
             services: widget.services,
             initialSection: initialSection,
             onBack: _handleBack,
+            onOpenVocab: _openVocab,
             onSwitchUser: _openUsers,
+            onSignedOut: () {
+              if (!mounted) return;
+              setState(() {
+                _navDirection = PhoneRouteDirection.pop;
+                _stack.clear();
+                _root = const _PhoneHomeRoot();
+              });
+            },
             onOpenMobileNet: _openMobileNetSettings,
             onOpenStorageLimit: _openStorageLimitSettings,
           ),
@@ -557,7 +1088,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
               if (!mounted) return;
               setState(() {
                 _stack.clear();
-                _tab = PhoneTab.home;
+                _root = const _PhoneHomeRoot();
               });
             },
             onSignedOut: () {
@@ -577,6 +1108,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
             onExit: () {
               if (!mounted) return;
               setState(() {
+                _navDirection = PhoneRouteDirection.pop;
                 if (_stack.isNotEmpty) _stack.removeLast();
               });
             },
@@ -587,27 +1119,29 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
                 unawaited(Future.sync(() => cb(context)));
               }
               setState(() {
+                _navDirection = PhoneRouteDirection.switchTab;
                 _stack.clear();
-                _tab = PhoneTab.home;
+                _root = const _PhoneHomeRoot();
               });
             },
           ),
       };
     }
 
-    if (_offline && _tab != PhoneTab.downloads) {
+    if (_offline && _root is! _PhoneDownloadsRoot) {
       return PhoneOfflineNoticePage(
-        currentTab: _tab,
-        onSelectTab: _selectTab,
-        onOpenDownloads: () => _selectTab(PhoneTab.downloads),
+        activeTabId: _activeNavId,
+        onSelectTabId: _selectNavId,
+        onOpenDownloads: () => _selectNavId(PhoneNavIds.downloads),
       );
     }
 
-    return switch (_tab) {
-      PhoneTab.home => PhoneHomeView(
+    return switch (_root) {
+      _PhoneHomeRoot() => PhoneHomeView(
           services: widget.services,
           homeCache: _homeCache,
-          onSelectTab: _selectTab,
+          initialScrollOffset: _routeScrollOffset,
+          onSelectTabId: _selectNavId,
           onOpenZone: _openZoneWall,
           onOpenWallQuery: _openWallQuery,
           onOpenDetail: _openDetail,
@@ -615,189 +1149,284 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
           onPlayTarget: _openPlayer,
           onOpenSettings: _openSettings,
           onOpenUsers: _openUsers,
-          onTapUser: _openAvatarMenu,
-          onZonesLoaded: (zones) {
-            if (!mounted) return;
-            setState(() {
-              _zones = zones;
-              _lastZoneId ??= zones.firstOrNull?.id;
-            });
+          onOpenDownloads: () => _selectNavId(PhoneNavIds.downloads),
+          onTapUser: _openSettings,
+          onZonesLoaded: _onZonesLoaded,
+          onProfileLoaded: (id) {
+            if (mounted && id != _profileId) setState(() => _profileId = id);
           },
         ),
-      PhoneTab.library => _buildLibraryRoot(),
-      PhoneTab.search => (_initialSearchQuery != null &&
-              _initialSearchQuery!.trim().isNotEmpty)
-          ? PhoneSearchView(
-              services: widget.services,
-              initialQuery: _initialSearchQuery,
-              onOpenDetail: _openDetail,
-              onOpenCollection: _openCollection,
-              onOpenPerson: _openPerson,
-              onOpenWallQuery: _openWallQuery,
-              onPlayTarget: _openPlayer,
-              onSelectTab: _selectTab,
-            )
-          : PhoneSearchView(
-              services: widget.services,
-              logic: _ensureSearchLogic(),
-              controller: _searchController,
-              onOpenDetail: _openDetail,
-              onOpenCollection: _openCollection,
-              onOpenPerson: _openPerson,
-              onOpenWallQuery: _openWallQuery,
-              onPlayTarget: _openPlayer,
-              onSelectTab: _selectTab,
-            ),
-      PhoneTab.downloads => PhoneDownloadsView(
+      _PhoneFavRoot() => _buildFavoritesWall(),
+      _PhoneZoneHomeRoot(:final zoneId) => _buildZoneHome(zoneId),
+      _PhoneZoneWallRoot(:final zoneId) => _buildZoneWall(zoneId),
+      _PhoneDownloadsRoot() => PhoneDownloadsView(
           networkMonitor: _networkMonitor,
+          forceOffline: _routeDownloadsOffline,
           onOpenSettings: () =>
               _openSettings(section: PhoneSettingsSection.downloads),
           onPlayTarget: (t, {art}) =>
               _openPlayer(t, art: art, bypassWifiCheck: true),
-          onGoLibrary: () => _selectTab(PhoneTab.library),
-          onSelectTab: _selectTab,
+          onGoLibrary: () {
+            final first = _zones.firstOrNull;
+            if (first != null) {
+              _selectNavId(first.id);
+            } else {
+              _selectNavId(PhoneNavIds.home);
+            }
+          },
+          onSelectTabId: _selectNavId,
+          onNotice: (msg) => _showNotice(msg),
         ),
     };
   }
 
-  Widget _buildLibraryRoot() {
-    final zone = _resolveLibraryRootZone();
-    if (zone == null) {
+  Widget _buildFavoritesWall() {
+    return PhoneWallView(
+      key: const ValueKey('fav_wall_all'),
+      services: widget.services,
+      initialQuery: _defaultWallQuery(const WallScope.favorites()),
+      title: '收藏',
+      iconKey: 'heart',
+      unit: '部',
+      showBack: false,
+      showTopBar: true,
+      activeTabId: PhoneNavIds.home,
+      canSwitchZone: false,
+      onOpenDetail: _openDetail,
+      onSelectTabId: _selectNavId,
+    );
+  }
+
+  Widget _buildZoneHome(String zoneId) {
+    final zone = _findZone(zoneId);
+    final effectiveId = zone?.id ?? zoneId;
+    if (effectiveId.isEmpty) {
       return PhoneHomeView(
         services: widget.services,
         homeCache: _homeCache,
-        onSelectTab: _selectTab,
+        onSelectTabId: _selectNavId,
         onOpenZone: _openZoneWall,
         onOpenWallQuery: _openWallQuery,
         onOpenDetail: _openDetail,
         onPlayTarget: _openPlayer,
         onOpenSettings: _openSettings,
-        onZonesLoaded: (zones) {
-          if (!mounted) return;
-          setState(() {
-            _zones = zones;
-            _lastZoneId ??= zones.firstOrNull?.id;
-          });
-        },
+        onZonesLoaded: _onZonesLoaded,
       );
     }
-    return PhoneWallView(
-      key: ValueKey('lib_root_${zone.id}'),
+    return PhoneZoneView(
+      key: ValueKey('zone_home_$effectiveId'),
       services: widget.services,
-      initialQuery: _defaultWallQuery(ZoneWallScope(zone.id)),
+      zoneId: effectiveId,
+      initialScrollOffset: _routeScrollOffset,
+      onOpenWallQuery: _openWallQuery,
+      onOpenDetail: _openDetail,
+      onOpenCollection: _openCollection,
+      onPlayTarget: _openPlayer,
+      onOpenSettings: _openSettings,
+      onOpenUsers: _openUsers,
+      onOpenDownloads: () => _selectNavId(PhoneNavIds.downloads),
+    );
+  }
+
+  Widget _buildZoneWall(String zoneId) {
+    final zone = _findZone(zoneId);
+    if (zone == null) {
+      return PhoneHomeView(
+        services: widget.services,
+        homeCache: _homeCache,
+        onSelectTabId: _selectNavId,
+        onOpenZone: _openZoneWall,
+        onOpenWallQuery: _openWallQuery,
+        onOpenDetail: _openDetail,
+        onPlayTarget: _openPlayer,
+        onOpenSettings: _openSettings,
+        onZonesLoaded: _onZonesLoaded,
+      );
+    }
+    final sort = _routeWallSort ?? WallSort.title;
+    final initialQuery = (
+      scope: WallScope.zone(zone.id),
+      sort: sort,
+      sortOrder: sort.defaultOrder,
+      watched: _routeWallWatched ?? WatchFilter.all,
+      genreId: null,
+      years: _routeWallYears,
+      technology: _routeWallTech,
+    );
+    return PhoneWallView(
+      key: ValueKey('zone_wall_${zone.id}'),
+      services: widget.services,
+      initialQuery: initialQuery,
       title: zone.name,
       iconKey: zone.iconKey,
       unit: zone.unit,
       showBack: false,
-      canSwitchZone: true,
-      availableZones: _zones,
-      selectedZoneId: zone.id,
-      onSelectZone: (next) => setState(() => _lastZoneId = next.id),
+      showTopBar: true,
+      activeTabId: zone.id,
+      canSwitchZone: false,
+      initialSheet: _routeWallSheet,
+      forceError: _routeWallError,
       onOpenDetail: zone.iconKey == 'nav_box' ? _openCollection : _openDetail,
-      onSelectTab: _selectTab,
+      onSelectTabId: _selectNavId,
     );
+  }
+
+  Key _activeRouteKey() {
+    if (widget.child != null) return const ValueKey('phone_custom_child');
+    if (_stack.isNotEmpty) {
+      final top = _stack.last;
+      if (_offline &&
+          top is! _PhoneSettingsRoute &&
+          top is! _PhoneMobileNetRoute &&
+          top is! _PhoneStorageLimitRoute &&
+          top is! _PhoneUsersRoute &&
+          top is! _PhoneLoginRoute &&
+          top is! _PhoneVocabRoute) {
+        return ValueKey('phone_offline_stack_${_stack.length}');
+      }
+      final depth = _stack.length;
+      return switch (top) {
+        _PhoneWallRoute() => ValueKey('route_wall_${top.zoneId ?? top.title}_$depth'),
+        _PhoneDetailRoute(:final itemId) => ValueKey('route_detail_${itemId}_$depth'),
+        _PhoneCollectionRoute(:final collectionId) =>
+          ValueKey('route_collection_${collectionId}_$depth'),
+        _PhonePersonRoute(:final personId) => ValueKey('route_person_${personId}_$depth'),
+        _PhoneSearchRoute(:final initialQuery) =>
+          ValueKey('route_search_${initialQuery ?? ''}_$depth'),
+        _PhoneVocabRoute() => ValueKey('route_vocab_$depth'),
+        _PhoneSettingsRoute(:final initialSection) =>
+          ValueKey('route_settings_${initialSection?.name ?? 'root'}_$depth'),
+        _PhoneMobileNetRoute() => ValueKey('route_mobile_net_$depth'),
+        _PhoneStorageLimitRoute() => ValueKey('route_storage_limit_$depth'),
+        _PhoneUsersRoute() => ValueKey('route_users_$depth'),
+        _PhoneLoginRoute(:final initialStep, :final serverId) =>
+          ValueKey('route_login_${initialStep.name}_${serverId ?? ''}_$depth'),
+      };
+    }
+    if (_offline && _root is! _PhoneDownloadsRoot) {
+      return ValueKey('route_offline_$_activeNavId');
+    }
+    return switch (_root) {
+      _PhoneHomeRoot() => const ValueKey('route_root_home'),
+      _PhoneFavRoot() => const ValueKey('route_root_fav'),
+      _PhoneZoneHomeRoot(:final zoneId) =>
+        ValueKey('route_root_zone_home_${_findZone(zoneId)?.id ?? zoneId}'),
+      _PhoneZoneWallRoot(:final zoneId) =>
+        ValueKey('route_root_zone_wall_${_findZone(zoneId)?.id ?? zoneId}'),
+      _PhoneDownloadsRoot() => const ValueKey('route_root_downloads'),
+    };
   }
 
   @override
   Widget build(BuildContext context) {
-    return EvThemeScope(
-      preferences: widget.services.preferences,
-      child: PopScope(
-        canPop: _stack.isEmpty && _tab == PhoneTab.home && !_avatarMenuOpen,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) _handleBack();
-        },
-        child: KeyedSubtree(
-          key: const Key('ev_phone_host'),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              _buildActiveView(),
-              if (_avatarMenuOpen)
-                PhoneBottomSheetOverlay(
-                  onDismiss: () => setState(() => _avatarMenuOpen = false),
-                  child: Builder(
-                    builder: (ctx) {
-                      final theme = EvTheme.of(ctx);
-                      return Column(
-                        key: const Key('ev_phone_avatar_sheet'),
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          PhoneButton(
-                            key: const Key('ev_phone_avatar_sheet_users'),
-                            label: '谁在看 / 切换用户',
-                            icon: EvIcons.users,
-                            height: 52,
-                            expand: true,
-                            style: PhoneButtonStyle.secondary,
-                            onTap: _openUsers,
-                          ),
-                          const SizedBox(height: 10),
-                          PhoneButton(
-                            key: const Key('ev_phone_avatar_sheet_settings'),
-                            label: '设置',
-                            icon: EvIcons.gear,
-                            height: 52,
-                            expand: true,
-                            style: PhoneButtonStyle.secondary,
-                            onTap: () {
-                              setState(() => _avatarMenuOpen = false);
-                              _openSettings();
-                            },
-                          ),
-                          const SizedBox(height: 6),
-                          PhoneButton(
-                            label: '取消',
-                            height: 48,
-                            expand: true,
-                            style: PhoneButtonStyle.plain,
-                            textColor: PhoneColors.mutedFg(theme),
-                            onTap: () =>
-                                setState(() => _avatarMenuOpen = false),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-              if (_pendingWifiTarget != null)
-                PhoneBottomSheetOverlay(
-                  onDismiss: _handleBack,
-                  child: PhoneWifiAskSheetContent(
-                    data: PhoneWifiAskSheetData(
-                      playAnywayLabel: formatWifiOnlyPlayAnywayLabel(null),
+    final downloads = _downloadsLogic;
+    final nav = _navLogic;
+    final listenables = <Listenable>[
+      ?nav,
+      ?downloads,
+    ];
+
+    return EvScaleScope(
+      sizeClass: EvSizeClass.phone,
+      child: EvThemeScope(
+        themeMode: _routeThemeOverride,
+        sizeClass: EvSizeClass.phone,
+        preferences: _routeThemeOverride == null ? widget.services.preferences : null,
+        child: PopScope(
+          canPop: _stack.isEmpty && _root is _PhoneHomeRoot && !_drawerOpen,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) _handleBack();
+          },
+          child: ListenableBuilder(
+            listenable: Listenable.merge(listenables),
+            builder: (context, _) {
+              final dlProgress = _activeDownloadProgress();
+              final chrome = PhoneShellChromeData(
+                tabs: _buildNavTabs(),
+                activeTabId: _activeNavId,
+                tabBarMode: _routeTabModeOverride ?? _prefTabMode,
+                downloadProgress: dlProgress,
+                offlineDim: _offline,
+                onSelectTabId: _selectNavId,
+                topBar: _buildTopBarConfig(),
+              );
+
+            return PhoneShellChromeScope(
+              data: chrome,
+              child: KeyedSubtree(
+                key: const Key('ev_phone_host'),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    PhonePageTransition(
+                      key: const Key('ev_phone_page_transition'),
+                      routeKey: _activeRouteKey(),
+                      direction: _navDirection,
+                      child: _buildActiveView(),
                     ),
-                    onPlayAnyway: () => unawaited(_confirmHostWifiPlayAnyway()),
-                    onQueueDownload: () =>
-                        unawaited(_confirmHostWifiQueueDownload()),
-                    onCancel: _handleBack,
-                  ),
-                ),
-              if (_hostToast != null)
-                Positioned(
-                  left: 20,
-                  right: 20,
-                  bottom: 96,
-                  child: Center(
-                    child: PhoneGlass(
-                      borderRadius: 22,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 10,
-                      ),
-                      child: Builder(
-                        builder: (ctx) => Text(
-                          _hostToast!,
-                          style: PhoneText.body(EvTheme.of(ctx), size: 15),
+                    PhoneZoneDrawer(
+                      open: _drawerOpen,
+                      items: _buildDrawerItems(dlProgress),
+                      activeId: _activeNavId,
+                      onSelect: _selectNavId,
+                      onDismiss: () => setState(() => _drawerOpen = false),
+                    ),
+                    PhoneBottomSheetHost(
+                      onDismiss: _handleBack,
+                      child: _pendingWifiTarget == null
+                          ? null
+                          : PhoneWifiAskSheetContent(
+                              data: PhoneWifiAskSheetData(
+                                playAnywayLabel: formatWifiOnlyPlayAnywayLabel(null),
+                              ),
+                              onPlayAnyway: () => unawaited(_confirmHostWifiPlayAnyway()),
+                              onQueueDownload: () =>
+                                  unawaited(_confirmHostWifiQueueDownload()),
+                              onCancel: _handleBack,
+                            ),
+                    ),
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: _stack.isEmpty ? 104 : 28,
+                      child: IgnorePointer(
+                        ignoring: _hostNotice == null,
+                        child: AnimatedSwitcher(
+                          duration: PhoneMotion.resolve(context, EvDurations.fast),
+                          switchInCurve: PhoneMotion.emphasizedCurve(context),
+                          switchOutCurve: EvCurves.soft,
+                          transitionBuilder: (child, anim) => FadeTransition(
+                            opacity: anim,
+                            child: SlideTransition(
+                              position: Tween<Offset>(
+                                begin: const Offset(0, 0.25),
+                                end: Offset.zero,
+                              ).animate(anim),
+                              child: child,
+                            ),
+                          ),
+                          child: _hostNotice == null
+                              ? const SizedBox.shrink(key: ValueKey('no_notice'))
+                              : Center(
+                                  key: ValueKey('notice_$_hostNotice'),
+                                  child: PhoneNoticePill(
+                                    message: _hostNotice!,
+                                    tone: _hostNoticeTone,
+                                    icon: _hostNoticeIcon,
+                                    actionLabel: _hostNoticeActionLabel,
+                                    onAction: _hostNoticeAction,
+                                  ),
+                                ),
                         ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
-            ],
-          ),
+              ),
+            );
+          },
         ),
+      ),
       ),
     );
   }

@@ -8,27 +8,22 @@ import '../../../contracts/preferences.dart';
 /// Simplified network transport category used by phone mobile-network rules.
 enum PhoneNetworkKind { wifi, cellular, offline, other }
 
-/// Start-of-playback decision produced by [decideMobileNetworkPlayback].
+/// Deprecated legacy start-of-playback decision kept only until
+/// `test/embyview/logic/mobile_network_playback_test.dart` stops referencing it.
+/// Phone UI now calls shared `mobileNetworkPlaybackDecision` directly.
+@Deprecated('Use shared mobileNetworkPlaybackDecision in logic/player/')
 enum PhonePlaybackStartDecision {
-  /// Wi-Fi / non-cellular: start immediately with no mobile-network notice.
   playDirectly,
-
-  /// Cellular + [MobileNetworkPlaybackPolicy.original]: start and show cell pill.
   playWithPill,
-
-  /// Cellular + [MobileNetworkPlaybackPolicy.wifiOnly]: ask before starting.
   askWifiOnly,
 }
 
-/// Mid-playback reaction when the active network changes.
+/// Deprecated legacy mid-playback network switch action kept only for
+/// `test/embyview/logic/mobile_network_playback_test.dart`.
+@Deprecated('Use shared mobileNetworkPlaybackDecision in logic/player/')
 enum PhoneNetworkSwitchAction {
-  /// No mobile-network interruption needed.
   none,
-
-  /// Switched to cellular under `original`: show the reminder pill once.
   showPillOnly,
-
-  /// Switched to cellular under `wifiOnly`: show pill, pause, and ask.
   showPillAndPauseAsk,
 }
 
@@ -48,7 +43,7 @@ PhoneNetworkKind classifyConnectivityResults(List<ConnectivityResult> results) {
   return PhoneNetworkKind.other;
 }
 
-/// Pure decision table for starting playback under [network] and [policy].
+@Deprecated('Use shared mobileNetworkPlaybackDecision in logic/player/')
 PhonePlaybackStartDecision decideMobileNetworkPlayback({
   required PhoneNetworkKind network,
   required MobileNetworkPlaybackPolicy policy,
@@ -63,7 +58,7 @@ PhonePlaybackStartDecision decideMobileNetworkPlayback({
   };
 }
 
-/// Pure decision for network transitions while playback is active.
+@Deprecated('Use shared mobileNetworkPlaybackDecision in logic/player/')
 PhoneNetworkSwitchAction decideInPlayerNetworkSwitch({
   required PhoneNetworkKind previous,
   required PhoneNetworkKind next,
@@ -79,17 +74,12 @@ PhoneNetworkSwitchAction decideInPlayerNetworkSwitch({
   };
 }
 
-/// Unified playback permit for Android phone mobile-network enforcement.
+/// Session-scoped one-time mobile-network permission holder for Android phone.
 ///
-/// Rules:
-/// - Non-cellular (Wi-Fi / Ethernet / etc.): always permitted.
-/// - Cellular + [MobileNetworkPlaybackPolicy.original]: permitted.
-/// - Cellular + [MobileNetworkPlaybackPolicy.wifiOnly]: permitted only when
-///   [allowedOnceForSession] has been granted for the current player viewing.
-///
-/// The one-time grant stays active across episode switches and auto-next within
-/// the same viewing session, and is revoked when leaving the player or when the
-/// policy is explicitly changed to `wifiOnly`.
+/// The actual playback decision (`play` / `ask` / `block`) is evaluated by the
+/// shared `mobileNetworkPlaybackDecision(...)` rule in `logic/player/`.
+/// This holder only tracks the per-viewing one-time grant and cross-route
+/// handoff when the user chooses "这次照样播" under `wifiOnly` ("先问").
 class PhoneMobilePlaybackPermit {
   PhoneMobilePlaybackPermit({bool initiallyAllowedOnce = false})
       : _allowedOnce = initiallyAllowedOnce;
@@ -106,6 +96,7 @@ class PhoneMobilePlaybackPermit {
     _allowedOnce = false;
   }
 
+  @Deprecated('Use shared mobileNetworkPlaybackDecision in logic/player/')
   bool isPermitted({
     required PhoneNetworkKind network,
     required MobileNetworkPlaybackPolicy policy,

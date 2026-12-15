@@ -51,17 +51,10 @@ PhoneCollectionState mapPhoneCollectionState({
   final card = detail.card;
   final fallbackBackdrop = items.isEmpty
       ? null
-      : (items.first.card.art.backdrops.isNotEmpty
-            ? items.first.card.art.backdrops.first.imageForWidth(backdropWidth)
-            : resolveArtworkImage(
-                items.first.card.art.landscape,
-                physicalWidth: backdropWidth,
-              ));
-  final backdrop = card.art.backdrops.isNotEmpty
-      ? card.art.backdrops.first.imageForWidth(backdropWidth)
-      : resolveArtworkImage(card.art.stage, physicalWidth: backdropWidth) ??
-            resolveArtworkImage(card.art.landscape, physicalWidth: backdropWidth) ??
-            fallbackBackdrop;
+      : resolvePhoneHeroPoster(items.first.card, physicalWidth: backdropWidth);
+  final backdrop =
+      resolvePhoneHeroPoster(card, physicalWidth: backdropWidth) ??
+      fallbackBackdrop;
   final logo = card.art.logo?.imageForWidth(logoWidth);
 
   final years = [

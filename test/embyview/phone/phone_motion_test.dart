@@ -1,0 +1,610 @@
+import 'dart:typed_data';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:moonfin/embyview/contracts/learning.dart';
+import 'package:moonfin/embyview/contracts/media.dart';
+import 'package:moonfin/embyview/contracts/preferences.dart' show ThemeMode;
+import 'package:moonfin/embyview/ui/components/components.dart';
+import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
+import 'package:moonfin/embyview/ui/phone/detail/phone_detail_page.dart';
+import 'package:moonfin/embyview/ui/phone/downloads/phone_downloads_page.dart';
+import 'package:moonfin/embyview/ui/phone/kit/phone_motion.dart';
+import 'package:moonfin/embyview/ui/phone/kit/phone_widgets.dart';
+import 'package:moonfin/embyview/ui/phone/player/phone_player_controls.dart';
+import 'package:moonfin/embyview/ui/phone/player/phone_player_panels.dart';
+import 'package:moonfin/embyview/ui/phone/shell/phone_shell.dart';
+import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
+import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
+
+/// Valid 1x1 transparent PNG bytes for testing image-backed backdrops.
+final Uint8List _kTransparentPng = Uint8List.fromList(const <int>[
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+  0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+  0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+]);
+
+Widget _wrapPhone(
+  Widget child, {
+  bool disableAnimations = false,
+  bool accessibleNavigation = false,
+  bool tickerEnabled = true,
+  Size size = const Size(390, 844),
+}) {
+  return MediaQuery(
+    data: MediaQueryData(
+      size: size,
+      disableAnimations: disableAnimations,
+      accessibleNavigation: accessibleNavigation,
+    ),
+    child: Directionality(
+      textDirection: TextDirection.ltr,
+      child: TickerMode(
+        enabled: tickerEnabled,
+        child: EvScaleScope(
+          sizeClass: EvSizeClass.phone,
+          child: EvThemeScope(
+            themeMode: ThemeMode.cinema,
+            sizeClass: EvSizeClass.phone,
+            child: child,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+void main() {
+  group('PhonePageTransition', () {
+    testWidgets('push and pop animate both incoming and outgoing views then settle cleanly', (
+      tester,
+    ) async {
+      Key routeKey = const ValueKey('page_home');
+      var direction = PhoneRouteDirection.push;
+      var label = '首页';
+
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) {
+            return _wrapPhone(
+              Column(
+                children: [
+                  Expanded(
+                    child: PhonePageTransition(
+                      routeKey: routeKey,
+                      direction: direction,
+                      child: Center(child: Text(label)),
+                    ),
+                  ),
+                  GestureDetector(
+                    key: const Key('push_btn'),
+                    onTap: () => setState(() {
+                      direction = PhoneRouteDirection.push;
+                      routeKey = const ValueKey('page_detail');
+                      label = '详情';
+                    }),
+                    child: const Text('Push'),
+                  ),
+                  GestureDetector(
+                    key: const Key('pop_btn'),
+                    onTap: () => setState(() {
+                      direction = PhoneRouteDirection.pop;
+                      routeKey = const ValueKey('page_home');
+                      label = '首页';
+                    }),
+                    child: const Text('Pop'),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+
+      expect(find.text('首页'), findsOneWidget);
+      expect(find.text('详情'), findsNothing);
+
+      // Push: mid-transition both outgoing and incoming are mounted.
+      await tester.tap(find.byKey(const Key('push_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.text('首页'), findsOneWidget);
+      expect(find.text('详情'), findsOneWidget);
+
+      // After push finishes, outgoing is unmounted and only detail remains.
+      await tester.pumpAndSettle();
+      expect(find.text('首页'), findsNothing);
+      expect(find.text('详情'), findsOneWidget);
+
+      // Pop: reverse transition mounts both mid-flight, then settles to home.
+      await tester.tap(find.byKey(const Key('pop_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('首页'), findsOneWidget);
+      expect(find.text('详情'), findsOneWidget);
+
+      await tester.pumpAndSettle();
+      expect(find.text('首页'), findsOneWidget);
+      expect(find.text('详情'), findsNothing);
+    });
+
+    testWidgets('disableAnimations swaps pages immediately with no outgoing overlap', (
+      tester,
+    ) async {
+      Key routeKey = const ValueKey('page_home');
+      var label = '首页';
+
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) {
+            return _wrapPhone(
+              disableAnimations: true,
+              Column(
+                children: [
+                  Expanded(
+                    child: PhonePageTransition(
+                      routeKey: routeKey,
+                      direction: PhoneRouteDirection.push,
+                      child: Center(child: Text(label)),
+                    ),
+                  ),
+                  GestureDetector(
+                    key: const Key('push_btn'),
+                    onTap: () => setState(() {
+                      routeKey = const ValueKey('page_detail');
+                      label = '详情';
+                    }),
+                    child: const Text('Push'),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('push_btn')));
+      await tester.pump();
+      // Swapped immediately on the very next frame.
+      expect(find.text('首页'), findsNothing);
+      expect(find.text('详情'), findsOneWidget);
+    });
+  });
+
+  group('PhoneZoneDrawer & PhoneBottomSheetHost animations', () {
+    testWidgets('PhoneZoneDrawer animates open and reverse-closes to unmounted', (
+      tester,
+    ) async {
+      var open = false;
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) {
+            return _wrapPhone(
+              Stack(
+                children: [
+                  GestureDetector(
+                    key: const Key('toggle_drawer'),
+                    onTap: () => setState(() => open = !open),
+                    child: const Text('Toggle'),
+                  ),
+                  PhoneZoneDrawer(
+                    open: open,
+                    items: const [
+                      PhoneDrawerItem(
+                        id: PhoneNavIds.home,
+                        label: '首页',
+                        icon: EvIcons.navHome,
+                      ),
+                    ],
+                    activeId: PhoneNavIds.home,
+                    onSelect: (_) => setState(() => open = false),
+                    onDismiss: () => setState(() => open = false),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+
+      expect(find.byKey(const Key('ev_phone_drawer')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('toggle_drawer')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.byKey(const Key('ev_phone_drawer')), findsOneWidget);
+      await tester.pumpAndSettle();
+
+      // Dismiss via scrim -> stays mounted during reverse animation, then unmounts.
+      await tester.tap(find.byKey(const Key('ev_phone_drawer_scrim')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const Key('ev_phone_drawer')), findsOneWidget);
+
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_phone_drawer')), findsNothing);
+    });
+
+    testWidgets('PhoneBottomSheetHost opens with animation and reverse-closes on dismiss', (
+      tester,
+    ) async {
+      var showSheet = false;
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) {
+            return _wrapPhone(
+              Stack(
+                children: [
+                  GestureDetector(
+                    key: const Key('open_sheet'),
+                    onTap: () => setState(() => showSheet = true),
+                    child: const Text('Open'),
+                  ),
+                  PhoneBottomSheetHost(
+                    onDismiss: () => setState(() => showSheet = false),
+                    child: showSheet
+                        ? GestureDetector(
+                            key: const Key('sheet_close_btn'),
+                            onTap: () => setState(() => showSheet = false),
+                            child: const Text('排序抽屉'),
+                          )
+                        : null,
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+
+      expect(find.text('排序抽屉'), findsNothing);
+
+      await tester.tap(find.byKey(const Key('open_sheet')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('排序抽屉'), findsOneWidget);
+      await tester.pumpAndSettle();
+
+      // Close sheet -> stays mounted during reverse animation, then unmounts.
+      await tester.tap(find.byKey(const Key('sheet_close_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(find.text('排序抽屉'), findsOneWidget);
+
+      await tester.pumpAndSettle();
+      expect(find.text('排序抽屉'), findsNothing);
+    });
+
+    testWidgets('disableAnimations disables drawer animations while accessibleNavigation alone keeps animations', (
+      tester,
+    ) async {
+      var open = false;
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) {
+            return _wrapPhone(
+              disableAnimations: true,
+              Stack(
+                children: [
+                  GestureDetector(
+                    key: const Key('toggle_drawer'),
+                    onTap: () => setState(() => open = !open),
+                    child: const Text('Toggle'),
+                  ),
+                  PhoneZoneDrawer(
+                    open: open,
+                    items: const [
+                      PhoneDrawerItem(
+                        id: PhoneNavIds.home,
+                        label: '首页',
+                        icon: EvIcons.navHome,
+                      ),
+                    ],
+                    activeId: PhoneNavIds.home,
+                    onSelect: (_) => setState(() => open = false),
+                    onDismiss: () => setState(() => open = false),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('toggle_drawer')));
+      await tester.pump();
+      expect(find.byKey(const Key('ev_phone_drawer')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('ev_phone_drawer_scrim')));
+      await tester.pump();
+      // Immediately unmounted without waiting for reverse animation.
+      expect(find.byKey(const Key('ev_phone_drawer')), findsNothing);
+    });
+  });
+
+  group('Ticker stops when invisible or scrolled off', () {
+    testWidgets('PhonePosterBackdrop stops Ken Burns ticker when scrolled off or TickerMode disabled', (
+      tester,
+    ) async {
+      final scroll = ValueNotifier<double>(0.0);
+      addTearDown(scroll.dispose);
+      final img = MemoryImage(_kTransparentPng);
+
+      // 1. Visible at top -> Ken Burns ticker is running (pumpAndSettle would not settle).
+      await tester.pumpWidget(
+        _wrapPhone(
+          Stack(
+            children: [
+              PhonePosterBackdrop(
+                image: img,
+                scrollOffsetListenable: scroll,
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.binding.hasScheduledFrame, isTrue);
+
+      // 2. Scroll past 220px -> Ken Burns stops; once settle completes, frames stop.
+      scroll.value = 300.0;
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(tester.binding.hasScheduledFrame, isFalse);
+
+      // 3. Back to top with TickerMode disabled -> stays settled (no active ticker).
+      scroll.value = 0.0;
+      await tester.pumpWidget(
+        _wrapPhone(
+          tickerEnabled: false,
+          Stack(
+            children: [
+              PhonePosterBackdrop(
+                image: img,
+                scrollOffsetListenable: scroll,
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('PhonePlayerSpinner stops ticker when TickerMode or animations disabled', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrapPhone(
+          disableAnimations: true,
+          const Center(child: PhonePlayerSpinner(animate: true)),
+        ),
+      );
+      await tester.pump();
+      expect(tester.binding.hasScheduledFrame, isFalse);
+
+      await tester.pumpWidget(
+        _wrapPhone(
+          tickerEnabled: false,
+          const Center(child: PhonePlayerSpinner(animate: true)),
+        ),
+      );
+      await tester.pump();
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+  });
+
+  group('Downloads expand, detail morph & landscape player motion', () {
+    testWidgets('Downloads multi-episode expand rotates chevron 180 deg and reveals episodes', (
+      tester,
+    ) async {
+      var expanded = false;
+      const card = MediaCard(
+        id: 's1',
+        title: '神雕侠侣',
+        kind: MediaKind.series,
+        art: CardArtwork(),
+      );
+      final state = PhoneDownloadsState(
+        usedGb: 2.1,
+        limitGb: 40,
+        downloaded: [
+          PhoneDownloadedItem(
+            card: card,
+            subtitle: '2 集 · 2.1 GB',
+            isSeries: true,
+            episodeCount: 2,
+            episodes: const [
+              PhoneDownloadedEpisodeItem(
+                id: 'e1',
+                title: '第 1 集',
+                subtitle: '1.0 GB',
+              ),
+              PhoneDownloadedEpisodeItem(
+                id: 'e2',
+                title: '第 2 集',
+                subtitle: '1.1 GB',
+              ),
+            ],
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) {
+            return _wrapPhone(
+              PhoneDownloadsPage(
+                state: state,
+                expandedSeriesIds: expanded ? const {'s1'} : const {},
+                onToggleExpandSeries: (_) => setState(() => expanded = !expanded),
+              ),
+            );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      var rot = tester.widget<AnimatedRotation>(
+        find.byKey(const Key('ev_phone_dl_chevron_s1')),
+      );
+      expect(rot.turns, 0.0);
+      expect(find.byKey(const Key('ev_phone_dl_inline_ep_e1')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('ev_phone_dl_item_s1')));
+      await tester.pumpAndSettle();
+
+      rot = tester.widget<AnimatedRotation>(
+        find.byKey(const Key('ev_phone_dl_chevron_s1')),
+      );
+      expect(rot.turns, 0.5);
+      expect(find.byKey(const Key('ev_phone_dl_inline_ep_e1')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_dl_inline_ep_e2')), findsOneWidget);
+    });
+
+    testWidgets('Detail favorite and watched buttons wrap PhoneMorphTransition and toggle cleanly', (
+      tester,
+    ) async {
+      var fav = false;
+      var played = false;
+      const card = MediaCard(
+        id: 'm1',
+        title: '沙丘',
+        kind: MediaKind.movie,
+        art: CardArtwork(),
+      );
+
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) {
+            return _wrapPhone(
+              PhoneDetailPage(
+                state: PhoneDetailState(
+                  card: card,
+                  favorite: fav,
+                  played: played,
+                  downloadPhase: EvDownloadPhase.idle,
+                ),
+                onToggleFavorite: (v) => setState(() => fav = v),
+                onTogglePlayed: (v) => setState(() => played = v),
+              ),
+            );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PhoneMorphTransition), findsNWidgets(3));
+
+      await tester.tap(find.byKey(const Key('ev_phone_detail_fav')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(fav, isTrue);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('ev_phone_detail_watched')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(played, isTrue);
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('Landscape player seekfx bubbles, center controls fade, and side panel slide', (
+      tester,
+    ) async {
+      var leftNonce = 0;
+      var rightNonce = 0;
+      var showCenter = true;
+      var showPanel = false;
+
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) {
+            return _wrapPhone(
+              size: const Size(844, 390),
+              Stack(
+                children: [
+                  PhonePlayerControlsOverlay(
+                    title: 'PLUTO',
+                    isPlaying: true,
+                    position: const Duration(minutes: 5),
+                    duration: const Duration(minutes: 45),
+                    bufferedUntil: const Duration(minutes: 10),
+                    showCenterControls: showCenter,
+                    onSeekBack10: () => setState(() => leftNonce++),
+                    onSeekForward10: () => setState(() => rightNonce++),
+                  ),
+                  PhonePlayerSeekFxOverlay(
+                    leftNonce: leftNonce,
+                    rightNonce: rightNonce,
+                  ),
+                  if (showPanel)
+                    const PhonePlayerLearningPanel(
+                      enabled: true,
+                      maskMode: LearningMaskMode.bilingual,
+                      singleRepeat: false,
+                      autoPause: false,
+                      cues: [],
+                      activeCueIndex: -1,
+                      vocab: [],
+                    ),
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: Row(
+                      children: [
+                        GestureDetector(
+                          key: const Key('toggle_center'),
+                          onTap: () => setState(() => showCenter = !showCenter),
+                          child: const Text('C'),
+                        ),
+                        GestureDetector(
+                          key: const Key('toggle_panel'),
+                          onTap: () => setState(() => showPanel = !showPanel),
+                          child: const Text('P'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Tap -10 -> seekfx left bubble animates and fades out after 700ms.
+      await tester.tap(find.byKey(const Key('phone_player_back10')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('-10 秒'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.text('-10 秒'), findsNothing);
+
+      // Tap +10 -> seekfx right bubble animates and fades out.
+      await tester.tap(find.byKey(const Key('phone_player_fwd10')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('+10 秒'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.text('+10 秒'), findsNothing);
+
+      // Center controls fade out smoothly.
+      await tester.tap(find.byKey(const Key('toggle_center')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(find.byKey(const Key('phone_player_center_controls')), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('phone_player_center_controls')), findsNothing);
+
+      // Learning side panel slides in.
+      await tester.tap(find.byKey(const Key('toggle_panel')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const Key('phone_player_learning_panel')), findsOneWidget);
+      await tester.pumpAndSettle();
+    });
+  });
+}

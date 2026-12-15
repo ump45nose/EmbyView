@@ -124,6 +124,7 @@ abstract class PhoneDownloadsPort implements Listenable {
   Future<void> resume(String itemId);
   Future<void> retry(String itemId);
   Future<void> delete(String itemId);
+  Future<int> clearWatched();
   Future<PlayTarget?> openDownloaded(String itemId);
   Future<void> setRemoveWatchedHours(int hours);
   Future<void> setLimitMb(int mb);
@@ -266,33 +267,41 @@ String formatEpisodeRowTitle(PhoneDownloadEntryRecord entry) {
 }
 
 String formatActiveProgressSubtitle(PhoneDownloadEntryRecord entry) {
+  final retainedBytes = entry.bytes > 0 ? entry.bytes : 0;
+  final progress = entry.progress.clamp(0.0, 1.0);
   final prefix = entry.status == PhoneDownloadEntryStatus.paused
       ? '已暂停 · '
       : '';
   final String sizePart;
   if (entry.totalBytes > 0) {
     if (entry.totalBytes >= _bytesPerGb) {
-      final got = (entry.bytes / _bytesPerGb).toStringAsFixed(1);
+      final got = (retainedBytes / _bytesPerGb).toStringAsFixed(1);
       final total = (entry.totalBytes / _bytesPerGb).toStringAsFixed(1);
       sizePart = '$got / $total GB';
     } else {
-      final got = (entry.bytes / _bytesPerMb).toStringAsFixed(0);
+      final got = (retainedBytes / _bytesPerMb).toStringAsFixed(0);
       final total = (entry.totalBytes / _bytesPerMb).toStringAsFixed(0);
       sizePart = '$got / $total MB';
     }
-  } else if (entry.bytes > 0) {
-    sizePart = formatDownloadBytes(entry.bytes);
+  } else if (retainedBytes > 0) {
+    sizePart = formatDownloadBytes(retainedBytes);
+  } else if (progress > 0) {
+    sizePart = '${(progress * 100).round()}%';
   } else if (entry.status == PhoneDownloadEntryStatus.paused) {
     return '已暂停';
   } else {
     return '准备下载…';
   }
+  final pct = progress > 0 ? '${(progress * 100).round()}%' : '';
   final speed = entry.status == PhoneDownloadEntryStatus.downloading &&
           (entry.bytesPerSecond ?? 0) > 0
       ? formatDownloadSpeed(entry.bytesPerSecond!)
       : '';
   if (speed.isNotEmpty) {
-    return '$prefix$sizePart · $speed';
+    return pct.isNotEmpty ? '$prefix$sizePart · $pct · $speed' : '$prefix$sizePart · $speed';
+  }
+  if (pct.isNotEmpty && entry.totalBytes > 0) {
+    return '$prefix$sizePart · $pct';
   }
   return '$prefix$sizePart';
 }
@@ -392,6 +401,8 @@ PhoneDownloadsState mapPhoneDownloadsState({
         PhoneDownloadTaskStatus.active ||
         PhoneDownloadTaskStatus.paused => formatActiveProgressSubtitle(entry),
       };
+      final entryProgress = entry.progress.clamp(0.0, 1.0);
+      final entryBytes = entry.bytes > 0 ? entry.bytes : 0;
       indexed.add((
         i,
         PhoneDownloadTask(
@@ -400,8 +411,9 @@ PhoneDownloadsState mapPhoneDownloadsState({
           status: status,
           subtitle: subtitle,
           progress: status == PhoneDownloadTaskStatus.active ||
-                  status == PhoneDownloadTaskStatus.paused
-              ? entry.progress.clamp(0.0, 1.0)
+                  status == PhoneDownloadTaskStatus.paused ||
+                  entryProgress > 0
+              ? entryProgress
               : null,
           thumb: _resolveLocalOrArtImage(
             explicit: entry.thumbImage,
@@ -417,7 +429,7 @@ PhoneDownloadsState mapPhoneDownloadsState({
             ],
             fallbackRefs: entry.card?.art.backdrops ?? const [],
           ),
-          bytes: entry.bytes,
+          bytes: entryBytes,
         ),
       ));
     }
@@ -431,8 +443,14 @@ PhoneDownloadsState mapPhoneDownloadsState({
   }
 
   final downloaded = <PhoneDownloadedItem>[];
+  var watchedCleanupBytes = 0;
   for (final group in completed) {
     if (group.entries.isEmpty) continue;
+    for (final ep in group.entries) {
+      if (ep.deleteAt != null) {
+        watchedCleanupBytes += ep.bytes;
+      }
+    }
     final first = group.entries.first;
     final poster = _resolveLocalOrArtImage(
       explicit: group.posterImage ?? first.posterImage,
@@ -443,9 +461,9 @@ PhoneDownloadsState mapPhoneDownloadsState({
         first.thumbPath,
       ],
       plans: [
-        first.card?.art.poster,
-        first.card?.art.stage,
         first.card?.art.landscape,
+        first.card?.art.stage,
+        first.card?.art.poster,
       ],
       fallbackRefs: first.card?.art.backdrops ?? const [],
     );
@@ -470,6 +488,17 @@ PhoneDownloadsState mapPhoneDownloadsState({
         final base = '${group.episodeCount} 集 · ${formatDownloadBytes(group.bytes)}';
         subtitle = notice != null ? '$base · $notice' : base;
       }
+      final anyWatchedChip = offline
+          ? null
+          : group.entries
+              .map((e) => formatDeleteChip(e.deleteAt, now: now))
+              .where((c) => c != null)
+              .firstOrNull;
+      final episodes = mapPhoneDownloadedEpisodes(
+        group: group,
+        offline: offline,
+        now: now,
+      );
       downloaded.add(
         PhoneDownloadedItem(
           id: group.id,
@@ -483,9 +512,11 @@ PhoneDownloadsState mapPhoneDownloadsState({
               ),
           posterImage: poster,
           subtitle: subtitle,
+          statusChip: anyWatchedChip,
           isSeries: true,
           bytes: group.bytes,
           episodeCount: group.episodeCount,
+          episodes: episodes,
           pendingSync: pending != null,
         ),
       );
@@ -553,6 +584,7 @@ PhoneDownloadsState mapPhoneDownloadsState({
     limitGb: limitMb <= 0 ? 0 : (limitMb / 1024.0).round(),
     limitLabel: limitLabel,
     barCapacityGb: barCapacityGb,
+    watchedCleanupBytes: watchedCleanupBytes,
     segments: segments,
     activeTasks: activeTasks,
     downloaded: downloaded,

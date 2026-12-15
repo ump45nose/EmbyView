@@ -9,6 +9,7 @@ import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/contracts/services.dart';
 import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
+import 'package:moonfin/embyview/ui/components/components.dart';
 import 'package:moonfin/embyview/ui/phone/detail/phone_detail_mapping.dart';
 import 'package:moonfin/embyview/ui/phone/detail/phone_detail_page.dart';
 import 'package:moonfin/embyview/ui/phone/detail/phone_detail_view.dart';
@@ -122,6 +123,22 @@ class _FakeDownloadsPort extends ChangeNotifier implements PhoneDownloadsPort {
         .where((g) => g.entries.isNotEmpty)
         .toList();
     notifyListeners();
+  }
+
+  int clearWatchedCalls = 0;
+
+  @override
+  Future<int> clearWatched() async {
+    clearWatchedCalls++;
+    final ids = [
+      for (final g in completed)
+        for (final e in g.entries)
+          if (e.deleteAt != null) e.itemId,
+    ];
+    for (final id in ids) {
+      await delete(id);
+    }
+    return ids.length;
   }
 
   @override
@@ -295,15 +312,16 @@ void main() {
       await tester.pump();
 
       expect(find.text('还没有下载'), findsNothing);
+      // Shared DownloadsLogic.usedBytes already includes retained active bytes.
       expect(find.text('18.4'), findsOneWidget);
       expect(find.text('/ 40 GB'), findsOneWidget);
-      expect(find.text('下载中'), findsOneWidget);
       expect(find.text('绝命毒师 · S3:E6'), findsOneWidget);
-      expect(find.text('1.3 / 2.1 GB · 6.4 MB/s'), findsOneWidget);
+      expect(find.text('1.3 / 2.1 GB · 62% · 6.4 MB/s'), findsOneWidget);
       expect(find.text('等 Wi-Fi'), findsOneWidget);
       expect(find.text('空间不足 · 差 1.1 GB'), findsOneWidget);
       expect(find.text('14.2 GB · 中 / 英字幕'), findsOneWidget);
       expect(find.text('看完 · 明天删'), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_dl_clear_watched')), findsOneWidget);
 
       // 3. Offline keeps transfers visible as paused while showing pending sync.
       port.offline = true;
@@ -311,9 +329,8 @@ void main() {
       await tester.pump();
 
       expect(find.byKey(const Key('ev_phone_downloads_offline_banner')), findsOneWidget);
-      expect(find.text('离线 · 只能看已下载'), findsOneWidget);
-      expect(find.text('1 条进度待回写'), findsOneWidget);
-      expect(find.text('下载中'), findsOneWidget);
+      expect(find.text('离线中'), findsOneWidget);
+      expect(find.text('1 条进度待回写 Emby，联网后自动同步'), findsOneWidget);
       expect(find.text('已暂停 · 等网络'), findsWidgets);
       expect(find.text('看到 1:12:40 · 待回写'), findsOneWidget);
     });
@@ -446,41 +463,36 @@ void main() {
       );
 
       await tester.tap(find.byKey(const Key('ev_phone_dl_item_s_bb')));
-      await tester.pump();
+      await tester.pumpAndSettle();
 
-      expect(find.text('已下载剧集'), findsOneWidget);
+      // W1.3 / G7: tapping a multi-episode series expands inline to single episodes.
+      expect(find.byKey(const Key('ev_phone_dl_inline_ep_ep_5')), findsOneWidget);
       expect(find.text('S3:E5 · 重操旧业'), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('ev_phone_dl_episode_ep_5')));
+      await tester.tap(find.byKey(const Key('ev_phone_dl_ep_play_ep_5')));
       await tester.pump();
 
       expect(port.openedIds, ['ep_5']);
       expect(launched?.itemId, 'ep_5');
       expect(launched?.startAt, const Duration(minutes: 12, seconds: 30));
 
-      await tester.tap(find.byKey(const Key('ev_phone_dl_series_back')));
-      await tester.pump();
-      expect(find.text('已下载剧集'), findsNothing);
+      // Tapping series header again collapses inline episodes.
+      await tester.tap(find.byKey(const Key('ev_phone_dl_item_s_bb')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_phone_dl_inline_ep_ep_5')), findsNothing);
     });
 
-    testWidgets('离线时播放器字幕与更多面板隐藏联网入口并显示离线不可用', (tester) async {
+    testWidgets('离线时播放器字幕弹层隐藏联网搜索并显示离线不可用', (tester) async {
       await tester.pumpWidget(
         _wrapPhone(
-          Stack(
+          const Stack(
             children: [
-              PhonePlayerTracksPanel(
+              PhonePlayerSubtitlePopup(
                 offline: true,
                 subtitlesOff: false,
-                subtitleRows: const [
+                subtitleRows: [
                   PhoneTrackRowData(id: 'sub1', title: '中文 · 本地', selected: true),
                 ],
-                audioRows: const [
-                  PhoneTrackRowData(id: 'aud1', title: '英语 5.1', selected: true),
-                ],
-                aiRow: const PhoneAiSubtitleRowData(
-                  title: 'AI 翻译中文字幕',
-                  subtitle: '在线翻译',
-                ),
                 showSearchEntry: true,
               ),
             ],
@@ -493,37 +505,6 @@ void main() {
       expect(find.byKey(const Key('phone_sub_row_ai')), findsNothing);
       expect(find.byKey(const Key('phone_tracks_search_entry')), findsNothing);
       expect(find.byKey(const Key('phone_tracks_offline_notice')), findsOneWidget);
-      expect(find.textContaining('离线不可用'), findsOneWidget);
-
-      await tester.pumpWidget(
-        _wrapPhone(
-          Stack(
-            children: [
-              PhonePlayerMorePanel(
-                offline: true,
-                currentItemId: 'ep_5',
-                playbackSpeed: 1.0,
-                hasEpisodes: true,
-                seasons: const [],
-                seasonIndex: 0,
-                episodes: const [],
-                loadingEpisodes: false,
-                chapters: const [],
-                activeChapterIndex: -1,
-                people: const [],
-                loadingPeople: false,
-                versions: const [],
-              ),
-            ],
-          ),
-          size: const Size(844, 390),
-        ),
-      );
-
-      expect(find.byKey(const Key('phone_more_cast')), findsNothing);
-      expect(find.byKey(const Key('phone_more_speed')), findsOneWidget);
-      expect(find.byKey(const Key('phone_more_from_beginning')), findsOneWidget);
-      expect(find.byKey(const Key('phone_more_offline_notice')), findsOneWidget);
       expect(find.textContaining('离线不可用'), findsOneWidget);
     });
 
@@ -549,27 +530,26 @@ void main() {
     });
 
     testWidgets('离线时底栏只留下载可用，离线提示页可跳下载', (tester) async {
-      final selected = <PhoneTab>[];
+      final selected = <String>[];
       var wentDownloads = false;
       await tester.pumpWidget(
         _wrapPhone(
           PhoneOfflineNoticePage(
-            currentTab: PhoneTab.home,
-            onSelectTab: selected.add,
+            activeTabId: PhoneNavIds.home,
+            onSelectTabId: selected.add,
             onOpenDownloads: () => wentDownloads = true,
           ),
         ),
       );
 
       expect(find.text('当前处于离线模式'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('ev_phone_tab_library')));
-      await tester.tap(find.byKey(const Key('ev_phone_tab_search')));
+      await tester.tap(find.byKey(const Key('ev_phone_tab_home')));
       await tester.pump();
       expect(selected, isEmpty);
 
       await tester.tap(find.byKey(const Key('ev_phone_tab_downloads')));
       await tester.pump();
-      expect(selected, [PhoneTab.downloads]);
+      expect(selected, [PhoneNavIds.downloads]);
 
       await tester.tap(find.byKey(const Key('ev_phone_offline_go_downloads')));
       await tester.pump();
@@ -750,7 +730,7 @@ void main() {
         networkMonitor: _StaticNetworkMonitor(PhoneNetworkKind.cellular),
       )));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('第 1 季第 1 集').first);
+      await tester.tap(find.byKey(const Key('ev_phone_detail_play')));
       await tester.pumpAndSettle();
       expect(find.text('这次照样播 · 约 3.6 GB / 时'), findsOneWidget);
       expect(find.textContaining('流量未知'), findsNothing);
@@ -798,7 +778,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('播放').first);
+      await tester.tap(find.byKey(const Key('ev_phone_detail_play')));
       await tester.pump();
       expect(find.text('这一集的文件不在手机上了'), findsOneWidget);
       expect(played.map((t) => t.itemId), ['m_detail_1']);
@@ -819,7 +799,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('播放').first);
+      await tester.tap(find.byKey(const Key('ev_phone_detail_play')));
       await tester.pump();
       expect(find.text('这一集的文件不在手机上了'), findsOneWidget);
       expect(played, isEmpty);
@@ -922,8 +902,8 @@ void main() {
         },
       );
       expect(
-        movieDetail.actions.where((a) => a.id == 'download').single.label,
-        '排队中',
+        movieDetail.downloadPhase,
+        EvDownloadPhase.downloading,
       );
     });
 
@@ -1004,32 +984,24 @@ void main() {
       );
     });
 
-    testWidgets('设置页指定 initialSection=downloads 时自动滚到下载一节', (
+    testWidgets('下载设置分栏页展示看完自动删除、空间上限与只用 Wi-Fi 下载', (
       tester,
     ) async {
       await tester.pumpWidget(
         _wrapPhone(
-          const PhoneSettingsPage(
-            initialSection: PhoneSettingsSection.downloads,
-            state: PhoneSettingsState(
-              profileId: 'sfw',
-              profileName: 'EmbyView',
-              serverName: '已连接服务器',
-              mobileNetSummary: '原画',
-              defaultSubtitle: '中文',
-              storageLimit: '不限',
-            ),
+          const PhoneDownloadsSettingsPage(
+            autoDeleteWatched: true,
+            storageLimit: '不限',
+            wifiOnlyDownload: true,
           ),
           size: const Size(390, 620),
         ),
       );
       await tester.pumpAndSettle();
 
-      final scroll = tester.widget<SingleChildScrollView>(
-        find.byKey(const Key('ev_phone_settings_scroll')),
-      );
-      expect(scroll.controller!.offset, greaterThan(0));
       expect(find.byKey(const Key('ev_phone_settings_auto_delete')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_settings_storage_limit')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_settings_wifi_only')), findsOneWidget);
     });
 
     test('下载中列表按 正在下载 > 暂停 > 等 Wi-Fi > 排队中(入队先后) > 失败 排序', () {

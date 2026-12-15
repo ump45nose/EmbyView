@@ -1002,7 +1002,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('切换'));
+      await tester.tap(find.byKey(const Key('ev_phone_settings_switch_user')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('ev_phone_users_page')), findsOneWidget);
     });

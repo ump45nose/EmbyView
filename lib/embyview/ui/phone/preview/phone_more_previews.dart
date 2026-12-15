@@ -171,6 +171,8 @@ class _PreviewDownloadsPort extends ChangeNotifier
   @override
   Future<void> delete(String itemId) async {}
   @override
+  Future<int> clearWatched() async => 0;
+  @override
   Future<PlayTarget?> openDownloaded(String itemId) async => null;
   @override
   Future<void> setRemoveWatchedHours(int hours) async {}
@@ -399,7 +401,9 @@ void registerW13MorePreviews() {
     'settings',
     'mobile',
     (_) => const PhoneMobileNetSettingsPage(
-      state: PhoneMobileNetSettingsState(policy: PhoneMobileNetPolicy.original),
+      state: PhoneMobileNetSettingsState(
+        policy: MobileNetworkPlaybackPolicy.original,
+      ),
     ),
   );
 
