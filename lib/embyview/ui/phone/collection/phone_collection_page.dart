@@ -7,6 +7,7 @@ import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
+import '../kit/phone_motion.dart';
 import '../kit/phone_widgets.dart';
 import '../shell/phone_shell.dart';
 
@@ -308,16 +309,19 @@ class _CollectionContentBodyState extends State<_CollectionContentBody> {
                               state.allPlayedLabel != null)
                             const SizedBox(width: 10),
                           if (state.allPlayedLabel != null)
-                            EvToggleIconButton.watched(
-                              key: const Key('ev_phone_collection_all_played'),
-                              value: state.allPlayed,
-                              tooltip: state.saving
-                                  ? '处理中…'
-                                  : state.allPlayedLabel!,
-                              onImage: !theme.isPaper,
-                              onChanged: state.saving
-                                  ? null
-                                  : (_) => widget.onToggleAllPlayed?.call(),
+                            PhoneMorphTransition(
+                              trigger: state.allPlayed,
+                              child: EvToggleIconButton.watched(
+                                key: const Key('ev_phone_collection_all_played'),
+                                value: state.allPlayed,
+                                tooltip: state.saving
+                                    ? '处理中…'
+                                    : state.allPlayedLabel!,
+                                onImage: !theme.isPaper,
+                                onChanged: state.saving
+                                    ? null
+                                    : (_) => widget.onToggleAllPlayed?.call(),
+                              ),
                             ),
                         ],
                       ),

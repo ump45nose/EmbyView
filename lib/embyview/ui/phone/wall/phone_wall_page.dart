@@ -348,39 +348,38 @@ class _PhoneWallPageState extends State<PhoneWallPage> {
     final chipsTop = headerTop + headerHeight + 8.0;
     final contentTop = hasChips ? chipsTop + 52.0 : headerTop + headerHeight + 10.0;
 
-    Widget? overlay;
+    Widget? sheetContent;
+    VoidCallback? sheetDismiss;
     if (state.sortSheet != null) {
-      overlay = PhoneBottomSheetOverlay(
-        onDismiss: widget.onDismissSort,
-        child: _WallSortSheetContent(
-          sheet: state.sortSheet!,
-          onSelectSort: widget.onSelectSort,
-          onToggleSortOrder: widget.onToggleSortOrder,
-        ),
+      sheetDismiss = widget.onDismissSort;
+      sheetContent = _WallSortSheetContent(
+        sheet: state.sortSheet!,
+        onSelectSort: widget.onSelectSort,
+        onToggleSortOrder: widget.onToggleSortOrder,
       );
     } else if (state.filterSheet != null) {
-      overlay = PhoneBottomSheetOverlay(
-        onDismiss: widget.onDismissFilter,
-        child: _WallFilterSheetContent(
-          sheet: state.filterSheet!,
-          onSelectWatchFilter: widget.onSelectWatchFilter,
-          onSelectGenre: widget.onSelectGenre,
-          onSelectDecade: widget.onSelectDecade,
-          onSelectTechnology: widget.onSelectTechnology,
-          onReset: widget.onResetFilter,
-          onApply: widget.onApplyFilter,
-        ),
+      sheetDismiss = widget.onDismissFilter;
+      sheetContent = _WallFilterSheetContent(
+        sheet: state.filterSheet!,
+        onSelectWatchFilter: widget.onSelectWatchFilter,
+        onSelectGenre: widget.onSelectGenre,
+        onSelectDecade: widget.onSelectDecade,
+        onSelectTechnology: widget.onSelectTechnology,
+        onReset: widget.onResetFilter,
+        onApply: widget.onApplyFilter,
       );
     } else if (state.zoneSheetOptions != null) {
-      overlay = PhoneBottomSheetOverlay(
-        onDismiss: widget.onDismissZoneSheet,
-        child: _WallZoneSheetContent(
-          options: state.zoneSheetOptions!,
-          selectedId: state.selectedZoneId,
-          onSelect: widget.onSelectZoneOption,
-        ),
+      sheetDismiss = widget.onDismissZoneSheet;
+      sheetContent = _WallZoneSheetContent(
+        options: state.zoneSheetOptions!,
+        selectedId: state.selectedZoneId,
+        onSelect: widget.onSelectZoneOption,
       );
     }
+    final overlay = PhoneBottomSheetHost(
+      onDismiss: sheetDismiss,
+      child: sheetContent,
+    );
 
     final letters = state.sortDescending
         ? PhoneWallPage._lettersDesc

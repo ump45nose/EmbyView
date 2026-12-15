@@ -7,8 +7,10 @@ import '../../../contracts/common.dart';
 import '../../../contracts/media.dart';
 import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
+import '../../theme/ev_motion.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
+import '../kit/phone_motion.dart';
 
 /// Formats a playback duration as `M:SS` or `H:MM:SS`.
 String formatPlayerTime(Duration d) {
@@ -582,56 +584,68 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
         ),
         // Floating left-center lock button
         PhonePlayerLockButton(onLock: onLock),
-        // Center transport controls (-10 ▶ +10 [⏭])
-        if (showCenterControls)
-          Center(
-            key: const Key('phone_player_center_controls'),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _CenterCircleButton(
-                  key: const Key('phone_player_back10'),
-                  icon: EvIcons.back10,
-                  label: '后退 10 秒',
-                  size: 56,
-                  iconSize: 26,
-                  onTap: onSeekBack10,
-                ),
-                const SizedBox(width: 44),
-                _CenterCircleButton(
-                  key: const Key('phone_player_play_pause'),
-                  icon: isPlaying ? EvIcons.pause : EvIcons.play,
-                  label: isPlaying ? '暂停' : '播放',
-                  size: 74,
-                  iconSize: 32,
-                  color: isPlaying
-                      ? const Color.fromRGBO(110, 74, 48, 0.72)
-                      : const Color.fromRGBO(28, 28, 33, 0.62),
-                  onTap: onTogglePlayPause,
-                ),
-                const SizedBox(width: 44),
-                _CenterCircleButton(
-                  key: const Key('phone_player_fwd10'),
-                  icon: EvIcons.fwd10,
-                  label: '前进 10 秒',
-                  size: 56,
-                  iconSize: 26,
-                  onTap: onSeekForward10,
-                ),
-                if (showNextEpisode) ...[
-                  const SizedBox(width: 44),
-                  _CenterCircleButton(
-                    key: const Key('phone_player_center_next_episode'),
-                    icon: EvIcons.next,
-                    label: '下一集',
-                    size: 56,
-                    iconSize: 26,
-                    onTap: onNextEpisode,
-                  ),
-                ],
-              ],
+        // Center transport controls (-10 ▶ +10 [⏭]) with smooth fade transition
+        Center(
+          child: IgnorePointer(
+            ignoring: !showCenterControls,
+            child: AnimatedSwitcher(
+              duration: PhoneMotion.resolve(context, EvDurations.fast),
+              switchInCurve: EvCurves.soft,
+              switchOutCurve: EvCurves.soft,
+              child: showCenterControls
+                  ? Row(
+                      key: const Key('phone_player_center_controls'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _CenterCircleButton(
+                          key: const Key('phone_player_back10'),
+                          icon: EvIcons.back10,
+                          label: '后退 10 秒',
+                          size: 56,
+                          iconSize: 26,
+                          onTap: onSeekBack10,
+                        ),
+                        const SizedBox(width: 44),
+                        _CenterCircleButton(
+                          key: const Key('phone_player_play_pause'),
+                          icon: isPlaying ? EvIcons.pause : EvIcons.play,
+                          label: isPlaying ? '暂停' : '播放',
+                          size: 74,
+                          iconSize: 32,
+                          morphTrigger: isPlaying,
+                          color: isPlaying
+                              ? const Color.fromRGBO(110, 74, 48, 0.72)
+                              : const Color.fromRGBO(28, 28, 33, 0.62),
+                          onTap: onTogglePlayPause,
+                        ),
+                        const SizedBox(width: 44),
+                        _CenterCircleButton(
+                          key: const Key('phone_player_fwd10'),
+                          icon: EvIcons.fwd10,
+                          label: '前进 10 秒',
+                          size: 56,
+                          iconSize: 26,
+                          onTap: onSeekForward10,
+                        ),
+                        if (showNextEpisode) ...[
+                          const SizedBox(width: 44),
+                          _CenterCircleButton(
+                            key: const Key('phone_player_center_next_episode'),
+                            icon: EvIcons.next,
+                            label: '下一集',
+                            size: 56,
+                            iconSize: 26,
+                            onTap: onNextEpisode,
+                          ),
+                        ],
+                      ],
+                    )
+                  : const SizedBox.shrink(
+                      key: ValueKey('phone_player_center_hidden'),
+                    ),
             ),
           ),
+        ),
         // Skip intro pill above bottom bar (no keyboard hint on phone)
         if (showSkipIntro)
           Positioned(
@@ -761,6 +775,7 @@ class _CenterCircleButton extends StatelessWidget {
     required this.label,
     required this.size,
     required this.iconSize,
+    this.morphTrigger,
     this.color = const Color.fromRGBO(28, 28, 33, 0.56),
     this.onTap,
   });
@@ -769,31 +784,204 @@ class _CenterCircleButton extends StatelessWidget {
   final String label;
   final double size;
   final double iconSize;
+  final Object? morphTrigger;
   final Color color;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
+    Widget glyph = EvIcon(
+      icon,
+      size: iconSize,
+      color: const Color(0xFFFFFFFF),
+      forcePaper: false,
+    );
+    if (morphTrigger != null) {
+      glyph = PhoneMorphTransition(
+        trigger: morphTrigger,
+        fromScale: 0.4,
+        fromAngleRadians: -math.pi / 2,
+        child: glyph,
+      );
+    }
     return Semantics(
       button: true,
       label: label,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: PhonePlayerGlass(
-          width: size,
-          height: size,
-          borderRadius: size / 2,
-          color: color,
-          child: Center(
-            child: EvIcon(
-              icon,
-              size: iconSize,
-              color: const Color(0xFFFFFFFF),
-              forcePaper: false,
-            ),
+      child: PhonePressScale(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: PhonePlayerGlass(
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            color: color,
+            child: Center(child: glyph),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Left / right frosted seek-feedback bubbles mirroring `.seekfx` (`proto.css:1182`,
+/// 7rem = 112px on landscape phone, 700ms `EvCurves.out`).
+class PhonePlayerSeekFxOverlay extends StatefulWidget {
+  const PhonePlayerSeekFxOverlay({
+    super.key,
+    required this.leftNonce,
+    required this.rightNonce,
+    this.leftLabel = '-10 秒',
+    this.rightLabel = '+10 秒',
+  });
+
+  final int leftNonce;
+  final int rightNonce;
+  final String leftLabel;
+  final String rightLabel;
+
+  @override
+  State<PhonePlayerSeekFxOverlay> createState() =>
+      _PhonePlayerSeekFxOverlayState();
+}
+
+class _PhonePlayerSeekFxOverlayState extends State<PhonePlayerSeekFxOverlay>
+    with TickerProviderStateMixin {
+  late final AnimationController _leftCtrl = AnimationController(
+    vsync: this,
+    duration: EvDurations.stage,
+  );
+  late final AnimationController _rightCtrl = AnimationController(
+    vsync: this,
+    duration: EvDurations.stage,
+  );
+
+  @override
+  void didUpdateWidget(PhonePlayerSeekFxOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (PhoneMotion.isDisabled(context)) return;
+    if (widget.leftNonce > oldWidget.leftNonce) _leftCtrl.forward(from: 0.0);
+    if (widget.rightNonce > oldWidget.rightNonce) _rightCtrl.forward(from: 0.0);
+  }
+
+  @override
+  void dispose() {
+    _leftCtrl.dispose();
+    _rightCtrl.dispose();
+    super.dispose();
+  }
+
+  Widget _buildBubble(
+    Key key,
+    AnimationController ctrl,
+    EvIconData icon,
+    String label,
+    EvTheme theme,
+  ) {
+    const diameter = 112.0; // 7rem on landscape phone (proto.css:3136)
+    final inner = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        EvIcon(
+          icon,
+          size: 30,
+          color: const Color(0xFFFFFFFF),
+          forcePaper: false,
+        ),
+        const SizedBox(height: 4),
+        Text(
+          label,
+          style: theme.bodyStyle(
+            15,
+            fontWeight: FontWeight.w600,
+            color: const Color(0xFFFFFFFF),
+          ),
+        ),
+      ],
+    );
+    return KeyedSubtree(
+      key: key,
+      child: AnimatedBuilder(
+        animation: ctrl,
+        child: inner,
+        builder: (_, child) {
+          if (!ctrl.isAnimating) return const SizedBox.shrink();
+          final double opacity;
+          final double scale;
+          if (ctrl.value <= 0.3) {
+            final u = EvCurves.out.transform((ctrl.value / 0.3).clamp(0.0, 1.0));
+            opacity = u;
+            scale = 0.7 + 0.3 * u;
+          } else {
+            final u = EvCurves.out.transform(
+              ((ctrl.value - 0.3) / 0.7).clamp(0.0, 1.0),
+            );
+            opacity = 1.0 - u;
+            scale = 1.0 + 0.1 * u;
+          }
+          return Opacity(
+            opacity: opacity.clamp(0.0, 1.0),
+            child: Transform.scale(
+              scale: scale,
+              child: ClipOval(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                  child: Container(
+                    width: diameter,
+                    height: diameter,
+                    alignment: Alignment.center,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Color.fromRGBO(255, 255, 255, 0.14),
+                    ),
+                    child: child,
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    final edge = MediaQuery.sizeOf(context).width * 0.12;
+    return IgnorePointer(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned(
+            left: edge,
+            top: 0,
+            bottom: 0,
+            child: Center(
+              child: _buildBubble(
+                const Key('phone_player_seekfx_left'),
+                _leftCtrl,
+                EvIcons.back10,
+                widget.leftLabel,
+                theme,
+              ),
+            ),
+          ),
+          Positioned(
+            right: edge,
+            top: 0,
+            bottom: 0,
+            child: Center(
+              child: _buildBubble(
+                const Key('phone_player_seekfx_right'),
+                _rightCtrl,
+                EvIcons.fwd10,
+                widget.rightLabel,
+                theme,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1422,21 +1610,31 @@ class _PhonePlayerSpinnerState extends State<PhonePlayerSpinner>
     super.initState();
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 1),
+      duration: const Duration(milliseconds: 800),
     );
-    if (widget.animate) _ctrl.repeat();
+  }
+
+  void _syncTicker() {
+    final disabled = PhoneMotion.isDisabled(context);
+    final tickerEnabled = TickerMode.valuesOf(context).enabled;
+    final shouldRun = widget.animate && !disabled && tickerEnabled;
+    if (shouldRun) {
+      if (!_ctrl.isAnimating) _ctrl.repeat();
+    } else if (_ctrl.isAnimating) {
+      _ctrl.stop();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncTicker();
   }
 
   @override
   void didUpdateWidget(PhonePlayerSpinner oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.animate != oldWidget.animate) {
-      if (widget.animate) {
-        _ctrl.repeat();
-      } else {
-        _ctrl.stop();
-      }
-    }
+    _syncTicker();
   }
 
   @override

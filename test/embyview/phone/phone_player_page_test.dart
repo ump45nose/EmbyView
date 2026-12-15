@@ -516,6 +516,7 @@ void main() {
     expect(find.byKey(const Key('phone_player_controls')), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.byKey(const Key('phone_player_controls')), findsNothing);
 
     // Unmount -> restores portrait & brightness
@@ -602,6 +603,7 @@ void main() {
     // Tap lock button
     await tester.tap(find.byKey(const Key('phone_player_lock')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.byKey(const Key('phone_player_controls')), findsNothing);
     expect(find.byKey(const Key('phone_player_unlock')), findsOneWidget);
 
@@ -1045,12 +1047,14 @@ void main() {
     // Open episodes drawer -> center controls hide, drawer appears
     await tester.tap(find.byKey(const Key('phone_player_episodes')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.byKey(const Key('phone_player_episodes_drawer')), findsOneWidget);
     expect(find.byKey(const Key('phone_player_center_controls')), findsNothing);
 
     // Open 20rem learning side panel -> control bar hides
     await tester.tap(find.byKey(const Key('phone_player_learning')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.byKey(const Key('phone_player_learning_panel')), findsOneWidget);
     expect(find.byKey(const Key('phone_player_controls')), findsNothing);
     final panelBox = tester.getSize(
@@ -1094,6 +1098,7 @@ void main() {
 
     await tester.tapAt(const Offset(200, 120));
     await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 250));
 
     expect(find.byKey(const Key('phone_player_controls')), findsNothing);
     expect(session.seekCalls, isEmpty);
@@ -1498,6 +1503,7 @@ void main() {
     // 点锁屏
     await tester.tap(find.byKey(const Key('phone_player_lock')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.byKey(const Key('phone_player_controls')), findsNothing);
 
     // 左侧上下拖（亮度区）
@@ -1720,6 +1726,7 @@ void main() {
         )
         .onLock!();
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.byKey(const Key('phone_player_seek_overlay')), findsNothing);
     expect(find.byKey(const Key('phone_player_controls_slot')), findsNothing);
 
@@ -1909,6 +1916,7 @@ void main() {
     // 锁定时与三键一起让开
     await tester.tap(find.byKey(const Key('phone_player_lock')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.byKey(const Key('phone_player_center_controls')), findsNothing);
     expect(nextFinder, findsNothing);
 

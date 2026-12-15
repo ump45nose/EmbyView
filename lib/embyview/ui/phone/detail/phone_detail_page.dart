@@ -7,6 +7,7 @@ import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
+import '../kit/phone_motion.dart';
 import '../kit/phone_widgets.dart';
 import '../network/phone_wifi_ask_sheet.dart';
 import '../shell/phone_shell.dart';
@@ -306,27 +307,32 @@ class _PhoneDetailPageState extends State<PhoneDetailPage> {
       );
     }
 
-    Widget? overlay;
+    Widget? sheetContent;
+    VoidCallback? sheetDismiss;
     if (state.wifiAsk != null) {
-      overlay = PhoneBottomSheetOverlay(
-        onDismiss: widget.onWifiCancel,
-        child: _WifiAskSheetContent(
-          ask: state.wifiAsk!,
-          onPlayAnyway: widget.onWifiPlayAnyway,
-          onQueueDownload: widget.onWifiQueueDownload,
-          onCancel: widget.onWifiCancel,
-        ),
+      sheetDismiss = widget.onWifiCancel;
+      sheetContent = _WifiAskSheetContent(
+        ask: state.wifiAsk!,
+        onPlayAnyway: widget.onWifiPlayAnyway,
+        onQueueDownload: widget.onWifiQueueDownload,
+        onCancel: widget.onWifiCancel,
       );
     } else if (_subtitleSheetOpen) {
-      overlay = PhoneBottomSheetOverlay(
-        onDismiss: () => setState(() => _subtitleSheetOpen = false),
-        child: _SubtitleSheetContent(
-          options: state.subtitleOptions,
-          onSelect: (sel) {
-            setState(() => _subtitleSheetOpen = false);
-            widget.onSelectSubtitle?.call(sel);
-          },
-        ),
+      sheetDismiss = () => setState(() => _subtitleSheetOpen = false);
+      sheetContent = _SubtitleSheetContent(
+        options: state.subtitleOptions,
+        onSelect: (sel) {
+          setState(() => _subtitleSheetOpen = false);
+          widget.onSelectSubtitle?.call(sel);
+        },
+      );
+    }
+
+    Widget? overlay;
+    if (sheetContent != null) {
+      overlay = PhoneBottomSheetHost(
+        onDismiss: sheetDismiss,
+        child: sheetContent,
       );
     } else if (state.toastMessage != null) {
       overlay = Positioned(
@@ -349,6 +355,13 @@ class _PhoneDetailPageState extends State<PhoneDetailPage> {
         right: 20,
         bottom: 28,
         child: _ActionErrorBanner(message: state.actionError!),
+      );
+    } else {
+      // Keep PhoneBottomSheetHost mounted so closing a sheet plays its reverse
+      // slide-down & scrim-fade animation before unmounting.
+      overlay = PhoneBottomSheetHost(
+        onDismiss: sheetDismiss,
+        child: null,
       );
     }
 
@@ -408,13 +421,15 @@ class _DetailContentBody extends StatefulWidget {
 
 class _DetailContentBodyState extends State<_DetailContentBody> {
   late final ScrollController _scrollController;
-  late double _scrollOffset;
+  late final ValueNotifier<double> _scrollOffsetNotifier;
+  bool _overHeroBackdrop = true;
   bool _overviewExpanded = false;
 
   @override
   void initState() {
     super.initState();
-    _scrollOffset = widget.initialScrollOffset;
+    _scrollOffsetNotifier = ValueNotifier<double>(widget.initialScrollOffset);
+    _overHeroBackdrop = widget.initialScrollOffset < 56.0;
     _scrollController = ScrollController(
       initialScrollOffset: widget.initialScrollOffset,
     );
@@ -423,6 +438,7 @@ class _DetailContentBodyState extends State<_DetailContentBody> {
   @override
   void dispose() {
     _scrollController.dispose();
+    _scrollOffsetNotifier.dispose();
     super.dispose();
   }
 
@@ -434,7 +450,7 @@ class _DetailContentBodyState extends State<_DetailContentBody> {
     final topInset = MediaQuery.paddingOf(context).top;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final backTop = math.max(PhoneMetrics.topBarPaddingTop, topInset + 8.0);
-    final hasDarkTopBackdrop = state.backdrop != null && _scrollOffset < 56.0;
+    final hasDarkTopBackdrop = state.backdrop != null && _overHeroBackdrop;
 
     // Position info block from ~30% (series) / ~34-38% (movie) so paper overview
     // sits cleanly on paper (>= 42%) while series reveals seasons + first episode row.
@@ -454,7 +470,7 @@ class _DetailContentBodyState extends State<_DetailContentBody> {
         children: [
           PhonePosterBackdrop(
             image: state.backdrop,
-            scrollOffset: _scrollOffset,
+            scrollOffsetListenable: _scrollOffsetNotifier,
             paperFadeStart: 0.22,
             paperFadeEnd: 0.42,
             cinemaFadeStart: 0.28,
@@ -462,10 +478,14 @@ class _DetailContentBodyState extends State<_DetailContentBody> {
           ),
           NotificationListener<ScrollNotification>(
             onNotification: (n) {
-              if (n.metrics.axis == Axis.vertical) {
+              if (n is ScrollUpdateNotification && n.metrics.axis == Axis.vertical) {
                 final next = math.max(0.0, n.metrics.pixels);
-                if ((next - _scrollOffset).abs() > 0.5) {
-                  setState(() => _scrollOffset = next);
+                if ((next - _scrollOffsetNotifier.value).abs() > 0.5) {
+                  _scrollOffsetNotifier.value = next;
+                  final over = next < 56.0;
+                  if (over != _overHeroBackdrop) {
+                    setState(() => _overHeroBackdrop = over);
+                  }
                 }
               }
               return false;
@@ -486,29 +506,38 @@ class _DetailContentBodyState extends State<_DetailContentBody> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _DetailTitleBlock(
-                          title: state.card?.title ?? '',
-                          logo: state.logo,
+                        PhoneStaggeredEntrance(
+                          index: 0,
+                          child: _DetailTitleBlock(
+                            title: state.card?.title ?? '',
+                            logo: state.logo,
+                          ),
                         ),
                         if (state.tagline.isNotEmpty) ...[
                           const SizedBox(height: 6),
-                          Text(
-                            state.tagline,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: PhoneText.body(
-                              theme,
-                              size: 15,
-                              weight: FontWeight.w500,
-                              color: theme.ink,
+                          PhoneStaggeredEntrance(
+                            index: 1,
+                            child: Text(
+                              state.tagline,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: PhoneText.body(
+                                theme,
+                                size: 15,
+                                weight: FontWeight.w500,
+                                color: theme.ink,
+                              ),
                             ),
                           ),
                         ],
                         if (state.score != null || state.metaItems.isNotEmpty) ...[
                           const SizedBox(height: 10),
-                          _DetailMetaLine(
-                            score: state.score,
-                            items: state.metaItems,
+                          PhoneStaggeredEntrance(
+                            index: 1,
+                            child: _DetailMetaLine(
+                              score: state.score,
+                              items: state.metaItems,
+                            ),
                           ),
                         ],
                         if (state.contentRating.isNotEmpty ||
@@ -608,59 +637,75 @@ class _DetailContentBodyState extends State<_DetailContentBody> {
                         ],
                         const SizedBox(height: 14),
                         // Single-row unified action bar: ▶ [↺] ♥ ✓ ⬇ + Subtitle capsule
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          clipBehavior: Clip.none,
-                          child: Row(
-                            key: const Key('ev_phone_detail_actions'),
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              EvPlayButton(
-                                key: const Key('ev_phone_detail_play'),
-                                progress: state.primaryProgress,
-                                onImage: !theme.isPaper,
-                                onPressed: widget.onPlay,
-                              ),
-                              if (hasProgress) ...[
-                                SizedBox(width: actionGap),
-                                EvIconButton.restart(
-                                  key: const Key('ev_phone_detail_restart'),
+                        PhoneStaggeredEntrance(
+                          index: 3,
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            clipBehavior: Clip.none,
+                            child: Row(
+                              key: const Key('ev_phone_detail_actions'),
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                EvPlayButton(
+                                  key: const Key('ev_phone_detail_play'),
+                                  progress: state.primaryProgress,
                                   onImage: !theme.isPaper,
-                                  onPressed: widget.onRestart,
+                                  onPressed: widget.onPlay,
+                                ),
+                                if (hasProgress) ...[
+                                  SizedBox(width: actionGap),
+                                  EvIconButton.restart(
+                                    key: const Key('ev_phone_detail_restart'),
+                                    onImage: !theme.isPaper,
+                                    onPressed: widget.onRestart,
+                                  ),
+                                ],
+                                SizedBox(width: actionGap),
+                                PhoneMorphTransition(
+                                  trigger: state.favorite,
+                                  child: EvToggleIconButton.favorite(
+                                    key: const Key('ev_phone_detail_fav'),
+                                    value: state.favorite,
+                                    onImage: !theme.isPaper,
+                                    onChanged: widget.onToggleFavorite,
+                                  ),
+                                ),
+                                SizedBox(width: actionGap),
+                                PhoneMorphTransition(
+                                  trigger: state.played,
+                                  child: EvToggleIconButton.watched(
+                                    key: const Key('ev_phone_detail_watched'),
+                                    value: state.played,
+                                    onImage: !theme.isPaper,
+                                    onChanged: widget.onTogglePlayed,
+                                  ),
+                                ),
+                                SizedBox(width: actionGap),
+                                PhoneMorphTransition(
+                                  trigger: state.downloadPhase,
+                                  fromScale: 0.72,
+                                  fromAngleRadians: 0,
+                                  child: EvDownloadButton(
+                                    key: const Key('ev_phone_detail_download'),
+                                    phase: state.downloadPhase,
+                                    progress: state.downloadProgress,
+                                    onImage: !theme.isPaper,
+                                    onStartDownload: widget.onStartDownload,
+                                    onDownloadingTap: widget.onDownloadingTap,
+                                    onConfirmDelete:
+                                        widget.onConfirmDeleteDownload,
+                                  ),
+                                ),
+                                SizedBox(width: actionGap),
+                                PhonePressScale(
+                                  child: _SubtitleCapsule(
+                                    key: const Key('ev_phone_detail_subtitle'),
+                                    label: state.subtitleChipLabel,
+                                    onTap: widget.onOpenSubtitles,
+                                  ),
                                 ),
                               ],
-                              SizedBox(width: actionGap),
-                              EvToggleIconButton.favorite(
-                                key: const Key('ev_phone_detail_fav'),
-                                value: state.favorite,
-                                onImage: !theme.isPaper,
-                                onChanged: widget.onToggleFavorite,
-                              ),
-                              SizedBox(width: actionGap),
-                              EvToggleIconButton.watched(
-                                key: const Key('ev_phone_detail_watched'),
-                                value: state.played,
-                                onImage: !theme.isPaper,
-                                onChanged: widget.onTogglePlayed,
-                              ),
-                              SizedBox(width: actionGap),
-                              EvDownloadButton(
-                                key: const Key('ev_phone_detail_download'),
-                                phase: state.downloadPhase,
-                                progress: state.downloadProgress,
-                                onImage: !theme.isPaper,
-                                onStartDownload: widget.onStartDownload,
-                                onDownloadingTap: widget.onDownloadingTap,
-                                onConfirmDelete:
-                                    widget.onConfirmDeleteDownload,
-                              ),
-                              SizedBox(width: actionGap),
-                              _SubtitleCapsule(
-                                key: const Key('ev_phone_detail_subtitle'),
-                                label: state.subtitleChipLabel,
-                                onTap: widget.onOpenSubtitles,
-                              ),
-                            ],
+                            ),
                           ),
                         ),
                       ],
@@ -909,7 +954,7 @@ class _DetailContentBodyState extends State<_DetailContentBody> {
             ),
           ),
           // Status bar shield on scroll
-          PhoneStatusBarShield(scrollOffset: _scrollOffset),
+          PhoneStatusBarShield(scrollOffsetListenable: _scrollOffsetNotifier),
           // Floating back button
           Positioned(
             left: PhoneMetrics.topBarPaddingHorizontal,

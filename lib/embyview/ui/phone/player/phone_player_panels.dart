@@ -7,8 +7,10 @@ import '../../../contracts/learning.dart';
 import '../../../contracts/media.dart';
 import '../../../contracts/subtitles.dart';
 import '../../icons/ev_icons.dart';
+import '../../theme/ev_motion.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
+import '../kit/phone_motion.dart';
 import 'phone_player_controls.dart';
 
 const Color _kSurfaceBg = Color.fromRGBO(24, 24, 29, 0.96);
@@ -63,22 +65,26 @@ class _FadingScrollBox extends StatelessWidget {
   }
 }
 
-/// Shared floating dark container for popups and drawers.
+/// Shared floating dark container for popups, bottom drawers, and right side
+/// panel with entrance animation (`ppin`: translateY 10px→0 + scale 0.96→1 +
+/// fade; or slide-from-right for the 20rem learning side panel).
 class _PopupCard extends StatelessWidget {
   const _PopupCard({
     super.key,
     required this.child,
     this.borderRadius = 18,
     this.padding = const EdgeInsets.fromLTRB(16, 14, 16, 12),
+    this.slideFromRight = false,
   });
 
   final Widget child;
   final double borderRadius;
   final EdgeInsetsGeometry padding;
+  final bool slideFromRight;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    final card = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {},
       child: Container(
@@ -97,6 +103,36 @@ class _PopupCard extends StatelessWidget {
         ),
         child: child,
       ),
+    );
+    if (PhoneMotion.isDisabled(context)) return card;
+    final duration = slideFromRight ? EvDurations.normal : EvDurations.fast;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0.0, end: 1.0),
+      duration: duration,
+      curve: EvCurves.out,
+      child: card,
+      builder: (_, t, child) {
+        if (slideFromRight) {
+          return Opacity(
+            opacity: t.clamp(0.0, 1.0),
+            child: Transform.translate(
+              offset: Offset(32.0 * (1.0 - t), 0),
+              child: child,
+            ),
+          );
+        }
+        return Opacity(
+          opacity: t.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(0, 10.0 * (1.0 - t)),
+            child: Transform.scale(
+              scale: 0.96 + 0.04 * t,
+              alignment: Alignment.bottomCenter,
+              child: child,
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -1814,6 +1850,7 @@ class _PhonePlayerLearningPanelState extends State<PhonePlayerLearningPanel> {
         key: const Key('phone_player_learning_panel'),
         borderRadius: 20,
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+        slideFromRight: true,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

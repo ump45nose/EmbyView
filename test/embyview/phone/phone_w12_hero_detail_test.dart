@@ -127,7 +127,7 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 900));
 
       expect(find.byKey(const Key('ev_phone_poster_backdrop')), findsOneWidget);
       expect(find.byType(EvMediaActions), findsOneWidget);
@@ -212,7 +212,7 @@ void main() {
           themeMode: ThemeMode.paper,
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 900));
 
       expect(find.byKey(const Key('ev_phone_detail_play')), findsOneWidget);
       expect(find.byKey(const Key('ev_phone_detail_restart')), findsOneWidget);
@@ -333,7 +333,7 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 900));
 
       final verticalScroll = tester.state<ScrollableState>(
         find
@@ -370,7 +370,7 @@ void main() {
           themeMode: ThemeMode.paper,
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 900));
       expect(find.byKey(const Key('ev_phone_topbar_shield')), findsOneWidget);
     });
   });

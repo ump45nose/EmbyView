@@ -193,11 +193,11 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 900));
       expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
 
       navKey.currentState!.pop();
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 900));
       expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.dark);
     });
 
@@ -244,7 +244,7 @@ void main() {
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 900));
         expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
 
         final detailScroll = tester.state<ScrollableState>(
@@ -256,11 +256,11 @@ void main() {
               .first,
         );
         detailScroll.position.jumpTo(160);
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 900));
         expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.dark);
 
         detailScroll.position.jumpTo(0);
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 900));
         expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
 
         final entries = [
@@ -289,7 +289,7 @@ void main() {
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 900));
         expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
 
         final collScroll = tester.state<ScrollableState>(
@@ -299,11 +299,11 @@ void main() {
           ),
         );
         collScroll.position.jumpTo(300);
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 900));
         expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.dark);
 
         collScroll.position.jumpTo(0);
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 900));
         expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
       },
     );
@@ -351,7 +351,7 @@ void main() {
         }
 
         await tester.pumpWidget(buildPlayer(controlsVisible: true));
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 900));
 
         final subRectVisible = tester.getRect(
           find.byKey(const Key('phone_player_subtitles')),
@@ -375,7 +375,7 @@ void main() {
         );
 
         await tester.pumpWidget(buildPlayer(controlsVisible: false));
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 900));
 
         final subRectHidden = tester.getRect(
           find.byKey(const Key('phone_player_subtitles')),
@@ -426,14 +426,15 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 900));
 
       final epRailFinder = find.byKey(const Key('ev_phone_detail_episodes'));
       final scrollable = tester.state<ScrollableState>(
         find.descendant(of: epRailFinder, matching: find.byType(Scrollable)),
       );
       scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 900));
 
       expect(
         find.byKey(const Key('ev_phone_tabbar')),

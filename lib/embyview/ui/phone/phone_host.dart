@@ -13,12 +13,14 @@ import '../../logic/shell/nav_logic.dart';
 import '../icons/ev_icons.dart';
 import '../login/ev_login_models.dart';
 import '../shell/ev_menu_channel.dart';
+import '../theme/ev_motion.dart';
 import '../theme/ev_scale.dart';
 import '../theme/ev_theme.dart';
 import 'collection/phone_collection_view.dart';
 import 'detail/phone_detail_view.dart';
 import 'downloads/phone_downloads_view.dart';
 import 'home/phone_home_view.dart';
+import 'kit/phone_motion.dart';
 import 'kit/phone_widgets.dart';
 import 'learning/phone_vocab_view.dart';
 import 'login/phone_login_view.dart';
@@ -170,6 +172,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   final TextEditingController _searchController = TextEditingController();
   _PhoneRoot _root = const _PhoneHomeRoot();
   final List<_PhoneRoute> _stack = [];
+  PhoneRouteDirection _navDirection = PhoneRouteDirection.push;
   List<ZoneTile> _zones = const [];
   String? _lastZoneId;
   String _profileId = 'sfw';
@@ -570,11 +573,17 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
           (_loginKey.currentState?.handleBack() ?? false)) {
         return true;
       }
-      setState(() => _stack.removeLast());
+      setState(() {
+        _navDirection = PhoneRouteDirection.pop;
+        _stack.removeLast();
+      });
       return true;
     }
     if (_root is! _PhoneHomeRoot) {
-      setState(() => _root = const _PhoneHomeRoot());
+      setState(() {
+        _navDirection = PhoneRouteDirection.pop;
+        _root = const _PhoneHomeRoot();
+      });
       return true;
     }
     return false;
@@ -597,6 +606,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     if (_offline && id != PhoneNavIds.downloads) return;
     setState(() {
       _drawerOpen = false;
+      _navDirection = PhoneRouteDirection.switchTab;
       _stack.clear();
       if (id == PhoneNavIds.home) {
         _root = const _PhoneHomeRoot();
@@ -614,6 +624,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
 
   void _selectTopSegment(String segId) {
     setState(() {
+      _navDirection = PhoneRouteDirection.switchTab;
       if (segId == PhoneNavIds.home) {
         _root = const _PhoneHomeRoot();
       } else if (segId == PhoneNavIds.favorites) {
@@ -757,80 +768,65 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     _selectNavId(zone.id);
   }
 
-  void _openWallQuery(WallQuery query, String title, String iconKey, String unit) {
+  void _pushRoute(_PhoneRoute route) {
     setState(() {
-      _stack.add(
-        _PhoneWallRoute(
-          query: query,
-          title: title,
-          iconKey: iconKey,
-          unit: unit,
-        ),
-      );
+      _navDirection = PhoneRouteDirection.push;
+      _stack.add(route);
     });
+  }
+
+  void _openWallQuery(WallQuery query, String title, String iconKey, String unit) {
+    _pushRoute(
+      _PhoneWallRoute(
+        query: query,
+        title: title,
+        iconKey: iconKey,
+        unit: unit,
+      ),
+    );
   }
 
   void _openDetail(String itemId) {
     if (itemId.isEmpty) return;
-    setState(() {
-      _stack.add(_PhoneDetailRoute(itemId));
-    });
+    _pushRoute(_PhoneDetailRoute(itemId));
   }
 
   void _openCollection(String collectionId) {
     if (collectionId.isEmpty) return;
-    setState(() {
-      _stack.add(_PhoneCollectionRoute(collectionId));
-    });
+    _pushRoute(_PhoneCollectionRoute(collectionId));
   }
 
   void _openPerson(String personId, {String? name, String? roleHint}) {
     if (personId.isEmpty) return;
-    setState(() {
-      _stack.add(_PhonePersonRoute(personId, name: name, roleHint: roleHint));
-    });
+    _pushRoute(_PhonePersonRoute(personId, name: name, roleHint: roleHint));
   }
 
   void _openSearch() {
-    setState(() {
-      _stack.add(const _PhoneSearchRoute());
-    });
+    _pushRoute(const _PhoneSearchRoute());
   }
 
   void _openVocab() {
-    setState(() {
-      _stack.add(const _PhoneVocabRoute());
-    });
+    _pushRoute(const _PhoneVocabRoute());
   }
 
   void _openSettings({PhoneSettingsSection? section}) {
-    setState(() {
-      _stack.add(_PhoneSettingsRoute(initialSection: section));
-    });
+    _pushRoute(_PhoneSettingsRoute(initialSection: section));
   }
 
   void _openMobileNetSettings() {
-    setState(() {
-      _stack.add(const _PhoneMobileNetRoute());
-    });
+    _pushRoute(const _PhoneMobileNetRoute());
   }
 
   void _openStorageLimitSettings() {
-    setState(() {
-      _stack.add(const _PhoneStorageLimitRoute());
-    });
+    _pushRoute(const _PhoneStorageLimitRoute());
   }
 
   void _openUsers() {
-    setState(() {
-      _stack.add(const _PhoneUsersRoute());
-    });
+    _pushRoute(const _PhoneUsersRoute());
   }
 
   void _openLogin(EvLoginStep step, {String? serverId}) {
-    setState(() {
-      _stack.add(_PhoneLoginRoute(initialStep: step, serverId: serverId));
-    });
+    _pushRoute(_PhoneLoginRoute(initialStep: step, serverId: serverId));
   }
 
   Future<void> _openPlayer(
@@ -1067,6 +1063,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
             onSignedOut: () {
               if (!mounted) return;
               setState(() {
+                _navDirection = PhoneRouteDirection.pop;
                 _stack.clear();
                 _root = const _PhoneHomeRoot();
               });
@@ -1111,6 +1108,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
             onExit: () {
               if (!mounted) return;
               setState(() {
+                _navDirection = PhoneRouteDirection.pop;
                 if (_stack.isNotEmpty) _stack.removeLast();
               });
             },
@@ -1121,6 +1119,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
                 unawaited(Future.sync(() => cb(context)));
               }
               setState(() {
+                _navDirection = PhoneRouteDirection.switchTab;
                 _stack.clear();
                 _root = const _PhoneHomeRoot();
               });
@@ -1272,6 +1271,52 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     );
   }
 
+  Key _activeRouteKey() {
+    if (widget.child != null) return const ValueKey('phone_custom_child');
+    if (_stack.isNotEmpty) {
+      final top = _stack.last;
+      if (_offline &&
+          top is! _PhoneSettingsRoute &&
+          top is! _PhoneMobileNetRoute &&
+          top is! _PhoneStorageLimitRoute &&
+          top is! _PhoneUsersRoute &&
+          top is! _PhoneLoginRoute &&
+          top is! _PhoneVocabRoute) {
+        return ValueKey('phone_offline_stack_${_stack.length}');
+      }
+      final depth = _stack.length;
+      return switch (top) {
+        _PhoneWallRoute() => ValueKey('route_wall_${top.zoneId ?? top.title}_$depth'),
+        _PhoneDetailRoute(:final itemId) => ValueKey('route_detail_${itemId}_$depth'),
+        _PhoneCollectionRoute(:final collectionId) =>
+          ValueKey('route_collection_${collectionId}_$depth'),
+        _PhonePersonRoute(:final personId) => ValueKey('route_person_${personId}_$depth'),
+        _PhoneSearchRoute(:final initialQuery) =>
+          ValueKey('route_search_${initialQuery ?? ''}_$depth'),
+        _PhoneVocabRoute() => ValueKey('route_vocab_$depth'),
+        _PhoneSettingsRoute(:final initialSection) =>
+          ValueKey('route_settings_${initialSection?.name ?? 'root'}_$depth'),
+        _PhoneMobileNetRoute() => ValueKey('route_mobile_net_$depth'),
+        _PhoneStorageLimitRoute() => ValueKey('route_storage_limit_$depth'),
+        _PhoneUsersRoute() => ValueKey('route_users_$depth'),
+        _PhoneLoginRoute(:final initialStep, :final serverId) =>
+          ValueKey('route_login_${initialStep.name}_${serverId ?? ''}_$depth'),
+      };
+    }
+    if (_offline && _root is! _PhoneDownloadsRoot) {
+      return ValueKey('route_offline_$_activeNavId');
+    }
+    return switch (_root) {
+      _PhoneHomeRoot() => const ValueKey('route_root_home'),
+      _PhoneFavRoot() => const ValueKey('route_root_fav'),
+      _PhoneZoneHomeRoot(:final zoneId) =>
+        ValueKey('route_root_zone_home_${_findZone(zoneId)?.id ?? zoneId}'),
+      _PhoneZoneWallRoot(:final zoneId) =>
+        ValueKey('route_root_zone_wall_${_findZone(zoneId)?.id ?? zoneId}'),
+      _PhoneDownloadsRoot() => const ValueKey('route_root_downloads'),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final downloads = _downloadsLogic;
@@ -1313,42 +1358,68 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    _buildActiveView(),
-                    if (_drawerOpen)
-                      PhoneZoneDrawer(
-                        items: _buildDrawerItems(dlProgress),
-                        activeId: _activeNavId,
-                        onSelect: _selectNavId,
-                        onDismiss: () => setState(() => _drawerOpen = false),
-                      ),
-                    if (_pendingWifiTarget != null)
-                      PhoneBottomSheetOverlay(
-                        onDismiss: _handleBack,
-                        child: PhoneWifiAskSheetContent(
-                          data: PhoneWifiAskSheetData(
-                            playAnywayLabel: formatWifiOnlyPlayAnywayLabel(null),
+                    PhonePageTransition(
+                      key: const Key('ev_phone_page_transition'),
+                      routeKey: _activeRouteKey(),
+                      direction: _navDirection,
+                      child: _buildActiveView(),
+                    ),
+                    PhoneZoneDrawer(
+                      open: _drawerOpen,
+                      items: _buildDrawerItems(dlProgress),
+                      activeId: _activeNavId,
+                      onSelect: _selectNavId,
+                      onDismiss: () => setState(() => _drawerOpen = false),
+                    ),
+                    PhoneBottomSheetHost(
+                      onDismiss: _handleBack,
+                      child: _pendingWifiTarget == null
+                          ? null
+                          : PhoneWifiAskSheetContent(
+                              data: PhoneWifiAskSheetData(
+                                playAnywayLabel: formatWifiOnlyPlayAnywayLabel(null),
+                              ),
+                              onPlayAnyway: () => unawaited(_confirmHostWifiPlayAnyway()),
+                              onQueueDownload: () =>
+                                  unawaited(_confirmHostWifiQueueDownload()),
+                              onCancel: _handleBack,
+                            ),
+                    ),
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: _stack.isEmpty ? 104 : 28,
+                      child: IgnorePointer(
+                        ignoring: _hostNotice == null,
+                        child: AnimatedSwitcher(
+                          duration: PhoneMotion.resolve(context, EvDurations.fast),
+                          switchInCurve: PhoneMotion.emphasizedCurve(context),
+                          switchOutCurve: EvCurves.soft,
+                          transitionBuilder: (child, anim) => FadeTransition(
+                            opacity: anim,
+                            child: SlideTransition(
+                              position: Tween<Offset>(
+                                begin: const Offset(0, 0.25),
+                                end: Offset.zero,
+                              ).animate(anim),
+                              child: child,
+                            ),
                           ),
-                          onPlayAnyway: () => unawaited(_confirmHostWifiPlayAnyway()),
-                          onQueueDownload: () =>
-                              unawaited(_confirmHostWifiQueueDownload()),
-                          onCancel: _handleBack,
+                          child: _hostNotice == null
+                              ? const SizedBox.shrink(key: ValueKey('no_notice'))
+                              : Center(
+                                  key: ValueKey('notice_$_hostNotice'),
+                                  child: PhoneNoticePill(
+                                    message: _hostNotice!,
+                                    tone: _hostNoticeTone,
+                                    icon: _hostNoticeIcon,
+                                    actionLabel: _hostNoticeActionLabel,
+                                    onAction: _hostNoticeAction,
+                                  ),
+                                ),
                         ),
                       ),
-                    if (_hostNotice != null)
-                      Positioned(
-                        left: 16,
-                        right: 16,
-                        bottom: _stack.isEmpty ? 104 : 28,
-                        child: Center(
-                          child: PhoneNoticePill(
-                            message: _hostNotice!,
-                            tone: _hostNoticeTone,
-                            icon: _hostNoticeIcon,
-                            actionLabel: _hostNoticeActionLabel,
-                            onAction: _hostNoticeAction,
-                          ),
-                        ),
-                      ),
+                    ),
                   ],
                 ),
               ),

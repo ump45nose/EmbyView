@@ -463,7 +463,7 @@ void main() {
       );
 
       await tester.tap(find.byKey(const Key('ev_phone_dl_item_s_bb')));
-      await tester.pump();
+      await tester.pumpAndSettle();
 
       // W1.3 / G7: tapping a multi-episode series expands inline to single episodes.
       expect(find.byKey(const Key('ev_phone_dl_inline_ep_ep_5')), findsOneWidget);
@@ -478,7 +478,7 @@ void main() {
 
       // Tapping series header again collapses inline episodes.
       await tester.tap(find.byKey(const Key('ev_phone_dl_item_s_bb')));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('ev_phone_dl_inline_ep_ep_5')), findsNothing);
     });
 

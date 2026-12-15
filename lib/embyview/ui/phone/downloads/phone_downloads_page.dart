@@ -5,8 +5,10 @@ import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
+import '../kit/phone_motion.dart';
 import '../kit/phone_widgets.dart';
 import '../shell/phone_shell.dart';
+import '../../theme/ev_motion.dart';
 
 enum PhoneStorageZone { tv, movie, anime }
 
@@ -950,7 +952,9 @@ class _StorageBar extends StatelessWidget {
               children: [
                 for (var i = 0; i < segments.length; i++) ...[
                   if (i > 0) const SizedBox(width: 2),
-                  Container(
+                  AnimatedContainer(
+                    duration: PhoneMotion.resolve(context, EvDurations.normal),
+                    curve: EvCurves.out,
                     width: (usableW * (segments[i].$1 / denom)).clamp(0.0, usableW),
                     height: 8,
                     color: segments[i].$2,
@@ -1109,7 +1113,9 @@ class _DownloadTaskRow extends StatelessWidget {
                   color: PhoneColors.track(theme),
                   child: Align(
                     alignment: Alignment.centerLeft,
-                    child: FractionallySizedBox(
+                    child: AnimatedFractionallySizedBox(
+                      duration: PhoneMotion.resolve(context, EvDurations.normal),
+                      curve: EvCurves.out,
                       widthFactor: progressValue,
                       heightFactor: 1.0,
                       child: Container(
@@ -1213,8 +1219,11 @@ class _DownloadedItemCard extends StatelessWidget {
                           ),
                           if (item.isSeries) ...[
                             const SizedBox(width: 4),
-                            Transform.rotate(
-                              angle: expanded ? 3.1415926 : 0,
+                            AnimatedRotation(
+                              key: Key('ev_phone_dl_chevron_${item.effectiveId}'),
+                              turns: expanded ? 0.5 : 0.0,
+                              duration: PhoneMotion.resolve(context, EvDurations.normal),
+                              curve: PhoneMotion.emphasizedCurve(context),
                               child: EvIcon(
                                 EvIcons.down,
                                 size: 16,
@@ -1255,23 +1264,25 @@ class _DownloadedItemCard extends StatelessWidget {
                 Semantics(
                   button: true,
                   label: '播放',
-                  child: GestureDetector(
-                    key: Key('ev_phone_dl_play_${item.effectiveId}'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: onPlay,
-                    child: Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: playBg,
-                      ),
-                      alignment: Alignment.center,
-                      child: EvIcon(
-                        EvIcons.play,
-                        size: 18,
-                        color: playFg,
-                        active: false,
+                  child: PhonePressScale(
+                    child: GestureDetector(
+                      key: Key('ev_phone_dl_play_${item.effectiveId}'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onPlay,
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: playBg,
+                        ),
+                        alignment: Alignment.center,
+                        child: EvIcon(
+                          EvIcons.play,
+                          size: 18,
+                          color: playFg,
+                          active: false,
+                        ),
                       ),
                     ),
                   ),
@@ -1291,78 +1302,90 @@ class _DownloadedItemCard extends StatelessWidget {
             ),
           ),
         ),
-        if (expanded && item.episodes.isNotEmpty) ...[
-          Container(
-            height: 1,
-            margin: const EdgeInsets.symmetric(horizontal: 14),
-            color: theme.line,
-          ),
-          for (final ep in item.episodes)
-            Padding(
-              key: Key('ev_phone_dl_inline_ep_${ep.id}'),
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => onTapEpisode?.call(ep),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            ep.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: PhoneText.body(
-                              theme,
-                              size: 14,
-                              weight: FontWeight.w500,
-                              tabular: true,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            ep.subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: PhoneText.meta(theme, size: 14),
-                          ),
-                        ],
+        ClipRect(
+          child: AnimatedSize(
+            duration: PhoneMotion.resolve(context, EvDurations.normal),
+            curve: EvCurves.out,
+            alignment: Alignment.topCenter,
+            child: (expanded && item.episodes.isNotEmpty)
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        height: 1,
+                        margin: const EdgeInsets.symmetric(horizontal: 14),
+                        color: theme.line,
                       ),
-                    ),
-                  ),
-                  if (!offline && ep.statusChip != null) ...[
-                    const SizedBox(width: 8),
-                    Text(
-                      ep.statusChip!,
-                      style: PhoneText.body(theme, size: 14, color: warnFg),
-                    ),
-                  ],
-                  const SizedBox(width: 8),
-                  EvIconButton(
-                    key: Key('ev_phone_dl_ep_play_${ep.id}'),
-                    icon: EvIcons.play,
-                    size: 38,
-                    iconSize: 16,
-                    semanticLabel: '播放单集',
-                    onPressed: () => onTapEpisode?.call(ep),
-                  ),
-                  if (onDeleteEpisode != null) ...[
-                    const SizedBox(width: 6),
-                    EvIconButton(
-                      key: Key('ev_phone_dl_ep_delete_${ep.id}'),
-                      icon: EvIcons.trash,
-                      size: 38,
-                      iconSize: 16,
-                      semanticLabel: '删除单集',
-                      onPressed: () => onDeleteEpisode!(ep),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-        ],
+                      for (final ep in item.episodes)
+                        Padding(
+                          key: Key('ev_phone_dl_inline_ep_${ep.id}'),
+                          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => onTapEpisode?.call(ep),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        ep.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: PhoneText.body(
+                                          theme,
+                                          size: 14,
+                                          weight: FontWeight.w500,
+                                          tabular: true,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        ep.subtitle,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: PhoneText.meta(theme, size: 14),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              if (!offline && ep.statusChip != null) ...[
+                                const SizedBox(width: 8),
+                                Text(
+                                  ep.statusChip!,
+                                  style: PhoneText.body(theme, size: 14, color: warnFg),
+                                ),
+                              ],
+                              const SizedBox(width: 8),
+                              EvIconButton(
+                                key: Key('ev_phone_dl_ep_play_${ep.id}'),
+                                icon: EvIcons.play,
+                                size: 38,
+                                iconSize: 16,
+                                semanticLabel: '播放单集',
+                                onPressed: () => onTapEpisode?.call(ep),
+                              ),
+                              if (onDeleteEpisode != null) ...[
+                                const SizedBox(width: 6),
+                                EvIconButton(
+                                  key: Key('ev_phone_dl_ep_delete_${ep.id}'),
+                                  icon: EvIcons.trash,
+                                  size: 38,
+                                  iconSize: 16,
+                                  semanticLabel: '删除单集',
+                                  onPressed: () => onDeleteEpisode!(ep),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                    ],
+                  )
+                : const SizedBox(width: double.infinity, height: 0),
+          ),
+        ),
       ],
     );
   }

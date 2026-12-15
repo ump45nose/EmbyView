@@ -6,9 +6,11 @@ import 'package:flutter/widgets.dart';
 
 import '../../../contracts/preferences.dart';
 import '../../icons/ev_icons.dart';
+import '../../theme/ev_motion.dart';
 import '../../theme/ev_scale.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
+import '../kit/phone_motion.dart';
 import '../kit/phone_widgets.dart';
 
 export '../../../contracts/preferences.dart' show PhoneTabBarMode;
@@ -212,27 +214,29 @@ class PhoneTopBar extends StatelessWidget {
             Semantics(
               button: true,
               label: '设置',
-              child: GestureDetector(
-                key: const Key('ev_phone_top_avatar'),
-                behavior: HitTestBehavior.opaque,
-                onTap: config.onOpenSettings,
-                child: SizedBox(
-                  width: 44,
-                  height: 44,
-                  child: Center(
-                    child: Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: theme.line,
-                          width: 1,
+              child: PhonePressScale(
+                child: GestureDetector(
+                  key: const Key('ev_phone_top_avatar'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: config.onOpenSettings,
+                  child: SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: Center(
+                      child: Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: theme.line,
+                            width: 1,
+                          ),
                         ),
-                      ),
-                      child: PhoneAvatar(
-                        profileId: config.profileId,
-                        size: 32,
+                        child: PhoneAvatar(
+                          profileId: config.profileId,
+                          size: 32,
+                        ),
                       ),
                     ),
                   ),
@@ -244,21 +248,34 @@ class PhoneTopBar extends StatelessWidget {
       ),
     );
 
-    if (!config.showBackdropFade) return bar;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          stops: const [0.0, 0.72, 1.0],
-          colors: [
-            theme.bg,
-            theme.bg,
-            theme.bg.withValues(alpha: 0.0),
-          ],
+    final fadeDuration = PhoneMotion.resolve(context, EvDurations.fast);
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: config.showBackdropFade ? 1.0 : 0.0,
+              duration: fadeDuration,
+              curve: EvCurves.soft,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: const [0.0, 0.72, 1.0],
+                    colors: [
+                      theme.bg,
+                      theme.bg,
+                      theme.bg.withValues(alpha: 0.0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
-      ),
-      child: bar,
+        bar,
+      ],
     );
   }
 }
@@ -281,26 +298,28 @@ class _TopBarGlassCircleButton extends StatelessWidget {
     return Semantics(
       button: true,
       label: semanticLabel,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: ClipOval(
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-            child: Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: theme.bg.withValues(alpha: 0.50),
-                border: Border.all(color: theme.line, width: 1),
-              ),
-              alignment: Alignment.center,
-              child: EvIcon(
-                icon,
-                size: 24,
-                color: theme.ink,
-                active: false,
+      child: PhonePressScale(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: ClipOval(
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: theme.bg.withValues(alpha: 0.50),
+                  border: Border.all(color: theme.line, width: 1),
+                ),
+                alignment: Alignment.center,
+                child: EvIcon(
+                  icon,
+                  size: 24,
+                  color: theme.ink,
+                  active: false,
+                ),
               ),
             ),
           ),
@@ -322,6 +341,14 @@ class _TopBarSegmentedPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
+    final duration = PhoneMotion.resolve(context, EvDurations.fast);
+    final curve = PhoneMotion.emphasizedCurve(context);
+    final count = segments.length;
+    final selectedIndex = segments.indexWhere((s) => s.selected);
+    final indicatorAlignX = count > 1 && selectedIndex >= 0
+        ? -1.0 + 2.0 * (selectedIndex / (count - 1))
+        : 0.0;
+
     return ClipRRect(
       key: const Key('ev_phone_top_segment'),
       borderRadius: BorderRadius.circular(999),
@@ -334,43 +361,71 @@ class _TopBarSegmentedPill extends StatelessWidget {
             borderRadius: BorderRadius.circular(999),
             border: Border.all(color: theme.line, width: 1),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final seg in segments)
-                Semantics(
-                  button: true,
-                  selected: seg.selected,
-                  label: seg.label,
-                  child: GestureDetector(
-                    key: Key('ev_phone_top_seg_${seg.id}'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => onSelect?.call(seg.id),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOutQuart,
-                      height: 36,
-                      padding: const EdgeInsets.symmetric(horizontal: 18),
-                      decoration: BoxDecoration(
-                        color: seg.selected ? theme.indBg : const Color(0x00000000),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        seg.label,
-                        maxLines: 1,
-                        softWrap: false,
-                        style: PhoneText.body(
-                          theme,
-                          size: 16,
-                          weight: FontWeight.w600,
-                          color: seg.selected ? theme.indFg : theme.ink2,
+          child: IntrinsicWidth(
+            child: Stack(
+              children: [
+                if (count > 0 && selectedIndex >= 0)
+                  Positioned.fill(
+                    child: AnimatedAlign(
+                      key: const Key('ev_phone_top_seg_indicator'),
+                      alignment: Alignment(indicatorAlignX, 0),
+                      duration: duration,
+                      curve: curve,
+                      child: FractionallySizedBox(
+                        widthFactor: 1.0 / count,
+                        heightFactor: 1.0,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: theme.indBg,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
                         ),
                       ),
                     ),
                   ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final seg in segments)
+                      Expanded(
+                        child: Semantics(
+                          button: true,
+                          selected: seg.selected,
+                          label: seg.label,
+                          child: PhonePressScale(
+                            pressedScale: 0.96,
+                            child: GestureDetector(
+                              key: Key('ev_phone_top_seg_${seg.id}'),
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => onSelect?.call(seg.id),
+                              child: Container(
+                                height: 36,
+                                padding: const EdgeInsets.symmetric(horizontal: 18),
+                                alignment: Alignment.center,
+                                child: AnimatedDefaultTextStyle(
+                                  duration: duration,
+                                  curve: EvCurves.soft,
+                                  style: PhoneText.body(
+                                    theme,
+                                    size: 16,
+                                    weight: FontWeight.w600,
+                                    color: seg.selected ? theme.indFg : theme.ink2,
+                                  ),
+                                  child: Text(
+                                    seg.label,
+                                    maxLines: 1,
+                                    softWrap: false,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -457,6 +512,8 @@ class _NavTabButton extends StatelessWidget {
     final fg = selected ? theme.indFg : theme.ink2;
     final bg = selected ? theme.indBg : const Color(0x00000000);
     final hasProgress = downloadProgress != null;
+    final duration = PhoneMotion.resolve(context, EvDurations.fast);
+    final ringDuration = PhoneMotion.resolve(context, EvDurations.normal);
 
     Widget buildIcon() {
       final iconWidget = item.isZone
@@ -477,13 +534,21 @@ class _NavTabButton extends StatelessWidget {
           alignment: Alignment.center,
           children: [
             Positioned.fill(
-              child: CustomPaint(
-                key: const Key('ev_phone_tab_download_ring'),
-                painter: _NavProgressRingPainter(
-                  progress: downloadProgress!.clamp(0.0, 1.0),
-                  trackColor: theme.fill3,
-                  activeColor: fg,
-                  strokeWidth: 1.75,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(
+                  begin: 0.0,
+                  end: downloadProgress!.clamp(0.0, 1.0),
+                ),
+                duration: ringDuration,
+                curve: EvCurves.out,
+                builder: (_, value, _) => CustomPaint(
+                  key: const Key('ev_phone_tab_download_ring'),
+                  painter: _NavProgressRingPainter(
+                    progress: value,
+                    trackColor: theme.fill3,
+                    activeColor: fg,
+                    strokeWidth: 1.75,
+                  ),
                 ),
               ),
             ),
@@ -500,17 +565,21 @@ class _NavTabButton extends StatelessWidget {
         children: [
           buildIcon(),
           SizedBox(height: hasProgress ? 0 : 2),
-          Text(
-            item.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            softWrap: false,
+          AnimatedDefaultTextStyle(
+            duration: duration,
+            curve: EvCurves.soft,
             style: PhoneText.body(
               theme,
               size: 14,
               weight: FontWeight.w600,
               color: fg,
               height: 1.1,
+            ),
+            child: Text(
+              item.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              softWrap: false,
             ),
           ),
         ],
@@ -519,16 +588,20 @@ class _NavTabButton extends StatelessWidget {
       PhoneTabBarMode.text => Stack(
         alignment: Alignment.center,
         children: [
-          Text(
-            item.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            softWrap: false,
+          AnimatedDefaultTextStyle(
+            duration: duration,
+            curve: EvCurves.soft,
             style: PhoneText.body(
               theme,
               size: 15,
               weight: FontWeight.w600,
               color: fg,
+            ),
+            child: Text(
+              item.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              softWrap: false,
             ),
           ),
           if (hasProgress)
@@ -544,7 +617,9 @@ class _NavTabButton extends StatelessWidget {
                     color: theme.fill3,
                     child: Align(
                       alignment: Alignment.centerLeft,
-                      child: FractionallySizedBox(
+                      child: AnimatedFractionallySizedBox(
+                        duration: ringDuration,
+                        curve: EvCurves.out,
                         widthFactor: downloadProgress!.clamp(0.0, 1.0),
                         heightFactor: 1.0,
                         child: ColoredBox(color: fg),
@@ -563,22 +638,29 @@ class _NavTabButton extends StatelessWidget {
       selected: selected,
       enabled: !dimmed,
       label: item.label,
-      child: GestureDetector(
-        key: Key('ev_phone_tab_${item.id}'),
-        behavior: HitTestBehavior.opaque,
-        onTap: dimmed ? null : onTap,
-        child: Opacity(
-          opacity: dimmed ? 0.35 : 1.0,
-          child: Container(
-            height: mode == PhoneTabBarMode.iconAndText ? 54 : 48,
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(
-                mode == PhoneTabBarMode.iconAndText ? 24 : 999,
+      child: PhonePressScale(
+        enabled: !dimmed,
+        child: GestureDetector(
+          key: Key('ev_phone_tab_${item.id}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: dimmed ? null : onTap,
+          child: AnimatedOpacity(
+            opacity: dimmed ? 0.35 : 1.0,
+            duration: duration,
+            curve: EvCurves.soft,
+            child: AnimatedContainer(
+              duration: duration,
+              curve: EvCurves.soft,
+              height: mode == PhoneTabBarMode.iconAndText ? 54 : 48,
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(
+                  mode == PhoneTabBarMode.iconAndText ? 24 : 999,
+                ),
               ),
+              alignment: Alignment.center,
+              child: content,
             ),
-            alignment: Alignment.center,
-            child: content,
           ),
         ),
       ),
@@ -588,22 +670,90 @@ class _NavTabButton extends StatelessWidget {
 
 /// Slide-out zone navigation drawer opened via the top-left drawer button.
 /// Sits below the status bar, lists Home · Favorites · all zones · Downloads.
-class PhoneZoneDrawer extends StatelessWidget {
+/// Animates from the left (`EvDurations.medium`, spring/out) with a fading scrim
+/// (`EvDurations.normal`, soft), and reverses cleanly on dismiss.
+class PhoneZoneDrawer extends StatefulWidget {
   const PhoneZoneDrawer({
     super.key,
     required this.items,
     required this.activeId,
     required this.onSelect,
     required this.onDismiss,
+    this.open = true,
   });
 
   final List<PhoneDrawerItem> items;
   final String activeId;
   final ValueChanged<String> onSelect;
   final VoidCallback onDismiss;
+  final bool open;
+
+  @override
+  State<PhoneZoneDrawer> createState() => _PhoneZoneDrawerState();
+}
+
+class _PhoneZoneDrawerState extends State<PhoneZoneDrawer>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  bool _initialized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: EvDurations.medium,
+      reverseDuration: EvDurations.normal,
+      value: 0.0,
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.dismissed && mounted) {
+          setState(() {});
+        }
+      });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initialized) {
+      _initialized = true;
+      if (widget.open) {
+        if (PhoneMotion.isDisabled(context)) {
+          _controller.value = 1.0;
+        } else {
+          _controller.forward();
+        }
+      }
+    } else if (PhoneMotion.isDisabled(context)) {
+      _controller.value = widget.open ? 1.0 : 0.0;
+    }
+  }
+
+  @override
+  void didUpdateWidget(PhoneZoneDrawer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.open != oldWidget.open) {
+      if (PhoneMotion.isDisabled(context)) {
+        _controller.value = widget.open ? 1.0 : 0.0;
+      } else if (widget.open) {
+        _controller.forward();
+      } else {
+        _controller.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.open && _controller.isDismissed) {
+      return const SizedBox.shrink();
+    }
     final theme = EvTheme.of(context);
     final topInset = MediaQuery.paddingOf(context).top;
     final panelTopPadding = topInset > 0 ? topInset + 16.0 : 56.0;
@@ -611,65 +761,87 @@ class PhoneZoneDrawer extends StatelessWidget {
         ? const Color.fromRGBO(250, 249, 245, 0.96)
         : const Color.fromRGBO(24, 24, 28, 0.95);
     const panelRadius = BorderRadius.horizontal(right: Radius.circular(28));
+    final slideCurve = PhoneMotion.emphasizedCurve(context);
+
+    final panel = Container(
+      decoration: BoxDecoration(
+        borderRadius: panelRadius,
+        boxShadow: theme.glassShadow,
+      ),
+      child: ClipRRect(
+        borderRadius: panelRadius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+          child: Container(
+            decoration: BoxDecoration(
+              color: panelBg,
+              borderRadius: panelRadius,
+              border: Border(
+                right: BorderSide(color: theme.line, width: 1),
+              ),
+            ),
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(12, panelTopPadding, 12, 32),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final item in widget.items) ...[
+                    if (item.gapBefore) const SizedBox(height: 14),
+                    _DrawerRow(
+                      item: item,
+                      selected: item.id == widget.activeId,
+                      theme: theme,
+                      onTap: () => widget.onSelect(item.id),
+                    ),
+                    const SizedBox(height: 2),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
 
     return Positioned.fill(
       key: const Key('ev_phone_drawer'),
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: GestureDetector(
-              key: const Key('ev_phone_drawer_scrim'),
-              behavior: HitTestBehavior.opaque,
-              onTap: onDismiss,
-              child: const ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.45)),
-            ),
-          ),
-          Positioned(
-            left: 0,
-            top: 0,
-            bottom: 0,
-            width: 264,
-            child: Container(
-              decoration: BoxDecoration(
-                borderRadius: panelRadius,
-                boxShadow: theme.glassShadow,
-              ),
-              child: ClipRRect(
-                borderRadius: panelRadius,
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: panelBg,
-                      borderRadius: panelRadius,
-                      border: Border(
-                        right: BorderSide(color: theme.line, width: 1),
-                      ),
-                    ),
-                    child: SingleChildScrollView(
-                      padding: EdgeInsets.fromLTRB(12, panelTopPadding, 12, 32),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          for (final item in items) ...[
-                            if (item.gapBefore) const SizedBox(height: 14),
-                            _DrawerRow(
-                              item: item,
-                              selected: item.id == activeId,
-                              theme: theme,
-                              onTap: () => onSelect(item.id),
-                            ),
-                            const SizedBox(height: 2),
-                          ],
-                        ],
-                      ),
+      child: IgnorePointer(
+        ignoring: !widget.open,
+        child: AnimatedBuilder(
+          animation: _controller,
+          child: panel,
+          builder: (context, child) {
+            final v = _controller.value;
+            final scrimOpacity = EvCurves.soft.transform(v).clamp(0.0, 1.0);
+            final slideT = _controller.status == AnimationStatus.reverse
+                ? EvCurves.out.transform(v)
+                : slideCurve.transform(v);
+            return Stack(
+              children: [
+                Positioned.fill(
+                  child: GestureDetector(
+                    key: const Key('ev_phone_drawer_scrim'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.onDismiss,
+                    child: ColoredBox(
+                      color: Color.fromRGBO(0, 0, 0, 0.45 * scrimOpacity),
                     ),
                   ),
                 ),
-              ),
-            ),
-          ),
-        ],
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: 264,
+                  child: FractionalTranslation(
+                    translation: Offset(-1.05 * (1.0 - slideT), 0),
+                    child: child,
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -694,72 +866,85 @@ class _DrawerRow extends StatelessWidget {
     final newColor = theme.isPaper
         ? const Color(0xFF4B8A3A)
         : const Color(0xFF30D158);
+    final duration = PhoneMotion.resolve(context, EvDurations.fast);
     return Semantics(
       button: true,
       selected: selected,
       label: item.label,
-      child: GestureDetector(
-        key: Key('ev_phone_drawer_item_${item.id}'),
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Container(
-          height: 52,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          decoration: BoxDecoration(
-            color: selected ? theme.indBg : const Color(0x00000000),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Row(
-            children: [
-              item.isZone
-                  ? PhoneZoneIcon(item.icon, size: 22, color: fg, active: selected)
-                  : EvIcon(
-                      item.icon,
-                      size: 22,
+      child: PhonePressScale(
+        child: GestureDetector(
+          key: Key('ev_phone_drawer_item_${item.id}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: duration,
+            curve: EvCurves.soft,
+            height: 52,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            decoration: BoxDecoration(
+              color: selected ? theme.indBg : const Color(0x00000000),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Row(
+              children: [
+                item.isZone
+                    ? PhoneZoneIcon(item.icon, size: 22, color: fg, active: selected)
+                    : EvIcon(
+                        item.icon,
+                        size: 22,
+                        color: fg,
+                        active: selected,
+                        forcePaper: theme.isPaper ? false : null,
+                      ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Text(
+                    item.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: PhoneText.body(
+                      theme,
+                      size: 17,
+                      weight: FontWeight.w600,
                       color: fg,
-                      active: selected,
-                      forcePaper: theme.isPaper ? false : null,
-                    ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Text(
-                  item.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: PhoneText.body(
-                    theme,
-                    size: 17,
-                    weight: FontWeight.w600,
-                    color: fg,
-                  ),
-                ),
-              ),
-              if (item.newCount > 0)
-                Text(
-                  '+${item.newCount}',
-                  style: PhoneText.body(
-                    theme,
-                    size: 14,
-                    weight: FontWeight.w700,
-                    color: selected ? fg : newColor,
-                    tabular: true,
-                  ),
-                )
-              else if (item.downloadProgress != null)
-                SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: CustomPaint(
-                    key: const Key('ev_phone_drawer_download_ring'),
-                    painter: _NavProgressRingPainter(
-                      progress: item.downloadProgress!.clamp(0.0, 1.0),
-                      trackColor: theme.fill3,
-                      activeColor: fg,
-                      strokeWidth: 2.5,
                     ),
                   ),
                 ),
-            ],
+                if (item.newCount > 0)
+                  Text(
+                    '+${item.newCount}',
+                    style: PhoneText.body(
+                      theme,
+                      size: 14,
+                      weight: FontWeight.w700,
+                      color: selected ? fg : newColor,
+                      tabular: true,
+                    ),
+                  )
+                else if (item.downloadProgress != null)
+                  SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween<double>(
+                        begin: 0.0,
+                        end: item.downloadProgress!.clamp(0.0, 1.0),
+                      ),
+                      duration: PhoneMotion.resolve(context, EvDurations.normal),
+                      curve: EvCurves.out,
+                      builder: (_, value, _) => CustomPaint(
+                        key: const Key('ev_phone_drawer_download_ring'),
+                        painter: _NavProgressRingPainter(
+                          progress: value,
+                          trackColor: theme.fill3,
+                          activeColor: fg,
+                          strokeWidth: 2.5,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
