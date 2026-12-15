@@ -33,12 +33,7 @@ import 'package:moonfin/embyview/embyview.dart' as ev;
 import 'package:moonfin/embyview/entry.dart';
 import 'package:moonfin/embyview/prefs/desktop_gamepad_bridge.dart';
 import 'package:moonfin/embyview/ui/login/ev_login_models.dart';
-import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 import 'package:moonfin/embyview/ui/wall/ev_wall_page.dart';
-import 'package:moonfin/embyview/ui/tv/focus/ev_tv_hold_scroll.dart';
-import 'package:moonfin/embyview/ui/tv/player/player.dart';
-import 'package:moonfin/embyview/ui/tv/qa/qa.dart';
-import 'package:moonfin/embyview/ui/tv/shell/shell.dart';
 
 class _Accounts implements ev.EmbyViewAccounts {
   _Accounts(this.snapshot);
@@ -219,60 +214,6 @@ class _PublicFrontend extends StatelessWidget {
   );
 }
 
-class _TvData extends Fake implements ev.EmbyViewData {
-  int homeCalls = 0;
-  final target = const ev.PlayTarget(itemId: 'resume', startAt: Duration(minutes: 18));
-  @override
-  Future<List<ev.ZoneTile>> zones() async => const [
-    ev.ZoneTile(id: 'library', name: 'From server', iconKey: '', colorSlot: 0, total: 3, unit: 'items'),
-  ];
-  @override
-  Future<ev.ThemeMedia> themeMedia(String itemId) async => const ev.ThemeMedia();
-  @override
-  Future<ev.HomeData> home({required ev.ShelfSort seriesSort}) async {
-    ++homeCalls;
-    return ev.HomeData(
-      zones: [const ev.ZoneTile(id: 'library', name: 'From server', iconKey: '', colorSlot: 0, total: 3, unit: 'items')],
-      continueWatching: [ev.ResumeCard(
-        card: const ev.MediaCard(id: 'resume', kind: ev.MediaKind.movie, title: 'Resume film'),
-        target: target, position: target.startAt!,
-      )],
-    );
-  }
-  @override
-  Future<ev.MediaDetail> detail(String itemId) async => ev.MediaDetail(
-    card: ev.MediaCard(id: itemId, kind: ev.MediaKind.movie, title: 'Resume film'),
-  );
-  @override
-  Future<List<ev.PersonCredit>> people(String itemId) async => const [];
-  @override
-  Future<List<ev.MediaCard>> similar(String itemId, {int limit = 16}) async => const [];
-  @override
-  Future<ev.MediaQuality?> quality(String itemId) async => null;
-}
-class _TvPlayback extends Fake implements ev.EmbyViewPlayback {
-  ev.PlayTarget? opened;
-  _TvSession? session;
-  @override
-  ev.PlaybackSession open(ev.PlayTarget target) {
-    opened = target;
-    return session = _TvSession(target);
-  }
-}
-class _TvSession extends Fake implements ev.PlaybackSession {
-  _TvSession(this.target);
-  final ev.PlayTarget target;
-  int closes = 0;
-  @override
-  ev.PlaybackSnapshot get snapshot => ev.PlaybackSnapshot(generation: 1, target: target, position: target.startAt!);
-  @override
-  Stream<ev.PlaybackSnapshot> get changes => const Stream.empty();
-  @override
-  Widget videoSurface({Key? key}) => const SizedBox(key: Key('tv_video_surface'));
-  @override
-  Future<void> close() async { ++closes; }
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test('TV route requires both Android TV and the EmbyView flavor', () {
@@ -287,56 +228,6 @@ void main() {
     expect(embyViewRouteRedirect(path: '/legacy', isMacOS: false,
       isEmbyTV: true, isEmby: true, authenticated: true,
       legacyHome: '/legacy', signedOut: '/login'), embyViewHomePath);
-  });
-  testWidgets('TV registration opens the facade resume target and drains its session on back', (tester) async {
-    tester.view.physicalSize = const Size(1920, 1080);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
-    final accounts = _Accounts(_signedIn('a'));
-    final data = _TvData();
-    final playback = _TvPlayback();
-    final registration = EmbyViewRegistration()
-      ..tvHome = ((_, services) => EvTvAppHost(services: services))
-      ..tvPlayer = ((ctx, session, {origin, art}) => EvTvPlayerPage(
-        session: session,
-        services: EvTvScope.maybeOf(ctx)?.services,
-        art: art,
-      ));
-    final entry = (await tester.runAsync(() async {
-      final value = EmbyViewEntry(
-      preferences: _Preferences(), accounts: accounts,
-      registration: registration,
-      createSession: (_) => EmbyViewSessionServices(data: data, playback: playback,
-        immersion: _Immersion(), dispose: () async {}),
-    );
-      await value.ready;
-      return value;
-    }))!;
-    final open = entry.services.openPlayer;
-    expect(open, isNotNull);
-    await tester.pumpWidget(MaterialApp(
-      home: EvTvAppHost(services: entry.services),
-    ));
-    await tester.pumpAndSettle();
-    expect(find.text('From server'), findsAtLeastNWidgets(1));
-    expect(find.text('Resume film'), findsAtLeastNWidgets(1));
-    await tester.sendKeyEvent(LogicalKeyboardKey.mediaPlayPause);
-    await tester.pumpAndSettle();
-    expect(playback.opened, same(data.target));
-    expect(find.byKey(const Key('tv_video_surface')), findsOneWidget);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
-    expect(playback.session!.closes, 1);
-    expect(data.homeCalls, greaterThanOrEqualTo(1));
-    await tester.pumpWidget(const SizedBox());
-    await tester.runAsync(() async {
-      await entry.releaseCurrentSession();
-      expect(entry.services.openPlayer, isNull);
-      await entry.close();
-      await accounts.controller.close();
-      entry.dispose();
-    });
   });
   test('only verified Mac Emby sessions enter the new route', () {
     for (final isMac in [true, false]) {
@@ -863,156 +754,26 @@ void main() {
     expect(find.byKey(const Key('ev_detail_page')), findsOneWidget);
   });
 
-  testWidgets('TV host wires EvMenuChannel EvMenuAction.back to unwind routes and modals, unregisters on dispose', (tester) async {
-    tester.view.physicalSize = const Size(1920, 1080);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
-    final accounts = _Accounts(_signedIn('u1'));
-    final data = _TvData();
-    final services = ev.EmbyViewServices(
-      preferences: _Preferences(),
-      accounts: accounts,
-      sessionId: 'sess-tv-back',
-      data: data,
-      immersion: _Immersion(),
-    );
-
-    await tester.pumpWidget(MaterialApp(
-      home: Builder(builder: (context) => embyViewTvRegistration.tvHome!(context, services)),
-    ));
-    await tester.pumpAndSettle();
-    expect(EvMenuChannel.instance.hasHandler, isTrue);
-    expect(find.byKey(const Key('ev_tv_home_page')), findsOneWidget);
-
-    // Open Detail via OK on focused resume card -> dispatch EvMenuAction.back -> returns to Home.
-    await tester.sendKeyEvent(LogicalKeyboardKey.select);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_tv_detail_page')), findsOneWidget);
-
-    expect(EvMenuChannel.instance.dispatchAction(EvMenuAction.back), isTrue);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_tv_home_page')), findsOneWidget);
-
-    // Unhandled menu actions return false; root Home back returns false without exiting.
-    expect(EvMenuChannel.instance.dispatchAction(EvMenuAction.commandPalette), isFalse);
-    expect(EvMenuChannel.instance.dispatchAction(EvMenuAction.back), isFalse);
-    expect(find.byKey(const Key('ev_tv_home_page')), findsOneWidget);
-
-    // Unmount unregisters EvMenuChannel handler.
-    await tester.pumpWidget(const SizedBox.shrink());
-    expect(EvMenuChannel.instance.hasHandler, isFalse);
-  });
-
-  testWidgets('TV login host wires EvMenuChannel EvMenuAction.back across pass -> users -> server, cert/fail -> server, and absorbs root back', (tester) async {
-    tester.view.physicalSize = const Size(1920, 1080);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
-    final accounts = _Accounts(const ev.AccountSnapshot(phase: ev.AccountPhase.signedOut));
-    final services = ev.EmbyViewServices(preferences: _Preferences(), accounts: accounts);
-    final backend = _FakeTvLoginBackend();
-
-    await tester.pumpWidget(MaterialApp(
-      home: EmbyViewTvLoginHost(
-        services: services,
-        backend: backend,
-        initialStep: EvLoginStep.users,
-      ),
-    ));
-    await tester.pumpAndSettle();
-    expect(EvMenuChannel.instance.hasHandler, isTrue);
-    expect(find.byKey(const Key('ev_tv_login_users_title')), findsOneWidget);
-
-    // Select passworded user -> pass step.
-    await tester.tap(find.byKey(const Key('ev_tv_login_user_u_alice')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_tv_login_pass_card')), findsOneWidget);
-
-    // Back: pass -> users -> server -> root absorbs (returns true, stays on server).
-    expect(EvMenuChannel.instance.dispatchAction(EvMenuAction.back), isTrue);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_tv_login_users_grid')), findsOneWidget);
-
-    expect(EvMenuChannel.instance.dispatchAction(EvMenuAction.back), isTrue);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_tv_login_server_card')), findsOneWidget);
-
-    expect(EvMenuChannel.instance.dispatchAction(EvMenuAction.back), isTrue);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_tv_login_server_card')), findsOneWidget);
-
-    // Connect with cert challenge -> Back returns to server.
-    backend.nextResult = const EvServerConnectUntrustedCert(EvCertChallenge(
-      address: 'https://nas.local:8920',
-      host: 'nas.local',
-      fingerprint: 'AA:11:BB:22',
-    ));
-    await tester.tap(find.byKey(const Key('ev_tv_login_discovered_s1')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_tv_login_cert_box')), findsOneWidget);
-
-    expect(EvMenuChannel.instance.dispatchAction(EvMenuAction.back), isTrue);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_tv_login_cert_box')), findsNothing);
-    expect(find.byKey(const Key('ev_tv_login_server_card')), findsOneWidget);
-
-    // Connect with failure -> Back returns to server.
-    backend.nextResult = const EvServerConnectFailure(
-      EvConnectFailure(address: 'https://nas.local:8920', reason: '连接超时'),
-    );
-    await tester.tap(find.byKey(const Key('ev_tv_login_discovered_s1')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_tv_login_fail_box')), findsOneWidget);
-
-    expect(EvMenuChannel.instance.dispatchAction(EvMenuAction.back), isTrue);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_tv_login_fail_box')), findsNothing);
-    expect(find.byKey(const Key('ev_tv_login_server_card')), findsOneWidget);
-
-    // Dispose unregisters handler; registration.tvLogin also registers handler.
-    await tester.pumpWidget(const SizedBox.shrink());
-    expect(EvMenuChannel.instance.hasHandler, isFalse);
-
-    await tester.pumpWidget(MaterialApp(
-      home: Builder(builder: (context) => embyViewTvRegistration.tvLogin!(context, services, initialStep: EvLoginStep.server)),
-    ));
-    await tester.pumpAndSettle();
-    expect(EvMenuChannel.instance.hasHandler, isTrue);
-    expect(EvMenuChannel.instance.dispatchAction(EvMenuAction.back), isTrue);
-    await tester.pumpWidget(const SizedBox.shrink());
-    expect(EvMenuChannel.instance.hasHandler, isFalse);
-  });
-
-  test('isEmbyViewTvDevice enables Windows regardless of flavor while keeping Android TV strict', () {
+  test('TV identity stays Android-only and Windows selects the shared registration', () {
     for (final android in [true, false]) {
       for (final tv in [true, false]) {
         for (final flavor in ['embyview', 'moonfin', null]) {
           expect(
-            isEmbyViewTvDevice(
-              isAndroid: android,
-              isTV: tv,
-              flavor: flavor,
-              isWindows: true,
-            ),
-            isTrue,
+            isEmbyViewTvDevice(isAndroid: android, isTV: tv, flavor: flavor),
+            android && tv && flavor == 'embyview',
           );
           expect(
-            isEmbyViewTvDevice(
-              isAndroid: android,
-              isTV: tv,
-              flavor: flavor,
-              isWindows: false,
+            resolveEmbyViewRegistration(
+              isAndroid: false, isTV: tv, flavor: flavor, isWindows: true,
             ),
-            android && tv && flavor == 'embyview',
+            same(embyViewRegistration),
           );
         }
       }
     }
   });
 
-  test('EmbyViewServices.host survives before sign-in, switching, release, close, and QA wrapping', () async {
-    addTearDown(EvTvQa.resetForTest);
+  test('EmbyViewServices.host survives before sign-in, switching, release, and close', () async {
     final accounts = _Accounts(const ev.AccountSnapshot(phase: ev.AccountPhase.signedOut));
     final host = _FakeHost(
       const ev.EmbyViewHostSnapshot(
@@ -1061,75 +822,6 @@ void main() {
     await accounts.controller.close();
   });
 
-  testWidgets('TV host and tvPlayer preserve services.host even under EvTvQa wrapping', (tester) async {
-    addTearDown(EvTvQa.resetForTest);
-    tester.view.physicalSize = const Size(1920, 1080);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
-    final host = _FakeHost(
-      const ev.EmbyViewHostSnapshot(
-        launcherName: 'SOFALUD',
-        exitsToLauncher: true,
-        gamepadPrimary: true,
-      ),
-    );
-    final accounts = _Accounts(_signedIn('a'));
-    final data = _TvData();
-    final playback = _TvPlayback();
-    final subtitles = _Subtitles();
-    final services = ev.EmbyViewServices(
-      preferences: _Preferences(),
-      accounts: accounts,
-      sessionId: 'session-a',
-      data: data,
-      playback: playback,
-      immersion: _Immersion(),
-      subtitles: subtitles,
-      host: host,
-    );
-
-    // Activate a visualOnly QA run with theme override so EvTvQa.servicesFor wraps services.
-    final visualCaseId = EvTvQa.cases.entries.firstWhere((e) => e.value.visualOnly).key;
-    EvTvQa.startLaunch(EvTvQaLaunch(caseId: visualCaseId, theme: ev.ThemeMode.paper));
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => embyViewTvRegistration.tvPlayer!(
-            context,
-            _TvSession(const ev.PlayTarget(itemId: 'm1', startAt: Duration.zero)),
-          ),
-        ),
-      ),
-    );
-    // Verify tvPlayer with EvTvScope preserves host after _TvQaUnwrapSubtitles.
-    ev.EmbyViewServices? capturedPlayerServices;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: EvTvScope(
-          services: services,
-          nav: EvTvNavController(),
-          holdScroll: EvTvHoldScrollController(),
-          requestTopBarFocus: () {},
-          reportActivity: () {},
-          child: Builder(
-            builder: (context) {
-              final widget = embyViewTvRegistration.tvPlayer!(
-                context,
-                _TvSession(const ev.PlayTarget(itemId: 'm1', startAt: Duration.zero)),
-              ) as EvTvQaPlayerHost;
-              capturedPlayerServices = widget.services;
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
-      ),
-    );
-    expect(capturedPlayerServices?.host, same(host));
-    await accounts.controller.close();
-  });
-
   test('parseEmbyViewLaunchArgs and WindowsEmbyViewHost handle initial, relaunch, and exit order', () async {
     final parsed1 = parseEmbyViewLaunchArgs([
       r'C:\Users\me\EmbyView.exe',
@@ -1137,9 +829,6 @@ void main() {
       '--tv-qa=case=home&theme=paper&fake=1',
     ]);
     expect(parsed1.launcherName, 'SOFALUD');
-    expect(parsed1.tvQa?.caseId, 'home');
-    expect(parsed1.tvQa?.theme, ev.ThemeMode.paper);
-    expect(parsed1.tvQa?.fake, isTrue);
 
     final parsed2 = parseEmbyViewLaunchArgs([
       '--launcher',
@@ -1147,15 +836,12 @@ void main() {
       'embyview://tv-qa?case=detail&item=42',
     ]);
     expect(parsed2.launcherName, 'BigPicture');
-    expect(parsed2.tvQa?.caseId, 'detail');
-    expect(parsed2.tvQa?.itemId, '42');
 
     final parsed3 = parseEmbyViewLaunchArgs([
       '--launcher=',
       'moonfin://tv-qa?case=search',
     ]);
     expect(parsed3.launcherName, isNull);
-    expect(parsed3.tvQa?.caseId, 'search');
 
     const channel = MethodChannel('embyview/windows_host_test');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -1169,8 +855,6 @@ void main() {
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-    final qaLaunches = <EvTvQaLaunch>[];
-    var normalRelaunches = 0;
     final exitOrder = <String>[];
 
     final host = WindowsEmbyViewHost(
@@ -1184,22 +868,24 @@ void main() {
       closeActivePlayer: () async => exitOrder.add('player'),
       closeEntry: () async => exitOrder.add('entry'),
       prepareForExit: () async => exitOrder.add('prepareForExit'),
-      onTvQaLaunch: qaLaunches.add,
-      onNormalRelaunch: () => normalRelaunches++,
       exitStepTimeout: const Duration(milliseconds: 200),
     );
 
+    final snapshots = <ev.EmbyViewHostSnapshot>[];
+    final subscription = host.changes.listen(snapshots.add);
+    addTearDown(subscription.cancel);
+    expect(host.exitsToLauncher, isFalse);
     host.start();
     await host.initialLaunchArgsReady;
+    await Future<void>.delayed(Duration.zero);
 
+    expect(snapshots.any((s) => s.launcherName == 'SOFALUD' && s.exitsToLauncher), isTrue);
     expect(host.exitsToLauncher, isTrue);
     expect(host.gamepadPrimary, isTrue);
     expect(host.launcherName, 'SOFALUD');
     expect(host.gamepadProfile, ev.EvGamepadProfile.ds5);
-    expect(qaLaunches.map((l) => l.caseId), ['home']);
-    expect(normalRelaunches, 0);
 
-    // Secondary normal launch via onLaunchArgs clears QA and refreshes launcher.
+    // Secondary launches update identity without running legacy QA or navigating.
     final codec = const StandardMethodCodec();
     await messenger.handlePlatformMessage(
       channel.name,
@@ -1208,7 +894,11 @@ void main() {
     );
     expect(host.launcherName, 'Standalone');
     expect(host.gamepadProfile, ev.EvGamepadProfile.xbox);
-    expect(normalRelaunches, 1);
+    host.applyLaunchArgs(['embyview://tv-qa?case=detail&item=42'], isRelaunch: true);
+    await Future<void>.delayed(Duration.zero);
+    expect(host.launcherName, isNull);
+    expect(host.exitsToLauncher, isFalse);
+    expect(snapshots.last.exitsToLauncher, isFalse);
 
     // Graceful exit order: player -> entry -> prepareForExit -> exitProcess({'code': 0}).
     await host.exit();
@@ -1265,124 +955,7 @@ void main() {
     await gesture.removePointer();
   });
 
-  testWidgets('EmbyViewTvLoginHost shows double-back exit capsule on root step when exitsToLauncher is true', (tester) async {
-    tester.view.physicalSize = const Size(1920, 1080);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
 
-    final host = _FakeHost(
-      const ev.EmbyViewHostSnapshot(
-        launcherName: 'SOFALUD',
-        exitsToLauncher: true,
-        gamepadPrimary: true,
-        gamepadProfile: ev.EvGamepadProfile.ds5,
-      ),
-    );
-    addTearDown(host.close);
-    final accounts = _Accounts(const ev.AccountSnapshot(phase: ev.AccountPhase.signedOut));
-    addTearDown(accounts.controller.close);
-    final services = ev.EmbyViewServices(
-      preferences: _Preferences(),
-      accounts: accounts,
-      host: host,
-    );
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: EmbyViewTvLoginHost(
-          services: services,
-          backend: _FakeTvLoginBackend(),
-          initialStep: EvLoginStep.server,
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.byType(EvTvBackConfirmCapsule), findsNothing);
-    expect(host.exitCalls, 0);
-
-    // First gamepad B press shows capsule without exiting.
-    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
-    await tester.pump();
-    expect(find.byType(EvTvBackConfirmCapsule), findsOneWidget);
-    expect(find.text('返回 SOFALUD'), findsOneWidget);
-    expect(host.exitCalls, 0);
-
-    // Host change updates capsule profile/launcher live.
-    host.emit(
-      const ev.EmbyViewHostSnapshot(
-        launcherName: 'BigPicture',
-        exitsToLauncher: true,
-        gamepadPrimary: true,
-        gamepadProfile: ev.EvGamepadProfile.xbox,
-      ),
-    );
-    await tester.pump();
-    expect(find.text('返回 BigPicture'), findsOneWidget);
-
-    // Pressing any non-back key dismisses the capsule.
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-    await tester.pump();
-    expect(find.byType(EvTvBackConfirmCapsule), findsNothing);
-    expect(host.exitCalls, 0);
-
-    // First Escape press shows capsule; after 3s timeout it auto-dismisses.
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pump();
-    expect(find.byType(EvTvBackConfirmCapsule), findsOneWidget);
-    await tester.pump(const Duration(seconds: 3, milliseconds: 50));
-    expect(find.byType(EvTvBackConfirmCapsule), findsNothing);
-    expect(host.exitCalls, 0);
-
-    // Second back press within 3s dismisses capsule and calls host.exit().
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pump();
-    expect(find.byType(EvTvBackConfirmCapsule), findsOneWidget);
-    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
-    await tester.pump();
-    expect(find.byType(EvTvBackConfirmCapsule), findsNothing);
-    expect(host.exitCalls, 1);
-  });
-
-  testWidgets('EmbyViewTvLoginHost does not show exit capsule when exitsToLauncher is false', (tester) async {
-    tester.view.physicalSize = const Size(1920, 1080);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
-    final host = _FakeHost(
-      const ev.EmbyViewHostSnapshot(
-        exitsToLauncher: false,
-        gamepadPrimary: false,
-      ),
-    );
-    addTearDown(host.close);
-    final accounts = _Accounts(const ev.AccountSnapshot(phase: ev.AccountPhase.signedOut));
-    addTearDown(accounts.controller.close);
-    final services = ev.EmbyViewServices(
-      preferences: _Preferences(),
-      accounts: accounts,
-      host: host,
-    );
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: EmbyViewTvLoginHost(
-          services: services,
-          backend: _FakeTvLoginBackend(),
-          initialStep: EvLoginStep.server,
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
-    await tester.pump();
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pump();
-
-    expect(find.byType(EvTvBackConfirmCapsule), findsNothing);
-    expect(host.exitCalls, 0);
-  });
 }
 
 class _FakeHost implements ev.EmbyViewHost {
@@ -1424,44 +997,6 @@ class _FakeHost implements ev.EmbyViewHost {
   Future<void> exit() async {
     exitCalls++;
   }
-}
-
-class _FakeTvLoginBackend implements EvLoginBackend {
-  EvServerConnectResult nextResult = const EvServerConnectFailure(
-    EvConnectFailure(address: 'http://192.0.2.20:8096', reason: 'error'),
-  );
-  static const _server = EvConnectedServer(id: 's1', name: 'Home NAS', address: 'http://192.0.2.20:8096');
-  static const _users = [EvLoginUser(id: 'u_alice', name: 'Alice', hasPassword: true)];
-
-  @override
-  Future<void> saveServerAddresses(
-    EvConnectedServer server,
-    List<String> addresses, {
-    ev.EmbyViewPreferences? preferences,
-  }) async {}
-
-  @override
-  Stream<List<EvDiscoveredServer>> discoverServers() => Stream.value(const [
-    EvDiscoveredServer(id: 's1', name: 'Home NAS', address: 'http://192.0.2.20:8096'),
-  ]);
-
-  @override
-  Future<EvConnectedServer?> loadSavedServer({String? serverId, bool preferActive = false}) async => _server;
-
-  @override
-  Future<List<EvLoginUser>> loadUsers(EvConnectedServer server) async => _users;
-
-  @override
-  Future<EvServerConnectResult> connectServer(String rawAddress) async => nextResult;
-
-  @override
-  Future<EvServerConnectResult> trustCertificateAndConnect(EvCertChallenge challenge) async => nextResult;
-
-  @override
-  Future<void> signInWithUser({required EvConnectedServer server, required EvLoginUser user, String? password, bool rememberPassword = true}) async {}
-
-  @override
-  Future<void> signInManually({required EvConnectedServer server, required String username, required String password, bool rememberPassword = true}) async {}
 }
 
 class _Stage4Accounts implements ev.EmbyViewAccounts {

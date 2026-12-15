@@ -1005,7 +1005,7 @@ void main() {
               final h = _createHarness(
                 initialPrefs: LocalPreferences(
                   theme: themeMode,
-                  navigation: NavigationStyle.iconAndText,
+
                 ),
               );
               await tester.pumpWidget(
@@ -1554,7 +1554,7 @@ void main() {
 
         final h = _createHarness(
           initialPrefs: const LocalPreferences(
-            navigation: NavigationStyle.iconAndText,
+
             detailTrailerDelay: null,
           ),
           subtitles: subs,

@@ -17,7 +17,7 @@ import 'package:moonfin/embyview/ui/phone/search/phone_search_page.dart';
 import 'package:moonfin/embyview/ui/phone/search/phone_search_view.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 
-import '../tv/tv_test_helpers.dart';
+import 'shared_test_helpers.dart';
 
 class _FakePlayback extends Fake implements EmbyViewPlayback {}
 
@@ -44,7 +44,7 @@ class _FakeNetworkMonitor implements PhoneNetworkMonitor {
   Stream<PhoneNetworkKind> get onNetworkChanged => _ctrl.stream;
 }
 
-class _Stage7FakeData extends FakeTvData {
+class _Stage7FakeData extends FakeData {
   CollectionDetail? collectionResult;
   Object? collectionError;
   final List<(String, bool)> setPlayedCalls = [];
@@ -157,11 +157,11 @@ EmbyViewServices _services(
 }) =>
     EmbyViewServices(
       sessionId: 'phone_stage7_test',
-      accounts: FakeTvAccounts(),
+      accounts: FakeAccounts(),
       data: data,
       playback: _FakePlayback(),
-      preferences: preferences ?? FakeTvPreferences(),
-      immersion: FakeTvImmersion(),
+      preferences: preferences ?? FakePreferences(),
+      immersion: FakeImmersion(),
       playbackEvents: playbackEvents,
       openPlayer: openPlayer,
     );
@@ -611,7 +611,7 @@ void main() {
         ],
       );
 
-      final prefs = FakeTvPreferences();
+      final prefs = FakePreferences();
       await prefs.update(
         prefs.current.copyWith(
           mobileNetworkPlaybackPolicy: MobileNetworkPlaybackPolicy.wifiOnly,

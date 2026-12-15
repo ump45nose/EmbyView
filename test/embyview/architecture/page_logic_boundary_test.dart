@@ -1,4 +1,4 @@
-// 结构检查：界面（lib/embyview/ui/，含 tv/ 与 phone/）只写外观，
+// 结构检查：界面（lib/embyview/ui/，含 phone/）只写外观，
 // 不直接调用数据门面（EmbyViewData、WallListing、EmbyViewAccounts，以及
 // lib/embyview/data/ 下的实现）去加载或写数据，只能经页面逻辑层。
 //

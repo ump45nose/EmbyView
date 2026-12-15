@@ -5,6 +5,9 @@ import '../../contracts/preferences.dart';
 import '../../contracts/subtitles.dart';
 import '../../data/build_info.dart';
 import '../../data/diagnostics_exporter.dart';
+import 'media_folder_display.dart';
+
+export 'media_folder_display.dart';
 
 /// Platform ASR adapter: the host maps LocalSubtitleAsr.modelStatus to this
 /// value. No platform channel or model downloader is owned by page logic.
@@ -128,6 +131,8 @@ final class SettingsState {
   final bool downloadAutoDeleteWatched;
   String? get translationOrigin =>
       parseTranslationBaseUrl(prefs.translationBaseUrl)?.origin;
+  MediaFolderDisplay get mediaFolderDisplay =>
+      MediaFolderDisplay.fromStatus(mediaStatus);
   String get formattedLogSize => recentLogBytes == null
       ? '计算中…'
       : EvDiagnosticsExporter.formatByteSize(recentLogBytes!);

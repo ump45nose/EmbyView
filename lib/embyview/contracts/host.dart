@@ -19,7 +19,8 @@ class EmbyViewHostSnapshot {
   /// 启动器名称（由 `--launcher=<Name>` 传入，如 `SOFALUD`；独立启动时为 `null`）。
   final String? launcherName;
 
-  /// 根页按返回是否走「再按 ○ 返回/退出」并退出进程（Windows 为 `true`，Android TV 为 `false`）。
+  /// 是否由启动器拉起，退出后返回该启动器；独立打开为 `false`。
+  /// Windows 根页的退出确认策略与这个标志独立。
   final bool exitsToLauncher;
 
   /// 当前宿主是否以手柄为主交互（Windows 为 `true`，Android TV 为 `false`）。

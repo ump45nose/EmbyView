@@ -16,6 +16,7 @@ class EvShortcutsSettingsPane extends StatefulWidget {
     this.prefs = const LocalPreferences(),
     this.onUpdatePrefs,
     this.groups,
+    this.onOpenShortcutsOverlay,
   });
 
   final LocalPreferences prefs;
@@ -23,6 +24,7 @@ class EvShortcutsSettingsPane extends StatefulWidget {
 
   /// Optional static groups override (used by read-only previews/tests).
   final List<EvShortcutGroup>? groups;
+  final VoidCallback? onOpenShortcutsOverlay;
 
   @override
   State<EvShortcutsSettingsPane> createState() =>
@@ -248,7 +250,32 @@ class _EvShortcutsSettingsPaneState extends State<EvShortcutsSettingsPane> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('快捷键', style: t.displayStyle(s.font(2.25))),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Text('快捷键', style: t.displayStyle(s.font(2.25))),
+                  ),
+                  if (widget.onOpenShortcutsOverlay != null ||
+                      EvScope.maybeOf(context)?.shell != null)
+                    EvButton.ghost(
+                      key: const Key('ev_settings_open_shortcuts_overlay'),
+                      small: true,
+                      label: '查看速查卡',
+                      onPressed: () {
+                        if (widget.onOpenShortcutsOverlay != null) {
+                          widget.onOpenShortcutsOverlay!();
+                          return;
+                        }
+                        final scope = EvScope.maybeOf(context);
+                        scope?.shell.showShortcuts(
+                          gamepad: scope.services.host?.gamepadConnected ?? false,
+                        );
+                      },
+                    ),
+                ],
+              ),
               SizedBox(height: s.rem(0.375)),
               Text(
                 '点击任意快捷键即可重新录制，按 Esc 取消；「上一句 / 下一句」在普通播放与学习模式均可使用。',
@@ -433,8 +460,10 @@ class _EvShortcutsSettingsPaneState extends State<EvShortcutsSettingsPane> {
 
     final Widget trailing;
     if (isRecording) {
-      trailing = Row(
-        mainAxisSize: MainAxisSize.min,
+      trailing = Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: s.rem(0.375),
+        runSpacing: s.rem(0.375),
         children: [
           Container(
             key: Key('ev_shortcut_recording_${action.name}'),
@@ -462,7 +491,6 @@ class _EvShortcutsSettingsPaneState extends State<EvShortcutsSettingsPane> {
               ),
             ),
           ),
-          SizedBox(width: s.rem(0.375)),
           EvButton.ghost(
             key: Key('ev_shortcut_clear_${action.name}'),
             small: true,
@@ -472,7 +500,6 @@ class _EvShortcutsSettingsPaneState extends State<EvShortcutsSettingsPane> {
               _stopRecording();
             },
           ),
-          SizedBox(width: s.rem(0.25)),
           EvButton.ghost(
             key: Key('ev_shortcut_cancel_${action.name}'),
             small: true,

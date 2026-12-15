@@ -103,7 +103,7 @@ enum _DesktopPadKey {
 }
 
 /// Bridges `package:gamepads` input inside the Flutter desktop app into the
-/// [LogicalKeyboardKey]s recognized by `EvTvGamepadMapper`.
+/// [LogicalKeyboardKey]s recognized by the shared focus key map.
 ///
 /// Suppresses Moonfin's upstream 3-button `GamepadNavigationScope` via
 /// [GamepadSuppressor] while running, tracks active connections and DS5/Xbox

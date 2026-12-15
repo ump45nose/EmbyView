@@ -136,6 +136,7 @@ class EvShellController extends ChangeNotifier {
   List<Widget> _rightActions = const [];
   bool? _showBackOverride;
   bool _shortcutsOpen = false;
+  bool _shortcutsStartOnGamepad = false;
   EvNoticeState? _notice;
   final Set<Object> _modalBlockTokens = <Object>{};
   final ValueNotifier<bool> _modalBlocked = ValueNotifier<bool>(false);
@@ -256,6 +257,7 @@ class EvShellController extends ChangeNotifier {
   bool get hideAvatar => _hideAvatar;
   bool get showBack => _showBackOverride ?? (canPop && current is EvWallDestination);
   bool get shortcutsOpen => _shortcutsOpen;
+  bool get shortcutsStartOnGamepad => _shortcutsStartOnGamepad;
   EvNoticeState? get notice => _notice;
   bool get hasModalBlock => _modalBlockTokens.isNotEmpty;
   Listenable get modalBlockListenable => _modalBlocked;
@@ -406,20 +408,28 @@ class EvShellController extends ChangeNotifier {
 
   // --- Global shortcuts overlay ---
 
-  void showShortcuts() {
-    if (_shortcutsOpen) return;
+  void showShortcuts({bool gamepad = false}) {
+    if (_shortcutsOpen && _shortcutsStartOnGamepad == gamepad) return;
     _shortcutsOpen = true;
+    _shortcutsStartOnGamepad = gamepad;
     notifyListeners();
   }
 
   void closeShortcuts() {
     if (!_shortcutsOpen) return;
     _shortcutsOpen = false;
+    _shortcutsStartOnGamepad = false;
     notifyListeners();
   }
 
-  void toggleShortcuts() {
-    _shortcutsOpen = !_shortcutsOpen;
+  void toggleShortcuts({bool gamepad = false}) {
+    if (_shortcutsOpen) {
+      _shortcutsOpen = false;
+      _shortcutsStartOnGamepad = false;
+    } else {
+      _shortcutsOpen = true;
+      _shortcutsStartOnGamepad = gamepad;
+    }
     notifyListeners();
   }
 

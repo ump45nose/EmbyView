@@ -283,7 +283,8 @@ class _MoonfinAppState extends State<MoonfinApp> {
                 final inEmbyViewMode = isEmbyViewAppMode(
                   path: path,
                   isMacOS: PlatformDetection.isMacOS,
-                  isEmbyTV: isEmbyViewTv,
+                  isEmbyTV: isEmbyViewAndroidTv,
+                  isWindows: PlatformDetection.isWindows,
                   isEmbyPhone: isEmbyViewPhone,
                 );
                 final hidePlayer =
@@ -316,7 +317,8 @@ class _MoonfinAppState extends State<MoonfinApp> {
                                       if (isEmbyViewAppMode(
                                         path: curPath,
                                         isMacOS: PlatformDetection.isMacOS,
-                                        isEmbyTV: isEmbyViewTv,
+                                        isEmbyTV: isEmbyViewAndroidTv,
+                                        isWindows: PlatformDetection.isWindows,
                                         isEmbyPhone: isEmbyViewPhone,
                                       )) {
                                         return const SizedBox.shrink();
@@ -361,7 +363,7 @@ class _MoonfinAppState extends State<MoonfinApp> {
                               ),
                             ),
                             TimesUpFocusGuard(child: shell),
-                            if (PlatformDetection.isTV && !isEmbyViewTv) const ScreensaverHost(),
+                            if (PlatformDetection.isTV && !isEmbyViewAndroidTv && !PlatformDetection.isWindows) const ScreensaverHost(),
                             // Last, so nothing sits above it and nothing can be
                             // reached through it while the schedule is closed.
                             const TimesUpGate(),
@@ -795,7 +797,8 @@ class _GlobalShortcutScopeState extends State<_GlobalShortcutScope>
   bool _isEmbyViewMode() => isEmbyViewAppMode(
     path: _currentRoutePath(),
     isMacOS: PlatformDetection.isMacOS,
-    isEmbyTV: isEmbyViewTv,
+    isEmbyTV: isEmbyViewAndroidTv,
+    isWindows: PlatformDetection.isWindows,
     isEmbyPhone: isEmbyViewPhone,
   );
 
@@ -1532,7 +1535,7 @@ class _ConnectivityListenerState extends ConsumerState<_ConnectivityListener>
 
     if (_wasOnline != null && _wasOnline != isOnline) {
       final path = appRouter.routerDelegate.currentConfiguration.uri.path;
-      if (!isEmbyViewAppMode(path: path, isMacOS: PlatformDetection.isMacOS, isEmbyTV: isEmbyViewTv)) {
+      if (!isEmbyViewAppMode(path: path, isMacOS: PlatformDetection.isMacOS, isEmbyTV: isEmbyViewAndroidTv, isWindows: PlatformDetection.isWindows)) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           ScaffoldMessenger.of(context).clearSnackBars();

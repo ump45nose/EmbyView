@@ -601,7 +601,7 @@ void main() {
         addTearDown(tester.view.resetDevicePixelRatio);
 
         final prefs = _FakePreferences(
-          const LocalPreferences(navigation: NavigationStyle.iconAndText),
+          const LocalPreferences(),
         );
         final accounts = _FakeAccounts(
           const AccountSnapshot(

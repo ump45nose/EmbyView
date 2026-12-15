@@ -10,7 +10,7 @@ import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 
 /// Display mode for [EvNoticeCapsule].
-enum EvNoticeKind { offline, switched }
+enum EvNoticeKind { offline, switched, exitConfirm, gamepadDisconnected }
 
 /// Immutable state driving [EvNoticeCapsule], aligned with `notice()` in
 /// `.spec/mockups/proto.js` L1584-1599.
@@ -37,8 +37,51 @@ class EvNoticeState {
        triedAddressCount = 0,
        autoTick = false;
 
+  const EvNoticeState.switchedTo({
+    required String toLabel,
+    this.serverName,
+    this.autoDismissAfter = const Duration(seconds: 8),
+  }) : kind = EvNoticeKind.switched,
+       message = '已换到 $toLabel 地址',
+       initialCountdownSeconds = 0,
+       retryIntervalSeconds = 0,
+       triedAddressCount = 0,
+       autoTick = false;
+
+  const EvNoticeState.recovered({
+    this.serverName,
+    this.autoDismissAfter = const Duration(seconds: 4),
+  }) : kind = EvNoticeKind.switched,
+       message = defaultRecoveredMessage,
+       initialCountdownSeconds = 0,
+       retryIntervalSeconds = 0,
+       triedAddressCount = 0,
+       autoTick = false;
+
+  const EvNoticeState.exitConfirm({
+    required String this.message,
+    this.autoDismissAfter,
+  }) : kind = EvNoticeKind.exitConfirm,
+       serverName = null,
+       initialCountdownSeconds = 0,
+       retryIntervalSeconds = 0,
+       triedAddressCount = 0,
+       autoTick = false;
+
+  const EvNoticeState.gamepadDisconnected({
+    String this.message = defaultGamepadDisconnectedMessage,
+    this.autoDismissAfter,
+  }) : kind = EvNoticeKind.gamepadDisconnected,
+       serverName = null,
+       initialCountdownSeconds = 0,
+       retryIntervalSeconds = 0,
+       triedAddressCount = 0,
+       autoTick = false;
+
   static const String defaultServerName = defaultFriendlyServerName;
   static const String defaultSwitchedMessage = '内网连不上，已换到 Tailscale 地址';
+  static const String defaultRecoveredMessage = '已重新连接服务器';
+  static const String defaultGamepadDisconnectedMessage = '手柄已断开 · 键盘也能操作';
 
   factory EvNoticeState.fromConnectionEvent(ConnectionNoticeEvent event) {
     switch (event.kind) {
@@ -121,20 +164,92 @@ class EvNoticeCapsule extends StatefulWidget {
   const EvNoticeCapsule({
     super.key,
     required this.notice,
+    this.visible = true,
+    this.onImageBackdrop,
+    this.onRetry,
+    this.onOpenServerSettings,
+    this.onDismiss,
+    this.onExitComplete,
+  });
+
+  final EvNoticeState notice;
+  final bool visible;
+  final bool? onImageBackdrop;
+  final VoidCallback? onRetry;
+  final VoidCallback? onOpenServerSettings;
+  final VoidCallback? onDismiss;
+  final VoidCallback? onExitComplete;
+
+  @override
+  State<EvNoticeCapsule> createState() => _EvNoticeCapsuleState();
+}
+
+/// Keeps [EvNoticeCapsule] mounted across show/hide transitions so both
+/// enter (fade + spring slide) and exit (reverse fade + slide) animate cleanly.
+class EvNoticeCapsuleHost extends StatefulWidget {
+  const EvNoticeCapsuleHost({
+    super.key,
+    required this.notice,
     this.onImageBackdrop,
     this.onRetry,
     this.onOpenServerSettings,
     this.onDismiss,
   });
 
-  final EvNoticeState notice;
+  final EvNoticeState? notice;
   final bool? onImageBackdrop;
   final VoidCallback? onRetry;
   final VoidCallback? onOpenServerSettings;
   final VoidCallback? onDismiss;
 
   @override
-  State<EvNoticeCapsule> createState() => _EvNoticeCapsuleState();
+  State<EvNoticeCapsuleHost> createState() => _EvNoticeCapsuleHostState();
+}
+
+class _EvNoticeCapsuleHostState extends State<EvNoticeCapsuleHost> {
+  EvNoticeState? _rendered;
+
+  @override
+  void initState() {
+    super.initState();
+    _rendered = widget.notice;
+  }
+
+  @override
+  void didUpdateWidget(EvNoticeCapsuleHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.notice != null) {
+      _rendered = widget.notice;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final visible = widget.notice != null;
+    if (!visible && disableAnim) {
+      _rendered = null;
+      return const SizedBox.shrink();
+    }
+    final current = _rendered;
+    if (current == null) return const SizedBox.shrink();
+    return IgnorePointer(
+      ignoring: !visible,
+      child: EvNoticeCapsule(
+        notice: current,
+        visible: visible,
+        onImageBackdrop: widget.onImageBackdrop,
+        onRetry: widget.onRetry,
+        onOpenServerSettings: widget.onOpenServerSettings,
+        onDismiss: widget.onDismiss,
+        onExitComplete: () {
+          if (mounted && widget.notice == null) {
+            setState(() => _rendered = null);
+          }
+        },
+      ),
+    );
+  }
 }
 
 class _EvNoticeCapsuleState extends State<EvNoticeCapsule>
@@ -152,12 +267,22 @@ class _EvNoticeCapsuleState extends State<EvNoticeCapsule>
     _enter = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 550),
-    )..forward();
+      reverseDuration: const Duration(milliseconds: 275),
+    );
+    _enter.addStatusListener(_handleAnimationStatus);
+    if (widget.visible) {
+      _enter.forward();
+    }
     _fade = CurvedAnimation(
       parent: _enter,
       curve: const Interval(0.0, 0.64, curve: EvCurves.soft),
+      reverseCurve: EvCurves.soft,
     );
-    _slide = CurvedAnimation(parent: _enter, curve: EvCurves.spring);
+    _slide = CurvedAnimation(
+      parent: _enter,
+      curve: EvCurves.spring,
+      reverseCurve: EvCurves.soft,
+    );
     _pulse = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1600),
@@ -165,18 +290,44 @@ class _EvNoticeCapsuleState extends State<EvNoticeCapsule>
     _configureForNotice();
   }
 
+  void _handleAnimationStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && !widget.visible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !widget.visible && _enter.status == AnimationStatus.dismissed) {
+          widget.onExitComplete?.call();
+        }
+      });
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
-      _enter.value = 1.0;
+      _enter.value = widget.visible ? 1.0 : 0.0;
     }
   }
 
   @override
   void didUpdateWidget(EvNoticeCapsule oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.notice != widget.notice) {
+    if (oldWidget.visible != widget.visible) {
+      final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      if (widget.visible) {
+        if (disableAnim) {
+          _enter.value = 1.0;
+        } else {
+          _enter.forward();
+        }
+      } else {
+        if (disableAnim) {
+          _enter.value = 0.0;
+        } else {
+          _enter.reverse();
+        }
+      }
+    }
+    if (oldWidget.notice != widget.notice || oldWidget.visible != widget.visible) {
       _configureForNotice();
     }
   }
@@ -188,6 +339,10 @@ class _EvNoticeCapsuleState extends State<EvNoticeCapsule>
     _dismissTimer = null;
 
     final notice = widget.notice;
+    if (!widget.visible) {
+      if (_pulse.isAnimating) _pulse.stop();
+      return;
+    }
     if (notice.kind == EvNoticeKind.offline) {
       _countdown = notice.initialCountdownSeconds > 0
           ? notice.initialCountdownSeconds
@@ -233,6 +388,7 @@ class _EvNoticeCapsuleState extends State<EvNoticeCapsule>
   void dispose() {
     _tickTimer?.cancel();
     _dismissTimer?.cancel();
+    _enter.removeStatusListener(_handleAnimationStatus);
     _fade.dispose();
     _slide.dispose();
     _enter.dispose();
@@ -267,6 +423,11 @@ class _EvNoticeCapsuleState extends State<EvNoticeCapsule>
     final t = EvTheme.of(context), s = EvScale.of(context);
     final notice = widget.notice;
     final isSwitched = notice.kind == EvNoticeKind.switched;
+    final isExitConfirm = notice.kind == EvNoticeKind.exitConfirm;
+    final isGamepadDisconnected =
+        notice.kind == EvNoticeKind.gamepadDisconnected;
+    final isSimpleMessage =
+        isSwitched || isExitConfirm || isGamepadDisconnected;
 
     final dotColor = isSwitched
         ? (t.isPaper && !t.onImage
@@ -275,9 +436,13 @@ class _EvNoticeCapsuleState extends State<EvNoticeCapsule>
         : (t.isPaper ? const Color(0xFFD97757) : const Color(0xFFFFB547));
 
     final dotSize = s.rem(0.5);
-    final Widget dot = isSwitched
+    final Widget? dot = isExitConfirm
+        ? null
+        : (isSwitched || isGamepadDisconnected)
         ? Container(
-            key: const Key('ev_notice_dot_ok'),
+            key: Key(
+              isSwitched ? 'ev_notice_dot_ok' : 'ev_notice_dot_gamepad_off',
+            ),
             width: dotSize,
             height: dotSize,
             decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
@@ -314,24 +479,36 @@ class _EvNoticeCapsuleState extends State<EvNoticeCapsule>
           );
 
     final padding = EdgeInsets.fromLTRB(
-      s.rem(1.125),
+      isExitConfirm ? s.rem(1.25) : s.rem(1.125),
       s.rem(0.375),
-      isSwitched ? s.rem(1.25) : s.rem(0.375),
+      isSimpleMessage ? s.rem(1.25) : s.rem(0.375),
       s.rem(0.375),
     );
 
+    final pillKey = switch (notice.kind) {
+      EvNoticeKind.switched => const Key('ev_notice_switched'),
+      EvNoticeKind.offline => const Key('ev_notice_offline'),
+      EvNoticeKind.exitConfirm => const Key('ev_notice_exit_confirm'),
+      EvNoticeKind.gamepadDisconnected =>
+        const Key('ev_notice_gamepad_disconnected'),
+    };
+
     final pill = EvGlass(
-      key: Key(isSwitched ? 'ev_notice_switched' : 'ev_notice_offline'),
+      key: pillKey,
       borderRadius: BorderRadius.circular(999),
       padding: padding,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          dot,
-          SizedBox(width: s.rem(0.75)),
-          if (isSwitched)
+          if (dot != null) ...[
+            dot,
+            SizedBox(width: s.rem(0.75)),
+          ],
+          if (isSimpleMessage)
             Text(
-              notice.displaySwitchedMessage,
+              isSwitched
+                  ? notice.displaySwitchedMessage
+                  : (notice.message ?? ''),
               key: const Key('ev_notice_message'),
               maxLines: 1,
               softWrap: false,
@@ -477,8 +654,24 @@ class _NoticePillButtonState extends State<_NoticePillButton> {
               decoration: BoxDecoration(
                 color: bg,
                 borderRadius: radius,
-                border: border != null
+                border: _focused
+                    ? Border.all(
+                        color: widget.primary && !t.isPaper
+                            ? const Color(0xFFFFFFFF)
+                            : t.focusColor,
+                        width: 2,
+                      )
+                    : border != null
                     ? Border.all(color: border, width: 1)
+                    : null,
+                boxShadow: _focused
+                    ? [
+                        BoxShadow(
+                          color: t.focusColor.withValues(alpha: 0.35),
+                          blurRadius: 10,
+                          spreadRadius: 1,
+                        ),
+                      ]
                     : null,
               ),
               child: Text(

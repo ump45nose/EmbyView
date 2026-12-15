@@ -13,10 +13,6 @@ enum ThemeMode { cinema, paper, automatic }
 /// means unset (resolved automatically by device).
 enum UiSizePreference { desk, big }
 
-/// Legacy top-bar navigation style; kept temporarily for `lib/embyview/ui/tv/`.
-@Deprecated('电视端删除 ui/tv/ 时一并删掉')
-enum NavigationStyle { icon, iconAndText, text }
-
 enum SecretKind { openAi, assrt, openSubtitles }
 
 enum SubtitleAutoMode { always, foreignOnly, off }
@@ -226,7 +222,6 @@ class LocalPreferences {
   const LocalPreferences({
     this.theme = ThemeMode.cinema,
     this.uiSize,
-    this.navigation = NavigationStyle.icon,
     this.seriesSort = ShelfSort.added,
     this.chooseUserOnStartup = true,
     this.onboardingDismissed = false,
@@ -284,8 +279,6 @@ class LocalPreferences {
 
   /// Explicit interface size override (`desk` / `big`); `null` means unset (device default).
   final UiSizePreference? uiSize;
-  @Deprecated('电视端删除 ui/tv/ 时一并删掉')
-  final NavigationStyle navigation;
   final ShelfSort seriesSort;
   final bool chooseUserOnStartup;
   final bool onboardingDismissed;
@@ -356,7 +349,6 @@ class LocalPreferences {
   LocalPreferences copyWith({
     ThemeMode? theme,
     Object? uiSize = _keepPreferenceField,
-    NavigationStyle? navigation,
     ShelfSort? seriesSort,
     bool? chooseUserOnStartup,
     bool? onboardingDismissed,
@@ -406,7 +398,6 @@ class LocalPreferences {
     uiSize: identical(uiSize, _keepPreferenceField)
         ? this.uiSize
         : uiSize as UiSizePreference?,
-    navigation: navigation ?? this.navigation,
     seriesSort: seriesSort ?? this.seriesSort,
     chooseUserOnStartup: chooseUserOnStartup ?? this.chooseUserOnStartup,
     onboardingDismissed: onboardingDismissed ?? this.onboardingDismissed,
@@ -483,7 +474,6 @@ class LocalPreferences {
       (other is LocalPreferences &&
           other.theme == theme &&
           other.uiSize == uiSize &&
-          other.navigation == navigation &&
           other.seriesSort == seriesSort &&
           other.chooseUserOnStartup == chooseUserOnStartup &&
           other.onboardingDismissed == onboardingDismissed &&
@@ -533,7 +523,6 @@ class LocalPreferences {
   int get hashCode => Object.hashAll([
     theme,
     uiSize,
-    navigation,
     seriesSort,
     chooseUserOnStartup,
     onboardingDismissed,

@@ -591,6 +591,8 @@ class _EvShellState extends State<EvShell> {
         case NavBackResult.railExpanded:
         case NavBackResult.railCollapsed:
           return true;
+        case NavBackResult.confirmExit:
+          return true; // Exit confirmation is dispatched by the composition host.
         case NavBackResult.none:
           break;
       }
@@ -958,6 +960,9 @@ class _EvShellState extends State<EvShell> {
                                     onOpenVocab: _shell.onOpenVocab,
                                     onOpenLook: _shell.onOpenLook,
                                     onManageZones: _shell.onManageZones,
+                                    onOpenShortcuts: () => _shell.showShortcuts(
+                                      gamepad: widget.services.host?.gamepadConnected ?? false,
+                                    ),
                                     onOpenSettings: _shell.onOpenSettings,
                                     onSignOut: _shell.onSignedOutToUserPicker,
                                     onDismiss: _closeMenu,
@@ -965,10 +970,10 @@ class _EvShellState extends State<EvShell> {
                                 ),
                               ),
                             ],
-                            if (widget.renderGlobalOverlays && _shell.notice != null)
+                            if (widget.renderGlobalOverlays)
                               Positioned.fill(
-                                child: EvNoticeCapsule(
-                                  notice: _shell.notice!,
+                                child: EvNoticeCapsuleHost(
+                                  notice: _shell.notice,
                                   onRetry: () {
                                     if (_shell.onRetryConnection != null || _shell.onRetryHome != null) {
                                       unawaited(_shell.triggerConnectionRetry());
@@ -987,9 +992,10 @@ class _EvShellState extends State<EvShell> {
                                   },
                                 ),
                               ),
-                            if (widget.renderGlobalOverlays && _shell.shortcutsOpen)
+                            if (widget.renderGlobalOverlays)
                               Positioned.fill(
-                                child: EvShortcutsOverlay(
+                                child: EvShortcutsOverlayHost(
+                                  open: _shell.shortcutsOpen,
                                   onClose: _shell.closeShortcuts,
                                   shortcuts: _logic!.state.preferences.shortcuts,
                                 ),
