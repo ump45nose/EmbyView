@@ -285,8 +285,10 @@ void main() {
       ? 'Set EMBY_DEV_URL / EMBY_DEV_USERNAME / EMBY_DEV_PASSWORD via secrets run --'
       : null;
 
-  const runsRoot =
-      '/Users/yuwk/Developer/AgentWorkSpace/Personal/2026-12-08-embyview-unified-ui-01/runs/stage-A4';
+  const compileReportDir = String.fromEnvironment('U5_REPORT_DIR');
+  final reportDir = compileReportDir.trim().isNotEmpty
+      ? compileReportDir.trim()
+      : (env['U5_REPORT_DIR']?.trim() ?? '');
 
   testWidgets(
     'A4-2 U5 live sfw walkthrough',
@@ -806,9 +808,20 @@ void main() {
       expect(exited, 1);
       u5Report['step11_back_hides_then_exits'] = true;
 
-      await File('$runsRoot/logs/a43-u5-report.json').writeAsString(
-        const JsonEncoder.withIndent('  ').convert(u5Report),
-      );
+      final reportJson = const JsonEncoder.withIndent('  ').convert(u5Report);
+      debugPrint('[A4_U5] report=${jsonEncode(u5Report)}');
+      if (reportDir.isNotEmpty) {
+        try {
+          final dir = Directory(reportDir);
+          if (!dir.existsSync()) dir.createSync(recursive: true);
+          await File('${dir.path}/a43-u5-report.json').writeAsString(reportJson);
+        } on FileSystemException {
+          final fallback = Directory.systemTemp.createTempSync('ev_u5_report_');
+          final file = File('${fallback.path}/a43-u5-report.json');
+          await file.writeAsString(reportJson);
+          debugPrint('[A4_U5] report_fallback=${file.path}');
+        }
+      }
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
       await u5Session.close();
