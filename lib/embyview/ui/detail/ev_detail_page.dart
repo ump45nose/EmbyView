@@ -4,13 +4,13 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/detail/detail_logic.dart';
-import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_episodes.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_hero.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_popovers.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_sections.dart';
 import 'package:moonfin/embyview/ui/detail/ev_theme_capsule.dart';
 import 'package:moonfin/embyview/ui/detail/ev_version_popover.dart';
+import 'package:moonfin/embyview/ui/downloads/ev_downloads_port.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
 export 'ev_episode_card.dart';
@@ -767,7 +767,8 @@ class _EvDetailPageState extends State<EvDetailPage> {
   Widget build(BuildContext context) {
     final logic = _logic;
     if (logic == null) return const SizedBox.shrink();
-    final downloads = DownloadsLogic.current;
+    final supportsDownloads = _scope?.services.supportsDownloads ?? true;
+    final downloads = supportsDownloads ? evCurrentDownloadsPort() : null;
     final listenable = downloads != null
         ? Listenable.merge([logic, downloads])
         : logic;
@@ -944,21 +945,10 @@ class _EvDetailPageState extends State<EvDetailPage> {
     final nextUpEp = logic.nextUpEpisode;
     final curSeasonError = state.currentSeason != null ? state.seasonErrors[state.currentSeason!.id] : null;
     final primaryTarget = logic.primaryTarget();
-    final downloads = DownloadsLogic.current;
-    final dlEntry = downloads?.statusFor(primaryTarget.itemId);
-    final dlPhase = switch (dlEntry?.status) {
-      PhoneDownloadStatus.complete => EvDownloadPhase.downloaded,
-      PhoneDownloadStatus.downloading ||
-      PhoneDownloadStatus.queued ||
-      PhoneDownloadStatus.waitingWifi => EvDownloadPhase.downloading,
-      _ => EvDownloadPhase.idle,
-    };
-    final dlSizeLabel = dlEntry != null && dlEntry.bytes > 0
-        ? (dlEntry.bytes >= 1024 * 1024 * 1024
-            ? '${(dlEntry.bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB'
-            : '${math.max(1, (dlEntry.bytes / (1024 * 1024)).round())} MB')
-        : null;
-    final showDownload = d.card.kind != MediaKind.collection;
+    final supportsDownloads = _scope?.services.supportsDownloads ?? true;
+    final downloads = supportsDownloads ? evCurrentDownloadsPort() : null;
+    final showDownload =
+        supportsDownloads && d.card.kind != MediaKind.collection;
 
     void open(MediaCard c) {
       if (c.kind == MediaKind.collection && (widget.onOpenCollection != null || _scope?.shell.onOpenCollection != null)) {
@@ -968,77 +958,88 @@ class _EvDetailPageState extends State<EvDetailPage> {
       (widget.onOpenItem ?? _scope?.shell.onOpenDetail)?.call(c.id);
     }
 
+    Widget buildDetailHero() {
+      final dlEntry = downloads?.statusFor(primaryTarget.itemId);
+      return EvDetailHero(
+        detail: d,
+        people: state.people,
+        seasonsCount: state.seasons.isNotEmpty ? state.seasons.length : d.card.childCount,
+        quality: effectiveQuality,
+        nextUpSeasonNumber: logic.nextUpSeasonNumber,
+        nextUpEpisode: nextUpEp,
+        resumeLine: logic.resumeLine,
+        hasResumeProgress: logic.hasResumeProgress,
+        subtitleChipLabel: state.subtitleSelection.chipLabel,
+        showSubtitlePicker: d.card.kind != MediaKind.collection,
+        subtitleButtonKey: _subtitleBtnKey,
+        onOpenSubtitlePicker: (rect) => _openSubtitlePopover(rect),
+        backdropCount: _backdrops.length,
+        backdropIndex: _bdIdx,
+        onSelectBackdrop: _selectBd,
+        canTrailer: _canTrailer,
+        isTrailerClip: _hasTrailer,
+        trailerLive: _trailerLive,
+        trailerShortLabel: _safeStillShortLabel(),
+        countdownSeconds: _cdSec,
+        countdownTotalSeconds: _cdTotal,
+        onToggleTrailer: () => _trailerLive ? _stopLive() : _startLive(),
+        onPlay: (_, art, origin) => _playTarget(primaryTarget, art, origin),
+        onRestart: (origin) => _playTarget(
+          PlayTarget(
+            itemId: primaryTarget.itemId,
+            startAt: Duration.zero,
+            seriesId: primaryTarget.seriesId,
+            seasonId: primaryTarget.seasonId,
+            episodeNumber: primaryTarget.episodeNumber,
+            mediaSourceId: primaryTarget.mediaSourceId,
+            queueItemIds: primaryTarget.queueItemIds,
+            preferredSubtitleStreamIndex: primaryTarget.preferredSubtitleStreamIndex,
+            preferredSubtitleOff: primaryTarget.preferredSubtitleOff,
+          ),
+          d.card.art,
+          origin,
+        ),
+        isFavorite: state.favorite,
+        isPlayed: state.played,
+        favoriteBusy: state.savingFavorite,
+        playedBusy: state.savingPlayed,
+        showDownload: showDownload,
+        downloadPhase: evDownloadPhaseFor(dlEntry),
+        downloadProgress: dlEntry?.progress ?? 0.0,
+        downloadSizeLabel: evDownloadSizeLabel(dlEntry),
+        onStartDownload: downloads != null
+            ? () => unawaited(downloads.download(primaryTarget))
+            : _scope?.shell.onOpenDownloads,
+        onDownloadingTap: _scope?.shell.onOpenDownloads,
+        onConfirmDeleteDownload: downloads != null
+            ? () => unawaited(downloads.delete(primaryTarget.itemId))
+            : null,
+        actionError: state.actionError,
+        onDismissActionError: logic.clearActionError,
+        onToggleFavorite: () => unawaited(logic.toggleFavorite()),
+        onTogglePlayed: () => unawaited(logic.togglePlayed()),
+        activeVersion: activeVer,
+        versionCount: d.versions.length,
+        versionButtonKey: _versionBtnKey,
+        onOpenVersionPicker: _toggleVersionPopover,
+        onOpenCollection: _openCollection,
+        onOpenPerson: _openPerson,
+        playFocusNode: _playFocusNode,
+        onUpToTopRight: () => _scope?.shell.onFocusTopRightSearch?.call() ?? false,
+        onLeftAtStart: () => _scope?.shell.navLogic?.expandRail(),
+      );
+    }
+
     final bodyColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        EvDetailHero(
-          detail: d,
-          people: state.people,
-          seasonsCount: state.seasons.isNotEmpty ? state.seasons.length : d.card.childCount,
-          quality: effectiveQuality,
-          nextUpSeasonNumber: logic.nextUpSeasonNumber,
-          nextUpEpisode: nextUpEp,
-          resumeLine: logic.resumeLine,
-          hasResumeProgress: logic.hasResumeProgress,
-          subtitleChipLabel: state.subtitleSelection.chipLabel,
-          showSubtitlePicker: d.card.kind != MediaKind.collection,
-          subtitleButtonKey: _subtitleBtnKey,
-          onOpenSubtitlePicker: (rect) => _openSubtitlePopover(rect),
-          backdropCount: _backdrops.length,
-          backdropIndex: _bdIdx,
-          onSelectBackdrop: _selectBd,
-          canTrailer: _canTrailer,
-          isTrailerClip: _hasTrailer,
-          trailerLive: _trailerLive,
-          trailerShortLabel: _safeStillShortLabel(),
-          countdownSeconds: _cdSec,
-          countdownTotalSeconds: _cdTotal,
-          onToggleTrailer: () => _trailerLive ? _stopLive() : _startLive(),
-          onPlay: (_, art, origin) => _playTarget(primaryTarget, art, origin),
-          onRestart: (origin) => _playTarget(
-            PlayTarget(
-              itemId: primaryTarget.itemId,
-              startAt: Duration.zero,
-              seriesId: primaryTarget.seriesId,
-              seasonId: primaryTarget.seasonId,
-              episodeNumber: primaryTarget.episodeNumber,
-              mediaSourceId: primaryTarget.mediaSourceId,
-              queueItemIds: primaryTarget.queueItemIds,
-              preferredSubtitleStreamIndex: primaryTarget.preferredSubtitleStreamIndex,
-              preferredSubtitleOff: primaryTarget.preferredSubtitleOff,
-            ),
-            d.card.art,
-            origin,
-          ),
-          isFavorite: state.favorite,
-          isPlayed: state.played,
-          favoriteBusy: state.savingFavorite,
-          playedBusy: state.savingPlayed,
-          showDownload: showDownload,
-          downloadPhase: dlPhase,
-          downloadProgress: dlEntry?.progress ?? 0.0,
-          downloadSizeLabel: dlSizeLabel,
-          onStartDownload: downloads != null
-              ? () => unawaited(downloads.download(primaryTarget))
-              : _scope?.shell.onOpenDownloads,
-          onDownloadingTap: _scope?.shell.onOpenDownloads,
-          onConfirmDeleteDownload: downloads != null
-              ? () => unawaited(downloads.delete(primaryTarget.itemId))
-              : null,
-          actionError: state.actionError,
-          onDismissActionError: logic.clearActionError,
-          onToggleFavorite: () => unawaited(logic.toggleFavorite()),
-          onTogglePlayed: () => unawaited(logic.togglePlayed()),
-          activeVersion: activeVer,
-          versionCount: d.versions.length,
-          versionButtonKey: _versionBtnKey,
-          onOpenVersionPicker: _toggleVersionPopover,
-          onOpenCollection: _openCollection,
-          onOpenPerson: _openPerson,
-          playFocusNode: _playFocusNode,
-          onUpToTopRight: () => _scope?.shell.onFocusTopRightSearch?.call() ?? false,
-          onLeftAtStart: () => _scope?.shell.navLogic?.expandRail(),
-        ),
+        if (downloads != null)
+          ListenableBuilder(
+            listenable: downloads,
+            builder: (_, _) => buildDetailHero(),
+          )
+        else
+          buildDetailHero(),
         if (d.card.kind == MediaKind.series && (state.seasons.isNotEmpty || state.loadingEpisodes))
           EvDetailEpisodesSection(
             seriesId: widget.itemId,

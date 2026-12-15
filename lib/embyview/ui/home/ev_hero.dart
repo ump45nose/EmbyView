@@ -8,6 +8,7 @@ import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/shared/playback_rules.dart';
 import 'package:moonfin/embyview/ui/components/components.dart';
 import 'package:moonfin/embyview/ui/detail/ev_theme_capsule.dart';
+import 'package:moonfin/embyview/ui/downloads/ev_downloads_port.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
 /// Full-bleed first-screen hero shared by the home page and zone pages.
@@ -489,9 +490,18 @@ class _EvHeroState extends State<EvHero> {
     final rawProgress = EvCard.resumeProgress(rec.resume);
     final progress = hasProgress ? (rawProgress ?? 0.01).clamp(0.01, 1.0) : 0.0;
     final fav = widget.isFavorite ?? (rec.card.favorite == true);
+    final scope = EvScope.maybeOf(context);
+    final supportsDownloads = scope?.services.supportsDownloads ?? true;
+    final showDownload = supportsDownloads && rec.card.kind != MediaKind.collection;
+    final dlTarget = rec.resume?.target ?? PlayTarget(itemId: rec.card.id);
+    final canDirectDownload = rec.resume?.target != null ||
+        rec.card.kind == MediaKind.movie ||
+        rec.card.kind == MediaKind.episode;
+    final dlPort = supportsDownloads ? evCurrentDownloadsPort() : null;
 
-    return Builder(
-      builder: (btnCtx) => EvMediaActions(
+    Widget buildRow(BuildContext btnCtx) {
+      final dlEntry = dlPort?.statusFor(dlTarget.itemId);
+      return EvMediaActions(
         key: const Key('ev_hero_actions'),
         progress: progress,
         playTooltip: resLine.isNotEmpty ? resLine : (hasProgress ? '继续播放' : '播放'),
@@ -499,15 +509,32 @@ class _EvHeroState extends State<EvHero> {
         playButtonKey: const Key('ev_hero_play_btn'),
         onImage: true,
         isFavorite: fav,
-        showDownload: true,
+        showDownload: showDownload,
+        downloadPhase: evDownloadPhaseFor(dlEntry),
+        downloadProgress: dlEntry?.progress ?? 0.0,
+        downloadSizeLabel: evDownloadSizeLabel(dlEntry),
         onPlay: () => _handlePlay(rec, btnCtx),
         onRestart: hasProgress ? () => _handleRestart(rec, btnCtx) : null,
         onInfo: () => _handleDetail(rec),
         onToggleFavorite: (next) => widget.onToggleFavorite?.call(rec, next),
-        onStartDownload: widget.onDownload != null ? () => widget.onDownload!(rec) : null,
+        onStartDownload: dlPort != null && canDirectDownload
+            ? () => unawaited(dlPort.download(dlTarget))
+            : (widget.onDownload != null ? () => widget.onDownload!(rec) : null),
+        onDownloadingTap: scope?.shell.onOpenDownloads,
+        onConfirmDeleteDownload: dlPort != null
+            ? () => unawaited(dlPort.delete(dlTarget.itemId))
+            : null,
         onLeftAtStart: widget.onOpenRail ??
-            () => EvScope.maybeOf(context)?.shell.navLogic?.expandRail(),
-      ),
+            () => scope?.shell.navLogic?.expandRail(),
+      );
+    }
+
+    if (dlPort == null) {
+      return Builder(builder: buildRow);
+    }
+    return ListenableBuilder(
+      listenable: dlPort,
+      builder: (btnCtx, _) => buildRow(btnCtx),
     );
   }
 
