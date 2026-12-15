@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/scheduler.dart';
@@ -13,6 +14,26 @@ import 'package:moonfin/embyview/ui/stage/immersion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
+
+/// Visual presentation modes for the screensaver:
+/// - [backdropWithLogo]: full-bleed backdrop + ClearLogo at bottom-left + clock.
+/// - [backdropTitleOnly]: full-bleed backdrop + serif/display title at bottom-left + clock.
+/// - [clockOnly]: no backdrop available — solid dark `#09090B` canvas + clock only.
+enum EvScreensaverMode { backdropWithLogo, backdropTitleOnly, clockOnly }
+
+/// Resolves which of the three screensaver visual states to display for [slide].
+EvScreensaverMode resolveEvScreensaverMode(
+  ShellSaverSlide? slide, {
+  bool logoFailed = false,
+}) {
+  if (slide == null || slide.backdropPlan.layers.isEmpty) {
+    return EvScreensaverMode.clockOnly;
+  }
+  if (slide.logo != null && !logoFailed) {
+    return EvScreensaverMode.backdropWithLogo;
+  }
+  return EvScreensaverMode.backdropTitleOnly;
+}
 
 const _kWhite = Color(0xFFFFFFFF);
 const _kClockShadow = [Shadow(offset: Offset(0, 3), blurRadius: 14, color: Color.fromRGBO(0, 0, 0, 0.52))];
@@ -45,6 +66,212 @@ const _kLogoSpotShadow = IgnorePointer(
     ),
   ),
 );
+
+/// Pure presentation layer for the screensaver, rendering the three visual states
+/// ([EvScreensaverMode.backdropWithLogo], [EvScreensaverMode.backdropTitleOnly],
+/// and [EvScreensaverMode.clockOnly]) across desktop/big-screen and Cinema/Paper.
+class EvScreensaverSurface extends StatelessWidget {
+  const EvScreensaverSurface({
+    super.key,
+    required this.slide,
+    required this.now,
+    this.kenBurns,
+    this.motionDisabled = false,
+  });
+
+  final ShellSaverSlide? slide;
+  final DateTime now;
+  final Animation<double>? kenBurns;
+  final bool motionDisabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context), scale = EvScale.of(context);
+    final time =
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    final mode = resolveEvScreensaverMode(slide);
+    final activeSlide = mode == EvScreensaverMode.clockOnly ? null : slide;
+    final captionMaxWidth = math.max(
+      0.0,
+      math.min(scale.vw(58), scale.rem(60)),
+    );
+
+    Widget titleOf(ShellSaverSlide s) => Text(
+      s.title,
+      key: const Key('ev_screensaver_title'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: theme
+          .displayStyle(scale.font(2.5), color: _kWhite, height: 1.12)
+          .copyWith(shadows: _kTitleShadow),
+    );
+
+    Widget buildBackdrop(ShellSaverSlide s) {
+      final artwork = RepaintBoundary(
+        child: SizedBox.expand(
+          child: EvArtwork(
+            plan: s.backdropPlan,
+            overrideFit: BoxFit.cover,
+            animateFade: false,
+            showFallbackTitle: false,
+          ),
+        ),
+      );
+      if (kenBurns == null || motionDisabled) return artwork;
+      return AnimatedBuilder(
+        animation: kenBurns!,
+        builder: (_, child) {
+          final t = Curves.easeInOut.transform(kenBurns!.value);
+          return Transform.scale(
+            scale: 1.04 + 0.08 * t,
+            child: FractionalTranslation(
+              translation: Offset(-0.015 + 0.03 * t, 0),
+              child: child,
+            ),
+          );
+        },
+        child: artwork,
+      );
+    }
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.none,
+      child: ColoredBox(
+        key: const Key('ev_screensaver'),
+        color: const Color(0xFF09090B),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (activeSlide != null)
+              Positioned.fill(
+                child: AnimatedSwitcher(
+                  key: const Key('ev_screensaver_switcher'),
+                  duration: motionDisabled
+                      ? Duration.zero
+                      : EvDurations.crossfade,
+                  switchInCurve: EvCurves.soft,
+                  switchOutCurve: EvCurves.soft,
+                  child: Stack(
+                    key: ValueKey('ev_saver_slide_${activeSlide.itemId}'),
+                    fit: StackFit.expand,
+                    children: [
+                      buildBackdrop(activeSlide),
+                      _kLogoSpotShadow,
+                      Positioned(
+                        key: const Key('ev_screensaver_caption'),
+                        left: scale.gutter,
+                        bottom: scale.rem(4.0),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: captionMaxWidth),
+                          child: mode == EvScreensaverMode.backdropWithLogo
+                              ? ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: scale.rem(24.0),
+                                    maxHeight: scale.rem(6.5),
+                                  ),
+                                  child: Stack(
+                                    alignment: Alignment.bottomLeft,
+                                    children: [
+                                      ExcludeSemantics(
+                                        child: IgnorePointer(
+                                          child: Transform.translate(
+                                            offset: const Offset(0, 2),
+                                            child: ImageFiltered(
+                                              imageFilter: ui.ImageFilter.blur(
+                                                sigmaX: 6,
+                                                sigmaY: 6,
+                                              ),
+                                              child: ColorFiltered(
+                                                colorFilter:
+                                                    const ColorFilter.mode(
+                                                      Color.fromRGBO(
+                                                        0,
+                                                        0,
+                                                        0,
+                                                        0.50,
+                                                      ),
+                                                      BlendMode.srcIn,
+                                                    ),
+                                                child: Image(
+                                                  image:
+                                                      activeSlide.logo!.image,
+                                                  fit: BoxFit.contain,
+                                                  alignment:
+                                                      Alignment.bottomLeft,
+                                                  filterQuality:
+                                                      FilterQuality.low,
+                                                  errorBuilder: (_, _, _) =>
+                                                      const SizedBox.shrink(),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      Image(
+                                        key: const Key('ev_screensaver_logo'),
+                                        image: activeSlide.logo!.image,
+                                        fit: BoxFit.contain,
+                                        alignment: Alignment.bottomLeft,
+                                        filterQuality: FilterQuality.medium,
+                                        errorBuilder: (_, _, _) =>
+                                            titleOf(activeSlide),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : titleOf(activeSlide),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            Positioned(
+              key: const Key('ev_screensaver_clock'),
+              right: scale.gutter,
+              top: scale.rem(3.5),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned.fill(
+                    child: ExcludeSemantics(
+                      child: IgnorePointer(
+                        child: FractionalTranslation(
+                          translation: const Offset(-0.15, 0.0),
+                          child: Transform.scale(
+                            scaleX: 1.9,
+                            scaleY: 2.2,
+                            child: _kClockVignette,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Text(
+                    time,
+                    style: theme
+                        .displayStyle(
+                          scale.font(5.5),
+                          color: _kWhite,
+                          height: 1.0,
+                        )
+                        .copyWith(
+                          fontWeight: FontWeight.w200,
+                          letterSpacing: -scale.rem(0.12),
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                          shadows: _kClockShadow,
+                        ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 class _EvScreensaverView extends StatefulWidget {
   const _EvScreensaverView({required this.logic, required this.clock, required this.cycleDuration});
@@ -94,107 +321,15 @@ class _EvScreensaverViewState extends State<_EvScreensaverView> with SingleTicke
   void dispose() { _clockTimer?.cancel(); _cycleTimer?.cancel(); _kenBurns.dispose(); super.dispose(); }
 
   @override
-  Widget build(BuildContext context) {
-    final theme = EvTheme.of(context), scale = EvScale.of(context);
-    final time = '${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}';
-    Widget titleOf(ShellSaverSlide s) => Text(
-      s.title, key: const Key('ev_screensaver_title'), maxLines: 1, overflow: TextOverflow.ellipsis,
-      style: theme.displayStyle(scale.font(2.5), color: _kWhite, height: 1.12).copyWith(shadows: _kTitleShadow),
-    );
-    return ListenableBuilder(
-      listenable: widget.logic,
-      builder: (context, _) {
-        final slide = widget.logic.state.current;
-        return ColoredBox(
-          key: const Key('ev_screensaver'), color: const Color(0xFF09090B),
-          child: Stack(fit: StackFit.expand, children: [
-            if (slide != null)
-              Positioned.fill(
-                child: AnimatedSwitcher(
-                  key: const Key('ev_screensaver_switcher'),
-                  duration: _motionDisabled ? Duration.zero : EvDurations.crossfade,
-                  switchInCurve: EvCurves.soft,
-                  switchOutCurve: EvCurves.soft,
-                  child: Stack(
-                    key: ValueKey('ev_saver_slide_${slide.itemId}'),
-                    fit: StackFit.expand,
-                    children: [
-                      AnimatedBuilder(
-                        animation: _kenBurns,
-                        builder: (_, child) {
-                          final t = _motionDisabled ? 0.0 : Curves.easeInOut.transform(_kenBurns.value);
-                          return Transform.scale(scale: 1.04 + 0.08 * t, child: FractionalTranslation(translation: Offset(-0.015 + 0.03 * t, 0), child: child));
-                        },
-                        child: RepaintBoundary(child: SizedBox.expand(child: EvArtwork(plan: slide.backdropPlan, overrideFit: BoxFit.cover, animateFade: false, showFallbackTitle: false))),
-                      ),
-                      _kLogoSpotShadow,
-                      Positioned(
-                        key: const Key('ev_screensaver_caption'), left: scale.gutter, bottom: scale.rem(6.0),
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: scale.vw(58).clamp(320.0, 960.0)),
-                          child: slide.logo != null
-                              ? ConstrainedBox(
-                                  constraints: BoxConstraints(maxWidth: scale.rem(23.75), maxHeight: scale.rem(6.5)),
-                                  child: Stack(
-                                    alignment: Alignment.bottomLeft,
-                                    children: [
-                                      ExcludeSemantics(
-                                        child: IgnorePointer(
-                                          child: Transform.translate(
-                                            offset: const Offset(0, 2),
-                                            child: ImageFiltered(
-                                              imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                                              child: ColorFiltered(
-                                                colorFilter: const ColorFilter.mode(Color.fromRGBO(0, 0, 0, 0.50), BlendMode.srcIn),
-                                                child: Image(image: slide.logo!.image, fit: BoxFit.contain, alignment: Alignment.bottomLeft, filterQuality: FilterQuality.low, errorBuilder: (_, _, _) => const SizedBox.shrink()),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      Image(key: const Key('ev_screensaver_logo'), image: slide.logo!.image, fit: BoxFit.contain, alignment: Alignment.bottomLeft, filterQuality: FilterQuality.medium, errorBuilder: (_, _, _) => titleOf(slide)),
-                                    ],
-                                  ),
-                                )
-                              : titleOf(slide),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            Positioned(
-              key: const Key('ev_screensaver_clock'), right: scale.gutter, top: scale.rem(3.5),
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Positioned.fill(
-                    child: ExcludeSemantics(
-                      child: IgnorePointer(
-                        child: FractionalTranslation(
-                          translation: const Offset(-0.15, 0.0),
-                          child: Transform.scale(scaleX: 1.9, scaleY: 2.2, child: _kClockVignette),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Text(
-                    time,
-                    style: theme.displayStyle(scale.font(5.5), color: _kWhite, height: 1.0).copyWith(
-                      fontWeight: FontWeight.w200,
-                      letterSpacing: -scale.rem(0.12),
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                      shadows: _kClockShadow,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ]),
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.logic,
+    builder: (_, _) => EvScreensaverSurface(
+      slide: widget.logic.state.current,
+      now: _now,
+      kenBurns: _kenBurns,
+      motionDisabled: _motionDisabled,
+    ),
+  );
 }
 
 /// Top-level Mac screensaver host: reports mouse/key activity, syncs [IdleBlock.modal],
