@@ -608,23 +608,23 @@ void main() {
           );
           await _settle(tester, 550);
 
-          // Press Esc to start 500ms closing animation; test at ~120ms mid-flight.
+          // Press Esc to start 500ms closing animation; test mid-flight without
+          // exhausting the real-host 500ms wall-clock budget on extra sleeps.
           await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 120));
+          await tester.pump(const Duration(milliseconds: 40));
           expect(find.byKey(const Key('ev_quicklook_overlay')), findsOneWidget);
 
           // Mid-close ← must NOT expand side rail.
           await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
           await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
-          await tester.pump(const Duration(milliseconds: 50));
+          await tester.pump();
           expect(nav.state.railMode, isNot(NavRailMode.expanded));
 
           // Mid-close directional + LB/RB must NOT switch zone.
           await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
           await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
           await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
-          await tester.pump(const Duration(milliseconds: 50));
+          await tester.pump();
           expect(shell.current, isA<EvWallDestination>());
           expect(
             ((shell.current as EvWallDestination).query.scope as ZoneWallScope)
@@ -633,8 +633,9 @@ void main() {
           );
 
           // Mid-close Esc must be swallowed (must NOT pop wall back to zone).
+          expect(find.byKey(const Key('ev_quicklook_overlay')), findsOneWidget);
           await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-          await tester.pump(const Duration(milliseconds: 50));
+          await tester.pump();
           expect(shell.current, isA<EvWallDestination>());
           expect(
             ((shell.current as EvWallDestination).query.scope as ZoneWallScope)
