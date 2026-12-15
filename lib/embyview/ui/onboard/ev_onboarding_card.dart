@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/settings/media_folder_display.dart';
 import 'package:moonfin/embyview/subtitles/ai/local_subtitle_asr.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/shell/ev_avatar_menu.dart';
@@ -24,6 +25,7 @@ class EvOnboardingSnapshot {
   const EvOnboardingSnapshot({
     this.folderAuthorized = false,
     this.folderPath,
+    this.mediaFolder,
     this.asrStatus,
     this.userName,
   });
@@ -32,12 +34,14 @@ class EvOnboardingSnapshot {
   const EvOnboardingSnapshot.demoInitial({this.userName = 'sfw'})
     : folderAuthorized = false,
       folderPath = null,
+      mediaFolder = null,
       asrStatus = null;
 
   /// `onboard:busy` state: NAS folder authorized + Whisper model at 38% (218 / 574 MB).
   const EvOnboardingSnapshot.demoBusy({this.userName = 'sfw'})
     : folderAuthorized = true,
       folderPath = '/Volumes/Media',
+      mediaFolder = null,
       asrStatus = const AsrModelStatus(
         state: AsrModelState.downloading,
         receivedBytes: 218 * _kBytesPerMb,
@@ -46,6 +50,7 @@ class EvOnboardingSnapshot {
 
   final bool folderAuthorized;
   final String? folderPath;
+  final MediaFolderStatus? mediaFolder;
   final AsrModelStatus? asrStatus;
   final String? userName;
 }
@@ -64,6 +69,7 @@ class EvOnboardingCard extends StatefulWidget {
     this.asr,
     this.demoOverride,
     this.onOpenAiSettings,
+    this.onOpenSubsSettings,
     this.onDismissed,
   });
 
@@ -72,6 +78,7 @@ class EvOnboardingCard extends StatefulWidget {
   final LocalSubtitleAsr? asr;
   final EvOnboardingSnapshot? demoOverride;
   final VoidCallback? onOpenAiSettings;
+  final VoidCallback? onOpenSubsSettings;
   final VoidCallback? onDismissed;
 
   @override
@@ -215,7 +222,10 @@ class _EvOnboardingCardState extends State<EvOnboardingCard> {
     }
   }
 
-  Future<void> _dismiss({bool openAiSettings = false}) async {
+  Future<void> _dismiss({
+    bool openAiSettings = false,
+    bool openSubsSettings = false,
+  }) async {
     if (_dismissing) return;
     _dismissing = true;
     final prefs = widget.preferences;
@@ -230,22 +240,30 @@ class _EvOnboardingCardState extends State<EvOnboardingCard> {
     widget.onDismissed?.call();
     if (openAiSettings) {
       widget.onOpenAiSettings?.call();
+    } else if (openSubsSettings) {
+      widget.onOpenSubsSettings?.call();
     }
   }
 
-  bool get _folderAuthorized {
-    if (_isDemoOnly && widget.preferences == null) return _demoFolderAuthorized;
-    return _prefs?.mediaFolder.state == MediaFolderState.authorized;
-  }
-
-  String get _folderDisplayPath {
+  MediaFolderDisplay get _folderDisplay {
+    final overrideStatus = widget.demoOverride?.mediaFolder;
+    if (overrideStatus != null) {
+      return MediaFolderDisplay.fromStatus(overrideStatus);
+    }
     if (_isDemoOnly && widget.preferences == null) {
-      return _demoFolderPath?.isNotEmpty == true
-          ? _demoFolderPath!
-          : '/Volumes/Media';
+      return MediaFolderDisplay.fromStatus(
+        MediaFolderStatus(
+          state: _demoFolderAuthorized
+              ? MediaFolderState.authorized
+              : MediaFolderState.unconfigured,
+          localRoot: _demoFolderPath,
+        ),
+      );
     }
-    final local = _prefs?.mediaFolder.localRoot?.trim();
-    return (local != null && local.isNotEmpty) ? local : '/Volumes/Media';
+    return MediaFolderDisplay.fromStatus(
+      _prefs?.mediaFolder ??
+          const MediaFolderStatus(state: MediaFolderState.unconfigured),
+    );
   }
 
   AsrModelStatus? get _effectiveAsrStatus =>
@@ -416,19 +434,23 @@ class _EvOnboardingCardState extends State<EvOnboardingCard> {
                   color: t.ink,
                 ),
               ),
-              subtitle: 'AI 字幕和下载的字幕写到片子同目录，电视、手机上的 Emby 也能用。需要允许访问 NAS 的媒体文件夹。',
-              trailing: _folderAuthorized
+              subtitle: _folderDisplay.onboardingSubtitle,
+              trailing: _folderDisplay.configured
                   ? _DoneStatus(
                       key: const Key('ev_onboard_folder_done'),
-                      label: _folderDisplayPath,
+                      label: _folderDisplay.onboardingLabel,
                     )
                   : EvButton.ghost(
                       key: const Key('ev_onboard_folder_btn'),
                       small: true,
-                      label: _folderBusy ? '授权中…' : '选择文件夹…',
+                      label: _folderBusy
+                          ? '授权中…'
+                          : _folderDisplay.onboardingActionLabel,
                       onPressed: _folderBusy
                           ? null
-                          : () => unawaited(_handleSelectFolder()),
+                          : _folderDisplay.usesLocalFolderPicker
+                          ? () => unawaited(_handleSelectFolder())
+                          : () => unawaited(_dismiss(openSubsSettings: true)),
                     ),
             ),
             SizedBox(height: 1, child: ColoredBox(color: t.line)),
@@ -657,9 +679,14 @@ class _DoneStatus extends StatelessWidget {
           ),
         ),
         SizedBox(width: s.rem(0.5)),
-        Text(
-          label,
-          style: t.bodyStyle(s.font(0.9375), color: t.ink2),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: s.rem(s.isBig ? 14.0 : 18.0)),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: t.bodyStyle(s.font(0.9375), color: t.ink2),
+          ),
         ),
       ],
     );

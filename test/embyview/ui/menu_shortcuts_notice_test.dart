@@ -880,8 +880,10 @@ void main() {
         expect(find.byKey(const Key('ev_notice_switched')), findsOneWidget);
         expect(find.text('内网连不上，已换到 Tailscale 地址'), findsOneWidget);
 
-        // After 8 seconds it dismisses automatically
+        // After 8 seconds it dismisses automatically (plus 275ms exit fade)
         await tester.pump(const Duration(seconds: 8));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
         await tester.pump();
         expect(find.byKey(const Key('ev_notice_switched')), findsNothing);
 
@@ -891,6 +893,8 @@ void main() {
         expect(find.byKey(const Key('ev_notice_offline')), findsOneWidget);
 
         env.accounts.emitNotice(const ConnectionNoticeEvent.recovered());
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
         await tester.pump();
         expect(find.byKey(const Key('ev_notice_offline')), findsNothing);
       });
@@ -1128,6 +1132,8 @@ void main() {
       expect(find.byKey(const Key('ev_notice_offline')), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('ev_notice_server_settings')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pump();
 
       expect(serverSettingsOpened, 1);

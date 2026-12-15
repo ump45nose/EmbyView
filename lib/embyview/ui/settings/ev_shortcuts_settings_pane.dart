@@ -254,7 +254,9 @@ class _EvShortcutsSettingsPaneState extends State<EvShortcutsSettingsPane> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Text('快捷键', style: t.displayStyle(s.font(2.25))),
+                  Expanded(
+                    child: Text('快捷键', style: t.displayStyle(s.font(2.25))),
+                  ),
                   if (widget.onOpenShortcutsOverlay != null ||
                       EvScope.maybeOf(context)?.shell != null)
                     EvButton.ghost(
@@ -458,8 +460,10 @@ class _EvShortcutsSettingsPaneState extends State<EvShortcutsSettingsPane> {
 
     final Widget trailing;
     if (isRecording) {
-      trailing = Row(
-        mainAxisSize: MainAxisSize.min,
+      trailing = Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: s.rem(0.375),
+        runSpacing: s.rem(0.375),
         children: [
           Container(
             key: Key('ev_shortcut_recording_${action.name}'),
@@ -487,7 +491,6 @@ class _EvShortcutsSettingsPaneState extends State<EvShortcutsSettingsPane> {
               ),
             ),
           ),
-          SizedBox(width: s.rem(0.375)),
           EvButton.ghost(
             key: Key('ev_shortcut_clear_${action.name}'),
             small: true,
@@ -497,7 +500,6 @@ class _EvShortcutsSettingsPaneState extends State<EvShortcutsSettingsPane> {
               _stopRecording();
             },
           ),
-          SizedBox(width: s.rem(0.25)),
           EvButton.ghost(
             key: Key('ev_shortcut_cancel_${action.name}'),
             small: true,
