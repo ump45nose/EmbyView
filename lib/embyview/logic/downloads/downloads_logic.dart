@@ -57,6 +57,7 @@ class PhoneDownloadedEntry {
     this.deleteAt,
     this.subtitleNotice,
     this.pendingSync = false,
+    this.watched = false,
     this.position = Duration.zero,
   });
   final String itemId, title;
@@ -81,6 +82,7 @@ class PhoneDownloadedEntry {
   final DateTime? recordedAt;
   final DateTime? deleteAt;
   final bool pendingSync;
+  final bool watched;
   final Duration position;
 }
 
@@ -184,6 +186,37 @@ class DownloadsLogic extends ChangeNotifier
   bool get offline => _kind == PhoneNetworkKind.offline;
   int get pendingSyncCount =>
       completed.expand((g) => g.entries).where((e) => e.pendingSync).length;
+  bool get hasActiveTransfer => active.any(
+        (e) =>
+            e.status == PhoneDownloadStatus.downloading ||
+            e.status == PhoneDownloadStatus.queued ||
+            e.status == PhoneDownloadStatus.waitingWifi,
+      );
+  double get activeProgress {
+    final running = active
+        .where((e) => e.status == PhoneDownloadStatus.downloading)
+        .toList(growable: false);
+    if (running.isEmpty) return 0.0;
+    var sumTotal = 0;
+    var sumWeighted = 0.0;
+    for (final e in running) {
+      if (e.totalBytes > 0) {
+        sumTotal += e.totalBytes;
+        sumWeighted += e.totalBytes * e.progress.clamp(0.0, 1.0);
+      }
+    }
+    if (sumTotal > 0) return (sumWeighted / sumTotal).clamp(0.0, 1.0);
+    final avg =
+        running.fold<double>(0.0, (s, e) => s + e.progress.clamp(0.0, 1.0)) /
+        running.length;
+    return avg.clamp(0.0, 1.0);
+  }
+
+  int get watchedBytes => completed
+      .expand((g) => g.entries)
+      .where((e) => e.watched && !e.pendingSync)
+      .fold<int>(0, (sum, e) => sum + e.bytes);
+  bool get hasWatchedToClear => watchedBytes > 0;
   int get limitMb => prefs.get(UserPreferences.downloadStorageLimitMb);
   int get limitBytes => limitMb * 1024 * 1024;
   int get removeWatchedHours =>
@@ -373,6 +406,7 @@ class DownloadsLogic extends ChangeNotifier
           deleteAt: _deleteAt(row),
           subtitleNotice: raw[evDownloadSubtitleNoticeKey] as String?,
           pendingSync: !row.progressSynced,
+          watched: AggregatedItem.fromOffline(row).isPlayed,
           position: Duration(microseconds: row.playbackPositionTicks ~/ 10),
         );
         (status == PhoneDownloadStatus.complete ? done : running).add(entry);

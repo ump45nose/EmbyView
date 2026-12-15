@@ -27,6 +27,8 @@ class EvSideRail extends StatefulWidget {
     required this.navLogic,
     this.currentProfile,
     this.hidden = false,
+    this.showDownloads = true,
+    this.downloadProgress = 0.0,
     this.awakeSignal,
     this.onSelectRow,
     this.onOpenAllZone,
@@ -39,6 +41,8 @@ class EvSideRail extends StatefulWidget {
   final NavLogic navLogic;
   final AccountProfile? currentProfile;
   final bool hidden;
+  final bool showDownloads;
+  final double downloadProgress;
 
   /// Optional listenable incremented by the shell on scroll / directional keys /
   /// pointer near left edge to wake the quiet rail for 2 seconds.
@@ -296,24 +300,33 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
 
     _hoverOpened = false;
     final rows = state.rows;
+    final visibleIndices = <int>[
+      for (var i = 0; i < rows.length; i++)
+        if (widget.showDownloads || rows[i].kind != NavRowKind.downloads) i,
+    ];
     final zoneId = state.genreZoneId;
     final zone = _zoneById(state, zoneId);
     final genres = zoneId != null ? _visibleGenresFor(state, zoneId) : const <NamedRef>[];
 
     if (state.focusArea == NavFocusArea.rail) {
       if (activate && event is KeyDownEvent) {
-        _activateRailRow(state, rows[state.focusedRow]);
+        final curRow = rows[state.focusedRow];
+        if (widget.showDownloads || curRow.kind != NavRowKind.downloads) {
+          _activateRailRow(state, curRow);
+        }
         return KeyEventResult.handled;
       }
       switch (dir) {
         case TraversalDirection.up:
-          if (state.focusedRow > 0) {
-            widget.navLogic.focusRailRow(state.focusedRow - 1);
+          final prev = visibleIndices.where((i) => i < state.focusedRow).lastOrNull;
+          if (prev != null) {
+            widget.navLogic.focusRailRow(prev);
           }
           return KeyEventResult.handled;
         case TraversalDirection.down:
-          if (state.focusedRow + 1 < rows.length) {
-            widget.navLogic.focusRailRow(state.focusedRow + 1);
+          final next = visibleIndices.where((i) => i > state.focusedRow).firstOrNull;
+          if (next != null) {
+            widget.navLogic.focusRailRow(next);
           }
           return KeyEventResult.handled;
         case TraversalDirection.right:
@@ -410,6 +423,10 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
     final expanded = mode == NavRailMode.expanded;
     final tucked = mode == NavRailMode.dots;
     final rows = state.rows;
+    final visibleEntries = <(int, NavRailRow)>[
+      for (var i = 0; i < rows.length; i++)
+        if (widget.showDownloads || rows[i].kind != NavRowKind.downloads) (i, rows[i]),
+    ];
     final activeRow = state.activeRow;
     final zoneId = state.genreZoneId;
     final focusedZone = _zoneById(state, zoneId);
@@ -430,15 +447,20 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
         final rowUnit = scale.isBig ? 2.45 : 2.75;
         final rowGapUnit = scale.isBig ? 0.125 : 0.25;
         final groupGapUnit = scale.isBig ? 0.375 : 0.625;
-        final n = rows.length;
-        final dlIndex = rows.indexWhere((r) => r.kind == NavRowKind.downloads);
+        final n = visibleEntries.length;
+        final focusedVisiblePos = math.max(
+          0,
+          visibleEntries.indexWhere((e) => e.$1 == state.focusedRow),
+        );
+        final dlIndex = visibleEntries.indexWhere((e) => e.$2.kind == NavRowKind.downloads);
         final meIndex = n - 1;
-        final expandedC1H = (1.0 + n * rowUnit + (n - 1) * rowGapUnit + 2 * (groupGapUnit - rowGapUnit)) * scale.remSize;
+        final gapGroups = (dlIndex >= 0 ? 1 : 0) + (meIndex >= 0 ? 1 : 0);
+        final expandedC1H = (1.0 + n * rowUnit + (n - 1) * rowGapUnit + gapGroups * (groupGapUnit - rowGapUnit)) * scale.remSize;
         final top0 = math.max(scale.rem(0.5), (viewportH - expandedC1H) / 2.0);
         final rowOff = (0.5 +
-                state.focusedRow * (rowUnit + rowGapUnit) +
-                (state.focusedRow >= dlIndex && dlIndex >= 0 ? (groupGapUnit - rowGapUnit) : 0.0) +
-                (state.focusedRow >= meIndex ? (groupGapUnit - rowGapUnit) : 0.0) -
+                focusedVisiblePos * (rowUnit + rowGapUnit) +
+                (focusedVisiblePos >= dlIndex && dlIndex >= 0 ? (groupGapUnit - rowGapUnit) : 0.0) +
+                (focusedVisiblePos >= meIndex && meIndex >= 0 ? (groupGapUnit - rowGapUnit) : 0.0) -
                 0.5) *
             scale.remSize;
         final panelMaxH = math.max(scale.rem(8.0), viewportH - scale.rem(1.5));
@@ -457,7 +479,7 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
           theme: theme,
           scale: scale,
           state: state,
-          rows: rows,
+          visibleEntries: visibleEntries,
           activeRow: activeRow,
           expanded: expanded,
           tucked: tucked,
@@ -589,7 +611,7 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
     required EvTheme theme,
     required EvScale scale,
     required NavState state,
-    required List<NavRailRow> rows,
+    required List<(int, NavRailRow)> visibleEntries,
     required NavRailRow activeRow,
     required bool expanded,
     required bool tucked,
@@ -652,10 +674,10 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    for (var i = 0; i < rows.length; i++)
+                    for (final (origIndex, row) in visibleEntries)
                       _buildRailRow(
-                        index: i,
-                        row: rows[i],
+                        index: origIndex,
+                        row: row,
                         state: state,
                         activeRow: activeRow,
                         expanded: expanded,
@@ -746,6 +768,35 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
       leading = EvAvatarButton(
         profile: widget.currentProfile,
         size: scale.rem(1.875),
+      );
+    } else if (row.kind == NavRowKind.downloads && state.downloading) {
+      final ringSz = scale.rem(1.875);
+      leading = SizedBox(
+        width: ringSz,
+        height: ringSz,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Positioned.fill(
+              child: CustomPaint(
+                key: const Key('ev_rail_downloads_ring'),
+                painter: _RailDownloadProgressPainter(
+                  progress: widget.downloadProgress.clamp(0.0, 1.0),
+                  trackColor: isFocused
+                      ? fg.withValues(alpha: 0.25)
+                      : theme.fill3,
+                  arcColor: isFocused ? fg : okColor,
+                ),
+              ),
+            ),
+            EvIcon(
+              iconData!,
+              size: scale.rem(1.05),
+              color: fg,
+              active: isCur,
+            ),
+          ],
+        ),
       );
     } else {
       // Paper theme: only the current active item's icon has terracotta fill.
@@ -1019,4 +1070,50 @@ class _SpinRingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_SpinRingPainter old) => old.color != color;
+}
+
+class _RailDownloadProgressPainter extends CustomPainter {
+  const _RailDownloadProgressPainter({
+    required this.progress,
+    required this.trackColor,
+    required this.arcColor,
+  });
+
+  final double progress;
+  final Color trackColor;
+  final Color arcColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final strokeW = math.max(1.75, size.shortestSide * 0.065);
+    final radius = (size.shortestSide - strokeW) / 2;
+    if (radius <= 0) return;
+
+    final track = Paint()
+      ..color = trackColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeW;
+    canvas.drawCircle(center, radius, track);
+
+    final sweep = math.pi * 2 * (progress <= 0 ? 0.08 : progress.clamp(0.0, 1.0));
+    final arc = Paint()
+      ..color = arcColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeW
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -math.pi / 2,
+      sweep,
+      false,
+      arc,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_RailDownloadProgressPainter old) =>
+      old.progress != progress ||
+      old.trackColor != trackColor ||
+      old.arcColor != arcColor;
 }

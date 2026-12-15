@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/shell/nav_logic.dart';
 import 'package:moonfin/embyview/logic/shell/shell_logic.dart';
+import 'package:moonfin/embyview/ui/downloads/ev_downloads_port.dart';
 import 'package:moonfin/embyview/ui/focus/ev_focus_fence.dart';
 import 'package:moonfin/embyview/ui/focus/ev_focus_keys.dart';
 import 'package:moonfin/embyview/ui/focus/ev_focus_modality.dart';
@@ -873,9 +874,16 @@ class _EvShellState extends State<EvShell> {
                               child: ExcludeFocus(
                                 excluding: _avatarMenuOpen || railExpanded,
                                 child: ListenableBuilder(
-                                  listenable: Listenable.merge([_shell, _stage, _logic!]),
+                                  listenable: Listenable.merge([
+                                    _shell,
+                                    _stage,
+                                    _logic!,
+                                    if (evCurrentDownloadsPort() != null)
+                                      evCurrentDownloadsPort()!,
+                                  ]),
                                   builder: (context, _) {
                                     final state = _logic!.state;
+                                    final dlPort = evCurrentDownloadsPort();
                                     return EvTopBar(
                                       scrolled: _shell.scrolled, topFade: _shell.topFade,
                                       onImageBackdrop: _stage.mode != EvStageMode.ambient,
@@ -883,7 +891,9 @@ class _EvShellState extends State<EvShell> {
                                       titlePlate: _shell.titlePlate,
                                       rightActions: _shell.rightActions,
                                       hideAvatar: _shell.hideAvatar,
-                                      downloading: _nav?.state.downloading ?? false,
+                                      showDownloads: widget.services.supportsDownloads,
+                                      downloading: dlPort?.hasActiveTransfer ?? (_nav?.state.downloading ?? false),
+                                      downloadProgress: dlPort?.activeProgress ?? 0.0,
                                       currentProfile: state.account.current, avatarMenuOpen: _avatarMenuOpen,
                                       enableWindowDrag: widget.configureWindow,
                                       windowDragBuilder: widget.configureWindow ? widget.windowDragBuilder : null,
@@ -899,16 +909,27 @@ class _EvShellState extends State<EvShell> {
                             ),
                             if (widget.renderRail && _nav != null) ...[
                               Positioned.fill(
-                                child: EvSideRail(
-                                  navLogic: _nav!,
-                                  currentProfile: _logic!.state.account.current,
-                                  awakeSignal: _railWake,
-                                  onSelectRow: _handleRailSelectRow,
-                                  onOpenAllZone: _handleRailOpenAllZone,
-                                  onOpenGenre: _handleRailOpenGenre,
-                                  onShuffleZone: (z) => unawaited(_handleRailShuffleZone(z)),
-                                  onOpenAvatarMenu: _toggleMenu,
-                                  onRailCollapsed: _restoreShellFocus,
+                                child: ListenableBuilder(
+                                  listenable: Listenable.merge([
+                                    if (evCurrentDownloadsPort() != null)
+                                      evCurrentDownloadsPort()!,
+                                  ]),
+                                  builder: (_, _) {
+                                    final dlPort = evCurrentDownloadsPort();
+                                    return EvSideRail(
+                                      navLogic: _nav!,
+                                      currentProfile: _logic!.state.account.current,
+                                      showDownloads: widget.services.supportsDownloads,
+                                      downloadProgress: dlPort?.activeProgress ?? 0.0,
+                                      awakeSignal: _railWake,
+                                      onSelectRow: _handleRailSelectRow,
+                                      onOpenAllZone: _handleRailOpenAllZone,
+                                      onOpenGenre: _handleRailOpenGenre,
+                                      onShuffleZone: (z) => unawaited(_handleRailShuffleZone(z)),
+                                      onOpenAvatarMenu: _toggleMenu,
+                                      onRailCollapsed: _restoreShellFocus,
+                                    );
+                                  },
                                 ),
                               ),
                               Positioned.fill(

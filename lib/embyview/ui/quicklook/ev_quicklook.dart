@@ -4,10 +4,10 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
-import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
 import 'package:moonfin/embyview/logic/quicklook/quicklook_logic.dart';
 import 'package:moonfin/embyview/logic/shared/media_spec_badges.dart';
 import 'package:moonfin/embyview/logic/shared/playback_rules.dart' as playback_rules;
+import 'package:moonfin/embyview/ui/downloads/ev_downloads_port.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
 /// Target payload opened inside [EvQuickLookHost].
@@ -735,39 +735,44 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
     final playProgress = hasResume ? (EvCard.resumeProgress(target.resume) ?? 0.0) : 0.0;
     final resLine = playback_rules.resumeCaption(target.resume);
     final isFavorite = _favoriteOverride ?? (target.card.favorite == true);
-    final downloads = DownloadsLogic.current;
+    final supportsDownloads = _scope?.services.supportsDownloads ?? true;
+    final downloads = supportsDownloads ? evCurrentDownloadsPort() : null;
     final dlTarget = target.resume?.target ?? PlayTarget(itemId: target.card.id);
-    final dlEntry = downloads?.statusFor(dlTarget.itemId);
-    final dlPhase = switch (dlEntry?.status) {
-      PhoneDownloadStatus.complete => EvDownloadPhase.downloaded,
-      PhoneDownloadStatus.downloading ||
-      PhoneDownloadStatus.queued ||
-      PhoneDownloadStatus.waitingWifi => EvDownloadPhase.downloading,
-      _ => EvDownloadPhase.idle,
-    };
+    final showDownload =
+        supportsDownloads && target.card.kind != MediaKind.collection;
 
-    return EvMediaActions(
-      key: const Key('ev_quicklook_actions'),
-      playButtonKey: const Key('ev_quicklook_play_btn'),
-      playFocusNode: _playFocusNode,
-      progress: playProgress,
-      playTooltip: resLine.isNotEmpty ? resLine : '播放',
-      onPlay: _playCurrent,
-      onRestart: _restartCurrent,
-      onInfo: _openDetail,
-      isFavorite: isFavorite,
-      onToggleFavorite: (next) => setState(() => _favoriteOverride = next),
-      showDownload: target.card.kind != MediaKind.collection,
-      downloadPhase: dlPhase,
-      downloadProgress: dlEntry?.progress ?? 0.0,
-      onStartDownload: downloads != null
-          ? () => unawaited(downloads.download(dlTarget))
-          : _openDetail,
-      onDownloadingTap: _scope?.shell.onOpenDownloads ?? _openDetail,
-      onConfirmDeleteDownload: downloads != null
-          ? () => unawaited(downloads.delete(dlTarget.itemId))
-          : null,
-      onImage: false,
+    Widget buildRow() {
+      final dlEntry = downloads?.statusFor(dlTarget.itemId);
+      return EvMediaActions(
+        key: const Key('ev_quicklook_actions'),
+        playButtonKey: const Key('ev_quicklook_play_btn'),
+        playFocusNode: _playFocusNode,
+        progress: playProgress,
+        playTooltip: resLine.isNotEmpty ? resLine : '播放',
+        onPlay: _playCurrent,
+        onRestart: _restartCurrent,
+        onInfo: _openDetail,
+        isFavorite: isFavorite,
+        onToggleFavorite: (next) => setState(() => _favoriteOverride = next),
+        showDownload: showDownload,
+        downloadPhase: evDownloadPhaseFor(dlEntry),
+        downloadProgress: dlEntry?.progress ?? 0.0,
+        downloadSizeLabel: evDownloadSizeLabel(dlEntry),
+        onStartDownload: downloads != null
+            ? () => unawaited(downloads.download(dlTarget))
+            : _openDetail,
+        onDownloadingTap: _scope?.shell.onOpenDownloads ?? _openDetail,
+        onConfirmDeleteDownload: downloads != null
+            ? () => unawaited(downloads.delete(dlTarget.itemId))
+            : null,
+        onImage: false,
+      );
+    }
+
+    if (downloads == null) return buildRow();
+    return ListenableBuilder(
+      listenable: downloads,
+      builder: (_, _) => buildRow(),
     );
   }
 }
