@@ -11,6 +11,11 @@ import '../contracts/playback.dart';
 import '../contracts/common.dart';
 import '../contracts/internal/playback_kernel.dart';
 
+bool get _usesTvVideoSurface =>
+    PlatformDetection.isAndroid &&
+    PlatformDetection.isTV &&
+    !PlatformDetection.canUsePhoneLayout;
+
 /// Android port. All native facts come through the backend's one event stream;
 /// neither this port nor the TV page creates a second player or event channel.
 class Media3NativePlayback implements EmbyViewNativePlayback {
@@ -29,6 +34,7 @@ class Media3NativePlayback implements EmbyViewNativePlayback {
     frameRate: FrameRateSnapshot(),
   );
   int _revision = 0;
+  final Key _tvSurfaceKey = UniqueKey();
 
   @override
   NativePlaybackSnapshot get snapshot => _snapshot;
@@ -201,7 +207,14 @@ class Media3NativePlayback implements EmbyViewNativePlayback {
 
   @override
   Widget videoSurface({Key? key, required VideoZoomMode zoomMode}) =>
-      _Media3Surface(key: key, backend: backend, zoomMode: zoomMode);
+      _Media3Surface(
+        // The TV host owns the prepared player. A generation key can arrive
+        // after setSource; remounting here disposes that player and its media.
+        // Media3 already refreshes its decoder/surface when the source changes.
+        key: _usesTvVideoSurface ? _tvSurfaceKey : key,
+        backend: backend,
+        zoomMode: zoomMode,
+      );
   @override
   Stream<Map<String, dynamic>> get remoteCommands => const Stream.empty();
   @override
@@ -287,8 +300,7 @@ class _Media3SurfaceState extends State<_Media3Surface> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      PlatformDetection.isAndroid && PlatformDetection.isTV && !PlatformDetection.canUsePhoneLayout
-          ? Media3TvVideoView(onAttached: _zoom)
-          : Media3VideoView(role: 'main', onPlatformViewCreated: (_) => _zoom());
+  Widget build(BuildContext context) => _usesTvVideoSurface
+      ? Media3TvVideoView(onAttached: _zoom)
+      : Media3VideoView(role: 'main', onPlatformViewCreated: (_) => _zoom());
 }
