@@ -79,6 +79,8 @@ import 'subtitles/store/subtitle_selection_store.dart';
 import 'subtitles/subtitle_service.dart';
 import 'ui/collection/ev_collection_page.dart';
 import 'ui/detail/ev_detail_page.dart';
+import 'ui/downloads/ev_downloads_page.dart';
+import 'ui/downloads/ev_downloads_port.dart';
 import 'ui/gallery/ev_gallery_host.dart';
 import 'ui/home/ev_home_page.dart';
 import 'ui/kit.dart';
@@ -1198,6 +1200,7 @@ final class _S4Search extends _S4Entry { const _S4Search(super.id, {this.zoneId,
 final class _S4Settings extends _S4Entry { const _S4Settings(super.id, {this.section = EvSettingsSection.account, this.openZoneEditor = false}); final EvSettingsSection section; final bool openZoneEditor; }
 final class _S4Users extends _S4Entry { const _S4Users(super.id); }
 final class _S4Vocab extends _S4Entry { const _S4Vocab(super.id); }
+final class _S4Downloads extends _S4Entry { const _S4Downloads(super.id); }
 final class _S4Wall extends _S4Entry { const _S4Wall(super.id, this.query, {this.title}); final WallQuery query; final String? title; }
 
 typedef _StageSnap = ({
@@ -1251,6 +1254,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
   late LocalPreferences _prefs;
   late AccountSnapshot _account;
   ShellLogic? _shellLogic;
+  EvDownloadsPort? _downloadsPort;
   StreamSubscription<LocalPreferences>? _prefsSub;
   StreamSubscription<AccountSnapshot>? _accountsSub;
   StreamSubscription<ConnectionNoticeEvent>? _noticeSub;
@@ -1313,7 +1317,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     shell.onOpenPerson = _openPerson;
     shell.onOpenWall = _openWall;
     shell.onOpenSearch = _openSearch;
-    shell.onOpenDownloads = () {};
+    shell.onOpenDownloads = _openDownloads;
     shell.onOpenSettings = _openSettings;
     shell.onOpenPlaySettings = () => _openSettings(section: EvSettingsSection.play);
     shell.onOpenAbout = () => _openSettings(section: EvSettingsSection.about);
@@ -1364,10 +1368,41 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     _noticeSub = services.accounts.connectionNotices.listen(
       _shell.handleConnectionNotice,
     );
+    _bindDownloadsPort();
     if (!_shellMounted && _shell.zones.isEmpty) unawaited(_loadZones(services, force: false));
   }
 
+  void _bindDownloadsPort({bool deferSync = false}) {
+    final next = widget.services.supportsDownloads ? evCurrentDownloadsPort() : null;
+    if (!identical(_downloadsPort, next)) {
+      _downloadsPort?.removeListener(_onDownloadsChanged);
+      _downloadsPort = next;
+      _downloadsPort?.addListener(_onDownloadsChanged);
+      if (deferSync) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _syncNavDownloads();
+        });
+      } else {
+        _syncNavDownloads();
+      }
+    } else if (!deferSync) {
+      _syncNavDownloads();
+    }
+  }
+
+  void _onDownloadsChanged() {
+    _syncNavDownloads();
+    _safeSetState();
+  }
+
+  void _syncNavDownloads() {
+    final active = _downloadsPort?.hasActiveTransfer ?? false;
+    _nav?.setDownloadActivity(active: active);
+  }
+
   void _recreateNav(EmbyViewServices services) {
+    _downloadsPort?.removeListener(_onDownloadsChanged);
+    _downloadsPort = null;
     _nav?.removeListener(_onNavChanged);
     _nav?.dispose();
     final nav = NavLogic.forServices(services, zones: _shell.zones);
@@ -1376,6 +1411,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     _shell.navLogic = nav;
     _lastNavStack = nav.state.stack;
     nav.addListener(_onNavChanged);
+    _syncNavDownloads();
   }
 
   static bool _isSameWallScope(WallScope a, WallScope b) => switch ((a, b)) {
@@ -1452,6 +1488,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
     _S4Settings() => const NavPage('settings'),
     _S4Users() => const NavPage('users'),
     _S4Vocab() => const NavPage('vocab'),
+    _S4Downloads() => const NavPage('downloads'),
   };
 
   void _onNavChanged() {
@@ -1628,6 +1665,8 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
       EvMenuChannel.instance.unregisterHandler(_menuToken!);
       _menuToken = null;
     }
+    _downloadsPort?.removeListener(_onDownloadsChanged);
+    _downloadsPort = null;
     _nav?.removeListener(_onNavChanged);
     if (identical(_shell.navLogic, _nav)) _shell.navLogic = null;
     _nav?.dispose();
@@ -2027,6 +2066,10 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
   }
   void _openUsers() { _s4Stack.lastOrNull?.entry is _S4Users ? _closeOverlays() : _pushStageFour(_S4Users(_nextEntryId++)); }
   void _openVocab() { _s4Stack.lastOrNull?.entry is _S4Vocab ? _closeOverlays() : _pushStageFour(_S4Vocab(_nextEntryId++)); }
+  void _openDownloads() {
+    if (!widget.services.supportsDownloads) return;
+    _s4Stack.lastOrNull?.entry is _S4Downloads ? _closeOverlays() : _pushStageFour(_S4Downloads(_nextEntryId++));
+  }
 
   void _returnToShell(EvShellDestination target, VoidCallback navigate, {bool resetHero = false}) {
     _closeOverlays(rebuild: false);
@@ -2143,6 +2186,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
 
   @override
   Widget build(BuildContext context) {
+    _bindDownloadsPort(deferSync: true);
     final showingStageFour = _s4Stack.isNotEmpty;
     final showOnboarding = _isShowingOnboarding;
     final activeNotice = _shell.notice;
@@ -2260,6 +2304,8 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                       child: EvSideRail(
                         navLogic: _nav!,
                         currentProfile: _account.current,
+                        showDownloads: widget.services.supportsDownloads,
+                        downloadProgress: _downloadsPort?.activeProgress ?? 0.0,
                         awakeSignal: _railWake,
                         onSelectRow: _handleRailSelectRow,
                         onOpenAllZone: _handleRailOpenAllZone,
@@ -2341,6 +2387,10 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
         key: ValueKey('s4_users_$id'), onSelected: _onUserSelected,
         onSignedOutToUserPicker: _handleSignedOutToUserPicker, onSwitchServer: _handleSwitchServer),
       _S4Vocab(:final id) => EvVocabPage(key: ValueKey('s4_vocab_$id')),
+      _S4Downloads(:final id) => EvDownloadsPage(
+        key: ValueKey('s4_downloads_$id'),
+        onOpenSettings: () => _openSettings(section: EvSettingsSection.downloads),
+      ),
     };
     return Builder(builder: (context) {
       final theme = EvTheme.of(context), scale = EvScale.of(context);
@@ -2365,8 +2415,14 @@ class _StageFourShellHostState extends State<_StageFourShellHost> {
                       showBack: true,
                       rightActions: entry is _S4Wall || entry is _S4Detail ? _shell.rightActions : const [],
                       hideAvatar: false,
-                      activeTopRight: entry is _S4Search ? 'search' : null,
-                      downloading: _nav?.state.downloading ?? false,
+                      activeTopRight: entry is _S4Search
+                          ? 'search'
+                          : entry is _S4Downloads
+                              ? 'downloads'
+                              : null,
+                      showDownloads: widget.services.supportsDownloads,
+                      downloading: _downloadsPort?.hasActiveTransfer ?? (_nav?.state.downloading ?? false),
+                      downloadProgress: _downloadsPort?.activeProgress ?? 0.0,
                       currentProfile: _account.current, avatarMenuOpen: _avatarMenuOpen,
                       windowDragBuilder: _buildMacWindowDragArea,
                       onBack: _handleUnifiedBack,

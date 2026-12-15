@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
@@ -30,7 +31,9 @@ class EvTopBar extends StatelessWidget {
     this.rightActions = const [],
     this.hideAvatar = false,
     this.activeTopRight,
+    this.showDownloads = true,
     this.downloading = false,
+    this.downloadProgress = 0.0,
     this.currentProfile,
     this.avatarMenuOpen = false,
     this.enableWindowDrag = true,
@@ -43,9 +46,10 @@ class EvTopBar extends StatelessWidget {
     this.searchFocusNode,
   });
 
-  final bool scrolled, showBack, hideAvatar, downloading, avatarMenuOpen, enableWindowDrag;
+  final bool scrolled, showBack, hideAvatar, showDownloads, downloading, avatarMenuOpen, enableWindowDrag;
   final bool? onImageBackdrop;
   final double topFade;
+  final double downloadProgress;
   final EvChromeTitlePlate? titlePlate;
   final List<Widget> rightActions;
 
@@ -175,20 +179,25 @@ class EvTopBar extends StatelessWidget {
                               onTap: onSearchTap,
                             ),
                           ),
-                          SizedBox(width: gap),
-                          EvOnImage(
-                            enabled: onImageChrome,
-                            child: _EvTopRightCircleButton(
-                              key: const Key('ev_topbar_downloads'),
-                              icon: EvIcons.download,
-                              label: '下载',
-                              size: btnSize,
-                              iconSize: iconSize,
-                              active: activeTopRight == 'downloads',
-                              downloading: downloading,
-                              onTap: onDownloadsTap,
+                          if (showDownloads) ...[
+                            SizedBox(width: gap),
+                            EvOnImage(
+                              enabled: onImageChrome,
+                              child: _EvTopRightCircleButton(
+                                key: const Key('ev_topbar_downloads'),
+                                icon: EvIcons.download,
+                                label: downloading
+                                    ? '下载中 ${(downloadProgress.clamp(0.0, 1.0) * 100).round()}%'
+                                    : '下载',
+                                size: btnSize,
+                                iconSize: downloading ? iconSize * 0.88 : iconSize,
+                                active: activeTopRight == 'downloads',
+                                downloading: downloading,
+                                downloadProgress: downloadProgress,
+                                onTap: onDownloadsTap,
+                              ),
                             ),
-                          ),
+                          ],
                           SizedBox(width: gap),
                           EvAvatarButton(
                             key: const Key('ev_topbar_avatar'),
@@ -219,6 +228,7 @@ class _EvTopRightCircleButton extends StatefulWidget {
     required this.iconSize,
     this.active = false,
     this.downloading = false,
+    this.downloadProgress = 0.0,
     this.onTap,
     this.focusNode,
   });
@@ -229,6 +239,7 @@ class _EvTopRightCircleButton extends StatefulWidget {
   final double iconSize;
   final bool active;
   final bool downloading;
+  final double downloadProgress;
   final VoidCallback? onTap;
   final FocusNode? focusNode;
 
@@ -260,13 +271,36 @@ class _EvTopRightCircleButtonState extends State<_EvTopRightCircleButton> {
     final inner = SizedBox(
       width: widget.size,
       height: widget.size,
-      child: Center(
-        child: EvIcon(
-          widget.icon,
-          size: widget.iconSize,
-          color: fg,
-          active: widget.active,
-        ),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          if (widget.downloading)
+            Positioned.fill(
+              child: Padding(
+                padding: const EdgeInsets.all(2.0),
+                child: CustomPaint(
+                  key: const Key('ev_topbar_downloads_ring'),
+                  painter: _TopBarDownloadRingPainter(
+                    progress: widget.downloadProgress.clamp(0.0, 1.0),
+                    trackColor: showFocus
+                        ? theme.indFg.withValues(alpha: 0.25)
+                        : theme.fill3,
+                    arcColor: showFocus
+                        ? theme.indFg
+                        : (theme.isPaper
+                            ? const Color(0xFF4B8A3A)
+                            : const Color(0xFF30D158)),
+                  ),
+                ),
+              ),
+            ),
+          EvIcon(
+            widget.icon,
+            size: widget.iconSize,
+            color: fg,
+            active: widget.active,
+          ),
+        ],
       ),
     );
 
@@ -462,4 +496,50 @@ class _EvTitlePlate extends StatelessWidget {
       ],
     );
   }
+}
+
+class _TopBarDownloadRingPainter extends CustomPainter {
+  const _TopBarDownloadRingPainter({
+    required this.progress,
+    required this.trackColor,
+    required this.arcColor,
+  });
+
+  final double progress;
+  final Color trackColor;
+  final Color arcColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final strokeW = math.max(1.75, size.shortestSide * 0.055);
+    final radius = (size.shortestSide - strokeW) / 2;
+    if (radius <= 0) return;
+
+    final track = Paint()
+      ..color = trackColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeW;
+    canvas.drawCircle(center, radius, track);
+
+    final sweep = math.pi * 2 * (progress <= 0 ? 0.08 : progress.clamp(0.0, 1.0));
+    final arc = Paint()
+      ..color = arcColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeW
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -math.pi / 2,
+      sweep,
+      false,
+      arc,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_TopBarDownloadRingPainter old) =>
+      old.progress != progress ||
+      old.trackColor != trackColor ||
+      old.arcColor != arcColor;
 }
