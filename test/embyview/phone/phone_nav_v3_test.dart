@@ -7,9 +7,9 @@ import 'package:moonfin/embyview/ui/phone/settings/phone_settings_page.dart';
 import 'package:moonfin/embyview/ui/phone/shell/phone_shell.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 
-import '../tv/tv_test_helpers.dart';
+import 'shared_test_helpers.dart';
 
-class _NavV3FakeData extends FakeTvData {
+class _NavV3FakeData extends FakeData {
   _NavV3FakeData(this.zoneList);
 
   final List<ZoneTile> zoneList;
@@ -102,8 +102,8 @@ Widget _wrapHost(Widget child) => Directionality(
 );
 
 EmbyViewServices _makeServices() {
-  final prefs = FakeTvPreferences();
-  final accounts = FakeTvAccounts(
+  final prefs = FakePreferences();
+  final accounts = FakeAccounts(
     initial: const AccountSnapshot(
       phase: AccountPhase.signedIn,
       current: AccountProfile(id: 'u1', displayName: 'sfw', serverId: 's1'),

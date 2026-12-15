@@ -995,8 +995,8 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final session = _FakePlaybackSession(
       _playingSnapshot(
@@ -1855,8 +1855,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     final coordinator = PhonePlayerPlatformCoordinator();
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final session = _FakePlaybackSession(
       _playingSnapshot(
@@ -1930,8 +1930,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     final coordinator = PhonePlayerPlatformCoordinator();
-    final prefs = FakeTvPreferences();
-    final accounts = FakeTvAccounts();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
     final bridge = _FakePlatformBridge();
     final session = _FakePlaybackSession(
       _playingSnapshot(phase: PlaybackPhase.paused, nextEpisode: null),
