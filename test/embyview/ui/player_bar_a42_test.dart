@@ -42,6 +42,7 @@ class _MemArt implements ArtworkRef {
 }
 
 class _A42Session implements PlaybackSession {
+  @override Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {}
   _A42Session(this._snap);
   PlaybackSnapshot _snap;
   final _changes = StreamController<PlaybackSnapshot>.broadcast();

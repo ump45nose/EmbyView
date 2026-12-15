@@ -191,6 +191,7 @@ class _FakeSubtitles implements EmbyViewSubtitles {
 }
 
 class _FakePlaybackSession implements PlaybackSession {
+  @override Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {}
   _FakePlaybackSession(this._snap);
   PlaybackSnapshot _snap;
   final _ctrl = StreamController<PlaybackSnapshot>.broadcast();

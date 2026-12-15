@@ -137,6 +137,7 @@ class _StripArtData implements EmbyViewData {
 }
 
 class _LivePlaybackSession implements PlaybackSession {
+  @override Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {}
   _LivePlaybackSession({
     required PlaybackSnapshot initial,
     required this.onPlayNextEpisode,

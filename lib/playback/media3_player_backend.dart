@@ -140,6 +140,20 @@ class Media3PlayerBackend extends PlayerBackend
     });
   }
 
+  Future<void> setSubtitleSafeInsets({
+    double left = 0,
+    double top = 0,
+    double right = 0,
+    double bottom = 0,
+  }) async {
+    await _control.invokeMethod<void>('setSubtitleSafeInsets', {
+      'left': left,
+      'top': top,
+      'right': right,
+      'bottom': bottom,
+    });
+  }
+
   Future<void> selectEmbyViewExternalSubtitle(String url, {
     String? title, String? language, String? codec, required int revision,
   }) async {

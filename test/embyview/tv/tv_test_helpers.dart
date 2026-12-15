@@ -199,6 +199,7 @@ class FakeTvSubtitles implements EmbyViewSubtitles {
 }
 
 class FakeTvPlaybackSession implements PlaybackSession, PlaybackQueueControl {
+  @override Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {}
   FakeTvPlaybackSession(this._snapshot, {this.syncPositionOnSeek = true});
   PlaybackSnapshot _snapshot;
   final bool syncPositionOnSeek;

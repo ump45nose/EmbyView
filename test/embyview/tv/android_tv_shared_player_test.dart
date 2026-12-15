@@ -1,0 +1,610 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' hide ThemeMode;
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/entry.dart';
+import 'package:moonfin/embyview/logic/player/player_bar_logic.dart';
+import 'package:moonfin/embyview/tv/android_tv_back_guard.dart';
+import 'package:moonfin/embyview/tv/android_tv_subtitle_insets.dart';
+import 'package:moonfin/embyview/ui/kit.dart';
+import 'package:moonfin/embyview/ui/player/controls/ev_player_controls.dart';
+import 'package:moonfin/embyview/ui/player/ev_player_page.dart';
+import 'package:moonfin/embyview/ui/player/open/ev_player_opening.dart';
+import 'package:moonfin/embyview/ui/player/overlays/ev_credits_overlay.dart';
+
+void main() {
+  group('B2-1 Android TV shared player wiring', () {
+    testWidgets(
+      'Android TV stageFivePlayer builds shared EvPlayerPage with transparent video pass-through; desktop stays opaque',
+      (tester) async {
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final session = _FakePlaybackSession(_playingSnapshot());
+        addTearDown(session.dispose);
+        final guard = AndroidTvPlayerBackGuard(graceDuration: const Duration(seconds: 2));
+        addTearDown(guard.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: EvThemeScope(
+              themeMode: ThemeMode.cinema,
+              sizeClass: EvSizeClass.big,
+              isAndroidTv: true,
+              child: Builder(
+                builder: (ctx) => buildStageFivePlayerPage(
+                  ctx,
+                  session,
+                  isAndroidTvOverride: true,
+                  backGuard: guard,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(find.byType(EvPlayerPage), findsOneWidget);
+        final page = tester.widget<EvPlayerPage>(find.byType(EvPlayerPage));
+        expect(page.transparentVideoSurface, isTrue);
+
+        final rootBox = tester.widget<ColoredBox>(find.byKey(const Key('ev_player_page')));
+        expect(rootBox.color, const Color(0x00000000));
+
+        final videoFrame = tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame));
+        expect(videoFrame.transparent, isTrue);
+        final frameBox = tester.widget<AnimatedContainer>(
+          find.byKey(const Key('ev_credits_video_frame_box')),
+        );
+        expect((frameBox.decoration as BoxDecoration?)?.color, const Color(0x00000000));
+
+        expect(find.byType(EvPlayerOpeningClip), findsNothing);
+        expect(guard.blocking, isTrue);
+
+        // Desktop / Mac path keeps default opaque black background.
+        await tester.pumpWidget(
+          MaterialApp(
+            home: EvThemeScope(
+              themeMode: ThemeMode.cinema,
+              sizeClass: EvSizeClass.desk,
+              child: Builder(
+                builder: (ctx) => buildStageFivePlayerPage(
+                  ctx,
+                  session,
+                  isAndroidTvOverride: false,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        final deskPage = tester.widget<EvPlayerPage>(find.byType(EvPlayerPage));
+        expect(deskPage.transparentVideoSurface, isFalse);
+        final deskRootBox = tester.widget<ColoredBox>(find.byKey(const Key('ev_player_page')));
+        expect(deskRootBox.color, const Color(0xFF000000));
+        final deskFrameBox = tester.widget<AnimatedContainer>(
+          find.byKey(const Key('ev_credits_video_frame_box')),
+        );
+        expect((deskFrameBox.decoration as BoxDecoration?)?.color, const Color(0xFF000000));
+      },
+    );
+
+    testWidgets(
+      'system back hides open control bar first, exits on next back, and guard absorbs only one delayed duplicate back',
+      (tester) async {
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final session = _FakePlaybackSession(_playingSnapshot());
+        addTearDown(session.dispose);
+        final guard = AndroidTvPlayerBackGuard(graceDuration: const Duration(seconds: 2));
+        addTearDown(guard.dispose);
+        final navKey = GlobalKey<NavigatorState>();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            navigatorKey: navKey,
+            home: const Scaffold(body: Text('home-base')),
+          ),
+        );
+
+        unawaited(
+          navKey.currentState!.push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => AndroidTvPlayerBackGuardScope(
+                guard: guard,
+                child: const Scaffold(body: Text('detail-under-player')),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('detail-under-player'), findsOneWidget);
+
+        unawaited(
+          navKey.currentState!.push<PlayTarget>(
+            PageRouteBuilder<PlayTarget>(
+              pageBuilder: (ctx, _, _) => EvThemeScope(
+                themeMode: ThemeMode.cinema,
+                sizeClass: EvSizeClass.big,
+                isAndroidTv: true,
+                child: Builder(
+                  builder: (innerCtx) => buildStageFivePlayerPage(
+                    innerCtx,
+                    session,
+                    isAndroidTvOverride: true,
+                    backGuard: guard,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 900));
+        expect(find.byType(EvPlayerPage), findsOneWidget);
+        expect(guard.blocking, isTrue);
+
+        // Open control bar with Down key.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump();
+        final controlsBefore = tester.widget<EvPlayerControls>(find.byType(EvPlayerControls));
+        expect(controlsBefore.visible, isTrue);
+
+        // First system back: collapses control bar only, stays in player.
+        await navKey.currentState!.maybePop();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.byType(EvPlayerPage), findsOneWidget);
+        final controlsAfter = tester.widget<EvPlayerControls>(find.byType(EvPlayerControls));
+        expect(controlsAfter.visible, isFalse);
+
+        // Second system back (bar closed): exits player cleanly.
+        await navKey.currentState!.maybePop();
+        await tester.pumpAndSettle();
+        expect(find.byType(EvPlayerPage), findsNothing);
+        expect(find.text('detail-under-player'), findsOneWidget);
+        expect(guard.blocking, isTrue);
+
+        // Delayed duplicate onBackPressed() from Android is absorbed once.
+        await navKey.currentState!.maybePop();
+        await tester.pumpAndSettle();
+        expect(find.text('detail-under-player'), findsOneWidget);
+        expect(guard.blocking, isFalse);
+
+        // Next user back pops the detail route normally.
+        final popped = await navKey.currentState!.maybePop();
+        await tester.pumpAndSettle();
+        expect(popped, isTrue);
+        expect(find.text('detail-under-player'), findsNothing);
+        expect(find.text('home-base'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'big-screen Android TV shared player subtree renders zero BackdropFilter and zero ImageFiltered',
+      (tester) async {
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final session = _FakePlaybackSession(_playingSnapshot());
+        addTearDown(session.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: EvThemeScope(
+              themeMode: ThemeMode.cinema,
+              sizeClass: EvSizeClass.big,
+              isAndroidTv: true,
+              child: EvPlayerPage(
+                session: session,
+                transparentVideoSurface: true,
+                initialBarFocus: PlayerBarFocus.buttons,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 900));
+
+        expect(find.byType(BackdropFilter), findsNothing);
+        expect(find.byType(ImageFiltered), findsNothing);
+
+        // Side panel open in big-screen mode: still zero blur and control bar hides.
+        await tester.pumpWidget(
+          MaterialApp(
+            home: EvThemeScope(
+              themeMode: ThemeMode.cinema,
+              sizeClass: EvSizeClass.big,
+              isAndroidTv: true,
+              child: EvPlayerPage(
+                key: const ValueKey('panel-open'),
+                session: session,
+                transparentVideoSurface: true,
+                initialPanelOpen: true,
+                initialPanelTab: 'subs',
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 900));
+
+        expect(find.byType(BackdropFilter), findsNothing);
+        expect(find.byType(ImageFiltered), findsNothing);
+        final controlsWithPanel = tester.widget<EvPlayerControls>(find.byType(EvPlayerControls));
+        expect(controlsWithPanel.visible, isFalse);
+      },
+    );
+
+    testWidgets(
+      'EvPlayer.open preserves ancestor EvThemeScope.isAndroidTv on rootNavigator routes',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+        final session = _FakePlaybackSession(_playingSnapshot());
+        addTearDown(session.dispose);
+        final prefs = _MemoryPreferences();
+        final services = _MinimalServices(prefs, _FakePlayback(session));
+        EvSizeClass? observedSize;
+        BuildContext? launchCtx;
+        final stage = EvStageController();
+        addTearDown(stage.dispose);
+        final immersion = Immersion();
+        addTearDown(immersion.dispose);
+        final shell = EvShellController();
+        addTearDown(shell.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: EvThemeScope(
+              preferences: prefs,
+              isAndroidTv: true,
+              child: EvScope(
+                services: services,
+                stage: stage,
+                immersion: immersion,
+                shell: shell,
+                child: Builder(
+                  builder: (ctx) {
+                    launchCtx = ctx;
+                    return const Scaffold(body: Text('launcher'));
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        unawaited(
+          EvPlayer.open(
+            launchCtx!,
+            const PlayTarget(itemId: 'item-tv-1'),
+            builder: (ctx, _, {origin, art}) {
+              observedSize = EvScaleScope.of(ctx);
+              return const SizedBox.shrink(key: Key('probe-player'));
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('probe-player')), findsOneWidget);
+        expect(observedSize, EvSizeClass.big);
+
+        Navigator.of(launchCtx!, rootNavigator: true).pop();
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'Android TV shared player reports chrome layout to session.setSubtitleSafeInsets across bar, side panel, credits and dispose',
+      (tester) async {
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final session = _FakePlaybackSession(_playingSnapshot());
+        addTearDown(session.dispose);
+        final guard = AndroidTvPlayerBackGuard(graceDuration: const Duration(seconds: 2));
+        addTearDown(guard.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: EvThemeScope(
+              themeMode: ThemeMode.cinema,
+              sizeClass: EvSizeClass.big,
+              isAndroidTv: true,
+              child: Builder(
+                builder: (ctx) => buildStageFivePlayerPage(
+                  ctx,
+                  session,
+                  isAndroidTvOverride: true,
+                  backGuard: guard,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 900));
+
+        // 1. Controls hidden -> zero insets.
+        expect(session.subtitleSafeInsetsHistory, isNotEmpty);
+        expect(session.subtitleSafeInsetsHistory.last, EdgeInsets.zero);
+
+        // 2. Open control bar -> bottom inset raised above scrub bar, right == 0.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump();
+        await tester.pump();
+        expect(session.subtitleSafeInsetsHistory.last.bottom, greaterThan(0));
+        expect(session.subtitleSafeInsetsHistory.last.right, 0);
+
+        // 3. Hide control bar -> returns to EdgeInsets.zero.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        await tester.pump();
+        expect(session.subtitleSafeInsetsHistory.last, EdgeInsets.zero);
+
+        // 4. Side panel open -> right inset clears panel width, bottom == 0.
+        final panelSession = _FakePlaybackSession(_playingSnapshot());
+        addTearDown(panelSession.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: EvThemeScope(
+              themeMode: ThemeMode.cinema,
+              sizeClass: EvSizeClass.big,
+              isAndroidTv: true,
+              child: EvPlayerPage(
+                key: const ValueKey('panel-insets'),
+                session: panelSession,
+                transparentVideoSurface: true,
+                initialPanelOpen: true,
+                initialPanelTab: 'subs',
+                onChromeLayoutChanged: (layout) => unawaited(
+                  panelSession.setSubtitleSafeInsets(
+                    resolveAndroidTvSubtitleSafeInsets(layout),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 900));
+        expect(panelSession.subtitleSafeInsetsHistory, isNotEmpty);
+        expect(panelSession.subtitleSafeInsetsHistory.last.right, greaterThan(0));
+        expect(panelSession.subtitleSafeInsetsHistory.last.bottom, 0);
+
+        // 5. Unmounting resets native subtitle safe insets to zero.
+        await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+        await tester.pump();
+        expect(panelSession.subtitleSafeInsetsHistory.last, EdgeInsets.zero);
+
+        // 6. Pure mapping rules for credits card and drawer priority.
+        expect(
+          resolveAndroidTvSubtitleSafeInsets(
+            const EvPlayerChromeLayout(
+              controlsVisible: true,
+              controlsHeight: 180,
+              creditsVisible: true,
+              creditsRightWidth: 420,
+            ),
+          ),
+          const EdgeInsets.only(right: 420),
+        );
+        expect(
+          resolveAndroidTvSubtitleSafeInsets(
+            const EvPlayerChromeLayout(
+              controlsVisible: true,
+              controlsHeight: 180,
+              drawerBottomHeight: 320,
+            ),
+          ),
+          const EdgeInsets.only(bottom: 320),
+        );
+      },
+    );
+  });
+}
+
+PlaybackSnapshot _playingSnapshot() => const PlaybackSnapshot(
+  generation: 1,
+  target: PlayTarget(itemId: 'item-tv-1'),
+  phase: PlaybackPhase.playing,
+  position: Duration(seconds: 90),
+  duration: Duration(minutes: 45),
+  firstFrameLatency: Duration(milliseconds: 120),
+  audioTracks: [
+    PlaybackTrack(id: 'a1', name: '中文', source: PlaybackTrackSource.embedded),
+  ],
+  subtitleTracks: [
+    PlaybackTrack(id: 's1', name: '简体中文', source: PlaybackTrackSource.embedded),
+  ],
+  selectedAudioId: 'a1',
+  selectedSubtitleId: 's1',
+);
+
+class _FakePlaybackSession implements PlaybackSession {
+  _FakePlaybackSession(this._snap);
+  PlaybackSnapshot _snap;
+  final _changes = StreamController<PlaybackSnapshot>.broadcast();
+  final List<EdgeInsets> subtitleSafeInsetsHistory = [];
+
+  @override
+  PlaybackSnapshot get snapshot => _snap;
+
+  @override
+  Stream<PlaybackSnapshot> get changes => _changes.stream;
+
+  @override
+  Widget videoSurface({Key? key}) => SizedBox.expand(key: key);
+
+  void _emit(PlaybackSnapshot next) {
+    _snap = next;
+    if (!_changes.isClosed) _changes.add(next);
+  }
+
+  @override
+  Future<void> pause() async => _emit(_copy(phase: PlaybackPhase.paused));
+
+  @override
+  Future<void> resume() async => _emit(_copy(phase: PlaybackPhase.playing));
+
+  @override
+  Future<void> seek(Duration position) async => _emit(_copy(position: position));
+
+  @override
+  Future<void> seekBy(Duration delta) => seek(_snap.position + delta);
+
+  @override
+  Future<void> setVolume(double fraction) async {}
+  @override
+  Future<void> setMuted(bool muted) async {}
+  @override
+  Future<void> setPlaybackSpeed(double speed) async {}
+  @override
+  Future<void> setZoomMode(VideoZoomMode mode) async {}
+  @override
+  Future<void> setNativeSubtitlesSuppressed(bool suppressed) async {}
+  @override
+  Future<void> setLearningCapture({required bool enabled, required bool hideNative}) async {}
+  @override
+  Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {
+    subtitleSafeInsetsHistory.add(insets);
+  }
+  @override
+  Future<void> selectAudio(String trackId) async {}
+  @override
+  Future<void> selectSubtitle(String? trackId) async {}
+  @override
+  Future<void> selectSecondarySubtitle(String? trackId) async {}
+  @override
+  Future<void> setAnime4k(bool enabled) async {}
+  @override
+  Future<void> setAnime4kComparison(double? split) async {}
+  @override
+  Future<void> skipIntro() async {}
+  @override
+  Future<void> toggleAudioOutput() async {}
+  @override
+  Future<void> selectAudioOutput(String deviceId) async {}
+  @override
+  Future<void> openAudioOutputSettings() async {}
+  @override
+  Future<void> setPictureInPicture(bool enabled) async {}
+  @override
+  Future<void> setFullscreen(bool enabled) async {}
+  @override
+  Future<void> playNext({bool finishCurrent = false}) async {}
+  @override
+  Future<void> playPrevious() async {}
+  @override
+  Future<void> dismissCreditsPrompt() async {}
+  @override
+  Future<void> retryOpen() async {}
+  @override
+  Future<void> close() async {}
+  @override
+  Future<ThumbnailFrame?> thumbnailAt(Duration position) async => null;
+
+  void dispose() => unawaited(_changes.close());
+
+  PlaybackSnapshot _copy({PlaybackPhase? phase, Duration? position}) =>
+      PlaybackSnapshot(
+        generation: _snap.generation,
+        target: _snap.target,
+        phase: phase ?? _snap.phase,
+        position: position ?? _snap.position,
+        duration: _snap.duration,
+        firstFrameLatency: _snap.firstFrameLatency,
+        audioTracks: _snap.audioTracks,
+        subtitleTracks: _snap.subtitleTracks,
+        selectedAudioId: _snap.selectedAudioId,
+        selectedSubtitleId: _snap.selectedSubtitleId,
+      );
+}
+
+class _FakePlayback implements EmbyViewPlayback {
+  _FakePlayback(this.session);
+  final PlaybackSession session;
+
+  @override
+  PlaybackSession open(PlayTarget target) => session;
+
+  @override
+  Future<void> prepare(String itemId, {String? mediaSourceId}) async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _MinimalServices implements EmbyViewServices {
+  _MinimalServices(this.preferences, this.playback);
+
+  @override
+  final EmbyViewPreferences preferences;
+
+  @override
+  final EmbyViewPlayback playback;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _MemoryPreferences implements EmbyViewPreferences {
+  LocalPreferences _current = const LocalPreferences();
+  final _changes = StreamController<LocalPreferences>.broadcast();
+
+  @override
+  LocalPreferences get current => _current;
+
+  @override
+  Stream<LocalPreferences> get changes => _changes.stream;
+
+  @override
+  Future<void> update(LocalPreferences value) async {
+    _current = value;
+    _changes.add(value);
+  }
+
+  @override
+  Future<bool> authorizeMediaFolder({required String embyRoot}) async => false;
+  @override
+  Future<void> clearSmbMediaFolder() async {}
+  @override
+  Future<MediaFolderStatus> configureSmbMediaFolder(
+    SmbMediaFolderConfig config, {
+    required String username,
+    required String password,
+  }) async => const MediaFolderStatus(state: MediaFolderState.unconfigured);
+  @override
+  Future<Set<SecretKind>> configuredSecrets() async => const {};
+  @override
+  Future<MediaFolderStatus> mediaFolderStatus() async =>
+      const MediaFolderStatus(state: MediaFolderState.unconfigured);
+  @override
+  Future<void> removeCustomZone(String zoneId) async {}
+  @override
+  Future<void> reorderZones(List<String> ids) async {}
+  @override
+  Future<void> resetZones() async {}
+  @override
+  Future<void> saveZone(ZonePreference value) async {}
+  @override
+  Future<void> setSecret(SecretKind kind, String? value) async {}
+}

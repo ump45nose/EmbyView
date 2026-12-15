@@ -150,6 +150,7 @@ class EvTvQaSession implements PlaybackSession, EvTvQaAware {
   @override Future<void> setZoomMode(VideoZoomMode mode) => real.setZoomMode(mode);
   @override Future<void> setNativeSubtitlesSuppressed(bool suppressed) => real.setNativeSubtitlesSuppressed(suppressed);
   @override Future<void> setLearningCapture({required bool enabled, required bool hideNative}) => real.setLearningCapture(enabled: enabled, hideNative: hideNative);
+  @override Future<void> setSubtitleSafeInsets(EdgeInsets insets) => real.setSubtitleSafeInsets(insets);
   @override Future<void> selectAudio(String trackId) => real.selectAudio(trackId);
   @override Future<void> selectSubtitle(String? trackId) => real.selectSubtitle(trackId);
   @override Future<void> selectSecondarySubtitle(String? trackId) => real.selectSecondarySubtitle(trackId);

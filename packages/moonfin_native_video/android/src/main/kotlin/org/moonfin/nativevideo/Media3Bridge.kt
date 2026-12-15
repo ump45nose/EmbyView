@@ -630,6 +630,7 @@ object Media3Bridge {
             "disableTunnelingForSession",
             "addExternalSubtitle",
             "configureSubtitleStyle",
+            "setSubtitleSafeInsets",
             "updateRequestHeaders",
             -> {
                 queueCall(call.method, call.arguments)

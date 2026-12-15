@@ -414,6 +414,7 @@ abstract interface class PlaybackSession {
   Future<void> setNativeSubtitlesSuppressed(bool suppressed) async {}
   Future<void> setLearningCapture({required bool enabled, required bool hideNative}) =>
       setNativeSubtitlesSuppressed(hideNative);
+  Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {}
   Future<void> selectAudio(String trackId);
 
   /// Select an available subtitle track, or turn subtitles off with null.

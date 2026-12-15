@@ -35,6 +35,52 @@ import 'package:moonfin/embyview/ui/player/sheet/ev_player_person_overlay.dart';
 
 final _kPlayerCinemaThemeData = EvTheme.cinema.toThemeData();
 
+/// Read-only chrome layout metrics reported by [EvPlayerPage] so hosts with
+/// layered native subtitle surfaces can inset subtitles away from open chrome.
+@immutable
+class EvPlayerChromeLayout {
+  const EvPlayerChromeLayout({
+    this.controlsVisible = false,
+    this.controlsHeight = 0,
+    this.sidePanelOpen = false,
+    this.sidePanelWidth = 0,
+    this.creditsVisible = false,
+    this.creditsRightWidth = 0,
+    this.drawerBottomHeight = 0,
+  });
+
+  final bool controlsVisible;
+  final double controlsHeight;
+  final bool sidePanelOpen;
+  final double sidePanelWidth;
+  final bool creditsVisible;
+  final double creditsRightWidth;
+  final double drawerBottomHeight;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EvPlayerChromeLayout &&
+          controlsVisible == other.controlsVisible &&
+          controlsHeight == other.controlsHeight &&
+          sidePanelOpen == other.sidePanelOpen &&
+          sidePanelWidth == other.sidePanelWidth &&
+          creditsVisible == other.creditsVisible &&
+          creditsRightWidth == other.creditsRightWidth &&
+          drawerBottomHeight == other.drawerBottomHeight;
+
+  @override
+  int get hashCode => Object.hash(
+    controlsVisible,
+    controlsHeight,
+    sidePanelOpen,
+    sidePanelWidth,
+    creditsVisible,
+    creditsRightWidth,
+    drawerBottomHeight,
+  );
+}
+
 /// Main Stage 5 player control page composing opening transition, video frame,
 /// OSD controls, overlays, bottom info/chapter/cast drawer, and the four-tab
 /// side panel around [PlaybackSession].
@@ -71,6 +117,8 @@ class EvPlayerPage extends StatefulWidget {
     this.pauseDelay = const Duration(milliseconds: 1500),
     this.idleHideDelay = const Duration(milliseconds: 3200),
     this.clock = DateTime.now,
+    this.transparentVideoSurface = false,
+    this.onChromeLayoutChanged,
     this.onClose,
   });
 
@@ -84,6 +132,8 @@ class EvPlayerPage extends StatefulWidget {
   final LocalPreferences Function()? preferences;
   final bool initialLearningEnabled;
   final bool initialPanelOpen, initialSheetOpen, holdOpening, autoTickCredits, autoTickRetry;
+  final bool transparentVideoSurface;
+  final ValueChanged<EvPlayerChromeLayout>? onChromeLayoutChanged;
   final int retryCountdownSeconds;
   final String initialPanelTab, initialSheetTab;
   final String? initialLowerTab;
@@ -186,6 +236,19 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   late final EvPlayerMenuDelegate _menuDelegate;
   _PersonVisit? _personVisit;
   bool _leavingPlayer = false;
+  EvPlayerChromeLayout? _lastNotifiedChromeLayout;
+
+  void _notifyChromeLayoutIfChanged(EvPlayerChromeLayout next) {
+    final cb = widget.onChromeLayoutChanged;
+    if (cb == null || next == _lastNotifiedChromeLayout) return;
+    _lastNotifiedChromeLayout = next;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.onChromeLayoutChanged == null) return;
+      if (_lastNotifiedChromeLayout == next) {
+        widget.onChromeLayoutChanged!(next);
+      }
+    });
+  }
 
   static String _normalizeSheetTab(String tab) {
     if (tab == 'episodes') return 'episodes';
@@ -1488,14 +1551,25 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     }
   }
 
+  bool get _hasBackLayer =>
+      _barState.visible ||
+      _barState.hasOpenThing ||
+      _panelOpen ||
+      _sheetOpen ||
+      _activePopover != null ||
+      _infoOverlayOpen ||
+      _statsOpen ||
+      _compareActive ||
+      (_screenLocked && _boundSizeClass != EvSizeClass.big);
+
   void _handleClose() {
-    final hadOverlay = _notebookOpen || _personVisit != null;
+    final bypassPopScope = _notebookOpen || _personVisit != null || _hasBackLayer;
     _leavingPlayer = true;
     _discardNotebook();
     _discardPersonVisit();
     if (widget.onClose != null) {
       widget.onClose!();
-    } else if (hadOverlay) {
+    } else if (bypassPopScope) {
       Navigator.of(context).pop();
     } else {
       unawaited(Navigator.of(context).maybePop());
@@ -1914,6 +1988,11 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   void dispose() {
     _leavingPlayer = true;
     _personVisit = null;
+    if (widget.onChromeLayoutChanged != null &&
+        _lastNotifiedChromeLayout != null &&
+        _lastNotifiedChromeLayout != const EvPlayerChromeLayout()) {
+      widget.onChromeLayoutChanged!(const EvPlayerChromeLayout());
+    }
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     EvPlayer.unregisterActivePlayer(_menuDelegate);
     _learningLogic?.removeListener(_onLearningChanged);
@@ -1996,6 +2075,23 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
             hasMultiSeason: (_flowState?.seasons.length ?? 0) > 1,
           )
         : null;
+    if (widget.onChromeLayoutChanged != null) {
+      final panelVisible = _panelOpen && !creditsActive && !isLocked;
+      final creditsCardVisible = creditsActive && !failed;
+      _notifyChromeLayoutIfChanged(
+        EvPlayerChromeLayout(
+          controlsVisible: showControls,
+          controlsHeight: showControls ? scale.rem(10.5) : 0,
+          sidePanelOpen: panelVisible,
+          sidePanelWidth: panelVisible ? scale.rem(scale.isBig ? 23.0 : 29.0) : 0,
+          creditsVisible: creditsCardVisible,
+          creditsRightWidth: creditsCardVisible
+              ? EvCreditsOverlay.subtitleRightOffset(scale)
+              : 0,
+          drawerBottomHeight: drawerSubtitleBottom ?? 0,
+        ),
+      );
+    }
     final pauseInfoManual = _infoOverlayOpen && !(_pauseCardVisible && !_learningEnabled);
 
     final videoFrame = EvCreditsVideoFrame(
@@ -2003,6 +2099,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       creditsActive: creditsActive && !failed,
       panelOpen: _panelOpen,
       sheetOpen: sheetActive,
+      transparent: widget.transparentVideoSurface,
       videoAspectRatio: videoAspectRatio,
       onTapMiniVideo: _dismissCredits,
       child: Stack(fit: StackFit.expand, children: [
@@ -2023,13 +2120,18 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       child: Listener(
         behavior: HitTestBehavior.translucent, onPointerHover: (_) => _handlePointerActivity(), onPointerMove: (_) => _handlePointerActivity(), onPointerDown: (_) => _handlePointerActivity(),
         child: ColoredBox(
-          key: const Key('ev_player_page'), color: const Color(0xFF000000),
+          key: const Key('ev_player_page'),
+          color: widget.transparentVideoSurface ? const Color(0x00000000) : const Color(0xFF000000),
           child: Stack(key: _playerStackKey, fit: StackFit.expand, children: [
-            Positioned.fill(child: AnimatedBuilder(
-              animation: _openCtrl,
-              builder: (_, child) => EvPlayerOpeningClip(origin: widget.origin, expandProgress: EvCurves.out.transform(_openCtrl.value), cornerRadius: scale.rem(1.25), child: child!),
-              child: videoFrame,
-            )),
+            Positioned.fill(
+              child: widget.transparentVideoSurface
+                  ? videoFrame
+                  : AnimatedBuilder(
+                      animation: _openCtrl,
+                      builder: (_, child) => EvPlayerOpeningClip(origin: widget.origin, expandProgress: EvCurves.out.transform(_openCtrl.value), cornerRadius: scale.rem(1.25), child: child!),
+                      child: videoFrame,
+                    ),
+            ),
             if (!failed && !(_learningEnabled && (_learnState?.hasCues ?? false)))
               ValueListenableBuilder<PlaybackSnapshot>(
                 valueListenable: _snapNotifier,
@@ -2272,8 +2374,9 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     );
     final notebookOpen = _notebookOpen;
     final personOpen = _personVisit != null;
+    final hasBackLayer = _hasBackLayer;
     return PopScope<PlayTarget>(
-      canPop: !notebookOpen && !personOpen,
+      canPop: _leavingPlayer || (!notebookOpen && !personOpen && !hasBackLayer),
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) {
           _leavingPlayer = true;
@@ -2283,6 +2386,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
           unawaited(_closePersonOverlay());
         } else if (notebookOpen) {
           unawaited(_finishNotebook());
+        } else if (hasBackLayer) {
+          _handleEscapeOrBack();
         }
       },
       child: Stack(fit: StackFit.expand, children: [

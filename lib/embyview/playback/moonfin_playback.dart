@@ -1609,6 +1609,14 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
   }
 
   @override
+  Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {
+    if (!_current) return;
+    try {
+      await _owner.native.setSubtitleSafeInsets(insets);
+    } catch (_) {}
+  }
+
+  @override
   Future<void> selectAudio(String trackId) async {
     final index = _trackIndex(trackId);
     final choice = ++_audioChoice, generation = _snapshot.generation, mediaEpoch = _subtitleMediaEpoch;

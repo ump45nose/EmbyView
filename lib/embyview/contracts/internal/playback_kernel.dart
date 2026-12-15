@@ -109,6 +109,7 @@ abstract interface class EmbyViewNativePlayback {
     required bool enabled,
     required bool hideNative,
   });
+  Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {}
   Future<void> setAnime4k(bool enabled);
   Future<void> setAnime4kComparison(double? split);
   Future<void> setPictureInPicture(bool enabled);

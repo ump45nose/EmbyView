@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 /// Scoped guard for Android TV's delayed duplicate `onBackPressed()` delivered
@@ -20,9 +21,26 @@ class AndroidTvPlayerBackGuard extends ChangeNotifier {
   bool _inGraceWindow = false;
   bool _allowBlockedPop = false;
   bool _poppedInBlockedCallback = false;
+  bool _disposed = false;
+  bool _notifyScheduled = false;
   Timer? _graceTimer;
 
   bool get blocking => _openPlayers > 0 || _inGraceWindow;
+
+  void _notifySafe() {
+    if (_disposed) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      if (_notifyScheduled) return;
+      _notifyScheduled = true;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        _notifyScheduled = false;
+        if (!_disposed) notifyListeners();
+      });
+      return;
+    }
+    notifyListeners();
+  }
 
   void onPlayerOpened() {
     final wasBlocking = blocking;
@@ -31,7 +49,7 @@ class AndroidTvPlayerBackGuard extends ChangeNotifier {
     _inGraceWindow = false;
     _allowBlockedPop = false;
     _openPlayers++;
-    if (!wasBlocking) notifyListeners();
+    if (!wasBlocking) _notifySafe();
   }
 
   void onPlayerClosed() {
@@ -45,9 +63,9 @@ class AndroidTvPlayerBackGuard extends ChangeNotifier {
       _graceTimer = null;
       if (!_inGraceWindow) return;
       _inGraceWindow = false;
-      notifyListeners();
+      _notifySafe();
     });
-    notifyListeners();
+    _notifySafe();
   }
 
   /// Consumes the single delayed duplicate `onBackPressed()` after exiting
@@ -115,6 +133,8 @@ class AndroidTvPlayerBackGuard extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _notifyScheduled = false;
     _graceTimer?.cancel();
     _graceTimer = null;
     _allowBlockedPop = false;
