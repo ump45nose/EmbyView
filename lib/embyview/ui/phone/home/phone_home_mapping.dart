@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import '../../../contracts/accounts.dart';
 import '../../../contracts/common.dart';
 import '../../../contracts/media.dart';
+import '../../../contracts/preferences.dart';
 import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../kit/phone_widgets.dart';
@@ -143,6 +144,29 @@ List<String> _heroMetaItems(MediaCard card) {
   return (hero: hero, remainingContinue: remaining);
 }
 
+String _resolvePhoneHomeServerName({
+  required AccountSnapshot account,
+  LocalPreferences? preferences,
+}) {
+  final alias = preferences?.serverAliasFor(
+    serverId: account.current?.serverId ?? account.profiles.firstOrNull?.serverId,
+    serverName: account.serverName,
+    serverAddress: account.activeAddress?.url ?? account.serverAddress,
+  );
+  final cleanAlias = alias?.trim() ?? '';
+  final cleanReported = account.serverName?.trim() ?? '';
+  final hasExplicitName =
+      cleanAlias.isNotEmpty ||
+      (cleanReported.isNotEmpty && !isContainerIdServerName(cleanReported));
+  if (!hasExplicitName) {
+    return '服务器';
+  }
+  return resolveServerDisplayName(
+    alias: alias,
+    reportedName: account.serverName,
+  );
+}
+
 /// Pure mapping from shared home data/status fields to [PhoneHomeState].
 PhoneHomeState mapPhoneHomeState({
   required HomeData? home,
@@ -156,15 +180,17 @@ PhoneHomeState mapPhoneHomeState({
   required int triedAddressCount,
   double devicePixelRatio = 2.0,
   required String Function(ResumeCard?) resumeLineOf,
+  LocalPreferences? preferences,
   Map<String, bool> favoriteOverrides = const {},
   PhoneHeroDownloadInfo Function(String itemId)? downloadStatusFor,
   String? toastMessage,
 }) {
   final profileId = account.current?.id ?? 'sfw';
   final userName = account.current?.displayName ?? '';
-  final serverName = (account.serverName?.trim().isNotEmpty ?? false)
-      ? account.serverName!.trim()
-      : '服务器';
+  final serverName = _resolvePhoneHomeServerName(
+    account: account,
+    preferences: preferences,
+  );
 
   if (loading && home == null) {
     return PhoneHomeState(

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
+import '../../../contracts/preferences.dart';
 import '../../../contracts/services.dart';
 import '../../../logic/downloads/downloads_logic.dart';
 import '../../../logic/home/home_logic.dart';
@@ -80,6 +81,7 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
   final Map<String, bool> _favoriteOverrides = {};
   String? _toast;
   Timer? _toastTimer;
+  StreamSubscription<LocalPreferences>? _prefsSub;
 
   DownloadsLogic? get _downloads =>
       widget.downloadsLogic ?? DownloadsLogic.current;
@@ -88,6 +90,9 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
   void initState() {
     super.initState();
     _initLogic();
+    _prefsSub = widget.services.preferences.changes.listen((_) {
+      if (mounted) setState(() {});
+    });
   }
 
   void _initLogic() {
@@ -112,6 +117,10 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
       _logic.dispose();
       _favoriteOverrides.clear();
       _initLogic();
+      _prefsSub?.cancel();
+      _prefsSub = widget.services.preferences.changes.listen((_) {
+        if (mounted) setState(() {});
+      });
     }
   }
 
@@ -155,6 +164,7 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
   @override
   void dispose() {
     _toastTimer?.cancel();
+    _prefsSub?.cancel();
     _logic.removeListener(_onLogicChanged);
     _logic.dispose();
     super.dispose();
@@ -268,6 +278,7 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
           triedAddressCount: s.triedAddressCount,
           devicePixelRatio: dpr,
           resumeLineOf: _logic.resumeLine,
+          preferences: widget.services.preferences.current,
           favoriteOverrides: _favoriteOverrides,
           downloadStatusFor: downloads == null
               ? null

@@ -1,15 +1,18 @@
 import 'dart:typed_data';
 
-import 'package:flutter/painting.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/contracts/accounts.dart';
 import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
+import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/logic/shared/playback_rules.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/phone/detail/phone_detail_mapping.dart';
 import 'package:moonfin/embyview/ui/phone/home/phone_home_mapping.dart';
+import 'package:moonfin/embyview/ui/phone/home/phone_home_page.dart';
 import 'package:moonfin/embyview/ui/phone/wall/phone_wall_mapping.dart';
+import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 
 class _FakeArtRef implements ArtworkRef {
   _FakeArtRef(this.id);
@@ -116,6 +119,94 @@ void main() {
       expect(empty.emptyLibraries, isTrue);
       expect(empty.emptySubtitle, contains('家里的 Emby'));
       expect(empty.emptySubtitle, contains('sfw'));
+    });
+
+    testWidgets('出错页服务器名：别名优先、上报名其次、都没有或仅容器 Id 写「服务器」', (tester) async {
+      Widget wrap(PhoneHomeState state) {
+        return Directionality(
+          textDirection: TextDirection.ltr,
+          child: MediaQuery(
+            data: const MediaQueryData(size: Size(390, 844)),
+            child: EvThemeScope(
+              themeMode: ThemeMode.paper,
+              child: PhoneHomePage(state: state),
+            ),
+          ),
+        );
+      }
+
+      PhoneHomeState buildErrorState({
+        String? serverName,
+        LocalPreferences? preferences,
+      }) {
+        return mapPhoneHomeState(
+          home: null,
+          loading: false,
+          error: const EmbyViewFailure('timeout', code: 'network', retryable: true),
+          isConnectionFailure: true,
+          showingError: true,
+          emptyLibraries: false,
+          account: AccountSnapshot(
+            phase: AccountPhase.signedIn,
+            serverName: serverName,
+            current: const AccountProfile(
+              id: 'u1',
+              displayName: 'sfw',
+              serverId: 's1',
+            ),
+          ),
+          zones: const [],
+          triedAddressCount: 2,
+          resumeLineOf: resumeCaption,
+          preferences: preferences,
+        );
+      }
+
+      // 1. 别名优先（即使上报名是容器 Id 或普通名）
+      await tester.pumpWidget(
+        wrap(
+          buildErrorState(
+            serverName: '36cd351e7e51',
+            preferences: const LocalPreferences(serverAliases: {'s1': '客厅 NAS'}),
+          ),
+        ),
+      );
+      expect(find.text('连不上客厅 NAS'), findsOneWidget);
+      expect(find.textContaining('36cd351e7e51'), findsNothing);
+
+      // 2. 上报名其次
+      await tester.pumpWidget(
+        wrap(
+          buildErrorState(
+            serverName: 'yuwk_emby',
+            preferences: const LocalPreferences(),
+          ),
+        ),
+      );
+      expect(find.text('连不上yuwk_emby'), findsOneWidget);
+
+      // 3. 容器 Id 且无别名 -> 写「服务器」，不显示 Id
+      await tester.pumpWidget(
+        wrap(
+          buildErrorState(
+            serverName: '36cd351e7e51',
+            preferences: const LocalPreferences(),
+          ),
+        ),
+      );
+      expect(find.text('连不上服务器'), findsOneWidget);
+      expect(find.textContaining('36cd351e7e51'), findsNothing);
+
+      // 4. 都没有 -> 写「服务器」
+      await tester.pumpWidget(
+        wrap(
+          buildErrorState(
+            serverName: null,
+            preferences: const LocalPreferences(),
+          ),
+        ),
+      );
+      expect(find.text('连不上服务器'), findsOneWidget);
     });
 
     test('有内容时主角、继续观看、分区与新加入货架映射完整且按宽度取图', () {
