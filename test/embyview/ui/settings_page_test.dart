@@ -1846,6 +1846,12 @@ void main() {
           matching: find.byType(Focus),
         ),
       );
+      final glassBlurFocus = tester.widget<Focus>(
+        find.descendant(
+          of: find.byKey(const Key('ev_toggle_glass_blur')),
+          matching: find.byType(Focus),
+        ),
+      );
       final uiSizeDeskFocus = tester.widget<Focus>(
         find.descendant(
           of: find.byKey(const Key('ev_ui_size_desk')),
@@ -1869,7 +1875,12 @@ void main() {
       await tester.pump();
       expect(cinemaFocus.focusNode!.hasFocus, isTrue);
 
-      // Down from 「影院」 must land on 「界面尺寸」 row, never left sidebar 「播放」.
+      // Down from 「影院」 must land on 「毛玻璃」 row (after 主题), then 「界面尺寸」, never left sidebar 「播放」.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(navPlayFocus.focusNode!.hasFocus, isFalse);
+      expect(glassBlurFocus.focusNode!.hasFocus, isTrue);
+
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pumpAndSettle();
       expect(navPlayFocus.focusNode!.hasFocus, isFalse);

@@ -8,6 +8,7 @@ import '../../../contracts/preferences.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_motion.dart';
 import '../../theme/ev_scale.dart';
+import '../../theme/ev_primitives.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
 import '../kit/phone_motion.dart';
@@ -295,6 +296,22 @@ class _TopBarGlassCircleButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
+    final circle = Container(
+      width: 44,
+      height: 44,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: theme.glassBlur ? theme.bg.withValues(alpha: 0.50) : theme.glassSolid,
+        border: Border.all(color: theme.line, width: 1),
+      ),
+      alignment: Alignment.center,
+      child: EvIcon(
+        icon,
+        size: 24,
+        color: theme.ink,
+        active: false,
+      ),
+    );
     return Semantics(
       button: true,
       label: semanticLabel,
@@ -303,25 +320,12 @@ class _TopBarGlassCircleButton extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onTap: onTap,
           child: ClipOval(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-              child: Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: theme.bg.withValues(alpha: 0.50),
-                  border: Border.all(color: theme.line, width: 1),
-                ),
-                alignment: Alignment.center,
-                child: EvIcon(
-                  icon,
-                  size: 24,
-                  color: theme.ink,
-                  active: false,
-                ),
-              ),
-            ),
+            child: theme.glassBlur
+                ? BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                    child: circle,
+                  )
+                : circle,
           ),
         ),
       ),
@@ -352,12 +356,13 @@ class _TopBarSegmentedPill extends StatelessWidget {
     return ClipRRect(
       key: const Key('ev_phone_top_segment'),
       borderRadius: BorderRadius.circular(999),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+      child: evBackdropBlur(
+        context,
+        sigma: 20,
         child: Container(
           padding: const EdgeInsets.all(3),
           decoration: BoxDecoration(
-            color: theme.bg.withValues(alpha: 0.50),
+            color: theme.glassBlur ? theme.bg.withValues(alpha: 0.50) : theme.glassSolid,
             borderRadius: BorderRadius.circular(999),
             border: Border.all(color: theme.line, width: 1),
           ),
@@ -770,8 +775,9 @@ class _PhoneZoneDrawerState extends State<PhoneZoneDrawer>
       ),
       child: ClipRRect(
         borderRadius: panelRadius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+        child: evBackdropBlur(
+          context,
+          sigma: 28,
           child: Container(
             decoration: BoxDecoration(
               color: panelBg,

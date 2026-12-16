@@ -639,7 +639,7 @@ class EvFeaturedWallState extends State<EvFeaturedWall>
       ),
     );
 
-    if (!isPaper) {
+    if (!isPaper && theme.glassBlur) {
       buttonBody = ClipOval(
         child: BackdropFilter(
           filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),

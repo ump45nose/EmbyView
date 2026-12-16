@@ -447,13 +447,21 @@ class EvEpisodeInfoPopover extends StatelessWidget {
                                 aspectRatio: 16 / 8,
                                 child: ClipRect(
                                   child: unwatched
-                                      ? Transform.scale(
-                                          scale: 1.05,
-                                          child: ImageFiltered(
-                                            imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                                            child: Image(image: still.image, fit: BoxFit.cover, gaplessPlayback: true),
-                                          ),
-                                        )
+                                      ? (t.glassBlur
+                                            ? Transform.scale(
+                                                scale: 1.05,
+                                                child: ImageFiltered(
+                                                  imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                                                  child: Image(image: still.image, fit: BoxFit.cover, gaplessPlayback: true),
+                                                ),
+                                              )
+                                            : ColoredBox(
+                                                color: t.cardBg,
+                                                child: Opacity(
+                                                  opacity: 0.14,
+                                                  child: Image(image: still.image, fit: BoxFit.cover, gaplessPlayback: true),
+                                                ),
+                                              ))
                                       : Image(image: still.image, fit: BoxFit.cover, gaplessPlayback: true),
                                 ),
                               ),

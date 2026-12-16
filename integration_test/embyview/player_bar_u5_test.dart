@@ -729,6 +729,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 80));
       expect(u5Session.seekLog.length, seeksBeforeDrawer);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byKey(const Key('ev_sheet_pane_chapters')), findsNothing);
       expect(

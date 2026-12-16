@@ -415,19 +415,23 @@ class PhoneAppearanceSettingsPage extends StatelessWidget {
   const PhoneAppearanceSettingsPage({
     super.key,
     required this.themeMode,
+    this.glassBlur = true,
     required this.tabBarMode,
     required this.seriesSort,
     this.onBack,
     this.onThemeChanged,
+    this.onGlassBlurChanged,
     this.onTabBarModeChanged,
     this.onSeriesSortChanged,
   });
 
   final ThemeMode themeMode;
+  final bool glassBlur;
   final PhoneTabBarMode tabBarMode;
   final ShelfSort seriesSort;
   final VoidCallback? onBack;
   final ValueChanged<ThemeMode>? onThemeChanged;
+  final ValueChanged<bool>? onGlassBlurChanged;
   final ValueChanged<PhoneTabBarMode>? onTabBarModeChanged;
   final ValueChanged<ShelfSort>? onSeriesSortChanged;
 
@@ -452,6 +456,21 @@ class PhoneAppearanceSettingsPage extends StatelessWidget {
             selected: themeMode,
             onChanged: onThemeChanged,
           ),
+        ),
+        const PhoneListHeader(title: '材质'),
+        PhoneListCard(
+          children: [
+            PhoneSettingsRow(
+              key: const Key('ev_phone_settings_glass_blur'),
+              icon: EvIcons.palette,
+              label: '毛玻璃',
+              trailing: PhoneSwitch(
+                key: const Key('ev_toggle_glass_blur'),
+                value: glassBlur,
+                onChanged: onGlassBlurChanged,
+              ),
+            ),
+          ],
         ),
         const PhoneListHeader(title: '底部标签'),
         PhoneListCard(

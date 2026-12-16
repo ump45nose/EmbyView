@@ -481,8 +481,58 @@ class EvPlayerPanel extends StatefulWidget {
   @override State<EvPlayerPanel> createState() => _EvPlayerPanelState();
 }
 
-class _EvPlayerPanelState extends State<EvPlayerPanel> {
+class _EvPlayerPanelState extends State<EvPlayerPanel>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _anim;
+  String _renderedTab = 'subs';
+
   String get _tab => widget.activeTab == 'pic' ? 'video' : widget.activeTab;
+
+  @override
+  void initState() {
+    super.initState();
+    _renderedTab = _tab;
+    _anim = AnimationController(
+      vsync: this,
+      duration: EvDurations.medium,
+      reverseDuration: EvDurations.drawerOpen,
+      value: widget.open ? 1.0 : 0.0,
+    )..addStatusListener(_onAnimStatus);
+  }
+
+  void _onAnimStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && !widget.open && mounted) {
+      setState(() {});
+    }
+  }
+
+  @override
+  void didUpdateWidget(EvPlayerPanel old) {
+    super.didUpdateWidget(old);
+    if (widget.open) {
+      _renderedTab = _tab;
+      if (!old.open) {
+        if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+          _anim.value = 1.0;
+        } else {
+          _anim.forward();
+        }
+      }
+    } else if (old.open) {
+      if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+        _anim.value = 0.0;
+      } else {
+        _anim.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _anim.removeStatusListener(_onAnimStatus);
+    _anim.dispose();
+    super.dispose();
+  }
 
   Widget _header(EvTheme t, EvScale s, EvPanelPalette pal) {
     final title = EvPlayerPanel.titleForTab(_tab);
@@ -544,10 +594,14 @@ class _EvPlayerPanelState extends State<EvPlayerPanel> {
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.open && _anim.isDismissed) {
+      return const SizedBox.shrink();
+    }
     final t = EvTheme.of(context), s = EvScale.of(context), pal = EvPanelPalette.of(t);
     final panelW = s.rem(s.isBig ? 22.0 : 28.0);
     final radius = BorderRadius.circular(s.rem(1.75));
-    final body = switch (_tab) {
+    final activeTab = widget.open ? _tab : _renderedTab;
+    final body = switch (activeTab) {
       'audio' => EvAudioTab(snapshot: widget.snapshot, onSelectAudio: widget.onSelectAudio),
       'video' => EvVideoTab(
           snapshot: widget.snapshot,
@@ -570,7 +624,7 @@ class _EvPlayerPanelState extends State<EvPlayerPanel> {
           onSelectSubtitle: widget.onSelectSubtitle, onSelectSecondarySubtitle: widget.onSelectSecondarySubtitle, onSeek: widget.onSeek, onToast: widget.onToast,
         ),
     };
-    final isFixedLayoutTab = _tab == 'learn' && widget.learningController != null;
+    final isFixedLayoutTab = activeTab == 'learn' && widget.learningController != null;
 
     final innerBox = DecoratedBox(
       decoration: BoxDecoration(
@@ -610,15 +664,9 @@ class _EvPlayerPanelState extends State<EvPlayerPanel> {
       ]),
     );
 
-    Widget panelSurface = AnimatedContainer(
+    final slideDist = panelW + s.rem(2.0);
+    final Widget panelSurface = Container(
       key: const Key('ev_player_panel'),
-      duration: const Duration(milliseconds: 700),
-      curve: EvCurves.spring,
-      transformAlignment: Alignment.center,
-      transform: widget.open
-          ? Matrix4.identity()
-          : (Matrix4.translationValues(panelW + s.rem(2.0), 0, 0)
-              ..multiply(Matrix4.diagonal3Values(0.98, 0.98, 1.0))),
       decoration: BoxDecoration(
         borderRadius: radius,
         boxShadow: [
@@ -643,26 +691,39 @@ class _EvPlayerPanelState extends State<EvPlayerPanel> {
       ),
     );
 
-    if (widget.open) {
-      panelSurface = EvFocusFence(
-        key: ValueKey('ev_player_panel_fence_$_tab'),
-        onDismiss: widget.onDismiss ?? widget.onClose,
-        returnFocusNode: widget.returnFocusNode,
-        debugLabel: 'ev_player_panel_$_tab',
-        child: panelSurface,
-      );
-    }
-
     return Positioned(
       top: s.rem(1.0),
       right: s.rem(1.0),
       bottom: s.rem(1.0),
       width: panelW,
-      child: ExcludeFocus(
-        excluding: !widget.open,
+      child: EvFocusFence(
+        key: ValueKey('ev_player_panel_fence_$activeTab'),
+        onDismiss: widget.open ? (widget.onDismiss ?? widget.onClose) : () {},
+        autofocus: widget.open,
+        returnFocusNode: widget.returnFocusNode,
+        debugLabel: 'ev_player_panel_$activeTab',
         child: IgnorePointer(
           ignoring: !widget.open,
-          child: panelSurface,
+          child: AnimatedBuilder(
+            animation: _anim,
+            builder: (_, child) {
+              final raw = _anim.value;
+              if (raw <= 0.001 && !widget.open) {
+                return const SizedBox.shrink();
+              }
+              final curved = _anim.status == AnimationStatus.reverse
+                  ? EvCurves.soft.transform(raw)
+                  : EvCurves.out.transform(raw);
+              return Opacity(
+                opacity: curved.clamp(0.0, 1.0),
+                child: Transform.translate(
+                  offset: Offset((1.0 - curved) * slideDist, 0),
+                  child: child,
+                ),
+              );
+            },
+            child: panelSurface,
+          ),
         ),
       ),
     );

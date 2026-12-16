@@ -8,12 +8,20 @@ import 'package:moonfin/embyview/ui/kit.dart';
 /// Top-match spotlight banner mirroring `.topmatch` in `.spec/mockups/proto.css` / `proto.js`.
 class EvSearchTopMatch extends StatelessWidget {
   const EvSearchTopMatch({
-    super.key, required this.card, required this.query, required this.onPlay, required this.onOpenDetail, this.playing = false, this.playError,
+    super.key,
+    required this.card,
+    required this.query,
+    required this.onPlay,
+    required this.onOpenDetail,
+    this.detailFocusNode,
+    this.playing = false,
+    this.playError,
   });
 
   final MediaCard card;
   final String query;
   final ValueChanged<Rect?> onPlay;
+  final FocusNode? detailFocusNode;
   final bool playing;
   final String? playError;
   final VoidCallback onOpenDetail;
@@ -134,7 +142,14 @@ class EvSearchTopMatch extends StatelessWidget {
                     final box = c.findRenderObject() as RenderBox?;
                     onPlay(box != null && box.hasSize ? (box.localToGlobal(Offset.zero) & box.size) : null);
                   })),
-                EvButton.ghost(key: const Key('ev_search_top_detail'), small: true, glass: true, label: '详情', onPressed: onOpenDetail),
+                EvButton.ghost(
+                  key: const Key('ev_search_top_detail'),
+                  focusNode: detailFocusNode,
+                  small: true,
+                  glass: true,
+                  label: '详情',
+                  onPressed: onOpenDetail,
+                ),
               ]),
               if (playError != null)
                 Padding(padding: EdgeInsets.only(top: s.rem(0.5)),

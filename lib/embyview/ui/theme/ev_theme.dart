@@ -10,7 +10,7 @@ import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 @immutable
 class EvTheme extends ThemeExtension<EvTheme> {
   const EvTheme({
-    required this.isPaper, required this.onImage,
+    required this.isPaper, required this.onImage, this.glassBlur = true,
     required this.bg, required this.fg,
     required this.ink, required this.ink2, required this.ink3, required this.ink4,
     required this.line, required this.fill, required this.fill2, required this.fill3,
@@ -93,6 +93,7 @@ class EvTheme extends ThemeExtension<EvTheme> {
 
   final bool isPaper;
   final bool onImage;
+  final bool glassBlur;
   final Color bg, fg, ink, ink2, ink3, ink4;
   final Color line, fill, fill2, fill3;
   final Color glass, glassSolid, glassEdge, glassBorder;
@@ -208,6 +209,8 @@ class EvTheme extends ThemeExtension<EvTheme> {
   static EvTheme of(BuildContext context) =>
       Theme.of(context).extension<EvTheme>() ?? cinema;
 
+  static bool blurEnabledOf(BuildContext context) => of(context).glassBlur;
+
   /// Applies `.onimage` (and `[data-theme="anthropic"] .onimage` when paper).
   EvTheme toOnImage() {
     if (onImage) return this;
@@ -229,7 +232,7 @@ class EvTheme extends ThemeExtension<EvTheme> {
       glassShadow: isPaper
           ? const [BoxShadow(offset: Offset(0, 8), blurRadius: 28, color: Color.fromRGBO(0, 0, 0, 0.28))]
           : glassShadow,
-      blurSigma: isPaper ? 24 : blurSigma,
+      blurSigma: glassBlur ? (isPaper ? 24 : blurSigma) : 0.0,
       indBg: isPaper ? const Color(0xFFFAF9F5) : indBg,
       indFg: isPaper ? const Color(0xFF141413) : indFg,
     );
@@ -260,7 +263,7 @@ class EvTheme extends ThemeExtension<EvTheme> {
 
   @override
   EvTheme copyWith({
-    bool? isPaper, bool? onImage, Color? bg, Color? fg,
+    bool? isPaper, bool? onImage, bool? glassBlur, Color? bg, Color? fg,
     Color? ink, Color? ink2, Color? ink3, Color? ink4,
     Color? line, Color? fill, Color? fill2, Color? fill3,
     Color? glass, Color? glassSolid, Color? glassEdge, Color? glassBorder,
@@ -275,6 +278,7 @@ class EvTheme extends ThemeExtension<EvTheme> {
     String? serifFamily,
   }) => EvTheme(
     isPaper: isPaper ?? this.isPaper, onImage: onImage ?? this.onImage,
+    glassBlur: glassBlur ?? this.glassBlur,
     bg: bg ?? this.bg, fg: fg ?? this.fg,
     ink: ink ?? this.ink, ink2: ink2 ?? this.ink2, ink3: ink3 ?? this.ink3, ink4: ink4 ?? this.ink4,
     line: line ?? this.line, fill: fill ?? this.fill, fill2: fill2 ?? this.fill2, fill3: fill3 ?? this.fill3,
@@ -301,6 +305,7 @@ class EvTheme extends ThemeExtension<EvTheme> {
     final target = t < 0.5 ? this : other;
     return EvTheme(
       isPaper: target.isPaper, onImage: target.onImage,
+      glassBlur: target.glassBlur,
       bg: Color.lerp(bg, other.bg, t)!, fg: Color.lerp(fg, other.fg, t)!,
       ink: Color.lerp(ink, other.ink, t)!, ink2: Color.lerp(ink2, other.ink2, t)!,
       ink3: Color.lerp(ink3, other.ink3, t)!, ink4: Color.lerp(ink4, other.ink4, t)!,
@@ -338,6 +343,7 @@ class EvThemeScope extends StatefulWidget {
     super.key,
     this.preferences,
     this.themeMode,
+    this.glassBlur,
     this.sizeClass,
     this.host,
     this.isAndroidTv = false,
@@ -349,6 +355,7 @@ class EvThemeScope extends StatefulWidget {
 
   final EmbyViewPreferences? preferences;
   final ThemeMode? themeMode;
+  final bool? glassBlur;
   final EvSizeClass? sizeClass;
   final EmbyViewHost? host;
   final bool isAndroidTv;
@@ -366,8 +373,14 @@ class EvThemeScope extends StatefulWidget {
   static Brightness resolveBrightness(ThemeMode mode, DateTime now) =>
       resolveIsPaper(mode, now) ? Brightness.light : Brightness.dark;
 
-  static EvTheme resolveTheme(ThemeMode mode, DateTime now) =>
-      resolveIsPaper(mode, now) ? EvTheme.paper : EvTheme.cinema;
+  static EvTheme resolveTheme(
+    ThemeMode mode,
+    DateTime now, {
+    bool glassBlur = true,
+  }) {
+    final base = resolveIsPaper(mode, now) ? EvTheme.paper : EvTheme.cinema;
+    return glassBlur ? base : base.copyWith(glassBlur: false, blurSigma: 0.0);
+  }
 
   /// Duration until the next 07:00 or 19:00 local-time transition boundary.
   static Duration timeUntilNextBoundary(DateTime now) {
@@ -390,6 +403,7 @@ class _EvThemeScopeState extends State<EvThemeScope> {
   Timer? _boundaryTimer;
   late ThemeMode _mode;
   late EvSizeClass _sizeClass;
+  late bool _glassBlur;
 
   @override
   void initState() {
@@ -402,6 +416,7 @@ class _EvThemeScopeState extends State<EvThemeScope> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.preferences != widget.preferences ||
         oldWidget.themeMode != widget.themeMode ||
+        oldWidget.glassBlur != widget.glassBlur ||
         oldWidget.sizeClass != widget.sizeClass ||
         oldWidget.host != widget.host ||
         oldWidget.isAndroidTv != widget.isAndroidTv ||
@@ -430,16 +445,25 @@ class _EvThemeScopeState extends State<EvThemeScope> {
   void _syncSource() {
     _mode = widget.themeMode ?? widget.preferences!.current.theme;
     _sizeClass = _resolveSize(widget.preferences?.current.uiSize);
+    _glassBlur = widget.glassBlur ?? widget.preferences?.current.glassBlur ?? true;
     if (widget.preferences != null &&
-        (widget.themeMode == null || widget.sizeClass == null)) {
+        (widget.themeMode == null ||
+            widget.sizeClass == null ||
+            widget.glassBlur == null)) {
       _sub = widget.preferences!.changes.listen((prefs) {
         if (!mounted) return;
         final nextMode = widget.themeMode ?? prefs.theme;
         final nextSize = _resolveSize(prefs.uiSize);
-        if (nextMode == _mode && nextSize == _sizeClass) return;
+        final nextGlassBlur = widget.glassBlur ?? prefs.glassBlur;
+        if (nextMode == _mode &&
+            nextSize == _sizeClass &&
+            nextGlassBlur == _glassBlur) {
+          return;
+        }
         setState(() {
           _mode = nextMode;
           _sizeClass = nextSize;
+          _glassBlur = nextGlassBlur;
           _scheduleBoundary();
         });
       });
@@ -482,7 +506,11 @@ class _EvThemeScopeState extends State<EvThemeScope> {
 
   @override
   Widget build(BuildContext context) {
-    final evTheme = EvThemeScope.resolveTheme(_mode, widget.clock());
+    final evTheme = EvThemeScope.resolveTheme(
+      _mode,
+      widget.clock(),
+      glassBlur: _glassBlur,
+    );
     final mq = MediaQuery.maybeOf(context);
     Widget content = EvScaleScope(
       sizeClass: _sizeClass,

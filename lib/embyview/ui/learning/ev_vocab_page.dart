@@ -499,7 +499,7 @@ class _EvVocabPageState extends State<EvVocabPage> {
   }
 
   Widget _buildPlayerSafeTopBar(EvTheme t, EvScale s) {
-    final noBlur = widget.inPlayer && s.isBig;
+    final noBlur = (widget.inPlayer && s.isBig) || !t.glassBlur;
     final bar = Container(
       height: s.rem(4.5),
       padding: EdgeInsets.fromLTRB(

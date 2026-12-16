@@ -845,6 +845,15 @@ class EvLookSettingsPane extends StatelessWidget {
             for (var i = 0; i < cards.length; i++) ...[if (i > 0) SizedBox(width: s.rem(1.0)), Expanded(child: _themeCard(t, s, cards[i].$1, cards[i].$2, cards[i].$3))],
           ]))),
       ]),
+      EvSettingsGroup(title: '材质', children: [
+        _toggleRow(
+          'ev_toggle_glass_blur',
+          '毛玻璃',
+          '浮层、按钮和侧栏启用半透明背景模糊；关闭后改用高不透明实底，降低电视等设备的显存占用',
+          prefs.glassBlur,
+          (v) => onUpdatePrefs(prefs.copyWith(glassBlur: v)),
+        ),
+      ]),
       if (showUiSize)
         EvSettingsGroup(title: '布局', children: [
           EvSettingsRow(

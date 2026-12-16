@@ -370,30 +370,31 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
                       child: Stack(
                         alignment: Alignment.bottomLeft,
                         children: [
-                          ExcludeSemantics(
-                            child: IgnorePointer(
-                              child: Transform.translate(
-                                offset: Offset(0, s.rem(0.3)),
-                                child: ImageFiltered(
-                                  imageFilter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                                  child: ColorFiltered(
-                                    colorFilter: const ColorFilter.mode(
-                                      Color.fromRGBO(0, 0, 0, 0.40),
-                                      BlendMode.srcIn,
-                                    ),
-                                    child: Image(
-                                      image: logo.image,
-                                      fit: BoxFit.contain,
-                                      alignment: Alignment.bottomLeft,
-                                      gaplessPlayback: true,
-                                      filterQuality: FilterQuality.low,
-                                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                          if (t.glassBlur)
+                            ExcludeSemantics(
+                              child: IgnorePointer(
+                                child: Transform.translate(
+                                  offset: Offset(0, s.rem(0.3)),
+                                  child: ImageFiltered(
+                                    imageFilter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                                    child: ColorFiltered(
+                                      colorFilter: const ColorFilter.mode(
+                                        Color.fromRGBO(0, 0, 0, 0.40),
+                                        BlendMode.srcIn,
+                                      ),
+                                      child: Image(
+                                        image: logo.image,
+                                        fit: BoxFit.contain,
+                                        alignment: Alignment.bottomLeft,
+                                        gaplessPlayback: true,
+                                        filterQuality: FilterQuality.low,
+                                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
                           Image(
                             key: ValueKey<String>('ev_collection_logo_${logo.cacheKey}'),
                             image: logo.image,

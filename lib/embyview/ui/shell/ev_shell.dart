@@ -8,7 +8,6 @@ import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/shell/nav_logic.dart';
 import 'package:moonfin/embyview/logic/shell/shell_logic.dart';
 import 'package:moonfin/embyview/ui/downloads/ev_downloads_port.dart';
-import 'package:moonfin/embyview/ui/focus/ev_focus_fence.dart';
 import 'package:moonfin/embyview/ui/focus/ev_focus_keys.dart';
 import 'package:moonfin/embyview/ui/focus/ev_focus_modality.dart';
 import 'package:moonfin/embyview/ui/focus/ev_focus_root.dart';
@@ -26,7 +25,6 @@ import 'package:moonfin/embyview/ui/shell/ev_zone_hint_toast.dart';
 import 'package:moonfin/embyview/ui/stage/ev_stage.dart';
 import 'package:moonfin/embyview/ui/stage/ev_stage_controller.dart';
 import 'package:moonfin/embyview/ui/stage/immersion.dart';
-import 'package:moonfin/embyview/ui/theme/ev_controls.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
@@ -95,6 +93,7 @@ class _EvShellState extends State<EvShell> {
   ConnectionNoticeEvent? _lastLogicNotice;
   bool _pendingForcedZonesSync = false;
   bool _avatarMenuOpen = false;
+  bool _avatarMenuClosing = false;
   Object? _avatarModalToken;
 
   late FocusScopeNode _shellScope;
@@ -518,8 +517,9 @@ class _EvShellState extends State<EvShell> {
     _lastShortcutsOpen = _shell.shortcutsOpen;
     _lastNotice = _shell.notice;
     if (destChanged) {
-      if (_avatarMenuOpen) {
+      if (_avatarMenuOpen || _avatarMenuClosing) {
         _avatarMenuOpen = false;
+        _avatarMenuClosing = false;
         _syncAvatarModalBlock();
       }
       _syncStageForDestination(_lastDestination);
@@ -736,28 +736,44 @@ class _EvShellState extends State<EvShell> {
   }
 
   void _syncAvatarModalBlock() {
-    if (_avatarMenuOpen) { _avatarModalToken ??= _shell.acquireModalBlock(); }
+    if (_avatarMenuOpen || _avatarMenuClosing) { _avatarModalToken ??= _shell.acquireModalBlock(); }
     else if (_avatarModalToken != null) { _shell.releaseModalBlock(_avatarModalToken); _avatarModalToken = null; }
   }
 
   bool _closeMenuIfOpen() {
-    if (!_avatarMenuOpen) return false;
-    _closeMenu();
+    if (!_avatarMenuOpen && !_avatarMenuClosing) return false;
+    _closeMenu(immediate: true);
     return true;
   }
 
   void _toggleMenu() {
-    setState(() => _avatarMenuOpen = !_avatarMenuOpen);
+    if (_avatarMenuOpen) {
+      _closeMenu();
+      return;
+    }
+    setState(() {
+      _avatarMenuOpen = true;
+      _avatarMenuClosing = false;
+    });
     _syncAvatarModalBlock();
-    if (_avatarMenuOpen) WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && _avatarMenuOpen) _menuScope.requestFocus(); });
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && _avatarMenuOpen) _menuScope.requestFocus(); });
   }
 
-  void _closeMenu() {
-    if (!_avatarMenuOpen) return;
-    _avatarMenuOpen = false; _syncAvatarModalBlock();
+  void _closeMenu({bool immediate = false}) {
+    if (!_avatarMenuOpen && !_avatarMenuClosing) return;
+    _avatarMenuOpen = false;
+    _avatarMenuClosing = !immediate;
+    _syncAvatarModalBlock();
     if (!mounted) return;
     WidgetsBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks
         ? WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) setState(() {}); }) : setState(() {});
+  }
+
+  void _onAvatarMenuClosed() {
+    if (!_avatarMenuClosing) return;
+    _avatarMenuClosing = false;
+    _syncAvatarModalBlock();
+    if (mounted) setState(() {});
   }
 
   @override
@@ -831,7 +847,7 @@ class _EvShellState extends State<EvShell> {
                             Positioned.fill(child: EvStage(controller: _stage, immersion: _immersion, enableMotion: widget.enableStageMotion)),
                             Positioned.fill(
                               child: ExcludeFocus(
-                                excluding: _avatarMenuOpen || railExpanded,
+                                excluding: _avatarMenuOpen || _avatarMenuClosing || railExpanded,
                                 child: NotificationListener<ScrollNotification>(
                                   onNotification: (n) {
                                     if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
@@ -874,7 +890,7 @@ class _EvShellState extends State<EvShell> {
                             Positioned(
                               left: 0, right: 0, top: 0,
                               child: ExcludeFocus(
-                                excluding: _avatarMenuOpen || railExpanded,
+                                excluding: _avatarMenuOpen || _avatarMenuClosing || railExpanded,
                                 child: ListenableBuilder(
                                   listenable: Listenable.merge([
                                     _shell,
@@ -941,35 +957,28 @@ class _EvShellState extends State<EvShell> {
                                 ),
                               ),
                             ],
-                            if (_avatarMenuOpen) ...[
-                              Positioned.fill(
-                                child: EvModalScrim(
-                                  key: const Key('ev_avatar_menu_scrim'),
-                                  onDismiss: _closeMenu,
-                                ),
-                              ),
-                              Positioned(
-                                right: scale.rem(1.5), top: scale.rem(4.0),
-                                child: EvFocusFence(
-                                  scopeNode: _menuScope,
-                                  onDismiss: _closeMenu,
-                                  child: EvAvatarMenu(
-                                    logic: _logic,
-                                    themeMode: _logic!.state.preferences.theme,
-                                    onSwitchUsers: _shell.onOpenUsers,
-                                    onOpenVocab: _shell.onOpenVocab,
-                                    onOpenLook: _shell.onOpenLook,
-                                    onManageZones: _shell.onManageZones,
-                                    onOpenShortcuts: () => _shell.showShortcuts(
-                                      gamepad: widget.services.host?.gamepadConnected ?? false,
-                                    ),
-                                    onOpenSettings: _shell.onOpenSettings,
-                                    onSignOut: _shell.onSignedOutToUserPicker,
-                                    onDismiss: _closeMenu,
+                            Positioned.fill(
+                              child: EvAvatarMenuOverlay(
+                                open: _avatarMenuOpen,
+                                scopeNode: _menuScope,
+                                onDismiss: _closeMenu,
+                                onClosed: _onAvatarMenuClosed,
+                                child: EvAvatarMenu(
+                                  logic: _logic,
+                                  themeMode: _logic!.state.preferences.theme,
+                                  onSwitchUsers: _shell.onOpenUsers,
+                                  onOpenVocab: _shell.onOpenVocab,
+                                  onOpenLook: _shell.onOpenLook,
+                                  onManageZones: _shell.onManageZones,
+                                  onOpenShortcuts: () => _shell.showShortcuts(
+                                    gamepad: widget.services.host?.gamepadConnected ?? false,
                                   ),
+                                  onOpenSettings: _shell.onOpenSettings,
+                                  onSignOut: _shell.onSignedOutToUserPicker,
+                                  onDismiss: _closeMenu,
                                 ),
                               ),
-                            ],
+                            ),
                             if (widget.renderGlobalOverlays)
                               Positioned.fill(
                                 child: EvNoticeCapsuleHost(

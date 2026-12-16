@@ -460,6 +460,7 @@ class MachinePreferences implements EmbyViewPreferences {
       'directory': config.directory, 'embyRoot': config.embyRoot, 'identity': _smbIdentity,
     },
     'theme': p.theme.name,
+    'glassBlur': p.glassBlur,
     'uiSize': p.uiSize?.name,
     'seriesSort': p.seriesSort.name,
     'chooseUser': p.chooseUserOnStartup,
@@ -518,6 +519,7 @@ class MachinePreferences implements EmbyViewPreferences {
     final p = {..._encode(d), ...stored};
     return LocalPreferences(
       theme: _enum(ThemeMode.values, p['theme'], d.theme),
+      glassBlur: p['glassBlur'] is bool ? p['glassBlur'] as bool : d.glassBlur,
       uiSize: _nullableEnum(UiSizePreference.values, p['uiSize']),
       seriesSort: _enum(ShelfSort.values, p['seriesSort'], d.seriesSort),
       chooseUserOnStartup: p['chooseUser'] as bool,

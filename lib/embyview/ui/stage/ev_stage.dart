@@ -308,19 +308,24 @@ class _EvStageState extends State<EvStage>
                     duration: frameScaleDuration,
                     curve: EvCurves.out,
                     child: TweenAnimationBuilder<double>(
-                      tween: Tween<double>(end: frameBlur),
+                      tween: Tween<double>(end: theme.glassBlur ? frameBlur : 0.0),
                       duration: frameBlurDuration,
                       curve: EvCurves.soft,
-                      builder: (_, sigma, child) => ImageFiltered(
-                        key: const Key('ev_stage_frame_blur'),
-                        enabled: sigma > 0.1,
-                        imageFilter: ui.ImageFilter.blur(
-                          sigmaX: sigma,
-                          sigmaY: sigma,
-                          tileMode: ui.TileMode.clamp,
-                        ),
-                        child: child,
-                      ),
+                      builder: (_, sigma, child) => theme.glassBlur
+                          ? ImageFiltered(
+                              key: const Key('ev_stage_frame_blur'),
+                              enabled: sigma > 0.1,
+                              imageFilter: ui.ImageFilter.blur(
+                                sigmaX: sigma,
+                                sigmaY: sigma,
+                                tileMode: ui.TileMode.clamp,
+                              ),
+                              child: child,
+                            )
+                          : KeyedSubtree(
+                              key: const Key('ev_stage_frame_blur'),
+                              child: child!,
+                            ),
                       child: frame,
                     ),
                   ),
@@ -339,6 +344,7 @@ class _EvStageState extends State<EvStage>
                 key: const Key('ev_stage_veil'),
                 bg: theme.bg,
                 spec: veil,
+                isAmbient: isAmbient,
                 duration: !_veilAnimating
                     ? Duration.zero
                     : (c.veilLifted ? EvStage._veilLiftDuration : EvStage._veilTransitionDuration),
@@ -488,12 +494,32 @@ class _BackdropSlotState extends State<_BackdropSlot> {
     );
 
     if (layer.blurred) {
+      final colored = ColorFiltered(
+        colorFilter: ColorFilter.matrix(_saturationMatrix(1.3)),
+        child: image,
+      );
+      if (!EvTheme.blurEnabledOf(context)) {
+        final theme = EvTheme.of(context);
+        return Transform.scale(
+          scale: 1.2,
+          child: KeyedSubtree(
+            key: const Key('ev_stage_blurfill'),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                colored,
+                ColoredBox(color: theme.bg.withValues(alpha: 0.55)),
+              ],
+            ),
+          ),
+        );
+      }
       return Transform.scale(
         scale: 1.2,
         child: ImageFiltered(
           key: const Key('ev_stage_blurfill'),
           imageFilter: ui.ImageFilter.blur(sigmaX: 40, sigmaY: 40),
-          child: ColorFiltered(colorFilter: ColorFilter.matrix(_saturationMatrix(1.3)), child: image),
+          child: colored,
         ),
       );
     }
@@ -619,32 +645,48 @@ class _StageScrim extends StatelessWidget {
 }
 
 class _StageVeil extends StatelessWidget {
-  const _StageVeil({super.key, required this.bg, required this.spec, required this.duration});
+  const _StageVeil({
+    super.key,
+    required this.bg,
+    required this.spec,
+    this.isAmbient = false,
+    required this.duration,
+  });
   final Color bg;
   final EvStageVeilSpec spec;
+  final bool isAmbient;
   final Duration duration;
 
   @override
-  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
-    tween: Tween<double>(end: spec.opacity),
-    duration: duration,
-    curve: EvCurves.soft,
-    builder: (_, opacity, _) => TweenAnimationBuilder<double>(
-      tween: Tween<double>(end: spec.blurSigma),
+  Widget build(BuildContext context) {
+    final blurOn = EvTheme.blurEnabledOf(context);
+    final targetOpacity = blurOn
+        ? spec.opacity
+        : (isAmbient || spec.blurSigma > 0.1
+            ? math.max(spec.opacity, 0.90)
+            : spec.opacity);
+    final targetSigma = blurOn ? spec.blurSigma : 0.0;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: targetOpacity),
       duration: duration,
       curve: EvCurves.soft,
-      builder: (_, sigma, _) {
-        if (opacity <= 0.001 && sigma <= 0.1) return const SizedBox.shrink();
-        Widget fill = ColoredBox(
-          key: const Key('ev_stage_veil_fill'),
-          color: bg.withValues(alpha: opacity.clamp(0.0, 1.0)),
-        );
-        return sigma > 0.1
-            ? BackdropFilter(filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma), child: fill)
-            : fill;
-      },
-    ),
-  );
+      builder: (_, opacity, _) => TweenAnimationBuilder<double>(
+        tween: Tween<double>(end: targetSigma),
+        duration: duration,
+        curve: EvCurves.soft,
+        builder: (_, sigma, _) {
+          if (opacity <= 0.001 && sigma <= 0.1) return const SizedBox.shrink();
+          final fill = ColoredBox(
+            key: const Key('ev_stage_veil_fill'),
+            color: bg.withValues(alpha: opacity.clamp(0.0, 1.0)),
+          );
+          return blurOn && sigma > 0.1
+              ? BackdropFilter(filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma), child: fill)
+              : fill;
+        },
+      ),
+    );
+  }
 }
 
 class _VideoLabelCapsule extends StatelessWidget {
@@ -672,26 +714,32 @@ class _VideoLabelCapsule extends StatelessWidget {
       curve: EvCurves.soft,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(999),
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-          child: Container(
-            height: scale.rem(2.0),
-            padding: EdgeInsets.symmetric(horizontal: scale.rem(0.875)),
-            color: const Color.fromRGBO(0, 0, 0, 0.42),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                EvIcon(EvIcons.film, size: scale.rem(0.875), color: const Color(0xFFFFFFFF)),
-                SizedBox(width: scale.rem(0.5)),
-                Text(
-                  label,
-                  style: theme.bodyStyle(scale.font(0.875), fontWeight: FontWeight.w500, color: const Color(0xFFFFFFFF)),
-                ),
-              ],
-            ),
-          ),
-        ),
+        child: theme.glassBlur
+            ? BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                child: _buildBody(),
+              )
+            : _buildBody(),
       ),
+    ),
+  );
+
+  Widget _buildBody() => Container(
+    height: scale.rem(2.0),
+    padding: EdgeInsets.symmetric(horizontal: scale.rem(0.875)),
+    color: theme.glassBlur
+        ? const Color.fromRGBO(0, 0, 0, 0.42)
+        : const Color.fromRGBO(20, 20, 24, 0.92),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        EvIcon(EvIcons.film, size: scale.rem(0.875), color: const Color(0xFFFFFFFF)),
+        SizedBox(width: scale.rem(0.5)),
+        Text(
+          label,
+          style: theme.bodyStyle(scale.font(0.875), fontWeight: FontWeight.w500, color: const Color(0xFFFFFFFF)),
+        ),
+      ],
     ),
   );
 }

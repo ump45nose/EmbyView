@@ -2153,26 +2153,17 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               ),
             Positioned.fill(child: EvPauseOverlayScrim(visible: showPauseInfo)),
             Positioned.fill(
-              child: (showControls || effectivePreview != null)
-                  ? ValueListenableBuilder<PlaybackSnapshot>(
-                      valueListenable: _snapNotifier,
-                      builder: (_, liveSnap, _) => _buildPlayerControls(
-                        liveSnap,
-                        showControls: showControls,
-                        isLocked: isLocked,
-                        sheetOpen: sheetActive,
-                        infoOpen: showPauseInfo,
-                        previewPosition: effectivePreview,
-                      ),
-                    )
-                  : _buildPlayerControls(
-                      _snap,
-                      showControls: false,
-                      isLocked: isLocked,
-                      sheetOpen: sheetActive,
-                      infoOpen: showPauseInfo,
-                      previewPosition: null,
-                    ),
+              child: ValueListenableBuilder<PlaybackSnapshot>(
+                valueListenable: _snapNotifier,
+                builder: (_, liveSnap, _) => _buildPlayerControls(
+                  (showControls || effectivePreview != null) ? liveSnap : _snap,
+                  showControls: showControls,
+                  isLocked: isLocked,
+                  sheetOpen: sheetActive,
+                  infoOpen: showPauseInfo,
+                  previewPosition: effectivePreview,
+                ),
+              ),
             ),
             Positioned.fill(
               child: showPauseInfo
@@ -2274,13 +2265,13 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                 panelOpen: _panelOpen,
                 onClose: _closeStats,
               ),
-            if (sheetActive)
-              ListenableBuilder(
-                listenable: _flow,
-                builder: (_, _) => _buildBottomSheet(_flow.state.playback, open: true),
-              )
-            else if (!scale.isBig)
-              _buildBottomSheet(_snap, open: false),
+            ListenableBuilder(
+              listenable: _flow,
+              builder: (_, _) => _buildBottomSheet(
+                sheetActive ? _flow.state.playback : _snap,
+                open: sheetActive,
+              ),
+            ),
             EvPlayerQuickPopover(
               kind: popoverActive && showControls ? _activePopover : null,
               snapshot: _snap,
@@ -2329,13 +2320,16 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               },
               onClose: _closePopover,
             ),
-            if (_panelOpen && !creditsActive && !isLocked && _panelTab == 'subs')
-              ValueListenableBuilder<PlaybackSnapshot>(
-                valueListenable: _snapNotifier,
-                builder: (_, liveSnap, _) => _buildPlayerPanel(liveSnap, creditsActive: creditsActive, isLocked: isLocked),
-              )
-            else if (_panelOpen && !creditsActive && !isLocked || !scale.isBig)
-              _buildPlayerPanel(_snap, creditsActive: creditsActive, isLocked: isLocked),
+            ValueListenableBuilder<PlaybackSnapshot>(
+              valueListenable: _snapNotifier,
+              builder: (_, liveSnap, _) => _buildPlayerPanel(
+                (_panelOpen && !creditsActive && !isLocked && _panelTab == 'subs')
+                    ? liveSnap
+                    : _snap,
+                creditsActive: creditsActive,
+                isLocked: isLocked,
+              ),
+            ),
             if (creditsActive && !failed || !scale.isBig)
               Positioned.fill(child: EvCreditsOverlay(
                 visible: creditsActive && !failed,
