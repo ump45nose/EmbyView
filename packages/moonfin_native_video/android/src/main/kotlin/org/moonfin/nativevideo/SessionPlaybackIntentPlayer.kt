@@ -9,6 +9,8 @@ internal class SessionPlaybackIntentPlayer(val rawPlayer: Player) : ForwardingPl
     private var isRequestCurrent: () -> Boolean = { false }
     private var onPlaybackRequest: (Boolean) -> Unit = {}
     private var isWaitingForNetwork: () -> Boolean = { false }
+    private var phoneHasNext: (() -> Boolean)? = null
+    private var onPhoneNext: () -> Unit = {}
     private val listeners = mutableSetOf<Player.Listener>()
     private val waiting get() = isRequestCurrent() && isWaitingForNetwork()
 
@@ -20,6 +22,57 @@ internal class SessionPlaybackIntentPlayer(val rawPlayer: Player) : ForwardingPl
         isRequestCurrent = isCurrent
         onPlaybackRequest = onRequest
         this.isWaitingForNetwork = isWaitingForNetwork
+        // A source rebind can revive next after metadata arrived while the
+        // previous source guard was stale, even when the raw player is reused.
+        notifyPhoneNavigationChanged()
+    }
+
+    /** The episode list belongs to Flutter's current playback session, not ExoPlayer. */
+    fun updatePhoneNavigation(hasNext: () -> Boolean, onNext: () -> Unit) {
+        phoneHasNext = hasNext
+        onPhoneNext = onNext
+    }
+
+    override fun getAvailableCommands(): Player.Commands {
+        val hasNext = phoneHasNext ?: return super.getAvailableCommands()
+        return super.getAvailableCommands().buildUpon()
+            .remove(Player.COMMAND_SEEK_TO_PREVIOUS)
+            .remove(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+            .remove(Player.COMMAND_SEEK_TO_NEXT)
+            .remove(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+            .apply {
+                if (isRequestCurrent() && hasNext()) {
+                    add(Player.COMMAND_SEEK_TO_NEXT)
+                    add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                }
+            }
+            .build()
+    }
+
+    override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
+
+    override fun seekToNext() {
+        if (phoneHasNext == null) super.seekToNext() else dispatchPhoneNext()
+    }
+
+    override fun seekToNextMediaItem() {
+        if (phoneHasNext == null) super.seekToNextMediaItem() else dispatchPhoneNext()
+    }
+
+    private fun dispatchPhoneNext() {
+        if (isRequestCurrent() && phoneHasNext?.invoke() == true) onPhoneNext()
+    }
+
+    fun notifyPhoneNavigationChanged() {
+        if (phoneHasNext == null) return
+        val commands = availableCommands
+        val events = Player.Events(FlagSet.Builder()
+            .add(Player.EVENT_AVAILABLE_COMMANDS_CHANGED)
+            .build())
+        for (listener in listeners.toList()) {
+            listener.onAvailableCommandsChanged(commands)
+            listener.onEvents(this, events)
+        }
     }
 
     override fun play() = dispatch(true)

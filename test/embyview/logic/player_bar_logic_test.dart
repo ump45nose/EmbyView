@@ -77,6 +77,21 @@ PlayerBarButtons table({
 );
 
 void main() {
+  test('phone next follows the queue for movies while desktop and TV keep their button table', () {
+    for (final size in PlayerBarSize.values) {
+      expect(
+        table(kind: MediaKind.movie, size: size).left.map((b) => b.id),
+        size == PlayerBarSize.phone
+            ? contains(PlayerBarButtonId.nextEpisode)
+            : isNot(contains(PlayerBarButtonId.nextEpisode)),
+      );
+      expect(
+        table(kind: MediaKind.movie, next: false, size: size).left.map((b) => b.id),
+        isNot(contains(PlayerBarButtonId.nextEpisode)),
+      );
+    }
+  });
+
   test('A3-2c phone button table removes only four controls and retains PiP', () {
     for (final learning in [false, true]) {
       final desktop = table(size: PlayerBarSize.desktop, learning: learning);

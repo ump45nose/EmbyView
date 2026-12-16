@@ -97,7 +97,8 @@ PlayerBarButtons playerBarButtons({
     left: [
       if (size != PlayerBarSize.phone)
         const PlayerBarButton(PlayerBarButtonId.playPause, action),
-      if (kind == MediaKind.episode && hasNextEpisode)
+      if (hasNextEpisode &&
+          (kind == MediaKind.episode || size == PlayerBarSize.phone))
         const PlayerBarButton(PlayerBarButtonId.nextEpisode, action),
       if (size != PlayerBarSize.phone)
         const PlayerBarButton(PlayerBarButtonId.information, action),

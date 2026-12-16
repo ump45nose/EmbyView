@@ -103,6 +103,9 @@ class MoonfinAudioHandler extends BaseAudioHandler
   }
 
   bool get _hasLocalItem => _manager.queueService.currentItem != null;
+  bool get _phoneVideoOwnsSession =>
+      embyViewPhone && _hasLocalItem &&
+      !_drivesSession(_manager.queueService.currentItem);
   bool get _shouldMirrorRemote =>
       !_hasLocalItem &&
       !PlatformDetection.isTV &&
@@ -238,8 +241,15 @@ class MoonfinAudioHandler extends BaseAudioHandler
   }
 
   bool _drivesSession(dynamic raw) {
+    if (embyViewPhone && raw is Map) {
+      raw = AggregatedItem(
+        id: (raw['Id'] ?? raw['id'] ?? '').toString(),
+        serverId: '',
+        rawData: Map<String, dynamic>.from(raw),
+      );
+    }
     if (raw is! AggregatedItem) return false;
-    if (PlatformDetection.isTV) return raw.isAudioLike;
+    if (PlatformDetection.isTV || embyViewPhone) return raw.isAudioLike;
     return true;
   }
 
@@ -368,10 +378,11 @@ class MoonfinAudioHandler extends BaseAudioHandler
     final s = _manager.state;
     final q = _manager.queueService;
 
-    if (PlatformDetection.isTV && !_drivesSession(q.currentItem)) {
-      // No music session (TV video / nothing playing): emit idle so audio_service
-      // tears down the foreground notification and system controls. Repeated
-      // idle pushes would compete with the native video MediaSession.
+    if ((PlatformDetection.isTV || embyViewPhone) &&
+        !_drivesSession(q.currentItem)) {
+      // Native video owns the phone/TV session. Emit idle once to release
+      // audio_service's notification and controls; keep music and audiobooks
+      // here without competing with the native video MediaSession.
       _cancelPausedIdleTimer();
       final current = playbackState.value;
       if (current.processingState == AudioProcessingState.idle &&
@@ -775,6 +786,10 @@ class MoonfinAudioHandler extends BaseAudioHandler
   void _pushMediaItemForCurrentTrack({Duration? duration}) {
     if (_shouldMirrorRemote) return;
     final raw = _manager.queueService.currentItem;
+    if (embyViewPhone && !_drivesSession(raw)) {
+      mediaItem.add(null);
+      return;
+    }
     if (embyViewPhone && raw is Map) {
       mediaItem.add(_phoneMediaItemFor(raw, duration: duration));
       unawaited(CarArtwork.instance.persistHosts());
@@ -803,17 +818,17 @@ class MoonfinAudioHandler extends BaseAudioHandler
     final items = _manager.queueService.items;
     queue.add([
       for (final raw in items)
-        if (raw is AggregatedItem)
-          _mediaItemFor(raw)
-        else if (embyViewPhone && raw is Map)
-          if (_phoneMediaItemFor(raw) case final item?) item,
+        if (!embyViewPhone || _drivesSession(raw))
+          if (raw is AggregatedItem)
+            _mediaItemFor(raw)
+          else if (embyViewPhone && raw is Map)
+            ?_phoneMediaItemFor(raw),
     ]);
     unawaited(CarArtwork.instance.persistHosts());
   }
 
-  /// The EmbyView playback adapter queues raw Emby records, not Moonfin's
-  /// AggregatedItem wrappers. audio_service still publishes their play state on
-  /// phones, so its matching MediaItem must be supplied as well.
+  /// Raw Emby audio records still need matching audio_service metadata. Native
+  /// video publishes its own metadata through the phone player system bridge.
   MediaItem? _phoneMediaItemFor(Map raw, {Duration? duration}) {
     final id = (raw['Id'] ?? raw['id'] ?? '').toString();
     if (id.isEmpty) return null;
@@ -1011,6 +1026,9 @@ class MoonfinAudioHandler extends BaseAudioHandler
   bool _showingCarError = false;
 
   void _pushCarError(MediaItem message) {
+    if (_phoneVideoOwnsSession) {
+      return;
+    }
     final errorCode = message.id == MediaBrowseService.signInMessageId
         ? _errorCodeAuthenticationExpired
         : _errorCodeAppError;
@@ -1127,6 +1145,9 @@ class MoonfinAudioHandler extends BaseAudioHandler
       _browse.search(query);
 
   void _pushErrorState(String message, {int? errorCode}) {
+    if (_phoneVideoOwnsSession) {
+      return;
+    }
     playbackState.add(PlaybackState(
       controls: const [],
       systemActions: const {},
@@ -1222,6 +1243,9 @@ class MoonfinAudioHandler extends BaseAudioHandler
     if (isRemoteMode) {
       return _remoteService!.skipToNext();
     }
+    if (embyViewPhone && !_drivesSession(_manager.queueService.currentItem)) {
+      return;
+    }
     return _manager.next();
   }
 
@@ -1229,6 +1253,9 @@ class MoonfinAudioHandler extends BaseAudioHandler
   Future<void> skipToPrevious() async {
     if (isRemoteMode) {
       return _remoteService!.skipToPrevious();
+    }
+    if (embyViewPhone && !_drivesSession(_manager.queueService.currentItem)) {
+      return;
     }
     return _manager.previous();
   }

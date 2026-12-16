@@ -18,6 +18,7 @@ import 'package:moonfin/embyview/contracts/playback.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/contracts/subtitles.dart';
 import 'package:moonfin/embyview/playback/moonfin_playback.dart';
+import 'package:moonfin/embyview/logic/player/player_flow_logic.dart';
 import 'package:moonfin/embyview/playback/native_playback.dart';
 import 'package:moonfin/embyview/playback/playback_subtitle_input.dart';
 import 'package:moonfin/embyview/playback/source_resolution.dart';
@@ -487,6 +488,52 @@ class _AdjacentData extends Fake implements EmbyViewData, AdjacentEpisodeSource 
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('real movie collection session advances A to B through player flow and ends without a next item', () async {
+    final backend = _Backend();
+    final client = _Client();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend);
+    final adapter = MoonfinPlaybackAdapter(
+      manager: manager,
+      client: client,
+      native: native,
+      audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(
+        request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.test/video')),
+      ),
+    );
+    addTearDown(() async {
+      await adapter.dispose();
+      await native.events.close();
+      manager.dispose();
+    });
+    final session = adapter.open(
+      const PlayTarget(itemId: 'movie-a', queueItemIds: ['movie-a', 'movie-b']),
+    );
+    await pumpEventQueue(times: 30);
+    expect(session.snapshot.item?.kind, MediaKind.movie);
+    expect(session.snapshot.nextEpisode?.id, 'movie-b');
+    expect(session.snapshot.nextEpisode?.kind, MediaKind.movie);
+    expect(manager.queueService.length, 2);
+
+    final flow = PlayerFlowLogic(session: session);
+    addTearDown(flow.dispose);
+    await flow.playNext();
+    await pumpEventQueue(times: 30);
+    expect(session.snapshot.target.itemId, 'movie-b');
+    expect(session.snapshot.item?.id, 'movie-b');
+    expect(session.snapshot.nextEpisode, isNull);
+    expect(client.playbackApi.starts.map((s) => s['ItemId']), ['movie-a', 'movie-b']);
+    expect(client.playbackApi.stops, hasLength(1));
+    expect(client.playbackApi.stops.single['ItemId'], 'movie-a');
+    expect(backend.urls, hasLength(2));
+
+    await flow.playNext();
+    expect(client.playbackApi.starts, hasLength(2));
+    expect(client.playbackApi.stops, hasLength(1));
+    expect(backend.urls, hasLength(2));
+  });
+
   group('A4-1 server next episode supplements the queue', () {
     const first = MediaCard(id: 'first', kind: MediaKind.episode, title: 'First',
       seriesId: 'series', seasonNumber: 1, episodeNumber: 10);
