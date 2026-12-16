@@ -638,7 +638,7 @@ class _PreviewLearningHubPageState extends State<_PreviewLearningHubPage> {
         });
         return true;
       },
-      onSaveAiKey: (value, _) async {
+      onSaveAiKey: (value) async {
         final clean = value?.trim();
         if (clean != null && clean.isEmpty) return false;
         setState(() {
@@ -647,7 +647,7 @@ class _PreviewLearningHubPageState extends State<_PreviewLearningHubPage> {
         });
         return true;
       },
-      onTestAiConnection: (_, _) async => null,
+      onTestAiConnection: (_, _) async {},
     );
   }
 }

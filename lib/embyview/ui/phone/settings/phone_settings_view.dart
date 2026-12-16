@@ -71,6 +71,7 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
   PhoneSettingsSection? _section;
   _PhoneSettingsLeafSubpage? _leaf;
   String? _localNotice;
+  final _aiKeyDraft = OriginBoundSecretDraft();
   BackButtonDispatcher? _parentBackDispatcher;
   ChildBackButtonDispatcher? _backDispatcher;
   Object? _menuToken;
@@ -294,6 +295,43 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
     );
   }
 
+  PhoneAiLookupTestDisplay _describeAiTest(
+    SettingsState settings, {
+    required bool dirty,
+  }) {
+    final test = settings.translationTest;
+    final hasKey = settings.configuredSecrets.contains(SecretKind.openAi);
+    final summary = describeTranslationTest(
+      test,
+      hasKey: hasKey,
+      dirty: dirty,
+      keyLabel: '密钥',
+    );
+    final tone = switch (summary.tone) {
+      TranslationTestTone.warn => PhoneSettingsStatusTone.warn,
+      TranslationTestTone.ok => PhoneSettingsStatusTone.ok,
+      TranslationTestTone.error => PhoneSettingsStatusTone.error,
+      TranslationTestTone.neutral => PhoneSettingsStatusTone.neutral,
+    };
+    return PhoneAiLookupTestDisplay(
+      statusLabel: summary.statusLabel,
+      tone: tone,
+      subtitle: summary.subtitle,
+      isError: summary.isError,
+      testing: test?.phase == TranslationTestPhase.testing,
+      hasResult: test?.phase != null,
+      sampleSource: test?.phase == TranslationTestPhase.ok
+          ? test?.sampleSource
+          : null,
+      sampleTranslation: test?.phase == TranslationTestPhase.ok
+          ? test?.sampleTranslation
+          : null,
+      availableModels: test?.phase == TranslationTestPhase.modelNotFound
+          ? (test?.availableModels ?? const [])
+          : const [],
+    );
+  }
+
   Widget _buildWithAnki(
     BuildContext context,
     SettingsState settings,
@@ -471,14 +509,30 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
             loadingSecrets: settings.loadingSecrets,
             savingAiEndpoint: settings.savingTranslation,
             busy: settings.busy,
-            translationTest: settings.translationTest,
+            describeAiTest: ({required bool dirty}) =>
+                _describeAiTest(settings, dirty: dirty),
             onSaveAiEndpoint: _logic.saveTranslation,
-            onSaveAiKey: (value, editingOrigin) => _logic.saveSecret(
+            onSaveAiKey: (value) => _logic.saveSecret(
               SecretKind.openAi,
               value,
-              editingOrigin: editingOrigin,
+              editingOrigin: value == null
+                  ? settings.translationOrigin
+                  : _aiKeyDraft.origin,
             ),
-            onTestAiConnection: _logic.testTranslation,
+            onBindAiKeyDraft: _aiKeyDraft.bind,
+            onClearAiKeyDraft: _aiKeyDraft.clear,
+            onSyncAiKeyDraft: ({
+              required String? previousOrigin,
+              required String? currentOrigin,
+              required bool blocked,
+            }) => _aiKeyDraft.syncOrigin(
+              previousOrigin: previousOrigin,
+              currentOrigin: currentOrigin,
+              blocked: blocked,
+            ),
+            onTestAiConnection: (address, model) async {
+              await _logic.testTranslation(address, model);
+            },
             onClearAiTest: _logic.clearTranslationTest,
           ),
         PhoneSettingsSection.about => PhoneAboutSettingsPage(

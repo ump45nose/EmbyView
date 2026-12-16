@@ -5,7 +5,6 @@ import 'package:flutter/widgets.dart';
 import '../../../contracts/learning.dart';
 import '../../../contracts/preferences.dart';
 import '../../../contracts/subtitles.dart';
-import '../../../logic/settings/settings_state.dart';
 import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
@@ -852,9 +851,37 @@ class _PhoneAiSettingsPageState extends State<PhoneAiSettingsPage> {
   }
 }
 
+/// Pure-UI snapshot of the AI lookup connection test row, computed by
+/// `PhoneSettingsView` from `logic/settings/settings_state.dart`.
+@immutable
+class PhoneAiLookupTestDisplay {
+  const PhoneAiLookupTestDisplay({
+    required this.subtitle,
+    this.statusLabel,
+    this.tone = PhoneSettingsStatusTone.neutral,
+    this.isError = false,
+    this.testing = false,
+    this.hasResult = false,
+    this.sampleSource,
+    this.sampleTranslation,
+    this.availableModels = const [],
+  });
+
+  final String subtitle;
+  final String? statusLabel;
+  final PhoneSettingsStatusTone tone;
+  final bool isError;
+  final bool testing;
+  final bool hasResult;
+  final String? sampleSource;
+  final String? sampleTranslation;
+  final List<String> availableModels;
+}
+
 /// Reusable "AI 查词" settings group embedded in `设置 → 外语学习` on phone.
-/// Reuses [_PhoneSettingsField], [_SecretEditorBlock], [_StatusBanner], and
-/// desktop's shared [TranslationTestState] / [SettingsLogic.testTranslation].
+/// Reuses [_PhoneSettingsField], [_SecretEditorBlock], and [_StatusBanner];
+/// receives test presentation and origin-bound draft hooks from
+/// `PhoneSettingsView` so this page stays free of `logic/` imports.
 class PhoneAiLookupSection extends StatefulWidget {
   const PhoneAiLookupSection({
     super.key,
@@ -864,11 +891,14 @@ class PhoneAiLookupSection extends StatefulWidget {
     required this.loadingSecrets,
     this.savingEndpoint = false,
     this.busy = false,
-    this.translationTest,
+    this.describeTest,
     this.notice,
     this.error,
     this.onSaveEndpoint,
     this.onSaveApiKey,
+    this.onBindKeyDraft,
+    this.onClearKeyDraft,
+    this.onSyncKeyDraft,
     this.onTestConnection,
     this.onClearTest,
   });
@@ -879,14 +909,20 @@ class PhoneAiLookupSection extends StatefulWidget {
   final bool loadingSecrets;
   final bool savingEndpoint;
   final bool busy;
-  final TranslationTestState? translationTest;
+  final PhoneAiLookupTestDisplay Function({required bool dirty})? describeTest;
   final String? notice;
   final String? error;
   final Future<bool> Function(String address, String model)? onSaveEndpoint;
-  final Future<bool> Function(String? value, String? editingOrigin)?
-  onSaveApiKey;
-  final Future<TranslationTestState?> Function(String address, String model)?
-  onTestConnection;
+  final Future<bool> Function(String? value)? onSaveApiKey;
+  final void Function(String? origin)? onBindKeyDraft;
+  final VoidCallback? onClearKeyDraft;
+  final bool Function({
+    required String? previousOrigin,
+    required String? currentOrigin,
+    required bool blocked,
+  })?
+  onSyncKeyDraft;
+  final Future<void> Function(String address, String model)? onTestConnection;
   final VoidCallback? onClearTest;
 
   @override
@@ -897,7 +933,7 @@ class _PhoneAiLookupSectionState extends State<PhoneAiLookupSection> {
   late final _urlCtrl = TextEditingController(text: widget.baseUrl);
   late final _modelCtrl = TextEditingController(text: widget.model);
   final _keyCtrl = TextEditingController();
-  final _keyDraft = OriginBoundSecretDraft();
+  bool _draftBound = false;
   late String _lastObservedUrl = widget.baseUrl;
   late String _lastObservedModel = widget.model;
   String? _urlError;
@@ -929,11 +965,15 @@ class _PhoneAiLookupSectionState extends State<PhoneAiLookupSection> {
     final oldOrigin = parseTranslationBaseUrl(oldWidget.baseUrl)?.origin;
     final currentOrigin = _savedOrigin;
     final addressChanged = _urlCtrl.text.trim() != widget.baseUrl;
-    if (_keyDraft.syncOrigin(
-      previousOrigin: oldOrigin,
-      currentOrigin: currentOrigin,
-      blocked: addressChanged || currentOrigin == null,
-    )) {
+    final shouldClear =
+        widget.onSyncKeyDraft?.call(
+          previousOrigin: oldOrigin,
+          currentOrigin: currentOrigin,
+          blocked: addressChanged || currentOrigin == null,
+        ) ??
+        (addressChanged || currentOrigin == null || oldOrigin != currentOrigin);
+    if (shouldClear) {
+      _draftBound = false;
       _keyCtrl.clear();
     }
   }
@@ -951,17 +991,20 @@ class _PhoneAiLookupSectionState extends State<PhoneAiLookupSection> {
 
   void _onKeyChanged() {
     if (_keyCtrl.text.isEmpty) {
-      _keyDraft.clear();
+      _draftBound = false;
+      widget.onClearKeyDraft?.call();
       return;
     }
     final addressChanged = _urlCtrl.text.trim() != widget.baseUrl;
     final origin = _savedOrigin;
     if (addressChanged || origin == null) {
-      _keyDraft.clear();
+      _draftBound = false;
+      widget.onClearKeyDraft?.call();
       return;
     }
-    if (_keyDraft.origin == null) {
-      _keyDraft.bind(origin);
+    if (!_draftBound) {
+      _draftBound = true;
+      widget.onBindKeyDraft?.call(origin);
     }
   }
 
@@ -979,13 +1022,18 @@ class _PhoneAiLookupSectionState extends State<PhoneAiLookupSection> {
       }
       final addressChanged = nextUrl.trim() != widget.baseUrl;
       final origin = _savedOrigin;
-      if (addressChanged &&
-          _keyDraft.syncOrigin(
-            previousOrigin: origin,
-            currentOrigin: origin,
-            blocked: true,
-          )) {
-        _keyCtrl.clear();
+      if (addressChanged) {
+        final shouldClear =
+            widget.onSyncKeyDraft?.call(
+              previousOrigin: origin,
+              currentOrigin: origin,
+              blocked: true,
+            ) ??
+            true;
+        if (shouldClear) {
+          _draftBound = false;
+          _keyCtrl.clear();
+        }
       }
     }
     if (mounted) setState(() {});
@@ -1011,19 +1059,19 @@ class _PhoneAiLookupSectionState extends State<PhoneAiLookupSection> {
   }
 
   Future<void> _saveKey() async {
-    final ok =
-        await widget.onSaveApiKey?.call(_keyCtrl.text, _keyDraft.origin) ??
-        false;
+    final ok = await widget.onSaveApiKey?.call(_keyCtrl.text) ?? false;
     if (ok && mounted) {
-      _keyDraft.clear();
+      _draftBound = false;
+      widget.onClearKeyDraft?.call();
       _keyCtrl.clear();
     }
   }
 
   Future<void> _clearKey() async {
-    final ok = await widget.onSaveApiKey?.call(null, _savedOrigin) ?? false;
+    final ok = await widget.onSaveApiKey?.call(null) ?? false;
     if (ok && mounted) {
-      _keyDraft.clear();
+      _draftBound = false;
+      widget.onClearKeyDraft?.call();
       _keyCtrl.clear();
     }
   }
@@ -1046,31 +1094,20 @@ class _PhoneAiLookupSectionState extends State<PhoneAiLookupSection> {
   }
 
   Widget _buildTestBlock(EvTheme theme, {required bool dirty}) {
-    final test = widget.translationTest;
-    final phase = test?.phase;
-    final testing = phase == TranslationTestPhase.testing;
+    final display =
+        widget.describeTest?.call(dirty: dirty) ??
+        PhoneAiLookupTestDisplay(
+          subtitle: !widget.apiKeyConfigured
+              ? '先填写密钥'
+              : '连一次接口并试译一句，确认地址、模型和密钥都对${dirty ? '（测的是输入框里还没保存的值）' : ''}',
+        );
     final canTest =
-        !testing &&
+        !display.testing &&
         widget.apiKeyConfigured &&
         !widget.savingEndpoint &&
         !widget.loadingSecrets &&
         widget.onTestConnection != null;
-
-    final summary = describeTranslationTest(
-      test,
-      hasKey: widget.apiKeyConfigured,
-      dirty: dirty,
-      keyLabel: '密钥',
-    );
-    final statusLabel = summary.statusLabel;
-    final statusColor = switch (summary.tone) {
-      TranslationTestTone.warn => PhoneColors.warning(theme),
-      TranslationTestTone.ok => PhoneColors.success(theme),
-      TranslationTestTone.error => PhoneColors.destructive(theme),
-      TranslationTestTone.neutral => PhoneColors.mutedFg(theme),
-    };
-    final subtitle = summary.subtitle;
-    final subtitleIsError = summary.isError;
+    final statusColor = phoneStatusToneColor(theme, display.tone);
 
     return Padding(
       key: const Key('ev_phone_ai_lookup_test_block'),
@@ -1090,9 +1127,9 @@ class _PhoneAiLookupSectionState extends State<PhoneAiLookupSection> {
                   ),
                 ),
               ),
-              if (statusLabel != null)
+              if (display.statusLabel != null)
                 Text(
-                  statusLabel,
+                  display.statusLabel!,
                   key: const Key('ev_phone_ai_lookup_test_status'),
                   style: PhoneText.meta(
                     theme,
@@ -1105,18 +1142,18 @@ class _PhoneAiLookupSectionState extends State<PhoneAiLookupSection> {
           ),
           const SizedBox(height: 6),
           Text(
-            subtitle,
+            display.subtitle,
             key: const Key('ev_phone_ai_lookup_test_subtitle'),
             style: PhoneText.meta(
               theme,
               size: 14,
-              color: subtitleIsError
+              color: display.isError
                   ? PhoneColors.destructive(theme)
                   : PhoneColors.mutedFg(theme),
             ),
           ),
-          if (phase == TranslationTestPhase.ok &&
-              test?.sampleTranslation != null) ...[
+          if (display.sampleSource != null &&
+              display.sampleTranslation != null) ...[
             const SizedBox(height: 10),
             Container(
               key: const Key('ev_phone_ai_lookup_test_sample'),
@@ -1132,12 +1169,12 @@ class _PhoneAiLookupSectionState extends State<PhoneAiLookupSection> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    test!.sampleSource,
+                    display.sampleSource!,
                     style: PhoneText.meta(theme, size: 14),
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    test.sampleTranslation!,
+                    display.sampleTranslation!,
                     style: PhoneText.body(
                       theme,
                       size: 14,
@@ -1148,16 +1185,14 @@ class _PhoneAiLookupSectionState extends State<PhoneAiLookupSection> {
               ),
             ),
           ],
-          if (phase == TranslationTestPhase.modelNotFound &&
-              test != null &&
-              test.availableModels.isNotEmpty) ...[
+          if (display.availableModels.isNotEmpty) ...[
             const SizedBox(height: 10),
             Wrap(
               key: const Key('ev_phone_ai_lookup_test_models'),
               spacing: 8,
               runSpacing: 8,
               children: [
-                for (final m in test.availableModels)
+                for (final m in display.availableModels)
                   EvChip(
                     key: Key('ev_phone_ai_lookup_model_$m'),
                     label: m,
@@ -1171,9 +1206,9 @@ class _PhoneAiLookupSectionState extends State<PhoneAiLookupSection> {
             opacity: canTest ? 1.0 : 0.45,
             child: PhoneButton(
               key: const Key('ev_phone_ai_lookup_test_btn'),
-              label: testing
+              label: display.testing
                   ? '测试中…'
-                  : (phase != null ? '重新测试' : '连接测试'),
+                  : (display.hasResult ? '重新测试' : '连接测试'),
               icon: EvIcons.refresh,
               height: 44,
               style: PhoneButtonStyle.secondary,

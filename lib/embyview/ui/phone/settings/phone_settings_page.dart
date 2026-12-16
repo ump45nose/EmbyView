@@ -2,7 +2,6 @@ import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
 import '../../../contracts/preferences.dart';
-import '../../../logic/settings/settings_state.dart';
 import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
@@ -848,9 +847,12 @@ class PhoneLearningHubSettingsPage extends StatelessWidget {
     this.loadingSecrets = false,
     this.savingAiEndpoint = false,
     this.busy = false,
-    this.translationTest,
+    this.describeAiTest,
     this.onSaveAiEndpoint,
     this.onSaveAiKey,
+    this.onBindAiKeyDraft,
+    this.onClearAiKeyDraft,
+    this.onSyncAiKeyDraft,
     this.onTestAiConnection,
     this.onClearAiTest,
   });
@@ -865,12 +867,19 @@ class PhoneLearningHubSettingsPage extends StatelessWidget {
   final bool loadingSecrets;
   final bool savingAiEndpoint;
   final bool busy;
-  final TranslationTestState? translationTest;
+  final PhoneAiLookupTestDisplay Function({required bool dirty})?
+  describeAiTest;
   final Future<bool> Function(String address, String model)? onSaveAiEndpoint;
-  final Future<bool> Function(String? value, String? editingOrigin)?
-  onSaveAiKey;
-  final Future<TranslationTestState?> Function(String address, String model)?
-  onTestAiConnection;
+  final Future<bool> Function(String? value)? onSaveAiKey;
+  final void Function(String? origin)? onBindAiKeyDraft;
+  final VoidCallback? onClearAiKeyDraft;
+  final bool Function({
+    required String? previousOrigin,
+    required String? currentOrigin,
+    required bool blocked,
+  })?
+  onSyncAiKeyDraft;
+  final Future<void> Function(String address, String model)? onTestAiConnection;
   final VoidCallback? onClearAiTest;
 
   @override
@@ -932,11 +941,14 @@ class PhoneLearningHubSettingsPage extends StatelessWidget {
           loadingSecrets: loadingSecrets,
           savingEndpoint: savingAiEndpoint,
           busy: busy,
-          translationTest: translationTest,
+          describeTest: describeAiTest,
           notice: state.notice,
           error: state.error,
           onSaveEndpoint: onSaveAiEndpoint,
           onSaveApiKey: onSaveAiKey,
+          onBindKeyDraft: onBindAiKeyDraft,
+          onClearKeyDraft: onClearAiKeyDraft,
+          onSyncKeyDraft: onSyncAiKeyDraft,
           onTestConnection: onTestAiConnection,
           onClearTest: onClearAiTest,
         ),
