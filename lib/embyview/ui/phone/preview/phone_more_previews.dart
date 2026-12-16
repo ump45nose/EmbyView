@@ -638,7 +638,7 @@ class _PreviewLearningHubPageState extends State<_PreviewLearningHubPage> {
         });
         return true;
       },
-      onSaveAiKey: (value) async {
+      onSaveAiKey: (value, _) async {
         final clean = value?.trim();
         if (clean != null && clean.isEmpty) return false;
         setState(() {

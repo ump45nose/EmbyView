@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -333,12 +331,57 @@ void main() {
       );
     });
 
-    test('points missing-key and auth errors to phone settings path on phone', () async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
-
-      expect(learningAiSettingsPathLabel(), '设置 → 外语学习 → AI 查词');
-      expect(learningAiSettingsPathLabel(isPhone: false), '设置 → AI 字幕');
+    test('points missing-key and auth errors to phone settings path on phone and keeps desktop/TV path under forcePhone', () async {
+      expect(
+        learningAiSettingsPathLabel(
+          isAndroid: true,
+          isTV: false,
+          flavor: 'embyview',
+        ),
+        '设置 → 外语学习 → AI 查词',
+      );
+      // Even when EMBYVIEW_FORCE_PHONE is enabled, Android TV and Windows must
+      // keep the desktop/TV settings path; only macOS is forced to phone UI.
+      expect(
+        learningAiSettingsPathLabel(
+          isAndroid: true,
+          isTV: true,
+          flavor: 'embyview',
+          isMacOS: false,
+          forcePhone: true,
+        ),
+        '设置 → AI 字幕',
+      );
+      expect(
+        learningAiSettingsPathLabel(
+          isAndroid: false,
+          isTV: false,
+          flavor: null,
+          isMacOS: false,
+          forcePhone: true,
+        ),
+        '设置 → AI 字幕',
+      );
+      expect(
+        learningAiSettingsPathLabel(
+          isAndroid: false,
+          isTV: false,
+          flavor: null,
+          isMacOS: true,
+          forcePhone: true,
+        ),
+        '设置 → 外语学习 → AI 查词',
+      );
+      expect(
+        learningAiSettingsPathLabel(
+          isAndroid: false,
+          isTV: false,
+          flavor: null,
+          isMacOS: true,
+          forcePhone: false,
+        ),
+        '设置 → AI 字幕',
+      );
 
       final missingKeyClient = LearningAiClient(
         preferences: () => const LocalPreferences(
@@ -347,6 +390,7 @@ void main() {
         ),
         readTranslationKey: (_) async => null,
         storageDirectory: () async => tempDir,
+        isPhone: true,
       );
 
       await expectLater(
@@ -370,6 +414,7 @@ void main() {
         readTranslationKey: (_) async => 'invalid-key',
         storageDirectory: () async => tempDir,
         clientFactory: () => MockClient((_) async => http.Response('{}', 401)),
+        isPhone: true,
       );
 
       await expectLater(

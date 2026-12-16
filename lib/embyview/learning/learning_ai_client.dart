@@ -2,48 +2,49 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, debugDefaultTargetPlatformOverride, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/services.dart' show appFlavor;
 import 'package:http/http.dart' as http;
 
 import '../../util/platform_detection.dart';
 import '../contracts/common.dart';
 import '../contracts/learning.dart';
 import '../contracts/preferences.dart';
+import '../platform_mode.dart';
 
 const _kMaxCacheEntries = 2000;
 
 /// Word cache entries from older prompts lack the learner supplement.
 const _kWordCacheVersion = 'v2';
 
-const _kForcePhoneLayout = bool.fromEnvironment('EMBYVIEW_FORCE_PHONE');
-
-TargetPlatform _effectiveTargetPlatform() {
-  if (debugDefaultTargetPlatformOverride != null) {
-    return debugDefaultTargetPlatformOverride!;
-  }
-  if (!kIsWeb) {
-    if (Platform.isAndroid) return TargetPlatform.android;
-    if (Platform.isIOS) return TargetPlatform.iOS;
-    if (Platform.isMacOS) return TargetPlatform.macOS;
-    if (Platform.isWindows) return TargetPlatform.windows;
-    if (Platform.isLinux) return TargetPlatform.linux;
-  }
-  return defaultTargetPlatform;
-}
-
 /// Settings path label pointing users to where the AI lookup endpoint & API
-/// key live on the current platform:
+/// key live on the current platform, using the same [isEmbyViewPhoneDevice]
+/// rule as the app router entry:
 /// - Phone: 「设置 → 外语学习 → AI 查词」
 /// - Desktop & TV: 「设置 → AI 字幕」
-String learningAiSettingsPathLabel({bool? isPhone}) {
-  final target = _effectiveTargetPlatform();
+String learningAiSettingsPathLabel({
+  bool? isPhone,
+  bool? isAndroid,
+  bool? isTV,
+  String? flavor,
+  bool? isMacOS,
+  bool? forcePhone,
+}) {
   final phone =
       isPhone ??
-      (_kForcePhoneLayout ||
-          ((target == TargetPlatform.android || target == TargetPlatform.iOS) &&
-              !PlatformDetection.isTvDevice &&
-              !PlatformDetection.isTV));
+      (isAndroid != null ||
+              isTV != null ||
+              flavor != null ||
+              isMacOS != null ||
+              forcePhone != null
+          ? isEmbyViewPhoneDevice(
+              isAndroid: isAndroid ?? PlatformDetection.isAndroid,
+              isTV:
+                  isTV ?? (PlatformDetection.isTvDevice || PlatformDetection.isTV),
+              flavor: flavor ?? appFlavor,
+              isMacOS: isMacOS ?? PlatformDetection.isMacOS,
+              forcePhone: forcePhone ?? kEmbyViewForcePhone,
+            )
+          : isEmbyViewPhone);
   return phone ? '设置 → 外语学习 → AI 查词' : '设置 → AI 字幕';
 }
 

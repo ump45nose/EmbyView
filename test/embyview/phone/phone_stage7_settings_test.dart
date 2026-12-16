@@ -788,4 +788,103 @@ void main() {
       expect(find.text('你什么都不懂，琼恩·雪诺。'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'Changing AI lookup address clears key draft and prevents saving old key to new service',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final prefs = _SettingsFakePreferences(
+        const LocalPreferences(
+          translationBaseUrl: 'https://service-a.example.com/v1',
+          translationModel: 'gpt-4o-mini',
+        ),
+      );
+      final services = _makeServices(prefs: prefs);
+      final logic = SettingsLogic(
+        services: services,
+        buildInfo: const EvBuildInfo(version: '1.2.3', commit: 'abcdef1'),
+        diagnosticsExporter: EvDiagnosticsExporter(
+          logDirectoriesLoader: () async => const [],
+          recentInMemoryEntriesLoader: () => const [],
+        ),
+      );
+      addTearDown(logic.dispose);
+      await logic.load();
+
+      await tester.pumpWidget(
+        _wrapPhone(
+          PhoneSettingsView(
+            services: services,
+            settingsLogic: logic,
+            initialSection: PhoneSettingsSection.learning,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final keyEditable = find.descendant(
+        of: find.byKey(const Key('ev_phone_ai_lookup_key_input')),
+        matching: find.byType(EditableText),
+      );
+      final urlEditable = find.descendant(
+        of: find.byKey(const Key('ev_phone_ai_lookup_url_input')),
+        matching: find.byType(EditableText),
+      );
+
+      // Type a draft key under service A without saving.
+      await tester.ensureVisible(keyEditable);
+      await tester.enterText(keyEditable, 'sk-service-a-draft');
+      await tester.pump();
+      expect(
+        tester.widget<EditableText>(keyEditable).controller.text,
+        'sk-service-a-draft',
+      );
+
+      // Switch URL to service B: draft must be cleared immediately.
+      await tester.ensureVisible(urlEditable);
+      await tester.enterText(urlEditable, 'https://service-b.example.com/v1');
+      await tester.pump();
+      expect(
+        tester.widget<EditableText>(keyEditable).controller.text,
+        isEmpty,
+      );
+
+      // Save service B address, then tap "保存密钥": old draft must NOT be saved.
+      final saveEndpointBtn = find.byKey(const Key('ev_phone_ai_lookup_save_btn'));
+      await tester.ensureVisible(saveEndpointBtn);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await tester.tap(saveEndpointBtn);
+      await tester.pumpAndSettle();
+
+      expect(prefs.current.translationBaseUrl, 'https://service-b.example.com/v1');
+      expect(
+        tester.widget<EditableText>(keyEditable).controller.text,
+        isEmpty,
+      );
+
+      final saveKeyBtn = find.byKey(const Key('ev_phone_ai_lookup_key_save'));
+      await tester.ensureVisible(saveKeyBtn);
+      await tester.tap(saveKeyBtn);
+      await tester.pumpAndSettle();
+
+      expect(prefs.savedSecretCalls[SecretKind.openAi], isNull);
+      expect(prefs.secrets.contains(SecretKind.openAi), isFalse);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('ev_phone_ai_lookup_key_status'))).data,
+        '未配置',
+      );
+
+      // Even a direct saveSecret with service A's stale editingOrigin is rejected.
+      final staleOk = await logic.saveSecret(
+        SecretKind.openAi,
+        'sk-service-a-draft',
+        editingOrigin: 'https://service-a.example.com',
+      );
+      expect(staleOk, isFalse);
+      expect(prefs.savedSecretCalls[SecretKind.openAi], isNull);
+    },
+  );
 }

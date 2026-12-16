@@ -1772,106 +1772,82 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
     final canTest =
         !testing && hasKey && !widget.savingAddress && !widget.loadingSecrets && widget.onTestTranslation != null;
 
-    final String subtitle;
-    Color? subtitleColor;
+    final summary = describeTranslationTest(
+      test,
+      hasKey: hasKey,
+      dirty: dirty,
+    );
+    final subtitle = summary.subtitle;
+    final subtitleColor = summary.isError ? evDangerColor : null;
+    final statusTone = switch (summary.tone) {
+      TranslationTestTone.ok => EvStatusTone.ok,
+      TranslationTestTone.warn => EvStatusTone.warn,
+      TranslationTestTone.error => EvStatusTone.error,
+      TranslationTestTone.neutral => EvStatusTone.warn,
+    };
     Widget? statusWidget;
-    Widget? bottomWidget;
+    if (summary.statusLabel != null) {
+      final indicator = EvStatusIndicator(
+        key: const Key('ev_ai_test_status'),
+        label: summary.statusLabel!,
+        tone: statusTone,
+      );
+      statusWidget = phase == TranslationTestPhase.testing
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const EvPulseDot(),
+                SizedBox(width: s.rem(0.375)),
+                indicator,
+              ],
+            )
+          : indicator;
+    }
 
-    switch (phase) {
-      case TranslationTestPhase.testing:
-        subtitle = '正在连接 ${test!.host}，用 ${test.model} 试译一句';
-        statusWidget = Row(
-          mainAxisSize: MainAxisSize.min,
+    Widget? bottomWidget;
+    if (phase == TranslationTestPhase.ok) {
+      bottomWidget = Container(
+        key: const Key('ev_ai_test_sample'),
+        margin: EdgeInsets.only(top: s.rem(0.625)),
+        padding: EdgeInsets.symmetric(horizontal: s.rem(0.875), vertical: s.rem(0.625)),
+        decoration: BoxDecoration(
+          color: t.isPaper ? const Color(0xFFF3F1EA) : t.fill2,
+          borderRadius: BorderRadius.circular(s.rem(0.625)),
+          border: Border.all(color: t.line, width: 1),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const EvPulseDot(),
-            SizedBox(width: s.rem(0.375)),
-            const EvStatusIndicator(
-              key: Key('ev_ai_test_status'),
-              label: '测试中',
-              tone: EvStatusTone.warn,
+            Text(
+              test!.sampleSource,
+              style: t.bodyStyle(s.font(0.875), color: t.ink3),
+            ),
+            SizedBox(height: s.rem(0.25)),
+            Text(
+              test.sampleTranslation ?? '',
+              style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w500, color: t.ink),
             ),
           ],
-        );
-      case TranslationTestPhase.ok:
-        final sec = ((test!.elapsed?.inMilliseconds ?? 0) / 1000.0).toStringAsFixed(1);
-        subtitle = '已连通 · ${test.model} 可用 · 用时 $sec 秒${dirty ? ' · 输入框里的改动还没保存' : ''}';
-        statusWidget = const EvStatusIndicator(
-          key: Key('ev_ai_test_status'),
-          label: '可用',
-          tone: EvStatusTone.ok,
-        );
-        bottomWidget = Container(
-          key: const Key('ev_ai_test_sample'),
-          margin: EdgeInsets.only(top: s.rem(0.625)),
-          padding: EdgeInsets.symmetric(horizontal: s.rem(0.875), vertical: s.rem(0.625)),
-          decoration: BoxDecoration(
-            color: t.isPaper ? const Color(0xFFF3F1EA) : t.fill2,
-            borderRadius: BorderRadius.circular(s.rem(0.625)),
-            border: Border.all(color: t.line, width: 1),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                test.sampleSource,
-                style: t.bodyStyle(s.font(0.875), color: t.ink3),
+        ),
+      );
+    } else if (phase == TranslationTestPhase.modelNotFound &&
+        test!.availableModels.isNotEmpty) {
+      bottomWidget = Padding(
+        key: const Key('ev_ai_test_models'),
+        padding: EdgeInsets.only(top: s.rem(0.625)),
+        child: Wrap(
+          spacing: s.rem(0.5),
+          runSpacing: s.rem(0.5),
+          children: [
+            for (final m in test.availableModels)
+              EvSettingsChip(
+                key: Key('ev_ai_test_model_$m'),
+                label: m,
+                onTap: () => _pickSuggestedModel(m),
               ),
-              SizedBox(height: s.rem(0.25)),
-              Text(
-                test.sampleTranslation ?? '',
-                style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w500, color: t.ink),
-              ),
-            ],
-          ),
-        );
-      case TranslationTestPhase.unreachable:
-        subtitle = '${test!.host} 10 秒没有回应：检查地址、端口和网络${test.detail != null ? '（${test.detail}）' : ''}';
-        subtitleColor = evDangerColor;
-        statusWidget = const EvStatusIndicator(
-          key: Key('ev_ai_test_status'),
-          label: '连不上',
-          tone: EvStatusTone.error,
-        );
-      case TranslationTestPhase.unauthorized:
-        subtitle = '接口返回 401：重新填写翻译密钥';
-        subtitleColor = evDangerColor;
-        statusWidget = const EvStatusIndicator(
-          key: Key('ev_ai_test_status'),
-          label: '密钥无效',
-          tone: EvStatusTone.error,
-        );
-      case TranslationTestPhase.modelNotFound:
-        subtitle = test!.availableModels.isNotEmpty
-            ? '这个接口里没有 ${test.model}，点一个换上：'
-            : '这个接口里没有 ${test.model}，请检查模型名称';
-        subtitleColor = evDangerColor;
-        statusWidget = const EvStatusIndicator(
-          key: Key('ev_ai_test_status'),
-          label: '没有这个模型',
-          tone: EvStatusTone.error,
-        );
-        if (test.availableModels.isNotEmpty) {
-          bottomWidget = Padding(
-            key: const Key('ev_ai_test_models'),
-            padding: EdgeInsets.only(top: s.rem(0.625)),
-            child: Wrap(
-              spacing: s.rem(0.5),
-              runSpacing: s.rem(0.5),
-              children: [
-                for (final m in test.availableModels)
-                  EvSettingsChip(
-                    key: Key('ev_ai_test_model_$m'),
-                    label: m,
-                    onTap: () => _pickSuggestedModel(m),
-                  ),
-              ],
-            ),
-          );
-        }
-      case null:
-        subtitle = !hasKey
-            ? '先填写翻译密钥'
-            : '连一次接口并试译一句，确认地址、模型和密钥都对${dirty ? '（测的是输入框里还没保存的值）' : ''}';
+          ],
+        ),
+      );
     }
 
     return EvSettingsRow(
@@ -2160,13 +2136,19 @@ class _SecretGroup extends StatefulWidget {
 class _SecretGroupState extends State<_SecretGroup> {
   SecretKind? _editing;
   final _ctrl = TextEditingController();
+  final _openAiDraft = OriginBoundSecretDraft();
   bool _saving = false;
   String? _error;
   @override void dispose() { _ctrl.dispose(); super.dispose(); }
 
   @override void didUpdateWidget(_SecretGroup old) {
     super.didUpdateWidget(old);
-    if (_editing == SecretKind.openAi && (old.origin != widget.origin || widget.keyNotice != null)) {
+    if (_editing == SecretKind.openAi &&
+        _openAiDraft.syncOrigin(
+          previousOrigin: old.origin,
+          currentOrigin: widget.origin,
+          blocked: widget.keyNotice != null,
+        )) {
       _ctrl.clear();
       _editing = null;
       _error = null;
@@ -2175,11 +2157,15 @@ class _SecretGroupState extends State<_SecretGroup> {
 
   Future<void> _commit(SecretKind kind, String? value) async {
     if (_saving || _editing != kind || (value != null && value.isEmpty)) return;
+    final editingOrigin = kind == SecretKind.openAi
+        ? _openAiDraft.origin
+        : widget.origin;
     setState(() { _saving = true; _error = null; });
-    final err = await widget.onSaveSecret(kind, value, widget.origin);
+    final err = await widget.onSaveSecret(kind, value, editingOrigin);
     if (!mounted) return;
     if (err == null) {
       _ctrl.clear();
+      if (kind == SecretKind.openAi) _openAiDraft.clear();
       setState(() { _editing = null; _saving = false; });
     } else if (_editing == kind) {
       setState(() {
@@ -2221,7 +2207,11 @@ class _SecretGroupState extends State<_SecretGroup> {
               SizedBox(width: s.rem(0.75)),
               EvButton.ghost(key: Key('ev_secret_edit_${kind.name}'), small: true, label: ok ? '更新' : '填写',
                 onPressed: _saving || widget.loadingSecrets || notice != null ? null : () => setState(() {
-                  _ctrl.clear(); _error = null; _editing = _editing == kind ? null : kind;
+                  _ctrl.clear(); _error = null;
+                  _editing = _editing == kind ? null : kind;
+                  if (kind == SecretKind.openAi) {
+                    _editing == kind ? _openAiDraft.bind(widget.origin) : _openAiDraft.clear();
+                  }
                 })),
             ]),
           );

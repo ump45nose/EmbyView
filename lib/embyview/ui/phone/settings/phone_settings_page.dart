@@ -867,7 +867,8 @@ class PhoneLearningHubSettingsPage extends StatelessWidget {
   final bool busy;
   final TranslationTestState? translationTest;
   final Future<bool> Function(String address, String model)? onSaveAiEndpoint;
-  final Future<bool> Function(String? value)? onSaveAiKey;
+  final Future<bool> Function(String? value, String? editingOrigin)?
+  onSaveAiKey;
   final Future<TranslationTestState?> Function(String address, String model)?
   onTestAiConnection;
   final VoidCallback? onClearAiTest;

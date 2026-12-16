@@ -473,10 +473,10 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
             busy: settings.busy,
             translationTest: settings.translationTest,
             onSaveAiEndpoint: _logic.saveTranslation,
-            onSaveAiKey: (value) => _logic.saveSecret(
+            onSaveAiKey: (value, editingOrigin) => _logic.saveSecret(
               SecretKind.openAi,
               value,
-              editingOrigin: settings.translationOrigin,
+              editingOrigin: editingOrigin,
             ),
             onTestAiConnection: _logic.testTranslation,
             onClearAiTest: _logic.clearTranslationTest,

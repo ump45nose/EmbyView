@@ -883,7 +883,8 @@ class PhoneAiLookupSection extends StatefulWidget {
   final String? notice;
   final String? error;
   final Future<bool> Function(String address, String model)? onSaveEndpoint;
-  final Future<bool> Function(String? value)? onSaveApiKey;
+  final Future<bool> Function(String? value, String? editingOrigin)?
+  onSaveApiKey;
   final Future<TranslationTestState?> Function(String address, String model)?
   onTestConnection;
   final VoidCallback? onClearTest;
@@ -896,16 +897,20 @@ class _PhoneAiLookupSectionState extends State<PhoneAiLookupSection> {
   late final _urlCtrl = TextEditingController(text: widget.baseUrl);
   late final _modelCtrl = TextEditingController(text: widget.model);
   final _keyCtrl = TextEditingController();
+  final _keyDraft = OriginBoundSecretDraft();
   late String _lastObservedUrl = widget.baseUrl;
   late String _lastObservedModel = widget.model;
   String? _urlError;
   String? _modelError;
+
+  String? get _savedOrigin => parseTranslationBaseUrl(widget.baseUrl)?.origin;
 
   @override
   void initState() {
     super.initState();
     _urlCtrl.addListener(_onFieldChanged);
     _modelCtrl.addListener(_onFieldChanged);
+    _keyCtrl.addListener(_onKeyChanged);
   }
 
   @override
@@ -921,16 +926,43 @@ class _PhoneAiLookupSectionState extends State<PhoneAiLookupSection> {
       _modelCtrl.text = widget.model;
       _lastObservedModel = widget.model;
     }
+    final oldOrigin = parseTranslationBaseUrl(oldWidget.baseUrl)?.origin;
+    final currentOrigin = _savedOrigin;
+    final addressChanged = _urlCtrl.text.trim() != widget.baseUrl;
+    if (_keyDraft.syncOrigin(
+      previousOrigin: oldOrigin,
+      currentOrigin: currentOrigin,
+      blocked: addressChanged || currentOrigin == null,
+    )) {
+      _keyCtrl.clear();
+    }
   }
 
   @override
   void dispose() {
     _urlCtrl.removeListener(_onFieldChanged);
     _modelCtrl.removeListener(_onFieldChanged);
+    _keyCtrl.removeListener(_onKeyChanged);
     _urlCtrl.dispose();
     _modelCtrl.dispose();
     _keyCtrl.dispose();
     super.dispose();
+  }
+
+  void _onKeyChanged() {
+    if (_keyCtrl.text.isEmpty) {
+      _keyDraft.clear();
+      return;
+    }
+    final addressChanged = _urlCtrl.text.trim() != widget.baseUrl;
+    final origin = _savedOrigin;
+    if (addressChanged || origin == null) {
+      _keyDraft.clear();
+      return;
+    }
+    if (_keyDraft.origin == null) {
+      _keyDraft.bind(origin);
+    }
   }
 
   void _onFieldChanged() {
@@ -944,6 +976,16 @@ class _PhoneAiLookupSectionState extends State<PhoneAiLookupSection> {
       if (_urlError != null || _modelError != null) {
         _urlError = null;
         _modelError = null;
+      }
+      final addressChanged = nextUrl.trim() != widget.baseUrl;
+      final origin = _savedOrigin;
+      if (addressChanged &&
+          _keyDraft.syncOrigin(
+            previousOrigin: origin,
+            currentOrigin: origin,
+            blocked: true,
+          )) {
+        _keyCtrl.clear();
       }
     }
     if (mounted) setState(() {});
@@ -969,13 +1011,21 @@ class _PhoneAiLookupSectionState extends State<PhoneAiLookupSection> {
   }
 
   Future<void> _saveKey() async {
-    final ok = await widget.onSaveApiKey?.call(_keyCtrl.text) ?? false;
-    if (ok && mounted) _keyCtrl.clear();
+    final ok =
+        await widget.onSaveApiKey?.call(_keyCtrl.text, _keyDraft.origin) ??
+        false;
+    if (ok && mounted) {
+      _keyDraft.clear();
+      _keyCtrl.clear();
+    }
   }
 
   Future<void> _clearKey() async {
-    final ok = await widget.onSaveApiKey?.call(null) ?? false;
-    if (ok && mounted) _keyCtrl.clear();
+    final ok = await widget.onSaveApiKey?.call(null, _savedOrigin) ?? false;
+    if (ok && mounted) {
+      _keyDraft.clear();
+      _keyCtrl.clear();
+    }
   }
 
   Future<void> _runTest() async {
@@ -1006,48 +1056,21 @@ class _PhoneAiLookupSectionState extends State<PhoneAiLookupSection> {
         !widget.loadingSecrets &&
         widget.onTestConnection != null;
 
-    final String? statusLabel;
-    final Color statusColor;
-    final String subtitle;
-    var subtitleIsError = false;
-
-    switch (phase) {
-      case TranslationTestPhase.testing:
-        statusLabel = '测试中';
-        statusColor = PhoneColors.warning(theme);
-        subtitle = '正在连接 ${test!.host}，用 ${test.model} 试译一句';
-      case TranslationTestPhase.ok:
-        statusLabel = '可用';
-        statusColor = PhoneColors.success(theme);
-        final sec = ((test!.elapsed?.inMilliseconds ?? 0) / 1000.0)
-            .toStringAsFixed(1);
-        subtitle =
-            '已连通 · ${test.model} 可用 · 用时 $sec 秒${dirty ? ' · 输入框里的改动还没保存' : ''}';
-      case TranslationTestPhase.unreachable:
-        statusLabel = '连不上';
-        statusColor = PhoneColors.destructive(theme);
-        subtitle =
-            '${test!.host} 10 秒没有回应：检查地址、端口和网络${test.detail != null ? '（${test.detail}）' : ''}';
-        subtitleIsError = true;
-      case TranslationTestPhase.unauthorized:
-        statusLabel = '密钥无效';
-        statusColor = PhoneColors.destructive(theme);
-        subtitle = '接口返回 401：重新填写密钥';
-        subtitleIsError = true;
-      case TranslationTestPhase.modelNotFound:
-        statusLabel = '没有这个模型';
-        statusColor = PhoneColors.destructive(theme);
-        subtitle = test!.availableModels.isNotEmpty
-            ? '这个接口里没有 ${test.model}，点一个换上：'
-            : '这个接口里没有 ${test.model}，请检查模型名称';
-        subtitleIsError = true;
-      case null:
-        statusLabel = null;
-        statusColor = PhoneColors.mutedFg(theme);
-        subtitle = !widget.apiKeyConfigured
-            ? '先填写密钥'
-            : '连一次接口并试译一句，确认地址、模型和密钥都对${dirty ? '（测的是输入框里还没保存的值）' : ''}';
-    }
+    final summary = describeTranslationTest(
+      test,
+      hasKey: widget.apiKeyConfigured,
+      dirty: dirty,
+      keyLabel: '密钥',
+    );
+    final statusLabel = summary.statusLabel;
+    final statusColor = switch (summary.tone) {
+      TranslationTestTone.warn => PhoneColors.warning(theme),
+      TranslationTestTone.ok => PhoneColors.success(theme),
+      TranslationTestTone.error => PhoneColors.destructive(theme),
+      TranslationTestTone.neutral => PhoneColors.mutedFg(theme),
+    };
+    final subtitle = summary.subtitle;
+    final subtitleIsError = summary.isError;
 
     return Padding(
       key: const Key('ev_phone_ai_lookup_test_block'),
