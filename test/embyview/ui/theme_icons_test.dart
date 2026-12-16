@@ -301,7 +301,7 @@ void main() {
       expect(innerTheme!.ink, const Color(0xFFF5F5F7));
       expect(innerTheme!.ink2, const Color.fromRGBO(245, 245, 247, 0.84));
       expect(innerTheme!.glass, const Color.fromRGBO(20, 20, 19, 0.40));
-      expect(innerTheme!.glassSolid, const Color.fromRGBO(20, 20, 19, 0.86));
+      expect(innerTheme!.glassSolid, const Color(0xFF141413));
       expect(innerTheme!.glassBorder, const Color.fromRGBO(255, 255, 255, 0.16));
       expect(innerTheme!.blurSigma, 24);
       expect(innerTheme!.indBg, const Color(0xFFFAF9F5));
