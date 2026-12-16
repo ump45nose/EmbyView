@@ -464,35 +464,47 @@ class _EvDetailHeroState extends State<EvDetailHero> {
         ],
         if (dirs.isNotEmpty || acts.isNotEmpty) ...[
           SizedBox(height: gap),
-          Wrap(
-            key: const Key('ev_detail_credits'),
-            crossAxisAlignment: WrapCrossAlignment.center,
-            runSpacing: s.rem(0.2),
-            children: [
-              if (dirs.isNotEmpty) ...[
-                Padding(padding: EdgeInsets.only(right: s.rem(0.45)), child: Text('导演', style: credLbl)),
-                for (var i = 0; i < dirs.length; i++) ...[
-                  if (i > 0) Text('、', style: sepStyle),
-                  _EvPersonNameLink(
-                    key: Key('ev_detail_credit_${dirs[i].id}'),
-                    person: dirs[i],
-                    onTap: widget.onOpenPerson != null ? () => widget.onOpenPerson!(dirs[i]) : null,
-                  ),
+          Builder(
+            builder: (_) {
+              final seenIds = <String, int>{};
+              Key creditKey(String id) {
+                final count = (seenIds[id] ?? 0) + 1;
+                seenIds[id] = count;
+                return Key(
+                  count == 1 ? 'ev_detail_credit_$id' : 'ev_detail_credit_${id}_$count',
+                );
+              }
+              return Wrap(
+                key: const Key('ev_detail_credits'),
+                crossAxisAlignment: WrapCrossAlignment.center,
+                runSpacing: s.rem(0.2),
+                children: [
+                  if (dirs.isNotEmpty) ...[
+                    Padding(padding: EdgeInsets.only(right: s.rem(0.45)), child: Text('导演', style: credLbl)),
+                    for (var i = 0; i < dirs.length; i++) ...[
+                      if (i > 0) Text('、', style: sepStyle),
+                      _EvPersonNameLink(
+                        key: creditKey(dirs[i].id),
+                        person: dirs[i],
+                        onTap: widget.onOpenPerson != null ? () => widget.onOpenPerson!(dirs[i]) : null,
+                      ),
+                    ],
+                  ],
+                  if (dirs.isNotEmpty && acts.isNotEmpty) SizedBox(width: s.rem(1.25)),
+                  if (acts.isNotEmpty) ...[
+                    Padding(padding: EdgeInsets.only(right: s.rem(0.45)), child: Text('主演', style: credLbl)),
+                    for (var i = 0; i < acts.length; i++) ...[
+                      if (i > 0) Text('、', style: sepStyle),
+                      _EvPersonNameLink(
+                        key: creditKey(acts[i].id),
+                        person: acts[i],
+                        onTap: widget.onOpenPerson != null ? () => widget.onOpenPerson!(acts[i]) : null,
+                      ),
+                    ],
+                  ],
                 ],
-              ],
-              if (dirs.isNotEmpty && acts.isNotEmpty) SizedBox(width: s.rem(1.25)),
-              if (acts.isNotEmpty) ...[
-                Padding(padding: EdgeInsets.only(right: s.rem(0.45)), child: Text('主演', style: credLbl)),
-                for (var i = 0; i < acts.length; i++) ...[
-                  if (i > 0) Text('、', style: sepStyle),
-                  _EvPersonNameLink(
-                    key: Key('ev_detail_credit_${acts[i].id}'),
-                    person: acts[i],
-                    onTap: widget.onOpenPerson != null ? () => widget.onOpenPerson!(acts[i]) : null,
-                  ),
-                ],
-              ],
-            ],
+              );
+            },
           ),
         ],
       ],

@@ -1004,17 +1004,18 @@ class _EvWallPageState extends State<EvWallPage> {
             if (card != null) {
               logic.requestPage(page);
               final builtCard = _buildWallCard(card, metrics, state.query);
-              if (_animatedCardIds.contains(card.id)) {
-                return RepaintBoundary(child: builtCard);
-              }
-              if (!_initialStaggerConsumed && page == 0) {
+              final alreadyAnimated = _animatedCardIds.contains(card.id);
+              if (page == 0) {
                 return RepaintBoundary(
                   child: EvStaggerRise(
                     key: ValueKey<String>('ev_wall_rise_${card.id}'),
-                    index: math.min(index, 12),
+                    index: index,
+                    enabled: !_initialStaggerConsumed && !alreadyAnimated,
                     baseDelay: Duration.zero,
-                    stepDelay: EvDurations.staggerStep,
-                    duration: EvDurations.rise,
+                    stepDelay: const Duration(milliseconds: 16),
+                    duration: EvDurations.stage,
+                    offsetRem: 1.25,
+                    curve: EvCurves.out,
                     onComplete: () => _animatedCardIds.add(card.id),
                     child: builtCard,
                   ),
@@ -1023,6 +1024,7 @@ class _EvWallPageState extends State<EvWallPage> {
               return RepaintBoundary(
                 child: EvFadeIn(
                   key: ValueKey<String>('ev_wall_fade_${card.id}'),
+                  enabled: !alreadyAnimated,
                   duration: EvDurations.drawerOpen,
                   curve: EvCurves.soft,
                   onComplete: () => _animatedCardIds.add(card.id),
