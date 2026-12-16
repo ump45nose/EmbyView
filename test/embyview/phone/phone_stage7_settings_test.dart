@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart' show MaterialPage;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:moonfin/embyview/anki/anki_push_service.dart';
 import 'package:moonfin/embyview/data/build_info.dart';
 import 'package:moonfin/embyview/data/diagnostics_exporter.dart';
@@ -679,6 +681,210 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(PhoneSettingsPage), findsNothing);
       expect(InlineBackInterceptor.handleBack(), isFalse);
+    },
+  );
+
+  testWidgets(
+    'Phone learning settings shows AI lookup fields, reuses keychain secret block, and gates connection test',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final prefs = _SettingsFakePreferences(
+        const LocalPreferences(
+          translationBaseUrl: 'https://api.example.com/v1',
+          translationModel: 'gpt-4o-mini',
+        ),
+      );
+      final services = _makeServices(prefs: prefs);
+      var testRequests = 0;
+      final mockHttp = MockClient((req) async {
+        testRequests++;
+        return http.Response(
+          '{"choices":[{"message":{"content":"你什么都不懂，琼恩·雪诺。"}}]}',
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+      final logic = SettingsLogic(
+        services: services,
+        buildInfo: const EvBuildInfo(version: '1.2.3', commit: 'abcdef1'),
+        diagnosticsExporter: EvDiagnosticsExporter(
+          logDirectoriesLoader: () async => const [],
+          recentInMemoryEntriesLoader: () => const [],
+        ),
+        httpClient: mockHttp,
+        readTranslationKey: (_) async =>
+            prefs.secrets.contains(SecretKind.openAi) ? 'sk-fake-test' : null,
+      );
+      addTearDown(logic.dispose);
+      await logic.load();
+
+      await tester.pumpWidget(
+        _wrapPhone(
+          PhoneSettingsView(
+            services: services,
+            settingsLogic: logic,
+            initialSection: PhoneSettingsSection.learning,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PhoneLearningHubSettingsPage), findsOneWidget);
+      expect(find.text('AI 查词'), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_ai_lookup_url_input')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_ai_lookup_model_input')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_ai_lookup_key_input')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_ai_lookup_test_btn')), findsOneWidget);
+
+      // Without a saved key, status is 未配置 and connection test is disabled.
+      expect(
+        tester.widget<Text>(find.byKey(const Key('ev_phone_ai_lookup_key_status'))).data,
+        '未配置',
+      );
+      final disabledBtn = tester.widget<PhoneButton>(
+        find.byKey(const Key('ev_phone_ai_lookup_test_btn')),
+      );
+      expect(disabledBtn.onTap, isNull);
+      expect(find.text('先填写密钥'), findsOneWidget);
+
+      // Save a fake API key into the keychain via SettingsLogic.
+      final keyField = find.descendant(
+        of: find.byKey(const Key('ev_phone_ai_lookup_key_input')),
+        matching: find.byType(EditableText),
+      );
+      await tester.ensureVisible(keyField);
+      await tester.enterText(keyField, 'sk-fake-demo-0000');
+      await tester.pump();
+
+      final saveKeyBtn = find.byKey(const Key('ev_phone_ai_lookup_key_save'));
+      await tester.ensureVisible(saveKeyBtn);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await tester.tap(saveKeyBtn);
+      await tester.pumpAndSettle();
+
+      expect(prefs.savedSecretCalls[SecretKind.openAi], 'sk-fake-demo-0000');
+      expect(
+        tester.widget<Text>(find.byKey(const Key('ev_phone_ai_lookup_key_status'))).data,
+        '已配置',
+      );
+
+      // Connection test button is now enabled and shows desktop's result wording.
+      final testBtnFinder = find.byKey(const Key('ev_phone_ai_lookup_test_btn'));
+      final enabledBtn = tester.widget<PhoneButton>(testBtnFinder);
+      expect(enabledBtn.onTap, isNotNull);
+
+      await tester.ensureVisible(testBtnFinder);
+      await tester.tap(testBtnFinder);
+      await tester.pumpAndSettle();
+
+      expect(testRequests, 1);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('ev_phone_ai_lookup_test_status'))).data,
+        '可用',
+      );
+      expect(find.text('你什么都不懂，琼恩·雪诺。'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Changing AI lookup address clears key draft and prevents saving old key to new service',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final prefs = _SettingsFakePreferences(
+        const LocalPreferences(
+          translationBaseUrl: 'https://service-a.example.com/v1',
+          translationModel: 'gpt-4o-mini',
+        ),
+      );
+      final services = _makeServices(prefs: prefs);
+      final logic = SettingsLogic(
+        services: services,
+        buildInfo: const EvBuildInfo(version: '1.2.3', commit: 'abcdef1'),
+        diagnosticsExporter: EvDiagnosticsExporter(
+          logDirectoriesLoader: () async => const [],
+          recentInMemoryEntriesLoader: () => const [],
+        ),
+      );
+      addTearDown(logic.dispose);
+      await logic.load();
+
+      await tester.pumpWidget(
+        _wrapPhone(
+          PhoneSettingsView(
+            services: services,
+            settingsLogic: logic,
+            initialSection: PhoneSettingsSection.learning,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final keyEditable = find.descendant(
+        of: find.byKey(const Key('ev_phone_ai_lookup_key_input')),
+        matching: find.byType(EditableText),
+      );
+      final urlEditable = find.descendant(
+        of: find.byKey(const Key('ev_phone_ai_lookup_url_input')),
+        matching: find.byType(EditableText),
+      );
+
+      // Type a draft key under service A without saving.
+      await tester.ensureVisible(keyEditable);
+      await tester.enterText(keyEditable, 'sk-service-a-draft');
+      await tester.pump();
+      expect(
+        tester.widget<EditableText>(keyEditable).controller.text,
+        'sk-service-a-draft',
+      );
+
+      // Switch URL to service B: draft must be cleared immediately.
+      await tester.ensureVisible(urlEditable);
+      await tester.enterText(urlEditable, 'https://service-b.example.com/v1');
+      await tester.pump();
+      expect(
+        tester.widget<EditableText>(keyEditable).controller.text,
+        isEmpty,
+      );
+
+      // Save service B address, then tap "保存密钥": old draft must NOT be saved.
+      final saveEndpointBtn = find.byKey(const Key('ev_phone_ai_lookup_save_btn'));
+      await tester.ensureVisible(saveEndpointBtn);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await tester.tap(saveEndpointBtn);
+      await tester.pumpAndSettle();
+
+      expect(prefs.current.translationBaseUrl, 'https://service-b.example.com/v1');
+      expect(
+        tester.widget<EditableText>(keyEditable).controller.text,
+        isEmpty,
+      );
+
+      final saveKeyBtn = find.byKey(const Key('ev_phone_ai_lookup_key_save'));
+      await tester.ensureVisible(saveKeyBtn);
+      await tester.tap(saveKeyBtn);
+      await tester.pumpAndSettle();
+
+      expect(prefs.savedSecretCalls[SecretKind.openAi], isNull);
+      expect(prefs.secrets.contains(SecretKind.openAi), isFalse);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('ev_phone_ai_lookup_key_status'))).data,
+        '未配置',
+      );
+
+      // Even a direct saveSecret with service A's stale editingOrigin is rejected.
+      final staleOk = await logic.saveSecret(
+        SecretKind.openAi,
+        'sk-service-a-draft',
+        editingOrigin: 'https://service-a.example.com',
+      );
+      expect(staleOk, isFalse);
+      expect(prefs.savedSecretCalls[SecretKind.openAi], isNull);
     },
   );
 }

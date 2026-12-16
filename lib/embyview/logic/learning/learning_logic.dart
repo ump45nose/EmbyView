@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../embyview.dart';
+import '../../learning/learning_ai_client.dart' show learningAiSettingsPathLabel;
 import 'learning_state.dart';
 export 'learning_state.dart';
 
@@ -1932,7 +1933,7 @@ final class LearningLogic extends ChangeNotifier {
           'learning_ai_url',
           'learning_ai_model',
         }.contains(err.code)) {
-      return 'AI 未配置，语境讲解不可用（设置 → AI 字幕）';
+      return 'AI 未配置，语境讲解不可用（${learningAiSettingsPathLabel()}）';
     }
     return err is EmbyViewFailure ? 'AI 补充失败：${err.reason}' : 'AI 补充失败，可稍后重新点词';
   }

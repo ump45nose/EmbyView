@@ -324,11 +324,109 @@ void main() {
       await expectLater(
         client.lookupWord('fear', sentence: 'I must not fear.'),
         throwsA(
-          isA<EmbyViewFailure>().having(
-            (e) => e.code,
-            'code',
-            'learning_ai_credentials',
-          ),
+          isA<EmbyViewFailure>()
+              .having((e) => e.code, 'code', 'learning_ai_credentials')
+              .having((e) => e.reason, 'reason', contains('设置 → AI 字幕')),
+        ),
+      );
+    });
+
+    test('points missing-key and auth errors to phone settings path on phone and keeps desktop/TV path under forcePhone', () async {
+      expect(
+        learningAiSettingsPathLabel(
+          isAndroid: true,
+          isTV: false,
+          flavor: 'embyview',
+        ),
+        '设置 → 外语学习 → AI 查词',
+      );
+      // Even when EMBYVIEW_FORCE_PHONE is enabled, Android TV and Windows must
+      // keep the desktop/TV settings path; only macOS is forced to phone UI.
+      expect(
+        learningAiSettingsPathLabel(
+          isAndroid: true,
+          isTV: true,
+          flavor: 'embyview',
+          isMacOS: false,
+          forcePhone: true,
+        ),
+        '设置 → AI 字幕',
+      );
+      expect(
+        learningAiSettingsPathLabel(
+          isAndroid: false,
+          isTV: false,
+          flavor: null,
+          isMacOS: false,
+          forcePhone: true,
+        ),
+        '设置 → AI 字幕',
+      );
+      expect(
+        learningAiSettingsPathLabel(
+          isAndroid: false,
+          isTV: false,
+          flavor: null,
+          isMacOS: true,
+          forcePhone: true,
+        ),
+        '设置 → 外语学习 → AI 查词',
+      );
+      expect(
+        learningAiSettingsPathLabel(
+          isAndroid: false,
+          isTV: false,
+          flavor: null,
+          isMacOS: true,
+          forcePhone: false,
+        ),
+        '设置 → AI 字幕',
+      );
+
+      final missingKeyClient = LearningAiClient(
+        preferences: () => const LocalPreferences(
+          translationBaseUrl: 'https://api.example.com/v1',
+          translationModel: 'gpt-4o-mini',
+        ),
+        readTranslationKey: (_) async => null,
+        storageDirectory: () async => tempDir,
+        isPhone: true,
+      );
+
+      await expectLater(
+        missingKeyClient.lookupWord('fear', sentence: 'I must not fear.'),
+        throwsA(
+          isA<EmbyViewFailure>()
+              .having((e) => e.code, 'code', 'learning_ai_credentials')
+              .having(
+                (e) => e.reason,
+                'reason',
+                contains('设置 → 外语学习 → AI 查词'),
+              ),
+        ),
+      );
+
+      final unauthorizedClient = LearningAiClient(
+        preferences: () => const LocalPreferences(
+          translationBaseUrl: 'https://api.example.com/v1',
+          translationModel: 'gpt-4o-mini',
+        ),
+        readTranslationKey: (_) async => 'invalid-key',
+        storageDirectory: () async => tempDir,
+        clientFactory: () => MockClient((_) async => http.Response('{}', 401)),
+        isPhone: true,
+      );
+
+      await expectLater(
+        unauthorizedClient.lookupWord('fear', sentence: 'I must not fear.'),
+        throwsA(
+          isA<EmbyViewFailure>()
+              .having((e) => e.code, 'code', 'learning_ai_auth')
+              .having(
+                (e) => e.reason,
+                'reason',
+                contains('设置 → 外语学习 → AI 查词'),
+              ),
         ),
       );
     });

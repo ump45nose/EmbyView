@@ -64,6 +64,109 @@ final class TranslationTestState {
   }
 }
 
+/// Visual tone for a translation/AI connection test result.
+enum TranslationTestTone { neutral, warn, ok, error }
+
+/// Shared status label & subtitle presentation for [TranslationTestState]
+/// across desktop, TV, and phone settings UIs.
+({String? statusLabel, TranslationTestTone tone, String subtitle, bool isError})
+describeTranslationTest(
+  TranslationTestState? test, {
+  required bool hasKey,
+  required bool dirty,
+  String keyLabel = '翻译密钥',
+}) {
+  switch (test?.phase) {
+    case TranslationTestPhase.testing:
+      return (
+        statusLabel: '测试中',
+        tone: TranslationTestTone.warn,
+        subtitle: '正在连接 ${test!.host}，用 ${test.model} 试译一句',
+        isError: false,
+      );
+    case TranslationTestPhase.ok:
+      final sec = ((test!.elapsed?.inMilliseconds ?? 0) / 1000.0)
+          .toStringAsFixed(1);
+      return (
+        statusLabel: '可用',
+        tone: TranslationTestTone.ok,
+        subtitle:
+            '已连通 · ${test.model} 可用 · 用时 $sec 秒${dirty ? ' · 输入框里的改动还没保存' : ''}',
+        isError: false,
+      );
+    case TranslationTestPhase.unreachable:
+      return (
+        statusLabel: '连不上',
+        tone: TranslationTestTone.error,
+        subtitle:
+            '${test!.host} 10 秒没有回应：检查地址、端口和网络${test.detail != null ? '（${test.detail}）' : ''}',
+        isError: true,
+      );
+    case TranslationTestPhase.unauthorized:
+      return (
+        statusLabel: '密钥无效',
+        tone: TranslationTestTone.error,
+        subtitle: '接口返回 401：重新填写$keyLabel',
+        isError: true,
+      );
+    case TranslationTestPhase.modelNotFound:
+      return (
+        statusLabel: '没有这个模型',
+        tone: TranslationTestTone.error,
+        subtitle: test!.availableModels.isNotEmpty
+            ? '这个接口里没有 ${test.model}，点一个换上：'
+            : '这个接口里没有 ${test.model}，请检查模型名称',
+        isError: true,
+      );
+    case null:
+      return (
+        statusLabel: null,
+        tone: TranslationTestTone.neutral,
+        subtitle: !hasKey
+            ? '先填写$keyLabel'
+            : '连一次接口并试译一句，确认地址、模型和密钥都对${dirty ? '（测的是输入框里还没保存的值）' : ''}',
+        isError: false,
+      );
+  }
+}
+
+/// Tracks the service origin that a secret draft was entered for so changing or
+/// leaving an endpoint unsaved clears the draft and prevents saving an
+/// old-service key into a newly saved service.
+final class OriginBoundSecretDraft {
+  String? _origin;
+
+  /// Service origin the current draft is bound to, or `null` if unbound.
+  String? get origin => _origin;
+
+  /// Binds the active draft to [origin].
+  void bind(String? origin) {
+    _origin = origin;
+  }
+
+  /// Clears the bound origin (after saving, cancelling, or clearing input).
+  void clear() {
+    _origin = null;
+  }
+
+  /// Clears the binding and returns `true` when the saved origin changed or the
+  /// endpoint is currently blocked (e.g. unsaved address edit), signaling the
+  /// caller to clear its text input as well.
+  bool syncOrigin({
+    required String? previousOrigin,
+    required String? currentOrigin,
+    bool blocked = false,
+  }) {
+    if (blocked ||
+        previousOrigin != currentOrigin ||
+        (_origin != null && _origin != currentOrigin)) {
+      _origin = null;
+      return true;
+    }
+    return false;
+  }
+}
+
 const _keep = Object();
 
 final class SettingsState {

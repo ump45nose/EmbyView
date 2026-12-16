@@ -1,0 +1,26 @@
+import 'package:flutter/services.dart' show appFlavor;
+
+import '../util/platform_detection.dart';
+
+/// Compile-time switch allowing macOS builds to run the phone layout for
+/// development and preview.
+const bool kEmbyViewForcePhone = bool.fromEnvironment('EMBYVIEW_FORCE_PHONE');
+
+/// Canonical check for whether the current device uses the EmbyView phone UI:
+/// Android non-TV on the `embyview` flavor, or macOS with [forcePhone] enabled.
+bool isEmbyViewPhoneDevice({
+  required bool isAndroid,
+  required bool isTV,
+  required String? flavor,
+  bool isMacOS = false,
+  bool forcePhone = false,
+}) => (isAndroid && !isTV && flavor == 'embyview') || (isMacOS && forcePhone);
+
+/// Live phone-UI predicate shared by app routing and platform-specific copy.
+bool get isEmbyViewPhone => isEmbyViewPhoneDevice(
+  isAndroid: PlatformDetection.isAndroid,
+  isTV: PlatformDetection.isTvDevice || PlatformDetection.isTV,
+  flavor: appFlavor,
+  isMacOS: PlatformDetection.isMacOS,
+  forcePhone: kEmbyViewForcePhone,
+);

@@ -28,6 +28,9 @@ import '../data/services/theme_music_service.dart';
 import '../data/database/offline_database.dart';
 import '../data/services/download_service.dart';
 import '../data/services/sync_service.dart';
+import 'platform_mode.dart';
+
+export 'platform_mode.dart';
 import '../data/services/remove_watched_service.dart';
 import 'downloads/download_source.dart';
 import 'downloads/download_platform.dart';
@@ -2944,8 +2947,6 @@ String embyViewLoginRoute({
       : Uri(path: embyViewLoginPath, queryParameters: params).toString();
 }
 
-const bool kEmbyViewForcePhone = bool.fromEnvironment('EMBYVIEW_FORCE_PHONE');
-
 bool isEmbyViewAndroidTvDevice({
   required bool isAndroid,
   required bool isTV,
@@ -3010,20 +3011,6 @@ EmbyViewRegistration resolveEmbyViewRegistration({
   EmbyViewRegistrationKind.shared => embyViewRegistration,
 };
 
-bool isEmbyViewPhoneDevice({
-  required bool isAndroid,
-  required bool isTV,
-  required String? flavor,
-  bool isMacOS = false,
-  bool forcePhone = false,
-}) => (isAndroid && !isTV && flavor == 'embyview') || (isMacOS && forcePhone);
-bool get isEmbyViewPhone => isEmbyViewPhoneDevice(
-  isAndroid: PlatformDetection.isAndroid,
-  isTV: PlatformDetection.isTvDevice || PlatformDetection.isTV,
-  flavor: appFlavor,
-  isMacOS: PlatformDetection.isMacOS,
-  forcePhone: kEmbyViewForcePhone,
-);
 bool get isEmbyViewPlatform => PlatformDetection.isMacOS || PlatformDetection.isWindows || isEmbyViewAndroidTv || isEmbyViewPhone;
 
 /// Whether the legacy 5-step Moonfin setup wizard must be bypassed for EmbyView.
