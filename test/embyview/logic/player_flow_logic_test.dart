@@ -489,37 +489,35 @@ void main() {
     },
   );
 
-  test('next uses the current session and rejects missing or invalid shared targets', () async {
+  test('movie queue next uses the session for manual, credits and countdown actions', () async {
+    const first = MediaCard(id: 'movie-a', kind: MediaKind.movie, title: 'Movie A');
+    const next = MediaCard(id: 'movie-b', kind: MediaKind.movie, title: 'Movie B');
+    session.push(snap(card: first, next: next));
     await logic.playNext();
     expect(session.nexts, 1);
     expect(session.finished, isTrue);
-    for (final next in <MediaCard?>[
-      null,
-      _ep,
-      const MediaCard(id: 'movie', kind: MediaKind.movie, title: 'Movie'),
-      const MediaCard(
-        id: 'other',
-        kind: MediaKind.episode,
-        title: 'Other',
-        seriesId: 'other-series',
-      ),
-    ]) {
-      session.push(snap(next: next));
-      expect(logic.state.nextEpisodeTargetInQueue, isNull);
-      await logic.playNext();
-      expect(session.nexts, 1);
-    }
-    session.push(
-      snap(
-        card: const MediaCard(
-          id: 'movie',
-          kind: MediaKind.movie,
-          title: 'Movie',
-        ),
-      ),
-    );
+
+    session.push(snap(card: first, next: next, credits: CreditsPromptState.countingDown));
+    final manualRun = logic.state.creditsRun;
+    expect(logic.state.creditsActive, isTrue);
+    await logic.playNext(creditsRun: manualRun);
+    await logic.creditsElapsed(manualRun, const Duration(seconds: 6));
+    expect(session.nexts, 2);
+
+    session.push(snap(generation: 2, card: first, next: next, credits: CreditsPromptState.countingDown));
+    final countdownRun = logic.state.creditsRun;
+    await logic.creditsElapsed(countdownRun, const Duration(seconds: 5));
+    expect(session.nexts, 2);
+    await logic.creditsElapsed(countdownRun, const Duration(milliseconds: 5500));
+    await logic.creditsElapsed(countdownRun, const Duration(seconds: 6));
+    expect(session.nexts, 3);
+
+    session.push(snap(generation: 3, card: next, next: null, credits: CreditsPromptState.countingDown));
+    expect(logic.state.creditsActive, isFalse);
     await logic.playNext();
-    expect(session.nexts, 1);
+    await logic.playNext(creditsRun: logic.state.creditsRun);
+    await logic.creditsElapsed(logic.state.creditsRun, const Duration(seconds: 6));
+    expect(session.nexts, 3);
   });
 
   test('C4.5b.3 resume is item-scoped; restart preserves all target hints', () {

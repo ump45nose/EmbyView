@@ -1194,7 +1194,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
         if (_sessionClosedForWifiAsk) return;
         unawaited(widget.session.seekBy(const Duration(seconds: -10)));
       case 'next':
-        if (_flow.state.nextEpisodeTargetInQueue != null &&
+        if (_flow.state.playback.nextEpisode != null &&
             _ensureMobilePlaybackPermitted()) {
           unawaited(_flow.playNext());
         }
@@ -1242,7 +1242,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
           blocked: _mobilePolicy == MobileNetworkPlaybackPolicy.never,
         );
       case 'next':
-        if (_flow.state.nextEpisodeTargetInQueue != null &&
+        if (_flow.state.playback.nextEpisode != null &&
             _ensureMobilePlaybackPermitted()) {
           unawaited(_flow.playNext());
         }
@@ -1251,7 +1251,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
 
   Future<void> _enterPipManually() async {
     final isPlaying = _snap.phase == PlaybackPhase.playing;
-    final hasNext = _flow.state.nextEpisodeTargetInQueue != null;
+    final hasNext = _flow.state.playback.nextEpisode != null;
     final entered = await widget.systemBridge.enterPiP(
       isPlaying: isPlaying,
       hasNext: hasNext,
@@ -1275,7 +1275,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       return;
     }
     final isPlaying = _snap.phase == PlaybackPhase.playing;
-    final hasNext = _flow.state.nextEpisodeTargetInQueue != null;
+    final hasNext = _flow.state.playback.nextEpisode != null;
     final autoEnter =
         (isPlaying ||
             (_learning.state.hasLookupOpen && _pausedForLookupFromPlaying)) &&
@@ -2617,7 +2617,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
 
     final mediaKind = _snap.item?.kind ??
         (flowState.hasEpisodes ? MediaKind.episode : MediaKind.movie);
-    final hasNextEpisode = flowState.nextEpisodeTargetInQueue != null;
+    final hasNextEpisode = flowState.playback.nextEpisode != null;
     final barButtons = playerBarButtons(
       kind: mediaKind,
       hasNextEpisode: hasNextEpisode,

@@ -38,7 +38,15 @@ class _ClientFactory extends Fake implements MediaServerClientFactory {
   MediaServerClient? getClientIfExists(String serverId) => client;
 }
 
-class _Browse extends Fake implements MediaBrowseService {}
+class _Browse extends Fake implements MediaBrowseService {
+  @override
+  Future<PlayRequest?> resolveSearchPlay(String query) async => null;
+
+  @override
+  MediaItem messageItem(String mediaId) => MediaItem(
+    id: mediaId, title: 'Server unavailable', playable: false,
+  );
+}
 
 class _Store extends Fake implements LastPlaybackSessionStore {
   @override
@@ -186,5 +194,35 @@ void main() {
     expect(handler.playbackState.value.controls, isEmpty);
     expect(handler.mediaItem.value, isNull);
     expect(handler.queue.value, isEmpty);
+  });
+
+  test('car search failure yields to phone video but reports errors when idle', () async {
+    SharedPreferences.setMockInitialValues({});
+    final manager = _Manager();
+    manager.queueService.setQueue([
+      <String, dynamic>{'Id': 'movie', 'Type': 'Movie', 'Name': 'Movie'},
+    ]);
+    manager.state.setPlaying(true);
+    final handler = MoonfinAudioHandler(
+      manager, _ClientFactory(_Client()), _Browse(), _Store(), embyViewPhone: true,
+    );
+    addTearDown(() {
+      handler.disposeForTest();
+      manager.dispose();
+    });
+    await pumpEventQueue();
+
+    final before = handler.playbackState.value;
+    await handler.playFromSearch('missing');
+    expect(handler.playbackState.value, same(before));
+    expect(handler.mediaItem.value, isNull);
+    await handler.playFromMediaId(MediaBrowseService.offlineMessageId);
+    expect(handler.playbackState.value, same(before));
+
+    manager.queueService.clear();
+    await pumpEventQueue();
+    await handler.playFromSearch('missing');
+    expect(handler.playbackState.value.processingState, AudioProcessingState.error);
+    expect(handler.playbackState.value.errorMessage, contains('missing'));
   });
 }

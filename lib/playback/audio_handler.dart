@@ -103,6 +103,9 @@ class MoonfinAudioHandler extends BaseAudioHandler
   }
 
   bool get _hasLocalItem => _manager.queueService.currentItem != null;
+  bool get _phoneVideoOwnsSession =>
+      embyViewPhone && _hasLocalItem &&
+      !_drivesSession(_manager.queueService.currentItem);
   bool get _shouldMirrorRemote =>
       !_hasLocalItem &&
       !PlatformDetection.isTV &&
@@ -1023,6 +1026,9 @@ class MoonfinAudioHandler extends BaseAudioHandler
   bool _showingCarError = false;
 
   void _pushCarError(MediaItem message) {
+    if (_phoneVideoOwnsSession) {
+      return;
+    }
     final errorCode = message.id == MediaBrowseService.signInMessageId
         ? _errorCodeAuthenticationExpired
         : _errorCodeAppError;
@@ -1139,6 +1145,9 @@ class MoonfinAudioHandler extends BaseAudioHandler
       _browse.search(query);
 
   void _pushErrorState(String message, {int? errorCode}) {
+    if (_phoneVideoOwnsSession) {
+      return;
+    }
     playbackState.add(PlaybackState(
       controls: const [],
       systemActions: const {},

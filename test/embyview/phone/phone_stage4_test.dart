@@ -117,7 +117,9 @@ class _FakeSystemBridge extends PhonePlayerSystemBridge {
   bool? lastAutoPiPHasNext;
   int enterPiPCalls = 0;
   bool enterPiPResult = true;
+  bool? lastEnterPiPHasNext;
   int updateActionsCalls = 0;
+  bool? lastActionsHasNext;
   String? lastNowPlayingTitle;
   String? lastNowPlayingSubtitle;
   bool? lastNowPlayingHasNext;
@@ -176,6 +178,7 @@ class _FakeSystemBridge extends PhonePlayerSystemBridge {
   @override
   Future<bool> enterPiP({required bool isPlaying, required bool hasNext}) async {
     enterPiPCalls++;
+    lastEnterPiPHasNext = hasNext;
     return enterPiPResult;
   }
 
@@ -185,6 +188,7 @@ class _FakeSystemBridge extends PhonePlayerSystemBridge {
     required bool hasNext,
   }) async {
     updateActionsCalls++;
+    lastActionsHasNext = hasNext;
   }
 
   @override
@@ -334,6 +338,9 @@ class _FakePlaybackSession implements PlaybackSession {
       _playingEpisodeSnapshot(
         phase: PlaybackPhase.paused,
         withNext: _snapshot.nextEpisode != null,
+        currentOverride: _snapshot.item,
+        nextOverride: _snapshot.nextEpisode,
+        credits: _snapshot.creditsPrompt,
         liveSub: _snapshot.liveNativeSubtitle,
       ),
     );
@@ -346,6 +353,9 @@ class _FakePlaybackSession implements PlaybackSession {
       _playingEpisodeSnapshot(
         phase: PlaybackPhase.playing,
         withNext: _snapshot.nextEpisode != null,
+        currentOverride: _snapshot.item,
+        nextOverride: _snapshot.nextEpisode,
+        credits: _snapshot.creditsPrompt,
         liveSub: _snapshot.liveNativeSubtitle,
       ),
     );
@@ -384,12 +394,17 @@ class _FakePlaybackSession implements PlaybackSession {
 PlaybackSnapshot _playingEpisodeSnapshot({
   PlaybackPhase phase = PlaybackPhase.playing,
   bool withNext = true,
+  MediaCard? currentOverride,
   MediaCard? nextOverride,
+  CreditsPromptState credits = CreditsPromptState.hidden,
   LiveNativeSubtitleCue? liveSub,
   PlaybackStats? stats,
   EmbyViewFailure? failure,
 }) => PlaybackSnapshot(
-  target: const PlayTarget(itemId: 'ep1', seriesId: 's1', episodeNumber: 5),
+  target: currentOverride == null
+      ? const PlayTarget(itemId: 'ep1', seriesId: 's1', episodeNumber: 5)
+      : PlayTarget(itemId: currentOverride.id, seriesId: currentOverride.seriesId,
+          episodeNumber: currentOverride.episodeNumber),
   generation: 1,
   phase: phase,
   firstFrameLatency: const Duration(milliseconds: 120),
@@ -398,7 +413,8 @@ PlaybackSnapshot _playingEpisodeSnapshot({
   bufferedUntil: const Duration(minutes: 12),
   stats: stats,
   failure: failure,
-  item: const MediaCard(
+  creditsPrompt: credits,
+  item: currentOverride ?? const MediaCard(
     id: 'ep1',
     kind: MediaKind.episode,
     title: '重操旧业',
@@ -616,65 +632,131 @@ void main() {
 
   group('C4.2 PhonePlayerPage PiP, orientation & mobile network switch', () {
     testWidgets(
-      'system and PiP next share current session and hide invalid or missing shared targets',
+      'movie queue next is shared by center, bar, system and PiP and disappears at the final movie',
       (tester) async {
-        final session = _FakePlaybackSession(_playingEpisodeSnapshot());
+        tester.view.physicalSize = const Size(844, 390);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        const first = MediaCard(id: 'movie-a', kind: MediaKind.movie, title: 'Movie A');
+        const next = MediaCard(id: 'movie-b', kind: MediaKind.movie, title: 'Movie B');
+        final session = _FakePlaybackSession(_playingEpisodeSnapshot(
+          phase: PlaybackPhase.paused, currentOverride: first, nextOverride: next,
+        ));
         final systemBridge = _FakeSystemBridge();
         final netMonitor = _FakeNetworkMonitor(PhoneNetworkKind.wifi);
-        await tester.pumpWidget(
-          _wrapLandscape(
-            PhonePlayerPage(
-              session: session,
-              services: EmbyViewServices(
-                preferences: _FakePreferences(),
-                accounts: _FakeAccounts(),
-                sessionId: 's1',
-              ),
-              platformBridge: _FakePlatformBridge(),
-              platformCoordinator: PhonePlayerPlatformCoordinator(),
-              systemBridge: systemBridge,
-              networkMonitor: netMonitor,
-            ),
+        await tester.pumpWidget(_wrapLandscape(PhonePlayerPage(
+          session: session,
+          services: EmbyViewServices(
+            preferences: _FakePreferences(), accounts: _FakeAccounts(), sessionId: 's1',
           ),
-        );
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+          systemBridge: systemBridge,
+          networkMonitor: netMonitor,
+          initialControlsVisible: true,
+        )));
         await tester.pump();
+        final center = find.byKey(const Key('phone_player_center_next_episode'));
+        final bar = find.byKey(const Key('phone_player_next_episode_bar'));
+        expect(center, findsOneWidget);
+        expect(bar, findsOneWidget);
         expect(systemBridge.lastNowPlayingHasNext, isTrue);
-        systemBridge.emitMediaAction('next');
+        expect(systemBridge.lastAutoPiPHasNext, isTrue);
+        await tester.tap(center);
         await tester.pump();
         expect(session.playNextCalls, 1);
-        systemBridge.emitPipAction('next');
+        await tester.tap(bar);
         await tester.pump();
         expect(session.playNextCalls, 2);
-        expect(session.closeCalls, 0);
+        systemBridge.emitMediaAction('next');
+        await tester.pump();
+        expect(session.playNextCalls, 3);
+        systemBridge.emitPipAction('next');
+        await tester.pump();
+        expect(session.playNextCalls, 4);
+        await tester.tap(find.byKey(const Key('phone_player_pip')));
+        await tester.pump();
+        expect(systemBridge.lastEnterPiPHasNext, isTrue);
 
-        for (final next in <MediaCard?>[
-          null,
-          session.snapshot.item,
-          const MediaCard(id: 'movie', kind: MediaKind.movie, title: 'Movie'),
-          const MediaCard(
-            id: 'other',
-            kind: MediaKind.episode,
-            title: 'Other',
-            seriesId: 'other-series',
-          ),
-        ]) {
-          session.emit(
-            _playingEpisodeSnapshot(withNext: next != null, nextOverride: next),
-          );
-          await tester.pump();
-          expect(systemBridge.lastNowPlayingHasNext, isFalse);
-          expect(systemBridge.lastAutoPiPHasNext, isFalse);
-          systemBridge.emitMediaAction('next');
-          systemBridge.emitPipAction('next');
-          await tester.pump();
-          expect(session.playNextCalls, 2);
-        }
+        session.emit(_playingEpisodeSnapshot(
+          phase: PlaybackPhase.paused, currentOverride: next, withNext: false,
+          credits: CreditsPromptState.countingDown,
+        ));
+        await tester.pump();
+        expect(center, findsNothing);
+        expect(bar, findsNothing);
+        expect(find.byKey(const Key('phone_player_credits_card')), findsNothing);
+        expect(systemBridge.lastNowPlayingHasNext, isFalse);
+        expect(systemBridge.lastAutoPiPHasNext, isFalse);
+        await tester.tap(find.byKey(const Key('phone_player_pip')));
+        await tester.pump();
+        expect(systemBridge.lastEnterPiPHasNext, isFalse);
+        systemBridge.emitPipChanged(true);
+        await tester.pump();
+        expect(systemBridge.lastActionsHasNext, isFalse);
+        systemBridge.emitMediaAction('next');
+        systemBridge.emitPipAction('next');
+        await tester.pump(const Duration(seconds: 6));
+        expect(session.playNextCalls, 4);
         expect(session.closeCalls, 0);
         await tester.pumpWidget(const SizedBox.shrink());
         systemBridge.dispose();
         netMonitor.dispose();
       },
     );
+
+    for (final automatic in [false, true]) {
+      testWidgets('movie credits next uses the same session once, automatic=$automatic', (tester) async {
+        tester.view.physicalSize = const Size(844, 390);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        const first = MediaCard(id: 'movie-a', kind: MediaKind.movie, title: 'Movie A');
+        const next = MediaCard(id: 'movie-b', kind: MediaKind.movie, title: 'Movie B');
+        final session = _FakePlaybackSession(_playingEpisodeSnapshot(
+          currentOverride: first, nextOverride: next,
+          credits: CreditsPromptState.countingDown,
+        ));
+        final systemBridge = _FakeSystemBridge();
+        final netMonitor = _FakeNetworkMonitor(PhoneNetworkKind.wifi);
+        await tester.pumpWidget(_wrapLandscape(PhonePlayerPage(
+          session: session,
+          services: EmbyViewServices(
+            preferences: _FakePreferences(), accounts: _FakeAccounts(), sessionId: 's1',
+          ),
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+          systemBridge: systemBridge,
+          networkMonitor: netMonitor,
+        )));
+        await tester.pump();
+        expect(find.byKey(const Key('phone_player_credits_card')), findsOneWidget);
+        expect(find.text('Movie B'), findsWidgets);
+        if (!automatic) {
+          await tester.tap(find.byKey(const Key('phone_player_next_episode')));
+          await tester.pump();
+          expect(session.playNextCalls, 1);
+        }
+        await tester.pump(const Duration(seconds: 6));
+        expect(session.playNextCalls, 1);
+        await tester.pump(const Duration(seconds: 6));
+        expect(session.playNextCalls, 1);
+
+        session.emit(_playingEpisodeSnapshot(
+          currentOverride: next, withNext: false,
+          credits: CreditsPromptState.countingDown,
+        ));
+        await tester.pump();
+        expect(find.byKey(const Key('phone_player_credits_card')), findsNothing);
+        expect(systemBridge.lastNowPlayingHasNext, isFalse);
+        systemBridge.emitMediaAction('next');
+        systemBridge.emitPipAction('next');
+        await tester.pump(const Duration(seconds: 6));
+        expect(session.playNextCalls, 1);
+        await tester.pumpWidget(const SizedBox.shrink());
+        systemBridge.dispose();
+        netMonitor.dispose();
+      });
+    }
 
     testWidgets(
       'PiP hides controls while keeping scaled subtitles, and does NOT call exitLandscape',
