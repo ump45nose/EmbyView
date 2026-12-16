@@ -2800,6 +2800,12 @@ void main() {
     final lateThumb = session.snapshot.chapters[2].thumbnail!.image as CachedNetworkImageProvider;
     expect(lateThumb.url, contains('/Items/stats_movie/Images/Chapter/0'));
     expect(lateThumb.url, contains('tag=img-late'));
+    expect((await session.thumbnailAt(const Duration(seconds: 100)))!.image,
+        same(session.snapshot.chapters[0].thumbnail));
+    expect(await session.thumbnailAt(const Duration(seconds: 300)), isNull);
+    expect(await session.thumbnailAt(const Duration(seconds: 599)), isNull);
+    expect((await session.thumbnailAt(const Duration(seconds: 600)))!.image,
+        same(session.snapshot.chapters[2].thumbnail));
 
     // 3. PlaybackStats captures play method, video/audio/subtitle/file metadata.
     final stats = session.snapshot.stats!;

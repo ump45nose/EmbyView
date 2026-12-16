@@ -26,7 +26,7 @@ class PlaybackThumbnails {
     _source = source;
     await mergeServerTrickplay(client, item, raw, source);
     var info = TrickplayInfo.fromItemData(raw, mediaSourceId: source);
-    if (info == null && client.trickplayApi != null) {
+    if (info?.isValid != true && client.trickplayApi != null) {
       try {
         final set = await client.trickplayApi!.getThumbnailSet(item, width: 320, mediaSourceId: source);
         if (set?.isValid == true) {
@@ -46,11 +46,30 @@ class PlaybackThumbnails {
     _source = null;
   }
 
-  ThumbnailFrame? at(Duration position) {
+  /// Both pointer scrubbing and remote hold-to-seek use this order: a seek
+  /// preview, the current chapter's own image, then the UI's time-only pill.
+  ThumbnailFrame? at(Duration position, {List<ChapterMark> chapters = const []}) {
+    final target = position < Duration.zero ? Duration.zero : position;
+    ChapterMark? current;
+    for (final chapter in chapters) {
+      if (chapter.start <= target &&
+          (current == null || chapter.start >= current.start)) {
+        current = chapter;
+      }
+    }
+    final image = current?.thumbnail;
+    final preview = _previewAt(target, fallback: image);
+    if (preview != null) return preview;
+    return image == null
+        ? null
+        : ThumbnailFrame(image: image, position: current!.start);
+  }
+
+  ThumbnailFrame? _previewAt(Duration position, {ArtworkRef? fallback}) {
     final info = _info;
     final item = _item;
     if (info == null || item == null) return null;
-    final tile = info.resolveTile(position < Duration.zero ? Duration.zero : position);
+    final tile = info.resolveTile(position);
     final url = info.usesIndividualFrames
         ? client.trickplayApi?.getFrameImageUrl(
             item,
@@ -75,7 +94,8 @@ class PlaybackThumbnails {
       Uri.parse(url),
       headers,
       tile.sourceRect,
-      '${client.baseUrl}:$scope:$item:$_source:${tile.imageIndex}:${tile.sourceRect}',
+      '${client.baseUrl}:$scope:$item:$_source:${tile.imageIndex}:${tile.sourceRect}:${fallback?.cacheKey}',
+      fallback: fallback?.imageForWidth(info.width),
     );
     return ThumbnailFrame(
       image: _ThumbnailArtwork(image, info.width, info.height),
@@ -111,11 +131,12 @@ class _ThumbnailArtwork implements ArtworkRef {
 /// A frame capability crops a sprite inside the image provider, so pages only
 /// receive a normal authorized image, including for servers using tiled BIFs.
 class _ThumbnailImage extends ImageProvider<Object> {
-  const _ThumbnailImage(this.uri, this.headers, this.rect, this.cacheKey);
+  const _ThumbnailImage(this.uri, this.headers, this.rect, this.cacheKey, {this.fallback});
   final Uri uri;
   final Map<String, String> headers;
   final ui.Rect rect;
   final String cacheKey;
+  final ImageProvider<Object>? fallback;
   @override
   Future<Object> obtainKey(ImageConfiguration configuration) => SynchronousFuture(this);
   @override
@@ -145,6 +166,21 @@ class _ThumbnailImage extends ImageProvider<Object> {
       final image = await picture.toImage(rect.width.toInt(), rect.height.toInt());
       picture.dispose();
       return ImageInfo(image: image);
+    } catch (_) {
+      final chapter = fallback;
+      if (chapter == null) rethrow;
+      final result = Completer<ImageInfo>();
+      final stream = chapter.resolve(ImageConfiguration.empty);
+      late ImageStreamListener listener;
+      listener = ImageStreamListener((info, _) {
+        stream.removeListener(listener);
+        result.complete(info);
+      }, onError: (Object error, StackTrace? stack) {
+        stream.removeListener(listener);
+        result.completeError(error, stack);
+      });
+      stream.addListener(listener);
+      return await result.future;
     } finally {
       sheet?.dispose();
       codec?.dispose();

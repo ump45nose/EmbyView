@@ -164,16 +164,23 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
     if (loader == null || !_hasDur) return;
     final target = _posFor(f);
     _debounce?.cancel();
+    final id = ++_reqId;
     void fire() {
-      final id = ++_reqId;
       loader(target).then((frame) {
-        if (mounted && id == _reqId && frame != null) {
+        if (mounted && id == _reqId) {
           setState(() {
             _thumb = frame;
             _thumbLoadFailed = false;
           });
         }
-      }).catchError((_) {});
+      }).catchError((_) {
+        if (mounted && id == _reqId) {
+          setState(() {
+            _thumb = null;
+            _thumbLoadFailed = false;
+          });
+        }
+      });
     }
     immediate ? fire() : _debounce = Timer(const Duration(milliseconds: 30), fire);
   }

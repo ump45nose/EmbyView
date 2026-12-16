@@ -531,6 +531,79 @@ void main() {
 
   group('C5.2: EvPlayerScrubBar', () {
     testWidgets(
+      'remote previews reject older requests during debounce and clear an image when the current chapter has none',
+      (tester) async {
+        final pending = <Completer<ThumbnailFrame?>>[];
+        Future<ThumbnailFrame?> load(Duration _) {
+          final result = Completer<ThumbnailFrame?>();
+          pending.add(result);
+          return result.future;
+        }
+
+        Future<void> showPreview(int seconds) => tester.pumpWidget(
+          _harness(
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: Padding(
+                padding: const EdgeInsets.all(72),
+                child: EvPlayerScrubBar(
+                  position: Duration.zero,
+                  duration: const Duration(minutes: 24),
+                  bufferedUntil: Duration.zero,
+                  previewPosition: Duration(seconds: seconds),
+                  onThumbnailAt: load,
+                  onSeek: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await showPreview(10);
+        pending.single.complete(ThumbnailFrame(
+          image: _TestArtworkRef('current'),
+          position: const Duration(seconds: 10),
+        ));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('ev_trick_img_player_test_current')), findsOneWidget);
+
+        await showPreview(20);
+        await tester.pump(const Duration(milliseconds: 31));
+        expect(pending, hasLength(2));
+        await showPreview(30);
+        pending[1].complete(ThumbnailFrame(
+          image: _TestArtworkRef('stale'),
+          position: const Duration(seconds: 20),
+        ));
+        await tester.pump();
+        expect(find.byKey(const ValueKey('ev_trick_img_player_test_stale')), findsNothing);
+
+        await tester.pump(const Duration(milliseconds: 31));
+        expect(pending, hasLength(3));
+        pending.last.complete(null);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_player_trick_card')), findsNothing);
+        expect(find.byKey(const Key('ev_player_trick_compact')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await showPreview(40);
+        pending.last.complete(ThumbnailFrame(
+          image: _TestArtworkRef('recovered'),
+          position: const Duration(seconds: 40),
+        ));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_player_trick_card')), findsOneWidget);
+        await showPreview(50);
+        await tester.pump(const Duration(milliseconds: 31));
+        pending.last.completeError(StateError('preview unavailable'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_player_trick_card')), findsNothing);
+        expect(find.byKey(const Key('ev_player_trick_compact')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
       'hovering and dragging invokes thumbnailAt, discards stale callbacks, shows chapter/time, and commits seek',
       (tester) async {
         final requestedPositions = <Duration>[];
