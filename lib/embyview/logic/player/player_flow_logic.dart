@@ -287,7 +287,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
   }
 
   Future<void> playNext({int? creditsRun}) async {
-    if (state.playback.nextEpisode == null ||
+    if (state.nextEpisodeTargetInQueue == null ||
         (creditsRun != null && !_canHandleCredits(creditsRun)) ||
         (state.creditsActive && state.creditsHandled)) {
       return;

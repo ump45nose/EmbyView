@@ -384,6 +384,7 @@ class _FakePlaybackSession implements PlaybackSession {
 PlaybackSnapshot _playingEpisodeSnapshot({
   PlaybackPhase phase = PlaybackPhase.playing,
   bool withNext = true,
+  MediaCard? nextOverride,
   LiveNativeSubtitleCue? liveSub,
   PlaybackStats? stats,
   EmbyViewFailure? failure,
@@ -407,7 +408,7 @@ PlaybackSnapshot _playingEpisodeSnapshot({
     episodeNumber: 5,
   ),
   nextEpisode: withNext
-      ? const MediaCard(
+      ? nextOverride ?? const MediaCard(
           id: 'ep2',
           kind: MediaKind.episode,
           title: '下一集',
@@ -614,6 +615,67 @@ void main() {
   });
 
   group('C4.2 PhonePlayerPage PiP, orientation & mobile network switch', () {
+    testWidgets(
+      'system and PiP next share current session and hide invalid or missing shared targets',
+      (tester) async {
+        final session = _FakePlaybackSession(_playingEpisodeSnapshot());
+        final systemBridge = _FakeSystemBridge();
+        final netMonitor = _FakeNetworkMonitor(PhoneNetworkKind.wifi);
+        await tester.pumpWidget(
+          _wrapLandscape(
+            PhonePlayerPage(
+              session: session,
+              services: EmbyViewServices(
+                preferences: _FakePreferences(),
+                accounts: _FakeAccounts(),
+                sessionId: 's1',
+              ),
+              platformBridge: _FakePlatformBridge(),
+              platformCoordinator: PhonePlayerPlatformCoordinator(),
+              systemBridge: systemBridge,
+              networkMonitor: netMonitor,
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(systemBridge.lastNowPlayingHasNext, isTrue);
+        systemBridge.emitMediaAction('next');
+        await tester.pump();
+        expect(session.playNextCalls, 1);
+        systemBridge.emitPipAction('next');
+        await tester.pump();
+        expect(session.playNextCalls, 2);
+        expect(session.closeCalls, 0);
+
+        for (final next in <MediaCard?>[
+          null,
+          session.snapshot.item,
+          const MediaCard(id: 'movie', kind: MediaKind.movie, title: 'Movie'),
+          const MediaCard(
+            id: 'other',
+            kind: MediaKind.episode,
+            title: 'Other',
+            seriesId: 'other-series',
+          ),
+        ]) {
+          session.emit(
+            _playingEpisodeSnapshot(withNext: next != null, nextOverride: next),
+          );
+          await tester.pump();
+          expect(systemBridge.lastNowPlayingHasNext, isFalse);
+          expect(systemBridge.lastAutoPiPHasNext, isFalse);
+          systemBridge.emitMediaAction('next');
+          systemBridge.emitPipAction('next');
+          await tester.pump();
+          expect(session.playNextCalls, 2);
+        }
+        expect(session.closeCalls, 0);
+        await tester.pumpWidget(const SizedBox.shrink());
+        systemBridge.dispose();
+        netMonitor.dispose();
+      },
+    );
+
     testWidgets(
       'PiP hides controls while keeping scaled subtitles, and does NOT call exitLandscape',
       (tester) async {

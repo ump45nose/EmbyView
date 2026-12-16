@@ -6,11 +6,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [28])
 class SessionPlaybackIntentPlayerTest {
     private class PlayerProbe {
         var playWhenReady = false
         var forwardedCalls = 0
+        var rawNextCalls = 0
 
         val player: Player = Proxy.newProxyInstance(
             Player::class.java.classLoader,
@@ -18,6 +24,8 @@ class SessionPlaybackIntentPlayerTest {
         ) { proxy, method, args ->
             when (method.name) {
                 "getPlayWhenReady" -> playWhenReady
+                "getAvailableCommands" -> Player.Commands.EMPTY
+                "seekToNext", "seekToNextMediaItem" -> { rawNextCalls++; null }
                 "play", "pause", "setPlayWhenReady" -> {
                     forwardedCalls++
                     if (method.name == "play") playWhenReady = true
@@ -38,6 +46,70 @@ class SessionPlaybackIntentPlayerTest {
                 }
             }
         } as Player
+    }
+
+    @Test
+    fun `phone system next advertises Flutter episode and dispatches once without raw seek`() {
+        val probe = PlayerProbe()
+        val wrapper = SessionPlaybackIntentPlayer(probe.player)
+        var current = true
+        var hasNext = true
+        var nextRequests = 0
+        wrapper.updateRequestHandler({ current }, {})
+        wrapper.updatePhoneNavigation({ hasNext }, { nextRequests++ })
+
+        // ExoPlayer has a single media item and no native next command.
+        assertTrue(wrapper.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT))
+        assertTrue(wrapper.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM))
+        assertFalse(wrapper.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS))
+        wrapper.seekToNext() // headphone / controller transport
+        assertEquals(1, nextRequests)
+        wrapper.seekToNextMediaItem() // notification next button
+        assertEquals(2, nextRequests)
+        assertEquals(0, probe.rawNextCalls)
+
+        val changes = mutableListOf<Boolean>()
+        wrapper.addListener(object : Player.Listener {
+            override fun onAvailableCommandsChanged(commands: Player.Commands) {
+                changes.add(commands.contains(Player.COMMAND_SEEK_TO_NEXT))
+            }
+        })
+        hasNext = false
+        wrapper.notifyPhoneNavigationChanged()
+        assertEquals(listOf(false), changes)
+        assertFalse(wrapper.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM))
+        wrapper.seekToNext()
+        wrapper.seekToNextMediaItem()
+        assertEquals(2, nextRequests)
+        assertEquals(0, probe.rawNextCalls)
+
+        hasNext = true
+        wrapper.notifyPhoneNavigationChanged()
+        assertEquals(listOf(false, true), changes)
+        current = false
+        wrapper.seekToNext()
+        assertFalse(wrapper.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT))
+        assertEquals(2, nextRequests)
+
+        // New episode metadata can arrive before the same raw player's source
+        // guard is rebound. Rebinding must publish availability again.
+        wrapper.notifyPhoneNavigationChanged()
+        assertEquals(listOf(false, true, false), changes)
+        wrapper.updateRequestHandler({ true }, {})
+        assertEquals(listOf(false, true, false, true), changes)
+        wrapper.seekToNext()
+        assertEquals(3, nextRequests)
+        assertEquals(0, probe.rawNextCalls)
+    }
+
+    @Test
+    fun `TV next keeps its existing raw transport path`() {
+        val probe = PlayerProbe()
+        val wrapper = SessionPlaybackIntentPlayer(probe.player)
+        wrapper.updateRequestHandler({ true }, {})
+        wrapper.seekToNext()
+        wrapper.seekToNextMediaItem()
+        assertEquals(2, probe.rawNextCalls)
     }
 
     @Test

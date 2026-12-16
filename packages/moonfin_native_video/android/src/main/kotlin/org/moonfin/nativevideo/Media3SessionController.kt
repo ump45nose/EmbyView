@@ -85,7 +85,8 @@ object Media3SessionController {
                             SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED),
                         )
                     } else {
-                        emitActivityAction("next")
+                        if (isPhoneDevice) player?.seekToNextMediaItem()
+                        else emitActivityAction("next")
                         Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                     }
                 }
@@ -107,7 +108,10 @@ object Media3SessionController {
                     if (!uiMetadataBoolean("hasNext")) {
                         SessionResult.RESULT_ERROR_NOT_SUPPORTED
                     } else {
-                        emitActivityAction("next")
+                        // SUCCESS lets Media3 invoke the session player. Phone
+                        // navigation is dispatched there exactly once, without
+                        // also seeking ExoPlayer's single-item playlist.
+                        if (!isPhoneDevice) emitActivityAction("next")
                         SessionResult.RESULT_SUCCESS
                     }
                 }
@@ -158,10 +162,17 @@ object Media3SessionController {
         onPlaybackRequest: ((Boolean) -> Unit)? = null,
         isWaitingForNetwork: () -> Boolean = { false },
     ) {
+        isPhoneDevice = TvDeviceDetector.isConfirmedPhoneOrTablet(context.applicationContext)
         val sessionPlayer = if (isPlaybackRequestCurrent != null && onPlaybackRequest != null) {
             val wrapper = playbackIntentPlayer?.takeIf { it.rawPlayer === player }
                 ?: SessionPlaybackIntentPlayer(player).also { playbackIntentPlayer = it }
             wrapper.updateRequestHandler(isPlaybackRequestCurrent, onPlaybackRequest, isWaitingForNetwork)
+            if (isPhoneDevice) {
+                wrapper.updatePhoneNavigation(
+                    hasNext = { uiMetadataBoolean("hasNext") },
+                    onNext = { emitActivityAction("next") },
+                )
+            }
             wrapper
         } else {
             playbackIntentPlayer = null
@@ -170,7 +181,6 @@ object Media3SessionController {
         val existingSession = mediaSession
         if (existingSession == null) {
             val appContext = context.applicationContext
-            isPhoneDevice = TvDeviceDetector.isConfirmedPhoneOrTablet(appContext)
             val sessionActivityIntent = appContext.packageManager.getLaunchIntentForPackage(
                 appContext.packageName,
             )?.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -252,6 +262,7 @@ object Media3SessionController {
     private fun refreshCustomLayoutLocked() {
         if (!isPhoneDevice) return
         val session = mediaSession ?: return
+        playbackIntentPlayer?.notifyPhoneNavigationChanged()
         val buttons = buildList {
             add(
                 CommandButton.Builder(CommandButton.ICON_SKIP_BACK_10)
@@ -271,7 +282,7 @@ object Media3SessionController {
                 add(
                     CommandButton.Builder(CommandButton.ICON_NEXT)
                         .setDisplayName("下一集")
-                        .setSessionCommand(cmdNextEpisode)
+                        .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                         .setSlots(CommandButton.SLOT_OVERFLOW)
                         .build(),
                 )

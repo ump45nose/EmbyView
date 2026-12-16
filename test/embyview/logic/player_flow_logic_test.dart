@@ -489,6 +489,39 @@ void main() {
     },
   );
 
+  test('next uses the current session and rejects missing or invalid shared targets', () async {
+    await logic.playNext();
+    expect(session.nexts, 1);
+    expect(session.finished, isTrue);
+    for (final next in <MediaCard?>[
+      null,
+      _ep,
+      const MediaCard(id: 'movie', kind: MediaKind.movie, title: 'Movie'),
+      const MediaCard(
+        id: 'other',
+        kind: MediaKind.episode,
+        title: 'Other',
+        seriesId: 'other-series',
+      ),
+    ]) {
+      session.push(snap(next: next));
+      expect(logic.state.nextEpisodeTargetInQueue, isNull);
+      await logic.playNext();
+      expect(session.nexts, 1);
+    }
+    session.push(
+      snap(
+        card: const MediaCard(
+          id: 'movie',
+          kind: MediaKind.movie,
+          title: 'Movie',
+        ),
+      ),
+    );
+    await logic.playNext();
+    expect(session.nexts, 1);
+  });
+
   test('C4.5b.3 resume is item-scoped; restart preserves all target hints', () {
     final base = PlayTarget(
       itemId: _ep.id,
