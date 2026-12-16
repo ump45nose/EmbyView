@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
 import '../../../contracts/preferences.dart';
+import '../../../logic/settings/settings_state.dart';
 import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
@@ -841,12 +842,35 @@ class PhoneLearningHubSettingsPage extends StatelessWidget {
     this.onBack,
     this.onOpenAnki,
     this.onOpenLearningMode,
+    this.aiBaseUrl = defaultTranslationBaseUrl,
+    this.aiModel = defaultTranslationModel,
+    this.aiKeyConfigured = false,
+    this.loadingSecrets = false,
+    this.savingAiEndpoint = false,
+    this.busy = false,
+    this.translationTest,
+    this.onSaveAiEndpoint,
+    this.onSaveAiKey,
+    this.onTestAiConnection,
+    this.onClearAiTest,
   });
 
   final PhoneSettingsState state;
   final VoidCallback? onBack;
   final VoidCallback? onOpenAnki;
   final VoidCallback? onOpenLearningMode;
+  final String aiBaseUrl;
+  final String aiModel;
+  final bool aiKeyConfigured;
+  final bool loadingSecrets;
+  final bool savingAiEndpoint;
+  final bool busy;
+  final TranslationTestState? translationTest;
+  final Future<bool> Function(String address, String model)? onSaveAiEndpoint;
+  final Future<bool> Function(String? value)? onSaveAiKey;
+  final Future<TranslationTestState?> Function(String address, String model)?
+  onTestAiConnection;
+  final VoidCallback? onClearAiTest;
 
   @override
   Widget build(BuildContext context) {
@@ -899,6 +923,21 @@ class PhoneLearningHubSettingsPage extends StatelessWidget {
                 onTap: onOpenLearningMode,
               ),
           ],
+        ),
+        PhoneAiLookupSection(
+          baseUrl: aiBaseUrl,
+          model: aiModel,
+          apiKeyConfigured: aiKeyConfigured,
+          loadingSecrets: loadingSecrets,
+          savingEndpoint: savingAiEndpoint,
+          busy: busy,
+          translationTest: translationTest,
+          notice: state.notice,
+          error: state.error,
+          onSaveEndpoint: onSaveAiEndpoint,
+          onSaveApiKey: onSaveAiKey,
+          onTestConnection: onTestAiConnection,
+          onClearTest: onClearAiTest,
         ),
       ],
     );
@@ -1011,6 +1050,7 @@ class _PhoneSectionScaffold extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final topInset = MediaQuery.paddingOf(context).top;
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     final backTop = topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop;
 
     return PhoneSystemUiRegion(
@@ -1021,7 +1061,7 @@ class _PhoneSectionScaffold extends StatelessWidget {
           children: [
             const PhoneAmbient(),
             SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(0, backTop + 56, 0, 72),
+              padding: EdgeInsets.fromLTRB(0, backTop + 56, 0, 72 + bottomInset),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [

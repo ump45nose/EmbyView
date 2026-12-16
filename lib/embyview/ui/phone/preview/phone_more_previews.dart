@@ -406,6 +406,11 @@ void registerW13MorePreviews() {
       ),
     ),
   );
+  registerPhonePreview(
+    'settings',
+    'learning',
+    (_) => const _PreviewLearningHubPage(),
+  );
 
   // Foreign learning / AnkiDroid (P-anki, U8-anki, U8-anki-fail, U8-anki-missing)
   const ankiOkState = PhoneAnkiSettingsState(
@@ -596,4 +601,53 @@ void registerW13MorePreviews() {
     'loading',
     (_) => const PhoneUsersPage(state: previewProfilesLoadingState),
   );
+}
+
+class _PreviewLearningHubPage extends StatefulWidget {
+  const _PreviewLearningHubPage();
+
+  @override
+  State<_PreviewLearningHubPage> createState() =>
+      _PreviewLearningHubPageState();
+}
+
+class _PreviewLearningHubPageState extends State<_PreviewLearningHubPage> {
+  String _baseUrl = defaultTranslationBaseUrl;
+  String _model = defaultTranslationModel;
+  bool _apiKeyConfigured = false;
+  String? _notice;
+
+  @override
+  Widget build(BuildContext context) {
+    return PhoneLearningHubSettingsPage(
+      state: PhoneSettingsState(
+        ankiWordCount: 128,
+        ankiConnected: true,
+        ankiSummary: '128 词',
+        learningModeSummary: '自动收藏 · 3 个词表',
+        notice: _notice,
+      ),
+      aiBaseUrl: _baseUrl,
+      aiModel: _model,
+      aiKeyConfigured: _apiKeyConfigured,
+      onSaveAiEndpoint: (address, model) async {
+        setState(() {
+          _baseUrl = address;
+          _model = model;
+          _notice = '已保存翻译服务配置';
+        });
+        return true;
+      },
+      onSaveAiKey: (value) async {
+        final clean = value?.trim();
+        if (clean != null && clean.isEmpty) return false;
+        setState(() {
+          _apiKeyConfigured = clean != null;
+          _notice = clean == null ? '已从本机钥匙串清除密钥' : '已保存密钥到本机钥匙串';
+        });
+        return true;
+      },
+      onTestAiConnection: (_, _) async => null,
+    );
+  }
 }

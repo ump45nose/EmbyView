@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -324,11 +326,62 @@ void main() {
       await expectLater(
         client.lookupWord('fear', sentence: 'I must not fear.'),
         throwsA(
-          isA<EmbyViewFailure>().having(
-            (e) => e.code,
-            'code',
-            'learning_ai_credentials',
-          ),
+          isA<EmbyViewFailure>()
+              .having((e) => e.code, 'code', 'learning_ai_credentials')
+              .having((e) => e.reason, 'reason', contains('设置 → AI 字幕')),
+        ),
+      );
+    });
+
+    test('points missing-key and auth errors to phone settings path on phone', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      expect(learningAiSettingsPathLabel(), '设置 → 外语学习 → AI 查词');
+      expect(learningAiSettingsPathLabel(isPhone: false), '设置 → AI 字幕');
+
+      final missingKeyClient = LearningAiClient(
+        preferences: () => const LocalPreferences(
+          translationBaseUrl: 'https://api.example.com/v1',
+          translationModel: 'gpt-4o-mini',
+        ),
+        readTranslationKey: (_) async => null,
+        storageDirectory: () async => tempDir,
+      );
+
+      await expectLater(
+        missingKeyClient.lookupWord('fear', sentence: 'I must not fear.'),
+        throwsA(
+          isA<EmbyViewFailure>()
+              .having((e) => e.code, 'code', 'learning_ai_credentials')
+              .having(
+                (e) => e.reason,
+                'reason',
+                contains('设置 → 外语学习 → AI 查词'),
+              ),
+        ),
+      );
+
+      final unauthorizedClient = LearningAiClient(
+        preferences: () => const LocalPreferences(
+          translationBaseUrl: 'https://api.example.com/v1',
+          translationModel: 'gpt-4o-mini',
+        ),
+        readTranslationKey: (_) async => 'invalid-key',
+        storageDirectory: () async => tempDir,
+        clientFactory: () => MockClient((_) async => http.Response('{}', 401)),
+      );
+
+      await expectLater(
+        unauthorizedClient.lookupWord('fear', sentence: 'I must not fear.'),
+        throwsA(
+          isA<EmbyViewFailure>()
+              .having((e) => e.code, 'code', 'learning_ai_auth')
+              .having(
+                (e) => e.reason,
+                'reason',
+                contains('设置 → 外语学习 → AI 查词'),
+              ),
         ),
       );
     });

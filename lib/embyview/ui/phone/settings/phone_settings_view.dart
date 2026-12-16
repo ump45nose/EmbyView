@@ -463,6 +463,23 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
             onOpenAnki: () => _openLeaf(_PhoneSettingsLeafSubpage.anki),
             onOpenLearningMode: () =>
                 _openLeaf(_PhoneSettingsLeafSubpage.learningMode),
+            aiBaseUrl: settings.prefs.translationBaseUrl,
+            aiModel: settings.prefs.translationModel,
+            aiKeyConfigured: settings.configuredSecrets.contains(
+              SecretKind.openAi,
+            ),
+            loadingSecrets: settings.loadingSecrets,
+            savingAiEndpoint: settings.savingTranslation,
+            busy: settings.busy,
+            translationTest: settings.translationTest,
+            onSaveAiEndpoint: _logic.saveTranslation,
+            onSaveAiKey: (value) => _logic.saveSecret(
+              SecretKind.openAi,
+              value,
+              editingOrigin: settings.translationOrigin,
+            ),
+            onTestAiConnection: _logic.testTranslation,
+            onClearAiTest: _logic.clearTranslationTest,
           ),
         PhoneSettingsSection.about => PhoneAboutSettingsPage(
             versionLabel: state.versionLabel,

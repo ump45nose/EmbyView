@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/learning.dart';
 import '../../../contracts/preferences.dart';
 import '../../../contracts/subtitles.dart';
+import '../../../logic/settings/settings_state.dart';
 import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
@@ -838,6 +841,432 @@ class _PhoneAiSettingsPageState extends State<PhoneAiSettingsPage> {
               onSave: _saveKey,
               onClear: _clearKey,
             ),
+          ],
+        ),
+        if (widget.error != null)
+          _StatusBanner(text: widget.error!, tone: PhoneSettingsStatusTone.error),
+        if (widget.notice != null)
+          _StatusBanner(text: widget.notice!, tone: PhoneSettingsStatusTone.ok),
+      ],
+    );
+  }
+}
+
+/// Reusable "AI 查词" settings group embedded in `设置 → 外语学习` on phone.
+/// Reuses [_PhoneSettingsField], [_SecretEditorBlock], [_StatusBanner], and
+/// desktop's shared [TranslationTestState] / [SettingsLogic.testTranslation].
+class PhoneAiLookupSection extends StatefulWidget {
+  const PhoneAiLookupSection({
+    super.key,
+    required this.baseUrl,
+    required this.model,
+    required this.apiKeyConfigured,
+    required this.loadingSecrets,
+    this.savingEndpoint = false,
+    this.busy = false,
+    this.translationTest,
+    this.notice,
+    this.error,
+    this.onSaveEndpoint,
+    this.onSaveApiKey,
+    this.onTestConnection,
+    this.onClearTest,
+  });
+
+  final String baseUrl;
+  final String model;
+  final bool apiKeyConfigured;
+  final bool loadingSecrets;
+  final bool savingEndpoint;
+  final bool busy;
+  final TranslationTestState? translationTest;
+  final String? notice;
+  final String? error;
+  final Future<bool> Function(String address, String model)? onSaveEndpoint;
+  final Future<bool> Function(String? value)? onSaveApiKey;
+  final Future<TranslationTestState?> Function(String address, String model)?
+  onTestConnection;
+  final VoidCallback? onClearTest;
+
+  @override
+  State<PhoneAiLookupSection> createState() => _PhoneAiLookupSectionState();
+}
+
+class _PhoneAiLookupSectionState extends State<PhoneAiLookupSection> {
+  late final _urlCtrl = TextEditingController(text: widget.baseUrl);
+  late final _modelCtrl = TextEditingController(text: widget.model);
+  final _keyCtrl = TextEditingController();
+  late String _lastObservedUrl = widget.baseUrl;
+  late String _lastObservedModel = widget.model;
+  String? _urlError;
+  String? _modelError;
+
+  @override
+  void initState() {
+    super.initState();
+    _urlCtrl.addListener(_onFieldChanged);
+    _modelCtrl.addListener(_onFieldChanged);
+  }
+
+  @override
+  void didUpdateWidget(PhoneAiLookupSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.baseUrl != widget.baseUrl &&
+        _urlCtrl.text.trim() == oldWidget.baseUrl) {
+      _urlCtrl.text = widget.baseUrl;
+      _lastObservedUrl = widget.baseUrl;
+    }
+    if (oldWidget.model != widget.model &&
+        _modelCtrl.text.trim() == oldWidget.model) {
+      _modelCtrl.text = widget.model;
+      _lastObservedModel = widget.model;
+    }
+  }
+
+  @override
+  void dispose() {
+    _urlCtrl.removeListener(_onFieldChanged);
+    _modelCtrl.removeListener(_onFieldChanged);
+    _urlCtrl.dispose();
+    _modelCtrl.dispose();
+    _keyCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onFieldChanged() {
+    final nextUrl = _urlCtrl.text;
+    final nextModel = _modelCtrl.text;
+    final changed = nextUrl != _lastObservedUrl || nextModel != _lastObservedModel;
+    _lastObservedUrl = nextUrl;
+    _lastObservedModel = nextModel;
+    if (changed) {
+      widget.onClearTest?.call();
+      if (_urlError != null || _modelError != null) {
+        _urlError = null;
+        _modelError = null;
+      }
+    }
+    if (mounted) setState(() {});
+  }
+
+  bool _validateFields() {
+    final address = _urlCtrl.text.trim();
+    final model = _modelCtrl.text.trim();
+    final validUrl = parseTranslationBaseUrl(address) != null;
+    setState(() {
+      _urlError = validUrl ? null : '请输入有效的服务地址';
+      _modelError = model.isEmpty ? '请输入模型名称' : null;
+    });
+    return validUrl && model.isNotEmpty;
+  }
+
+  Future<void> _saveEndpoint() async {
+    if (!_validateFields()) return;
+    await widget.onSaveEndpoint?.call(
+      _urlCtrl.text.trim(),
+      _modelCtrl.text.trim(),
+    );
+  }
+
+  Future<void> _saveKey() async {
+    final ok = await widget.onSaveApiKey?.call(_keyCtrl.text) ?? false;
+    if (ok && mounted) _keyCtrl.clear();
+  }
+
+  Future<void> _clearKey() async {
+    final ok = await widget.onSaveApiKey?.call(null) ?? false;
+    if (ok && mounted) _keyCtrl.clear();
+  }
+
+  Future<void> _runTest() async {
+    if (!_validateFields()) return;
+    await widget.onTestConnection?.call(
+      _urlCtrl.text.trim(),
+      _modelCtrl.text.trim(),
+    );
+  }
+
+  void _pickSuggestedModel(String modelName) {
+    _modelCtrl.text = modelName;
+    _lastObservedModel = modelName;
+    setState(() => _modelError = null);
+    widget.onClearTest?.call();
+    unawaited(_saveEndpoint());
+    unawaited(_runTest());
+  }
+
+  Widget _buildTestBlock(EvTheme theme, {required bool dirty}) {
+    final test = widget.translationTest;
+    final phase = test?.phase;
+    final testing = phase == TranslationTestPhase.testing;
+    final canTest =
+        !testing &&
+        widget.apiKeyConfigured &&
+        !widget.savingEndpoint &&
+        !widget.loadingSecrets &&
+        widget.onTestConnection != null;
+
+    final String? statusLabel;
+    final Color statusColor;
+    final String subtitle;
+    var subtitleIsError = false;
+
+    switch (phase) {
+      case TranslationTestPhase.testing:
+        statusLabel = '测试中';
+        statusColor = PhoneColors.warning(theme);
+        subtitle = '正在连接 ${test!.host}，用 ${test.model} 试译一句';
+      case TranslationTestPhase.ok:
+        statusLabel = '可用';
+        statusColor = PhoneColors.success(theme);
+        final sec = ((test!.elapsed?.inMilliseconds ?? 0) / 1000.0)
+            .toStringAsFixed(1);
+        subtitle =
+            '已连通 · ${test.model} 可用 · 用时 $sec 秒${dirty ? ' · 输入框里的改动还没保存' : ''}';
+      case TranslationTestPhase.unreachable:
+        statusLabel = '连不上';
+        statusColor = PhoneColors.destructive(theme);
+        subtitle =
+            '${test!.host} 10 秒没有回应：检查地址、端口和网络${test.detail != null ? '（${test.detail}）' : ''}';
+        subtitleIsError = true;
+      case TranslationTestPhase.unauthorized:
+        statusLabel = '密钥无效';
+        statusColor = PhoneColors.destructive(theme);
+        subtitle = '接口返回 401：重新填写密钥';
+        subtitleIsError = true;
+      case TranslationTestPhase.modelNotFound:
+        statusLabel = '没有这个模型';
+        statusColor = PhoneColors.destructive(theme);
+        subtitle = test!.availableModels.isNotEmpty
+            ? '这个接口里没有 ${test.model}，点一个换上：'
+            : '这个接口里没有 ${test.model}，请检查模型名称';
+        subtitleIsError = true;
+      case null:
+        statusLabel = null;
+        statusColor = PhoneColors.mutedFg(theme);
+        subtitle = !widget.apiKeyConfigured
+            ? '先填写密钥'
+            : '连一次接口并试译一句，确认地址、模型和密钥都对${dirty ? '（测的是输入框里还没保存的值）' : ''}';
+    }
+
+    return Padding(
+      key: const Key('ev_phone_ai_lookup_test_block'),
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '连接测试',
+                  style: PhoneText.body(
+                    theme,
+                    size: 16,
+                    weight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (statusLabel != null)
+                Text(
+                  statusLabel,
+                  key: const Key('ev_phone_ai_lookup_test_status'),
+                  style: PhoneText.meta(
+                    theme,
+                    size: 14,
+                    weight: FontWeight.w600,
+                    color: statusColor,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            subtitle,
+            key: const Key('ev_phone_ai_lookup_test_subtitle'),
+            style: PhoneText.meta(
+              theme,
+              size: 14,
+              color: subtitleIsError
+                  ? PhoneColors.destructive(theme)
+                  : PhoneColors.mutedFg(theme),
+            ),
+          ),
+          if (phase == TranslationTestPhase.ok &&
+              test?.sampleTranslation != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              key: const Key('ev_phone_ai_lookup_test_sample'),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: theme.isPaper
+                    ? PhoneColors.muted(theme)
+                    : PhoneColors.secondary(theme),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: theme.line, width: 1),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    test!.sampleSource,
+                    style: PhoneText.meta(theme, size: 14),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    test.sampleTranslation!,
+                    style: PhoneText.body(
+                      theme,
+                      size: 14,
+                      weight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (phase == TranslationTestPhase.modelNotFound &&
+              test != null &&
+              test.availableModels.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              key: const Key('ev_phone_ai_lookup_test_models'),
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final m in test.availableModels)
+                  EvChip(
+                    key: Key('ev_phone_ai_lookup_model_$m'),
+                    label: m,
+                    onPressed: () => _pickSuggestedModel(m),
+                  ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 12),
+          Opacity(
+            opacity: canTest ? 1.0 : 0.45,
+            child: PhoneButton(
+              key: const Key('ev_phone_ai_lookup_test_btn'),
+              label: testing
+                  ? '测试中…'
+                  : (phase != null ? '重新测试' : '连接测试'),
+              icon: EvIcons.refresh,
+              height: 44,
+              style: PhoneButtonStyle.secondary,
+              expand: true,
+              onTap: canTest ? () => unawaited(_runTest()) : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    final addressChanged = _urlCtrl.text.trim() != widget.baseUrl;
+    final modelChanged = _modelCtrl.text.trim() != widget.model;
+    final dirty = addressChanged || modelChanged;
+    final savedOrigin = parseTranslationBaseUrl(widget.baseUrl)?.origin;
+    final keyBlocked =
+        widget.busy || widget.savingEndpoint || addressChanged || savedOrigin == null;
+
+    return Column(
+      key: const Key('ev_phone_ai_lookup_section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const PhoneListHeader(title: 'AI 查词', icon: EvIcons.spark),
+        PhoneListCard(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _PhoneSettingsField(
+                    key: const Key('ev_phone_ai_lookup_url_input'),
+                    label: '服务地址（OpenAI 兼容）',
+                    controller: _urlCtrl,
+                    hintText: defaultTranslationBaseUrl,
+                    keyboardType: TextInputType.url,
+                  ),
+                  if (_urlError != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      _urlError!,
+                      style: PhoneText.meta(
+                        theme,
+                        size: 14,
+                        color: PhoneColors.destructive(theme),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  _PhoneSettingsField(
+                    key: const Key('ev_phone_ai_lookup_model_input'),
+                    label: '模型',
+                    controller: _modelCtrl,
+                    hintText: defaultTranslationModel,
+                  ),
+                  if (_modelError != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      _modelError!,
+                      style: PhoneText.meta(
+                        theme,
+                        size: 14,
+                        color: PhoneColors.destructive(theme),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  PhoneButton(
+                    key: const Key('ev_phone_ai_lookup_save_btn'),
+                    label: widget.savingEndpoint ? '正在保存…' : '保存地址与模型',
+                    icon: EvIcons.check,
+                    height: 44,
+                    style: PhoneButtonStyle.secondary,
+                    expand: true,
+                    onTap: widget.savingEndpoint || widget.busy
+                        ? null
+                        : () => unawaited(_saveEndpoint()),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _SecretEditorBlock(
+                    keyPrefix: 'ev_phone_ai_lookup_key',
+                    title: '密钥',
+                    configured: widget.apiKeyConfigured,
+                    loading: widget.loadingSecrets,
+                    busy: keyBlocked,
+                    controller: _keyCtrl,
+                    onSave: () => unawaited(_saveKey()),
+                    onClear: () => unawaited(_clearKey()),
+                  ),
+                  if (addressChanged || savedOrigin == null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      '服务地址尚未保存，请先保存地址与模型再填写密钥',
+                      style: PhoneText.meta(
+                        theme,
+                        size: 14,
+                        color: PhoneColors.warning(theme),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            _buildTestBlock(theme, dirty: dirty),
           ],
         ),
         if (widget.error != null)

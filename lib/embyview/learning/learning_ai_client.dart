@@ -2,8 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride, defaultTargetPlatform, kIsWeb;
 import 'package:http/http.dart' as http;
 
+import '../../util/platform_detection.dart';
 import '../contracts/common.dart';
 import '../contracts/learning.dart';
 import '../contracts/preferences.dart';
@@ -12,6 +15,37 @@ const _kMaxCacheEntries = 2000;
 
 /// Word cache entries from older prompts lack the learner supplement.
 const _kWordCacheVersion = 'v2';
+
+const _kForcePhoneLayout = bool.fromEnvironment('EMBYVIEW_FORCE_PHONE');
+
+TargetPlatform _effectiveTargetPlatform() {
+  if (debugDefaultTargetPlatformOverride != null) {
+    return debugDefaultTargetPlatformOverride!;
+  }
+  if (!kIsWeb) {
+    if (Platform.isAndroid) return TargetPlatform.android;
+    if (Platform.isIOS) return TargetPlatform.iOS;
+    if (Platform.isMacOS) return TargetPlatform.macOS;
+    if (Platform.isWindows) return TargetPlatform.windows;
+    if (Platform.isLinux) return TargetPlatform.linux;
+  }
+  return defaultTargetPlatform;
+}
+
+/// Settings path label pointing users to where the AI lookup endpoint & API
+/// key live on the current platform:
+/// - Phone: 「设置 → 外语学习 → AI 查词」
+/// - Desktop & TV: 「设置 → AI 字幕」
+String learningAiSettingsPathLabel({bool? isPhone}) {
+  final target = _effectiveTargetPlatform();
+  final phone =
+      isPhone ??
+      (_kForcePhoneLayout ||
+          ((target == TargetPlatform.android || target == TargetPlatform.iOS) &&
+              !PlatformDetection.isTvDevice &&
+              !PlatformDetection.isTV));
+  return phone ? '设置 → 外语学习 → AI 查词' : '设置 → AI 字幕';
+}
 
 /// OpenAI-compatible AI word lookup & sentence grammar breakdown client with
 /// local persistent disk cache. Reuses the user's configured translation endpoint
@@ -23,6 +57,7 @@ final class LearningAiClient {
     required Future<Directory> Function() storageDirectory,
     http.Client Function()? clientFactory,
     this.requestTimeout = const Duration(seconds: 30),
+    this.isPhone,
   }) : _storageDirectory = storageDirectory,
        _clientFactory = clientFactory ?? http.Client.new;
 
@@ -31,6 +66,9 @@ final class LearningAiClient {
   final Future<Directory> Function() _storageDirectory;
   final http.Client Function() _clientFactory;
   final Duration requestTimeout;
+  final bool? isPhone;
+
+  String get _settingsPath => learningAiSettingsPathLabel(isPhone: isPhone);
 
   final Map<String, Map<String, dynamic>> _wordCache = {};
   final Map<String, Map<String, dynamic>> _sentenceCache = {};
@@ -128,21 +166,21 @@ final class LearningAiClient {
     final base = parseTranslationBaseUrl(prefs.translationBaseUrl);
     final model = prefs.translationModel.trim();
     if (base == null) {
-      throw const EmbyViewFailure(
-        '请在「设置 → AI 字幕」中填写有效的 AI 服务地址。',
+      throw EmbyViewFailure(
+        '请在「$_settingsPath」中填写有效的 AI 服务地址。',
         code: 'learning_ai_url',
       );
     }
     if (model.isEmpty) {
-      throw const EmbyViewFailure(
-        '请在「设置 → AI 字幕」中填写模型名称。',
+      throw EmbyViewFailure(
+        '请在「$_settingsPath」中填写模型名称。',
         code: 'learning_ai_model',
       );
     }
     final key = (await readTranslationKey(base))?.trim();
     if (key == null || key.isEmpty) {
-      throw const EmbyViewFailure(
-        '请在「设置 → AI 字幕」中填写 API 密钥，以启用 AI 语境查词与整句精讲。',
+      throw EmbyViewFailure(
+        '请在「$_settingsPath」中填写 API 密钥，以启用 AI 语境查词与整句精讲。',
         code: 'learning_ai_credentials',
       );
     }
@@ -373,7 +411,7 @@ final class LearningAiClient {
 
       if (response.statusCode == 401 || response.statusCode == 403) {
         throw EmbyViewFailure(
-          'AI 密钥无效或无权限，请检查「设置 → AI 字幕」。',
+          'AI 密钥无效或无权限，请检查「$_settingsPath」。',
           code: 'learning_ai_auth',
           httpStatus: response.statusCode,
         );
