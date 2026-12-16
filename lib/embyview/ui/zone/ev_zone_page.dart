@@ -886,8 +886,13 @@ class _EvZonePageState extends State<EvZonePage> {
   ) {
     final resumeById = {for (final r in data.continueWatching) r.card.id: r};
 
-    Widget wrapLead(bool isLead, Widget child) =>
-        isLead ? KeyedSubtree(key: _leadShelfKey, child: child) : child;
+    Widget wrapLead(bool isLead, Widget child) => isLead
+        ? EvStaggerRise(
+            key: ValueKey('ev_zone_lead_stagger_${widget.zoneId}'),
+            index: 4,
+            child: KeyedSubtree(key: _leadShelfKey, child: child),
+          )
+        : child;
 
     Widget shelf(
       Key key,

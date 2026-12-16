@@ -301,8 +301,9 @@ class _EvOnboardingCardState extends State<EvOnboardingCard> {
           key: const Key('ev_onboarding_overlay'),
           fit: StackFit.expand,
           children: [
-            BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+            evBackdropBlur(
+              context,
+              sigma: 10,
               child: ColoredBox(color: scrimColor),
             ),
             Center(

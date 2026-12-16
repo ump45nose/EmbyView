@@ -12,4 +12,5 @@ export 'ev_play_button.dart';
 export 'ev_player_bar_button.dart';
 export 'ev_shelf_header.dart';
 export 'ev_spec_badges.dart';
+export 'ev_stagger_rise.dart';
 export 'ev_toggle_icon_button.dart';

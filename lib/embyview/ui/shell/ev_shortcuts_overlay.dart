@@ -561,8 +561,9 @@ class _EvShortcutsOverlayState extends State<EvShortcutsOverlay>
                 key: const Key('ev_shortcuts_scrim'),
                 behavior: HitTestBehavior.opaque,
                 onTap: widget.onClose,
-                child: BackdropFilter(
-                  filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                child: evBackdropBlur(
+                  context,
+                  sigma: 10,
                   child: ColoredBox(color: scrimColor),
                 ),
               ),

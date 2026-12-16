@@ -609,14 +609,23 @@ void main() {
             .isNotEmpty;
       }
 
-      // 第 1 次 ↓ -> 界面尺寸行（桌面或大屏按钮）
+      // 第 1 次 ↓ -> 毛玻璃开关行（位于「主题」组之后）
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(
+        isFocusedInside(const Key('ev_toggle_glass_blur')),
+        isTrue,
+        reason: '第 1 次 ↓ 应落到毛玻璃开关行',
+      );
+
+      // 第 2 次 ↓ -> 界面尺寸行（桌面或大屏按钮）
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pumpAndSettle();
       expect(
         isFocusedInside(const Key('ev_ui_size_desk')) ||
             isFocusedInside(const Key('ev_ui_size_big')),
         isTrue,
-        reason: '第 1 次 ↓ 应落到界面尺寸行',
+        reason: '第 2 次 ↓ 应落到界面尺寸行',
       );
 
       // 第 2 次 ↓ -> 首页顺序行

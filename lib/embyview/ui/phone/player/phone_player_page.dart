@@ -2684,6 +2684,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
         if (!didPop) _handleBack();
       },
       child: EvThemeScope(
+        preferences: widget.services.preferences,
         themeMode: ThemeMode.cinema,
         sizeClass: EvSizeClass.phone,
         child: PhoneSystemUiRegion(

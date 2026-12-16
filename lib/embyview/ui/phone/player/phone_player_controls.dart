@@ -107,44 +107,49 @@ class PhonePlayerGlass extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final blurOn = EvTheme.blurEnabledOf(context);
     final radius = BorderRadius.circular(borderRadius);
-    return ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-        child: Container(
-          width: width,
-          height: height,
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: radius,
-            border: Border.all(
-              color: const Color.fromRGBO(255, 255, 255, 0.12),
-              width: 1,
-            ),
-          ),
-          child: Stack(
-            fit: StackFit.passthrough,
-            children: [
-              const Positioned(
-                top: 0,
-                left: 6,
-                right: 6,
-                height: 1,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Color.fromRGBO(255, 255, 255, 0.22),
-                  ),
-                ),
-              ),
-              if (padding != null)
-                Padding(padding: padding!, child: child)
-              else
-                child,
-            ],
-          ),
+    final box = Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: blurOn ? color : const Color.fromRGBO(26, 26, 31, 0.95),
+        borderRadius: radius,
+        border: Border.all(
+          color: const Color.fromRGBO(255, 255, 255, 0.12),
+          width: 1,
         ),
       ),
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          if (blurOn)
+            const Positioned(
+              top: 0,
+              left: 6,
+              right: 6,
+              height: 1,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Color.fromRGBO(255, 255, 255, 0.22),
+                ),
+              ),
+            ),
+          if (padding != null)
+            Padding(padding: padding!, child: child)
+          else
+            child,
+        ],
+      ),
+    );
+    return ClipRRect(
+      borderRadius: radius,
+      child: blurOn
+          ? BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+              child: box,
+            )
+          : box,
     );
   }
 }
@@ -919,24 +924,30 @@ class _PhonePlayerSeekFxOverlayState extends State<PhonePlayerSeekFxOverlay>
             opacity = 1.0 - u;
             scale = 1.0 + 0.1 * u;
           }
+          final blurOn = EvTheme.blurEnabledOf(context);
+          final bubble = Container(
+            width: diameter,
+            height: diameter,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: blurOn
+                  ? const Color.fromRGBO(255, 255, 255, 0.14)
+                  : const Color(0xEB1A1A1F),
+            ),
+            child: child,
+          );
           return Opacity(
             opacity: opacity.clamp(0.0, 1.0),
             child: Transform.scale(
               scale: scale,
               child: ClipOval(
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                  child: Container(
-                    width: diameter,
-                    height: diameter,
-                    alignment: Alignment.center,
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Color.fromRGBO(255, 255, 255, 0.14),
-                    ),
-                    child: child,
-                  ),
-                ),
+                child: blurOn
+                    ? BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                        child: bubble,
+                      )
+                    : bubble,
               ),
             ),
           );
@@ -1573,15 +1584,22 @@ class PhonePlayerBlurredBackdrop extends StatelessWidget {
         if (backdrop != null)
           Transform.scale(
             scale: 1.1,
-            child: ImageFiltered(
-              imageFilter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-              child: Image(
-                image: backdrop!,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) =>
-                    const ColoredBox(color: Color(0xFF0E0E12)),
-              ),
-            ),
+            child: EvTheme.blurEnabledOf(context)
+                ? ImageFiltered(
+                    imageFilter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+                    child: Image(
+                      image: backdrop!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) =>
+                          const ColoredBox(color: Color(0xFF0E0E12)),
+                    ),
+                  )
+                : Image(
+                    image: backdrop!,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) =>
+                        const ColoredBox(color: Color(0xFF0E0E12)),
+                  ),
           )
         else
           const ColoredBox(color: Color(0xFF0E0E12)),

@@ -1042,6 +1042,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
         playFocusNode: _playFocusNode,
         onUpToTopRight: () => _scope?.shell.onFocusTopRightSearch?.call() ?? false,
         onLeftAtStart: () => _scope?.shell.navLogic?.expandRail(),
+        enableAnimations: widget.enableAnimations,
       );
     }
 
@@ -1056,48 +1057,58 @@ class _EvDetailPageState extends State<EvDetailPage> {
         else
           buildDetailHero(),
         if (d.card.kind == MediaKind.series && (state.seasons.isNotEmpty || state.loadingEpisodes))
-          EvDetailEpisodesSection(
-            seriesId: widget.itemId,
-            seriesTitle: d.card.title,
-            seasons: state.seasons,
-            selectedSeasonIndex: state.seasonIndex,
-            seasonEpisodes: state.currentEpisodes,
-            episodesBySeason: state.episodesBySeason,
-            seasonProgress: logic.seasonProgress,
-            nextUpEpisodeId: nextUpEp?.card.id ?? d.resume?.target.itemId ?? d.playTarget?.itemId,
-            seasonLoadError: curSeasonError,
-            onRetrySeason: () => unawaited(logic.retrySeason()),
-            loadingEpisodes: state.loadingEpisodes,
-            hideUnwatchedOverview: _prefs.hideUnwatchedOverview,
-            subtitlesEnabled: subsOn,
-            availabilityByEpisode: state.episodeAvailability,
-            activeSeasonJob: _curJob,
-            completedJobEpisodeIds: _doneJobEpIds,
-            quotingSeason: _quoting,
-            subtitleError: _subError,
-            onDismissSubtitleError: () => setState(() => _subError = null),
-            onSelectSeason: (i) => unawaited(_selectSeason(i)),
-            onRequestSeasonQuote: () => unawaited(_requestQuote()),
-            onOpenAiPopover: (rect) => setState(() {
-              _versionPopoverOpen = false;
-              _subtitlePopoverOpen = false;
-              _epInfoCard = null;
-              _aiPopoverAnchorRect = rect;
-            }),
-            onCancelSeasonJob: (id) => unawaited(_cancelJob(id)),
-            onCancelEpisodeJob: (j, e) => unawaited(_cancelJob(j, epId: e)),
-            onPlayEpisode: (ep, o) => _playTarget(logic.episodeTarget(ep), ep.card.art, o),
-            onOpenEpisodeInfo: _openEpisodeInfo,
-            onEpisodeHoverChanged: _onEpHover,
-            onEpisodeFocusChanged: _onEpHover,
+          EvStaggerRise(
+            key: ValueKey('ev_detail_stagger_episodes_${widget.itemId}'),
+            index: 4,
+            enabled: widget.enableAnimations,
+            child: EvDetailEpisodesSection(
+              seriesId: widget.itemId,
+              seriesTitle: d.card.title,
+              seasons: state.seasons,
+              selectedSeasonIndex: state.seasonIndex,
+              seasonEpisodes: state.currentEpisodes,
+              episodesBySeason: state.episodesBySeason,
+              seasonProgress: logic.seasonProgress,
+              nextUpEpisodeId: nextUpEp?.card.id ?? d.resume?.target.itemId ?? d.playTarget?.itemId,
+              seasonLoadError: curSeasonError,
+              onRetrySeason: () => unawaited(logic.retrySeason()),
+              loadingEpisodes: state.loadingEpisodes,
+              hideUnwatchedOverview: _prefs.hideUnwatchedOverview,
+              subtitlesEnabled: subsOn,
+              availabilityByEpisode: state.episodeAvailability,
+              activeSeasonJob: _curJob,
+              completedJobEpisodeIds: _doneJobEpIds,
+              quotingSeason: _quoting,
+              subtitleError: _subError,
+              onDismissSubtitleError: () => setState(() => _subError = null),
+              onSelectSeason: (i) => unawaited(_selectSeason(i)),
+              onRequestSeasonQuote: () => unawaited(_requestQuote()),
+              onOpenAiPopover: (rect) => setState(() {
+                _versionPopoverOpen = false;
+                _subtitlePopoverOpen = false;
+                _epInfoCard = null;
+                _aiPopoverAnchorRect = rect;
+              }),
+              onCancelSeasonJob: (id) => unawaited(_cancelJob(id)),
+              onCancelEpisodeJob: (j, e) => unawaited(_cancelJob(j, epId: e)),
+              onPlayEpisode: (ep, o) => _playTarget(logic.episodeTarget(ep), ep.card.art, o),
+              onOpenEpisodeInfo: _openEpisodeInfo,
+              onEpisodeHoverChanged: _onEpHover,
+              onEpisodeFocusChanged: _onEpHover,
+            ),
           ),
         if (d.collection != null && d.collection!.items.isNotEmpty)
-          EvDetailCollectionStrip(
-            membership: d.collection!,
-            currentItemId: d.card.id,
-            onOpenItem: open,
-            onOpenCollection: () => _openCollection(d.collection!.id),
-            onPlayItem: (c) => _playTarget(logic.applySubtitlePreference(PlayTarget(itemId: c.id)), c.art, null),
+          EvStaggerRise(
+            key: ValueKey('ev_detail_stagger_collection_${widget.itemId}'),
+            index: 4,
+            enabled: widget.enableAnimations,
+            child: EvDetailCollectionStrip(
+              membership: d.collection!,
+              currentItemId: d.card.id,
+              onOpenItem: open,
+              onOpenCollection: () => _openCollection(d.collection!.id),
+              onPlayItem: (c) => _playTarget(logic.applySubtitlePreference(PlayTarget(itemId: c.id)), c.art, null),
+            ),
           ),
         if (d.collectionItems.isNotEmpty)
           EvShelf(

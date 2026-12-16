@@ -15,10 +15,10 @@ import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 const _kClear = Color(0x00000000);
 const _kOnVideoInk = Color(0xFFF5F5F7);
 const _kMs180 = Duration(milliseconds: 180);
-const _kMs300 = Duration(milliseconds: 300);
-const _kMs350 = Duration(milliseconds: 350);
+const _kMs300 = EvDurations.drawerOpen;
+const _kMs350 = EvDurations.normal;
 const _kMs400 = Duration(milliseconds: 400);
-const _kEaseOut = Cubic(0.2, 0.8, 0.2, 1.0);
+const _kEaseOut = EvCurves.osd;
 
 /// Unified single-row player OSD control bar (A4-2 / A4-3):
 /// - Top-left: Back button + Title logo (fallback text title; fades out when paused / info card open).
@@ -145,10 +145,29 @@ class EvPlayerControls extends StatefulWidget {
   State<EvPlayerControls> createState() => _EvPlayerControlsState();
 }
 
-class _EvPlayerControlsState extends State<EvPlayerControls> {
+class _EvPlayerControlsState extends State<EvPlayerControls>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _visCtrl;
   bool _volDrag = false;
   bool _logoFailed = false;
   bool get _a4kActive => widget.snapshot.anime4k.state == Anime4kState.active;
+
+  @override
+  void initState() {
+    super.initState();
+    _visCtrl = AnimationController(
+      vsync: this,
+      duration: EvDurations.normal,
+      reverseDuration: EvDurations.normal,
+      value: widget.visible ? 1.0 : 0.0,
+    )..addStatusListener(_onVisStatus);
+  }
+
+  void _onVisStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && !widget.visible && mounted) {
+      setState(() {});
+    }
+  }
 
   @override
   void didUpdateWidget(EvPlayerControls old) {
@@ -158,6 +177,29 @@ class _EvPlayerControlsState extends State<EvPlayerControls> {
     if (oldLogo?.cacheKey != newLogo?.cacheKey) {
       _logoFailed = false;
     }
+    if (widget.visible != old.visible) {
+      final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      if (widget.visible) {
+        if (disableAnim) {
+          _visCtrl.value = 1.0;
+        } else {
+          _visCtrl.forward();
+        }
+      } else {
+        if (disableAnim) {
+          _visCtrl.value = 0.0;
+        } else {
+          _visCtrl.reverse();
+        }
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _visCtrl.removeStatusListener(_onVisStatus);
+    _visCtrl.dispose();
+    super.dispose();
   }
 
   PlayerBarButtons _resolveButtons(EvScale s, bool isLearning) {
@@ -666,6 +708,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls> {
         : pgx;
     final previewOnly = !widget.visible && widget.previewPosition != null;
     final showBottom = widget.visible || previewOnly;
+    final keepVisibleChrome = widget.visible || !_visCtrl.isDismissed;
     final hideMeta = widget.pauseCardVisible || widget.infoOpen;
 
     var flatIdx = 0;
@@ -820,7 +863,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (widget.visible && epMeta != null)
+                      if (keepVisibleChrome && epMeta != null)
                         AnimatedOpacity(
                           opacity: hideMeta ? 0.0 : 1.0,
                           duration: _kMs300,
@@ -863,36 +906,39 @@ class _EvPlayerControlsState extends State<EvPlayerControls> {
                         forcedHoverFraction: widget.forcedScrubHoverFraction,
                         clock: widget.clock,
                       ),
-                      if (widget.visible) ...[
+                      if (keepVisibleChrome) ...[
                         SizedBox(height: s.rem(0.875)),
-                        LayoutBuilder(
-                          builder: (_, constraints) => FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.center,
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                minWidth: constraints.maxWidth,
-                              ),
-                              child: Row(
-                                key: const Key('ev_player_button_row'),
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  AnimatedSize(
-                                    duration: _kMs300,
-                                    curve: _kEaseOut,
-                                    alignment: Alignment.centerLeft,
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: leftChildren,
+                        ExcludeFocus(
+                          excluding: !widget.visible,
+                          child: LayoutBuilder(
+                            builder: (_, constraints) => FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.center,
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minWidth: constraints.maxWidth,
+                                ),
+                                child: Row(
+                                  key: const Key('ev_player_button_row'),
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    AnimatedSize(
+                                      duration: _kMs300,
+                                      curve: _kEaseOut,
+                                      alignment: Alignment.centerLeft,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: leftChildren,
+                                      ),
                                     ),
-                                  ),
-                                  SizedBox(width: s.rem(1.0)),
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: rightChildren,
-                                  ),
-                                ],
+                                    SizedBox(width: s.rem(1.0)),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: rightChildren,
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),

@@ -47,6 +47,37 @@ class EvOnImage extends StatelessWidget {
   }
 }
 
+/// Wraps [child] in a [BackdropFilter] blur only when [enabled] is true,
+/// [sigma] > 0, and the ambient [EvTheme.glassBlur] setting is enabled.
+Widget evBackdropBlur(
+  BuildContext context, {
+  required double sigma,
+  bool enabled = true,
+  required Widget child,
+}) {
+  if (!enabled || sigma <= 0 || !EvTheme.blurEnabledOf(context)) return child;
+  return BackdropFilter(
+    filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+    child: child,
+  );
+}
+
+/// Wraps [child] in an [ImageFiltered] blur only when [enabled] is true,
+/// [sigma] > 0, and the ambient [EvTheme.glassBlur] setting is enabled.
+Widget evImageBlur(
+  BuildContext context, {
+  required double sigma,
+  bool enabled = true,
+  ui.TileMode tileMode = ui.TileMode.clamp,
+  required Widget child,
+}) {
+  if (!enabled || sigma <= 0 || !EvTheme.blurEnabledOf(context)) return child;
+  return ImageFiltered(
+    imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: tileMode),
+    child: child,
+  );
+}
+
 /// Frosted glass container mirroring `.glass` in `proto.css`.
 class EvGlass extends StatelessWidget {
   const EvGlass({
@@ -66,17 +97,18 @@ class EvGlass extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final radius = borderRadius ?? BorderRadius.circular(EvScale.of(context).rem(theme.radius));
-    final sigma = solid ? 0.0 : (blurSigma ?? theme.blurSigma);
+    final effectiveSolid = solid || !theme.glassBlur;
+    final sigma = effectiveSolid ? 0.0 : (blurSigma ?? theme.blurSigma);
     Widget content = DecoratedBox(
       decoration: BoxDecoration(
-        color: color ?? (solid ? theme.glassSolid : theme.glass),
+        color: color ?? (effectiveSolid ? theme.glassSolid : theme.glass),
         borderRadius: radius,
         border: Border.all(color: borderColor ?? theme.glassBorder, width: 1),
       ),
       child: Stack(
         fit: StackFit.passthrough,
         children: [
-          if (theme.glassEdge.a > 0 && !solid)
+          if (theme.glassEdge.a > 0 && !effectiveSolid)
             Positioned(left: 1, right: 1, top: 0, height: 1,
               child: IgnorePointer(child: ColoredBox(color: theme.glassEdge))),
           if (padding != null) Padding(padding: padding!, child: child) else child,
@@ -206,7 +238,11 @@ class _EvButtonState extends State<EvButton> {
       borderColor = const Color(0xFFD1CFC5);
     } else {
       fgColor = theme.ink;
-      bgColor = highlighted ? theme.fill3 : (widget.glass ? theme.glass : Colors.transparent);
+      bgColor = highlighted
+          ? theme.fill3
+          : (widget.glass
+              ? (theme.glassBlur ? theme.glass : theme.glassSolid)
+              : Colors.transparent);
       if (widget.glass) {
         borderColor = theme.glassBorder;
         shadows = theme.glassShadow;
@@ -272,7 +308,7 @@ class _EvButtonState extends State<EvButton> {
         border: borderColor != null ? Border.all(color: borderColor, width: 1) : null,
         boxShadow: useCinemaGlass ? null : shadows,
       ),
-      child: useCinemaGlass && theme.glassEdge.a > 0
+      child: useCinemaGlass && theme.glassBlur && theme.glassEdge.a > 0
           ? Stack(
               fit: StackFit.passthrough,
               children: [

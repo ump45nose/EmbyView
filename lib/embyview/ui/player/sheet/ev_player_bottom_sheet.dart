@@ -8,7 +8,7 @@ import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
 const _kTabular = [FontFeature.tabularFigures()];
-const _kEaseOut = Cubic(0.2, 0.8, 0.2, 1.0);
+const _kEaseOut = EvCurves.osd;
 
 /// Localized display label for a [PersonCredit] role when no character name is present.
 String evLocalizePersonRole(String role) => switch (role.trim().toLowerCase()) {
@@ -144,10 +144,16 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
     _renderedTab = _tab;
     _anim = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 300),
-      reverseDuration: const Duration(milliseconds: 200),
+      duration: EvDurations.drawerOpen,
+      reverseDuration: EvDurations.fast,
       value: widget.open ? 1.0 : 0.0,
-    );
+    )..addStatusListener(_onAnimStatus);
+  }
+
+  void _onAnimStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && !widget.open && mounted) {
+      setState(() {});
+    }
   }
 
   @override
@@ -173,6 +179,7 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
 
   @override
   void dispose() {
+    _anim.removeStatusListener(_onAnimStatus);
     _anim.dispose();
     _episodesScroll.dispose();
     _chapterScroll.dispose();
@@ -194,6 +201,9 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.open && _anim.isDismissed) {
+      return const SizedBox.shrink();
+    }
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
     final pal = EvPanelPalette.of(t);
@@ -206,7 +216,7 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
       hasMultiSeason: hasMultiSeason,
     );
     final radius = BorderRadius.circular(s.rem(pal.drawerRadiusRem));
-    final slideDist = s.rem(2.0);
+    final slideDist = s.rem(0.6);
     final pgx = s.isBig ? s.rem(5.75) : s.rem(3.0);
 
     final innerSurface = DecoratedBox(
@@ -258,25 +268,19 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
       ),
     );
 
-    if (widget.open) {
-      drawerCard = EvFocusFence(
-        key: ValueKey('ev_player_bottom_sheet_fence_$tab'),
-        onDismiss: widget.onDismiss ?? widget.onClose,
-        returnFocusNode: widget.returnFocusNode,
-        debugLabel: 'ev_player_bottom_sheet_$tab',
-        child: drawerCard,
-      );
-    }
-
     return AnimatedPositioned(
-      duration: const Duration(milliseconds: 260),
+      duration: EvDurations.drawerOpen,
       curve: _kEaseOut,
       left: pgx,
       right: pgx,
       bottom: EvPlayerBottomSheet.bottomOffset(s),
       height: sheetH,
-      child: ExcludeFocus(
-        excluding: !widget.open,
+      child: EvFocusFence(
+        key: ValueKey('ev_player_bottom_sheet_fence_$tab'),
+        onDismiss: widget.open ? (widget.onDismiss ?? widget.onClose) : () {},
+        autofocus: widget.open,
+        returnFocusNode: widget.returnFocusNode,
+        debugLabel: 'ev_player_bottom_sheet_$tab',
         child: IgnorePointer(
           ignoring: !widget.open,
           child: AnimatedBuilder(
@@ -287,13 +291,17 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
                 return const SizedBox.shrink();
               }
               final curved = _anim.status == AnimationStatus.reverse
-                  ? Curves.easeIn.transform(raw)
+                  ? _kEaseOut.flipped.transform(raw)
                   : _kEaseOut.transform(raw);
               return Opacity(
                 opacity: curved.clamp(0.0, 1.0),
                 child: Transform.translate(
                   offset: Offset(0, (1.0 - curved) * slideDist),
-                  child: child,
+                  child: Transform.scale(
+                    scale: 0.96 + 0.04 * curved,
+                    alignment: Alignment.bottomCenter,
+                    child: child,
+                  ),
                 ),
               );
             },

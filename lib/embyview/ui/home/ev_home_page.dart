@@ -955,8 +955,14 @@ class _EvHomePageState extends State<EvHomePage> {
     final resumeById = {for (final r in home.continueWatching) r.card.id: r};
     final featuredGroups = resolveFeaturedWallGroups(home);
 
-    Widget wrapLead(bool isLead, Widget child) =>
-        isLead ? KeyedSubtree(key: _leadShelfKey, child: child) : child;
+    Widget wrapLead(bool isLead, Widget child) => isLead
+        ? EvStaggerRise(
+            key: const ValueKey('ev_home_lead_stagger'),
+            index: 4,
+            enabled: widget.enableAnimations,
+            child: KeyedSubtree(key: _leadShelfKey, child: child),
+          )
+        : child;
 
     Widget shelf(
       Key key,

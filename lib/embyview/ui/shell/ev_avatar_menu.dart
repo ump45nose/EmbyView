@@ -4,9 +4,11 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/shell/shell_logic.dart';
+import 'package:moonfin/embyview/ui/focus/ev_focus_fence.dart';
 import 'package:moonfin/embyview/ui/focus/ev_focus_modality.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/shell/ev_scope.dart';
+import 'package:moonfin/embyview/ui/theme/ev_controls.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_primitives.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
@@ -442,6 +444,169 @@ class _EvMenuItemState extends State<_EvMenuItem> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Animated overlay host for [EvAvatarMenu] mirroring `.menu` in
+/// `mockups/proto/proto.css` (`opacity .2s var(--soft)`, `translateY(-.375rem)
+/// scale(.97) -> none .35s var(--out)`, `transform-origin: top right`; reverse
+/// on close) while keeping [EvFocusFence] mounted across the entire closing
+/// animation so Esc / directional keys / LB/RB cannot leak to underlying pages.
+class EvAvatarMenuOverlay extends StatefulWidget {
+  const EvAvatarMenuOverlay({
+    super.key,
+    required this.open,
+    this.scopeNode,
+    required this.onDismiss,
+    this.onClosed,
+    required this.child,
+  });
+
+  final bool open;
+  final FocusScopeNode? scopeNode;
+  final VoidCallback onDismiss;
+  final VoidCallback? onClosed;
+  final Widget child;
+
+  @override
+  State<EvAvatarMenuOverlay> createState() => _EvAvatarMenuOverlayState();
+}
+
+class _EvAvatarMenuOverlayState extends State<EvAvatarMenuOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final CurvedAnimation _fadeAnim;
+  late final CurvedAnimation _transformAnim;
+  bool _mountedOverlay = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: EvDurations.normal,
+      reverseDuration: EvDurations.normal,
+    )..addStatusListener(_onAnimStatus);
+    const fadeRatio = 200.0 / 350.0;
+    _fadeAnim = CurvedAnimation(
+      parent: _ctrl,
+      curve: const Interval(0.0, fadeRatio, curve: EvCurves.soft),
+      reverseCurve: Interval(1.0 - fadeRatio, 1.0, curve: EvCurves.soft.flipped),
+    );
+    _transformAnim = CurvedAnimation(
+      parent: _ctrl,
+      curve: EvCurves.out,
+      reverseCurve: EvCurves.out.flipped,
+    );
+    if (widget.open) {
+      _mountedOverlay = true;
+      _ctrl.forward(from: 0.0);
+    }
+  }
+
+  void _onAnimStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && !widget.open && _mountedOverlay) {
+      if (mounted) {
+        setState(() => _mountedOverlay = false);
+      } else {
+        _mountedOverlay = false;
+      }
+      widget.onClosed?.call();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!TickerMode.valuesOf(context).enabled && !widget.open && _mountedOverlay) {
+      _ctrl.value = 0.0;
+      _mountedOverlay = false;
+      widget.onClosed?.call();
+    }
+  }
+
+  @override
+  void didUpdateWidget(EvAvatarMenuOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (widget.open && !oldWidget.open) {
+      _mountedOverlay = true;
+      if (disableAnim) {
+        _ctrl.value = 1.0;
+      } else {
+        _ctrl.forward();
+      }
+    } else if (!widget.open && oldWidget.open) {
+      if (disableAnim || _ctrl.value <= 0.0) {
+        _ctrl.value = 0.0;
+        _mountedOverlay = false;
+        widget.onClosed?.call();
+      } else {
+        _ctrl.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.removeStatusListener(_onAnimStatus);
+    _fadeAnim.dispose();
+    _transformAnim.dispose();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_mountedOverlay && !widget.open) return const SizedBox.shrink();
+    final scale = EvScale.of(context);
+    final dyPx = scale.rem(0.375);
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (widget.open)
+          Positioned.fill(
+            child: EvModalScrim(
+              key: const Key('ev_avatar_menu_scrim'),
+              onDismiss: widget.onDismiss,
+            ),
+          ),
+        Positioned(
+          right: scale.rem(1.5),
+          top: scale.rem(4.0),
+          child: EvFocusFence(
+            key: const Key('ev_avatar_menu_fence'),
+            debugLabel: 'ev_avatar_menu_fence',
+            scopeNode: widget.scopeNode,
+            autofocus: widget.open,
+            onDismiss: widget.open ? widget.onDismiss : () {},
+            child: IgnorePointer(
+              ignoring: !widget.open,
+              child: AnimatedBuilder(
+                animation: _ctrl,
+                builder: (_, child) {
+                  final op = _fadeAnim.value.clamp(0.0, 1.0);
+                  final tr = _transformAnim.value;
+                  return Opacity(
+                    opacity: op,
+                    child: Transform.translate(
+                      offset: Offset(0, -(1.0 - tr) * dyPx),
+                      child: Transform.scale(
+                        scale: 0.97 + 0.03 * tr,
+                        alignment: Alignment.topRight,
+                        child: child,
+                      ),
+                    ),
+                  );
+                },
+                child: widget.child,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -11,9 +11,16 @@ import 'package:moonfin/embyview/ui/search/ev_search_top_match.dart';
 /// Instant search page aligned with `.spec/mockups/proto.js` (`vSearch`) and `proto.css`.
 class EvSearchPage extends StatefulWidget {
   const EvSearchPage({
-    super.key, this.initialQuery, this.zoneId, this.onOpenItem, this.onOpenPalette, this.onPlayTarget,
+    super.key,
+    this.logic,
+    this.initialQuery,
+    this.zoneId,
+    this.onOpenItem,
+    this.onOpenPalette,
+    this.onPlayTarget,
   });
 
+  final SearchLogic? logic;
   final String? initialQuery, zoneId;
   final ValueChanged<String>? onOpenItem;
   final VoidCallback? onOpenPalette;
@@ -28,11 +35,13 @@ class _EvSearchPageState extends State<EvSearchPage> {
   final _inputFocus = FocusNode(debugLabel: 'ev_search_input');
   final _micFocus = FocusNode(debugLabel: 'ev_search_mic');
   final _scrollController = ScrollController();
+  final Map<String, FocusNode> _resultFocusNodes = <String, FocusNode>{};
 
   EvScope? _scope;
   EmbyViewServices? _boundServices;
   String? _boundSessionId;
   SearchLogic? _logic;
+  bool _ownsLogic = false;
   VoiceInput? _boundVoice;
   StreamSubscription<VoiceSnapshot>? _voiceSub;
   late TextEditingValue _lastInput = _controller.value;
@@ -46,8 +55,68 @@ class _EvSearchPageState extends State<EvSearchPage> {
   bool _isQueryMode(SearchState state) =>
       _controller.text.trim().isNotEmpty || _initials.isNotEmpty || state.activeQuery.isNotEmpty;
 
+  FocusNode _focusNodeFor(String key) => _resultFocusNodes.putIfAbsent(
+    key,
+    () => FocusNode(debugLabel: 'ev_search_item_$key'),
+  );
+
+  void _disposeResultFocusNodes() {
+    for (final node in _resultFocusNodes.values) {
+      node.dispose();
+    }
+    _resultFocusNodes.clear();
+  }
+
   SearchLogic _createLogic(EmbyViewServices services) =>
       SearchLogic(services: services, zoneId: widget.zoneId, supplementPeople: false);
+
+  void _bindLogic(EmbyViewServices services, {required bool reset}) {
+    if (_ownsLogic) {
+      _logic?.dispose();
+    }
+    if (widget.logic != null && !reset) {
+      _logic = widget.logic;
+      _ownsLogic = false;
+    } else {
+      _logic = _createLogic(services);
+      _ownsLogic = true;
+    }
+  }
+
+  void _restorePreservedScrollAndFocus(SearchState state, {required bool isBig}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (state.scrollOffset > 0 && _scrollController.hasClients) {
+        final max = _scrollController.position.maxScrollExtent;
+        _scrollController.jumpTo(state.scrollOffset.clamp(0.0, max));
+      }
+      final focusKey = state.focusedItemKey;
+      if (focusKey != null) {
+        final target = _resultFocusNodes[focusKey];
+        if (target != null && target.canRequestFocus) {
+          target.requestFocus();
+          return;
+        }
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final retry = _resultFocusNodes[focusKey];
+          if (retry != null && retry.canRequestFocus) {
+            retry.requestFocus();
+          } else if (isBig) {
+            _micFocus.requestFocus();
+          } else {
+            _inputFocus.requestFocus();
+          }
+        });
+        return;
+      }
+      if (isBig) {
+        _micFocus.requestFocus();
+      } else {
+        _inputFocus.requestFocus();
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -68,20 +137,39 @@ class _EvSearchPageState extends State<EvSearchPage> {
     _boundSessionId = scope.services.sessionId;
     _boundServices = scope.services;
     _bindVoice(scope.services.voice);
-    if (!_didRequestInitialFocus) {
-      _didRequestInitialFocus = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        if (isBig) {
-          _micFocus.requestFocus();
-        } else {
-          _inputFocus.requestFocus();
-        }
-      });
-    }
     if (first) {
-      _logic = _createLogic(scope.services);
+      _bindLogic(scope.services, reset: false);
       _syncStageAndChrome(scope);
+      final preserved = _logic!.state;
+      if (preserved.hasPreservedSession) {
+        final restoredText = preserved.query.isNotEmpty
+            ? preserved.query
+            : (preserved.initials.isNotEmpty ? '' : preserved.activeQuery);
+        if (_controller.text != restoredText) {
+          _controller.value = TextEditingValue(
+            text: restoredText,
+            selection: TextSelection.collapsed(offset: restoredText.length),
+          );
+          _lastInput = _controller.value;
+        }
+        _initials = preserved.initials;
+        if (!_didRequestInitialFocus) {
+          _didRequestInitialFocus = true;
+          _restorePreservedScrollAndFocus(preserved, isBig: isBig);
+        }
+        return;
+      }
+      if (!_didRequestInitialFocus) {
+        _didRequestInitialFocus = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          if (isBig) {
+            _micFocus.requestFocus();
+          } else {
+            _inputFocus.requestFocus();
+          }
+        });
+      }
       final q = _controller.text.trim();
       if (_isComposing) return;
       if (q.isNotEmpty) {
@@ -92,8 +180,7 @@ class _EvSearchPageState extends State<EvSearchPage> {
     } else if (switched) {
       _playSeq++;
       _initials = '';
-      _logic?.dispose();
-      _logic = _createLogic(scope.services);
+      _bindLogic(scope.services, reset: true);
       _controller.clear();
       _lastInput = _controller.value;
       _syncStageAndChrome(scope);
@@ -105,10 +192,15 @@ class _EvSearchPageState extends State<EvSearchPage> {
   @override
   void didUpdateWidget(EvSearchPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.logic, widget.logic) && widget.logic != null) {
+      if (_ownsLogic) _logic?.dispose();
+      _logic = widget.logic;
+      _ownsLogic = false;
+      return;
+    }
     if (oldWidget.zoneId == widget.zoneId || _boundServices == null) return;
     _playSeq++;
-    _logic?.dispose();
-    _logic = _createLogic(_boundServices!);
+    _bindLogic(_boundServices!, reset: true);
     final q = _controller.text.trim();
     if (_isComposing) return;
     if (q.isNotEmpty) {
@@ -122,7 +214,8 @@ class _EvSearchPageState extends State<EvSearchPage> {
   void dispose() {
     _cancelVoiceIfActive();
     unawaited(_voiceSub?.cancel());
-    _logic?.dispose();
+    if (_ownsLogic) _logic?.dispose();
+    _disposeResultFocusNodes();
     _inputFocus..removeListener(_onInputFocus)..dispose();
     _micFocus.dispose();
     _scrollController..removeListener(_onScroll)..dispose();
@@ -187,7 +280,13 @@ class _EvSearchPageState extends State<EvSearchPage> {
   }
 
   void _onInputFocus() { if (mounted && _inputFocused != _inputFocus.hasFocus) setState(() => _inputFocused = _inputFocus.hasFocus); }
-  void _onScroll() { if (_scrollController.hasClients) _scope?.shell.setScrollOffset(_scrollController.offset); }
+  void _onScroll() {
+    if (_scrollController.hasClients) {
+      final offset = _scrollController.offset;
+      _scope?.shell.setScrollOffset(offset);
+      _logic?.saveScrollOffset(offset);
+    }
+  }
 
   void _syncStageAndChrome(EvScope scope) => WidgetsBinding.instance.addPostFrameCallback((_) {
     if (!mounted) return;
@@ -235,8 +334,10 @@ class _EvSearchPageState extends State<EvSearchPage> {
       _lastInput = _controller.value;
     }
     if (_initials.length >= 8) return;
-    setState(() => _initials = '$_initials$letter');
-    unawaited(_logic?.searchNow(_initials));
+    final next = '$_initials$letter';
+    setState(() => _initials = next);
+    _logic?.setInitials(next);
+    unawaited(_logic?.searchNow(next));
   }
 
   void _backspaceInitial() {
@@ -247,6 +348,7 @@ class _EvSearchPageState extends State<EvSearchPage> {
     if (next.isEmpty) {
       _logic?.updateInput('', composing: false);
     } else {
+      _logic?.setInitials(next);
       unawaited(_logic?.searchNow(next));
     }
   }
@@ -264,7 +366,11 @@ class _EvSearchPageState extends State<EvSearchPage> {
     }
   }
 
-  void _openCard(MediaCard card) {
+  void _openCard(MediaCard card, {String? focusKey}) {
+    _logic?.saveFocusedItem(focusKey ?? 'card:${card.id}');
+    if (_scrollController.hasClients) {
+      _logic?.saveScrollOffset(_scrollController.offset);
+    }
     unawaited(_logic?.selectResult());
     _playSeq++;
     _logic?.cancelPlay();
@@ -570,9 +676,15 @@ class _EvSearchPageState extends State<EvSearchPage> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (res.bestMatch != null) ...[
           _heading(t, s, '最佳匹配'),
-          EvSearchTopMatch(card: res.bestMatch!, query: state.activeQuery,
-            playing: state.playingCardId == res.bestMatch!.id, playError: state.playError,
-            onPlay: (origin) => unawaited(_playBestMatch(res.bestMatch!, origin: origin)), onOpenDetail: () => _openCard(res.bestMatch!)),
+          EvSearchTopMatch(
+            card: res.bestMatch!,
+            query: state.activeQuery,
+            detailFocusNode: _focusNodeFor('best_match:${res.bestMatch!.id}'),
+            playing: state.playingCardId == res.bestMatch!.id,
+            playError: state.playError,
+            onPlay: (origin) => unawaited(_playBestMatch(res.bestMatch!, origin: origin)),
+            onOpenDetail: () => _openCard(res.bestMatch!, focusKey: 'best_match:${res.bestMatch!.id}'),
+          ),
         ],
         for (final g in groups) ...[
           _heading(t, s, g.name),
@@ -603,10 +715,13 @@ class _EvSearchPageState extends State<EvSearchPage> {
       return Wrap(spacing: gap, runSpacing: runGap, children: [
         for (final card in group.items)
           EvCard(
-            key: ValueKey<String>('ev_search_card_${group.libraryId}_${card.id}'), card: card,
+            key: ValueKey<String>('ev_search_card_${group.libraryId}_${card.id}'),
+            focusNode: _focusNodeFor('card:${group.libraryId}:${card.id}'),
+            card: card,
             style: card.kind == MediaKind.collection ? EvCardStyle.collection : EvCardStyle.poster,
             width: cardW, posterHeight: cardW * 1.5, alwaysShowLabel: true,
-            onTap: () => _openCard(card), onPlay: () => _playCard(card),
+            onTap: () => _openCard(card, focusKey: 'card:${group.libraryId}:${card.id}'),
+            onPlay: () => _playCard(card),
           ),
       ]);
     });

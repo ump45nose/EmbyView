@@ -221,6 +221,7 @@ const Object _keepPreferenceField = Object();
 class LocalPreferences {
   const LocalPreferences({
     this.theme = ThemeMode.cinema,
+    this.glassBlur = true,
     this.uiSize,
     this.seriesSort = ShelfSort.added,
     this.chooseUserOnStartup = true,
@@ -276,6 +277,7 @@ class LocalPreferences {
   });
 
   final ThemeMode theme;
+  final bool glassBlur;
 
   /// Explicit interface size override (`desk` / `big`); `null` means unset (device default).
   final UiSizePreference? uiSize;
@@ -348,6 +350,7 @@ class LocalPreferences {
 
   LocalPreferences copyWith({
     ThemeMode? theme,
+    bool? glassBlur,
     Object? uiSize = _keepPreferenceField,
     ShelfSort? seriesSort,
     bool? chooseUserOnStartup,
@@ -395,6 +398,7 @@ class LocalPreferences {
     List<ZonePreference>? zones,
   }) => LocalPreferences(
     theme: theme ?? this.theme,
+    glassBlur: glassBlur ?? this.glassBlur,
     uiSize: identical(uiSize, _keepPreferenceField)
         ? this.uiSize
         : uiSize as UiSizePreference?,
@@ -473,6 +477,7 @@ class LocalPreferences {
       identical(this, other) ||
       (other is LocalPreferences &&
           other.theme == theme &&
+          other.glassBlur == glassBlur &&
           other.uiSize == uiSize &&
           other.seriesSort == seriesSort &&
           other.chooseUserOnStartup == chooseUserOnStartup &&
@@ -522,6 +527,7 @@ class LocalPreferences {
   @override
   int get hashCode => Object.hashAll([
     theme,
+    glassBlur,
     uiSize,
     seriesSort,
     chooseUserOnStartup,

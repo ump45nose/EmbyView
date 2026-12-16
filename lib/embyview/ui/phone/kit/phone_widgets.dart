@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import '../../../contracts/media.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_motion.dart';
+import '../../theme/ev_primitives.dart';
 import '../../theme/ev_theme.dart';
 import 'phone_metrics.dart';
 import 'phone_motion.dart';
@@ -295,7 +296,7 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
       );
     }
 
-    if (sigma > 0.1) {
+    if (sigma > 0.1 && theme.glassBlur) {
       poster = ImageFiltered(
         imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
         child: poster,
@@ -387,6 +388,20 @@ class PhoneTopBarBackdropShield extends StatelessWidget {
     final barTop = topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop;
     final totalHeight = barTop + 52.0 + 18.0;
 
+    final shield = DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: const [0.0, 0.78, 1.0],
+          colors: [
+            theme.bg.withValues(alpha: theme.isPaper ? 0.96 : 0.92),
+            theme.bg.withValues(alpha: theme.isPaper ? 0.92 : 0.86),
+            theme.bg.withValues(alpha: 0.0),
+          ],
+        ),
+      ),
+    );
     return Positioned(
       key: const Key('ev_phone_topbar_shield'),
       left: 0,
@@ -397,23 +412,12 @@ class PhoneTopBarBackdropShield extends StatelessWidget {
         child: Opacity(
           opacity: opacity,
           child: ClipRect(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: const [0.0, 0.78, 1.0],
-                    colors: [
-                      theme.bg.withValues(alpha: theme.isPaper ? 0.96 : 0.92),
-                      theme.bg.withValues(alpha: theme.isPaper ? 0.92 : 0.86),
-                      theme.bg.withValues(alpha: 0.0),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+            child: theme.glassBlur
+                ? BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                    child: shield,
+                  )
+                : shield,
           ),
         ),
       ),
@@ -580,6 +584,41 @@ class PhoneGlass extends StatelessWidget {
             ),
           ];
 
+    final glassBox = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: color ?? (theme.glassBlur ? PhoneColors.glass(theme) : theme.glassSolid),
+        borderRadius: radius,
+        border: Border.all(
+          color: PhoneColors.glassBorder(theme),
+          width: 1,
+        ),
+      ),
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          if (!theme.isPaper && theme.glassBlur)
+            Positioned(
+              top: 0,
+              left: 8,
+              right: 8,
+              height: 1,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      const Color(0x00FFFFFF),
+                      PhoneColors.glassTopEdge(theme),
+                      const Color(0x00FFFFFF),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          child,
+        ],
+      ),
+    );
     return Container(
       width: width,
       height: height,
@@ -589,44 +628,12 @@ class PhoneGlass extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: radius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              color: color ?? PhoneColors.glass(theme),
-              borderRadius: radius,
-              border: Border.all(
-                color: PhoneColors.glassBorder(theme),
-                width: 1,
-              ),
-            ),
-            child: Stack(
-              fit: StackFit.passthrough,
-              children: [
-                if (!theme.isPaper)
-                  Positioned(
-                    top: 0,
-                    left: 8,
-                    right: 8,
-                    height: 1,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            const Color(0x00FFFFFF),
-                            PhoneColors.glassTopEdge(theme),
-                            const Color(0x00FFFFFF),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                child,
-              ],
-            ),
-          ),
-        ),
+        child: theme.glassBlur
+            ? BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                child: glassBox,
+              )
+            : glassBox,
       ),
     );
   }
@@ -719,14 +726,20 @@ class PhoneAmbientImage extends StatelessWidget {
               height: height,
               child: Opacity(
                 opacity: opacity,
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
-                  child: Image(
-                    image: image!,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                  ),
-                ),
+                child: theme.glassBlur
+                    ? ImageFiltered(
+                        imageFilter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
+                        child: Image(
+                          image: image!,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                        ),
+                      )
+                    : Image(
+                        image: image!,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                      ),
               ),
             ),
             DecoratedBox(
@@ -1267,22 +1280,28 @@ class _SeenBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ClipOval(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-        child: Container(
-          width: size,
-          height: size,
-          color: const Color.fromRGBO(0, 0, 0, 0.48),
-          alignment: Alignment.center,
-          child: EvIcon(
-            EvIcons.check,
-            size: size * 0.62,
-            color: const Color(0xFFFFFFFF),
-            active: false,
-          ),
-        ),
+    final blurOn = EvTheme.blurEnabledOf(context);
+    final inner = Container(
+      width: size,
+      height: size,
+      color: blurOn
+          ? const Color.fromRGBO(0, 0, 0, 0.48)
+          : const Color.fromRGBO(20, 20, 24, 0.90),
+      alignment: Alignment.center,
+      child: EvIcon(
+        EvIcons.check,
+        size: size * 0.62,
+        color: const Color(0xFFFFFFFF),
+        active: false,
       ),
+    );
+    return ClipOval(
+      child: blurOn
+          ? BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+              child: inner,
+            )
+          : inner,
     );
   }
 }
@@ -1737,12 +1756,13 @@ class _PhoneBottomSheetOverlayState extends State<PhoneBottomSheetOverlay>
       ),
       child: ClipRRect(
         borderRadius: radius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
+        child: evBackdropBlur(
+          context,
+          sigma: 40,
           child: Container(
             padding: const EdgeInsets.fromLTRB(20, 10, 20, 34),
             decoration: BoxDecoration(
-              color: PhoneColors.sheetBg(theme),
+              color: theme.glassBlur ? PhoneColors.sheetBg(theme) : theme.glassSolid,
               borderRadius: radius,
               border: Border(
                 top: BorderSide(

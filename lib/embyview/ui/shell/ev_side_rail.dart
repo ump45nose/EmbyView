@@ -13,6 +13,7 @@ import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/shell/ev_avatar_menu.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
+import 'package:moonfin/embyview/ui/theme/ev_primitives.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 
 /// Flush-left morphing vertical glass navigation capsule (`.siderail`, `.c1`)
@@ -59,11 +60,16 @@ class EvSideRail extends StatefulWidget {
   State<EvSideRail> createState() => _EvSideRailState();
 }
 
-class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateMixin {
+class _EvSideRailState extends State<EvSideRail> with TickerProviderStateMixin {
   final FocusScopeNode _railScope = FocusScopeNode(debugLabel: 'ev_side_rail_scope');
   late final AnimationController _spinCtrl = AnimationController(
     vsync: this,
     duration: const Duration(seconds: 1),
+  );
+  late final AnimationController _labelCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+    reverseDuration: EvDurations.fast,
   );
 
   bool _hoverOpened = false;
@@ -84,6 +90,7 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
     widget.navLogic.addListener(_onNavChanged);
     widget.awakeSignal?.addListener(_wakeQuiet);
     _wasExpanded = widget.navLogic.state.railMode == NavRailMode.expanded;
+    _labelCtrl.value = _wasExpanded ? 1.0 : 0.0;
     _syncSpin();
     if (_wasExpanded) {
       _maybeLoadGenreZone(widget.navLogic.state);
@@ -113,6 +120,7 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
     _quietTimer?.cancel();
     _hoverCloseTimer?.cancel();
     _spinCtrl.dispose();
+    _labelCtrl.dispose();
     _railScope.dispose();
     super.dispose();
   }
@@ -164,6 +172,18 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
 
     if (expanded && !_wasExpanded) {
       _destWhenExpanded = state.current;
+      final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      final rowCount = math.max(1, state.rows.length);
+      final int totalMs =
+          EvDurations.railLabelBase.inMilliseconds +
+          EvDurations.railLabelStep.inMilliseconds * math.max<int>(0, rowCount - 1) +
+          EvDurations.railLabelExpand.inMilliseconds;
+      _labelCtrl.duration = Duration(milliseconds: totalMs);
+      if (disableAnim) {
+        _labelCtrl.value = 1.0;
+      } else {
+        unawaited(_labelCtrl.forward(from: 0.0));
+      }
       final primary = FocusManager.instance.primaryFocus;
       if (primary != null &&
           primary != FocusManager.instance.rootScope &&
@@ -178,6 +198,12 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
         });
       }
     } else if (!expanded && _wasExpanded) {
+      final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      if (disableAnim) {
+        _labelCtrl.value = 0.0;
+      } else {
+        unawaited(_labelCtrl.reverse());
+      }
       _hoverOpened = false;
       _hoverCloseTimer?.cancel();
       _hoverCloseTimer = null;
@@ -626,7 +652,7 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
       topRight: Radius.circular(railRadius),
       bottomRight: Radius.circular(railRadius),
     );
-    final bgColor = expanded ? theme.glassSolid : theme.glass;
+    final bgColor = (expanded || !theme.glassBlur) ? theme.glassSolid : theme.glass;
     final shadows = expanded && !theme.isPaper
         ? const [
             BoxShadow(
@@ -648,11 +674,9 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
       ),
       child: ClipRRect(
         borderRadius: borderRadius,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(
-            sigmaX: theme.blurSigma,
-            sigmaY: theme.blurSigma,
-          ),
+        child: evBackdropBlur(
+          context,
+          sigma: theme.blurSigma,
           child: AnimatedContainer(
             duration: disableAnimations ? Duration.zero : EvDurations.medium,
             curve: EvCurves.soft,
@@ -674,10 +698,11 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    for (final (origIndex, row) in visibleEntries)
+                    for (var k = 0; k < visibleEntries.length; k++)
                       _buildRailRow(
-                        index: origIndex,
-                        row: row,
+                        index: visibleEntries[k].$1,
+                        visibleIndex: k,
+                        row: visibleEntries[k].$2,
                         state: state,
                         activeRow: activeRow,
                         expanded: expanded,
@@ -699,6 +724,7 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
 
   Widget _buildRailRow({
     required int index,
+    required int visibleIndex,
     required NavRailRow row,
     required NavState state,
     required NavRailRow activeRow,
@@ -906,6 +932,56 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
                         );
                       }
                       final expandedInnerW = math.max(0.0, scale.rem(12.0) - 1.0);
+                      final totalMs =
+                          (_labelCtrl.duration?.inMilliseconds ?? 900).toDouble();
+                      final delayMs =
+                          EvDurations.railLabelBase.inMilliseconds +
+                          EvDurations.railLabelStep.inMilliseconds * visibleIndex;
+                      final fadeStart = (delayMs / totalMs).clamp(0.0, 0.95);
+                      final fadeEnd = ((delayMs + EvDurations.fast.inMilliseconds) / totalMs).clamp(fadeStart + 0.01, 1.0);
+                      final slideEnd = ((delayMs + EvDurations.medium.inMilliseconds) / totalMs).clamp(fadeStart + 0.01, 1.0);
+                      final widthEnd = ((delayMs + EvDurations.railLabelExpand.inMilliseconds) / totalMs).clamp(fadeStart + 0.01, 1.0);
+                      final slidePx = scale.rem(0.5);
+
+                      final labelWidget = AnimatedBuilder(
+                        animation: _labelCtrl,
+                        builder: (_, child) {
+                          final v = _labelCtrl.value;
+                          final isCollapsing = _labelCtrl.status == AnimationStatus.reverse;
+                          if (isCollapsing) {
+                            final op = EvCurves.soft.transform(v).clamp(0.0, 1.0);
+                            return Opacity(opacity: op, child: child);
+                          }
+                          final op = Interval(fadeStart, fadeEnd, curve: EvCurves.soft).transform(v).clamp(0.0, 1.0);
+                          final slide = Interval(fadeStart, slideEnd, curve: EvCurves.out).transform(v);
+                          final widthF = Interval(fadeStart, widthEnd, curve: EvCurves.out).transform(v).clamp(0.0, 1.0);
+                          return Opacity(
+                            opacity: op,
+                            child: Transform.translate(
+                              offset: Offset(-(1.0 - slide) * slidePx, 0),
+                              child: ClipRect(
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  widthFactor: widthF,
+                                  child: child,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.bodyStyle(
+                            scale.fontBody,
+                            fontWeight: FontWeight.w500,
+                            color: fg,
+                          ),
+                        ),
+                      );
+
                       final rowChild = Padding(
                         padding: EdgeInsets.only(
                           left: scale.rem(isAvatar ? 0.4375 : 0.75),
@@ -916,38 +992,32 @@ class _EvSideRailState extends State<EvSideRail> with SingleTickerProviderStateM
                           children: [
                             leadingAnimated,
                             SizedBox(width: scale.rem(0.875)),
-                            Expanded(
-                              child: Text(
-                                label,
-                                maxLines: 1,
-                                softWrap: false,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.bodyStyle(
-                                  scale.fontBody,
-                                  fontWeight: FontWeight.w500,
-                                  color: fg,
-                                ),
-                              ),
-                            ),
+                            Expanded(child: labelWidget),
                             if (addedCount > 0)
-                              Text(
-                                '+$addedCount',
-                                maxLines: 1,
-                                softWrap: false,
-                                style: theme
-                                    .bodyStyle(
-                                      scale.fontAux,
-                                      fontWeight: FontWeight.w600,
-                                      color: isFocused ? fg.withValues(alpha: 0.65) : okColor,
-                                    )
-                                    .copyWith(fontFeatures: const [ui.FontFeature.tabularFigures()]),
+                              FadeTransition(
+                                opacity: _labelCtrl,
+                                child: Text(
+                                  '+$addedCount',
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  style: theme
+                                      .bodyStyle(
+                                        scale.fontAux,
+                                        fontWeight: FontWeight.w600,
+                                        color: isFocused ? fg.withValues(alpha: 0.65) : okColor,
+                                      )
+                                      .copyWith(fontFeatures: const [ui.FontFeature.tabularFigures()]),
+                                ),
                               )
                             else if (isAvatar)
-                              EvIcon(
-                                EvIcons.gear,
-                                size: scale.rem(1.0),
-                                color: fg.withValues(alpha: 0.50),
-                                active: false,
+                              FadeTransition(
+                                opacity: _labelCtrl,
+                                child: EvIcon(
+                                  EvIcons.gear,
+                                  size: scale.rem(1.0),
+                                  color: fg.withValues(alpha: 0.50),
+                                  active: false,
+                                ),
                               ),
                           ],
                         ),

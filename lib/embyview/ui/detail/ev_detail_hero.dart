@@ -70,6 +70,7 @@ class EvDetailHero extends StatefulWidget {
     this.playFocusNode,
     this.onUpToTopRight,
     this.onLeftAtStart,
+    this.enableAnimations = true,
   });
 
   final MediaDetail detail;
@@ -109,6 +110,7 @@ class EvDetailHero extends StatefulWidget {
   final FocusNode? playFocusNode;
   final bool Function()? onUpToTopRight;
   final VoidCallback? onLeftAtStart;
+  final bool enableAnimations;
 
   @override
   State<EvDetailHero> createState() => _EvDetailHeroState();
@@ -353,41 +355,71 @@ class _EvDetailHeroState extends State<EvDetailHero> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildTitleArt(t, s, card, compactH: compactH, maxH: logoMaxH),
+        EvStaggerRise(
+          key: ValueKey('ev_detail_stagger_title_${card.id}'),
+          index: 0,
+          enabled: widget.enableAnimations,
+          child: _buildTitleArt(t, s, card, compactH: compactH, maxH: logoMaxH),
+        ),
         if (!isBig && (d.tagline?.trim().isNotEmpty ?? false)) ...[
           SizedBox(height: gap),
-          Text(
-            d.tagline!.trim(),
-            key: const Key('ev_detail_tagline'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: t.displayStyle(s.font(1.2), color: t.ink, height: 1.35).copyWith(fontWeight: FontWeight.w600),
+          EvStaggerRise(
+            key: ValueKey('ev_detail_stagger_tagline_${card.id}'),
+            index: 1,
+            enabled: widget.enableAnimations,
+            child: Text(
+              d.tagline!.trim(),
+              key: const Key('ev_detail_tagline'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.displayStyle(s.font(1.2), color: t.ink, height: 1.35).copyWith(fontWeight: FontWeight.w600),
+            ),
           ),
         ],
         SizedBox(height: gap),
-        _buildMetaLine(t, s, card),
+        EvStaggerRise(
+          key: ValueKey('ev_detail_stagger_meta_${card.id}'),
+          index: 1,
+          enabled: widget.enableAnimations,
+          child: _buildMetaLine(t, s, card),
+        ),
         if (card.overview?.trim().isNotEmpty ?? false) ...[
           SizedBox(height: gap),
-          _buildOverview(ctx, t, s, card.overview!.trim(), maxLines: (isBig || compactH) ? 2 : 3),
+          EvStaggerRise(
+            key: ValueKey('ev_detail_stagger_overview_${card.id}'),
+            index: 2,
+            enabled: widget.enableAnimations,
+            child: _buildOverview(ctx, t, s, card.overview!.trim(), maxLines: (isBig || compactH) ? 2 : 3),
+          ),
         ],
         if (isSeries && resLine.isNotEmpty) ...[
           SizedBox(height: s.rem(isBig ? 0.5 : 0.75)),
-          Text(
-            resLine,
-            key: const Key('ev_detail_resume_line'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: t
-                .bodyStyle(
-                  isBig ? s.fontLabel : s.font(0.9375),
-                  fontWeight: FontWeight.w600,
-                  color: t.ink2,
-                )
-                .copyWith(fontFeatures: const [ui.FontFeature.tabularFigures()]),
+          EvStaggerRise(
+            key: ValueKey('ev_detail_stagger_resume_${card.id}'),
+            index: 2,
+            enabled: widget.enableAnimations,
+            child: Text(
+              resLine,
+              key: const Key('ev_detail_resume_line'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t
+                  .bodyStyle(
+                    isBig ? s.fontLabel : s.font(0.9375),
+                    fontWeight: FontWeight.w600,
+                    color: t.ink2,
+                  )
+                  .copyWith(fontFeatures: const [ui.FontFeature.tabularFigures()]),
+            ),
           ),
         ],
         SizedBox(height: gap),
-        _buildActions(t, s),
+        EvStaggerRise(
+          key: ValueKey('ev_detail_stagger_actions_${card.id}'),
+          index: 3,
+          enabled: widget.enableAnimations,
+          child: _buildActions(t, s),
+        ),
         if (widget.actionError?.isNotEmpty ?? false) ...[
           SizedBox(height: s.rem(0.65)),
           EvGlass(
@@ -603,7 +635,7 @@ class _EvDetailHeroState extends State<EvDetailHero> {
         child: Stack(
           alignment: Alignment.bottomLeft,
           children: [
-            if (!t.isPaper)
+            if (!t.isPaper && t.glassBlur)
               ExcludeSemantics(
                 child: IgnorePointer(
                   child: Transform.translate(

@@ -68,6 +68,8 @@ class EvHero extends StatefulWidget {
 
 class _EvHeroState extends State<EvHero> {
   String? _failedLogoKey;
+  String? _initialStaggerCardId;
+  bool _staggerConsumed = false;
   bool _longPressHandled = false;
 
   HomeRecommendation? get _displayed {
@@ -258,6 +260,12 @@ class _EvHeroState extends State<EvHero> {
     final isPreview =
         widget.previewCard != null && widget.previewCard!.id == card.id;
     final resLine = resumeCaption(rec.resume);
+    if (_initialStaggerCardId == null) {
+      _initialStaggerCardId = card.id;
+    } else if (_initialStaggerCardId != card.id) {
+      _staggerConsumed = true;
+    }
+    final stagger = widget.enableAnimations && !_staggerConsumed && _initialStaggerCardId == card.id;
 
     // Reserve enough vertical space for meta, overview, resume line, and
     // actions so the title logo never overflows or clips at the top.
@@ -272,46 +280,67 @@ class _EvHeroState extends State<EvHero> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildTitleArtwork(theme, scale, card, maxH: logoMaxH),
+        EvStaggerRise(
+          index: 0,
+          enabled: stagger,
+          child: _buildTitleArtwork(theme, scale, card, maxH: logoMaxH),
+        ),
         SizedBox(height: scale.rem(isBig ? 0.625 : 1.25)),
-        _buildMetaLine(theme, scale, card),
+        EvStaggerRise(
+          index: 1,
+          enabled: stagger,
+          child: _buildMetaLine(theme, scale, card),
+        ),
         if (card.overview != null && card.overview!.trim().isNotEmpty) ...[
           SizedBox(height: scale.rem(isBig ? 0.5 : 1.0)),
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: scale.rem(isBig ? 28.0 : 38.0),
-            ),
-            child: Text(
-              card.overview!.trim(),
-              key: const Key('ev_hero_overview'),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.bodyStyle(
-                isBig ? scale.fontBody : scale.font(1.125),
-                color: theme.ink2,
-                height: isBig ? 1.45 : 1.62,
+          EvStaggerRise(
+            index: 2,
+            enabled: stagger,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: scale.rem(isBig ? 28.0 : 38.0),
+              ),
+              child: Text(
+                card.overview!.trim(),
+                key: const Key('ev_hero_overview'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.bodyStyle(
+                  isBig ? scale.fontBody : scale.font(1.125),
+                  color: theme.ink2,
+                  height: isBig ? 1.45 : 1.62,
+                ),
               ),
             ),
           ),
         ],
         if (resLine.isNotEmpty) ...[
           SizedBox(height: scale.rem(isBig ? 0.5 : 0.875)),
-          Text(
-            resLine,
-            key: const Key('ev_hero_resume_line'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme
-                .bodyStyle(
-                  isBig ? scale.fontLabel : scale.font(0.9375),
-                  fontWeight: FontWeight.w600,
-                  color: theme.ink2,
-                )
-                .copyWith(fontFeatures: const [ui.FontFeature.tabularFigures()]),
+          EvStaggerRise(
+            index: 2,
+            enabled: stagger,
+            child: Text(
+              resLine,
+              key: const Key('ev_hero_resume_line'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme
+                  .bodyStyle(
+                    isBig ? scale.fontLabel : scale.font(0.9375),
+                    fontWeight: FontWeight.w600,
+                    color: theme.ink2,
+                  )
+                  .copyWith(fontFeatures: const [ui.FontFeature.tabularFigures()]),
+            ),
           ),
         ],
         SizedBox(height: scale.rem(isBig ? 0.875 : 1.5)),
-        _buildActions(context, scale, rec, resLine),
+        EvStaggerRise(
+          index: 3,
+          enabled: stagger,
+          onComplete: () => _staggerConsumed = true,
+          child: _buildActions(context, scale, rec, resLine),
+        ),
       ],
     );
   }
@@ -345,30 +374,31 @@ class _EvHeroState extends State<EvHero> {
         child: Stack(
           alignment: Alignment.bottomLeft,
           children: [
-            ExcludeSemantics(
-              child: IgnorePointer(
-                child: Transform.translate(
-                  offset: Offset(0, scale.rem(0.25)),
-                  child: ImageFiltered(
-                    imageFilter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                    child: ColorFiltered(
-                      colorFilter: const ColorFilter.mode(
-                        Color.fromRGBO(0, 0, 0, 0.40),
-                        BlendMode.srcIn,
-                      ),
-                      child: Image(
-                        image: logo.image,
-                        fit: BoxFit.contain,
-                        alignment: Alignment.bottomLeft,
-                        gaplessPlayback: true,
-                        filterQuality: FilterQuality.low,
-                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            if (theme.glassBlur)
+              ExcludeSemantics(
+                child: IgnorePointer(
+                  child: Transform.translate(
+                    offset: Offset(0, scale.rem(0.25)),
+                    child: ImageFiltered(
+                      imageFilter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                      child: ColorFiltered(
+                        colorFilter: const ColorFilter.mode(
+                          Color.fromRGBO(0, 0, 0, 0.40),
+                          BlendMode.srcIn,
+                        ),
+                        child: Image(
+                          image: logo.image,
+                          fit: BoxFit.contain,
+                          alignment: Alignment.bottomLeft,
+                          gaplessPlayback: true,
+                          filterQuality: FilterQuality.low,
+                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
             Image(
               key: ValueKey<String>('ev_hero_logo_${logo.cacheKey}'),
               image: logo.image,

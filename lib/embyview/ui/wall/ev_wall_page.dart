@@ -116,6 +116,8 @@ class _EvWallPageState extends State<EvWallPage> {
   double _lastScrollOffset = 0.0;
   bool _scrollingUp = false;
   bool _stageSeeded = false;
+  bool _initialStaggerConsumed = false;
+  final Set<String> _animatedCardIds = <String>{};
 
   _WallPopover _openPopover = _WallPopover.none;
   bool _suppressScrollLetterSync = false;
@@ -141,6 +143,8 @@ class _EvWallPageState extends State<EvWallPage> {
     _hoverDwellTimer = null;
     _pendingHoverCard = null;
     _stageSeeded = false;
+    _initialStaggerConsumed = false;
+    _animatedCardIds.clear();
     _lastInfo = null;
     _lastError = null;
     _lastCenterPage = null;
@@ -414,6 +418,8 @@ class _EvWallPageState extends State<EvWallPage> {
   void _applyQuery(WallQuery next, {bool deferChrome = false}) {
     final logic = _logic;
     if (logic == null || sameWallQuery(logic.state.query, next)) return;
+    _initialStaggerConsumed = true;
+    _animatedCardIds.clear();
     _prepareQueryChange();
     unawaited(logic.applyQuery(next));
     _syncNavWallQuery(next);
@@ -429,6 +435,8 @@ class _EvWallPageState extends State<EvWallPage> {
   void _resetFilters() {
     final logic = _logic;
     if (logic == null || !hasActiveWallFilters(logic.state.query)) return;
+    _initialStaggerConsumed = true;
+    _animatedCardIds.clear();
     _prepareQueryChange();
     unawaited(logic.resetFilters());
     _syncShellChrome();
@@ -475,6 +483,9 @@ class _EvWallPageState extends State<EvWallPage> {
     final logic = _logic;
     if (!mounted || !_scrollController.hasClients || logic == null) return;
     final offset = _scrollController.offset;
+    if (!_initialStaggerConsumed && offset > 20.0) {
+      _initialStaggerConsumed = true;
+    }
     if (offset != _lastScrollOffset) {
       _scrollingUp = offset < _lastScrollOffset;
       _lastScrollOffset = offset;
@@ -992,7 +1003,32 @@ class _EvWallPageState extends State<EvWallPage> {
             final card = logic.cardAt(index);
             if (card != null) {
               logic.requestPage(page);
-              return RepaintBoundary(child: _buildWallCard(card, metrics, state.query));
+              final builtCard = _buildWallCard(card, metrics, state.query);
+              if (_animatedCardIds.contains(card.id)) {
+                return RepaintBoundary(child: builtCard);
+              }
+              if (!_initialStaggerConsumed && page == 0) {
+                return RepaintBoundary(
+                  child: EvStaggerRise(
+                    key: ValueKey<String>('ev_wall_rise_${card.id}'),
+                    index: math.min(index, 12),
+                    baseDelay: Duration.zero,
+                    stepDelay: EvDurations.staggerStep,
+                    duration: EvDurations.rise,
+                    onComplete: () => _animatedCardIds.add(card.id),
+                    child: builtCard,
+                  ),
+                );
+              }
+              return RepaintBoundary(
+                child: EvFadeIn(
+                  key: ValueKey<String>('ev_wall_fade_${card.id}'),
+                  duration: EvDurations.drawerOpen,
+                  curve: EvCurves.soft,
+                  onComplete: () => _animatedCardIds.add(card.id),
+                  child: builtCard,
+                ),
+              );
             }
             logic.requestPage(page);
             final (firstP, lastP) = _visiblePageRange(extraViewports: 0.0);

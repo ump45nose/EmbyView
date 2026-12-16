@@ -401,11 +401,14 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
       return switch (section) {
         PhoneSettingsSection.look => PhoneAppearanceSettingsPage(
             themeMode: state.themeMode,
+            glassBlur: settings.prefs.glassBlur,
             tabBarMode: state.tabBarMode,
             seriesSort: state.seriesSort,
             onBack: sectionBack,
             onThemeChanged: (mode) =>
                 unawaited(_logic.update((p) => p.copyWith(theme: mode))),
+            onGlassBlurChanged: (enabled) =>
+                unawaited(_logic.update((p) => p.copyWith(glassBlur: enabled))),
             onTabBarModeChanged: (mode) => unawaited(
               _logic.update((p) => p.copyWith(phoneTabBarMode: mode)),
             ),

@@ -215,10 +215,18 @@ class _EvArtworkState extends State<EvArtwork> {
       image = ClipRect(
         child: Transform.scale(
           scale: 1.2,
-          child: ImageFiltered(
-            imageFilter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-            child: image,
-          ),
+          child: theme.glassBlur
+              ? ImageFiltered(
+                  imageFilter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                  child: image,
+                )
+              : Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    image,
+                    ColoredBox(color: theme.bg.withValues(alpha: 0.45)),
+                  ],
+                ),
         ),
       );
     }

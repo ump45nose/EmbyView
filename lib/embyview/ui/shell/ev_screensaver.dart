@@ -172,42 +172,43 @@ class EvScreensaverSurface extends StatelessWidget {
                                   child: Stack(
                                     alignment: Alignment.bottomLeft,
                                     children: [
-                                      ExcludeSemantics(
-                                        child: IgnorePointer(
-                                          child: Transform.translate(
-                                            offset: const Offset(0, 2),
-                                            child: ImageFiltered(
-                                              imageFilter: ui.ImageFilter.blur(
-                                                sigmaX: 6,
-                                                sigmaY: 6,
-                                              ),
-                                              child: ColorFiltered(
-                                                colorFilter:
-                                                    const ColorFilter.mode(
-                                                      Color.fromRGBO(
-                                                        0,
-                                                        0,
-                                                        0,
-                                                        0.50,
+                                      if (EvTheme.blurEnabledOf(context))
+                                        ExcludeSemantics(
+                                          child: IgnorePointer(
+                                            child: Transform.translate(
+                                              offset: const Offset(0, 2),
+                                              child: ImageFiltered(
+                                                imageFilter: ui.ImageFilter.blur(
+                                                  sigmaX: 6,
+                                                  sigmaY: 6,
+                                                ),
+                                                child: ColorFiltered(
+                                                  colorFilter:
+                                                      const ColorFilter.mode(
+                                                        Color.fromRGBO(
+                                                          0,
+                                                          0,
+                                                          0,
+                                                          0.50,
+                                                        ),
+                                                        BlendMode.srcIn,
                                                       ),
-                                                      BlendMode.srcIn,
-                                                    ),
-                                                child: Image(
-                                                  image:
-                                                      activeSlide.logo!.image,
-                                                  fit: BoxFit.contain,
-                                                  alignment:
-                                                      Alignment.bottomLeft,
-                                                  filterQuality:
-                                                      FilterQuality.low,
-                                                  errorBuilder: (_, _, _) =>
-                                                      const SizedBox.shrink(),
+                                                  child: Image(
+                                                    image:
+                                                        activeSlide.logo!.image,
+                                                    fit: BoxFit.contain,
+                                                    alignment:
+                                                        Alignment.bottomLeft,
+                                                    filterQuality:
+                                                        FilterQuality.low,
+                                                    errorBuilder: (_, _, _) =>
+                                                        const SizedBox.shrink(),
+                                                  ),
                                                 ),
                                               ),
                                             ),
                                           ),
                                         ),
-                                      ),
                                       Image(
                                         key: const Key('ev_screensaver_logo'),
                                         image: activeSlide.logo!.image,

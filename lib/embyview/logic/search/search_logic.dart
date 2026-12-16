@@ -12,6 +12,7 @@ const _unset = Object();
 final class SearchState {
   const SearchState({
     this.query = '',
+    this.initials = '',
     this.activeQuery = '',
     this.resultQuery = '',
     this.composing = false,
@@ -26,16 +27,28 @@ final class SearchState {
     this.playingCardId,
     this.playError,
     this.playTarget,
+    this.scrollOffset = 0.0,
+    this.focusedItemKey,
   });
-  final String query, activeQuery, resultQuery;
+  final String query, initials, activeQuery, resultQuery;
   final bool composing, loadingLanding, searching, loadingMore;
   final SearchLanding? landing;
   final SearchResults? results;
   final List<PersonCredit> people;
-  final String? landingError, searchError, playingCardId, playError;
+  final String? landingError, searchError, playingCardId, playError, focusedItemKey;
   final PlayTarget? playTarget;
+  final double scrollOffset;
+
+  bool get hasPreservedSession =>
+      query.isNotEmpty ||
+      initials.isNotEmpty ||
+      activeQuery.isNotEmpty ||
+      results != null ||
+      landing != null;
+
   SearchState copyWith({
     String? query,
+    String? initials,
     String? activeQuery,
     String? resultQuery,
     bool? composing,
@@ -50,8 +63,11 @@ final class SearchState {
     Object? playingCardId = _unset,
     Object? playError = _unset,
     Object? playTarget = _unset,
+    double? scrollOffset,
+    Object? focusedItemKey = _unset,
   }) => SearchState(
     query: query ?? this.query,
+    initials: initials ?? this.initials,
     activeQuery: activeQuery ?? this.activeQuery,
     resultQuery: resultQuery ?? this.resultQuery,
     composing: composing ?? this.composing,
@@ -80,6 +96,10 @@ final class SearchState {
     playTarget: identical(playTarget, _unset)
         ? this.playTarget
         : playTarget as PlayTarget?,
+    scrollOffset: scrollOffset ?? this.scrollOffset,
+    focusedItemKey: identical(focusedItemKey, _unset)
+        ? this.focusedItemKey
+        : focusedItemKey as String?,
   );
 }
 
@@ -219,15 +239,19 @@ final class SearchLogic extends ChangeNotifier {
     ++_searchGen;
     ++_playGen;
     final term = value.trim();
+    final queryChanged = value != state.query || state.initials.isNotEmpty;
     _emit(
       state.copyWith(
         query: value,
+        initials: '',
         composing: composing,
         searching: composing ? false : state.searching,
         loadingMore: false,
         playingCardId: null,
         playError: null,
         playTarget: null,
+        scrollOffset: queryChanged ? 0.0 : state.scrollOffset,
+        focusedItemKey: queryChanged ? null : state.focusedItemKey,
       ),
     );
     if (composing) return;
@@ -264,9 +288,45 @@ final class SearchLogic extends ChangeNotifier {
       updateInput('');
       return;
     }
-    _emit(state.copyWith(query: value ?? state.query));
+    final queryChanged = term != state.activeQuery || state.initials.isNotEmpty;
+    _emit(
+      state.copyWith(
+        query: value ?? state.query,
+        initials: '',
+        scrollOffset: queryChanged ? 0.0 : state.scrollOffset,
+        focusedItemKey: queryChanged ? null : state.focusedItemKey,
+      ),
+    );
     unawaited(_record(term));
     await _search(term);
+  }
+
+  /// Updates the TV/big-screen A–Z initials query and resets scroll/focus state.
+  void setInitials(String value) {
+    if (_disposed) return;
+    if (value == state.initials && state.query.isEmpty) return;
+    _emit(
+      state.copyWith(
+        query: '',
+        initials: value,
+        scrollOffset: 0.0,
+        focusedItemKey: null,
+      ),
+    );
+  }
+
+  /// Persists the current scroll offset silently for restoration after returning
+  /// from a detail page.
+  void saveScrollOffset(double offset) {
+    if (_disposed) return;
+    _state = _state.copyWith(scrollOffset: offset);
+  }
+
+  /// Persists the focused result key silently for restoration after returning
+  /// from a detail page.
+  void saveFocusedItem(String? itemKey) {
+    if (_disposed) return;
+    _state = _state.copyWith(focusedItemKey: itemKey);
   }
 
   /// Search immediately. Use [recordHistory] for an initial committed query;
