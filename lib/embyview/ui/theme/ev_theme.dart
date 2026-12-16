@@ -36,7 +36,7 @@ class EvTheme extends ThemeExtension<EvTheme> {
     ink3: Color.fromRGBO(245, 245, 247, 0.54), ink4: Color.fromRGBO(245, 245, 247, 0.30),
     line: Color.fromRGBO(245, 245, 247, 0.10), fill: Color.fromRGBO(245, 245, 247, 0.07),
     fill2: Color.fromRGBO(245, 245, 247, 0.13), fill3: Color.fromRGBO(245, 245, 247, 0.22),
-    glass: Color.fromRGBO(40, 40, 46, 0.46), glassSolid: Color.fromRGBO(28, 28, 33, 0.92),
+    glass: Color.fromRGBO(40, 40, 46, 0.46), glassSolid: Color(0xFF1C1C21),
     glassEdge: Color.fromRGBO(255, 255, 255, 0.16), glassBorder: Color.fromRGBO(255, 255, 255, 0.07),
     glassShadow: [BoxShadow(offset: Offset(0, 8), blurRadius: 32, color: Color.fromRGBO(0, 0, 0, 0.28))],
     blurSigma: 36,
@@ -226,7 +226,7 @@ class EvTheme extends ThemeExtension<EvTheme> {
       fill3: const Color.fromRGBO(255, 255, 255, 0.24),
       line: const Color.fromRGBO(255, 255, 255, 0.14),
       glass: isPaper ? const Color.fromRGBO(20, 20, 19, 0.40) : glass,
-      glassSolid: isPaper ? const Color.fromRGBO(20, 20, 19, 0.86) : glassSolid,
+      glassSolid: isPaper ? const Color(0xFF141413) : glassSolid,
       glassEdge: isPaper ? const Color(0x00000000) : glassEdge,
       glassBorder: isPaper ? const Color.fromRGBO(255, 255, 255, 0.16) : glassBorder,
       glassShadow: isPaper
