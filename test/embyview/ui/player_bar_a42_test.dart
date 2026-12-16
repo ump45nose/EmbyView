@@ -43,7 +43,8 @@ class _MemArt implements ArtworkRef {
 
 class _A42Session implements PlaybackSession {
   @override Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {}
-  _A42Session(this._snap);
+  _A42Session(this._snap, {this.hasThumbnails = true});
+  final bool hasThumbnails;
   PlaybackSnapshot _snap;
   final _changes = StreamController<PlaybackSnapshot>.broadcast();
   final List<Duration> seeks = [];
@@ -125,6 +126,7 @@ class _A42Session implements PlaybackSession {
   @override
   Future<ThumbnailFrame?> thumbnailAt(Duration position) async {
     thumbRequests.add(position);
+    if (!hasThumbnails) return null;
     return ThumbnailFrame(position: position, image: _MemArt('thumb_${position.inSeconds}'));
   }
   @override
@@ -239,6 +241,55 @@ double? _minRenderedFontSize(WidgetTester tester) {
 }
 
 void main() {
+  for (final key in [LogicalKeyboardKey.arrowLeft, LogicalKeyboardKey.arrowRight]) {
+    testWidgets('U5 hidden controls call thumbnailAt while holding ${key.keyLabel} without images', (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      final session = _A42Session(_episodeSnap(), hasThumbnails: false);
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(size: Size(1920, 1080), devicePixelRatio: 1.0),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: EvThemeScope(
+              themeMode: ThemeMode.paper,
+              sizeClass: EvSizeClass.big,
+              child: EvPlayerPage(session: session, onClose: () {}),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 900));
+      expect(tester.widget<EvPlayerControls>(find.byType(EvPlayerControls)).visible, isFalse);
+
+      await tester.sendKeyDownEvent(key);
+      await tester.pump(const Duration(milliseconds: 100));
+      for (var i = 0; i < 2; i++) {
+        await tester.sendKeyRepeatEvent(key);
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      final target = key == LogicalKeyboardKey.arrowLeft
+          ? const Duration(minutes: 4, seconds: 30)
+          : const Duration(minutes: 5, seconds: 30);
+      expect(session.thumbRequests.last, target);
+      expect(session.seeks, isEmpty);
+      expect(tester.widget<EvPlayerControls>(find.byType(EvPlayerControls)).visible, isFalse);
+      expect(find.byKey(const Key('ev_player_trick_card')), findsNothing);
+      expect(find.byKey(const Key('ev_player_trick_compact')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.sendKeyUpEvent(key);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(session.seeks, [target]);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('U5 full keyboard traversal, hold-to-seek preview, next episode, and big-screen zero-blur + font floor >= 28', (tester) async {
     tester.view.physicalSize = const Size(1920, 1080);
     tester.view.devicePixelRatio = 1.0;
@@ -281,6 +332,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(session.seeks, isEmpty);
     expect(session.thumbRequests, isNotEmpty);
+    expect(find.byKey(const Key('ev_player_trick_card')), findsOneWidget);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
     await tester.pump(const Duration(milliseconds: 100));
     expect(session.seeks, [const Duration(minutes: 5, seconds: 30)]);

@@ -2319,7 +2319,8 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
   }
 
   @override
-  Future<ThumbnailFrame?> thumbnailAt(Duration position) async => _current ? _thumbnails.at(position) : null;
+  Future<ThumbnailFrame?> thumbnailAt(Duration position) async =>
+      _current ? _thumbnails.at(position, chapters: _chapters) : null;
 
   @override
   Future<void> retryOpen() async {
