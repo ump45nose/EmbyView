@@ -1063,9 +1063,8 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
     if (cur is NavSearch && stack.length == 1) {
       _closeOverlays(rebuild: false);
       if (_s4Stack.length != 1 || _s4Stack.last.entry is! _S4Search) {
-        _s4Stack
-          ..clear()
-          ..add((entry: _S4Search(_nextEntryId++), saved: null, savedFocus: null));
+        _clearStageFourStack();
+        _s4Stack.add((entry: _S4Search(_nextEntryId++), saved: null, savedFocus: null));
         _shellMounted = false;
       }
       _safeSetState();

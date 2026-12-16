@@ -510,7 +510,7 @@ class _EvVocabPageState extends State<EvVocabPage> {
       ),
       decoration: BoxDecoration(
         color: noBlur
-            ? (t.isPaper ? const Color(0xF5FAF9F5) : const Color(0xF5141418))
+            ? (t.isPaper ? const Color(0xFFFAF9F5) : const Color(0xFF141418))
             : null,
         gradient: noBlur
             ? null

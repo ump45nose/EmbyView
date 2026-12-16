@@ -81,6 +81,13 @@ class _EvFocusRootState extends State<EvFocusRoot> {
   Timer? _backHoldTimer;
   LogicalKeyboardKey? _heldBackKey;
   bool _backHoldFired = false;
+  bool _backHoldRechecked = false;
+  final Stopwatch _backHoldClock = Stopwatch();
+
+  /// A hold timer firing this far past its deadline means the UI isolate
+  /// stalled after key-down, so the matching key-up may still be queued.
+  static const Duration _backHoldStallSlack = Duration(milliseconds: 150);
+  static const Duration _backHoldRecheck = Duration(milliseconds: 50);
 
   EvFocusModalityController get _modality =>
       widget.modalityController ??
@@ -125,6 +132,21 @@ class _EvFocusRootState extends State<EvFocusRoot> {
     super.dispose();
   }
 
+  void _onBackHoldTimer() {
+    _backHoldTimer = null;
+    if (!mounted || _heldBackKey == null) return;
+    // A short press whose key-up is queued behind a stalled frame must not
+    // turn into a hold: give queued input one more turn before deciding.
+    final lateBy = _backHoldClock.elapsed - widget.backHoldDuration;
+    if (!_backHoldRechecked && lateBy > _backHoldStallSlack) {
+      _backHoldRechecked = true;
+      _backHoldTimer = Timer(_backHoldRecheck, _onBackHoldTimer);
+      return;
+    }
+    _backHoldFired = true;
+    widget.onBackHold?.call();
+  }
+
   KeyEventResult _handleBackKeyEvent(KeyEvent event) {
     if (widget.onBackHold == null) return KeyEventResult.ignored;
     if (widget.shouldIgnoreBackKey?.call() == true) {
@@ -143,13 +165,12 @@ class _EvFocusRootState extends State<EvFocusRoot> {
       }
       _heldBackKey = event.logicalKey;
       _backHoldFired = false;
+      _backHoldRechecked = false;
+      _backHoldClock
+        ..reset()
+        ..start();
       _backHoldTimer?.cancel();
-      _backHoldTimer = Timer(widget.backHoldDuration, () {
-        _backHoldTimer = null;
-        if (!mounted || _heldBackKey == null) return;
-        _backHoldFired = true;
-        widget.onBackHold?.call();
-      });
+      _backHoldTimer = Timer(widget.backHoldDuration, _onBackHoldTimer);
       return KeyEventResult.handled;
     }
     if (event is KeyRepeatEvent && _heldBackKey == event.logicalKey) {

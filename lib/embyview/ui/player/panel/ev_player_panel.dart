@@ -494,7 +494,7 @@ class _EvPlayerPanelState extends State<EvPlayerPanel>
     _renderedTab = _tab;
     _anim = AnimationController(
       vsync: this,
-      duration: EvDurations.medium,
+      duration: EvDurations.stage,
       reverseDuration: EvDurations.drawerOpen,
       value: widget.open ? 1.0 : 0.0,
     )..addStatusListener(_onAnimStatus);
@@ -711,13 +711,22 @@ class _EvPlayerPanelState extends State<EvPlayerPanel>
               if (raw <= 0.001 && !widget.open) {
                 return const SizedBox.shrink();
               }
-              final curved = _anim.status == AnimationStatus.reverse
-                  ? EvCurves.soft.transform(raw)
-                  : EvCurves.out.transform(raw);
-              return Opacity(
-                opacity: curved.clamp(0.0, 1.0),
-                child: Transform.translate(
-                  offset: Offset((1.0 - curved) * slideDist, 0),
+              final isClosing = _anim.status == AnimationStatus.reverse;
+              if (isClosing) {
+                final curved = EvCurves.soft.transform(raw);
+                return Opacity(
+                  opacity: curved.clamp(0.0, 1.0),
+                  child: Transform.translate(
+                    offset: Offset((1.0 - curved) * slideDist, 0),
+                    child: child,
+                  ),
+                );
+              }
+              final curved = EvCurves.spring.transform(raw);
+              return Transform.translate(
+                offset: Offset((1.0 - curved) * slideDist, 0),
+                child: Transform.scale(
+                  scale: 0.98 + 0.02 * curved,
                   child: child,
                 ),
               );
