@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
@@ -39,6 +40,7 @@ class PhoneHomeHero {
     this.resumeLine = '',
     this.progress = 0,
     this.backdrop,
+    this.fallbackThumb,
     this.logo,
     this.isFavorite = false,
     this.showDownload = true,
@@ -55,6 +57,7 @@ class PhoneHomeHero {
   final String resumeLine;
   final double progress;
   final ImageProvider<Object>? backdrop;
+  final ImageProvider<Object>? fallbackThumb;
   final ImageProvider<Object>? logo;
   final bool isFavorite;
   final bool showDownload;
@@ -178,6 +181,7 @@ class PhoneHomePage extends StatelessWidget {
     this.onOpenDownloads,
     this.onSwitchUser,
     this.onToastAction,
+    this.heroPrecacheTimeout = const Duration(milliseconds: 300),
   });
 
   final PhoneHomeState state;
@@ -203,6 +207,7 @@ class PhoneHomePage extends StatelessWidget {
   final VoidCallback? onOpenDownloads;
   final VoidCallback? onSwitchUser;
   final VoidCallback? onToastAction;
+  final Duration heroPrecacheTimeout;
 
   @override
   Widget build(BuildContext context) {
@@ -236,6 +241,7 @@ class PhoneHomePage extends StatelessWidget {
         onTapResumeItem: onTapResumeItem,
         onTapShelf: onTapShelf,
         onTapCard: onTapCard,
+        heroPrecacheTimeout: heroPrecacheTimeout,
       );
     }
 
@@ -291,6 +297,7 @@ class _HomeContentBody extends StatefulWidget {
     this.onTapResumeItem,
     this.onTapShelf,
     this.onTapCard,
+    this.heroPrecacheTimeout = const Duration(milliseconds: 300),
   });
 
   final PhoneHomeState state;
@@ -307,6 +314,7 @@ class _HomeContentBody extends StatefulWidget {
   final ValueChanged<MediaCard>? onTapResumeItem;
   final ValueChanged<String>? onTapShelf;
   final ValueChanged<MediaCard>? onTapCard;
+  final Duration heroPrecacheTimeout;
 
   @override
   State<_HomeContentBody> createState() => _HomeContentBodyState();
@@ -319,6 +327,8 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
   bool _overHeroBackdrop = true;
   int _localHeroIndex = 0;
   int _heroSwapDirection = 1;
+  int _swapToken = 0;
+  bool _programmaticJump = false;
 
   @override
   void initState() {
@@ -330,6 +340,68 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
       initialScrollOffset: widget.initialScrollOffset,
     );
     _heroPageController = PageController(initialPage: _localHeroIndex);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _prefetchAdjacentHeroes(_localHeroIndex);
+    });
+  }
+
+  void _prefetchAdjacentHeroes(int centerIdx) {
+    final heroes = widget.state.effectiveHeroes;
+    if (heroes.isEmpty || !mounted) return;
+    for (final offset in const [-1, 1]) {
+      final idx = centerIdx + offset;
+      if (idx >= 0 && idx < heroes.length) {
+        final img = heroes[idx].backdrop;
+        if (img != null) {
+          unawaited(precacheImage(img, context).catchError((Object _) {}));
+        }
+      }
+    }
+  }
+
+  void _commitHeroSwitch(int nextIdx) {
+    if (!mounted) return;
+    final heroes = widget.state.effectiveHeroes;
+    if (heroes.isEmpty) return;
+    final clamped = nextIdx.clamp(0, heroes.length - 1);
+    final prevIdx = _localHeroIndex;
+    setState(() {
+      _heroSwapDirection = clamped >= prevIdx ? 1 : -1;
+      _localHeroIndex = clamped;
+    });
+    if (_heroPageController.hasClients) {
+      final currentPage = _heroPageController.page?.round() ?? 0;
+      if (currentPage != clamped) {
+        final dur = PhoneMotion.resolve(context, EvDurations.normal);
+        // Jump directly when skipping > 1 page so PageView never fires
+        // intermediate onPageChanged callbacks; PhonePosterBackdrop performs
+        // a single clean horizontal slide from prevIdx to clamped.
+        if (dur == Duration.zero || (clamped - currentPage).abs() > 1) {
+          _programmaticJump = true;
+          _heroPageController.jumpToPage(clamped);
+          _programmaticJump = false;
+        } else {
+          unawaited(
+            _heroPageController.animateToPage(
+              clamped,
+              duration: dur,
+              curve: EvCurves.out,
+            ),
+          );
+        }
+      }
+    }
+    if (_scrollController.hasClients && _scrollController.offset > 4.0) {
+      final dur = PhoneMotion.resolve(context, EvDurations.normal);
+      if (dur == Duration.zero) {
+        _scrollController.jumpTo(0);
+      } else {
+        unawaited(
+          _scrollController.animateTo(0, duration: dur, curve: EvCurves.out),
+        );
+      }
+    }
+    _prefetchAdjacentHeroes(clamped);
   }
 
   @override
@@ -340,31 +412,26 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
         ? 0
         : widget.state.selectedHeroIndex.clamp(0, heroes.length - 1);
     if (nextIdx != _localHeroIndex) {
-      _heroSwapDirection = nextIdx >= _localHeroIndex ? 1 : -1;
-      _localHeroIndex = nextIdx;
-      if (_heroPageController.hasClients) {
-        final currentPage = _heroPageController.page?.round() ?? 0;
-        if (currentPage != nextIdx) {
-          final dur = PhoneMotion.resolve(context, EvDurations.normal);
-          if (dur == Duration.zero) {
-            _heroPageController.jumpToPage(nextIdx);
-          } else {
-            _heroPageController.animateToPage(
-              nextIdx,
-              duration: dur,
-              curve: EvCurves.out,
-            );
-          }
-        }
+      final token = ++_swapToken;
+      final targetBackdrop = heroes.isNotEmpty ? heroes[nextIdx].backdrop : null;
+      if (targetBackdrop != null && widget.heroPrecacheTimeout > Duration.zero) {
+        unawaited(
+          precacheImage(targetBackdrop, context)
+              .timeout(widget.heroPrecacheTimeout)
+              .catchError((Object _) {})
+              .whenComplete(() {
+                if (mounted && token == _swapToken) {
+                  _commitHeroSwitch(nextIdx);
+                }
+              }),
+        );
+      } else {
+        _commitHeroSwitch(nextIdx);
       }
-      if (_scrollController.hasClients && _scrollController.offset > 4.0) {
-        final dur = PhoneMotion.resolve(context, EvDurations.normal);
-        if (dur == Duration.zero) {
-          _scrollController.jumpTo(0);
-        } else {
-          _scrollController.animateTo(0, duration: dur, curve: EvCurves.out);
-        }
-      }
+    } else if (oldWidget.state.effectiveHeroes.length != heroes.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _prefetchAdjacentHeroes(_localHeroIndex);
+      });
     }
   }
 
@@ -526,6 +593,7 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
         children: [
           PhonePosterBackdrop(
             image: hero?.backdrop,
+            fallbackImage: hero?.fallbackThumb,
             scrollOffsetListenable: _scrollOffsetNotifier,
             paperFadeStart: 0.28,
             paperFadeEnd: 0.56,
@@ -566,13 +634,16 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
                         controller: _heroPageController,
                         itemCount: heroes.length,
                         onPageChanged: (idx) {
+                          if (_programmaticJump) return;
                           if (idx != _localHeroIndex) {
+                            _swapToken++;
                             setState(() {
                               _heroSwapDirection =
                                   idx >= _localHeroIndex ? 1 : -1;
                               _localHeroIndex = idx;
                             });
                             widget.onSelectHeroIndex?.call(idx);
+                            _prefetchAdjacentHeroes(idx);
                           }
                         },
                         itemBuilder: (context, index) => _buildHeroSlide(

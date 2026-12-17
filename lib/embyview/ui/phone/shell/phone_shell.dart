@@ -1336,8 +1336,8 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
       return const SizedBox.shrink();
     }
     final theme = EvTheme.of(context);
-    final iconCurve = PhoneMotion.emphasizedCurve(context);
     const barWidth = 160.0;
+    const systemSplashBg = Color(0xFF0A0A0A);
 
     return Positioned.fill(
       key: const Key('ev_phone_launch_splash'),
@@ -1353,37 +1353,49 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
               child: Transform.scale(scale: scale, child: child),
             );
           },
-          child: EvBrandBackground(
-            child: AnimatedBuilder(
-              animation: _enterCtrl,
-              builder: (context, _) {
-                final raw = _enterCtrl.value;
-                // Icon ipop: 0..900ms of 1100ms (~0.82), centered at exact
-                // screen midpoint to match Android 12+ system splash icon.
-                final iconRaw = (raw / 0.82).clamp(0.0, 1.0);
-                final iconT = iconCurve.transform(iconRaw);
-                // Wordmark rise: 150..950ms (0.14..0.86)
-                final wmRaw = ((raw - 0.14) / 0.72).clamp(0.0, 1.0);
-                final wmT = EvCurves.out.transform(wmRaw);
-                // Progress bar rise: 300..1100ms (0.27..1.0)
-                final barRaw = ((raw - 0.27) / 0.73).clamp(0.0, 1.0);
-                final barT = EvCurves.out.transform(barRaw);
+          child: AnimatedBuilder(
+            animation: _enterCtrl,
+            builder: (context, _) {
+              final raw = widget.animateEntrance ? _enterCtrl.value : 1.0;
+              // Morph from Android 12+ circular 160dp system splash icon on
+              // #0A0A0A into EmbyView's 116dp squircle icon + themed backdrop.
+              final morphT = EvCurves.out.transform((raw / 0.45).clamp(0.0, 1.0));
+              final bgFadeT = EvCurves.soft.transform((raw / 0.42).clamp(0.0, 1.0));
+              // Wordmark rise: 150..850ms
+              final wmRaw = ((raw - 0.14) / 0.64).clamp(0.0, 1.0);
+              final wmT = EvCurves.out.transform(wmRaw);
+              // Progress bar rise: 280..1000ms
+              final barRaw = ((raw - 0.25) / 0.68).clamp(0.0, 1.0);
+              final barT = EvCurves.out.transform(barRaw);
 
-                return Stack(
+              final clipSize = 160.0 + (116.0 - 160.0) * morphT;
+              final clipRadius = 80.0 + (26.0 - 80.0) * morphT;
+              final iconCanvasSize = 200.0 + (144.0 - 200.0) * morphT;
+
+              return ColoredBox(
+                color: systemSplashBg,
+                child: Stack(
                   fit: StackFit.expand,
                   children: [
+                    Opacity(
+                      opacity: bgFadeT.clamp(0.0, 1.0),
+                      child: const EvBrandBackground(child: SizedBox.expand()),
+                    ),
                     Center(
-                      child: Opacity(
-                        opacity: widget.animateEntrance
-                            ? iconT.clamp(0.0, 1.0)
-                            : 1.0,
-                        child: Transform.scale(
-                          scale: widget.animateEntrance
-                              ? (0.9 + 0.1 * iconT)
-                              : 1.0,
-                          child: const EvAppIcon(
-                            key: Key('ev_phone_splash_icon'),
-                            size: 144,
+                      child: ClipRRect(
+                        key: const Key('ev_phone_splash_icon_clip'),
+                        borderRadius: BorderRadius.circular(clipRadius),
+                        child: SizedBox(
+                          width: clipSize,
+                          height: clipSize,
+                          child: OverflowBox(
+                            maxWidth: iconCanvasSize,
+                            maxHeight: iconCanvasSize,
+                            child: EvAppIcon(
+                              key: const Key('ev_phone_splash_icon'),
+                              size: iconCanvasSize,
+                              showShadow: false,
+                            ),
                           ),
                         ),
                       ),
@@ -1391,7 +1403,7 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
                     Align(
                       alignment: Alignment.center,
                       child: Transform.translate(
-                        offset: const Offset(0, 132),
+                        offset: const Offset(0, 124),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -1468,9 +1480,9 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
                       ),
                     ),
                   ],
-                );
-              },
-            ),
+                ),
+              );
+            },
           ),
         ),
       ),

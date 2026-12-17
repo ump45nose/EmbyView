@@ -59,6 +59,7 @@ PhoneHomeHero _buildPhoneHero({
   PlayTarget? heroTarget,
   required String Function(ResumeCard?) resumeLineOf,
   required int posterWidth,
+  required int thumbWidth,
   required int logoWidth,
   required Map<String, bool> favoriteOverrides,
   PhoneHeroDownloadInfo Function(String itemId)? downloadStatusFor,
@@ -81,6 +82,15 @@ PhoneHomeHero _buildPhoneHero({
       (heroResume != null && !identical(heroResume.card, heroCard)
           ? resolvePhoneHeroPoster(heroResume.card, physicalWidth: posterWidth)
           : null);
+  final fallbackThumb =
+      resolveArtworkImage(heroCard.art.landscape, physicalWidth: thumbWidth) ??
+      (heroResume != null && !identical(heroResume.card, heroCard)
+          ? resolveArtworkImage(
+              heroResume.card.art.landscape,
+              physicalWidth: thumbWidth,
+            )
+          : null) ??
+      resolveArtworkImage(heroCard.art.stage, physicalWidth: thumbWidth);
   final logo =
       heroCard.art.logo?.imageForWidth(logoWidth) ??
       heroResume?.card.art.logo?.imageForWidth(logoWidth);
@@ -95,6 +105,7 @@ PhoneHomeHero _buildPhoneHero({
     resumeLine: resumeLineOf(heroResume),
     progress: progress,
     backdrop: poster,
+    fallbackThumb: fallbackThumb,
     logo: logo,
     isFavorite: isFav,
     showDownload: heroCard.kind != MediaKind.collection,
@@ -126,6 +137,7 @@ PhoneHomeHero _buildPhoneHero({
   int selectedIndex = 0,
 }) {
   final posterWidth = math.max(390, (390 * devicePixelRatio).round());
+  final thumbWidth = math.max(200, (200 * devicePixelRatio).round());
   final logoWidth = math.max(260, (260 * devicePixelRatio).round());
 
   final heroes = <PhoneHomeHero>[];
@@ -145,6 +157,7 @@ PhoneHomeHero _buildPhoneHero({
           heroTarget: item.target,
           resumeLineOf: resumeLineOf,
           posterWidth: posterWidth,
+          thumbWidth: thumbWidth,
           logoWidth: logoWidth,
           favoriteOverrides: favoriteOverrides,
           downloadStatusFor: downloadStatusFor,
@@ -177,6 +190,7 @@ PhoneHomeHero _buildPhoneHero({
           heroTarget: rec.resume?.target ?? PlayTarget(itemId: rec.card.id),
           resumeLineOf: resumeLineOf,
           posterWidth: posterWidth,
+          thumbWidth: thumbWidth,
           logoWidth: logoWidth,
           favoriteOverrides: favoriteOverrides,
           downloadStatusFor: downloadStatusFor,
@@ -195,6 +209,7 @@ PhoneHomeHero _buildPhoneHero({
       heroTarget: PlayTarget(itemId: fallbackCard.id),
       resumeLineOf: resumeLineOf,
       posterWidth: posterWidth,
+      thumbWidth: thumbWidth,
       logoWidth: logoWidth,
       favoriteOverrides: favoriteOverrides,
       downloadStatusFor: downloadStatusFor,

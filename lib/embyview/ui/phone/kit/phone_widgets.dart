@@ -59,6 +59,7 @@ class PhonePosterBackdrop extends StatefulWidget {
     this.baseBlur = 0.0,
     this.enableKenBurns = true,
     this.swapDirection = 1,
+    this.fallbackImage,
   });
 
   final ImageProvider<Object>? image;
@@ -77,6 +78,10 @@ class PhonePosterBackdrop extends StatefulWidget {
   /// right, `-1` slides in from left).
   final int swapDirection;
 
+  /// Optional already-cached thumbnail image shown immediately underneath
+  /// [image] while [image] is still decoding, preventing any black/blank flash.
+  final ImageProvider<Object>? fallbackImage;
+
   @override
   State<PhonePosterBackdrop> createState() => _PhonePosterBackdropState();
 }
@@ -87,6 +92,7 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
   late final AnimationController _settleController;
   late final AnimationController _swapController;
   ImageProvider<Object>? _previousImage;
+  ImageProvider<Object>? _previousFallback;
   AppLifecycleState _lifecycleState = AppLifecycleState.resumed;
   bool _initialized = false;
   bool _disableAnimations = false;
@@ -114,7 +120,12 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
       value: 1.0,
     )..addStatusListener((status) {
         if (status == AnimationStatus.completed && _previousImage != null) {
-          if (mounted) setState(() => _previousImage = null);
+          if (mounted) {
+            setState(() {
+              _previousImage = null;
+              _previousFallback = null;
+            });
+          }
         }
       });
     widget.scrollOffsetListenable?.addListener(_onScrollChanged);
@@ -156,9 +167,11 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
     if (oldWidget.image != widget.image) {
       if (_disableAnimations || !_tickerEnabled) {
         _previousImage = null;
+        _previousFallback = null;
         _swapController.value = 1.0;
       } else {
         _previousImage = oldWidget.image;
+        _previousFallback = oldWidget.fallbackImage;
         _swapController.forward(from: 0.0);
         if (oldWidget.image == null && widget.image != null) {
           _settleController.forward(from: 0.0);
@@ -204,14 +217,30 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
   Widget _buildImageWidget(
     ImageProvider<Object> provider,
     EvTheme theme, {
+    ImageProvider<Object>? fallback,
     Key? key,
   }) {
+    final fallbackLayer = fallback == null
+        ? ColoredBox(color: PhoneColors.muted(theme))
+        : Image(
+            image: fallback,
+            fit: BoxFit.cover,
+            alignment: widget.alignment,
+            errorBuilder: (_, _, _) => ColoredBox(color: PhoneColors.muted(theme)),
+          );
     return Image(
       key: key,
       image: provider,
       fit: BoxFit.cover,
       alignment: widget.alignment,
-      errorBuilder: (_, _, _) => ColoredBox(color: PhoneColors.muted(theme)),
+      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+        if (wasSynchronouslyLoaded || frame != null) return child;
+        return Stack(
+          fit: StackFit.expand,
+          children: [fallbackLayer, child],
+        );
+      },
+      errorBuilder: (_, _, _) => fallbackLayer,
     );
   }
 
@@ -231,16 +260,23 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
     final fogAlpha = theme.isPaper ? (progress * 0.94) : (progress * 0.64);
 
     final currentImg = widget.image == null
-        ? ColoredBox(color: PhoneColors.muted(theme))
+        ? (widget.fallbackImage != null
+            ? _buildImageWidget(widget.fallbackImage!, theme)
+            : ColoredBox(color: PhoneColors.muted(theme)))
         : _buildImageWidget(
             widget.image!,
             theme,
+            fallback: widget.fallbackImage,
             key: const Key('ev_phone_poster_backdrop_img'),
           );
 
     Widget artworkLayer;
     if (_previousImage != null && _swapController.value < 1.0) {
-      final prevImg = _buildImageWidget(_previousImage!, theme);
+      final prevImg = _buildImageWidget(
+        _previousImage!,
+        theme,
+        fallback: _previousFallback,
+      );
       final dir = widget.swapDirection >= 0 ? 1.0 : -1.0;
       artworkLayer = ClipRect(
         child: AnimatedBuilder(

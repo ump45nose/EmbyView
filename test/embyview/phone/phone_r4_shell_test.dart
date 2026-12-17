@@ -1,13 +1,17 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
 import 'package:moonfin/embyview/logic/home/home_logic.dart';
 import 'package:moonfin/embyview/ui/phone/detail/phone_detail_view.dart';
+import 'package:moonfin/embyview/ui/phone/home/phone_home_page.dart';
 import 'package:moonfin/embyview/ui/phone/home/phone_home_view.dart';
 import 'package:moonfin/embyview/ui/phone/kit/phone_motion.dart';
+import 'package:moonfin/embyview/ui/phone/kit/phone_widgets.dart';
 import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
 import 'package:moonfin/embyview/ui/phone/phone_host.dart';
 import 'package:moonfin/embyview/ui/phone/shell/phone_shell.dart';
@@ -787,6 +791,8 @@ void main() {
       await tester.pumpAndSettle();
     });
   });
+
+  _registerR2Tests();
 }
 
 class _SlowDetailFakeData extends FakeData {
@@ -795,4 +801,157 @@ class _SlowDetailFakeData extends FakeData {
 
   @override
   Future<MediaDetail> detail(String id) => completer.future;
+}
+
+final Uint8List _k1x1Png = Uint8List.fromList(const <int>[
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+  0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+  0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+  0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+  0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+  0x42, 0x60, 0x82,
+]);
+
+/// An ImageProvider whose decoding never completes until [completer] finishes,
+/// used to test hero precache hold + timeout fallback thumbnail rendering.
+class _PendingImageProvider extends ImageProvider<_PendingImageProvider> {
+  _PendingImageProvider(this.completer);
+  final Completer<ui.Codec> completer;
+
+  @override
+  Future<_PendingImageProvider> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture<_PendingImageProvider>(this);
+
+  @override
+  ImageStreamCompleter loadImage(
+    _PendingImageProvider key,
+    ImageDecoderCallback decode,
+  ) => MultiFrameImageStreamCompleter(codec: completer.future, scale: 1.0);
+}
+
+void _registerR2Tests() {
+  group('R4 W4.1 R2: Hero precache + thumbnail fallback & splash circle morph', () {
+    testWidgets('hero switch holds for precache up to 300ms then falls back to cached thumbnail without blank frame', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final fastImg = MemoryImage(_k1x1Png);
+      final thumbImg = MemoryImage(_k1x1Png);
+      final pendingCodec = Completer<ui.Codec>();
+      final slowBackdrop = _PendingImageProvider(pendingCodec);
+
+      final heroes = [
+        PhoneHomeHero(
+          card: const MediaCard(id: 'h1', kind: MediaKind.movie, title: '第一部'),
+          title: '第一部',
+          backdrop: fastImg,
+          fallbackThumb: thumbImg,
+        ),
+        PhoneHomeHero(
+          card: const MediaCard(id: 'h2', kind: MediaKind.movie, title: '第二部'),
+          title: '第二部',
+          backdrop: slowBackdrop,
+          fallbackThumb: thumbImg,
+        ),
+      ];
+
+      var selected = 0;
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) {
+            return _wrapPhone(
+              Stack(
+                children: [
+                  PhoneHomePage(
+                    state: PhoneHomeState(
+                      hero: heroes[selected],
+                      heroes: heroes,
+                      selectedHeroIndex: selected,
+                    ),
+                    heroPrecacheTimeout: const Duration(milliseconds: 300),
+                  ),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    child: GestureDetector(
+                      key: const Key('switch_to_h2'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() => selected = 1),
+                      child: const SizedBox(width: 40, height: 40),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Trigger switch to slow-loading Hero #2.
+      await tester.tap(find.byKey(const Key('switch_to_h2')));
+      await tester.pump();
+
+      // At 150ms (< 300ms timeout): still holding on Hero #1 while precaching.
+      await tester.pump(const Duration(milliseconds: 150));
+      final backdropBeforeTimeout = tester.widget<PhonePosterBackdrop>(
+        find.byType(PhonePosterBackdrop),
+      );
+      expect(backdropBeforeTimeout.image, fastImg);
+
+      // Past 300ms timeout: switches to Hero #2 with fallbackThumb backing the slide.
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+      final backdropAfterTimeout = tester.widget<PhonePosterBackdrop>(
+        find.byType(PhonePosterBackdrop),
+      );
+      expect(backdropAfterTimeout.image, slowBackdrop);
+      expect(backdropAfterTimeout.fallbackImage, thumbImg);
+      // Both outgoing & incoming slide together via FractionalTranslation (no Opacity ghosting).
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        find.descendant(
+          of: find.byType(PhonePosterBackdrop),
+          matching: find.byType(FractionalTranslation),
+        ),
+        findsNWidgets(2),
+      );
+    });
+
+    testWidgets('PhoneLaunchSplashOverlay starts as 160dp circle matching system splash then morphs to squircle', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        _wrapPhone(
+          const Stack(
+            fit: StackFit.expand,
+            children: [
+              PhoneLaunchSplashOverlay(visible: true, animateEntrance: true),
+            ],
+          ),
+        ),
+      );
+
+      // Frame 0: 160dp perfect circle (radius 80).
+      final clip0 = tester.widget<ClipRRect>(
+        find.byKey(const Key('ev_phone_splash_icon_clip')),
+      );
+      expect(clip0.borderRadius, BorderRadius.circular(80.0));
+
+      // After entrance finishes: morphed to rounded-square (radius 26).
+      await tester.pump(const Duration(milliseconds: 1100));
+      final clipEnd = tester.widget<ClipRRect>(
+        find.byKey(const Key('ev_phone_splash_icon_clip')),
+      );
+      expect(clipEnd.borderRadius, BorderRadius.circular(26.0));
+    });
+  });
 }
