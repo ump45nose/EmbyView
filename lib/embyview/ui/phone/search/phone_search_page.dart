@@ -120,7 +120,7 @@ class PhoneSearchState {
 
 /// Phone search page (default / results / loading / none / error).
 /// Genre tiles display a movie/show Thumb with no icon, per design spec.
-class PhoneSearchPage extends StatelessWidget {
+class PhoneSearchPage extends StatefulWidget {
   const PhoneSearchPage({
     super.key,
     required this.state,
@@ -155,12 +155,63 @@ class PhoneSearchPage extends StatelessWidget {
   final VoidCallback? onBack;
 
   @override
+  State<PhoneSearchPage> createState() => _PhoneSearchPageState();
+}
+
+class _PhoneSearchPageState extends State<PhoneSearchPage> {
+  final ValueNotifier<double> _scrollOffsetNotifier = ValueNotifier<double>(0);
+
+  bool _isShowingResults(PhoneSearchState s) =>
+      s.hasQuery &&
+      !s.loading &&
+      !s.showingError &&
+      !s.showingEmpty &&
+      s.hasAnyResults;
+
+  @override
+  void didUpdateWidget(PhoneSearchPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldMode = (
+      oldWidget.state.loading,
+      oldWidget.state.showingError,
+      oldWidget.state.showingEmpty,
+      _isShowingResults(oldWidget.state),
+    );
+    final newMode = (
+      widget.state.loading,
+      widget.state.showingError,
+      widget.state.showingEmpty,
+      _isShowingResults(widget.state),
+    );
+    if (oldMode != newMode) {
+      _scrollOffsetNotifier.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollOffsetNotifier.dispose();
+    super.dispose();
+  }
+
+  bool _onScrollNotification(ScrollNotification n) {
+    if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+      final next = n.metrics.pixels < 0 ? 0.0 : n.metrics.pixels;
+      if ((next - _scrollOffsetNotifier.value).abs() > 0.5) {
+        _scrollOffsetNotifier.value = next;
+      }
+    }
+    return false;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final showResults = state.hasQuery &&
-        !state.loading &&
-        !state.showingError &&
-        !state.showingEmpty &&
-        state.hasAnyResults;
+    final state = widget.state;
+    final showResults = _isShowingResults(state);
+    final topInset = MediaQuery.paddingOf(context).top;
+    final barTop = topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop;
+    final shieldHeight =
+        (barTop + 70.0) > (44.0 + 52.0 + 18.0) ? (barTop + 70.0) : (44.0 + 52.0 + 18.0);
     return PhoneShellScaffold(
       showTabBar: false,
       bottomFadeHeight: 0,
@@ -174,36 +225,48 @@ class PhoneSearchPage extends StatelessWidget {
             _SearchErrorBody(
               title: state.errorTitle!,
               details: state.errorDetails,
-              onRetry: onRetry,
+              onRetry: widget.onRetry,
             )
           else if (state.showingEmpty)
             _SearchNoneBody(query: state.query.trim())
           else if (showResults)
-            _SearchResultsBody(
-              state: state,
-              onTapPerson: onTapPerson,
-              onTapMedia: onTapMedia,
-              onPlayBestMatch: onPlayBestMatch,
-              onLoadMore: onLoadMore,
+            NotificationListener<ScrollNotification>(
+              onNotification: _onScrollNotification,
+              child: _SearchResultsBody(
+                state: state,
+                onTapPerson: widget.onTapPerson,
+                onTapMedia: widget.onTapMedia,
+                onPlayBestMatch: widget.onPlayBestMatch,
+                onLoadMore: widget.onLoadMore,
+              ),
             )
           else
-            _SearchDefaultBody(
-              state: state,
-              onTapRecent: onTapRecent,
-              onTapGenre: onTapGenre,
+            NotificationListener<ScrollNotification>(
+              onNotification: _onScrollNotification,
+              child: _SearchDefaultBody(
+                state: state,
+                onTapRecent: widget.onTapRecent,
+                onTapGenre: widget.onTapGenre,
+              ),
             ),
+          PhoneTopBarBackdropShield(
+            scrollOffsetListenable: _scrollOffsetNotifier,
+            rampStart: 4.0,
+            rampDistance: 36.0,
+            height: shieldHeight,
+          ),
           Positioned(
             left: 16,
             right: 16,
             top: 44,
             child: _SearchBar(
               query: state.query,
-              controller: controller,
-              focusNode: focusNode,
-              onBack: onBack,
-              onSubmitted: onSubmitted,
-              onClear: onClearQuery,
-              onVoice: onVoiceSearch,
+              controller: widget.controller,
+              focusNode: widget.focusNode,
+              onBack: widget.onBack,
+              onSubmitted: widget.onSubmitted,
+              onClear: widget.onClearQuery,
+              onVoice: widget.onVoiceSearch,
             ),
           ),
         ],

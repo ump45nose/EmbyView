@@ -313,7 +313,7 @@ class _PersonContentBodyState extends State<_PersonContentBody> {
               ),
             ),
           ),
-          PhoneStatusBarShield(scrollOffset: _scrollOffset),
+          PhoneTopBarBackdropShield(scrollOffset: _scrollOffset),
           Positioned(
             left: PhoneMetrics.topBarPaddingHorizontal,
             right: PhoneMetrics.topBarPaddingHorizontal,

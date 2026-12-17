@@ -143,7 +143,7 @@ class PhoneDownloadsState {
 
 /// Phone downloads page (default / offline / empty).
 /// Storage bar is the only place on phone where zone colors are used.
-class PhoneDownloadsPage extends StatelessWidget {
+class PhoneDownloadsPage extends StatefulWidget {
   const PhoneDownloadsPage({
     super.key,
     required this.state,
@@ -183,6 +183,19 @@ class PhoneDownloadsPage extends StatelessWidget {
   final ValueChanged<String>? onSelectTabId;
   final Widget? overlay;
 
+  @override
+  State<PhoneDownloadsPage> createState() => _PhoneDownloadsPageState();
+}
+
+class _PhoneDownloadsPageState extends State<PhoneDownloadsPage> {
+  final ValueNotifier<double> _scrollOffsetNotifier = ValueNotifier<double>(0);
+
+  @override
+  void dispose() {
+    _scrollOffsetNotifier.dispose();
+    super.dispose();
+  }
+
   String _formatCleanupBytes(int bytes) {
     const gb = 1024.0 * 1024.0 * 1024.0;
     const mb = 1024.0 * 1024.0;
@@ -199,6 +212,23 @@ class PhoneDownloadsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final state = widget.state;
+    final onOpenSettings = widget.onOpenSettings;
+    final onClearWatched = widget.onClearWatched;
+    final onPauseTask = widget.onPauseTask;
+    final onResumeTask = widget.onResumeTask;
+    final onRetryTask = widget.onRetryTask;
+    final onDeleteTask = widget.onDeleteTask;
+    final onTapDownloaded = widget.onTapDownloaded;
+    final onTapDownloadedItem = widget.onTapDownloadedItem;
+    final onDeleteDownloadedItem = widget.onDeleteDownloadedItem;
+    final onTapDownloadedEpisode = widget.onTapDownloadedEpisode;
+    final onDeleteDownloadedEpisode = widget.onDeleteDownloadedEpisode;
+    final expandedSeriesIds = widget.expandedSeriesIds;
+    final onToggleExpandSeries = widget.onToggleExpandSeries;
+    final onGoLibrary = widget.onGoLibrary;
+    final onSelectTabId = widget.onSelectTabId;
+    final overlay = widget.overlay;
     final theme = EvTheme.of(context);
     final topInset = MediaQuery.paddingOf(context).top;
     final headerTop = topInset > 0 ? topInset + 16.0 : 52.0;
@@ -224,7 +254,17 @@ class PhoneDownloadsPage extends StatelessWidget {
               onGoLibrary: onGoLibrary,
             )
           else
-            SingleChildScrollView(
+            NotificationListener<ScrollNotification>(
+              onNotification: (n) {
+                if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+                  final next = n.metrics.pixels < 0 ? 0.0 : n.metrics.pixels;
+                  if ((next - _scrollOffsetNotifier.value).abs() > 0.5) {
+                    _scrollOffsetNotifier.value = next;
+                  }
+                }
+                return false;
+              },
+              child: SingleChildScrollView(
               padding: EdgeInsets.fromLTRB(
                 PhoneMetrics.pagePadding,
                 headerTop,
@@ -327,7 +367,7 @@ class PhoneDownloadsPage extends StatelessWidget {
                           itemKey: ValueKey('dl_active_${state.activeTasks[i].id}'),
                           onRequestDelete: onDeleteTask == null
                               ? null
-                              : () => onDeleteTask!(state.activeTasks[i]),
+                              : () => onDeleteTask(state.activeTasks[i]),
                           child: _DownloadTaskRow(
                             task: state.activeTasks[i],
                             offline: state.offline,
@@ -336,10 +376,10 @@ class PhoneDownloadsPage extends StatelessWidget {
                             onRetry: () => onRetryTask?.call(state.activeTasks[i]),
                             onDelete: onDeleteTask == null
                                 ? null
-                                : () => onDeleteTask!(state.activeTasks[i]),
+                                : () => onDeleteTask(state.activeTasks[i]),
                             onLongPress: onDeleteTask == null
                                 ? null
-                                : () => onDeleteTask!(state.activeTasks[i]),
+                                : () => onDeleteTask(state.activeTasks[i]),
                           ),
                         ),
                       ),
@@ -429,7 +469,7 @@ class PhoneDownloadsPage extends StatelessWidget {
                               itemKey: ValueKey('dl_done_${item.effectiveId}'),
                               onRequestDelete: onDeleteDownloadedItem == null
                                   ? null
-                                  : () => onDeleteDownloadedItem!(item),
+                                  : () => onDeleteDownloadedItem(item),
                               child: _DownloadedItemCard(
                                 item: item,
                                 offline: state.offline,
@@ -438,7 +478,7 @@ class PhoneDownloadsPage extends StatelessWidget {
                                         item.episodes.isNotEmpty
                                     ? () {
                                         if (onToggleExpandSeries != null) {
-                                          onToggleExpandSeries!(item.effectiveId);
+                                          onToggleExpandSeries(item.effectiveId);
                                         } else {
                                           onTapDownloadedItem?.call(item);
                                         }
@@ -448,21 +488,21 @@ class PhoneDownloadsPage extends StatelessWidget {
                                   if (item.isSeries &&
                                       item.episodes.isNotEmpty &&
                                       onTapDownloadedEpisode != null) {
-                                    onTapDownloadedEpisode!(item.episodes.first);
+                                    onTapDownloadedEpisode(item.episodes.first);
                                   } else if (onTapDownloadedItem != null) {
-                                    onTapDownloadedItem!(item);
+                                    onTapDownloadedItem(item);
                                   } else {
                                     onTapDownloaded?.call(item.card);
                                   }
                                 },
                                 onDelete: onDeleteDownloadedItem == null
                                     ? null
-                                    : () => onDeleteDownloadedItem!(item),
+                                    : () => onDeleteDownloadedItem(item),
                                 onTapEpisode: onTapDownloadedEpisode,
                                 onDeleteEpisode: onDeleteDownloadedEpisode,
                                 onLongPress: onDeleteDownloadedItem == null
                                     ? null
-                                    : () => onDeleteDownloadedItem!(item),
+                                    : () => onDeleteDownloadedItem(item),
                               ),
                             ),
                           );
@@ -473,6 +513,14 @@ class PhoneDownloadsPage extends StatelessWidget {
                 ],
               ),
             ),
+            ),
+          if (!state.isEmpty)
+            PhoneTopBarBackdropShield(
+              scrollOffsetListenable: _scrollOffsetNotifier,
+              rampStart: 4.0,
+              rampDistance: 36.0,
+              height: topInset > 0 ? topInset + 24.0 : 44.0,
+            ),
         ],
       ),
     );
@@ -481,7 +529,7 @@ class PhoneDownloadsPage extends StatelessWidget {
 
 /// Drill-down page showing downloaded episodes of a single series.
 /// Uses the same list card style as [PhoneDownloadsPage].
-class PhoneDownloadedSeriesPage extends StatelessWidget {
+class PhoneDownloadedSeriesPage extends StatefulWidget {
   const PhoneDownloadedSeriesPage({
     super.key,
     required this.seriesTitle,
@@ -506,8 +554,32 @@ class PhoneDownloadedSeriesPage extends StatelessWidget {
   final Widget? overlay;
 
   @override
+  State<PhoneDownloadedSeriesPage> createState() =>
+      _PhoneDownloadedSeriesPageState();
+}
+
+class _PhoneDownloadedSeriesPageState extends State<PhoneDownloadedSeriesPage> {
+  final ValueNotifier<double> _scrollOffsetNotifier = ValueNotifier<double>(0);
+
+  @override
+  void dispose() {
+    _scrollOffsetNotifier.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final seriesTitle = widget.seriesTitle;
+    final summary = widget.summary;
+    final episodes = widget.episodes;
+    final offline = widget.offline;
+    final pendingSyncCount = widget.pendingSyncCount;
+    final onBack = widget.onBack;
+    final onTapEpisode = widget.onTapEpisode;
+    final onDeleteEpisode = widget.onDeleteEpisode;
+    final overlay = widget.overlay;
     final theme = EvTheme.of(context);
+    final topInset = MediaQuery.paddingOf(context).top;
     return PhoneShellScaffold(
       showTabBar: false,
       offlineDim: offline,
@@ -517,7 +589,17 @@ class PhoneDownloadedSeriesPage extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           const PhoneAmbient(),
-          SingleChildScrollView(
+          NotificationListener<ScrollNotification>(
+            onNotification: (n) {
+              if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+                final next = n.metrics.pixels < 0 ? 0.0 : n.metrics.pixels;
+                if ((next - _scrollOffsetNotifier.value).abs() > 0.5) {
+                  _scrollOffsetNotifier.value = next;
+                }
+              }
+              return false;
+            },
+            child: SingleChildScrollView(
             padding: const EdgeInsets.only(bottom: PhoneMetrics.tabBarClearance),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -582,20 +664,27 @@ class PhoneDownloadedSeriesPage extends StatelessWidget {
                         itemKey: ValueKey('dl_ep_${ep.id}'),
                         onRequestDelete: onDeleteEpisode == null
                             ? null
-                            : () => onDeleteEpisode!(ep),
+                            : () => onDeleteEpisode(ep),
                         child: _DownloadedEpisodeRow(
                           episode: ep,
                           offline: offline,
                           onTap: () => onTapEpisode?.call(ep),
                           onLongPress: onDeleteEpisode == null
                               ? null
-                              : () => onDeleteEpisode!(ep),
+                              : () => onDeleteEpisode(ep),
                         ),
                       ),
                   ],
                 ),
               ],
             ),
+          ),
+          ),
+          PhoneTopBarBackdropShield(
+            scrollOffsetListenable: _scrollOffsetNotifier,
+            rampStart: 4.0,
+            rampDistance: 36.0,
+            height: topInset > 0 ? topInset + 24.0 : 44.0,
           ),
         ],
       ),

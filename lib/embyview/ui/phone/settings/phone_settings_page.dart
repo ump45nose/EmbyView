@@ -81,7 +81,7 @@ class PhoneSettingsState {
 /// - Top group: 生词本, 切换用户
 /// - Section list (no active row highlight; tapping a row pushes a full page)
 /// - Bottom separate group: 退出登录
-class PhoneSettingsPage extends StatelessWidget {
+class PhoneSettingsPage extends StatefulWidget {
   const PhoneSettingsPage({
     super.key,
     required this.state,
@@ -100,7 +100,26 @@ class PhoneSettingsPage extends StatelessWidget {
   final VoidCallback? onLogout;
 
   @override
+  State<PhoneSettingsPage> createState() => _PhoneSettingsPageState();
+}
+
+class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
+  final ValueNotifier<double> _scrollOffsetNotifier = ValueNotifier<double>(0);
+
+  @override
+  void dispose() {
+    _scrollOffsetNotifier.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final state = widget.state;
+    final onBack = widget.onBack;
+    final onOpenVocab = widget.onOpenVocab;
+    final onSwitchUser = widget.onSwitchUser;
+    final onOpenSection = widget.onOpenSection;
+    final onLogout = widget.onLogout;
     final theme = EvTheme.of(context);
     final topInset = MediaQuery.paddingOf(context).top;
     final backTop = topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop;
@@ -112,7 +131,17 @@ class PhoneSettingsPage extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             const PhoneAmbient(),
-            SingleChildScrollView(
+            NotificationListener<ScrollNotification>(
+              onNotification: (n) {
+                if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+                  final next = n.metrics.pixels < 0 ? 0.0 : n.metrics.pixels;
+                  if ((next - _scrollOffsetNotifier.value).abs() > 0.5) {
+                    _scrollOffsetNotifier.value = next;
+                  }
+                }
+                return false;
+              },
+              child: SingleChildScrollView(
               key: const Key('ev_phone_settings_scroll'),
               padding: EdgeInsets.fromLTRB(0, backTop + 60, 0, 72),
               child: Column(
@@ -298,8 +327,14 @@ class PhoneSettingsPage extends StatelessWidget {
                         ),
                       ),
                     ),
-                ],
+                  ],
+                ),
               ),
+            ),
+            PhoneTopBarBackdropShield(
+              scrollOffsetListenable: _scrollOffsetNotifier,
+              rampStart: 4.0,
+              rampDistance: 36.0,
             ),
             Positioned(
               left: PhoneMetrics.topBarPaddingHorizontal,
@@ -1047,7 +1082,7 @@ class PhoneAboutSettingsPage extends StatelessWidget {
   }
 }
 
-class _PhoneSectionScaffold extends StatelessWidget {
+class _PhoneSectionScaffold extends StatefulWidget {
   const _PhoneSectionScaffold({
     super.key,
     required this.title,
@@ -1058,6 +1093,19 @@ class _PhoneSectionScaffold extends StatelessWidget {
   final String title;
   final List<Widget> children;
   final VoidCallback? onBack;
+
+  @override
+  State<_PhoneSectionScaffold> createState() => _PhoneSectionScaffoldState();
+}
+
+class _PhoneSectionScaffoldState extends State<_PhoneSectionScaffold> {
+  final ValueNotifier<double> _scrollOffsetNotifier = ValueNotifier<double>(0);
+
+  @override
+  void dispose() {
+    _scrollOffsetNotifier.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1073,23 +1121,39 @@ class _PhoneSectionScaffold extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             const PhoneAmbient(),
-            SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(0, backTop + 56, 0, 72 + bottomInset),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      PhoneMetrics.pagePadding,
-                      4,
-                      PhoneMetrics.pagePadding,
-                      16,
+            NotificationListener<ScrollNotification>(
+              onNotification: (n) {
+                if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+                  final next = n.metrics.pixels < 0 ? 0.0 : n.metrics.pixels;
+                  if ((next - _scrollOffsetNotifier.value).abs() > 0.5) {
+                    _scrollOffsetNotifier.value = next;
+                  }
+                }
+                return false;
+              },
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(0, backTop + 56, 0, 72 + bottomInset),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        PhoneMetrics.pagePadding,
+                        4,
+                        PhoneMetrics.pagePadding,
+                        16,
+                      ),
+                      child: Text(widget.title, style: PhoneText.title(theme)),
                     ),
-                    child: Text(title, style: PhoneText.title(theme)),
-                  ),
-                  ...children,
-                ],
+                    ...widget.children,
+                  ],
+                ),
               ),
+            ),
+            PhoneTopBarBackdropShield(
+              scrollOffsetListenable: _scrollOffsetNotifier,
+              rampStart: 4.0,
+              rampDistance: 36.0,
             ),
             Positioned(
               left: PhoneMetrics.topBarPaddingHorizontal,
@@ -1100,7 +1164,7 @@ class _PhoneSectionScaffold extends StatelessWidget {
                 size: PhoneMetrics.iconBtnSize,
                 iconSize: 22,
                 semanticLabel: '返回',
-                onPressed: onBack,
+                onPressed: widget.onBack,
               ),
             ),
             const PhoneBottomFade(height: 60),

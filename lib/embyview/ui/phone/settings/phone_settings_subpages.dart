@@ -15,7 +15,7 @@ import '../shell/phone_shell.dart';
 /// Visual status tone used across settings cards (NAS, Anki, secrets).
 enum PhoneSettingsStatusTone { ok, warn, error, neutral }
 
-class _SettingsSubpageScaffold extends StatelessWidget {
+class _SettingsSubpageScaffold extends StatefulWidget {
   const _SettingsSubpageScaffold({
     super.key,
     required this.title,
@@ -30,6 +30,20 @@ class _SettingsSubpageScaffold extends StatelessWidget {
   final VoidCallback? onBack;
 
   @override
+  State<_SettingsSubpageScaffold> createState() =>
+      _SettingsSubpageScaffoldState();
+}
+
+class _SettingsSubpageScaffoldState extends State<_SettingsSubpageScaffold> {
+  final ValueNotifier<double> _scrollOffsetNotifier = ValueNotifier<double>(0);
+
+  @override
+  void dispose() {
+    _scrollOffsetNotifier.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
@@ -40,43 +54,62 @@ class _SettingsSubpageScaffold extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             const PhoneAmbient(),
-            SingleChildScrollView(
-              padding: EdgeInsets.only(bottom: 72 + bottomInset),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(
-                  height: 152,
-                  child: Stack(
-                    children: [
-                      Positioned(
-                        left: PhoneMetrics.pagePadding,
-                        top: 98,
-                        child: Text(title, style: PhoneText.title(theme)),
+            NotificationListener<ScrollNotification>(
+              onNotification: (n) {
+                if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+                  final next = n.metrics.pixels < 0 ? 0.0 : n.metrics.pixels;
+                  if ((next - _scrollOffsetNotifier.value).abs() > 0.5) {
+                    _scrollOffsetNotifier.value = next;
+                  }
+                }
+                return false;
+              },
+              child: SingleChildScrollView(
+                padding: EdgeInsets.only(bottom: 72 + bottomInset),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(
+                      height: 152,
+                      child: Stack(
+                        children: [
+                          Positioned(
+                            left: PhoneMetrics.pagePadding,
+                            top: 98,
+                            child: Text(
+                              widget.title,
+                              style: PhoneText.title(theme),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                    ...widget.children,
+                  ],
                 ),
-                ...children,
-              ],
+              ),
             ),
-          ),
-          Positioned(
-            left: PhoneMetrics.topBarPaddingHorizontal,
-            top: PhoneMetrics.topBarPaddingTop,
-            child: EvIconButton(
-              key: backKey,
-              icon: EvIcons.left,
-              size: PhoneMetrics.iconBtnSize,
-              iconSize: 22,
-              semanticLabel: '返回',
-              onPressed: onBack,
+            PhoneTopBarBackdropShield(
+              scrollOffsetListenable: _scrollOffsetNotifier,
+              rampStart: 4.0,
+              rampDistance: 36.0,
             ),
-          ),
-          const PhoneBottomFade(height: 60),
-        ],
+            Positioned(
+              left: PhoneMetrics.topBarPaddingHorizontal,
+              top: PhoneMetrics.topBarPaddingTop,
+              child: EvIconButton(
+                key: widget.backKey,
+                icon: EvIcons.left,
+                size: PhoneMetrics.iconBtnSize,
+                iconSize: 22,
+                semanticLabel: '返回',
+                onPressed: widget.onBack,
+              ),
+            ),
+            const PhoneBottomFade(height: 60),
+          ],
+        ),
       ),
-    ),
     );
   }
 }

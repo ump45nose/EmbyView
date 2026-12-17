@@ -106,7 +106,14 @@ class PhoneUsersPage extends StatefulWidget {
 }
 
 class _PhoneUsersPageState extends State<PhoneUsersPage> {
+  final ValueNotifier<double> _scrollOffsetNotifier = ValueNotifier<double>(0);
   bool _obscurePassword = true;
+
+  @override
+  void dispose() {
+    _scrollOffsetNotifier.dispose();
+    super.dispose();
+  }
 
   Color _profileColor(EvTheme theme, int slot) => switch (slot % 5) {
     0 => PhoneColors.chart1(theme),
@@ -142,8 +149,18 @@ class _PhoneUsersPageState extends State<PhoneUsersPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Expanded(
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.only(top: 140 + safeTop, bottom: 24),
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: (n) {
+                    if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+                      final next = n.metrics.pixels < 0 ? 0.0 : n.metrics.pixels;
+                      if ((next - _scrollOffsetNotifier.value).abs() > 0.5) {
+                        _scrollOffsetNotifier.value = next;
+                      }
+                    }
+                    return false;
+                  },
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.only(top: 140 + safeTop, bottom: 24),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -182,6 +199,7 @@ class _PhoneUsersPageState extends State<PhoneUsersPage> {
                           state.passwordProfileName == null)
                         _buildErrorBanner(theme, state),
                     ],
+                  ),
                   ),
                 ),
               ),
@@ -244,6 +262,17 @@ class _PhoneUsersPageState extends State<PhoneUsersPage> {
                 ),
               ),
             ],
+          ),
+          PhoneTopBarBackdropShield(
+            scrollOffsetListenable: _scrollOffsetNotifier,
+            rampStart: 4.0,
+            rampDistance: 36.0,
+            height: showTopBar
+                ? PhoneMetrics.topBarPaddingTop +
+                    safeTop +
+                    PhoneMetrics.iconBtnSize +
+                    24.0
+                : (safeTop > 0 ? safeTop + 24.0 : 44.0),
           ),
           if (showTopBar)
             Positioned(

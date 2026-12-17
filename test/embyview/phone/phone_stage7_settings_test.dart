@@ -887,4 +887,72 @@ void main() {
       expect(prefs.savedSecretCalls[SecretKind.openAi], isNull);
     },
   );
+
+  testWidgets(
+    'settings section subpage shows ev_phone_topbar_shield only after scrolling past threshold',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      for (final (mode, glassBlur) in [
+        (ThemeMode.cinema, true),
+        (ThemeMode.paper, true),
+        (ThemeMode.cinema, false),
+        (ThemeMode.paper, false),
+      ]) {
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: EvThemeScope(
+              themeMode: mode,
+              glassBlur: glassBlur,
+              child: PhoneLearningHubSettingsPage(
+                state: const PhoneSettingsState(
+                  ankiSummary: '128 词',
+                  ankiTone: PhoneSettingsStatusTone.ok,
+                  learningModeSummary: '自动收藏 · 3 个词表',
+                ),
+                aiBaseUrl: 'https://api.openai.com/v1',
+                aiModel: 'gpt-5.4-mini',
+                aiKeyConfigured: true,
+                onBack: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final shieldFinder = find.byKey(const Key('ev_phone_topbar_shield'));
+        expect(shieldFinder, findsNothing);
+
+        // Scroll past rampStart (16px).
+        final scrollView = find.byType(SingleChildScrollView);
+        await tester.drag(scrollView, const Offset(0, -160));
+        await tester.pumpAndSettle();
+
+        expect(shieldFinder, findsOneWidget);
+        final blurFinder = find.descendant(
+          of: shieldFinder,
+          matching: find.byType(BackdropFilter),
+        );
+        expect(blurFinder, glassBlur ? findsOneWidget : findsNothing);
+        if (!glassBlur) {
+          final box = tester.widget<DecoratedBox>(
+            find.descendant(
+              of: shieldFinder,
+              matching: find.byType(DecoratedBox),
+            ),
+          );
+          final grad = (box.decoration as BoxDecoration).gradient! as LinearGradient;
+          expect(grad.colors[0].a, 1.0);
+          expect(grad.colors[1].a, 1.0);
+        }
+
+        // Scroll back to top -> shield disappears.
+        await tester.drag(scrollView, const Offset(0, 300));
+        await tester.pumpAndSettle();
+        expect(shieldFinder, findsNothing);
+      }
+    },
+  );
 }

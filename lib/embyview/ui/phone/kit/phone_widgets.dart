@@ -373,12 +373,14 @@ class PhoneTopBarBackdropShield extends StatelessWidget {
     this.scrollOffsetListenable,
     this.rampStart = 16.0,
     this.rampDistance = 80.0,
+    this.height,
   });
 
   final double scrollOffset;
   final ValueListenable<double>? scrollOffsetListenable;
   final double rampStart;
   final double rampDistance;
+  final double? height;
 
   Widget _buildForOffset(BuildContext context, double offset) {
     final opacity = ((offset - rampStart) / rampDistance).clamp(0.0, 1.0);
@@ -386,7 +388,9 @@ class PhoneTopBarBackdropShield extends StatelessWidget {
     final theme = EvTheme.of(context);
     final topInset = MediaQuery.paddingOf(context).top;
     final barTop = topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop;
-    final totalHeight = barTop + 52.0 + 18.0;
+    final totalHeight = height ?? (barTop + 52.0 + 18.0);
+    final topAlpha = theme.glassBlur ? (theme.isPaper ? 0.96 : 0.92) : 1.0;
+    final midAlpha = theme.glassBlur ? (theme.isPaper ? 0.92 : 0.86) : 1.0;
 
     final shield = DecoratedBox(
       decoration: BoxDecoration(
@@ -395,8 +399,8 @@ class PhoneTopBarBackdropShield extends StatelessWidget {
           end: Alignment.bottomCenter,
           stops: const [0.0, 0.78, 1.0],
           colors: [
-            theme.bg.withValues(alpha: theme.isPaper ? 0.96 : 0.92),
-            theme.bg.withValues(alpha: theme.isPaper ? 0.92 : 0.86),
+            theme.bg.withValues(alpha: topAlpha),
+            theme.bg.withValues(alpha: midAlpha),
             theme.bg.withValues(alpha: 0.0),
           ],
         ),
