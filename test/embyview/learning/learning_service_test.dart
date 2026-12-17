@@ -256,6 +256,9 @@ void main() {
           callCount++;
           expect(request.url.path, endsWith('/chat/completions'));
           expect(request.headers['Authorization'], 'Bearer test-secret');
+          final reqBody = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(reqBody['max_completion_tokens'], isA<int>());
+          expect(reqBody.containsKey('max_tokens'), isFalse);
           final content = jsonEncode({
             'word': 'litany',
             'lemma': 'litany',
@@ -476,6 +479,9 @@ void main() {
         storageDirectory: () async => tempDir,
         clientFactory: () => MockClient((req) async {
           calls++;
+          final reqBody = jsonDecode(req.body) as Map<String, dynamic>;
+          expect(reqBody['max_completion_tokens'], isA<int>());
+          expect(reqBody.containsKey('max_tokens'), isFalse);
           return http.Response(
             jsonEncode({
               'choices': [

@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:moonfin/embyview/contracts/accounts.dart';
 import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/contracts/learning.dart';
@@ -976,4 +979,100 @@ void main() {
       diagnosticsExporter: exporter(),
     );
   });
+
+  test('testTranslation sends max_completion_tokens without max_tokens', () async {
+    Map<String, dynamic>? capturedBody;
+    logic.dispose();
+    logic = SettingsLogic(
+      services: services(),
+      diagnosticsExporter: exporter(),
+      readTranslationKey: (_) async => 'sk-test-token-123456',
+      httpClient: MockClient((request) async {
+        capturedBody = jsonDecode(request.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {'content': '你什么都不懂，琼恩·雪诺。'},
+              },
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+
+    final result = await logic.testTranslation(
+      'https://api.openai.com/v1',
+      'gpt-5.4-mini',
+    );
+    expect(result?.phase, TranslationTestPhase.ok);
+    expect(capturedBody, isNotNull);
+    expect(capturedBody!['max_completion_tokens'], 64);
+    expect(capturedBody!.containsKey('max_tokens'), isFalse);
+  });
+
+  test(
+    'testTranslation distinguishes HTTP 400 error summary from timeout',
+    () async {
+      const secret = 'sk-proj-secret-abcdef123456';
+      late Future<http.Response> Function(http.Request) handler;
+      logic.dispose();
+      logic = SettingsLogic(
+        services: services(),
+        diagnosticsExporter: exporter(),
+        readTranslationKey: (_) async => secret,
+        httpClient: MockClient((request) => handler(request)),
+      );
+
+      // 1. HTTP 400 with error.message (multi-line + echoed secret)
+      handler = (_) async => http.Response(
+        jsonEncode({
+          'error': {
+            'message':
+                "Unsupported parameter for $secret:\n'max_tokens' is not supported.",
+          },
+        }),
+        400,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+      final rejected = await logic.testTranslation(
+        'https://api.openai.com/v1',
+        'gpt-5.4-mini',
+      );
+      expect(rejected?.httpStatus, 400);
+      final rejectedDesc = describeTranslationTest(
+        rejected,
+        hasKey: true,
+        dirty: false,
+      );
+      expect(rejectedDesc.statusLabel, '接口拒绝');
+      expect(rejectedDesc.tone, TranslationTestTone.error);
+      expect(rejectedDesc.isError, isTrue);
+      expect(rejectedDesc.subtitle, startsWith('接口拒绝了请求（HTTP 400）：'));
+      expect(rejectedDesc.subtitle, contains("Unsupported parameter"));
+      expect(rejectedDesc.subtitle, isNot(contains('10 秒没有回应')));
+      expect(rejectedDesc.subtitle, isNot(contains('\n')));
+      expect(rejectedDesc.subtitle, isNot(contains(secret)));
+
+      // 2. Timeout preserves original unreachable wording
+      handler = (_) async => throw TimeoutException('timed out');
+      final timedOut = await logic.testTranslation(
+        'https://api.openai.com/v1',
+        'gpt-5.4-mini',
+      );
+      expect(timedOut?.httpStatus, isNull);
+      final timeoutDesc = describeTranslationTest(
+        timedOut,
+        hasKey: true,
+        dirty: false,
+      );
+      expect(timeoutDesc.statusLabel, '连不上');
+      expect(
+        timeoutDesc.subtitle,
+        'api.openai.com 10 秒没有回应：检查地址、端口和网络',
+      );
+    },
+  );
 }

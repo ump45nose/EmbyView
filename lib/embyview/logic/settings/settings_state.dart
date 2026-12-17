@@ -37,6 +37,7 @@ final class TranslationTestState {
     this.sampleSource = defaultSampleSource,
     this.sampleTranslation,
     this.availableModels = const [],
+    this.httpStatus,
     this.detail,
   });
 
@@ -49,6 +50,7 @@ final class TranslationTestState {
   final String sampleSource;
   final String? sampleTranslation;
   final List<String> availableModels;
+  final int? httpStatus;
   final String? detail;
 
   String get host {
@@ -95,11 +97,23 @@ describeTranslationTest(
         isError: false,
       );
     case TranslationTestPhase.unreachable:
+      if (test!.httpStatus != null) {
+        final summary = test.detail?.trim();
+        final suffix = summary != null && summary.isNotEmpty
+            ? '：$summary'
+            : '';
+        return (
+          statusLabel: '接口拒绝',
+          tone: TranslationTestTone.error,
+          subtitle: '接口拒绝了请求（HTTP ${test.httpStatus}）$suffix',
+          isError: true,
+        );
+      }
       return (
         statusLabel: '连不上',
         tone: TranslationTestTone.error,
         subtitle:
-            '${test!.host} 10 秒没有回应：检查地址、端口和网络${test.detail != null ? '（${test.detail}）' : ''}',
+            '${test.host} 10 秒没有回应：检查地址、端口和网络${test.detail != null ? '（${test.detail}）' : ''}',
         isError: true,
       );
     case TranslationTestPhase.unauthorized:
