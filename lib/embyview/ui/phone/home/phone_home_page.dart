@@ -154,6 +154,23 @@ class PhoneHomeState {
   bool get showingError => errorTitle != null;
 }
 
+/// Hero action triggered from a specific visible hero slide.
+enum PhoneHeroActionKind {
+  play,
+  restart,
+  info,
+  toggleFavorite,
+  startDownload,
+  downloadingTap,
+  confirmDeleteDownload,
+}
+
+typedef PhoneHeroActionCallback = void Function(
+  PhoneHomeHero hero,
+  PhoneHeroActionKind action, {
+  bool? favoriteValue,
+});
+
 /// Phone home & zone browse page (pure presentation).
 class PhoneHomePage extends StatelessWidget {
   const PhoneHomePage({
@@ -172,6 +189,7 @@ class PhoneHomePage extends StatelessWidget {
     this.onStartHeroDownload,
     this.onHeroDownloadingTap,
     this.onConfirmDeleteHeroDownload,
+    this.onHeroAction,
     this.onSelectHeroIndex,
     this.onTapContinueAll,
     this.onTapResumeItem,
@@ -198,6 +216,7 @@ class PhoneHomePage extends StatelessWidget {
   final VoidCallback? onStartHeroDownload;
   final VoidCallback? onHeroDownloadingTap;
   final VoidCallback? onConfirmDeleteHeroDownload;
+  final PhoneHeroActionCallback? onHeroAction;
   final ValueChanged<int>? onSelectHeroIndex;
   final VoidCallback? onTapContinueAll;
   final ValueChanged<MediaCard>? onTapResumeItem;
@@ -236,6 +255,7 @@ class PhoneHomePage extends StatelessWidget {
         onStartHeroDownload: onStartHeroDownload,
         onHeroDownloadingTap: onHeroDownloadingTap,
         onConfirmDeleteHeroDownload: onConfirmDeleteHeroDownload,
+        onHeroAction: onHeroAction,
         onSelectHeroIndex: onSelectHeroIndex,
         onTapContinueAll: onTapContinueAll,
         onTapResumeItem: onTapResumeItem,
@@ -292,6 +312,7 @@ class _HomeContentBody extends StatefulWidget {
     this.onStartHeroDownload,
     this.onHeroDownloadingTap,
     this.onConfirmDeleteHeroDownload,
+    this.onHeroAction,
     this.onSelectHeroIndex,
     this.onTapContinueAll,
     this.onTapResumeItem,
@@ -309,6 +330,7 @@ class _HomeContentBody extends StatefulWidget {
   final VoidCallback? onStartHeroDownload;
   final VoidCallback? onHeroDownloadingTap;
   final VoidCallback? onConfirmDeleteHeroDownload;
+  final PhoneHeroActionCallback? onHeroAction;
   final ValueChanged<int>? onSelectHeroIndex;
   final VoidCallback? onTapContinueAll;
   final ValueChanged<MediaCard>? onTapResumeItem;
@@ -408,19 +430,47 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
   void didUpdateWidget(_HomeContentBody oldWidget) {
     super.didUpdateWidget(oldWidget);
     final heroes = widget.state.effectiveHeroes;
+    final oldHeroes = oldWidget.state.effectiveHeroes;
     final nextIdx = heroes.isEmpty
         ? 0
         : widget.state.selectedHeroIndex.clamp(0, heroes.length - 1);
     if (nextIdx != _localHeroIndex) {
       final token = ++_swapToken;
-      final targetBackdrop = heroes.isNotEmpty ? heroes[nextIdx].backdrop : null;
+      final oldHero = (_localHeroIndex >= 0 && _localHeroIndex < oldHeroes.length)
+          ? oldHeroes[_localHeroIndex]
+          : null;
+      final nextHero = heroes.isNotEmpty ? heroes[nextIdx] : null;
+      final sameIdentity =
+          oldHero != null &&
+          nextHero != null &&
+          (oldHero.card.seriesId ?? oldHero.card.id) ==
+              (nextHero.card.seriesId ?? nextHero.card.id);
+      if (sameIdentity) {
+        _localHeroIndex = nextIdx;
+        if (_heroPageController.hasClients) {
+          _programmaticJump = true;
+          _heroPageController.jumpToPage(nextIdx);
+          _programmaticJump = false;
+        }
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _prefetchAdjacentHeroes(_localHeroIndex);
+        });
+        return;
+      }
+      final targetBackdrop = nextHero?.backdrop;
       if (targetBackdrop != null && widget.heroPrecacheTimeout > Duration.zero) {
         unawaited(
           precacheImage(targetBackdrop, context)
               .timeout(widget.heroPrecacheTimeout)
               .catchError((Object _) {})
               .whenComplete(() {
-                if (mounted && token == _swapToken) {
+                if (!mounted || token != _swapToken) return;
+                final currentHeroes = widget.state.effectiveHeroes;
+                final currentSelected = currentHeroes.isEmpty
+                    ? 0
+                    : widget.state.selectedHeroIndex
+                        .clamp(0, currentHeroes.length - 1);
+                if (currentSelected == nextIdx) {
                   _commitHeroSwitch(nextIdx);
                 }
               }),
@@ -428,10 +478,15 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
       } else {
         _commitHeroSwitch(nextIdx);
       }
-    } else if (oldWidget.state.effectiveHeroes.length != heroes.length) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _prefetchAdjacentHeroes(_localHeroIndex);
-      });
+    } else {
+      // Cancel any in-flight precache swap when selection returns to the
+      // currently displayed hero (e.g. A -> B -> A before B finishes loading).
+      ++_swapToken;
+      if (oldHeroes.length != heroes.length) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _prefetchAdjacentHeroes(_localHeroIndex);
+        });
+      }
     }
   }
 
@@ -468,7 +523,9 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
               child: GestureDetector(
                 key: isActive ? const Key('ev_phone_hero_title') : null,
                 behavior: HitTestBehavior.opaque,
-                onTap: widget.onTapHero,
+                onTap: widget.onHeroAction != null
+                    ? () => widget.onHeroAction!(hero, PhoneHeroActionKind.info)
+                    : widget.onTapHero,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(
                     maxWidth: 260,
@@ -549,17 +606,44 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
               child: EvMediaActions(
                 key: isActive ? const Key('ev_phone_hero_actions') : null,
                 progress: hero.progress,
-                onPlay: widget.onPlayHero,
-                onRestart: widget.onRestartHero,
-                onInfo: widget.onTapHero,
+                onPlay: widget.onHeroAction != null
+                    ? () => widget.onHeroAction!(hero, PhoneHeroActionKind.play)
+                    : widget.onPlayHero,
+                onRestart: widget.onHeroAction != null
+                    ? () => widget.onHeroAction!(hero, PhoneHeroActionKind.restart)
+                    : widget.onRestartHero,
+                onInfo: widget.onHeroAction != null
+                    ? () => widget.onHeroAction!(hero, PhoneHeroActionKind.info)
+                    : widget.onTapHero,
                 isFavorite: hero.isFavorite,
-                onToggleFavorite: widget.onToggleHeroFavorite,
+                onToggleFavorite: widget.onHeroAction != null
+                    ? (next) => widget.onHeroAction!(
+                          hero,
+                          PhoneHeroActionKind.toggleFavorite,
+                          favoriteValue: next,
+                        )
+                    : widget.onToggleHeroFavorite,
                 showDownload: hero.showDownload,
                 downloadPhase: hero.downloadPhase,
                 downloadProgress: hero.downloadProgress,
-                onStartDownload: widget.onStartHeroDownload,
-                onDownloadingTap: widget.onHeroDownloadingTap,
-                onConfirmDeleteDownload: widget.onConfirmDeleteHeroDownload,
+                onStartDownload: widget.onHeroAction != null
+                    ? () => widget.onHeroAction!(
+                          hero,
+                          PhoneHeroActionKind.startDownload,
+                        )
+                    : widget.onStartHeroDownload,
+                onDownloadingTap: widget.onHeroAction != null
+                    ? () => widget.onHeroAction!(
+                          hero,
+                          PhoneHeroActionKind.downloadingTap,
+                        )
+                    : widget.onHeroDownloadingTap,
+                onConfirmDeleteDownload: widget.onHeroAction != null
+                    ? () => widget.onHeroAction!(
+                          hero,
+                          PhoneHeroActionKind.confirmDeleteDownload,
+                        )
+                    : widget.onConfirmDeleteHeroDownload,
                 onImage: !theme.isPaper,
               ),
             ),
@@ -600,6 +684,13 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
             cinemaFadeStart: 0.34,
             cinemaFadeEnd: 0.72,
             swapDirection: _heroSwapDirection,
+            pageController: heroes.length > 1 ? _heroPageController : null,
+            pageImages: heroes.length > 1
+                ? [for (final h in heroes) h.backdrop]
+                : null,
+            pageFallbackImages: heroes.length > 1
+                ? [for (final h in heroes) h.fallbackThumb]
+                : null,
           ),
           NotificationListener<ScrollNotification>(
             onNotification: (n) {

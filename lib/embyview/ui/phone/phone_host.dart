@@ -180,6 +180,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   String? _lastZoneId;
   String _profileId = 'sfw';
   bool _drawerOpen = false;
+  bool _wallSheetOpen = false;
   ThemeMode? _routeThemeOverride;
   PhoneTabBarMode? _routeTabModeOverride;
   PhoneTabBarMode _prefTabMode = PhoneTabBarMode.iconAndText;
@@ -209,6 +210,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   bool _launchContentReady = false;
   bool _launchMinElapsed = false;
   bool _launchPrecaching = false;
+  DateTime? _launchStartedAt;
   Timer? _launchSplashMinTimer;
   Timer? _launchSplashMaxTimer;
   StreamSubscription<PhoneNetworkKind>? _networkSub;
@@ -281,21 +283,38 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       _bootstrapZonesIfNeeded();
     } else if (widget.child == null && effectiveInitialRoute == null) {
       final handedOff = PhoneLaunchSplashOverlay.consumeStartupHandoff();
-      _launchSplashVisible = true;
-      _launchSplashAnimateEntrance = !handedOff;
-      if (handedOff) {
+      final startedAt = handedOff
+          ? (PhoneLaunchSplashOverlay.entranceStartedAt ?? DateTime.now())
+          : DateTime.now();
+      _launchStartedAt = startedAt;
+      final elapsed = DateTime.now().difference(startedAt);
+      const maxSplashDuration = Duration(milliseconds: 1500);
+      const minSplashDuration = Duration(milliseconds: 700);
+      final remainingMax = maxSplashDuration - elapsed;
+      if (remainingMax <= Duration.zero) {
+        _launchSplashVisible = false;
+        _launchContentReady = true;
         _launchMinElapsed = true;
       } else {
-        _launchSplashMinTimer = Timer(const Duration(milliseconds: 450), () {
+        _launchSplashVisible = true;
+        // Keep entrance animation running continuously from startup handoff
+        // instead of snapping straight to 1.0.
+        _launchSplashAnimateEntrance = true;
+        final remainingMin = minSplashDuration - elapsed;
+        if (remainingMin <= Duration.zero) {
+          _launchMinElapsed = true;
+        } else {
+          _launchSplashMinTimer = Timer(remainingMin, () {
+            _launchMinElapsed = true;
+            _maybeDismissLaunchSplash();
+          });
+        }
+        _launchSplashMaxTimer = Timer(remainingMax, () {
+          _launchContentReady = true;
           _launchMinElapsed = true;
           _maybeDismissLaunchSplash();
         });
       }
-      _launchSplashMaxTimer = Timer(const Duration(seconds: 4), () {
-        _launchContentReady = true;
-        _launchMinElapsed = true;
-        _maybeDismissLaunchSplash();
-      });
     }
     if (_routePlayerItemId != null && _routePlayerItemId!.isNotEmpty) {
       final itemId = _routePlayerItemId!;
@@ -370,18 +389,24 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   void _markLaunchContentReady(ImageProvider<Object>? heroBackdrop) {
     if (_launchContentReady || _launchPrecaching) return;
     if (heroBackdrop != null && _launchSplashVisible && mounted) {
-      _launchPrecaching = true;
-      unawaited(
-        precacheImage(heroBackdrop, context)
-            .timeout(const Duration(milliseconds: 1500))
-            .catchError((Object _) {})
-            .whenComplete(() {
-              _launchPrecaching = false;
-              _launchContentReady = true;
-              _maybeDismissLaunchSplash();
-            }),
-      );
-      return;
+      final startedAt = _launchStartedAt;
+      final remaining = startedAt == null
+          ? const Duration(milliseconds: 1500)
+          : const Duration(milliseconds: 1500) - DateTime.now().difference(startedAt);
+      if (remaining > Duration.zero) {
+        _launchPrecaching = true;
+        unawaited(
+          precacheImage(heroBackdrop, context)
+              .timeout(remaining)
+              .catchError((Object _) {})
+              .whenComplete(() {
+                _launchPrecaching = false;
+                _launchContentReady = true;
+                _maybeDismissLaunchSplash();
+              }),
+        );
+        return;
+      }
     }
     _launchContentReady = true;
     _maybeDismissLaunchSplash();
@@ -731,21 +756,13 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     return null;
   }
 
-  static bool _isDocumentaryZone(ZoneTile zone) {
-    final key = zone.iconKey.trim().toLowerCase();
-    return key == 'nav_doc' ||
-        key == 'doc' ||
-        key == 'documentary' ||
-        key == 'documentaries';
-  }
-
   List<PhoneNavTabItem> _buildNavTabs() => [
     const PhoneNavTabItem(
       id: PhoneNavIds.home,
       label: '首页',
       icon: EvIcons.navHome,
     ),
-    for (final z in _zones.where((z) => !_isDocumentaryZone(z)).take(3))
+    for (final z in _zones.where((z) => z.kind != ZoneKind.documentaries).take(3))
       PhoneNavTabItem(
         id: z.id,
         label: z.name,
@@ -1310,6 +1327,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       onOpenDetail: _openDetail,
       onOpenDetailCard: _openDetailCard,
       onSelectTabId: _selectNavId,
+      onModalSheetOpenChanged: _onWallSheetOpenChanged,
     );
   }
 
@@ -1386,7 +1404,14 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       onOpenDetail: zone.iconKey == 'nav_box' ? _openCollection : _openDetail,
       onOpenDetailCard: zone.iconKey == 'nav_box' ? null : _openDetailCard,
       onSelectTabId: _selectNavId,
+      onModalSheetOpenChanged: _onWallSheetOpenChanged,
     );
+  }
+
+  void _onWallSheetOpenChanged(bool open) {
+    if (mounted && _wallSheetOpen != open) {
+      setState(() => _wallSheetOpen = open);
+    }
   }
 
   Key _activeRouteKey() {
@@ -1489,6 +1514,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
                     enabled:
                         _stack.isEmpty &&
                         !_drawerOpen &&
+                        !_wallSheetOpen &&
                         !_launchSplashVisible &&
                         _pendingWifiTarget == null,
                     onOpenDrawer: () {

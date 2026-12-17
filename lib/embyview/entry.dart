@@ -3139,6 +3139,9 @@ class _EmbyViewSplashHostState extends State<EmbyViewSplashHost> {
   void initState() {
     super.initState();
     EvDiagnosticsLog.instance.record('app', 'splash_init');
+    if (isEmbyViewPhone) {
+      PhoneLaunchSplashOverlay.markStartupHandoff();
+    }
     if (_effectivePrefs == null) {
       unawaited(_openPrefs());
     }
@@ -3168,6 +3171,22 @@ class _EmbyViewSplashHostState extends State<EmbyViewSplashHost> {
       return EvGalleryHost(config: EvGalleryLaunchConfig.fromEnvironment());
     }
     final prefs = _effectivePrefs;
+    if (isEmbyViewPhone) {
+      return EvScaleScope(
+        sizeClass: EvSizeClass.phone,
+        child: EvThemeScope(
+          preferences: prefs,
+          sizeClass: EvSizeClass.phone,
+          themeMode: prefs == null ? ThemeMode.cinema : null,
+          child: const Stack(
+            fit: StackFit.expand,
+            children: [
+              PhoneLaunchSplashOverlay(visible: true),
+            ],
+          ),
+        ),
+      );
+    }
     return EvThemeScope(
       preferences: prefs,
       host: installedEmbyViewEntry?.services.host,

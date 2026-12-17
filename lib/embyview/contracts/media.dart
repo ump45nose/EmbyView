@@ -988,6 +988,8 @@ class ZonePreference {
   final bool custom;
 }
 
+enum ZoneKind { movies, series, anime, documentaries, collections, other }
+
 class ZoneTile {
   const ZoneTile({
     required this.id,
@@ -1000,6 +1002,7 @@ class ZoneTile {
     required this.unit,
     this.episodeTotal,
     this.supportsTechnologyFilters = true,
+    this.kind = ZoneKind.other,
   });
 
   final String id;
@@ -1016,6 +1019,7 @@ class ZoneTile {
   /// false for Series/BoxSet-only scopes, whose existing query rules reject
   /// such filters; navigation drops them when stepping into those zones.
   final bool supportsTechnologyFilters;
+  final ZoneKind kind;
 }
 
 class HomeShelf {

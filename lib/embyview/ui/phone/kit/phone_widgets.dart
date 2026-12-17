@@ -60,6 +60,9 @@ class PhonePosterBackdrop extends StatefulWidget {
     this.enableKenBurns = true,
     this.swapDirection = 1,
     this.fallbackImage,
+    this.pageController,
+    this.pageImages,
+    this.pageFallbackImages,
   });
 
   final ImageProvider<Object>? image;
@@ -81,6 +84,12 @@ class PhonePosterBackdrop extends StatefulWidget {
   /// Optional already-cached thumbnail image shown immediately underneath
   /// [image] while [image] is still decoding, preventing any black/blank flash.
   final ImageProvider<Object>? fallbackImage;
+
+  /// Optional [PageController] and per-page image lists so adjacent hero swipes
+  /// slide the previous and next posters edge-to-edge in lockstep with the finger.
+  final PageController? pageController;
+  final List<ImageProvider<Object>?>? pageImages;
+  final List<ImageProvider<Object>?>? pageFallbackImages;
 
   @override
   State<PhonePosterBackdrop> createState() => _PhonePosterBackdropState();
@@ -165,7 +174,13 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
       widget.scrollOffsetListenable?.addListener(_onScrollChanged);
     }
     if (oldWidget.image != widget.image) {
-      if (_disableAnimations || !_tickerEnabled) {
+      final pageCtrl = widget.pageController;
+      final isLivePageScroll =
+          pageCtrl != null &&
+          pageCtrl.hasClients &&
+          pageCtrl.page != null &&
+          (pageCtrl.page! - pageCtrl.page!.roundToDouble()).abs() > 0.002;
+      if (_disableAnimations || !_tickerEnabled || isLivePageScroll) {
         _previousImage = null;
         _previousFallback = null;
         _swapController.value = 1.0;
@@ -224,15 +239,21 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
         ? ColoredBox(color: PhoneColors.muted(theme))
         : Image(
             image: fallback,
+            width: double.infinity,
+            height: double.infinity,
             fit: BoxFit.cover,
             alignment: widget.alignment,
+            gaplessPlayback: true,
             errorBuilder: (_, _, _) => ColoredBox(color: PhoneColors.muted(theme)),
           );
     return Image(
       key: key,
       image: provider,
+      width: double.infinity,
+      height: double.infinity,
       fit: BoxFit.cover,
       alignment: widget.alignment,
+      gaplessPlayback: true,
       frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
         if (wasSynchronouslyLoaded || frame != null) return child;
         return Stack(
@@ -241,6 +262,39 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
         );
       },
       errorBuilder: (_, _, _) => fallbackLayer,
+    );
+  }
+
+  Widget _buildSlidePair({
+    required Widget first,
+    required Widget second,
+    required double fraction,
+    required double direction,
+  }) {
+    return ClipRect(
+      child: LayoutBuilder(
+        builder: (_, constraints) {
+          final w = constraints.maxWidth.isFinite ? constraints.maxWidth : 390.0;
+          final shift = (fraction.clamp(0.0, 1.0) * w).roundToDouble();
+          final firstDx = direction >= 0 ? -shift : shift;
+          final secondDx = direction >= 0 ? (w - shift) : -(w - shift);
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              Transform.translate(
+                key: const Key('ev_phone_poster_slide_out'),
+                offset: Offset(firstDx, 0),
+                child: first,
+              ),
+              Transform.translate(
+                key: const Key('ev_phone_poster_slide_in'),
+                offset: Offset(secondDx, 0),
+                child: second,
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 
@@ -270,38 +324,77 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
             key: const Key('ev_phone_poster_backdrop_img'),
           );
 
-    Widget artworkLayer;
-    if (_previousImage != null && _swapController.value < 1.0) {
-      final prevImg = _buildImageWidget(
-        _previousImage!,
-        theme,
-        fallback: _previousFallback,
-      );
-      final dir = widget.swapDirection >= 0 ? 1.0 : -1.0;
-      artworkLayer = ClipRect(
-        child: AnimatedBuilder(
+    Widget buildBaseArtwork() {
+      if (_previousImage != null && _swapController.value < 1.0) {
+        final prevImg = _buildImageWidget(
+          _previousImage!,
+          theme,
+          fallback: _previousFallback,
+        );
+        final dir = widget.swapDirection >= 0 ? 1.0 : -1.0;
+        return AnimatedBuilder(
           animation: _swapController,
           builder: (_, _) {
-            final slideT =
-                EvCurves.out.transform(_swapController.value).clamp(0.0, 1.0);
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                FractionalTranslation(
-                  translation: Offset(-dir * slideT, 0),
-                  child: prevImg,
-                ),
-                FractionalTranslation(
-                  translation: Offset(dir * (1.0 - slideT), 0),
-                  child: currentImg,
-                ),
-              ],
+            final slideT = Curves.easeOutCubic
+                .transform(_swapController.value)
+                .clamp(0.0, 1.0);
+            return _buildSlidePair(
+              first: prevImg,
+              second: currentImg,
+              fraction: slideT,
+              direction: dir,
             );
           },
-        ),
+        );
+      }
+      return currentImg;
+    }
+
+    Widget artworkLayer;
+    final pageCtrl = widget.pageController;
+    final pageImgs = widget.pageImages;
+    final pageFallbacks = widget.pageFallbackImages;
+    if (pageCtrl != null &&
+        pageImgs != null &&
+        pageImgs.length > 1 &&
+        !_disableAnimations) {
+      artworkLayer = AnimatedBuilder(
+        animation: pageCtrl,
+        builder: (_, _) {
+          if (pageCtrl.hasClients && pageCtrl.page != null) {
+            final maxPage = (pageImgs.length - 1).toDouble();
+            final page = pageCtrl.page!.clamp(0.0, maxPage);
+            final leftIdx = page.floor();
+            final rightIdx = (leftIdx + 1).clamp(0, pageImgs.length - 1);
+            final frac = page - leftIdx;
+            if (frac > 0.001 && leftIdx != rightIdx) {
+              Widget pageImgAt(int idx) {
+                final img = pageImgs[idx];
+                final fb = (pageFallbacks != null && idx < pageFallbacks.length)
+                    ? pageFallbacks[idx]
+                    : null;
+                if (img != null) {
+                  return _buildImageWidget(img, theme, fallback: fb);
+                }
+                if (fb != null) {
+                  return _buildImageWidget(fb, theme);
+                }
+                return ColoredBox(color: PhoneColors.muted(theme));
+              }
+
+              return _buildSlidePair(
+                first: pageImgAt(leftIdx),
+                second: pageImgAt(rightIdx),
+                fraction: frac,
+                direction: 1.0,
+              );
+            }
+          }
+          return buildBaseArtwork();
+        },
       );
     } else {
-      artworkLayer = currentImg;
+      artworkLayer = buildBaseArtwork();
     }
 
     // Apply Ken Burns (scale 1.03→1.14 + subtle drift) and page-enter settle

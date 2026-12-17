@@ -114,6 +114,9 @@ PhoneHomeHero _buildPhoneHero({
   );
 }
 
+/// Stable media identity for matching a hero item across refreshes/reorders.
+String phoneHeroIdentity(MediaCard card) => card.seriesId ?? card.id;
+
 /// Selects the ordered hero list and active hero for Home / Zone homepage:
 /// - When `continueWatching` is non-empty, builds a swipeable hero list from
 ///   every item in `continueWatching` (enriched with matching recommendation
@@ -121,6 +124,10 @@ PhoneHomeHero _buildPhoneHero({
 /// - Otherwise builds heroes from `recommendations` (or [fallbackCard]).
 /// Returns the selected [hero], full [heroes] list, clamped [selectedIndex],
 /// and deduplicated [remainingContinue] excluding the currently active hero.
+///
+/// When [selectedHeroId] is provided, the active item is resolved by matching
+/// card identity (`card.id` or `card.seriesId ?? card.id`) rather than positional
+/// index, so list reorders on refresh preserve the user's selected film.
 ({
   PhoneHomeHero? hero,
   List<PhoneHomeHero> heroes,
@@ -135,6 +142,7 @@ PhoneHomeHero _buildPhoneHero({
   Map<String, bool> favoriteOverrides = const {},
   PhoneHeroDownloadInfo Function(String itemId)? downloadStatusFor,
   int selectedIndex = 0,
+  String? selectedHeroId,
 }) {
   final posterWidth = math.max(390, (390 * devicePixelRatio).round());
   final thumbWidth = math.max(200, (200 * devicePixelRatio).round());
@@ -144,11 +152,19 @@ PhoneHomeHero _buildPhoneHero({
   final remaining = <ResumeCard>[];
 
   if (continueWatching.isNotEmpty) {
-    final clampedIndex = selectedIndex.clamp(0, continueWatching.length - 1);
+    var clampedIndex = selectedIndex.clamp(0, continueWatching.length - 1);
+    if (selectedHeroId != null && selectedHeroId.isNotEmpty) {
+      final matched = continueWatching.indexWhere(
+        (item) =>
+            item.card.id == selectedHeroId ||
+            phoneHeroIdentity(item.card) == selectedHeroId,
+      );
+      clampedIndex = matched >= 0 ? matched : 0;
+    }
     for (final item in continueWatching) {
-      final matchKey = item.card.seriesId ?? item.card.id;
+      final matchKey = phoneHeroIdentity(item.card);
       final recMatch = recommendations
-          .where((r) => (r.card.seriesId ?? r.card.id) == matchKey)
+          .where((r) => phoneHeroIdentity(r.card) == matchKey)
           .firstOrNull;
       heroes.add(
         _buildPhoneHero(
@@ -165,11 +181,11 @@ PhoneHomeHero _buildPhoneHero({
       );
     }
     final active = continueWatching[clampedIndex];
-    final activeKey = active.card.seriesId ?? active.card.id;
+    final activeKey = phoneHeroIdentity(active.card);
     for (var i = 0; i < continueWatching.length; i++) {
       if (i == clampedIndex) continue;
       final item = continueWatching[i];
-      final itemKey = item.card.seriesId ?? item.card.id;
+      final itemKey = phoneHeroIdentity(item.card);
       if (item.card.id == active.card.id || itemKey == activeKey) continue;
       remaining.add(item);
     }
@@ -181,7 +197,15 @@ PhoneHomeHero _buildPhoneHero({
     );
   } else if (recommendations.isNotEmpty) {
     final capped = recommendations.take(10).toList(growable: false);
-    final clampedIndex = selectedIndex.clamp(0, capped.length - 1);
+    var clampedIndex = selectedIndex.clamp(0, capped.length - 1);
+    if (selectedHeroId != null && selectedHeroId.isNotEmpty) {
+      final matched = capped.indexWhere(
+        (rec) =>
+            rec.card.id == selectedHeroId ||
+            phoneHeroIdentity(rec.card) == selectedHeroId,
+      );
+      clampedIndex = matched >= 0 ? matched : 0;
+    }
     for (final rec in capped) {
       heroes.add(
         _buildPhoneHero(
@@ -270,6 +294,7 @@ PhoneHomeState mapPhoneHomeState({
   Map<String, bool> favoriteOverrides = const {},
   PhoneHeroDownloadInfo Function(String itemId)? downloadStatusFor,
   int selectedHeroIndex = 0,
+  String? selectedHeroId,
   String? toastMessage,
   String? toastActionLabel,
 }) {
@@ -340,6 +365,7 @@ PhoneHomeState mapPhoneHomeState({
     favoriteOverrides: favoriteOverrides,
     downloadStatusFor: downloadStatusFor,
     selectedIndex: selectedHeroIndex,
+    selectedHeroId: selectedHeroId,
   );
 
   final continueItems = [

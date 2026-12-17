@@ -85,7 +85,7 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
   List<ZoneTile> _lastNotifiedZones = const [];
   String? _lastNotifiedProfileId;
   final Map<String, bool> _favoriteOverrides = {};
-  int _selectedHeroIndex = 0;
+  String? _selectedHeroId;
   bool _initialContentNotified = false;
   String? _toast;
   String? _toastActionLabel;
@@ -134,7 +134,7 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
       _logic.removeListener(_onLogicChanged);
       _logic.dispose();
       _favoriteOverrides.clear();
-      _selectedHeroIndex = 0;
+      _selectedHeroId = null;
       _initLogic();
       _prefsSub?.cancel();
       _prefsSub = widget.services.preferences.changes.listen((_) {
@@ -311,6 +311,29 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
     _openZoneById(s, shelfId);
   }
 
+  void _handleHeroAction(
+    PhoneHomeHero hero,
+    PhoneHeroActionKind action, {
+    bool? favoriteValue,
+  }) {
+    switch (action) {
+      case PhoneHeroActionKind.play:
+        _playHero(hero);
+      case PhoneHeroActionKind.restart:
+        _playHero(hero, restart: true);
+      case PhoneHeroActionKind.info:
+        _openHeroDetail(hero);
+      case PhoneHeroActionKind.toggleFavorite:
+        unawaited(_toggleHeroFavorite(hero, favoriteValue ?? !hero.isFavorite));
+      case PhoneHeroActionKind.startDownload:
+        unawaited(_startHeroDownload(hero));
+      case PhoneHeroActionKind.downloadingTap:
+        widget.onOpenDownloads?.call();
+      case PhoneHeroActionKind.confirmDeleteDownload:
+        unawaited(_deleteHeroDownload(hero));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
@@ -339,7 +362,7 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
           downloadStatusFor: downloads == null
               ? null
               : (id) => _downloadInfo(downloads.statusFor(id)),
-          selectedHeroIndex: _selectedHeroIndex,
+          selectedHeroId: _selectedHeroId,
           toastMessage: _toast,
           toastActionLabel: _toastActionLabel,
         );
@@ -352,29 +375,27 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
           initialScrollOffset: widget.initialScrollOffset,
           onSelectTabId: widget.onSelectTabId,
           onSelectZone: (zoneId) => _openZoneById(s, zoneId),
-          onPlayHero: () => _playHero(hero),
-          onRestartHero: () => _playHero(hero, restart: true),
-          onTapHero: () => _openHeroDetail(hero),
-          onToggleHeroFavorite: (next) =>
-              unawaited(_toggleHeroFavorite(hero, next)),
-          onStartHeroDownload: () => unawaited(_startHeroDownload(hero)),
-          onHeroDownloadingTap: widget.onOpenDownloads,
-          onConfirmDeleteHeroDownload: () =>
-              unawaited(_deleteHeroDownload(hero)),
+          onHeroAction: _handleHeroAction,
           onSelectHeroIndex: (idx) {
-            if (idx != _selectedHeroIndex && mounted) {
-              setState(() => _selectedHeroIndex = idx);
+            if (idx >= 0 && idx < pageState.heroes.length && mounted) {
+              final nextId = phoneHeroIdentity(pageState.heroes[idx].card);
+              if (nextId != _selectedHeroId) {
+                setState(() => _selectedHeroId = nextId);
+              }
             }
           },
           onTapResumeItem: (card) {
-            final targetKey = card.seriesId ?? card.id;
+            final targetKey = phoneHeroIdentity(card);
             final idx = pageState.heroes.indexWhere(
               (h) =>
                   h.card.id == card.id ||
-                  (h.card.seriesId ?? h.card.id) == targetKey,
+                  phoneHeroIdentity(h.card) == targetKey,
             );
             if (idx >= 0 && mounted) {
-              setState(() => _selectedHeroIndex = idx);
+              final nextId = phoneHeroIdentity(pageState.heroes[idx].card);
+              if (nextId != _selectedHeroId) {
+                setState(() => _selectedHeroId = nextId);
+              }
             }
           },
           onToastAction: _toastAction,

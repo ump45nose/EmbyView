@@ -7,7 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
 import 'package:moonfin/embyview/logic/home/home_logic.dart';
+import 'package:moonfin/embyview/ui/components/components.dart';
 import 'package:moonfin/embyview/ui/phone/detail/phone_detail_view.dart';
+import 'package:moonfin/embyview/ui/phone/home/phone_home_mapping.dart';
 import 'package:moonfin/embyview/ui/phone/home/phone_home_page.dart';
 import 'package:moonfin/embyview/ui/phone/home/phone_home_view.dart';
 import 'package:moonfin/embyview/ui/phone/kit/phone_motion.dart';
@@ -405,6 +407,7 @@ void main() {
           colorSlot: 1,
           total: 8,
           unit: '部',
+          kind: ZoneKind.documentaries,
         ),
         ZoneTile(
           id: 'z_tv',
@@ -740,6 +743,7 @@ void main() {
       );
 
       // Past 300ms timeout + 180ms animation: fading in normally.
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 120));
       await tester.pump(const Duration(milliseconds: 180));
       expect(
@@ -912,20 +916,24 @@ void _registerR2Tests() {
       );
       expect(backdropAfterTimeout.image, slowBackdrop);
       expect(backdropAfterTimeout.fallbackImage, thumbImg);
-      // Both outgoing & incoming slide together via FractionalTranslation (no Opacity ghosting).
+      // Both outgoing & incoming slide edge-to-edge with zero gap.
       await tester.pump(const Duration(milliseconds: 100));
-      expect(
-        find.descendant(
-          of: find.byType(PhonePosterBackdrop),
-          matching: find.byType(FractionalTranslation),
-        ),
-        findsNWidgets(2),
+      final outSlide = tester.widget<Transform>(
+        find.byKey(const Key('ev_phone_poster_slide_out')),
       );
+      final inSlide = tester.widget<Transform>(
+        find.byKey(const Key('ev_phone_poster_slide_in')),
+      );
+      final outDx = outSlide.transform.getTranslation().x;
+      final inDx = inSlide.transform.getTranslation().x;
+      expect((inDx - outDx).roundToDouble(), 390.0);
     });
 
     testWidgets('PhoneLaunchSplashOverlay starts as 160dp circle matching system splash then morphs to squircle', (
       tester,
     ) async {
+      PhoneLaunchSplashOverlay.clearStartupTimeline();
+      addTearDown(PhoneLaunchSplashOverlay.clearStartupTimeline);
       await tester.binding.setSurfaceSize(const Size(390, 844));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -946,12 +954,561 @@ void _registerR2Tests() {
       );
       expect(clip0.borderRadius, BorderRadius.circular(80.0));
 
-      // After entrance finishes: morphed to rounded-square (radius 26).
-      await tester.pump(const Duration(milliseconds: 1100));
+      // After ~30 real frames (~960ms): morphed smoothly to rounded-square (radius 26).
+      for (var i = 0; i < 32; i++) {
+        await tester.pump(const Duration(milliseconds: 32));
+      }
       final clipEnd = tester.widget<ClipRRect>(
         find.byKey(const Key('ev_phone_splash_icon_clip')),
       );
       expect(clipEnd.borderRadius, BorderRadius.circular(26.0));
+    });
+  });
+
+  _registerW41cTests();
+}
+
+class _MutableHomeFakeData extends FakeData {
+  _MutableHomeFakeData({
+    required this.zoneList,
+    required this.resumeItems,
+  });
+
+  List<ZoneTile> zoneList;
+  List<ResumeCard> resumeItems;
+  final List<(String, bool)> favoriteCalls = [];
+
+  @override
+  Future<List<ZoneTile>> zones() async => zoneList;
+
+  @override
+  Future<HomeData> home({ShelfSort seriesSort = ShelfSort.added}) async {
+    return HomeData(
+      zones: zoneList,
+      continueWatching: resumeItems,
+    );
+  }
+
+  @override
+  Future<ZoneData> zone(String zoneId) async {
+    final z = zoneList.firstWhere((e) => e.id == zoneId, orElse: () => zoneList.first);
+    return ZoneData(
+      zone: z,
+      continueWatching: resumeItems,
+      all: (
+        scope: WallScope.zone(z.id),
+        sort: WallSort.title,
+        sortOrder: WallSortOrder.ascending,
+        watched: WatchFilter.all,
+        genreId: null,
+        years: null,
+        technology: null,
+      ),
+    );
+  }
+
+  @override
+  Future<void> setFavorite(String itemId, bool favorite) async {
+    favoriteCalls.add((itemId, favorite));
+  }
+}
+
+class _FixedArtworkRef implements ArtworkRef {
+  const _FixedArtworkRef(this.id, this.provider);
+  @override
+  final String id;
+  final ImageProvider<Object> provider;
+  @override
+  String get cacheKey => id;
+  @override
+  ImageProvider<Object> get image => provider;
+  @override
+  ImageProvider<Object> imageForWidth(int physicalWidth) => provider;
+  @override
+  double? get aspectRatio => 2 / 3;
+  @override
+  int? get width => 400;
+  @override
+  int? get height => 600;
+}
+
+void _registerW41cTests() {
+  group('R4 W4.1c: Logic acceptance fixes (Items 1-7)', () {
+    testWidgets('1. Detail actions stay disabled while seedCard is shown before detail arrives', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final detailCompleter = Completer<MediaDetail>();
+      final data = _SlowDetailFakeData(detailCompleter);
+      final services = _makeServices(data);
+      final downloads = _FakeDownloadsLogic();
+      final net = _FakeNetworkMonitor(PhoneNetworkKind.wifi);
+      addTearDown(net.dispose);
+
+      final playedTargets = <PlayTarget>[];
+      const seed = MediaCard(
+        id: 'm_seed',
+        kind: MediaKind.movie,
+        title: '种子卡片电影',
+        year: 2024,
+      );
+
+      await tester.pumpWidget(
+        _wrapPhone(
+          PhoneDetailView(
+            services: services,
+            itemId: 'm_seed',
+            seedCard: seed,
+            downloadsLogic: downloads,
+            networkMonitor: net,
+            onPlayTarget: (target, {art}) async => playedTargets.add(target),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Seed card renders immediately, but play/download/fav/watched must be disabled.
+      expect(find.text('种子卡片电影'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('ev_phone_detail_play')));
+      await tester.tap(find.byKey(const Key('ev_phone_detail_download')));
+      await tester.tap(find.byKey(const Key('ev_phone_detail_fav')));
+      await tester.tap(find.byKey(const Key('ev_phone_detail_watched')));
+      await tester.pump();
+
+      expect(playedTargets, isEmpty);
+      expect(find.byKey(const Key('ev_phone_notice_pill')), findsNothing);
+
+      // Once detail arrives with full resume & version info, play uses complete PlayTarget.
+      detailCompleter.complete(
+        const MediaDetail(
+          card: seed,
+          resume: ResumeCard(
+            card: seed,
+            target: PlayTarget(
+              itemId: 'm_seed',
+              startAt: Duration(minutes: 18),
+              mediaSourceId: 'v_4k',
+            ),
+            position: Duration(minutes: 18),
+            duration: Duration(minutes: 120),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('ev_phone_detail_play')));
+      await tester.pump();
+      expect(playedTargets, hasLength(1));
+      expect(playedTargets.single.startAt, const Duration(minutes: 18));
+      expect(playedTargets.single.mediaSourceId, 'v_4k');
+    });
+
+    testWidgets('2. During hero precache wait, play & favorite act on the visible hero, not the pending one', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final fastImg = MemoryImage(_k1x1Png);
+      final pendingCodec = Completer<ui.Codec>();
+      final slowImg = _PendingImageProvider(pendingCodec);
+
+      final cardA = MediaCard(
+        id: 'm_a',
+        kind: MediaKind.movie,
+        title: '影片A',
+        art: CardArtwork(
+          poster: ArtworkPlan(layers: [ArtworkLayer(source: _FixedArtworkRef('a', fastImg))]),
+        ),
+      );
+      final cardB = MediaCard(
+        id: 'm_b',
+        kind: MediaKind.movie,
+        title: '影片B',
+        art: CardArtwork(
+          poster: ArtworkPlan(layers: [ArtworkLayer(source: _FixedArtworkRef('b', slowImg))]),
+        ),
+      );
+      final resumes = [
+        ResumeCard(
+          card: cardA,
+          target: const PlayTarget(itemId: 'm_a'),
+          position: const Duration(minutes: 5),
+          duration: const Duration(minutes: 100),
+        ),
+        ResumeCard(
+          card: cardB,
+          target: const PlayTarget(itemId: 'm_b'),
+          position: const Duration(minutes: 10),
+          duration: const Duration(minutes: 100),
+        ),
+      ];
+
+      final data = _MutableHomeFakeData(zoneList: const [], resumeItems: resumes);
+      final services = _makeServices(data);
+      final playedIds = <String>[];
+
+      await tester.pumpWidget(
+        _wrapPhone(
+          PhoneHomeView(
+            services: services,
+            homeCache: HomeCache(),
+            onPlayTarget: (t, {art}) async => playedIds.add(t.itemId),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Scroll slightly so the continue-watching card is clear of the floating tab bar.
+      await tester.drag(
+        find.byKey(const Key('ev_phone_home_scroll')),
+        const Offset(0, -120),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // Tap B in continue watching -> B starts precaching (300ms hold), A is still on screen.
+      await tester.tap(find.textContaining('影片B').first);
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // Visible hero is still A.
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('ev_phone_hero_title')),
+          matching: find.text('影片A'),
+        ),
+        findsOneWidget,
+      );
+
+      // Tapping Play and Favorite right now must target A (the visible film), NOT B!
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('ev_phone_hero_actions')),
+          matching: find.byType(EvPlayButton),
+        ),
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('ev_phone_hero_actions')),
+          matching: find.byType(EvToggleIconButton),
+        ),
+      );
+      await tester.pump();
+
+      expect(playedIds, ['m_a']);
+      expect(data.favoriteCalls, [('m_a', true)]);
+
+      // After precache timeout, B is displayed and Play now targets B.
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('ev_phone_hero_title')),
+          matching: find.text('影片B'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('ev_phone_hero_actions')),
+          matching: find.byType(EvPlayButton),
+        ),
+      );
+      await tester.pump();
+      expect(playedIds, ['m_a', 'm_b']);
+    });
+
+    testWidgets('3. Rapid A -> B -> A selection cancels stale precache so B never overwrites A', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final fastImg = MemoryImage(_k1x1Png);
+      final pendingCodec = Completer<ui.Codec>();
+      final slowImg = _PendingImageProvider(pendingCodec);
+
+      final heroes = [
+        PhoneHomeHero(
+          card: const MediaCard(id: 'a', kind: MediaKind.movie, title: '影片A'),
+          title: '影片A',
+          backdrop: fastImg,
+        ),
+        PhoneHomeHero(
+          card: const MediaCard(id: 'b', kind: MediaKind.movie, title: '影片B'),
+          title: '影片B',
+          backdrop: slowImg,
+        ),
+      ];
+
+      var selected = 0;
+      late StateSetter outerSetState;
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) {
+            outerSetState = setState;
+            return _wrapPhone(
+              PhoneHomePage(
+                state: PhoneHomeState(
+                  hero: heroes[selected],
+                  heroes: heroes,
+                  selectedHeroIndex: selected,
+                ),
+                heroPrecacheTimeout: const Duration(milliseconds: 300),
+              ),
+            );
+          },
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // Select B (starts 300ms precache).
+      outerSetState(() => selected = 1);
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Before B finishes, switch back to A.
+      outerSetState(() => selected = 0);
+      await tester.pump();
+
+      // Advance well past B's 300ms timeout.
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+
+      // Screen must still show A, never overwritten by stale B.
+      final backdrop = tester.widget<PhonePosterBackdrop>(
+        find.byType(PhonePosterBackdrop),
+      );
+      expect(backdrop.image, fastImg);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('ev_phone_hero_title')),
+          matching: find.text('影片A'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    test('4. selectPhoneHero preserves selected film by ID across list reorder on refresh', () {
+      const a = ResumeCard(
+        card: MediaCard(id: 'a', kind: MediaKind.movie, title: '影片A'),
+        target: PlayTarget(itemId: 'a'),
+        position: Duration(minutes: 5),
+      );
+      const b = ResumeCard(
+        card: MediaCard(id: 'b', kind: MediaKind.movie, title: '影片B'),
+        target: PlayTarget(itemId: 'b'),
+        position: Duration(minutes: 10),
+      );
+      const c = ResumeCard(
+        card: MediaCard(id: 'c', kind: MediaKind.movie, title: '影片C'),
+        target: PlayTarget(itemId: 'c'),
+        position: Duration(minutes: 15),
+      );
+
+      final initial = selectPhoneHero(
+        continueWatching: const [a, b, c],
+        recommendations: const [],
+        resumeLineOf: (_) => '',
+        devicePixelRatio: 2.0,
+        selectedHeroId: 'b',
+      );
+      expect(initial.hero?.card.id, 'b');
+      expect(initial.selectedIndex, 1);
+
+      // After refresh, list reorders to [B, A, C]: B must remain selected at index 0.
+      final refreshed = selectPhoneHero(
+        continueWatching: const [b, a, c],
+        recommendations: const [],
+        resumeLineOf: (_) => '',
+        devicePixelRatio: 2.0,
+        selectedHeroId: 'b',
+      );
+      expect(refreshed.hero?.card.id, 'b');
+      expect(refreshed.selectedIndex, 0);
+    });
+
+    testWidgets('5. Right swipe does not open drawer while wall sort/filter sheet is open', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      const zones = [
+        ZoneTile(
+          id: 'z_movie',
+          name: '电影',
+          iconKey: 'nav_movie',
+          colorSlot: 0,
+          total: 20,
+          unit: '部',
+          kind: ZoneKind.movies,
+        ),
+      ];
+      final services = _makeServices(_R4FakeData(zoneList: zones));
+      await tester.pumpWidget(
+        _wrapPhone(
+          EvPhoneHost(
+            services: services,
+            initialRoute: '/embyview/wall?zone=z_movie&sheet=sort',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Sort sheet is open -> right swipe must NOT open the zone drawer.
+      await tester.dragFrom(const Offset(80, 400), const Offset(160, 0));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_phone_drawer_item_home')), findsNothing);
+    });
+
+    testWidgets('6. Bottom tab bar excludes ZoneKind.documentaries regardless of iconKey', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      const zones = [
+        // Normal zone using documentary icon -> MUST stay in bottom tab bar.
+        ZoneTile(
+          id: 'z_custom_movie',
+          name: '精选电影',
+          iconKey: 'nav_doc',
+          colorSlot: 0,
+          total: 30,
+          unit: '部',
+          kind: ZoneKind.movies,
+        ),
+        // Documentary zone using movie icon -> MUST be excluded from bottom tab bar.
+        ZoneTile(
+          id: 'z_doc_reiconed',
+          name: '自然纪录',
+          iconKey: 'nav_movie',
+          colorSlot: 1,
+          total: 12,
+          unit: '部',
+          kind: ZoneKind.documentaries,
+        ),
+        ZoneTile(
+          id: 'z_tv',
+          name: '剧集',
+          iconKey: 'nav_tv',
+          colorSlot: 2,
+          total: 20,
+          unit: '部',
+          kind: ZoneKind.series,
+        ),
+      ];
+
+      final services = _makeServices(_R4FakeData(zoneList: zones));
+      await tester.pumpWidget(_wrapPhone(EvPhoneHost(services: services)));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('ev_phone_tab_z_custom_movie')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_tab_z_doc_reiconed')), findsNothing);
+      expect(find.byKey(const Key('ev_phone_tab_z_tv')), findsOneWidget);
+
+      // Drawer still lists all zones including documentary.
+      await tester.tap(find.byKey(const Key('ev_phone_top_drawer')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_phone_drawer_item_z_doc_reiconed')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_drawer_item_z_custom_movie')), findsOneWidget);
+    });
+
+    testWidgets('7. Cold-start splash caps at 1.5s when home never responds and reveals home skeleton', (
+      tester,
+    ) async {
+      PhoneLaunchSplashOverlay.clearStartupTimeline();
+      addTearDown(PhoneLaunchSplashOverlay.clearStartupTimeline);
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final neverCompleter = Completer<void>();
+      final services = _makeServices(
+        _R4FakeData(zoneList: const [], homeCompleter: neverCompleter),
+      );
+
+      await tester.pumpWidget(_wrapPhone(EvPhoneHost(services: services)));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const Key('ev_phone_launch_splash')), findsOneWidget);
+
+      // At 1.5s from cold start, splash begins dismissing; after 350ms exit fade it is gone.
+      await tester.pump(const Duration(milliseconds: 1350));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const Key('ev_phone_launch_splash')), findsNothing);
+      // Home loading skeleton is visible underneath (not a blank screen).
+      expect(find.byType(PhoneSkeleton), findsWidgets);
+    });
+
+    testWidgets('9. Splash handoff preserves morph progress instead of snapping to completed state', (
+      tester,
+    ) async {
+      PhoneLaunchSplashOverlay.clearStartupTimeline();
+      addTearDown(PhoneLaunchSplashOverlay.clearStartupTimeline);
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      // Startup host mounts splash and runs 120ms into morph.
+      PhoneLaunchSplashOverlay.markStartupHandoff();
+      await tester.pumpWidget(
+        _wrapPhone(
+          const Stack(
+            fit: StackFit.expand,
+            children: [
+              PhoneLaunchSplashOverlay(
+                key: ValueKey('startup'),
+                visible: true,
+                animateEntrance: true,
+              ),
+            ],
+          ),
+        ),
+      );
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 32));
+      }
+      final rBefore = (tester
+              .widget<ClipRRect>(find.byKey(const Key('ev_phone_splash_icon_clip')))
+              .borderRadius as BorderRadius)
+          .topLeft
+          .x;
+      expect(rBefore, greaterThan(26.0));
+      expect(rBefore, lessThan(80.0));
+
+      // Handoff to EvPhoneHost's overlay: radius must continue from ~rBefore, NOT snap to 26.
+      await tester.pumpWidget(
+        _wrapPhone(
+          const Stack(
+            fit: StackFit.expand,
+            children: [
+              PhoneLaunchSplashOverlay(
+                key: ValueKey('host'),
+                visible: true,
+                animateEntrance: true,
+              ),
+            ],
+          ),
+        ),
+      );
+      final rAfter = (tester
+              .widget<ClipRRect>(find.byKey(const Key('ev_phone_splash_icon_clip')))
+              .borderRadius as BorderRadius)
+          .topLeft
+          .x;
+      expect(rAfter, closeTo(rBefore, 1.0));
+      expect(rAfter, greaterThan(26.0));
+
+      // Continues smoothly to squircle (26.0).
+      for (var i = 0; i < 28; i++) {
+        await tester.pump(const Duration(milliseconds: 32));
+      }
+      final rEnd = (tester
+              .widget<ClipRRect>(find.byKey(const Key('ev_phone_splash_icon_clip')))
+              .borderRadius as BorderRadius)
+          .topLeft
+          .x;
+      expect(rEnd, closeTo(26.0, 0.5));
     });
   });
 }

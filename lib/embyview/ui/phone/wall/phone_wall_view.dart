@@ -34,6 +34,7 @@ class PhoneWallView extends StatefulWidget {
     this.onOpenDetail,
     this.onOpenDetailCard,
     this.onSelectTabId,
+    this.onModalSheetOpenChanged,
   });
 
   final EmbyViewServices services;
@@ -59,6 +60,7 @@ class PhoneWallView extends StatefulWidget {
   final ValueChanged<String>? onOpenDetail;
   final ValueChanged<MediaCard>? onOpenDetailCard;
   final ValueChanged<String>? onSelectTabId;
+  final ValueChanged<bool>? onModalSheetOpenChanged;
 
   @override
   State<PhoneWallView> createState() => _PhoneWallViewState();
@@ -73,9 +75,25 @@ class _PhoneWallViewState extends State<PhoneWallView> {
   bool _sortSheetOpen = false;
   bool _filterSheetOpen = false;
   bool _zoneSheetOpen = false;
+  bool _lastReportedSheetOpen = false;
   bool _forcedError = false;
   WallQuery? _draftQuery;
   bool _reportedRouteReady = false;
+
+  bool get _hasOpenSheet => _sortSheetOpen || _filterSheetOpen || _zoneSheetOpen;
+
+  void _notifySheetOpenIfChanged({bool postFrame = false}) {
+    final open = _hasOpenSheet;
+    if (open == _lastReportedSheetOpen) return;
+    _lastReportedSheetOpen = open;
+    if (postFrame) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onModalSheetOpenChanged?.call(open);
+      });
+    } else {
+      widget.onModalSheetOpenChanged?.call(open);
+    }
+  }
 
   void _reportRouteReadyIfNeeded() {
     if (_reportedRouteReady) return;
@@ -91,6 +109,7 @@ class _PhoneWallViewState extends State<PhoneWallView> {
     _forcedError = widget.forceError;
     _sortSheetOpen = widget.initialSheet == 'sort';
     _filterSheetOpen = widget.initialSheet == 'filter';
+    _notifySheetOpenIfChanged(postFrame: true);
     _initLogic();
   }
 
@@ -116,6 +135,7 @@ class _PhoneWallViewState extends State<PhoneWallView> {
       _sortSheetOpen = widget.initialSheet == 'sort';
       _filterSheetOpen = widget.initialSheet == 'filter';
       _zoneSheetOpen = false;
+      _notifySheetOpenIfChanged(postFrame: true);
       _forcedError = widget.forceError;
       _draftQuery = null;
       _reportedRouteReady = false;
@@ -128,6 +148,13 @@ class _PhoneWallViewState extends State<PhoneWallView> {
 
   @override
   void dispose() {
+    if (_lastReportedSheetOpen) {
+      _lastReportedSheetOpen = false;
+      final cb = widget.onModalSheetOpenChanged;
+      if (cb != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => cb(false));
+      }
+    }
     _scrollController.dispose();
     _logic.dispose();
     super.dispose();
@@ -251,6 +278,7 @@ class _PhoneWallViewState extends State<PhoneWallView> {
       _filterSheetOpen = false;
       _sortSheetOpen = true;
     });
+    _notifySheetOpenIfChanged();
   }
 
   void _openFilterSheet() {
@@ -260,6 +288,7 @@ class _PhoneWallViewState extends State<PhoneWallView> {
       _filterSheetOpen = true;
       _draftQuery = _logic.state.query;
     });
+    _notifySheetOpenIfChanged();
   }
 
   void _applyDraft() {
@@ -268,6 +297,7 @@ class _PhoneWallViewState extends State<PhoneWallView> {
       _filterSheetOpen = false;
       _draftQuery = null;
     });
+    _notifySheetOpenIfChanged();
     if (draft != null) {
       _applyQuery(draft);
     }
@@ -282,6 +312,7 @@ class _PhoneWallViewState extends State<PhoneWallView> {
       _filterSheetOpen = false;
       _draftQuery = null;
     });
+    _notifySheetOpenIfChanged();
     if (_scrollController.hasClients) {
       _scrollController.jumpTo(0);
     }
@@ -338,11 +369,14 @@ class _PhoneWallViewState extends State<PhoneWallView> {
           scrollController: _scrollController,
           onBack: widget.onBack,
           onTapTitle: widget.canSwitchZone && widget.availableZones.length > 1
-              ? () => setState(() {
+              ? () {
+                  setState(() {
                     _sortSheetOpen = false;
                     _filterSheetOpen = false;
                     _zoneSheetOpen = true;
-                  })
+                  });
+                  _notifySheetOpenIfChanged();
+                }
               : null,
           onOpenSort: _openSortSheet,
           onOpenFilter: _openFilterSheet,
@@ -364,15 +398,22 @@ class _PhoneWallViewState extends State<PhoneWallView> {
             }
             unawaited(_logic.reload());
           },
-          onDismissSort: () => setState(() => _sortSheetOpen = false),
-          onDismissFilter: () => setState(() {
-            _filterSheetOpen = false;
-            _draftQuery = null;
-          }),
+          onDismissSort: () {
+            setState(() => _sortSheetOpen = false);
+            _notifySheetOpenIfChanged();
+          },
+          onDismissFilter: () {
+            setState(() {
+              _filterSheetOpen = false;
+              _draftQuery = null;
+            });
+            _notifySheetOpenIfChanged();
+          },
           onSelectSort: (sort) {
             final cur = _logic.state.query;
             final nextOrder = sort.defaultOrder;
             setState(() => _sortSheetOpen = false);
+            _notifySheetOpenIfChanged();
             _applyQuery((
               scope: cur.scope,
               sort: sort,
@@ -389,6 +430,7 @@ class _PhoneWallViewState extends State<PhoneWallView> {
                 ? WallSortOrder.ascending
                 : WallSortOrder.descending;
             setState(() => _sortSheetOpen = false);
+            _notifySheetOpenIfChanged();
             _applyQuery((
               scope: cur.scope,
               sort: cur.sort,
@@ -457,9 +499,13 @@ class _PhoneWallViewState extends State<PhoneWallView> {
           },
           onResetFilter: _resetFilters,
           onApplyFilter: _applyDraft,
-          onDismissZoneSheet: () => setState(() => _zoneSheetOpen = false),
+          onDismissZoneSheet: () {
+            setState(() => _zoneSheetOpen = false);
+            _notifySheetOpenIfChanged();
+          },
           onSelectZoneOption: (zoneId) {
             setState(() => _zoneSheetOpen = false);
+            _notifySheetOpenIfChanged();
             final hit = widget.availableZones.where((z) => z.id == zoneId).firstOrNull;
             if (hit != null) widget.onSelectZone?.call(hit);
           },

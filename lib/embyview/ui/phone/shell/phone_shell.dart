@@ -1,6 +1,10 @@
+import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -1226,6 +1230,67 @@ class PhoneLaunchSplashOverlay extends StatefulWidget {
   final VoidCallback? onDismissed;
 
   static bool _startupHandoffPending = false;
+  static DateTime? _entranceStartedAt;
+  static double _lastEnterValue = 0.0;
+  static bool _systemSplashExited = false;
+  static bool _splashChannelInstalled = false;
+  static Timer? _systemSplashFallbackTimer;
+  static final List<VoidCallback> _systemSplashExitWaiters = [];
+  static const MethodChannel _phoneSplashChannel = MethodChannel(
+    'embyview/phone_splash',
+  );
+
+  static void _ensureSplashChannel() {
+    if (_splashChannelInstalled) return;
+    _splashChannelInstalled = true;
+    _phoneSplashChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onSystemSplashExited') {
+        _markSystemSplashExited();
+      }
+    });
+  }
+
+  static void _markSystemSplashExited() {
+    _systemSplashFallbackTimer?.cancel();
+    _systemSplashFallbackTimer = null;
+    if (_systemSplashExited) return;
+    _systemSplashExited = true;
+    final waiters = List<VoidCallback>.of(_systemSplashExitWaiters);
+    _systemSplashExitWaiters.clear();
+    for (final cb in waiters) {
+      cb();
+    }
+  }
+
+  static void _whenSystemSplashExited(VoidCallback onReady) {
+    if (_systemSplashExited || kIsWeb || !Platform.isAndroid) {
+      onReady();
+      return;
+    }
+    _ensureSplashChannel();
+    _systemSplashExitWaiters.add(onReady);
+    unawaited(
+      _phoneSplashChannel
+          .invokeMethod<bool>('isSystemSplashExited')
+          .then((exited) {
+            if (exited == true) {
+              _markSystemSplashExited();
+            }
+          })
+          .catchError((Object _) {
+            _markSystemSplashExited();
+          }),
+    );
+    _systemSplashFallbackTimer?.cancel();
+    _systemSplashFallbackTimer = Timer(
+      const Duration(milliseconds: 900),
+      _markSystemSplashExited,
+    );
+  }
+
+  /// Timestamp when the active cold-start splash entrance began, shared across
+  /// the startup-to-home handoff so total splash duration stays capped at 1.5s.
+  static DateTime? get entranceStartedAt => _entranceStartedAt;
 
   /// Marks that the phone startup route already displayed this splash so the
   /// incoming [EvPhoneHost] continues seamlessly without replaying entrance.
@@ -1240,6 +1305,17 @@ class PhoneLaunchSplashOverlay extends StatefulWidget {
     return pending;
   }
 
+  /// Clears static splash handoff state (for tests or after dismiss).
+  static void clearStartupTimeline() {
+    _startupHandoffPending = false;
+    _entranceStartedAt = null;
+    _lastEnterValue = 0.0;
+    _systemSplashFallbackTimer?.cancel();
+    _systemSplashFallbackTimer = null;
+    _systemSplashExited = false;
+    _systemSplashExitWaiters.clear();
+  }
+
   @override
   State<PhoneLaunchSplashOverlay> createState() =>
       _PhoneLaunchSplashOverlayState();
@@ -1247,20 +1323,28 @@ class PhoneLaunchSplashOverlay extends StatefulWidget {
 
 class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
     with TickerProviderStateMixin {
-  late final AnimationController _enterCtrl;
+  Ticker? _enterTicker;
+  Duration? _lastEnterTick;
+  double _enterValue = 0.0;
   late final AnimationController _exitCtrl;
   AnimationController? _barCtrl;
   bool _initialized = false;
+  bool _entranceStarted = false;
   bool _dismissedNotified = false;
+
+  static const int _entranceDurationMs = 750;
+  // Clamp each animation tick so cold-start JIT / shader compilation stalls
+  // can never consume the entire circle-to-squircle morph in a single frame.
+  static const int _maxFrameStepMs = 32;
 
   @override
   void initState() {
     super.initState();
-    _enterCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1100),
-      value: widget.animateEntrance ? 0.0 : 1.0,
-    );
+    if (widget.animateEntrance) {
+      _enterValue = PhoneLaunchSplashOverlay._lastEnterValue.clamp(0.0, 1.0);
+    } else {
+      _enterValue = 1.0;
+    }
     _exitCtrl = AnimationController(
       vsync: this,
       duration: EvDurations.normal,
@@ -1268,11 +1352,31 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
     )..addStatusListener((status) {
         if (status == AnimationStatus.dismissed && !_dismissedNotified) {
           _dismissedNotified = true;
+          _enterTicker?.stop();
           _barCtrl?.stop();
+          PhoneLaunchSplashOverlay.clearStartupTimeline();
           widget.onDismissed?.call();
           if (mounted) setState(() {});
         }
       });
+  }
+
+  void _onEnterTick(Duration elapsed) {
+    final prev = _lastEnterTick;
+    _lastEnterTick = elapsed;
+    if (prev == null) return;
+    final rawDeltaMs = (elapsed - prev).inMilliseconds;
+    if (rawDeltaMs <= 0) return;
+    final clampedMs = rawDeltaMs.clamp(1, _maxFrameStepMs);
+    final next = (_enterValue + clampedMs / _entranceDurationMs).clamp(0.0, 1.0);
+    if (next != _enterValue) {
+      _enterValue = next;
+      PhoneLaunchSplashOverlay._lastEnterValue = next;
+      if (mounted) setState(() {});
+    }
+    if (_enterValue >= 1.0) {
+      _enterTicker?.stop();
+    }
   }
 
   @override
@@ -1282,13 +1386,14 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
     if (!_initialized) {
       _initialized = true;
       if (disabled) {
-        _enterCtrl.value = 1.0;
+        _enterValue = 1.0;
+        PhoneLaunchSplashOverlay._lastEnterValue = 1.0;
         if (!widget.visible) {
           _exitCtrl.value = 0.0;
         }
       } else {
         if (widget.visible) {
-          _enterCtrl.forward();
+          _scheduleEntranceStart();
           _barCtrl ??= AnimationController(
             vsync: this,
             duration: const Duration(milliseconds: 1400),
@@ -1296,7 +1401,9 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
         }
       }
     } else if (disabled) {
-      _enterCtrl.value = 1.0;
+      _enterTicker?.stop();
+      _enterValue = 1.0;
+      PhoneLaunchSplashOverlay._lastEnterValue = 1.0;
       _barCtrl?.dispose();
       _barCtrl = null;
       if (!widget.visible) {
@@ -1305,15 +1412,43 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
     }
   }
 
+  void _scheduleEntranceStart() {
+    if (_entranceStarted || _enterValue >= 1.0) return;
+    _entranceStarted = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.visible || _enterValue >= 1.0) return;
+      PhoneLaunchSplashOverlay._whenSystemSplashExited(() {
+        if (!mounted || !widget.visible || _enterValue >= 1.0) return;
+        // Record the visible-splash clock only once Android's system splash
+        // view has actually been removed and Flutter's circular icon is on screen.
+        PhoneLaunchSplashOverlay._entranceStartedAt ??= DateTime.now();
+        if (PhoneMotion.isDisabled(context)) {
+          setState(() {
+            _enterValue = 1.0;
+            PhoneLaunchSplashOverlay._lastEnterValue = 1.0;
+          });
+          return;
+        }
+        _lastEnterTick = null;
+        _enterTicker ??= createTicker(_onEnterTick);
+        if (!_enterTicker!.isActive) {
+          _enterTicker!.start();
+        }
+      });
+    });
+  }
+
   @override
   void didUpdateWidget(PhoneLaunchSplashOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.visible && !widget.visible) {
       if (PhoneMotion.isDisabled(context)) {
+        _enterTicker?.stop();
         _barCtrl?.stop();
         _exitCtrl.value = 0.0;
         if (!_dismissedNotified) {
           _dismissedNotified = true;
+          PhoneLaunchSplashOverlay.clearStartupTimeline();
           widget.onDismissed?.call();
         }
       } else {
@@ -1324,7 +1459,7 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
 
   @override
   void dispose() {
-    _enterCtrl.dispose();
+    _enterTicker?.dispose();
     _exitCtrl.dispose();
     _barCtrl?.dispose();
     super.dispose();
@@ -1353,20 +1488,24 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
               child: Transform.scale(scale: scale, child: child),
             );
           },
-          child: AnimatedBuilder(
-            animation: _enterCtrl,
-            builder: (context, _) {
-              final raw = widget.animateEntrance ? _enterCtrl.value : 1.0;
-              // Morph from Android 12+ circular 160dp system splash icon on
-              // #0A0A0A into EmbyView's 116dp squircle icon + themed backdrop.
-              final morphT = EvCurves.out.transform((raw / 0.45).clamp(0.0, 1.0));
-              final bgFadeT = EvCurves.soft.transform((raw / 0.42).clamp(0.0, 1.0));
-              // Wordmark rise: 150..850ms
-              final wmRaw = ((raw - 0.14) / 0.64).clamp(0.0, 1.0);
-              final wmT = EvCurves.out.transform(wmRaw);
-              // Progress bar rise: 280..1000ms
-              final barRaw = ((raw - 0.25) / 0.68).clamp(0.0, 1.0);
-              final barT = EvCurves.out.transform(barRaw);
+          child: Builder(
+            builder: (context) {
+              final raw = widget.animateEntrance ? _enterValue : 1.0;
+              // Morph continuously from Android 12+ circular 160dp system
+              // splash icon on #0A0A0A into EmbyView's 116dp squircle icon +
+              // themed backdrop (0..450ms).
+              final morphT = Curves.easeInOutCubic.transform(
+                (raw / 0.60).clamp(0.0, 1.0),
+              );
+              final bgFadeT = Curves.easeOutCubic.transform(
+                (raw / 0.56).clamp(0.0, 1.0),
+              );
+              // Wordmark rise & fade: 150..560ms
+              final wmRaw = ((raw - 0.20) / 0.55).clamp(0.0, 1.0);
+              final wmT = Curves.easeOutCubic.transform(wmRaw);
+              // Progress bar rise & fade: 260..680ms
+              final barRaw = ((raw - 0.35) / 0.55).clamp(0.0, 1.0);
+              final barT = Curves.easeOutCubic.transform(barRaw);
 
               final clipSize = 160.0 + (116.0 - 160.0) * morphT;
               final clipRadius = 80.0 + (26.0 - 80.0) * morphT;

@@ -548,47 +548,64 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
                 wifiAsk: _pendingWifiAsk,
                 downloadBadge: baseState.downloadBadge,
               );
+        final detailReady = s.detail != null;
         return PhoneDetailPage(
           state: pageState,
           initialScrollOffset: widget.initialScrollOffset,
           onBack: widget.onBack,
-          onPlay: () => unawaited(
-            _requestPlay(
-              _logic.primaryTarget(),
-              art: s.detail?.card.art,
-            ),
-          ),
-          onRestart: () => unawaited(
-            _requestPlay(
-              _restartTarget(),
-              art: s.detail?.card.art,
-            ),
-          ),
-          onToggleFavorite: (_) => unawaited(_logic.toggleFavorite()),
-          onTogglePlayed: (_) => unawaited(_logic.togglePlayed()),
-          onStartDownload: () {
-            final target = _logic.primaryTarget();
-            unawaited(_handleDownloadTarget(target.itemId, target));
-          },
-          onDownloadingTap: widget.onOpenDownloads ??
-              () {
-                final target = _logic.primaryTarget();
-                unawaited(_handleDownloadTarget(target.itemId, target));
-              },
-          onConfirmDeleteDownload: () => unawaited(_deletePrimaryDownload()),
-          onSelectSubtitle: (opt) {
-            final sel = switch (opt.mode) {
-              PhoneDetailSubtitleMode.auto =>
-                const DetailSubtitleSelection.auto(),
-              PhoneDetailSubtitleMode.off =>
-                const DetailSubtitleSelection.off(),
-              PhoneDetailSubtitleMode.track => DetailSubtitleSelection.track(
-                streamIndex: opt.streamIndex ?? 0,
-                chipLabel: opt.chipLabel,
-              ),
-            };
-            _logic.selectSubtitle(sel);
-          },
+          onPlay: detailReady
+              ? () => unawaited(
+                    _requestPlay(
+                      _logic.primaryTarget(),
+                      art: s.detail?.card.art,
+                    ),
+                  )
+              : null,
+          onRestart: detailReady
+              ? () => unawaited(
+                    _requestPlay(
+                      _restartTarget(),
+                      art: s.detail?.card.art,
+                    ),
+                  )
+              : null,
+          onToggleFavorite: detailReady
+              ? (_) => unawaited(_logic.toggleFavorite())
+              : null,
+          onTogglePlayed: detailReady
+              ? (_) => unawaited(_logic.togglePlayed())
+              : null,
+          onStartDownload: detailReady
+              ? () {
+                  final target = _logic.primaryTarget();
+                  unawaited(_handleDownloadTarget(target.itemId, target));
+                }
+              : null,
+          onDownloadingTap: detailReady
+              ? (widget.onOpenDownloads ??
+                    () {
+                      final target = _logic.primaryTarget();
+                      unawaited(_handleDownloadTarget(target.itemId, target));
+                    })
+              : null,
+          onConfirmDeleteDownload: detailReady
+              ? () => unawaited(_deletePrimaryDownload())
+              : null,
+          onSelectSubtitle: detailReady
+              ? (opt) {
+                  final sel = switch (opt.mode) {
+                    PhoneDetailSubtitleMode.auto =>
+                      const DetailSubtitleSelection.auto(),
+                    PhoneDetailSubtitleMode.off =>
+                      const DetailSubtitleSelection.off(),
+                    PhoneDetailSubtitleMode.track => DetailSubtitleSelection.track(
+                      streamIndex: opt.streamIndex ?? 0,
+                      chipLabel: opt.chipLabel,
+                    ),
+                  };
+                  _logic.selectSubtitle(sel);
+                }
+              : null,
           onSelectSeason: (index) => unawaited(_logic.selectSeason(index)),
           onTapEpisode: _onTapEpisode,
           onDownloadEpisode: _onDownloadEpisode,
