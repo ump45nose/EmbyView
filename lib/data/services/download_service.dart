@@ -381,6 +381,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     } else {
       _phoneNetworkBlocked.remove(itemId);
     }
+    unawaited(PhoneForeground.android?.networkBlocked(itemId, blocked));
     unawaited(_syncPhonePluginPause(itemId));
   }
 
@@ -768,11 +769,25 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       }
       // Claim synchronously before awaiting the lease: the previous job may
       // otherwise stop the service between episodes while the app is hidden.
+      final hook = phoneTransferHook;
       await foreground?.begin(
         token, queued.item.id,
-        paused: phoneTransferHook?.isPaused(queued.item.id) == true,
-        onTimeout: () => setPhonePaused(queued.item.id, true),
+        paused: hook?.isPaused(queued.item.id) == true,
+        blocked: _phoneNetworkBlocked.contains(queued.item.id),
+        gate: (blocked) {
+          hook?.setForegroundBlocked(queued.item.id, blocked);
+          notifyListeners();
+        },
+        onTimeout: () async {
+          await setPhonePaused(queued.item.id, true);
+          if (identical(_cancelTokens[queued.item.id], token)) {
+            await repo.patchQueue(queued.item.id, (raw) => raw['EmbyViewDownloadPaused'] = true);
+          }
+        },
       );
+      if (foreground != null) {
+        await hook!.waitForNetwork(queued.item.id, token);
+      }
       final lease = await queued.phoneLease;
       if (lease == null || token.isCancelled || !await repo.isCurrent(lease)) return;
       await repo.inJob(lease, () async {
@@ -925,7 +940,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   /// Room for new downloads: under the storage limit when one is set, and
   /// on the device itself when the platform reports its free space.
   @override
-  Future<int?> storageHeadroomBytes() async {
+  Future<int?> storageHeadroomBytes() => _headroom(0);
+
+  Future<int?> _headroom(int retained) async {
     final reserved = _reservedBytes;
     int? headroom;
     final limitMb = _prefs.get(UserPreferences.downloadStorageLimitMb);
@@ -935,7 +952,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     }
     final free = await _deviceFreeBytes();
     if (free != null) {
-      final onDevice = free - _freeSpaceMargin - reserved;
+      final onDevice = free + retained - _freeSpaceMargin - reserved;
       headroom = headroom == null ? onDevice : min(headroom, onDevice);
     }
     debugPrint(
@@ -946,7 +963,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   }
 
   /// Why [estimatedBytes] more cannot be downloaded right now, or null.
-  Future<String?> _storageRefusal(int estimatedBytes) async {
+  Future<String?> _storageRefusal(int estimatedBytes, {int retained = 0}) async {
     final l10n = currentAppLocalizations();
     if (!await _checkStorageLimit(estimatedBytes)) {
       return l10n.downloadStorageLimitReached;
@@ -956,9 +973,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       '[DownloadService] admit ${formatBytes(estimatedBytes)}? free=$free',
     );
     if (free != null &&
-        estimatedBytes + _reservedBytes + _freeSpaceMargin > free) {
+        phoneDiskRequired(estimatedBytes, retained,
+            margin: _freeSpaceMargin, reserved: _reservedBytes) > free) {
       return l10n.downloadNotEnoughStorage(
-        formatBytes(estimatedBytes),
+        formatBytes(phoneDiskRequired(estimatedBytes, retained)),
         formatBytes(free),
       );
     }
@@ -3039,9 +3057,17 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       if (preparationCancelled()) return;
       final estimatedSize =
           phonePlan?.sizeBytes ?? estimateDownloadSizeBytes(fullItem, quality);
-      final headroom = transferHook == null
-          ? null
-          : await storageHeadroomBytes();
+      // The library quota still counts the full movie. Only physical space
+      // and its safety margin get credit for a reusable partial.
+      final previous = job?.previous;
+      final oldPath = previous?.localFilePath;
+      final raw = previous == null ? null : _offlineRepo.rowToRawData(previous);
+      final retained = foreground != null && phonePlan == null && oldPath != null &&
+              raw?[evSegmentedDownloadKey] != true &&
+              raw?[evDownloadMediaSourceKey] == _primaryMediaSourceId(fullItem)
+          ? phoneCheckpoint(File('$oldPath.partial'), expectedSize: estimatedSize)?.bytes ?? 0
+          : 0;
+      final headroom = transferHook == null ? null : await _headroom(retained);
       if (preparationCancelled()) return;
       final shortfall = headroom == null ? 0 : estimatedSize - headroom;
       if (shortfall > 0) {
@@ -3052,7 +3078,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       }
       final refusal = shortfall > 0
           ? '空间不足 · 差 ${(shortfall / 1000000000).toStringAsFixed(2)} GB'
-          : await _storageRefusal(estimatedSize);
+          : await _storageRefusal(estimatedSize, retained: retained);
       if (refusal != null) {
         await _phoneRepo?.recordJobFailure(item.id, refusal, phoneStorageShortfalls[item.id]);
         if (preparationCancelled()) return;
@@ -3083,7 +3109,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
               );
         final physicalNeeded = phoneAlreadyAssembled
             ? (phonePlan?.subtitles.sizeBytes ?? 0)
-            : estimatedSize +
+            : phoneDiskRequired(estimatedSize, retained) +
                   (phonePlan == null
                       ? 0
                       : (phonePlan.total - checkpointBytes).clamp(
@@ -3097,7 +3123,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           final message = phonePlan != null
               ? '空间不足 · 差 ${(delta / 1000000000).toStringAsFixed(2)} GB'
               : 'Not enough free space in ${downloadsDir.path}. '
-                'Needs about ${formatBytes(estimatedSize + _freeSpaceHeadroomBytes)}, '
+                'Needs about ${formatBytes(physicalNeeded + _freeSpaceHeadroomBytes)}, '
                 '${formatBytes(free)} available.';
           await _phoneRepo?.recordJobFailure(item.id, message, phoneStorageShortfalls[item.id]);
           if (preparationCancelled()) return;
@@ -3148,16 +3174,12 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           phoneAlreadyAssembled = false;
         }
         if (!phoneAlreadyAssembled && await stale.exists()) await stale.delete();
-        if (foreground != null && phonePlan == null && job?.previous?.localFilePath != null) {
-          final previous = job!.previous!;
-          final raw = _offlineRepo.rowToRawData(previous);
-          if (raw[evDownloadMediaSourceKey] == _primaryMediaSourceId(fullItem) &&
-              raw[evSegmentedDownloadKey] != true) {
-            await _phoneRepo!.mutateJob(() async {
-              adoptPhonePartial(previous.localFilePath!, savePath!, expectedSize: estimatedSize);
-              await _offlineRepo.setLocalFilePath(item.id, savePath, fileSize: 0);
-            });
-          }
+        if (retained > 0 && oldPath != null) {
+          await _phoneRepo!.mutateJob(() async {
+            if (cancelToken.isCancelled) return;
+            adoptPhonePartial(oldPath, savePath!, expectedSize: estimatedSize);
+            await _offlineRepo.setLocalFilePath(item.id, savePath, fileSize: 0);
+          });
         }
       }
       if (preparationCancelled()) return;

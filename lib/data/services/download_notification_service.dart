@@ -11,7 +11,9 @@ class DownloadNotificationService {
   static const _channelName = 'Downloads';
   static const _channelDesc = 'Shows download progress for offline media';
   static const _progressNotificationId = 1000;
-  static const _completionNotificationId = 1001;
+  // Media3 owns notification 1001 while playing on Android.
+  static int get _completionNotificationId =>
+      PlatformDetection.isAndroid && !PlatformDetection.isTvDevice ? 4406 : 1001;
   static const _remoteMessageNotificationId = 1002;
   static const _storageNotificationId = 1003;
 

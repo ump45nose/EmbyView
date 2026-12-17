@@ -1,4 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show Value;
@@ -54,7 +58,7 @@ void main() {
     final old = '${dir.path}/old', next = '${dir.path}/next';
     final draft = File('$old.partial')..writeAsBytesSync([1, 2, 3]);
     final state = File('${draft.path}.resume.json')
-      ..writeAsStringSync('{"total":8,"validator":"v1"}');
+      ..writeAsStringSync(jsonEncode({'total': 8, 'validator': '"v1"'}));
     adoptPhonePartial(old, next, expectedSize: 9);
     expect(draft.existsSync(), isTrue);
     adoptPhonePartial(old, next, expectedSize: 8);
@@ -68,7 +72,7 @@ void main() {
     addTearDown(() => server.close(force: true));
     server.listen((request) async {
       expect(request.headers.value('range'), 'bytes=3-');
-      expect(request.headers.value('if-range'), 'v1');
+      expect(request.headers.value('if-range'), '"v1"');
       request.response
         ..statusCode = 206
         ..headers.set('Content-Range', 'bytes 3-7/8')
@@ -122,4 +126,161 @@ void main() {
       expect((await repo.getItem('id'))!.parsedMetadata[key], isNull);
     },
   );
+  test(
+    'Wi-Fi and user suspension overlap without releasing the gate early',
+    () async {
+      final events = <int?>[];
+      final ack = Completer<void>();
+      var blocked = false;
+      final host = PhoneForeground((percent) async {
+        events.add(percent);
+        if (events.length == 3) await ack.future;
+      });
+      final owner = Object();
+      await host.begin(owner, 'a', gate: (v) => blocked = v);
+      expect(blocked, isFalse);
+      await host.networkBlocked('a', true);
+      expect(blocked, isTrue);
+      final resume = host.networkBlocked('a', false);
+      await Future<void>.delayed(Duration.zero);
+      expect(blocked, isTrue);
+      ack.complete();
+      await resume;
+      expect(blocked, isFalse);
+      await host.pause('a', true);
+      await host.networkBlocked('a', true);
+      await host.networkBlocked('a', false);
+      expect(blocked, isTrue);
+      expect(events.whereType<int>(), [-1, -1]);
+      await host.finish(owner);
+    },
+  );
+
+  test(
+    'denied start waits for foreground; timeout pauses the current job',
+    () async {
+      var blocked = false, timeout = false, denied = true;
+      final notices = <bool>[];
+      final host = PhoneForeground((p) async {
+        if (denied && p != null) throw StateError('start refused');
+      }, onWaiting: (v) async => notices.add(v));
+      final owner = Object();
+      await host.begin(
+        owner,
+        'ep',
+        gate: (v) => blocked = v,
+        onTimeout: () async => timeout = true,
+      );
+      expect(blocked, isTrue);
+      expect(host.waitingFor('ep'), isTrue);
+      denied = false;
+      host.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await Future<void>.delayed(Duration.zero);
+      expect(notices, [true, false]);
+      expect(blocked, isFalse);
+      await host.interrupted();
+      expect(timeout && blocked, isTrue);
+      await host.finish(owner);
+    },
+  );
+
+  test('10 GiB job with 8 GiB verified needs only 2 GiB plus margin', () async {
+    final dir = await Directory.current.createTemp('.capacity-');
+    addTearDown(() => dir.delete(recursive: true));
+    const gb = 1024 * 1024 * 1024;
+    final draft = File('${dir.path}/film.partial');
+    final file = draft.openSync(mode: FileMode.write);
+    file.truncateSync(8 * gb);
+    file.closeSync();
+    File('${draft.path}.resume.json')
+        .writeAsStringSync(jsonEncode({'total': 10 * gb, 'validator': '"a"'}));
+    final saved = phoneCheckpoint(draft, expectedSize: 10 * gb)!;
+    expect(phoneDiskRequired(10 * gb, saved.bytes, margin: 128), 2 * gb + 128);
+    expect(
+      phoneDiskRequired(10 * gb, saved.bytes, margin: 128, reserved: gb),
+      3 * gb + 128,
+    );
+    expect(phoneDiskRequired(10 * gb, 0, margin: 128), 10 * gb + 128);
+    expect(phoneCheckpoint(draft, expectedSize: 11 * gb), isNull);
+  });
+
+  for (final validator in [
+    null,
+    'W/"a"',
+    'bad',
+    '"a"',
+    'Wed, 21 Oct 2015 07:28:00 GMT',
+  ]) {
+    test(
+      'changed same-size original restarts cleanly with validator $validator',
+      () async {
+        final dir = await Directory.current.createTemp('.validator-');
+        addTearDown(() => dir.delete(recursive: true));
+        final path = '${dir.path}/movie';
+        final valid =
+            validator == '"a"' || validator?.startsWith('Wed') == true;
+        File('$path.partial').writeAsBytesSync([1, 2, 3]);
+        File(
+          '$path.partial.resume.json',
+        ).writeAsStringSync(jsonEncode({'validator': validator, 'total': 6}));
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        server.listen((r) async {
+          expect(r.headers.value('range'), valid ? 'bytes=3-' : null);
+          expect(r.headers.value('if-range'), valid ? validator : null);
+          r.response.headers.set('ETag', '"b"');
+          r.response.contentLength = 6;
+          r.response.add([9, 8, 7, 6, 5, 4]);
+          await r.response.close();
+        });
+        await LegacyDownloadEngine().downloadResumable(
+          'http://127.0.0.1:${server.port}/film',
+          path,
+          options: Options(),
+          cancelToken: CancelToken(),
+          expectedBytes: 6,
+          onReceiveProgress: (_, _) {},
+          pauseEvents: const Stream.empty(),
+          isPaused: () => false,
+          waitUntilResumed: () async {},
+        );
+        expect(File(path).readAsBytesSync(), [9, 8, 7, 6, 5, 4]);
+      },
+    );
+  }
+
+  test('full draft revalidates last byte before publishing', () async {
+    final dir = await Directory.current.createTemp('.full-');
+    addTearDown(() => dir.delete(recursive: true));
+    final old = '${dir.path}/old', next = '${dir.path}/new';
+    File('$old.partial').writeAsBytesSync([1, 2, 3]);
+    File('$old.partial.resume.json')
+        .writeAsStringSync(jsonEncode({'total': 3, 'validator': '"v1"'}));
+    adoptPhonePartial(old, next, expectedSize: 3);
+    expect(File(next).existsSync(), false);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((r) async {
+      expect(r.headers.value('range'), 'bytes=2-');
+      expect(r.headers.value('if-range'), '"v1"');
+      r.response
+        ..statusCode = 206
+        ..headers.set('Content-Range', 'bytes 2-2/3')
+        ..contentLength = 1
+        ..add([4]);
+      await r.response.close();
+    });
+    await LegacyDownloadEngine().downloadResumable(
+      'http://127.0.0.1:${server.port}/film',
+      next,
+      options: Options(),
+      cancelToken: CancelToken(),
+      expectedBytes: 3,
+      onReceiveProgress: (_, _) {},
+      pauseEvents: const Stream.empty(),
+      isPaused: () => false,
+      waitUntilResumed: () async {},
+    );
+    expect(File(next).readAsBytesSync(), [1, 2, 4]);
+  });
 }

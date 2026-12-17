@@ -31,10 +31,31 @@ class PhoneTransferHook {
   Future<void> Function()? refreshNetworkPolicy;
   final _paused = <String, Completer<void>>{};
   final _wifiBlocked = <String, Completer<void>>{};
+  final _foregroundBlocked = <String, Completer<void>>{};
+
+  void setForegroundBlocked(String id, bool blocked) {
+    if (!blocked) {
+      _foregroundBlocked.remove(id)?.complete();
+    } else if (!_foregroundBlocked.containsKey(id)) {
+      _foregroundBlocked[id] = Completer<void>();
+      _pauseEvents.add(id);
+    }
+  }
+
+  Future<void> _wait(String id, {bool network = true}) async {
+    while (true) {
+      final gate =
+          _paused[id] ??
+          _foregroundBlocked[id] ??
+          (network ? _wifiBlocked[id] : null);
+      if (gate == null) return;
+      await gate.future;
+    }
+  }
+
   final _wifiPolicy = <String, bool>{};
 
-  /// Native segments pause in place, retaining their resume data. Manual
-  /// pause remains separate from the network gate.
+  /// Network policy never clears a manual pause or a foreground hold.
   void setWifiPolicy(
     String id, {
     required bool needsWifi,
@@ -63,7 +84,9 @@ class PhoneTransferHook {
   Stream<void> pauseEventsFor(String id) =>
       _pauseEvents.stream.where((value) => value == id).map((_) {});
   bool isTransferPaused(String id) =>
-      isPaused(id) || _wifiBlocked.containsKey(id);
+      isPaused(id) ||
+      _foregroundBlocked.containsKey(id) ||
+      _wifiBlocked.containsKey(id);
   bool isPaused(String id) => _paused.containsKey(id);
   void pause(String id) {
     _paused.putIfAbsent(id, Completer<void>.new);
@@ -76,14 +99,8 @@ class PhoneTransferHook {
     unawaited(_pauseEvents.close());
   }
 
-  Future<void> waitForNetwork(String id, CancelToken token) => Future.any([
-    () async {
-      while (_paused.containsKey(id) || _wifiBlocked.containsKey(id)) {
-        await (_paused[id] ?? _wifiBlocked[id])!.future;
-      }
-    }(),
-    token.whenCancel.then<void>((e) => throw e),
-  ]);
+  Future<void> waitForNetwork(String id, CancelToken token) =>
+      Future.any([_wait(id), token.whenCancel.then<void>((e) => throw e)]);
 
   static String _container(String? value) {
     final container = value?.toLowerCase().split(',').first;
@@ -165,18 +182,10 @@ class PhoneTransferHook {
           : 'series',
       fresh: renew,
       pauseEvents: _pauseEvents.stream.where((id) => id == item.id).map((_) {}),
-      isPaused: () => isPaused(item.id) || _wifiBlocked.containsKey(item.id),
-      waitUntilResumed: () async {
-        while (_paused.containsKey(item.id) ||
-            _wifiBlocked.containsKey(item.id)) {
-          await (_paused[item.id] ?? _wifiBlocked[item.id])!.future;
-        }
-      },
-      waitUntilAssemblyAllowed: () async {
-        while (_paused.containsKey(item.id)) {
-          await _paused[item.id]!.future;
-        }
-      },
+      isPaused: () => isTransferPaused(item.id),
+      foregroundBlocked: () => _foregroundBlocked.containsKey(item.id),
+      waitUntilResumed: () => _wait(item.id),
+      waitUntilAssemblyAllowed: () => _wait(item.id, network: false),
       refreshNetworkPolicy: () async => await refreshNetworkPolicy?.call(),
     );
   }
@@ -195,6 +204,7 @@ class PhoneTransferPlan {
     required this.waitUntilResumed,
     required this.pauseEvents,
     required this.isPaused,
+    this.foregroundBlocked,
     this.waitUntilAssemblyAllowed,
     this.refreshNetworkPolicy,
   });
@@ -209,6 +219,7 @@ class PhoneTransferPlan {
   final Future<void> Function() waitUntilResumed;
   final Stream<void> pauseEvents;
   final bool Function() isPaused;
+  final bool Function()? foregroundBlocked;
   final Future<void> Function()? waitUntilAssemblyAllowed;
   final Future<void> Function()? refreshNetworkPolicy;
   int get sizeBytes => total + subtitles.sizeBytes;
@@ -240,6 +251,7 @@ class PhoneTransferPlan {
       publish: publish,
       pauseEvents: pauseEvents,
       isPaused: isPaused,
+      foregroundBlocked: foregroundBlocked,
       waitUntilResumed: () => Future.any([
         waitUntilResumed(),
         cancelToken.whenCancel.then<void>((e) => throw e),

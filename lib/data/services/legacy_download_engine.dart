@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:server_core/server_core.dart';
 
+import '../../embyview/downloads/phone_recovery.dart';
 import '../../embyview/downloads/transfer_failure.dart';
 import '../../embyview/downloads/verified_publication.dart';
 
@@ -56,15 +57,12 @@ Future<void> _downloadIsolateMain(Map<String, Object?> args) async {
     );
     final resumable = args['resume'] == true;
     final file = File(savePath);
-    var offset = resumable && file.existsSync() ? file.lengthSync() : 0;
+    final saved = resumable ? phoneCheckpoint(file) : null;
+    var offset = saved?.bytes ?? 0;
     final checkpoint = File('$savePath.resume.json');
-    if (offset > 0) {
+    if (saved != null) {
       request.headers.set('Range', 'bytes=$offset-');
-      if (checkpoint.existsSync()) {
-        final validator =
-            (jsonDecode(checkpoint.readAsStringSync()) as Map)['validator'];
-        if (validator is String) request.headers.set('If-Range', validator);
-      }
+      request.headers.set('If-Range', saved.validator);
     }
     request.headers.set('accept-encoding', 'identity');
 
@@ -86,9 +84,12 @@ Future<void> _downloadIsolateMain(Map<String, Object?> args) async {
       final start = int.tryParse(match?.group(1) ?? '');
       final end = int.tryParse(match?.group(2) ?? '');
       rangeTotal = int.tryParse(match?.group(3) ?? '');
-      final savedTotal = checkpoint.existsSync()
-          ? (jsonDecode(checkpoint.readAsStringSync()) as Map)['total']
-          : null;
+      final savedTotal = saved?.total;
+      final returned = response.headers.value(
+        saved?.validator.startsWith('"') == true ? 'etag' : 'last-modified');
+      if (saved != null && returned != null && returned != saved.validator) {
+        throw const HttpException('Resume validator mismatch');
+      }
       if (start != offset ||
           end == null ||
           rangeTotal == null ||
@@ -113,17 +114,23 @@ Future<void> _downloadIsolateMain(Map<String, Object?> args) async {
       'ct': contentType,
     });
 
+    // Invalidate old bytes before publishing a replacement validator.
+    raf = await file.open(mode: offset > 0 ? FileMode.append : FileMode.write);
+    if (offset > 0) {
+      final length = await raf.length();
+      if (length < offset) throw const HttpException('Resume draft shortened');
+      if (length > offset) await raf.truncate(offset);
+      await raf.setPosition(offset);
+    }
     if (resumable) {
-      final etag = response.headers.value('etag');
-      final validator = etag != null && !etag.startsWith('W/')
-          ? etag
-          : response.headers.value('last-modified');
+      final validator = offset > 0 ? saved!.validator :
+          phoneValidator(response.headers.value('etag')) ??
+          phoneValidator(response.headers.value('last-modified'));
       await checkpoint.writeAsString(
         jsonEncode({'validator': validator, 'total': contentLength}),
         flush: true,
       );
     }
-    raf = await file.open(mode: offset > 0 ? FileMode.append : FileMode.write);
     var received = offset;
     sendPort.send(<String, Object?>{
       't': 'p',

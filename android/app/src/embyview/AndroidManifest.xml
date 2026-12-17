@@ -1,10 +1,11 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
-        <!-- The transfer queue outlives its Activity; leave playback unchanged. -->
+        <!-- Only the phone queue starts this notification host. The upstream
+             notification and playback services keep their stopWithTask flags. -->
         <service
-            android:name="com.dexterous.flutterlocalnotifications.ForegroundService"
-            android:stopWithTask="false"
-            tools:replace="android:stopWithTask" />
+            android:name=".PhoneDownloadNotification"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"
+            android:stopWithTask="false" />
     </application>
 </manifest>

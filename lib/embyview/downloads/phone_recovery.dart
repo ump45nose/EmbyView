@@ -26,29 +26,63 @@ class PhoneRecoveryBarrier {
       });
 }
 
-/// Carry the ordinary HTTP engine's offset and If-Range validator together.
-/// The caller holds the current job lease and checks the media source.
+/// Only strong entity tags and valid HTTP dates can guard an If-Range request.
+String? phoneValidator(String? value) {
+  if (value == null) return null;
+  if (RegExp(r'^"[!#-~\x80-\xff]*"$').hasMatch(value)) return value;
+  try {
+    return HttpDate.format(HttpDate.parse(value)) == value ? value : null;
+  } on HttpException {
+    return null;
+  }
+}
+
+/// The quota counts the entire title. A validated draft only reduces the
+/// additional disk space needed alongside reservations and the safety margin.
+int phoneDiskRequired(
+  int total,
+  int retained, {
+  int margin = 0,
+  int reserved = 0,
+}) => total - retained + margin + reserved;
+
+typedef PhoneCheckpoint = ({int bytes, int total, String validator});
+
+PhoneCheckpoint? phoneCheckpoint(File draft, {int? expectedSize}) {
+  try {
+    final bytes = draft.lengthSync();
+    final record = jsonDecode(
+      File('${draft.path}.resume.json').readAsStringSync(),
+    );
+    if (record is! Map || record['validator'] is! String) return null;
+    final validator = phoneValidator(record['validator'] as String);
+    final total = record['total'];
+    if (validator == null ||
+        total is! int ||
+        bytes <= 0 ||
+        bytes > total ||
+        (expectedSize != null && total != expectedSize)) {
+      return null;
+    }
+    // Even an apparently complete draft must revalidate against the server.
+    final offset = bytes == total ? bytes - 1 : bytes;
+    return offset == 0
+        ? null
+        : (bytes: offset, total: total, validator: validator);
+  } on FileSystemException {
+    return null;
+  } on FormatException {
+    return null;
+  }
+}
+
 void adoptPhonePartial(
   String oldPath,
   String newPath, {
   required int expectedSize,
 }) {
   final draft = File('$oldPath.partial');
-  final checkpoint = File('${draft.path}.resume.json');
-  if (!draft.existsSync() || !checkpoint.existsSync()) return;
-  final bytes = draft.lengthSync();
-  if (bytes <= 0 || bytes > expectedSize) return;
-  try {
-    final record = jsonDecode(checkpoint.readAsStringSync());
-    if (record is! Map || record['total'] != expectedSize) return;
-  } on FormatException {
-    return;
-  }
-  if (bytes == expectedSize) {
-    draft.renameSync(newPath);
-    checkpoint.deleteSync();
-    return;
-  }
-  checkpoint.renameSync('$newPath.partial.resume.json');
+  if (phoneCheckpoint(draft, expectedSize: expectedSize) == null) return;
+  File('${draft.path}.resume.json').renameSync('$newPath.partial.resume.json');
   draft.renameSync('$newPath.partial');
 }

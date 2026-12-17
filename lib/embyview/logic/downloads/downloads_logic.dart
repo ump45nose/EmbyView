@@ -16,6 +16,7 @@ import '../../../data/services/remove_watched_service.dart';
 import '../../../preference/user_preferences.dart';
 import '../../contracts/media.dart';
 import '../../data/media_mapper.dart';
+import '../../downloads/phone_foreground.dart';
 import '../../downloads/phone_transfer_hook.dart';
 import '../../downloads/scoped_offline_repository.dart';
 import '../../ui/phone/network/phone_mobile_network.dart';
@@ -359,7 +360,8 @@ class DownloadsLogic extends ChangeNotifier
             ? PhoneDownloadStatus.complete
             : info?.error != null || row.downloadStatus == 3
             ? PhoneDownloadStatus.failed
-            : transfer.isPaused(row.itemId) || raw[_pausedKey] == true
+            : PhoneForeground.android?.waitingFor(row.itemId) == true ||
+              transfer.isPaused(row.itemId) || raw[_pausedKey] == true
             ? PhoneDownloadStatus.paused
             : offline
             ? PhoneDownloadStatus.paused

@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:background_downloader/background_downloader.dart' as bgd;
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:path/path.dart' as p;
 import 'package:playback_core/playback_core.dart';
 
@@ -52,11 +53,19 @@ class _SegmentCancelToken extends CancelToken {
   Future<void> Function()? waitUntilResumed;
   Future<void> Function()? refreshNetworkPolicy;
   bool Function()? isPaused;
+  bool Function()? foregroundBlocked;
 
   @override
   void cancel([Object? reason]) {
     if (reason == 'paused') {
       if (complete) return;
+      // WorkManager may reschedule an interrupted worker even if pause()
+      // never acknowledged. Retire that attempt before it can bypass a failed
+      // foreground start. Committed parts still belong to the queue.
+      if (foregroundBlocked?.call() == true) {
+        super.cancel(reason);
+        return;
+      }
       if (pauseTransfer != null) {
         unawaited(pauseTransfer!());
         return;
@@ -460,6 +469,11 @@ class SegmentedTransfer {
               ),
             ),
           );
+        } else if (event.status == bgd.TaskStatus.canceled &&
+            !cancelToken.isCancelled && Platform.isAndroid) {
+          // A network constraint can stop the worker before the connectivity
+          // stream closes the gate. Refresh the policy before resolving again.
+          fail(const SocketException('Worker interrupted'));
         } else {
           fail(
             StateError(
@@ -579,7 +593,9 @@ class SegmentedTransfer {
       }
       if (!await downloader.enqueue(task))
         throw StateError('Cannot enqueue segment');
-      if (control?.isPaused?.call() == true) unawaited(pause());
+      if (!cancelToken.isCancelled && control?.isPaused?.call() == true) {
+        control!.cancel('paused');
+      }
       await done.future;
       if (cancelToken.isCancelled) throw cancelToken.cancelError!;
     } finally {
@@ -587,6 +603,18 @@ class SegmentedTransfer {
       active = false;
       poll?.cancel();
       publicationGrace?.cancel();
+      if (Platform.isAndroid && control != null && !control.complete) {
+        // A WorkManager constraint stop can report "canceled" before our
+        // pause arrives. The fork's ordinary cancel skips paused/retrying
+        // tasks. Also retire this exact worker from WorkManager, even then.
+        await downloader.cancelTaskWithId(task.taskId).catchError((_) => false);
+        try {
+          await const MethodChannel('com.bbflight.background_downloader')
+              .invokeMethod<void>('killTaskWithId', task.taskId);
+        } catch (_) {
+          debugPrint('[EmbyView:download] worker cleanup unavailable');
+        }
+      }
       await watch?.cancel();
       _nativeCallbacks.remove(task.taskId);
       if (_nativeCallbacks.isEmpty)
@@ -613,6 +641,7 @@ class SegmentedTransfer {
     Future<void> Function()? refreshNetworkPolicy,
     Stream<void>? pauseEvents,
     bool Function()? isPaused,
+    bool Function()? foregroundBlocked,
     PublishDownloadFile? publish,
   }) async {
     void checkCancel() {
@@ -664,6 +693,7 @@ class SegmentedTransfer {
         partToken.waitUntilResumed = waitUntilResumed;
         partToken.refreshNetworkPolicy = refreshNetworkPolicy;
         partToken.isPaused = isPaused;
+        partToken.foregroundBlocked = foregroundBlocked;
         unawaited(
           cancelToken.whenCancel.then((e) => partToken.cancel(e.error)),
         );
@@ -746,6 +776,22 @@ class SegmentedTransfer {
               partToken.cancelError?.error == 'paused';
           await _removeTemp(pending);
           onProgress(start, total, bytesPerSecond: 0);
+          if (!started && error is EmbyViewFailure &&
+              error.retryable && error.httpStatus == null) {
+            // A stale "connected" snapshot can race address resolution.
+            await refreshNetworkPolicy?.call();
+            if (isPaused?.call() == true) {
+              attempt--;
+              continue;
+            }
+            if (attempt < 3) {
+              await cancellable(
+                Future<void>.delayed(const Duration(seconds: 2)),
+                cancelToken,
+              );
+              continue;
+            }
+          }
           // Known content/storage/TLS failures win over a simultaneous network
           // change. Do not disguise them as a policy pause.
           if (!connection && !policyPause) {
