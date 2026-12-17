@@ -299,19 +299,21 @@ class _PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
         lastPos != null &&
         (pos - lastPos).distance <= kDoubleTapSlop;
 
-    if (withinWindow && !widget.locked) {
+    if (withinWindow) {
       final shouldRevert = _tap1WasReversible;
       _clearPendingTap();
       if (shouldRevert) {
         widget.onRevertTap?.call();
       }
-      _handleDoubleTap(width, pos);
+      if (!widget.locked) {
+        _handleDoubleTap(width, pos);
+      }
       return;
     }
 
     _clearPendingTap();
     _lastTapPos = pos;
-    _tap1WasReversible = !widget.locked;
+    _tap1WasReversible = true;
     _doubleTapResetTimer = Timer(_doubleTapWindow, _clearPendingTap);
     widget.onTap();
   }

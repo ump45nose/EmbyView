@@ -461,10 +461,17 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   ModalRoute<dynamic>? _playerRoute;
   NavigatorState? _playerNavigator;
 
+  static const Duration _doubleTapGuardDuration = Duration(milliseconds: 260);
+
   late PlaybackSnapshot _snap;
   bool _controlsVisible = true;
   bool _controlsBeforeLastTap = true;
   bool _canRevertLastTap = false;
+  bool _controlsTapGuardActive = false;
+  Timer? _controlsTapGuardTimer;
+  bool _lockHintBeforeLastTap = false;
+  bool _lockHintTapGuardActive = false;
+  Timer? _lockHintTapGuardTimer;
   late final AnimationController _osdCtrl;
   bool _osdTarget = false;
   bool _locked = false;
@@ -675,6 +682,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
 
   @override
   void dispose() {
+    _controlsTapGuardTimer?.cancel();
+    _lockHintTapGuardTimer?.cancel();
     _osdCtrl.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _autoHideTimer?.cancel();
@@ -859,7 +868,9 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
 
   void _togglePlaybackIntent() {
     if (_sessionClosedForWifiAsk || _networkWaitingReadPending) return;
-    if (_nativeNetworkWaiting || _snap.phase == PlaybackPhase.playing) {
+    if (_nativeNetworkWaiting ||
+        _snap.phase == PlaybackPhase.playing ||
+        _snap.phase == PlaybackPhase.buffering) {
       unawaited(widget.session.pause());
     } else {
       unawaited(widget.session.resume());
@@ -2002,46 +2013,110 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     _scheduleAutoHideIfNeeded();
   }
 
+  void _armControlsTapGuard() {
+    _controlsTapGuardTimer?.cancel();
+    _controlsTapGuardActive = true;
+    _controlsTapGuardTimer = Timer(_doubleTapGuardDuration, () {
+      if (!mounted) return;
+      setState(() => _controlsTapGuardActive = false);
+    });
+  }
+
+  void _clearControlsTapGuard() {
+    _controlsTapGuardTimer?.cancel();
+    _controlsTapGuardTimer = null;
+    _controlsTapGuardActive = false;
+  }
+
+  void _armLockHintTapGuard() {
+    _lockHintTapGuardTimer?.cancel();
+    _lockHintTapGuardActive = true;
+    _lockHintTapGuardTimer = Timer(_doubleTapGuardDuration, () {
+      if (!mounted) return;
+      setState(() => _lockHintTapGuardActive = false);
+    });
+  }
+
+  void _clearLockHintTapGuard() {
+    _lockHintTapGuardTimer?.cancel();
+    _lockHintTapGuardTimer = null;
+    _lockHintTapGuardActive = false;
+  }
+
   void _handleScreenTap() {
     if (_scrubbing) return;
     if (_panel != _PhonePanelKind.none) {
       _canRevertLastTap = false;
+      _clearControlsTapGuard();
       setState(() => _panel = _PhonePanelKind.none);
       _scheduleAutoHideIfNeeded();
       return;
     }
     if (_locked) {
-      _canRevertLastTap = false;
-      setState(() => _lockHintVisible = !_lockHintVisible);
-      _lockHintTimer?.cancel();
-      if (_lockHintVisible) {
+      final wasVisible = _lockHintVisible;
+      _lockHintBeforeLastTap = wasVisible;
+      _canRevertLastTap = true;
+      if (!wasVisible) {
+        _armLockHintTapGuard();
+        _lockHintTimer?.cancel();
         _lockHintTimer = Timer(const Duration(milliseconds: 2500), () {
           if (mounted) setState(() => _lockHintVisible = false);
         });
+      } else {
+        // Keep existing _lockHintTimer running so a double-tap revert does
+        // not reset the remaining hide countdown.
+        _clearLockHintTapGuard();
       }
+      setState(() => _lockHintVisible = !wasVisible);
       return;
     }
-    _controlsBeforeLastTap = _controlsVisible;
+    final wasVisible = _controlsVisible;
+    _controlsBeforeLastTap = wasVisible;
     _canRevertLastTap = true;
-    setState(() => _controlsVisible = !_controlsVisible);
-    _scheduleAutoHideIfNeeded();
+    if (!wasVisible) {
+      _armControlsTapGuard();
+      setState(() => _controlsVisible = true);
+      _scheduleAutoHideIfNeeded();
+    } else {
+      // Keep existing _autoHideTimer running so a double-tap revert does not
+      // reset the remaining auto-hide countdown.
+      _clearControlsTapGuard();
+      setState(() => _controlsVisible = false);
+    }
   }
 
   void _revertScreenTap() {
-    if (!_canRevertLastTap || _locked || _scrubbing) return;
+    if (!_canRevertLastTap || _scrubbing) return;
     _canRevertLastTap = false;
+    if (_locked) {
+      _clearLockHintTapGuard();
+      if (_lockHintVisible != _lockHintBeforeLastTap) {
+        if (!_lockHintBeforeLastTap) {
+          _lockHintTimer?.cancel();
+          _lockHintTimer = null;
+        }
+        setState(() => _lockHintVisible = _lockHintBeforeLastTap);
+      }
+      return;
+    }
+    _clearControlsTapGuard();
     if (_controlsVisible != _controlsBeforeLastTap) {
+      if (!_controlsBeforeLastTap) {
+        _autoHideTimer?.cancel();
+        _autoHideTimer = null;
+      }
       setState(() {
         _controlsVisible = _controlsBeforeLastTap;
         _osdTarget = _controlsVisible;
         _osdCtrl.value = _controlsVisible ? 1.0 : 0.0;
       });
-      _scheduleAutoHideIfNeeded();
     }
   }
 
   void _toggleLock(bool lock) {
     _canRevertLastTap = false;
+    _clearControlsTapGuard();
+    _clearLockHintTapGuard();
     _lockHintTimer?.cancel();
     if (lock) {
       _cancelScrub(notify: false);
@@ -2822,14 +2897,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                   panelOpen: !_inPip && sidePanelOpen,
                   creditsOpen: !_inPip && showCreditsNext,
                   lookupOpen: lookupOpen,
-                  controlsVisible: !_inPip &&
-                      _controlsVisible &&
-                      !_locked &&
-                      !sidePanelOpen &&
-                      !lookupOpen &&
-                      !_mobileGateOpen &&
-                      !isFailed &&
-                      (!isBuffering || _scrubbing),
+                  controlsVisible: !_inPip && controlsWanted,
                   compactPip: _inPip,
                   interactiveWords: canTapSubtitleWords,
                   highlightedWord: lookupOpen ? learningState.selectedWord : null,
@@ -2871,7 +2939,9 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                 Positioned.fill(
                   key: const ValueKey('phone_player_controls_layer'),
                   child: IgnorePointer(
-                    ignoring: !controlsWanted || _scrubbing,
+                    ignoring: !controlsWanted ||
+                        _scrubbing ||
+                        _controlsTapGuardActive,
                     child: AnimatedBuilder(
                       animation: _osdCtrl,
                       builder: (context, child) {
@@ -2895,7 +2965,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                           logo: logo,
                           episodeMeta: episodeMeta,
                           isPlaying: _nativeNetworkWaiting ||
-                              _snap.phase == PlaybackPhase.playing,
+                              _snap.phase == PlaybackPhase.playing ||
+                              _snap.phase == PlaybackPhase.buffering,
                           position: _snap.position,
                           duration: duration,
                           bufferedUntil: _snap.bufferedUntil,
@@ -2903,7 +2974,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                             barButtons.left,
                             folded: barButtons.folded,
                             isPlaying: _nativeNetworkWaiting ||
-                                _snap.phase == PlaybackPhase.playing,
+                                _snap.phase == PlaybackPhase.playing ||
+                                _snap.phase == PlaybackPhase.buffering,
                             learningMode: _learningUiMode,
                             highlighted: _highlightedBarButton(),
                             activeIds: activeBarIds,
@@ -2915,7 +2987,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                             barButtons.right,
                             folded: const [],
                             isPlaying: _nativeNetworkWaiting ||
-                                _snap.phase == PlaybackPhase.playing,
+                                _snap.phase == PlaybackPhase.playing ||
+                                _snap.phase == PlaybackPhase.buffering,
                             learningMode: _learningUiMode,
                             highlighted: _highlightedBarButton(),
                             activeIds: activeBarIds,
@@ -2928,7 +3001,6 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                               !panelOpen &&
                               !showCreditsNext &&
                               !_locked,
-                          showNextEpisode: hasNextEpisode,
                           chapters: flowState.chapters,
                           introRange: _snap.introRange,
                           showSkipIntro: showSkipIntro,
@@ -2953,13 +3025,6 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                               widget.session.seekBy(const Duration(seconds: 10)),
                             );
                           },
-                          onNextEpisode: hasNextEpisode
-                              ? () {
-                                  _touchControls();
-                                  if (!_ensureMobilePlaybackPermitted()) return;
-                                  unawaited(_flow.playNext());
-                                }
-                              : null,
                           onSkipIntro: () => unawaited(_flow.skipIntro()),
                           onTapSeek: _handleTapSeek,
                           onScrubStart: (pos) => _barScrubSerial = _beginScrub(pos),
@@ -3032,6 +3097,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                 if (_locked && !isFailed)
                   PhonePlayerLockOverlay(
                     visible: _lockHintVisible,
+                    ignoreTap: _lockHintTapGuardActive,
                     onUnlock: () => _toggleLock(false),
                   ),
 

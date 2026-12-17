@@ -592,7 +592,6 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
     this.leftButtons = const [],
     this.rightButtons = const [],
     this.showCenterControls = true,
-    this.showNextEpisode = false,
     this.chapters = const [],
     this.introRange,
     this.showSkipIntro = false,
@@ -602,7 +601,6 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
     this.onTogglePlayPause,
     this.onSeekBack10,
     this.onSeekForward10,
-    this.onNextEpisode,
     this.onSkipIntro,
     this.onTapSeek,
     this.onScrubStart,
@@ -620,7 +618,6 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
   final List<PhonePlayerBarButtonData> leftButtons;
   final List<PhonePlayerBarButtonData> rightButtons;
   final bool showCenterControls;
-  final bool showNextEpisode;
   final List<ChapterMark> chapters;
   final TimeRange? introRange;
   final bool showSkipIntro;
@@ -630,7 +627,6 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
   final VoidCallback? onTogglePlayPause;
   final VoidCallback? onSeekBack10;
   final VoidCallback? onSeekForward10;
-  final VoidCallback? onNextEpisode;
   final VoidCallback? onSkipIntro;
   final ValueChanged<Duration>? onTapSeek;
   final ValueChanged<Duration>? onScrubStart;
@@ -648,7 +644,7 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
         '-${formatPlayerTime(remaining)} · ${formatEndClock(clockNow, remaining)}';
     final horizPad = math.max(36.0, math.max(pad.left, pad.right) + 8.0);
     final bottomPad = math.max(6.0, pad.bottom + 4.0);
-    final centerGap = showNextEpisode ? 36.0 : 48.0;
+    const centerGap = 48.0;
 
     // Split right buttons into media island (.island.side: speed/sub/audio) and
     // PiP island (.island.mac: pip) matching proto.css:3134 & proto.js:2312-2317.
@@ -683,63 +679,45 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
         ),
         // Floating left-center lock button
         PhonePlayerLockButton(onLock: onLock),
-        // Center transport controls (-10 ▶ +10 [⏭]) at top: 44% (proto.css:3309)
+        // Center transport controls (-10 ▶ +10) at top: 44% (proto.css:3309).
+        // Single-instance fade slot avoids AnimatedSwitcher duplicate-key errors
+        // on rapid popover toggles. Next-episode ⏭ lives solely in the bottom-left bar.
         Align(
           alignment: const Alignment(0, -0.12),
-          child: IgnorePointer(
-            ignoring: !showCenterControls,
-            child: AnimatedSwitcher(
-              duration: PhoneMotion.resolve(context, EvDurations.fast),
-              switchInCurve: EvCurves.soft,
-              switchOutCurve: EvCurves.soft,
-              child: showCenterControls
-                  ? Row(
-                      key: const Key('phone_player_center_controls'),
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _CenterCircleButton(
-                          key: const Key('phone_player_back10'),
-                          icon: EvIcons.back10,
-                          label: '后退 10 秒',
-                          size: 56,
-                          iconSize: 26,
-                          onTap: onSeekBack10,
-                        ),
-                        SizedBox(width: centerGap),
-                        _CenterCircleButton(
-                          key: const Key('phone_player_play_pause'),
-                          icon: isPlaying ? EvIcons.pause : EvIcons.play,
-                          label: isPlaying ? '暂停' : '播放',
-                          size: 72,
-                          iconSize: 32,
-                          morphTrigger: isPlaying,
-                          onTap: onTogglePlayPause,
-                        ),
-                        SizedBox(width: centerGap),
-                        _CenterCircleButton(
-                          key: const Key('phone_player_fwd10'),
-                          icon: EvIcons.fwd10,
-                          label: '前进 10 秒',
-                          size: 56,
-                          iconSize: 26,
-                          onTap: onSeekForward10,
-                        ),
-                        if (showNextEpisode) ...[
-                          SizedBox(width: centerGap),
-                          _CenterCircleButton(
-                            key: const Key('phone_player_center_next_episode'),
-                            icon: EvIcons.next,
-                            label: '下一集',
-                            size: 56,
-                            iconSize: 26,
-                            onTap: onNextEpisode,
-                          ),
-                        ],
-                      ],
-                    )
-                  : const SizedBox.shrink(
-                      key: ValueKey('phone_player_center_hidden'),
-                    ),
+          child: _CenterControlsFadeSlot(
+            visible: showCenterControls,
+            child: Row(
+              key: const Key('phone_player_center_controls'),
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _CenterCircleButton(
+                  key: const Key('phone_player_back10'),
+                  icon: EvIcons.back10,
+                  label: '后退 10 秒',
+                  size: 56,
+                  iconSize: 26,
+                  onTap: onSeekBack10,
+                ),
+                const SizedBox(width: centerGap),
+                _CenterCircleButton(
+                  key: const Key('phone_player_play_pause'),
+                  icon: isPlaying ? EvIcons.pause : EvIcons.play,
+                  label: isPlaying ? '暂停' : '播放',
+                  size: 72,
+                  iconSize: 32,
+                  morphTrigger: isPlaying,
+                  onTap: onTogglePlayPause,
+                ),
+                const SizedBox(width: centerGap),
+                _CenterCircleButton(
+                  key: const Key('phone_player_fwd10'),
+                  icon: EvIcons.fwd10,
+                  label: '前进 10 秒',
+                  size: 56,
+                  iconSize: 26,
+                  onTap: onSeekForward10,
+                ),
+              ],
             ),
           ),
         ),
@@ -926,6 +904,75 @@ class _OsdSlideIn extends StatelessWidget {
       builder: (_, t, c) => Transform.translate(
         offset: Offset(0, dy * t),
         child: c,
+      ),
+    );
+  }
+}
+
+class _CenterControlsFadeSlot extends StatefulWidget {
+  const _CenterControlsFadeSlot({
+    required this.visible,
+    required this.child,
+  });
+
+  final bool visible;
+  final Widget child;
+
+  @override
+  State<_CenterControlsFadeSlot> createState() =>
+      _CenterControlsFadeSlotState();
+}
+
+class _CenterControlsFadeSlotState extends State<_CenterControlsFadeSlot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: EvDurations.fast,
+      value: widget.visible ? 1.0 : 0.0,
+    );
+  }
+
+  @override
+  void didUpdateWidget(_CenterControlsFadeSlot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.visible != widget.visible) {
+      if (PhoneMotion.isDisabled(context)) {
+        _ctrl.value = widget.visible ? 1.0 : 0.0;
+      } else if (widget.visible) {
+        _ctrl.forward();
+      } else {
+        _ctrl.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: !widget.visible,
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        child: widget.child,
+        builder: (_, child) {
+          if (!widget.visible && _ctrl.isDismissed) {
+            return const SizedBox.shrink(
+              key: ValueKey('phone_player_center_hidden'),
+            );
+          }
+          final opacity = EvCurves.soft.transform(_ctrl.value).clamp(0.0, 1.0);
+          return Opacity(opacity: opacity, child: child);
+        },
       ),
     );
   }
@@ -2158,10 +2205,12 @@ class PhonePlayerLockOverlay extends StatelessWidget {
     super.key,
     required this.visible,
     required this.onUnlock,
+    this.ignoreTap = false,
   });
 
   final bool visible;
   final VoidCallback onUnlock;
+  final bool ignoreTap;
 
   @override
   Widget build(BuildContext context) {
@@ -2171,25 +2220,28 @@ class PhonePlayerLockOverlay extends StatelessWidget {
       left: leftPad,
       top: 0,
       bottom: 0,
-      child: Center(
-        child: Semantics(
-          button: true,
-          label: '解锁',
-          child: GestureDetector(
-            key: const Key('phone_player_unlock'),
-            behavior: HitTestBehavior.opaque,
-            onTap: onUnlock,
-            child: const PhonePlayerGlass(
-              width: 48,
-              height: 48,
-              borderRadius: 24,
-              color: Color.fromRGBO(28, 28, 33, 0.68),
-              child: Center(
-                child: EvIcon(
-                  EvIcons.lock,
-                  size: 22,
-                  color: Color(0xFFFFFFFF),
-                  forcePaper: false,
+      child: IgnorePointer(
+        ignoring: ignoreTap,
+        child: Center(
+          child: Semantics(
+            button: true,
+            label: '解锁',
+            child: GestureDetector(
+              key: const Key('phone_player_unlock'),
+              behavior: HitTestBehavior.opaque,
+              onTap: onUnlock,
+              child: const PhonePlayerGlass(
+                width: 48,
+                height: 48,
+                borderRadius: 24,
+                color: Color.fromRGBO(28, 28, 33, 0.68),
+                child: Center(
+                  child: EvIcon(
+                    EvIcons.lock,
+                    size: 22,
+                    color: Color(0xFFFFFFFF),
+                    forcePaper: false,
+                  ),
                 ),
               ),
             ),
