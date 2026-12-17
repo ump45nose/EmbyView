@@ -538,7 +538,7 @@ class PhoneAppearanceSettingsPage extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '番剧、剧集两排的顺序',
+                  '剧集、番剧两排的顺序',
                   style: PhoneText.body(theme, size: 17, weight: FontWeight.w600),
                 ),
                 const SizedBox(height: 4),

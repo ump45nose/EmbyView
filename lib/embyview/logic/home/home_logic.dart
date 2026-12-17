@@ -73,7 +73,7 @@ final class HomeLogic extends ChangeNotifier {
       emptyLibraries: services.data == null,
       seriesSort: prefs.seriesSort,
       account: services.accounts.snapshot,
-      zones: cached?.zones ?? const [],
+      zones: cached?.zones ?? services.data?.cachedZones() ?? const [],
     );
     _accounts = services.accounts.changes.listen((account) {
       _emit(state.copyWith(account: account));

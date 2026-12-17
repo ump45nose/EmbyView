@@ -324,7 +324,7 @@ class SubtitleAudioReader {
           checkCancelled();
           if (!reading.preempted) {
             throw EmbyViewFailure(
-              error.code == 'audioHttp' && error.details is int ? '独立音频读取失败（HTTP ${error.details}）。' : '独立音频读取失败。',
+              '读取音频失败，请稍后重试。',
               code: error.code,
               httpStatus: error.code == 'audioHttp' && error.details is int ? error.details as int : null,
               retryable: true,

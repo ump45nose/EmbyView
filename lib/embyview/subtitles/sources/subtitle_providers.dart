@@ -91,7 +91,7 @@ extension on SubtitleSearchScope {
     final status = data['status'];
     if (status == 20900 || (action == 'search' && status == 101)) return const [];
     if (status == 20001) {
-      throw const EmbyViewFailure('ASSRT_TOKEN 无效或已过期', code: 'invalid_credentials');
+      throw const EmbyViewFailure('射手网密钥无效或已过期，请到设置里重新填写', code: 'invalid_credentials');
     }
     if (status == 30001 || status == 30002) {
       throw const EmbyViewFailure('射手网请求过于频繁，请稍后重试', code: 'rate_limited', retryable: true);

@@ -415,9 +415,9 @@ PhoneHomeState mapPhoneHomeState({
     );
   }
 
-  addShelf(home.anime, 'anime', '番剧 · 新加入', EvIcons.navAnime);
   addShelf(home.recentMovies, 'movie', '电影 · 新加入', EvIcons.navMovie);
   addShelf(home.series, 'tv', '剧集 · 新加入', EvIcons.navTv);
+  addShelf(home.anime, 'anime', '番剧 · 新加入', EvIcons.navAnime);
   addShelf(home.documentaries, 'doc', '纪录片 · 新加入', EvIcons.navDoc);
   addShelf(home.collections, 'box', '合集', EvIcons.navBox);
 

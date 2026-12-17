@@ -1299,6 +1299,45 @@ abstract interface class BrowseCacheInvalidator {
   void invalidateBrowseCache();
 }
 
+/// Additive capability: data facades that persist navigation zone tiles per
+/// server + user implement this interface so shells can render full navigation
+/// immediately on cold start before network refresh completes.
+abstract interface class ZoneCacheSource {
+  List<ZoneTile>? cachedZones();
+}
+
+extension EmbyViewZoneCache on EmbyViewData {
+  List<ZoneTile>? cachedZones() {
+    final source = this;
+    if (source is ZoneCacheSource) {
+      return (source as ZoneCacheSource).cachedZones();
+    }
+    return null;
+  }
+}
+
+/// Compares two [ZoneTile] lists on navigation-relevant fields (order and
+/// metadata, excluding artwork/representative cards loaded lazily).
+bool zoneTileListNavEquals(List<ZoneTile> a, List<ZoneTile> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    final x = a[i], y = b[i];
+    if (x.id != y.id ||
+        x.name != y.name ||
+        x.iconKey != y.iconKey ||
+        x.colorSlot != y.colorSlot ||
+        x.kind != y.kind ||
+        x.total != y.total ||
+        x.unit != y.unit ||
+        x.episodeTotal != y.episodeTotal ||
+        x.supportsTechnologyFilters != y.supportsTechnologyFilters) {
+      return false;
+    }
+  }
+  return true;
+}
+
 abstract interface class WallListing {
   WallInfo get info;
   Future<Page<MediaCard>> page({required int offset, required int limit});

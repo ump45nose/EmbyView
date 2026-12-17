@@ -482,7 +482,7 @@ PhoneDownloadsState mapPhoneDownloadsState({
                 ? 'E${pending.episodeNumber} '
                 : '';
         final pendingText =
-            '${code}看到 ${formatPlaybackPosition(pending.position)} · 待回写';
+            '${code}看到 ${formatPlaybackPosition(pending.position)} · 待同步';
         subtitle = notice != null ? '$pendingText\n$notice' : pendingText;
       } else {
         final base = '${group.episodeCount} 集 · ${formatDownloadBytes(group.bytes)}';
@@ -524,7 +524,7 @@ PhoneDownloadsState mapPhoneDownloadsState({
       final notice = first.subtitleNotice?.trim() ?? '';
       final String subtitle;
       if (offline && first.pendingSync) {
-        final pendingText = '看到 ${formatPlaybackPosition(first.position)} · 待回写';
+        final pendingText = '看到 ${formatPlaybackPosition(first.position)} · 待同步';
         subtitle = notice.isNotEmpty ? '$pendingText\n$notice' : pendingText;
       } else {
         final subs = formatSubtitleLanguages(first.subtitleLanguages);
@@ -606,7 +606,7 @@ List<PhoneDownloadedEpisodeItem> mapPhoneDownloadedEpisodes({
           final notice = ep.subtitleNotice?.trim() ?? '';
           if (offline && ep.pendingSync) {
             final pendingText =
-                '看到 ${formatPlaybackPosition(ep.position)} · 待回写';
+                '看到 ${formatPlaybackPosition(ep.position)} · 待同步';
             return notice.isNotEmpty ? '$pendingText\n$notice' : pendingText;
           }
           final size = formatDownloadBytes(ep.bytes);

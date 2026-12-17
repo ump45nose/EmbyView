@@ -553,8 +553,8 @@ class _PhoneSubtitleSourcesSettingsPageState
     final theme = EvTheme.of(context);
     const sources = [
       (SubtitleSource.xunlei, '迅雷字幕', '无需密钥'),
-      (SubtitleSource.assrt, '射手网 assrt', '需要 ASSRT Token'),
-      (SubtitleSource.openSubtitles, 'OpenSubtitles', '需要 API Key'),
+      (SubtitleSource.assrt, '射手网 assrt', '需要射手网密钥'),
+      (SubtitleSource.openSubtitles, 'OpenSubtitles', '需要密钥'),
       (SubtitleSource.anime, '动画字幕组', '北宇治、SweetSub、Jimaku、Kitsunekko'),
     ];
     return _SettingsSubpageScaffold(
@@ -608,7 +608,7 @@ class _PhoneSubtitleSourcesSettingsPageState
           children: [
             _SecretEditorBlock(
               keyPrefix: 'ev_phone_secret_assrt',
-              title: '射手网 ASSRT Token',
+              title: '射手网密钥',
               configured: widget.assrtConfigured,
               loading: widget.loadingSecrets,
               busy: widget.busy,
@@ -826,7 +826,7 @@ class _PhoneAiSettingsPageState extends State<PhoneAiSettingsPage> {
               children: [
                 _PhoneSettingsField(
                   key: const Key('ev_phone_ai_url_input'),
-                  label: '接口地址（OpenAI 兼容）',
+                  label: '服务地址（OpenAI 兼容）',
                   controller: _urlCtrl,
                   hintText: defaultTranslationBaseUrl,
                   keyboardType: TextInputType.url,

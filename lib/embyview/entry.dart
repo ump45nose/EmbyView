@@ -15,6 +15,7 @@ import 'package:go_router/go_router.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
 import 'package:server_emby/server_emby.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../auth/repositories/auth_repository.dart';
@@ -1131,8 +1132,23 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
     final data = services.data;
     if (data == null) return;
     final token = ++_zonesToken;
-    try { final loaded = await data.zones(); if (mounted && token == _zonesToken && (loaded.isNotEmpty || force)) _shell.setZones(loaded); }
-    catch (_) { if (mounted && token == _zonesToken && force) _shell.setZones(const []); }
+    final cached = data.cachedZones();
+    final hasCached = cached != null && cached.isNotEmpty;
+    if (hasCached && !zoneTileListNavEquals(_shell.zones, cached)) {
+      _shell.setZones(cached);
+    }
+    try {
+      final loaded = await data.zones();
+      if (mounted && token == _zonesToken && (loaded.isNotEmpty || force)) {
+        if (!zoneTileListNavEquals(_shell.zones, loaded)) {
+          _shell.setZones(loaded);
+        }
+      }
+    } catch (_) {
+      if (mounted && token == _zonesToken && force && !hasCached) {
+        _shell.setZones(const []);
+      }
+    }
   }
 
   void _scheduleImmersionRebind(EmbyViewServices services) {
@@ -2078,8 +2094,8 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
     );
   }
 
-  Widget _buildStageFourFrame(BuildContext context, _S4Entry entry) {
-    final page = switch (entry) {
+  Widget _buildStageFourPage(_S4Entry entry) {
+    return switch (entry) {
       _S4Detail(:final id, :final itemId, :final openVersionPopover) => EvDetailPage(
         key: ValueKey('s4_detail_${id}_$itemId'), itemId: itemId,
         openVersionPopoverOnMount: openVersionPopover,
@@ -2116,6 +2132,44 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
         onOpenSettings: () => _openSettings(section: EvSettingsSection.downloads),
       ),
     };
+  }
+
+  Widget _buildStageFourPageLayer(_S4Entry entry, {required bool active}) {
+    return KeyedSubtree(
+      key: ValueKey('s4_page_layer_${entry.id}'),
+      child: Offstage(
+        offstage: !active,
+        child: TickerMode(
+          enabled: active,
+          child: ExcludeFocus(
+            excluding: !active,
+            child: _buildStageFourPage(entry),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStageFourPages(_S4Entry top) {
+    _S4Wall? keptWall;
+    for (var i = _s4Stack.length - 2; i >= 0; i--) {
+      final candidate = _s4Stack[i].entry;
+      if (candidate is _S4Wall) {
+        keptWall = candidate;
+        break;
+      }
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (keptWall != null) _buildStageFourPageLayer(keptWall, active: false),
+        _buildStageFourPageLayer(top, active: true),
+      ],
+    );
+  }
+
+  Widget _buildStageFourFrame(BuildContext context, _S4Entry entry) {
+    final page = _buildStageFourPages(entry);
     return Builder(builder: (context) {
       final theme = EvTheme.of(context);
       return FocusScope(
@@ -2382,7 +2436,9 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
   final dependencies = GetIt.instance;
   final sessions = dependencies<SessionRepository>();
   late final EmbyViewEntry entry;
+  final sharedPrefs = await SharedPreferences.getInstance();
   final preferences = await MachinePreferences.open(
+    store: sharedPrefs,
     loadDefaultZones: () async {
       final data = entry.services.data;
       if (data is! EmbyMediaData) {
@@ -2464,7 +2520,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
           client.userId != sessions.activeUserId ||
           client.accessToken?.isNotEmpty != true ||
           account.current?.id != profileId) {
-        throw const EmbyViewFailure('Emby 用户已变更，请重新打开。', retryable: true);
+        throw const EmbyViewFailure('账号已切换，请重新打开。', retryable: true);
       }
       final manager = dependencies<PlaybackManager>();
       final EmbyViewNativePlayback native = isWindows
@@ -2477,6 +2533,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         serverId: sessions.activeServerId,
         activeServerId: () => sessions.activeServerId,
         zonePreferences: () => preferences.current.zones,
+        indexStorage: sharedPrefs,
       );
       final ImmersionPlayback immersion = (isWindows || useAndroidRuntime) ? MediaKitImmersionPlayback(
         preferences: preferences,

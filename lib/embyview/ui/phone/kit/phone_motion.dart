@@ -94,6 +94,7 @@ class PhonePageTransition extends StatefulWidget {
     required this.child,
     this.waitForReady = false,
     this.readyTimeout = const Duration(milliseconds: 300),
+    this.preservedLayers = const {},
   });
 
   final Key routeKey;
@@ -101,6 +102,12 @@ class PhonePageTransition extends StatefulWidget {
   final Widget child;
   final bool waitForReady;
   final Duration readyTimeout;
+
+  /// Layers to keep mounted offstage (with [Offstage] + [TickerMode] disabled +
+  /// [ExcludeFocus]) whenever their key is neither the active [routeKey] nor
+  /// the animating outgoing route. Callers should attach a stable [GlobalKey]
+  /// to the preserved view so Flutter reparents its state without remounting.
+  final Map<Key, Widget> preservedLayers;
 
   /// Computes the `(bottomOpacity, topOpacity)` pair for a given [direction]
   /// and normalized animation progress [t] in `[0, 1]`.
@@ -329,13 +336,34 @@ class _PhonePageTransitionState extends State<PhonePageTransition>
             ),
           );
 
+    final offstagePreserved = <Widget>[
+      for (final entry in widget.preservedLayers.entries)
+        if (entry.key != widget.routeKey && entry.key != _outgoingKey)
+          KeyedSubtree(
+            key: ValueKey(('phone_preserved', entry.key)),
+            child: Offstage(
+              offstage: true,
+              child: TickerMode(
+                enabled: false,
+                child: ExcludeFocus(
+                  excluding: true,
+                  child: entry.value,
+                ),
+              ),
+            ),
+          ),
+    ];
+
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, _) {
         if (outgoingLayer == null) {
           // Keep the same Stack parent so incoming never unmounts/remounts
           // when the transition completes and clears _outgoing.
-          return Stack(fit: StackFit.expand, children: [incoming]);
+          return Stack(
+            fit: StackFit.expand,
+            children: [...offstagePreserved, incoming],
+          );
         }
         final t = _controller.value;
         // Block taps on the incoming route while waiting for readiness or
@@ -350,8 +378,8 @@ class _PhonePageTransitionState extends State<PhonePageTransition>
         return Stack(
           fit: StackFit.expand,
           children: _activeDirection == PhoneRouteDirection.pop
-              ? [incomingAnim, outgoingAnim]
-              : [outgoingAnim, incomingAnim],
+              ? [...offstagePreserved, incomingAnim, outgoingAnim]
+              : [...offstagePreserved, outgoingAnim, incomingAnim],
         );
       },
     );

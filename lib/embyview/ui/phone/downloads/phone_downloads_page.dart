@@ -983,7 +983,7 @@ class _OfflineBanner extends StatelessWidget {
           Expanded(
             child: Text(
               pendingSyncCount > 0
-                  ? '$pendingSyncCount 条进度待回写 Emby，联网后自动同步'
+                  ? '$pendingSyncCount 条观看进度待同步，联网后自动同步到 Emby'
                   : '离线 · 只能看已下载',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,

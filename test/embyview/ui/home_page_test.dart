@@ -807,8 +807,8 @@ void main() {
           Key('ev_home_section_continue'),
           Key('ev_home_section_featured_wall'),
           Key('ev_home_section_recent'),
-          Key('ev_home_section_anime'),
           Key('ev_home_section_series'),
+          Key('ev_home_section_anime'),
           Key('ev_home_section_collections'),
           Key('ev_home_section_docs'),
         ];

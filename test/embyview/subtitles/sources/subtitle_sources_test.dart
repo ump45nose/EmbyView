@@ -337,7 +337,7 @@ void main() {
       enabledSources: {SubtitleSource.assrt},
     )).singleWhere((g) => g.source == SubtitleSource.assrt);
     expect(authErr.failure?.code, 'invalid_credentials');
-    expect(authErr.failure?.reason, contains('ASSRT_TOKEN'));
+    expect(authErr.failure?.reason, contains('射手网密钥无效或已过期'));
 
     final rateErr = (await scope.search(
       const SubtitleQuery(title: 'rate-limit'),

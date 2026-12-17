@@ -531,7 +531,7 @@ void main() {
       await tester.tap(find.byKey(const Key('ev_ai_translation_test_btn')));
       await tester.pumpAndSettle();
       expect(find.text('密钥无效'), findsOneWidget);
-      expect(find.textContaining('401'), findsOneWidget);
+      expect(find.textContaining('不对，请重新填写'), findsOneWidget);
 
       // 5. 连不上（SocketException / 超时）
       handler = (_) async => throw const SocketException('unreachable');

@@ -174,10 +174,17 @@ final class ShellLogic extends ChangeNotifier {
     this.onNavigate,
     this.onProfileSelected,
   }) : _services = services {
+    final bound =
+        services.signedIn &&
+        services.accounts.snapshot.sessionId == services.sessionId;
+    final initialZones = bound
+        ? (services.data?.cachedZones() ?? const <ZoneTile>[])
+        : const <ZoneTile>[];
     _state = ShellState(
       account: services.accounts.snapshot,
       preferences: services.preferences.current,
       route: routeFor(services),
+      zones: initialZones,
       vocabCount: services.learning?.vocab.length ?? 0,
     );
     _subs.addAll([
@@ -276,13 +283,20 @@ final class ShellLogic extends ChangeNotifier {
     final data = _services.data;
     if (!_bindingValid || data == null) return;
     final token = ++_zoneToken;
+    final cached = data.cachedZones();
+    final hasCached = cached != null && cached.isNotEmpty;
+    if (hasCached && !zoneTileListNavEquals(state.zones, cached)) {
+      _emit(state.copyWith(zones: cached));
+    }
     try {
       final zones = await data.zones();
       if (_bindingValid && token == _zoneToken && (zones.isNotEmpty || force)) {
-        _emit(state.copyWith(zones: zones));
+        if (!zoneTileListNavEquals(state.zones, zones)) {
+          _emit(state.copyWith(zones: zones));
+        }
       }
     } catch (_) {
-      if (_bindingValid && token == _zoneToken && force) {
+      if (_bindingValid && token == _zoneToken && force && !hasCached) {
         _emit(state.copyWith(zones: const []));
       }
     }

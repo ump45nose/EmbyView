@@ -169,7 +169,7 @@ PhoneLoginState mapPhoneLoginState({
     selectedUserId: effectiveSelectedId,
     manualUserMode: manualUserMode || users.isEmpty,
     authError: authFailure?.kind == EvAuthFailureKind.invalidCredentials
-        ? '密码不对 · ${authFailure?.httpStatus ?? 401}'
+        ? '密码不对'
         : authError,
     busy: busy,
   );
