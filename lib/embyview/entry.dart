@@ -1848,6 +1848,8 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
       onBackKeyDownDismiss: _dismissTopOverlay,
       shouldIgnoreBackKey: () =>
           _shell.screensaverActive || EvMenuChannel.instance.isRecordingShortcut,
+      onBackKeyTrace: (event, details) =>
+          EvDiagnosticsLog.instance.record('back_key', event, details: details),
       onPrevZone: _handlePrevZone,
       onNextZone: _handleNextZone,
       onLeftEdge: _handleLeftEdge,
