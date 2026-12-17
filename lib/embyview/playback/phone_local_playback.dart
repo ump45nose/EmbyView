@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:playback_core/playback_core.dart';
 import 'package:playback_emby/playback_emby.dart';
-import 'package:server_core/server_core.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../data/database/offline_database.dart';
 import '../../data/services/offline_playback_tracker.dart';
@@ -11,7 +11,8 @@ import '../downloads/scoped_offline_repository.dart';
 
 /// Resolves the same downloaded row used by the phone downloads page.
 class PhoneLocalPlayback {
-  PhoneLocalPlayback(this.repository, {this.onStopped});
+  PhoneLocalPlayback(this.repository, {this.onStopped, this.isOnline});
+  final bool Function()? isOnline;
   final Future<void> Function()? onStopped;
   bool _localStopped = false;
 
@@ -108,11 +109,9 @@ class PhoneLocalStreamResolver extends EmbyMediaStreamResolver {
   }
 }
 
-/// No network play session is created for local media. The manager still
-/// drives its normal session lifecycle; local progress is written on its
-/// periodic report and final stop, then SyncService pushes it on reconnect.
+/// 下载片保留本机进度，联网时同时走普通播放的上报链路。
 class PhoneLocalPlayerService extends EmbyPlaySessionService {
-  PhoneLocalPlayerService(MediaServerClient client, this.local) : super(client);
+  PhoneLocalPlayerService(super.client, this.local);
   final PhoneLocalPlayback local;
   Future<void> _writes = Future.value();
 
@@ -136,6 +135,40 @@ class PhoneLocalPlayerService extends EmbyPlaySessionService {
     return task;
   }
 
+  // 本地文件不请求 PlaybackInfo。Emby 仍要求开始、进度、停止使用
+  // 同一播放编号。按解析结果隔离，上一集迟到的停止不能结束下一集。
+  final _localReports = Expando<StreamResolutionResult>();
+
+  Future<bool> _report(
+    dynamic item,
+    StreamResolutionResult resolution,
+    Future<void> Function(StreamResolutionResult) send,
+  ) async {
+    if (!resolution.isLocalMedia) {
+      await send(resolution);
+      return true;
+    }
+    if (local.isOnline?.call() != true) return true;
+    final saved = (item as Map)['EmbyViewDownloadMediaSource'] as String?;
+    final source = _localReports[resolution] ??= StreamResolutionResult(
+      streamUrl: resolution.streamUrl,
+      mediaSourceId: saved == null || saved.isEmpty
+          ? resolution.mediaSourceId
+          : saved,
+      playSessionId:
+          resolution.playSessionId ?? const Uuid().v4().replaceAll('-', ''),
+      playMethod: StreamPlayMethod.directPlay,
+      isLocalMedia: true,
+    );
+    try {
+      await send(source);
+      return true;
+    } catch (_) {
+      // 保留本机待同步记录，等下次联网或恢复应用时再补报。
+      return false;
+    }
+  }
+
   @override
   Future<void> onPlaybackStart(
     dynamic item,
@@ -143,17 +176,17 @@ class PhoneLocalPlayerService extends EmbyPlaySessionService {
     int? positionTicks,
     int? audioStreamIndex,
     int? subtitleStreamIndex,
-  }) async {
-    if (!resolution.isLocalMedia) {
-      await super.onPlaybackStart(
-        item,
-        resolution,
-        positionTicks: positionTicks,
-        audioStreamIndex: audioStreamIndex,
-        subtitleStreamIndex: subtitleStreamIndex,
-      );
-    }
-  }
+  }) => _report(
+    item,
+    resolution,
+    (source) => super.onPlaybackStart(
+      item,
+      source,
+      positionTicks: positionTicks,
+      audioStreamIndex: audioStreamIndex,
+      subtitleStreamIndex: subtitleStreamIndex,
+    ),
+  );
 
   @override
   Future<void> onPlaybackProgress(
@@ -165,18 +198,23 @@ class PhoneLocalPlayerService extends EmbyPlaySessionService {
     int? subtitleStreamIndex,
     int? volumeLevel,
     bool? isMuted,
-  }) => resolution.isLocalMedia
-      ? _record(item, position)
-      : super.onPlaybackProgress(
-          item,
-          resolution,
-          position,
-          isPaused: isPaused,
-          audioStreamIndex: audioStreamIndex,
-          subtitleStreamIndex: subtitleStreamIndex,
-          volumeLevel: volumeLevel,
-          isMuted: isMuted,
-        );
+  }) async {
+    if (resolution.isLocalMedia) await _record(item, position);
+    await _report(
+      item,
+      resolution,
+      (source) => super.onPlaybackProgress(
+        item,
+        source,
+        position,
+        isPaused: isPaused,
+        audioStreamIndex: audioStreamIndex,
+        subtitleStreamIndex: subtitleStreamIndex,
+        volumeLevel: volumeLevel,
+        isMuted: isMuted,
+      ),
+    );
+  }
 
   @override
   Future<void> onPlaybackStop(
@@ -184,12 +222,18 @@ class PhoneLocalPlayerService extends EmbyPlaySessionService {
     StreamResolutionResult resolution,
     Duration position, {
     bool releaseLiveStream = true,
-  }) => resolution.isLocalMedia
-      ? _record(item, position).then((_) => local.notifyStopped())
-      : super.onPlaybackStop(
-          item,
-          resolution,
-          position,
-          releaseLiveStream: releaseLiveStream,
-        );
+  }) async {
+    if (resolution.isLocalMedia) await _record(item, position);
+    final reported = await _report(
+      item,
+      resolution,
+      (source) => super.onPlaybackStop(
+        item,
+        source,
+        position,
+        releaseLiveStream: releaseLiveStream,
+      ),
+    );
+    if (resolution.isLocalMedia && reported) await local.notifyStopped();
+  }
 }

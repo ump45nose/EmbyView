@@ -2540,7 +2540,11 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
           other: preferences.current.anime4kForOther,
         ),
         isAnimeItem: data.isAnimePlaybackItem,
-        phoneLocalPlayback: phoneRepo == null ? null : PhoneLocalPlayback(phoneRepo, onStopped: () async { await downloads?.localPlaybackStopped(); }),
+        phoneLocalPlayback: phoneRepo == null ? null : PhoneLocalPlayback(
+          phoneRepo,
+          isOnline: () => downloads?.offline == false,
+          onStopped: () async { await downloads?.localPlaybackStopped(); },
+        ),
       );
       final subtitles = subtitleRuntime.bind(
         profileId,
