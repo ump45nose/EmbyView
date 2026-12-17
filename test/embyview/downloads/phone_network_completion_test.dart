@@ -569,7 +569,8 @@ void main() {
         expect((await repo.getItem(task.taskId))!.localFilePath, file.path);
       }
       await service.recoverPhoneSegmentTasks();
-      await pumpEvents();
+      // Recovery finishes metadata writes asynchronously, without an active download.
+      await notifications.finished.future.timeout(const Duration(seconds: 3));
       expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
       expect(await File('${root.path}/1.mkv').length(), 4);
       expect(await File('${root.path}/2.mkv').length(), 4);

@@ -548,3 +548,36 @@ int? _parseSeasonNumber(String? seasonId) {
   final value = match == null ? null : int.tryParse(match.group(1)!);
   return value != null && value > 0 ? value : null;
 }
+
+/// Concise source label for in-player version menus: `'115'` or `'本地'`.
+String playerVersionOriginLabel(MediaVersion version) =>
+    version.origin == MediaOrigin.direct115 ? '115' : '本地';
+
+String _normalizePlayerVersionCodec(String? raw) {
+  final codec = raw?.trim().toUpperCase() ?? '';
+  if (codec.isEmpty) return '';
+  return switch (codec) {
+    'H265' || 'HEVC' => 'HEVC',
+    'H264' || 'AVC' => 'H.264',
+    _ => codec,
+  };
+}
+
+/// Joins quality (resolution, range, codec), audio, and optional size into a
+/// single subtitle line for both Mac and Phone player version menus.
+String playerVersionSubtitle(MediaVersion version) {
+  final parts = <String>[];
+  final seen = <String>{};
+  void addPart(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) return;
+    if (seen.add(trimmed.toLowerCase())) parts.add(trimmed);
+  }
+
+  addPart(version.resolution);
+  addPart(version.videoRange);
+  addPart(_normalizePlayerVersionCodec(version.videoCodec));
+  addPart(version.audioLabel);
+  addPart(evFormatFileSizeBytes(version.sizeBytes));
+  return parts.join(' · ');
+}

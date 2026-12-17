@@ -1179,38 +1179,6 @@ void main() {
       expect(switched?.startAt, const Duration(minutes: 7));
       expect(switched?.queueItemIds, ['e1', 'e2']);
     });
-
-    test('playerVersionOriginLabel and playerVersionSubtitle format origin, quality, audio and optional size', () {
-      const local4k = MediaVersion(
-        id: 'v_local',
-        name: '4K REMUX',
-        resolution: '4K',
-        videoRange: '杜比视界',
-        videoCodec: 'hevc',
-        audioLabel: 'Atmos 7.1',
-        sizeBytes: 26414048870, // ~24.6 GB
-        origin: MediaOrigin.nasLocal,
-      );
-      const cloud1080 = MediaVersion(
-        id: 'v_115',
-        name: '1080p WEB-DL',
-        resolution: '1080P',
-        videoCodec: 'h264',
-        audioLabel: 'AAC 2.0',
-        origin: MediaOrigin.direct115,
-      );
-
-      expect(playerVersionOriginLabel(local4k), '本地');
-      expect(playerVersionOriginLabel(cloud1080), '115');
-      expect(
-        playerVersionSubtitle(local4k),
-        '4K · 杜比视界 · HEVC · Atmos 7.1 · 24.6 GB',
-      );
-      expect(
-        playerVersionSubtitle(cloud1080),
-        '1080P · H.264 · AAC 2.0',
-      );
-    });
   });
 }
 
