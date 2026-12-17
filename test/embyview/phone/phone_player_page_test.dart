@@ -9,12 +9,29 @@ import 'package:moonfin/embyview/contracts/services.dart';
 import 'package:moonfin/embyview/contracts/subtitles.dart';
 import 'package:moonfin/embyview/entry.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
+import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_controls.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_page.dart';
+import 'package:moonfin/embyview/ui/phone/player/phone_player_system_bridge.dart';
 import 'package:moonfin/embyview/ui/phone/preview/phone_player_previews.dart';
 import 'package:moonfin/embyview/ui/phone/preview/phone_preview.dart';
 
 import 'shared_test_helpers.dart';
+
+class _WifiNetwork implements PhoneNetworkMonitor {
+  @override
+  Future<PhoneNetworkKind> currentNetwork() async => PhoneNetworkKind.wifi;
+
+  @override
+  Stream<PhoneNetworkKind> get onNetworkChanged => const Stream.empty();
+}
+
+class _PipBridge extends DefaultPhonePlayerSystemBridge {
+  final changes = StreamController<bool>.broadcast(sync: true);
+
+  @override
+  Stream<bool> get onPiPChanged => changes.stream;
+}
 
 class _FakePlatformBridge extends PhonePlayerPlatformBridge {
   int enterCount = 0;
@@ -1889,42 +1906,34 @@ void main() {
 
     final playFinder = find.byKey(const Key('phone_player_play_pause'));
     final fwdFinder = find.byKey(const Key('phone_player_fwd10'));
-    final nextFinder = find.byKey(const Key('phone_player_center_next_episode'));
+    final centerNextFinder = find.byKey(const Key('phone_player_center_next_episode'));
+    final barNextFinder = find.byKey(const Key('phone_player_next_episode_bar'));
 
     expect(find.byKey(const Key('phone_player_center_controls')), findsOneWidget);
     expect(find.byKey(const Key('phone_player_back10')), findsOneWidget);
     expect(playFinder, findsOneWidget);
     expect(fwdFinder, findsOneWidget);
-    expect(nextFinder, findsOneWidget);
+    // 统筹定稿：中间只放 -10 / ▶ / +10，⏭ 只放底栏最左
+    expect(centerNextFinder, findsNothing);
+    expect(barNextFinder, findsOneWidget);
 
-    // ⏭ 在 ▶ 右边、与 ±10 同级（56×56），比 ▶（74×74）小
-    expect(
-      tester.getCenter(nextFinder).dx,
-      greaterThan(tester.getCenter(playFinder).dx),
-    );
-    expect(tester.getSize(nextFinder), tester.getSize(fwdFinder));
-    expect(
-      tester.getSize(nextFinder).width,
-      lessThan(tester.getSize(playFinder).width),
-    );
-
-    // 点击 ⏭ 触发切集回调
-    await tester.tap(nextFinder);
+    // 点击底栏 ⏭ 触发切集回调
+    await tester.tap(barNextFinder);
     await tester.pump();
     expect(session.playNextCalls, 1);
 
-    // 锁定时与三键一起让开
+    // 锁定时与控制栏一起让开
     await tester.tap(find.byKey(const Key('phone_player_lock')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.byKey(const Key('phone_player_center_controls')), findsNothing);
-    expect(nextFinder, findsNothing);
+    expect(barNextFinder, findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await session.close();
   });
 
-  testWidgets('W1.6 无下一集（最后一集与电影）时正中不显示 ⏭，三键不变', (tester) async {
+  testWidgets('W1.6 无下一集（最后一集与电影）时两处都不显示 ⏭；合集有下一部时底栏显示 ⏭ 且正中不显示', (tester) async {
     tester.view.physicalSize = const Size(844, 390);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -1952,16 +1961,14 @@ void main() {
       ),
     );
 
-    // 最后一集：三键在，⏭ 不出现
+    // 最后一集：三键在，正中与底栏 ⏭ 都不出现
     expect(find.byKey(const Key('phone_player_back10')), findsOneWidget);
     expect(find.byKey(const Key('phone_player_play_pause')), findsOneWidget);
     expect(find.byKey(const Key('phone_player_fwd10')), findsOneWidget);
-    expect(
-      find.byKey(const Key('phone_player_center_next_episode')),
-      findsNothing,
-    );
+    expect(find.byKey(const Key('phone_player_center_next_episode')), findsNothing);
+    expect(find.byKey(const Key('phone_player_next_episode_bar')), findsNothing);
 
-    // 电影：三键在，⏭ 不出现
+    // 无下一部的电影：两处都不出现
     session.emit(
       const PlaybackSnapshot(
         generation: 2,
@@ -1979,15 +1986,985 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.byKey(const Key('phone_player_back10')), findsOneWidget);
-    expect(find.byKey(const Key('phone_player_play_pause')), findsOneWidget);
-    expect(find.byKey(const Key('phone_player_fwd10')), findsOneWidget);
+    expect(find.byKey(const Key('phone_player_center_next_episode')), findsNothing);
+    expect(find.byKey(const Key('phone_player_next_episode_bar')), findsNothing);
+
+    // 合集按顺序有下一部（MediaKind.movie + nextEpisode != null）：底栏显示 ⏭，正中不显示
+    session.emit(
+      const PlaybackSnapshot(
+        generation: 3,
+        target: PlayTarget(itemId: 'mov_hp1'),
+        item: MediaCard(
+          id: 'mov_hp1',
+          kind: MediaKind.movie,
+          title: '哈利·波特与魔法石',
+        ),
+        nextEpisode: MediaCard(
+          id: 'mov_hp2',
+          kind: MediaKind.movie,
+          title: '哈利·波特与密室',
+        ),
+        phase: PlaybackPhase.paused,
+        firstFrameLatency: Duration(milliseconds: 120),
+        position: Duration(minutes: 10),
+        duration: Duration(minutes: 152),
+        bufferedUntil: Duration(minutes: 12),
+      ),
+    );
+    await tester.pump();
+    expect(find.byKey(const Key('phone_player_center_next_episode')), findsNothing);
+    expect(find.byKey(const Key('phone_player_next_episode_bar')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('phone_player_next_episode_bar')));
+    await tester.pump();
+    expect(session.playNextCalls, 1);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('W4.2 单击空白区下一帧（0ms 等待）立即开始呼出控件，双击窗口内仍可快进且撤回显隐', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final coordinator = PhonePlayerPlatformCoordinator();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
+    final bridge = _FakePlatformBridge();
+    final session = _FakePlaybackSession(_playingSnapshot());
+    final services = EmbyViewServices(preferences: prefs, accounts: accounts);
+
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: session,
+          services: services,
+          platformBridge: bridge,
+          platformCoordinator: coordinator,
+          initialControlsVisible: false,
+        ),
+      ),
+    );
+    expect(find.byKey(const Key('phone_player_controls')), findsNothing);
+
+    // 单击抬起后仅 pump 1 帧（无需等待 300ms kDoubleTapTimeout），控件立即开始入场
+    await tester.tapAt(const Offset(180, 195));
+    await tester.pump();
+    expect(find.byKey(const Key('phone_player_controls')), findsOneWidget);
+
+    // 等待超过双击窗口（260ms）后再次单击隐藏
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tapAt(const Offset(180, 195));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byKey(const Key('phone_player_controls')), findsNothing);
+
+    // 双击右半屏（50ms 间隔）：第 2 下撤回第 1 下的控件切换并触发 +10 秒快进
+    await tester.tapAt(const Offset(660, 195));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(const Offset(660, 195));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(session.seekByCalls, [const Duration(seconds: 10)]);
+    expect(find.byKey(const Key('phone_player_controls')), findsNothing);
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('W4.2 毛玻璃开/关两态：开态底栏岛、弹层与缓冲胶囊带 BackdropFilter，关态为高不透明实底无 BackdropFilter', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    // 1. 毛玻璃默认开启（glassBlur: true）
+    final prefsOn = FakePreferences();
+    expect(prefsOn.current.glassBlur, isTrue);
+    final sessionOn = _FakePlaybackSession(
+      _playingSnapshot(phase: PlaybackPhase.buffering),
+    );
+    final servicesOn = EmbyViewServices(
+      preferences: prefsOn,
+      accounts: FakeAccounts(),
+      subtitles: _FakeSubtitles(
+        _FakeSubtitlePanel(const SubtitleSnapshot(generation: 1)),
+      ),
+    );
+
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: sessionOn,
+          services: servicesOn,
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // 中心播放键与返回键均带毛玻璃 BackdropFilter
     expect(
-      find.byKey(const Key('phone_player_center_next_episode')),
-      findsNothing,
+      find.descendant(
+        of: find.byKey(const Key('phone_player_play_pause')),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('phone_player_back')),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsOneWidget,
+    );
+    // 播中缓冲卡片使用 GPU 隔离的 RotationTransition + RepaintBoundary + BackdropFilter
+    final loadingCard = find.byKey(const Key('phone_player_loading'));
+    expect(loadingCard, findsOneWidget);
+    expect(
+      find.descendant(of: loadingCard, matching: find.byType(BackdropFilter)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: loadingCard,
+        matching: find.byType(RotationTransition),
+      ),
+      findsOneWidget,
+    );
+
+    // 打开字幕弹层 -> 也带 BackdropFilter
+    await tester.tap(find.byKey(const Key('phone_player_cc')));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byKey(const Key('phone_player_subtitle_popup')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('phone_player_subtitle_popup')),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await sessionOn.close();
+
+    // 2. 关闭毛玻璃（glassBlur: false）-> 零 BackdropFilter，使用高不透明实底
+    final prefsOff = FakePreferences();
+    await prefsOff.update(prefsOff.current.copyWith(glassBlur: false));
+    final sessionOff = _FakePlaybackSession(
+      _playingSnapshot(phase: PlaybackPhase.buffering),
+    );
+    final servicesOff = EmbyViewServices(
+      preferences: prefsOff,
+      accounts: FakeAccounts(),
+      subtitles: _FakeSubtitles(
+        _FakeSubtitlePanel(const SubtitleSnapshot(generation: 1)),
+      ),
+    );
+
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: sessionOff,
+          services: servicesOff,
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('phone_player_cc')));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.byKey(const Key('phone_player_subtitle_popup')), findsOneWidget);
+    expect(find.byType(BackdropFilter), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await sessionOff.close();
+  });
+
+  testWidgets('W4.2-R1 A.1 控件隐藏时 100ms 间隔双击控件位置不误触暂停/锁屏/进度条，窗口过后控件可点', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final session = _FakePlaybackSession(_playingSnapshot());
+    final services = EmbyViewServices(
+      preferences: FakePreferences(),
+      accounts: FakeAccounts(),
+    );
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: session,
+          services: services,
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+          initialControlsVisible: false,
+        ),
+      ),
+    );
+
+    // 1) (435, 180) 中央播放键位置 -> 快进 +10s，不暂停，控件保持隐藏
+    await tester.tapAt(const Offset(435, 180));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(const Offset(435, 180));
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(session.seekByCalls, [const Duration(seconds: 10)]);
+    expect(session.pauseCalls, 0);
+    expect(find.byKey(const Key('phone_player_controls')), findsNothing);
+
+    // 2) (40, 195) 左侧锁屏键位置 -> 快退 -10s，不锁屏，控件保持隐藏
+    await tester.tapAt(const Offset(40, 195));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(const Offset(40, 195));
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(session.seekByCalls.last, const Duration(seconds: -10));
+    expect(find.byKey(const Key('phone_player_unlock')), findsNothing);
+    expect(find.byKey(const Key('phone_player_controls')), findsNothing);
+
+    // 3) (700, 325) 进度条位置 -> 快进 +10s，不 seekTo，控件保持隐藏
+    await tester.tapAt(const Offset(700, 325));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(const Offset(700, 325));
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(session.seekByCalls.last, const Duration(seconds: 10));
+    expect(session.seekCalls, isEmpty);
+    expect(find.byKey(const Key('phone_player_controls')), findsNothing);
+
+    // 4) 单击呼出并在 260ms 窗口过后点击中央播放键 -> 正常暂停
+    await tester.tapAt(const Offset(200, 195));
+    await tester.pump();
+    expect(find.byKey(const Key('phone_player_controls')), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 280));
+    await tester.tap(find.byKey(const Key('phone_player_play_pause')));
+    await tester.pump();
+    expect(session.pauseCalls, 1);
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('W4.2-R1 A.2 锁屏后双击 (40,195) 不误解锁，双击空白区不重置解锁提示计时', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final session = _FakePlaybackSession(_playingSnapshot());
+    final services = EmbyViewServices(
+      preferences: FakePreferences(),
+      accounts: FakeAccounts(),
+    );
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: session,
+          services: services,
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+        ),
+      ),
+    );
+
+    // 锁屏后等 2.9s 让解锁钮消失
+    await tester.tap(find.byKey(const Key('phone_player_lock')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2900));
+    expect(find.byKey(const Key('phone_player_unlock')), findsNothing);
+    expect(find.byKey(const Key('phone_player_controls')), findsNothing);
+
+    // 间隔 100ms 双击 (40, 195)：不解锁，保持锁定
+    await tester.tapAt(const Offset(40, 195));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(const Offset(40, 195));
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.byKey(const Key('phone_player_controls')), findsNothing);
+
+    // 单击呼出解锁提示，1.5s 后间隔 100ms 双击空白区 (400, 200)：不重置 2.5s 计时
+    await tester.tapAt(const Offset(400, 200));
+    await tester.pump();
+    expect(find.byKey(const Key('phone_player_unlock')), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1500));
+    await tester.tapAt(const Offset(400, 200));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(const Offset(400, 200));
+    await tester.pump();
+    expect(find.byKey(const Key('phone_player_unlock')), findsOneWidget);
+    // 再过 1.0s（总计 2.6s > 原定 2.5s），解锁提示按原计时消失
+    await tester.pump(const Duration(milliseconds: 1000));
+    expect(find.byKey(const Key('phone_player_unlock')), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('W4.2-R1 A.3 播中缓冲时显示控件，双语字幕位于进度条之上不重叠', (tester) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final subPanel = _FakeSubtitlePanel(
+      const SubtitleSnapshot(
+        generation: 1,
+        selectedTrackId: 'sub_zh',
+        secondaryTrackId: 'sub_en',
+        cues: [
+          SubtitleCue(
+            id: 'c1',
+            start: Duration(minutes: 9),
+            end: Duration(minutes: 11),
+            text: '中文主字幕测试',
+          ),
+        ],
+        secondaryCues: [
+          SubtitleCue(
+            id: 'c2',
+            start: Duration(minutes: 9),
+            end: Duration(minutes: 11),
+            text: 'English secondary subtitle',
+          ),
+        ],
+      ),
+    );
+    final session = _FakePlaybackSession(
+      const PlaybackSnapshot(
+        generation: 1,
+        target: PlayTarget(itemId: 'ep_1'),
+        item: MediaCard(
+          id: 'ep_1',
+          kind: MediaKind.episode,
+          title: '绝命毒师',
+          seasonNumber: 3,
+          episodeNumber: 5,
+        ),
+        phase: PlaybackPhase.buffering,
+        firstFrameLatency: Duration(milliseconds: 120),
+        position: Duration(minutes: 10),
+        duration: Duration(minutes: 45),
+        bufferedUntil: Duration(minutes: 12),
+        selectedSubtitleId: 'sub_zh',
+        secondarySubtitleId: 'sub_en',
+        subtitleOverlayId: 'sub_en',
+      ),
+    );
+    final services = EmbyViewServices(
+      preferences: FakePreferences(),
+      accounts: FakeAccounts(),
+      subtitles: _FakeSubtitles(subPanel),
+    );
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: session,
+          services: services,
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final barTop =
+        tester.getTopLeft(find.byKey(const Key('phone_player_progress_bar'))).dy;
+    for (final line in ['中文主字幕测试', 'English secondary subtitle']) {
+      expect(tester.getBottomLeft(find.text(line)).dy, lessThanOrEqualTo(barTop));
+    }
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('W4.2-R1 A.4 普通缓冲期间点击中央播放键调用 pause 而非 resume', (tester) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final session = _FakePlaybackSession(
+      _playingSnapshot(phase: PlaybackPhase.buffering),
+    );
+    final services = EmbyViewServices(
+      preferences: FakePreferences(),
+      accounts: FakeAccounts(),
+    );
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: session,
+          services: services,
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('phone_player_play_pause')),
+        matching: find.bySemanticsLabel('暂停'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('phone_player_play_pause')));
+    await tester.pump();
+    expect(session.pauseCalls, 1);
+    expect(session.resumeCalls, 0);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('W4.2-R1 A.5 控件显示 2.6s 后双击空白区不重置原定 3s 自动隐藏倒计时', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final session = _FakePlaybackSession(_playingSnapshot());
+    final services = EmbyViewServices(
+      preferences: FakePreferences(),
+      accounts: FakeAccounts(),
+    );
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: session,
+          services: services,
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+          controlsAutoHideDelay: const Duration(seconds: 3),
+        ),
+      ),
+    );
+    expect(find.byKey(const Key('phone_player_controls')), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 2600));
+    await tester.tapAt(const Offset(180, 195));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(const Offset(180, 195));
+    await tester.pump();
+    expect(session.seekByCalls, [const Duration(seconds: -10)]);
+    expect(find.byKey(const Key('phone_player_controls')), findsOneWidget);
+
+    // 再过 350ms（到达原定 3.0s）+ 250ms 收起动画，控件应已自动隐藏
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byKey(const Key('phone_player_controls')), findsNothing);
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('W4.2-R1 A.6 间隔 85ms 连点 4 下字幕按钮快速开关弹层无 Duplicate keys 报错', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final session = _FakePlaybackSession(_playingSnapshot());
+    final services = EmbyViewServices(
+      preferences: FakePreferences(),
+      accounts: FakeAccounts(),
+      subtitles: _FakeSubtitles(
+        _FakeSubtitlePanel(const SubtitleSnapshot(generation: 1)),
+      ),
+    );
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: session,
+          services: services,
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    for (var i = 0; i < 4; i++) {
+      await tester.tap(find.byKey(const Key('phone_player_cc')));
+      await tester.pump(const Duration(milliseconds: 85));
+      expect(
+        find.byKey(const Key('phone_player_subtitle_popup')),
+        i.isEven ? findsOneWidget : findsNothing,
+      );
+    }
+    expect(tester.takeException(), isNull);
+
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('W4.2-R2 #1 双击跨过自动隐藏截止时间后，控件与锁屏提示均能自动隐藏', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final session = _FakePlaybackSession(_playingSnapshot());
+    final services = EmbyViewServices(
+      preferences: FakePreferences(),
+      accounts: FakeAccounts(),
+    );
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: session,
+          services: services,
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+          controlsAutoHideDelay: const Duration(seconds: 3),
+        ),
+      ),
+    );
+    expect(find.byKey(const Key('phone_player_controls')), findsOneWidget);
+
+    // 第 2.95s 与 3.05s 双击跨过 3s 截止时间
+    await tester.pump(const Duration(milliseconds: 2950));
+    await tester.tapAt(const Offset(180, 195));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(const Offset(180, 195));
+    await tester.pump();
+    expect(session.seekByCalls, [const Duration(seconds: -10)]);
+    expect(find.byKey(const Key('phone_player_controls')), findsOneWidget);
+
+    // 再等 3.5s + 250ms 退场动画（< 4.5s），控件应已自动隐藏
+    await tester.pump(const Duration(milliseconds: 3500));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byKey(const Key('phone_player_controls')), findsNothing);
+
+    // 锁屏后在第 2.45s 与 2.55s 双击跨过 2.5s 截止时间，再等 3.0s 解锁提示应已自动隐藏
+    await tester.tapAt(const Offset(180, 195));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const Key('phone_player_lock')));
+    await tester.pump();
+    expect(find.byKey(const Key('phone_player_unlock')), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 2450));
+    await tester.tapAt(const Offset(400, 200));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(const Offset(400, 200));
+    await tester.pump();
+    expect(find.byKey(const Key('phone_player_unlock')), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 3000));
+    expect(find.byKey(const Key('phone_player_unlock')), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('W4.2-R2 #2 片头期间控件显示时在右下角 (814,335) 双击正常快进不误触跳过片头', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final session = _FakePlaybackSession(
+      _playingSnapshot(
+        position: const Duration(seconds: 30),
+        introRange: const TimeRange(
+          start: Duration(seconds: 10),
+          end: Duration(seconds: 90),
+        ),
+      ),
+    );
+    final services = EmbyViewServices(
+      preferences: FakePreferences(),
+      accounts: FakeAccounts(),
+    );
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: session,
+          services: services,
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+        ),
+      ),
+    );
+    expect(find.byKey(const Key('phone_player_controls')), findsOneWidget);
+
+    await tester.tapAt(const Offset(814, 335));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(const Offset(814, 335));
+    await tester.pump(const Duration(milliseconds: 20));
+
+    expect(session.seekByCalls, [const Duration(seconds: 10)]);
+    expect(session.seekCalls, isEmpty);
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('W4.2-R2 #3 呼出控件 150ms 后立即拖进度条 (700,325)->(520,325) 按进度条绝对位置跳转', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final session = _FakePlaybackSession(
+      _playingSnapshot(
+        position: const Duration(minutes: 10),
+        duration: const Duration(minutes: 45),
+      ),
+    );
+    final services = EmbyViewServices(
+      preferences: FakePreferences(),
+      accounts: FakeAccounts(),
+    );
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: session,
+          services: services,
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+          initialControlsVisible: false,
+        ),
+      ),
+    );
+
+    // 单击呼出控件
+    await tester.tapAt(const Offset(200, 180));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.byKey(const Key('phone_player_controls')), findsOneWidget);
+
+    // 150ms 后在进度条 (700, 325) 向左拖到 (520, 325)，持续 250ms
+    final drag = await tester.startGesture(const Offset(700, 325));
+    for (var i = 1; i <= 5; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await drag.moveTo(Offset(700 - 36.0 * i, 325));
+    }
+    await drag.up();
+    await tester.pump();
+
+    expect(session.seekCalls, hasLength(1));
+    // 45min * (520 - 36) / (844 - 72) ≈ 1692.746s (28:12.746)
+    expect(
+      (session.seekCalls.single.inMilliseconds - 1692746).abs(),
+      lessThan(2000),
     );
 
     await tester.pumpWidget(const SizedBox.shrink());
     await session.close();
+  });
+
+  testWidgets('W4.2-R2 #4 第二下在 215ms 按下、按住 70ms 后抬手仍正确判为双击快进', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final session = _FakePlaybackSession(_playingSnapshot());
+    final services = EmbyViewServices(
+      preferences: FakePreferences(),
+      accounts: FakeAccounts(),
+    );
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: session,
+          services: services,
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+          initialControlsVisible: false,
+        ),
+      ),
+    );
+
+    // 第一下单击 (435, 180)
+    await tester.tapAt(const Offset(435, 180));
+    await tester.pump(const Duration(milliseconds: 215));
+    // 215ms 后第二下按下，按住 70ms 再抬手（总间隔 285ms）
+    final g2 = await tester.startGesture(const Offset(435, 180));
+    await tester.pump(const Duration(milliseconds: 70));
+    await g2.up();
+    await tester.pump(const Duration(milliseconds: 20));
+
+    expect(session.seekByCalls, [const Duration(seconds: 10)]);
+    expect(session.pauseCalls, 0);
+    expect(find.byKey(const Key('phone_player_controls')), findsNothing);
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  group('W4.2c', () {
+    const blank = Offset(180, 195);
+    const pause = Offset(435, 180);
+    const lock = Offset(40, 195);
+    late _FakePlaybackSession session;
+    late _FakePlatformBridge platform;
+
+    Future<void> open(
+      WidgetTester tester, {
+      bool visible = false,
+      Duration duration = const Duration(minutes: 45),
+      PlaybackPhase phase = PlaybackPhase.playing,
+      PhonePlayerSystemBridge system = DefaultPhonePlayerSystemBridge.shared,
+    }) async {
+      tester.view.physicalSize = const Size(844, 390);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      platform = _FakePlatformBridge();
+      session = _FakePlaybackSession(
+        _playingSnapshot(
+          position: const Duration(minutes: 10),
+          duration: duration,
+          phase: phase,
+        ),
+      );
+      addTearDown(session.close);
+      await tester.pumpWidget(
+        wrapLandscape(
+          PhonePlayerPage(
+            session: session,
+            services: EmbyViewServices(
+              preferences: FakePreferences(),
+              accounts: FakeAccounts(),
+            ),
+            platformBridge: platform,
+            platformCoordinator: PhonePlayerPlatformCoordinator(),
+            systemBridge: system,
+            networkMonitor: _WifiNetwork(),
+            initialControlsVisible: visible,
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    testWidgets('双击只经过模拟时间 50ms，真实耗时超过 260ms 仍后退一次', (tester) async {
+      await open(tester);
+      await tester.tapAt(blank);
+      await tester.pump(const Duration(milliseconds: 50));
+      // Simulate a slow host without advancing the player's fake clock.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      );
+      await tester.tapAt(blank);
+      await tester.pump();
+      expect(session.seekByCalls, [const Duration(seconds: -10)]);
+      expect(find.text('−10 秒'), findsOneWidget);
+      expect(find.byKey(const Key('phone_player_controls')), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('一次横移后立即松手也按整段位移跳转', (tester) async {
+      await open(tester);
+      final finger = await tester.startGesture(blank);
+      await finger.moveBy(const Offset(422, 0));
+      expect(session.seekCalls, isEmpty);
+      await finger.up();
+      await tester.pump();
+      expect(session.seekCalls, [const Duration(seconds: 690)]);
+      expect(session.seekByCalls, isEmpty);
+      expect(find.byKey(const Key('phone_player_seek_overlay')), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    for (final brightness in [true, false]) {
+      testWidgets('一次纵移后立即松手也调整${brightness ? "亮度" : "音量"}', (tester) async {
+        await open(tester);
+        final finger = await tester.startGesture(
+          brightness ? blank : const Offset(660, 195),
+        );
+        await finger.moveBy(const Offset(0, -100));
+        await finger.up();
+        await tester.pump();
+        final changes = brightness
+            ? platform.brightnessChanges
+            : platform.volumeChanges;
+        expect(changes.single, closeTo(0.5 + 100 / (390 * 0.65), 0.0001));
+        expect(
+          brightness ? platform.volumeChanges : platform.brightnessChanges,
+          isEmpty,
+        );
+        expect(session.seekCalls, isEmpty);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+
+    for (final delta in [const Offset(15, 15), const Offset(45, 0)]) {
+      testWidgets('斜拖或零时长横拖后立即可点暂停 $delta', (tester) async {
+        await open(
+          tester,
+          duration: delta.dy == 0 ? Duration.zero : const Duration(minutes: 45),
+        );
+        await tester.tapAt(blank);
+        await tester.pump(const Duration(milliseconds: 100));
+        final finger = await tester.startGesture(blank);
+        await finger.moveBy(delta);
+        await finger.up();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tapAt(pause);
+        await tester.pump();
+        expect(session.pauseCalls, 1);
+        expect(session.seekByCalls, isEmpty);
+        if (delta.dy == 0) expect(session.seekCalls, isEmpty);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+
+    for (final delta in [const Offset(45, 0), const Offset(0, 45)]) {
+      testWidgets('锁定时第二下拖动后解锁按钮可点 $delta', (tester) async {
+        await open(tester, visible: true);
+        await tester.tapAt(lock);
+        await tester.pump(const Duration(milliseconds: 2800));
+        await tester.tapAt(blank);
+        await tester.pump(const Duration(milliseconds: 100));
+        final finger = await tester.startGesture(blank);
+        await finger.moveBy(delta);
+        await finger.up();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.byKey(const Key('phone_player_unlock')), findsOneWidget);
+        await tester.tapAt(lock);
+        await tester.pump();
+        expect(find.byKey(const Key('phone_player_controls')), findsOneWidget);
+        expect(session.seekByCalls, isEmpty);
+        expect(session.seekCalls, isEmpty);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+
+    testWidgets('窗口中进入画中画，退出后片尾下一集可点', (tester) async {
+      final system = _PipBridge();
+      addTearDown(system.changes.close);
+      await open(tester, system: system);
+      await tester.tapAt(blank);
+      await tester.pump(const Duration(milliseconds: 100));
+      system.changes.add(true);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      system.changes.add(false);
+      await tester.pump(const Duration(milliseconds: 500));
+      session.emit(
+        _playingSnapshot(
+          position: const Duration(minutes: 44),
+          creditsPrompt: CreditsPromptState.countingDown,
+          nextEpisode: const MediaCard(
+            id: 'ep2',
+            kind: MediaKind.episode,
+            title: '下一集',
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tapAt(const Offset(651, 335));
+      await tester.pump();
+      expect(session.playNextCalls, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    for (final near in [false, true]) {
+      for (final diagonal in [false, true]) {
+        testWidgets('进度条起手 双击范围内 $near 斜移 $diagonal', (tester) async {
+          await open(tester);
+          final start = Offset(700, diagonal ? 325 : 341);
+          await tester.tapAt(near ? start : const Offset(200, 180));
+          await tester.pump();
+          await tester.pump(Duration(milliseconds: diagonal ? 150 : 60));
+          final finger = await tester.startGesture(start);
+          if (diagonal) {
+            await finger.moveBy(const Offset(-10, -20));
+          } else {
+            await tester.pump(const Duration(milliseconds: 140));
+          }
+          await finger.moveTo(Offset(590, start.dy));
+          await tester.pump();
+          await finger.moveTo(Offset(520, start.dy));
+          await finger.up();
+          await tester.pump();
+          expect(platform.volumeChanges, isEmpty);
+          expect(session.seekCalls.single.inMilliseconds, closeTo(1692746, 2));
+          expect(session.seekByCalls, isEmpty);
+          await tester.pumpWidget(const SizedBox.shrink());
+        });
+      }
+    }
+
+    testWidgets('进度条上的第二下转为拖动后取消，不跳转且恢复自动隐藏', (tester) async {
+      await open(tester);
+      const start = Offset(700, 325);
+      await tester.tapAt(start);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      final finger = await tester.startGesture(start);
+      await finger.moveBy(const Offset(-10, -20));
+      await tester.pump();
+      expect(
+        find.byKey(const Key('phone_player_seek_overlay')),
+        findsOneWidget,
+      );
+      await finger.cancel();
+      await tester.pump();
+      expect(session.seekCalls, isEmpty);
+      expect(session.seekByCalls, isEmpty);
+      expect(find.byKey(const Key('phone_player_seek_overlay')), findsNothing);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('phone_player_controls')), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    for (final buffering in [false, true]) {
+      testWidgets('按下暂停 35ms 后切换缓冲 $buffering，原按钮仍挂载', (tester) async {
+        await open(
+          tester,
+          visible: true,
+          phase: buffering ? PlaybackPhase.playing : PlaybackPhase.buffering,
+        );
+        final button = find.byKey(const Key('phone_player_play_pause'));
+        final original = tester.element(button);
+        final finger = await tester.startGesture(pause);
+        await tester.pump(const Duration(milliseconds: 35));
+        session.emit(
+          _playingSnapshot(
+            phase: buffering ? PlaybackPhase.buffering : PlaybackPhase.playing,
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+        await finger.up();
+        await tester.pump();
+        expect(tester.element(button), same(original));
+        expect(session.pauseCalls, 1);
+        expect(session.resumeCalls, 0);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+
+    for (final ms in [200, 259]) {
+      testWidgets('呼出 $ms ms 后点击远处暂停键', (tester) async {
+        await open(tester);
+        await tester.tapAt(const Offset(180, 180));
+        await tester.pump(Duration(milliseconds: ms));
+        await tester.tapAt(pause);
+        await tester.pump();
+        expect(session.pauseCalls, 1);
+        expect(session.seekByCalls, isEmpty);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
   });
 }

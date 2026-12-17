@@ -421,7 +421,7 @@ class PhonePlayerPage extends StatefulWidget {
 }
 
 class _PhonePlayerPageState extends State<PhonePlayerPage>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   late final PlayerTracksLogic _tracks;
   late final PlayerFlowLogic _flow;
   late final LearningLogic _learning;
@@ -463,6 +463,13 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
 
   late PlaybackSnapshot _snap;
   bool _controlsVisible = true;
+  bool _controlsBeforeLastTap = true;
+  bool _canRevertLastTap = false;
+  final _gestureLayer = GlobalKey<PhonePlayerGestureLayerState>();
+  bool _lockHintBeforeLastTap = false;
+  final GlobalKey _progressBarKey = GlobalKey();
+  late final AnimationController _osdCtrl;
+  bool _osdTarget = false;
   bool _locked = false;
   bool _lockHintVisible = false;
   bool _inPip = false;
@@ -567,6 +574,13 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     _lastItemId = _launchItemId;
     _hasFirstFrame = _isFrameReady(_snap);
     _controlsVisible = widget.initialControlsVisible;
+    _osdTarget = _controlsVisible && _hasFirstFrame;
+    _osdCtrl = AnimationController(
+      vsync: this,
+      duration: EvDurations.normal,
+      reverseDuration: const Duration(milliseconds: 180),
+      value: _osdTarget ? 1.0 : 0.0,
+    );
     if (_hasFirstFrame && widget.initialDemoState != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _applyDemoStateIfReady();
@@ -664,6 +678,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
 
   @override
   void dispose() {
+    _osdCtrl.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _autoHideTimer?.cancel();
     _demoTimer?.cancel();
@@ -845,9 +860,16 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     _exitPlayer();
   }
 
+  /// Single source of truth for play/pause display and toggle action across
+  /// the center button, bottom bar, and Picture-in-Picture controls.
+  bool get _effectiveIsPlaying =>
+      _nativeNetworkWaiting ||
+      _snap.phase == PlaybackPhase.playing ||
+      _snap.phase == PlaybackPhase.buffering;
+
   void _togglePlaybackIntent() {
     if (_sessionClosedForWifiAsk || _networkWaitingReadPending) return;
-    if (_nativeNetworkWaiting || _snap.phase == PlaybackPhase.playing) {
+    if (_effectiveIsPlaying) {
       unawaited(widget.session.pause());
     } else {
       unawaited(widget.session.resume());
@@ -1160,6 +1182,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     if (!mounted) return;
     final wasInPip = _inPip;
     if (inPip == wasInPip) return;
+    _gestureLayer.currentState?.pipChanged(inPip);
     if (inPip) {
       _autoHideTimer?.cancel();
       _cancelScrub(notify: false);
@@ -1250,7 +1273,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   }
 
   Future<void> _enterPipManually() async {
-    final isPlaying = _snap.phase == PlaybackPhase.playing;
+    final isPlaying = _effectiveIsPlaying;
     final hasNext = _flow.state.playback.nextEpisode != null;
     final entered = await widget.systemBridge.enterPiP(
       isPlaying: isPlaying,
@@ -1275,6 +1298,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       return;
     }
     final isPlaying = _snap.phase == PlaybackPhase.playing;
+    final pipIsPlaying = _effectiveIsPlaying;
     final hasNext = _flow.state.playback.nextEpisode != null;
     final autoEnter =
         (isPlaying ||
@@ -1285,7 +1309,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     unawaited(
       widget.systemBridge.configureAutoPiP(
         enabled: autoEnter,
-        isPlaying: isPlaying || _nativeNetworkWaiting,
+        isPlaying: pipIsPlaying,
         hasNext: hasNext,
         owner: _platformToken,
       ),
@@ -1293,7 +1317,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     if (_inPip) {
       unawaited(
         widget.systemBridge.updatePiPActions(
-          isPlaying: isPlaying || _nativeNetworkWaiting,
+          isPlaying: pipIsPlaying,
           hasNext: hasNext,
         ),
       );
@@ -1351,6 +1375,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     final nextItemId = _snapshotItemId(next);
     final itemChanged = _lastItemId != null && nextItemId != _lastItemId;
     final becameReady = !_hasFirstFrame && _isFrameReady(next);
+    final lostDuration = _scrubbing &&
+        (next.duration ?? Duration.zero).inMilliseconds <= 0;
     setState(() {
       _snap = next;
       _lastItemId = nextItemId;
@@ -1361,7 +1387,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       } else if (becameReady) {
         _hasFirstFrame = true;
       }
-      if (genChanged || itemChanged || next.phase == PlaybackPhase.failed) {
+      if (genChanged || itemChanged || lostDuration ||
+          next.phase == PlaybackPhase.failed) {
         _cancelScrub(notify: false);
       }
       if (next.phase == PlaybackPhase.failed) {
@@ -1394,7 +1421,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     if (genChanged && _lastNetwork == PhoneNetworkKind.cellular) {
       _showCellPill();
     }
-    if (prevPhase != next.phase || becameReady || genChanged) {
+    if (prevPhase != next.phase || becameReady || genChanged || lostDuration) {
       _scheduleAutoHideIfNeeded();
     }
   }
@@ -1973,6 +2000,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       return;
     }
     _autoHideTimer = Timer(widget.controlsAutoHideDelay, () {
+      _autoHideTimer = null;
       if (!mounted) return;
       if (_panel == _PhonePanelKind.none &&
           !_scrubbing &&
@@ -1980,6 +2008,25 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
         setState(() => _controlsVisible = false);
       }
     });
+  }
+
+  void _startLockHintTimer() {
+    _lockHintTimer?.cancel();
+    _lockHintTimer = Timer(const Duration(milliseconds: 2500), () {
+      _lockHintTimer = null;
+      if (mounted) setState(() => _lockHintVisible = false);
+    });
+  }
+
+  Rect? _currentProgressBarRect() {
+    if (!_controlsVisible || _locked || _scrubbing || _panel != _PhonePanelKind.none) {
+      return null;
+    }
+    final ctx = _progressBarKey.currentContext;
+    if (ctx == null) return null;
+    final box = ctx.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize || !box.attached) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
   }
 
   void _touchControls() {
@@ -1993,26 +2040,74 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   void _handleScreenTap() {
     if (_scrubbing) return;
     if (_panel != _PhonePanelKind.none) {
+      _canRevertLastTap = false;
       setState(() => _panel = _PhonePanelKind.none);
       _scheduleAutoHideIfNeeded();
       return;
     }
     if (_locked) {
-      setState(() => _lockHintVisible = !_lockHintVisible);
-      _lockHintTimer?.cancel();
-      if (_lockHintVisible) {
-        _lockHintTimer = Timer(const Duration(milliseconds: 2500), () {
-          if (mounted) setState(() => _lockHintVisible = false);
-        });
+      final wasVisible = _lockHintVisible;
+      _lockHintBeforeLastTap = wasVisible;
+      _canRevertLastTap = true;
+      if (!wasVisible) {
+        _startLockHintTimer();
+      }
+      setState(() => _lockHintVisible = !wasVisible);
+      return;
+    }
+    final wasVisible = _controlsVisible;
+    _controlsBeforeLastTap = wasVisible;
+    _canRevertLastTap = true;
+    if (!wasVisible) {
+      setState(() => _controlsVisible = true);
+      _scheduleAutoHideIfNeeded();
+    } else {
+      // Keep existing _autoHideTimer running so a double-tap revert within
+      // the remaining deadline does not reset the countdown.
+      setState(() => _controlsVisible = false);
+    }
+  }
+
+  void _revertScreenTap() {
+    if (!_canRevertLastTap || _scrubbing) return;
+    _canRevertLastTap = false;
+    if (_locked) {
+      if (_lockHintVisible != _lockHintBeforeLastTap) {
+        if (!_lockHintBeforeLastTap) {
+          _lockHintTimer?.cancel();
+          _lockHintTimer = null;
+        } else if (_lockHintTimer == null || !_lockHintTimer!.isActive) {
+          // Original timer expired during the double-tap: ensure a timer
+          // exists whenever the final state is visible.
+          _startLockHintTimer();
+        }
+        setState(() => _lockHintVisible = _lockHintBeforeLastTap);
       }
       return;
     }
-    setState(() => _controlsVisible = !_controlsVisible);
-    _scheduleAutoHideIfNeeded();
+    if (_controlsVisible != _controlsBeforeLastTap) {
+      if (!_controlsBeforeLastTap) {
+        _autoHideTimer?.cancel();
+        _autoHideTimer = null;
+      }
+      setState(() {
+        _controlsVisible = _controlsBeforeLastTap;
+        _osdTarget = _controlsVisible;
+        _osdCtrl.value = _controlsVisible ? 1.0 : 0.0;
+      });
+      // Auto-hide looks at the final visible state: if controls end up visible
+      // and the prior timer already expired across the double-tap, re-arm it.
+      if (_controlsVisible &&
+          (_autoHideTimer == null || !_autoHideTimer!.isActive)) {
+        _scheduleAutoHideIfNeeded();
+      }
+    }
   }
 
   void _toggleLock(bool lock) {
+    _canRevertLastTap = false;
     _lockHintTimer?.cancel();
+    _lockHintTimer = null;
     if (lock) {
       _cancelScrub(notify: false);
     }
@@ -2024,15 +2119,15 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     });
     if (lock) {
       _autoHideTimer?.cancel();
-      _lockHintTimer = Timer(const Duration(milliseconds: 2500), () {
-        if (mounted) setState(() => _lockHintVisible = false);
-      });
+      _autoHideTimer = null;
+      _startLockHintTimer();
     } else {
       _scheduleAutoHideIfNeeded();
     }
   }
 
   void _openPanel(_PhonePanelKind kind) {
+    _canRevertLastTap = false;
     _autoHideTimer?.cancel();
     final nextPanel = _panel == kind ? _PhonePanelKind.none : kind;
     if (nextPanel != _PhonePanelKind.none) {
@@ -2262,6 +2357,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     }
     if (notify && mounted) {
       setState(clear);
+      _scheduleAutoHideIfNeeded();
     } else {
       clear();
     }
@@ -2676,6 +2772,24 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
             _snap.mediaSourceId)
         : (flowState.rememberedVersionId ?? _snap.mediaSourceId);
 
+    final controlsWanted = _controlsVisible &&
+        !_locked &&
+        !sidePanelOpen &&
+        !lookupOpen &&
+        !_mobileGateOpen &&
+        !isFailed &&
+        _hasFirstFrame;
+    if (controlsWanted != _osdTarget) {
+      _osdTarget = controlsWanted;
+      if (PhoneMotion.isDisabled(context)) {
+        _osdCtrl.value = controlsWanted ? 1.0 : 0.0;
+      } else if (controlsWanted) {
+        _osdCtrl.forward();
+      } else {
+        _osdCtrl.reverse();
+      }
+    }
+
     return PopScope(
       canPop: _panel == _PhonePanelKind.none &&
           !lookupOpen &&
@@ -2734,6 +2848,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                 Positioned.fill(
                   key: const Key('phone_player_gesture_slot'),
                   child: PhonePlayerGestureLayer(
+                    key: _gestureLayer,
+                    buffering: isBuffering,
                     locked: _locked,
                     scrubbing: _scrubbing,
                     currentPosition: _snap.position,
@@ -2741,6 +2857,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                     currentVolume: _volume,
                     currentBrightness: _brightness,
                     onTap: _handleScreenTap,
+                    onRevertTap: _revertScreenTap,
+                    progressBarRect: _currentProgressBarRect,
                     onSeekBy: (delta) => unawaited(widget.session.seekBy(delta)),
                     onScrubStart: (pos) => _gestureScrubSerial = _beginScrub(pos),
                     onScrubUpdate: (pos) =>
@@ -2772,14 +2890,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                   panelOpen: !_inPip && sidePanelOpen,
                   creditsOpen: !_inPip && showCreditsNext,
                   lookupOpen: lookupOpen,
-                  controlsVisible: !_inPip &&
-                      _controlsVisible &&
-                      !_locked &&
-                      !sidePanelOpen &&
-                      !lookupOpen &&
-                      !_mobileGateOpen &&
-                      !isFailed &&
-                      (!isBuffering || _scrubbing),
+                  controlsVisible: !_inPip && controlsWanted,
                   compactPip: _inPip,
                   interactiveWords: canTapSubtitleWords,
                   highlightedWord: lookupOpen ? learningState.selectedWord : null,
@@ -2816,55 +2927,49 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                     ),
                   ),
 
-                // 7. Controls overlay (smooth fade in/out; hidden while side panel or lookup card is open)
+                // Keep the controls mounted when the buffering sibling changes.
                 Positioned.fill(
-                  key: const ValueKey('phone_player_controls_layer'),
-                  child: IgnorePointer(
-                    ignoring: !(_controlsVisible &&
-                        !_locked &&
-                        !sidePanelOpen &&
-                        !lookupOpen &&
-                        !_mobileGateOpen &&
-                        !isFailed &&
-                        (!isBuffering || _scrubbing) &&
-                        _hasFirstFrame) || _scrubbing,
-                    child: AnimatedSwitcher(
-                      duration: PhoneMotion.resolve(context, EvDurations.fast),
-                      switchInCurve: EvCurves.soft,
-                      switchOutCurve: EvCurves.soft,
-                      layoutBuilder: (currentChild, previousChildren) => Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          ...previousChildren,
-                          ?currentChild,
-                        ],
-                      ),
-                      child: (_controlsVisible &&
-                              !_locked &&
-                              !sidePanelOpen &&
-                              !lookupOpen &&
-                              !_mobileGateOpen &&
-                              !isFailed &&
-                              (!isBuffering || _scrubbing) &&
-                              _hasFirstFrame)
-                          ? KeyedSubtree(
-                              key: const Key('phone_player_controls_slot'),
-                              child: Opacity(
-                                opacity: _scrubbing ? 0.0 : 1.0,
+                  key: const Key('phone_player_floating_overlay'),
+                  child: PhonePlayerControlHitTest(
+                    layer: _gestureLayer,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        // 7. Controls overlay (single-instance AnimationController)
+                        Positioned.fill(
+                          key: const ValueKey('phone_player_controls_layer'),
+                          child: IgnorePointer(
+                            ignoring: !controlsWanted || _scrubbing,
+                            child: AnimatedBuilder(
+                              animation: _osdCtrl,
+                              builder: (context, child) {
+                                if (!controlsWanted && _osdCtrl.isDismissed) {
+                                  return const SizedBox.shrink(
+                                    key: ValueKey('phone_player_controls_hidden'),
+                                  );
+                                }
+                                final curved = controlsWanted
+                                    ? EvCurves.osd.transform(_osdCtrl.value)
+                                    : EvCurves.soft.transform(_osdCtrl.value);
+                                return Opacity(
+                                  opacity: _scrubbing ? 0.0 : curved.clamp(0.0, 1.0),
+                                  child: child,
+                                );
+                              },
+                              child: KeyedSubtree(
+                                key: const Key('phone_player_controls_slot'),
                                 child: PhonePlayerControlsOverlay(
                                   title: title,
                                   logo: logo,
                                   episodeMeta: episodeMeta,
-                                  isPlaying: _nativeNetworkWaiting ||
-                                      _snap.phase == PlaybackPhase.playing,
+                                  isPlaying: _effectiveIsPlaying,
                                   position: _snap.position,
                                   duration: duration,
                                   bufferedUntil: _snap.bufferedUntil,
                                   leftButtons: _mapBarButtons(
                                     barButtons.left,
                                     folded: barButtons.folded,
-                                    isPlaying: _nativeNetworkWaiting ||
-                                        _snap.phase == PlaybackPhase.playing,
+                                    isPlaying: _effectiveIsPlaying,
                                     learningMode: _learningUiMode,
                                     highlighted: _highlightedBarButton(),
                                     activeIds: activeBarIds,
@@ -2875,8 +2980,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                                   rightButtons: _mapBarButtons(
                                     barButtons.right,
                                     folded: const [],
-                                    isPlaying: _nativeNetworkWaiting ||
-                                        _snap.phase == PlaybackPhase.playing,
+                                    isPlaying: _effectiveIsPlaying,
                                     learningMode: _learningUiMode,
                                     highlighted: _highlightedBarButton(),
                                     activeIds: activeBarIds,
@@ -2889,10 +2993,10 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                                       !panelOpen &&
                                       !showCreditsNext &&
                                       !_locked,
-                                  showNextEpisode: hasNextEpisode,
                                   chapters: flowState.chapters,
                                   introRange: _snap.introRange,
                                   showSkipIntro: showSkipIntro,
+                                  progressBarKey: _progressBarKey,
                                   now: _now(),
                                   onBack: _exitPlayer,
                                   onLock: () => _toggleLock(true),
@@ -2914,13 +3018,6 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                                       widget.session.seekBy(const Duration(seconds: 10)),
                                     );
                                   },
-                                  onNextEpisode: hasNextEpisode
-                                      ? () {
-                                          _touchControls();
-                                          if (!_ensureMobilePlaybackPermitted()) return;
-                                          unawaited(_flow.playNext());
-                                        }
-                                      : null,
                                   onSkipIntro: () => unawaited(_flow.skipIntro()),
                                   onTapSeek: _handleTapSeek,
                                   onScrubStart: (pos) => _barScrubSerial = _beginScrub(pos),
@@ -2933,46 +3030,53 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                                   },
                                 ),
                               ),
-                            )
-                          : const SizedBox.shrink(
-                              key: ValueKey('phone_player_controls_hidden'),
                             ),
+                          ),
+                        ),
+
+                        // 7b. Floating skip-intro pill (when controls hidden) or credits next-episode card
+                        if (!_mobileGateOpen && !isFailed && !isBuffering && _hasFirstFrame)
+                          PhonePlayerFloatingPrompt(
+                            showSkipIntro: !_controlsVisible && showSkipIntro,
+                            showCreditsNext: showCreditsNext,
+                            creditsSecondsLeft: creditsSecondsLeft,
+                            creditsProgress: creditsProgress,
+                            nextEpisode: flowState.playback.nextEpisode ??
+                                (_demoCreditsForced ? _snap.item : null),
+                            onSkipIntro: () => unawaited(_flow.skipIntro()),
+                            onPlayNext: () {
+                              if (_demoCreditsForced) {
+                                setState(() => _demoCreditsForced = false);
+                                return;
+                              }
+                              if (!_ensureMobilePlaybackPermitted()) return;
+                              unawaited(
+                                _flow.playNext(creditsRun: flowState.creditsRun),
+                              );
+                            },
+                            onDismissCredits: () {
+                              if (_demoCreditsForced) {
+                                setState(() => _demoCreditsForced = false);
+                                return;
+                              }
+                              unawaited(
+                                _flow.dismissCreditsPrompt(
+                                  creditsRun: flowState.creditsRun,
+                                ),
+                              );
+                            },
+                          ),
+
+                        // 9. Lock-screen unlock button
+                        if (_locked && !isFailed)
+                          PhonePlayerLockOverlay(
+                            visible: _lockHintVisible,
+                            onUnlock: () => _toggleLock(false),
+                          ),
+                      ],
                     ),
                   ),
                 ),
-
-                // 7b. Floating skip-intro pill (when controls hidden) or credits next-episode card
-                if (!_mobileGateOpen && !isFailed && !isBuffering && _hasFirstFrame)
-                  PhonePlayerFloatingPrompt(
-                    showSkipIntro: !_controlsVisible && showSkipIntro,
-                    showCreditsNext: showCreditsNext,
-                    creditsSecondsLeft: creditsSecondsLeft,
-                    creditsProgress: creditsProgress,
-                    nextEpisode: flowState.playback.nextEpisode ??
-                        (_demoCreditsForced ? _snap.item : null),
-                    onSkipIntro: () => unawaited(_flow.skipIntro()),
-                    onPlayNext: () {
-                      if (_demoCreditsForced) {
-                        setState(() => _demoCreditsForced = false);
-                        return;
-                      }
-                      if (!_ensureMobilePlaybackPermitted()) return;
-                      unawaited(
-                        _flow.playNext(creditsRun: flowState.creditsRun),
-                      );
-                    },
-                    onDismissCredits: () {
-                      if (_demoCreditsForced) {
-                        setState(() => _demoCreditsForced = false);
-                        return;
-                      }
-                      unawaited(
-                        _flow.dismissCreditsPrompt(
-                          creditsRun: flowState.creditsRun,
-                        ),
-                      );
-                    },
-                  ),
 
                 // 8. Scrubbing preview overlay
                 if (_scrubbing && !isFailed)
@@ -2991,13 +3095,6 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                       now: _now(),
                       onBack: _exitPlayer,
                     ),
-                  ),
-
-                // 9. Lock-screen unlock button
-                if (_locked && !isFailed)
-                  PhonePlayerLockOverlay(
-                    visible: _lockHintVisible,
-                    onUnlock: () => _toggleLock(false),
                   ),
 
                 // 10. Popups, drawers & 20rem learning side panel

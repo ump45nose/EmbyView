@@ -4,6 +4,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -23,6 +24,7 @@ import 'package:moonfin/embyview/ui/phone/player/phone_player_subtitles.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_system_bridge.dart';
 import 'package:moonfin/embyview/ui/phone/settings/phone_settings_view.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
+import 'package:moonfin/platform/pip_service.dart';
 import 'package:moonfin/playback/playback_lifecycle_handler.dart';
 import 'package:moonfin/util/system_ui.dart';
 
@@ -119,6 +121,7 @@ class _FakeSystemBridge extends PhonePlayerSystemBridge {
   bool enterPiPResult = true;
   bool? lastEnterPiPHasNext;
   int updateActionsCalls = 0;
+  bool? lastActionsIsPlaying;
   bool? lastActionsHasNext;
   String? lastNowPlayingTitle;
   String? lastNowPlayingSubtitle;
@@ -188,6 +191,7 @@ class _FakeSystemBridge extends PhonePlayerSystemBridge {
     required bool hasNext,
   }) async {
     updateActionsCalls++;
+    lastActionsIsPlaying = isPlaying;
     lastActionsHasNext = hasNext;
   }
 
@@ -658,22 +662,19 @@ void main() {
         await tester.pump();
         final center = find.byKey(const Key('phone_player_center_next_episode'));
         final bar = find.byKey(const Key('phone_player_next_episode_bar'));
-        expect(center, findsOneWidget);
+        expect(center, findsNothing);
         expect(bar, findsOneWidget);
         expect(systemBridge.lastNowPlayingHasNext, isTrue);
         expect(systemBridge.lastAutoPiPHasNext, isTrue);
-        await tester.tap(center);
-        await tester.pump();
-        expect(session.playNextCalls, 1);
         await tester.tap(bar);
         await tester.pump();
-        expect(session.playNextCalls, 2);
+        expect(session.playNextCalls, 1);
         systemBridge.emitMediaAction('next');
         await tester.pump();
-        expect(session.playNextCalls, 3);
+        expect(session.playNextCalls, 2);
         systemBridge.emitPipAction('next');
         await tester.pump();
-        expect(session.playNextCalls, 4);
+        expect(session.playNextCalls, 3);
         await tester.tap(find.byKey(const Key('phone_player_pip')));
         await tester.pump();
         expect(systemBridge.lastEnterPiPHasNext, isTrue);
@@ -697,12 +698,131 @@ void main() {
         systemBridge.emitMediaAction('next');
         systemBridge.emitPipAction('next');
         await tester.pump(const Duration(seconds: 6));
-        expect(session.playNextCalls, 4);
+        expect(session.playNextCalls, 3);
         expect(session.closeCalls, 0);
         await tester.pumpWidget(const SizedBox.shrink());
         systemBridge.dispose();
         netMonitor.dispose();
       },
+    );
+
+    testWidgets(
+      'W4.2-R2 #5 PiP buffering reports isPlaying=true matching playPause -> pause()',
+      (tester) async {
+        tester.view.physicalSize = const Size(844, 390);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final session = _FakePlaybackSession(_playingEpisodeSnapshot());
+        final systemBridge = _FakeSystemBridge();
+        final netMonitor = _FakeNetworkMonitor(PhoneNetworkKind.wifi);
+        await tester.pumpWidget(_wrapLandscape(PhonePlayerPage(
+          session: session,
+          services: EmbyViewServices(
+            preferences: _FakePreferences(),
+            accounts: _FakeAccounts(),
+            sessionId: 's_pip_buf',
+          ),
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+          systemBridge: systemBridge,
+          networkMonitor: netMonitor,
+        )));
+        await tester.pump();
+
+        systemBridge.emitPipChanged(true);
+        await tester.pump();
+        session.emit(_playingEpisodeSnapshot(phase: PlaybackPhase.buffering));
+        await tester.pump();
+
+        expect(systemBridge.lastActionsIsPlaying, isTrue);
+        systemBridge.emitPipAction('playPause');
+        await tester.pump();
+        expect(session.pauseCalls, 1);
+        expect(session.resumeCalls, 0);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        systemBridge.dispose();
+        netMonitor.dispose();
+      },
+    );
+
+    testWidgets(
+      'W4.2-R2 #5 画中画普通缓冲：Android 暂停/播放图标与按钮回调一致',
+      (tester) async {
+        tester.view.physicalSize = const Size(844, 390);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        // Exercise the real page → system bridge → PipService path. Only
+        // Android's end of the channel is replaced by the test messenger.
+        const channel = MethodChannel('org.moonfin.androidtv/pip');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        final updates = <MethodCall>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'updatePiPActions') updates.add(call);
+          return null;
+        });
+        final pip = PipService();
+        GetIt.instance.registerSingleton<PipService>(pip);
+        addTearDown(() async {
+          messenger.setMockMethodCallHandler(channel, null);
+          await GetIt.instance.unregister<PipService>(instance: pip);
+          pip.dispose();
+        });
+
+        Future<void> fromAndroid(String method, Object value) async {
+          await messenger.handlePlatformMessage(
+            channel.name,
+            channel.codec.encodeMethodCall(MethodCall(method, value)),
+            null,
+          );
+          await tester.pump();
+        }
+
+        // MainActivity.buildPiPParams selects ic_pip_pause for isPlaying
+        // and ic_pip_play otherwise. Require a fresh phone update each time.
+        void expectButton({required bool pause}) {
+          expect(updates, isNotEmpty);
+          final args = updates.last.arguments as Map;
+          expect(args['phoneActions'], isTrue);
+          expect(args['isPlaying'], pause);
+          updates.clear();
+        }
+
+        final session = _FakePlaybackSession(_playingEpisodeSnapshot());
+        final network = _FakeNetworkMonitor(PhoneNetworkKind.wifi);
+        addTearDown(network.dispose);
+        await tester.pumpWidget(_wrapLandscape(PhonePlayerPage(
+          session: session,
+          services: EmbyViewServices(
+            preferences: _FakePreferences(),
+            accounts: _FakeAccounts(),
+            sessionId: 's_pip_buttons',
+          ),
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+          networkMonitor: network,
+        )));
+        await tester.pump();
+        await fromAndroid('onPiPChanged', true);
+        expect(find.byKey(const Key('phone_player_controls_slot')), findsNothing);
+        expectButton(pause: true);
+
+        session.emit(_playingEpisodeSnapshot(phase: PlaybackPhase.buffering));
+        await tester.pump();
+        expectButton(pause: true);
+        await fromAndroid('onPiPAction', 'playPause');
+        expect(session.pauseCalls, 1);
+        expect(session.resumeCalls, 0);
+        expectButton(pause: false);
+        await fromAndroid('onPiPAction', 'playPause');
+        expect(session.pauseCalls, 1);
+        expect(session.resumeCalls, 1);
+        expectButton(pause: true);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
     );
 
     for (final automatic in [false, true]) {

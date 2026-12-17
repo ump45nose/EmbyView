@@ -86,7 +86,28 @@ class PhonePlayerBarButtonData {
   final VoidCallback? onTap;
 }
 
-/// Cinema-dark overlay glass (`.oglass`).
+const Color _kPlayerGlassBg = Color.fromRGBO(30, 30, 36, 0.56);
+const Color _kPlayerSolidBg = Color.fromRGBO(24, 24, 29, 0.96);
+const Color _kPlayerAccent = Color(0xFFF3B48F);
+const List<BoxShadow> _kPlayerGlassShadow = [
+  BoxShadow(
+    offset: Offset(0, 8),
+    blurRadius: 32,
+    color: Color.fromRGBO(0, 0, 0, 0.28),
+  ),
+];
+const List<Shadow> _kPlayerTextShadow = [
+  Shadow(
+    offset: Offset(0, 1),
+    blurRadius: 6,
+    color: Color.fromRGBO(0, 0, 0, 0.50),
+  ),
+];
+
+/// Cinema-dark overlay glass (`.island`, `.pround`, `.pmidp .cb`, `.pbuf`, `.pskip`).
+/// Respects [EvTheme.blurEnabledOf]: renders real frosted glass ([BackdropFilter])
+/// when enabled, and high-opacity solid surface when disabled so subtitles/video
+/// never bleed through.
 class PhonePlayerGlass extends StatelessWidget {
   const PhonePlayerGlass({
     super.key,
@@ -95,7 +116,10 @@ class PhonePlayerGlass extends StatelessWidget {
     this.width,
     this.height,
     this.padding,
-    this.color = const Color.fromRGBO(28, 28, 33, 0.56),
+    this.color = _kPlayerGlassBg,
+    this.solidColor = _kPlayerSolidBg,
+    this.blurSigma = 28.0,
+    this.shadows = _kPlayerGlassShadow,
   });
 
   final Widget child;
@@ -104,6 +128,9 @@ class PhonePlayerGlass extends StatelessWidget {
   final double? height;
   final EdgeInsetsGeometry? padding;
   final Color color;
+  final Color solidColor;
+  final double blurSigma;
+  final List<BoxShadow>? shadows;
 
   @override
   Widget build(BuildContext context) {
@@ -113,10 +140,10 @@ class PhonePlayerGlass extends StatelessWidget {
       width: width,
       height: height,
       decoration: BoxDecoration(
-        color: blurOn ? color : const Color.fromRGBO(26, 26, 31, 0.95),
+        color: blurOn ? color : solidColor,
         borderRadius: radius,
         border: Border.all(
-          color: const Color.fromRGBO(255, 255, 255, 0.12),
+          color: const Color.fromRGBO(255, 255, 255, 0.08),
           width: 1,
         ),
       ),
@@ -126,12 +153,12 @@ class PhonePlayerGlass extends StatelessWidget {
           if (blurOn)
             const Positioned(
               top: 0,
-              left: 6,
-              right: 6,
+              left: 8,
+              right: 8,
               height: 1,
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: Color.fromRGBO(255, 255, 255, 0.22),
+                  color: Color.fromRGBO(255, 255, 255, 0.14),
                 ),
               ),
             ),
@@ -142,14 +169,22 @@ class PhonePlayerGlass extends StatelessWidget {
         ],
       ),
     );
-    return ClipRRect(
+    final clipped = ClipRRect(
       borderRadius: radius,
       child: blurOn
           ? BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+              filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
               child: box,
             )
           : box,
+    );
+    if (shadows == null || shadows!.isEmpty) return clipped;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: shadows,
+      ),
+      child: clipped,
     );
   }
 }
@@ -203,28 +238,38 @@ class PhonePlayerTopBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final pad = MediaQuery.paddingOf(context);
+    final leftPad = math.max(36.0, pad.left + 8.0);
+    final rightPad = math.max(36.0, pad.right + 8.0);
     return Padding(
-      padding: EdgeInsets.fromLTRB(math.max(20.0, pad.left + 8.0), 14, 24, 0),
+      padding: EdgeInsets.fromLTRB(leftPad, 12, rightPad, 0),
       child: Row(
         children: [
           Semantics(
             button: true,
             label: '返回',
-            child: GestureDetector(
-              key: const Key('phone_player_back'),
-              behavior: HitTestBehavior.opaque,
-              onTap: onBack,
-              child: const PhonePlayerGlass(
-                width: 44,
-                height: 44,
-                borderRadius: 22,
-                color: Color.fromRGBO(28, 28, 33, 0.56),
-                child: Center(
-                  child: EvIcon(
-                    EvIcons.left,
-                    size: 22,
-                    color: Color(0xFFF5F5F7),
-                    forcePaper: false,
+            child: PhonePressScale(
+              pressedScale: 0.92,
+              child: GestureDetector(
+                key: const Key('phone_player_back'),
+                behavior: HitTestBehavior.opaque,
+                onTap: onBack,
+                child: const SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: Center(
+                    child: PhonePlayerGlass(
+                      width: 40,
+                      height: 40,
+                      borderRadius: 20,
+                      child: Center(
+                        child: EvIcon(
+                          EvIcons.left,
+                          size: 20,
+                          color: Color(0xFFF5F5F7),
+                          forcePaper: false,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -237,8 +282,8 @@ class PhonePlayerTopBar extends StatelessWidget {
               child: logo != null
                   ? ConstrainedBox(
                       constraints: const BoxConstraints(
-                        maxWidth: 180,
-                        maxHeight: 34,
+                        maxWidth: 144,
+                        maxHeight: 32,
                       ),
                       child: Image(
                         image: logo!,
@@ -260,12 +305,14 @@ class PhonePlayerTopBar extends StatelessWidget {
       title,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: theme.bodyStyle(
-        18,
-        fontWeight: FontWeight.w600,
-        color: const Color(0xFFF5F5F7),
-        height: 1.2,
-      ),
+      style: theme
+          .bodyStyle(
+            18,
+            fontWeight: FontWeight.w700,
+            color: const Color(0xFFFFFFFF),
+            height: 1.2,
+          )
+          .copyWith(shadows: _kPlayerTextShadow),
     );
   }
 }
@@ -282,7 +329,7 @@ class PhonePlayerLockButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final leftPad = math.max(18.0, MediaQuery.paddingOf(context).left + 6.0);
+    final leftPad = math.max(16.0, MediaQuery.paddingOf(context).left + 8.0);
     return Positioned(
       left: leftPad,
       top: 0,
@@ -291,21 +338,23 @@ class PhonePlayerLockButton extends StatelessWidget {
         child: Semantics(
           button: true,
           label: '锁定',
-          child: GestureDetector(
-            key: const Key('phone_player_lock'),
-            behavior: HitTestBehavior.opaque,
-            onTap: onLock,
-            child: const PhonePlayerGlass(
-              width: 44,
-              height: 44,
-              borderRadius: 22,
-              color: Color.fromRGBO(28, 28, 33, 0.56),
-              child: Center(
-                child: EvIcon(
-                  EvIcons.lock,
-                  size: 20,
-                  color: Color(0xFFF5F5F7),
-                  forcePaper: false,
+          child: PhonePressScale(
+            pressedScale: 0.92,
+            child: GestureDetector(
+              key: const Key('phone_player_lock'),
+              behavior: HitTestBehavior.opaque,
+              onTap: onLock,
+              child: const PhonePlayerGlass(
+                width: 44,
+                height: 44,
+                borderRadius: 22,
+                child: Center(
+                  child: EvIcon(
+                    EvIcons.lock,
+                    size: 22,
+                    color: Color(0xFFFFFFFF),
+                    forcePaper: false,
+                  ),
                 ),
               ),
             ),
@@ -366,7 +415,7 @@ class _PhonePlayerProgressBarState extends State<PhonePlayerProgressBar> {
 
   void _finishDrag() {
     if (!_dragging) return;
-    _dragging = false;
+    setState(() => _dragging = false);
     widget.onScrubEnd?.call(_dragTarget);
   }
 
@@ -403,30 +452,38 @@ class _PhonePlayerProgressBarState extends State<PhonePlayerProgressBar> {
             }
           },
           onHorizontalDragStart: (d) {
-            _dragging = true;
-            _dragTarget = _positionForDx(d.localPosition.dx, width);
+            setState(() {
+              _dragging = true;
+              _dragTarget = _positionForDx(d.localPosition.dx, width);
+            });
             widget.onScrubStart?.call(_dragTarget);
           },
           onHorizontalDragUpdate: (d) {
             if (!_dragging) return;
-            _dragTarget = _positionForDx(d.localPosition.dx, width);
+            setState(() {
+              _dragTarget = _positionForDx(d.localPosition.dx, width);
+            });
             widget.onScrubUpdate?.call(_dragTarget);
           },
           onHorizontalDragEnd: (_) => _finishDrag(),
           onHorizontalDragCancel: _finishDrag,
           child: SizedBox(
-            height: 24,
+            height: 26,
             child: Stack(
               clipBehavior: Clip.none,
               alignment: Alignment.centerLeft,
               children: [
-                // Background track
-                Container(
-                  height: 5,
+                // Background track (5px -> 8px while scrubbing, proto.css:1121-1122)
+                AnimatedContainer(
+                  duration: PhoneMotion.resolve(
+                    context,
+                    const Duration(milliseconds: 150),
+                  ),
+                  height: _dragging ? 8 : 5,
                   width: width,
                   decoration: BoxDecoration(
-                    color: const Color.fromRGBO(255, 255, 255, 0.26),
-                    borderRadius: BorderRadius.circular(3),
+                    color: const Color.fromRGBO(255, 255, 255, 0.22),
+                    borderRadius: BorderRadius.circular(4),
                   ),
                 ),
                 // Intro highlight segment
@@ -437,58 +494,78 @@ class _PhonePlayerProgressBarState extends State<PhonePlayerProgressBar> {
                     left: width * introStartFrac,
                     width: math.max(4, width * (introEndFrac - introStartFrac)),
                     child: Container(
-                      height: 9,
+                      height: _dragging ? 10 : 7,
                       decoration: BoxDecoration(
-                        color: const Color.fromRGBO(255, 200, 120, 0.55),
+                        color: const Color.fromRGBO(217, 119, 87, 0.72),
                         borderRadius: BorderRadius.circular(3),
                       ),
                     ),
                   ),
                 // Buffered bar
-                Container(
-                  height: 5,
+                AnimatedContainer(
+                  duration: PhoneMotion.resolve(
+                    context,
+                    const Duration(milliseconds: 150),
+                  ),
+                  height: _dragging ? 8 : 5,
                   width: width * bufFrac,
                   decoration: BoxDecoration(
-                    color: const Color.fromRGBO(255, 255, 255, 0.36),
-                    borderRadius: BorderRadius.circular(3),
+                    color: const Color.fromRGBO(255, 255, 255, 0.30),
+                    borderRadius: BorderRadius.circular(4),
                   ),
                 ),
                 // Current progress bar
-                Container(
-                  height: 5,
+                AnimatedContainer(
+                  duration: PhoneMotion.resolve(
+                    context,
+                    const Duration(milliseconds: 150),
+                  ),
+                  height: _dragging ? 8 : 5,
                   width: width * posFrac,
                   decoration: BoxDecoration(
                     color: const Color(0xFFFFFFFF),
-                    borderRadius: BorderRadius.circular(3),
+                    borderRadius: BorderRadius.circular(4),
                   ),
                 ),
                 // Chapter notches
                 for (final frac in chapterFracs)
                   Positioned(
                     left: (width * frac - 1.5).clamp(2.0, math.max(2.0, width - 5.0)),
-                    child: const SizedBox(
+                    child: SizedBox(
                       width: 3,
-                      height: 7,
-                      child: ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.72)),
+                      height: _dragging ? 10 : 7,
+                      child: const ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.55)),
                     ),
                   ),
-                // Knob
+                // Knob (1rem = 16px, white halo 0 0 0 .3rem rgba(255,255,255,.18))
                 if (widget.showKnob)
                   Positioned(
                     left: (width * posFrac - 8).clamp(0.0, math.max(0.0, width - 16)),
-                    child: Container(
-                      width: 16,
-                      height: 16,
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Color(0xFFFFFFFF),
-                        boxShadow: [
-                          BoxShadow(
-                            offset: Offset(0, 1),
-                            blurRadius: 6,
-                            color: Color.fromRGBO(0, 0, 0, 0.40),
-                          ),
-                        ],
+                    child: AnimatedScale(
+                      scale: _dragging ? 1.2 : 1.0,
+                      duration: PhoneMotion.resolve(
+                        context,
+                        const Duration(milliseconds: 150),
+                      ),
+                      child: Container(
+                        width: 16,
+                        height: 16,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Color(0xFFFFFFFF),
+                          boxShadow: [
+                            BoxShadow(
+                              spreadRadius: 4.5,
+                              blurRadius: 0,
+                              color: Color.fromRGBO(255, 255, 255, 0.18),
+                            ),
+                            BoxShadow(
+                              offset: Offset(0, 1),
+                              blurRadius: 6,
+                              color: Color.fromRGBO(0, 0, 0, 0.40),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -515,17 +592,16 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
     this.leftButtons = const [],
     this.rightButtons = const [],
     this.showCenterControls = true,
-    this.showNextEpisode = false,
     this.chapters = const [],
     this.introRange,
     this.showSkipIntro = false,
+    this.progressBarKey,
     this.now,
     this.onBack,
     this.onLock,
     this.onTogglePlayPause,
     this.onSeekBack10,
     this.onSeekForward10,
-    this.onNextEpisode,
     this.onSkipIntro,
     this.onTapSeek,
     this.onScrubStart,
@@ -543,17 +619,16 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
   final List<PhonePlayerBarButtonData> leftButtons;
   final List<PhonePlayerBarButtonData> rightButtons;
   final bool showCenterControls;
-  final bool showNextEpisode;
   final List<ChapterMark> chapters;
   final TimeRange? introRange;
   final bool showSkipIntro;
+  final GlobalKey? progressBarKey;
   final DateTime? now;
   final VoidCallback? onBack;
   final VoidCallback? onLock;
   final VoidCallback? onTogglePlayPause;
   final VoidCallback? onSeekBack10;
   final VoidCallback? onSeekForward10;
-  final VoidCallback? onNextEpisode;
   final VoidCallback? onSkipIntro;
   final ValueChanged<Duration>? onTapSeek;
   final ValueChanged<Duration>? onScrubStart;
@@ -566,88 +641,85 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
     final pad = MediaQuery.paddingOf(context);
     final remaining = duration > position ? duration - position : Duration.zero;
     final clockNow = now ?? DateTime.now();
-    final timeSummary =
-        '${formatPlayerTime(position)} / -${formatPlayerTime(remaining)} · ${formatEndClock(clockNow, remaining)}';
-    final horizPad = math.max(24.0, math.max(pad.left, pad.right) + 8.0);
-    final bottomPad = math.max(10.0, pad.bottom + 4.0);
+    final elapsedText = formatPlayerTime(position);
+    final rightTimeText =
+        '-${formatPlayerTime(remaining)} · ${formatEndClock(clockNow, remaining)}';
+    final horizPad = math.max(36.0, math.max(pad.left, pad.right) + 8.0);
+    final bottomPad = math.max(6.0, pad.bottom + 4.0);
+    const centerGap = 48.0;
+
+    // Split right buttons into media island (.island.side: speed/sub/audio) and
+    // PiP island (.island.mac: pip) matching proto.css:3134 & proto.js:2312-2317.
+    final mediaRightButtons = <PhonePlayerBarButtonData>[];
+    final pipRightButtons = <PhonePlayerBarButtonData>[];
+    for (final btn in rightButtons) {
+      if (btn.key == const Key('phone_player_pip')) {
+        pipRightButtons.add(btn);
+      } else {
+        mediaRightButtons.add(btn);
+      }
+    }
 
     return Stack(
       key: const Key('phone_player_controls'),
       fit: StackFit.expand,
       children: [
         const Positioned.fill(child: PhonePlayerScrim()),
-        // Top bar (back + title logo)
+        // Top bar (back + title logo), slides -10px -> 0 on entrance (proto.css:1094)
         Positioned(
           left: 0,
           right: 0,
           top: 0,
-          child: PhonePlayerTopBar(
-            title: title,
-            logo: logo,
-            onBack: onBack,
+          child: _OsdSlideIn(
+            dy: -10.0,
+            child: PhonePlayerTopBar(
+              title: title,
+              logo: logo,
+              onBack: onBack,
+            ),
           ),
         ),
         // Floating left-center lock button
         PhonePlayerLockButton(onLock: onLock),
-        // Center transport controls (-10 ▶ +10 [⏭]) with smooth fade transition
-        Center(
-          child: IgnorePointer(
-            ignoring: !showCenterControls,
-            child: AnimatedSwitcher(
-              duration: PhoneMotion.resolve(context, EvDurations.fast),
-              switchInCurve: EvCurves.soft,
-              switchOutCurve: EvCurves.soft,
-              child: showCenterControls
-                  ? Row(
-                      key: const Key('phone_player_center_controls'),
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _CenterCircleButton(
-                          key: const Key('phone_player_back10'),
-                          icon: EvIcons.back10,
-                          label: '后退 10 秒',
-                          size: 56,
-                          iconSize: 26,
-                          onTap: onSeekBack10,
-                        ),
-                        const SizedBox(width: 44),
-                        _CenterCircleButton(
-                          key: const Key('phone_player_play_pause'),
-                          icon: isPlaying ? EvIcons.pause : EvIcons.play,
-                          label: isPlaying ? '暂停' : '播放',
-                          size: 74,
-                          iconSize: 32,
-                          morphTrigger: isPlaying,
-                          color: isPlaying
-                              ? const Color.fromRGBO(110, 74, 48, 0.72)
-                              : const Color.fromRGBO(28, 28, 33, 0.62),
-                          onTap: onTogglePlayPause,
-                        ),
-                        const SizedBox(width: 44),
-                        _CenterCircleButton(
-                          key: const Key('phone_player_fwd10'),
-                          icon: EvIcons.fwd10,
-                          label: '前进 10 秒',
-                          size: 56,
-                          iconSize: 26,
-                          onTap: onSeekForward10,
-                        ),
-                        if (showNextEpisode) ...[
-                          const SizedBox(width: 44),
-                          _CenterCircleButton(
-                            key: const Key('phone_player_center_next_episode'),
-                            icon: EvIcons.next,
-                            label: '下一集',
-                            size: 56,
-                            iconSize: 26,
-                            onTap: onNextEpisode,
-                          ),
-                        ],
-                      ],
-                    )
-                  : const SizedBox.shrink(
-                      key: ValueKey('phone_player_center_hidden'),
-                    ),
+        // Center transport controls (-10 ▶ +10) at top: 44% (proto.css:3309).
+        // Single-instance fade slot avoids AnimatedSwitcher duplicate-key errors
+        // on rapid popover toggles. Next-episode ⏭ lives solely in the bottom-left bar.
+        Align(
+          alignment: const Alignment(0, -0.12),
+          child: _CenterControlsFadeSlot(
+            visible: showCenterControls,
+            child: Row(
+              key: const Key('phone_player_center_controls'),
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _CenterCircleButton(
+                  key: const Key('phone_player_back10'),
+                  icon: EvIcons.back10,
+                  label: '后退 10 秒',
+                  size: 56,
+                  iconSize: 26,
+                  onTap: onSeekBack10,
+                ),
+                const SizedBox(width: centerGap),
+                _CenterCircleButton(
+                  key: const Key('phone_player_play_pause'),
+                  icon: isPlaying ? EvIcons.pause : EvIcons.play,
+                  label: isPlaying ? '暂停' : '播放',
+                  size: 72,
+                  iconSize: 32,
+                  morphTrigger: isPlaying,
+                  onTap: onTogglePlayPause,
+                ),
+                const SizedBox(width: centerGap),
+                _CenterCircleButton(
+                  key: const Key('phone_player_fwd10'),
+                  icon: EvIcons.fwd10,
+                  label: '前进 10 秒',
+                  size: 56,
+                  iconSize: 26,
+                  onTap: onSeekForward10,
+                ),
+              ],
             ),
           ),
         ),
@@ -661,12 +733,14 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
               onTap: onSkipIntro,
             ),
           ),
-        // Bottom single control bar: meta/time -> progress -> button row
+        // Bottom single control bar: meta/time -> progress -> frosted glass islands
         Positioned(
           left: horizPad,
           right: horizPad,
           bottom: bottomPad,
-          child: Column(
+          child: _OsdSlideIn(
+            dy: 12.0,
+            child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -679,44 +753,66 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
                         episodeMeta!,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.bodyStyle(
-                          14,
-                          fontWeight: FontWeight.w500,
-                          color: const Color.fromRGBO(245, 245, 247, 0.88),
-                        ),
+                        style: theme
+                            .bodyStyle(
+                              14,
+                              fontWeight: FontWeight.w500,
+                              color: const Color.fromRGBO(245, 245, 247, 0.90),
+                            )
+                            .copyWith(shadows: _kPlayerTextShadow),
                       ),
                     )
                   else
                     const Spacer(),
                   const SizedBox(width: 12),
-                  Text(
-                    timeSummary,
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(text: elapsedText),
+                        const TextSpan(
+                          text: ' / ',
+                          style: TextStyle(
+                            color: Color.fromRGBO(255, 255, 255, 0.50),
+                          ),
+                        ),
+                        TextSpan(text: rightTimeText),
+                      ],
+                    ),
                     maxLines: 1,
                     softWrap: false,
                     style: theme
                         .bodyStyle(
                           14,
-                          color: const Color.fromRGBO(235, 235, 245, 0.82),
+                          color: const Color.fromRGBO(255, 255, 255, 0.80),
                         )
-                        .copyWith(fontFeatures: PhoneMetrics.tabularNums),
+                        .copyWith(
+                          fontFeatures: PhoneMetrics.tabularNums,
+                          shadows: _kPlayerTextShadow,
+                        ),
                   ),
                 ],
               ),
               const SizedBox(height: 2),
               // Row 2: progress bar
-              PhonePlayerProgressBar(
-                position: position,
-                duration: duration,
-                bufferedUntil: bufferedUntil,
-                introRange: introRange,
-                chapters: chapters,
-                onTapSeek: onTapSeek,
-                onScrubStart: onScrubStart,
-                onScrubUpdate: onScrubUpdate,
-                onScrubEnd: onScrubEnd,
+              KeyedSubtree(
+                key: progressBarKey,
+                child: PhonePlayerProgressBar(
+                  position: position,
+                  duration: duration,
+                  bufferedUntil: bufferedUntil,
+                  introRange: introRange,
+                  chapters: chapters,
+                  onTapSeek: onTapSeek,
+                  onScrubStart: onScrubStart,
+                  onScrubUpdate: onScrubUpdate,
+                  onScrubEnd: onScrubEnd,
+                ),
               ),
               const SizedBox(height: 2),
-              // Row 3: single button bar (left + right groups from playerBarButtons)
+              // Row 3: unified flat button bar (proto.css:2523, 2526, 2719:
+              // .island.one/.side/.mac have background:none; frosted glass is
+              // on top-back, lock, center circles, buffering card, skip pill,
+              // popups, drawers & side panel).
               Row(
                 children: [
                   Expanded(
@@ -734,41 +830,155 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
                               primary: btn.primary,
                               highlighted: btn.highlighted,
                               active: btn.active,
-                              activeAccent: const Color(0xFFE8A87C),
+                              activeAccent: _kPlayerAccent,
                               onPressed: btn.onTap,
                             ),
-                            const SizedBox(width: 4),
+                            const SizedBox(width: 2),
                           ],
                         ],
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (var i = 0; i < rightButtons.length; i++) ...[
-                        if (i > 0) const SizedBox(width: 4),
-                        EvPlayerBarButton(
-                          key: rightButtons[i].key,
-                          icon: rightButtons[i].icon,
-                          label: rightButtons[i].label,
-                          semanticLabel: rightButtons[i].semanticLabel,
-                          primary: rightButtons[i].primary,
-                          highlighted: rightButtons[i].highlighted,
-                          active: rightButtons[i].active,
-                          activeAccent: const Color(0xFFE8A87C),
-                          onPressed: rightButtons[i].onTap,
-                        ),
+                  if (mediaRightButtons.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final btn in mediaRightButtons) ...[
+                          EvPlayerBarButton(
+                            key: btn.key,
+                            icon: btn.icon,
+                            label: btn.label,
+                            semanticLabel: btn.semanticLabel,
+                            primary: btn.primary,
+                            highlighted: btn.highlighted,
+                            active: btn.active,
+                            activeAccent: _kPlayerAccent,
+                            onPressed: btn.onTap,
+                          ),
+                          const SizedBox(width: 2),
+                        ],
                       ],
-                    ],
-                  ),
+                    ),
+                  ],
+                  if (pipRightButtons.isNotEmpty) ...[
+                    const SizedBox(width: 4),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final btn in pipRightButtons)
+                          EvPlayerBarButton(
+                            key: btn.key,
+                            icon: btn.icon,
+                            label: btn.label,
+                            semanticLabel: btn.semanticLabel,
+                            primary: btn.primary,
+                            highlighted: btn.highlighted,
+                            active: btn.active,
+                            activeAccent: _kPlayerAccent,
+                            onPressed: btn.onTap,
+                          ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ],
           ),
+          ),
         ),
       ],
+    );
+  }
+}
+
+class _OsdSlideIn extends StatelessWidget {
+  const _OsdSlideIn({required this.dy, required this.child});
+
+  final double dy;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (PhoneMotion.isDisabled(context)) return child;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 1.0, end: 0.0),
+      duration: EvDurations.normal,
+      curve: EvCurves.osd,
+      child: child,
+      builder: (_, t, c) => Transform.translate(
+        offset: Offset(0, dy * t),
+        child: c,
+      ),
+    );
+  }
+}
+
+class _CenterControlsFadeSlot extends StatefulWidget {
+  const _CenterControlsFadeSlot({
+    required this.visible,
+    required this.child,
+  });
+
+  final bool visible;
+  final Widget child;
+
+  @override
+  State<_CenterControlsFadeSlot> createState() =>
+      _CenterControlsFadeSlotState();
+}
+
+class _CenterControlsFadeSlotState extends State<_CenterControlsFadeSlot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: EvDurations.fast,
+      value: widget.visible ? 1.0 : 0.0,
+    );
+  }
+
+  @override
+  void didUpdateWidget(_CenterControlsFadeSlot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.visible != widget.visible) {
+      if (PhoneMotion.isDisabled(context)) {
+        _ctrl.value = widget.visible ? 1.0 : 0.0;
+      } else if (widget.visible) {
+        _ctrl.forward();
+      } else {
+        _ctrl.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: !widget.visible,
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        child: widget.child,
+        builder: (_, child) {
+          if (!widget.visible && _ctrl.isDismissed) {
+            return const SizedBox.shrink(
+              key: ValueKey('phone_player_center_hidden'),
+            );
+          }
+          final opacity = EvCurves.soft.transform(_ctrl.value).clamp(0.0, 1.0);
+          return Opacity(opacity: opacity, child: child);
+        },
+      ),
     );
   }
 }
@@ -781,7 +991,6 @@ class _CenterCircleButton extends StatelessWidget {
     required this.size,
     required this.iconSize,
     this.morphTrigger,
-    this.color = const Color.fromRGBO(28, 28, 33, 0.56),
     this.onTap,
   });
 
@@ -790,7 +999,6 @@ class _CenterCircleButton extends StatelessWidget {
   final double size;
   final double iconSize;
   final Object? morphTrigger;
-  final Color color;
   final VoidCallback? onTap;
 
   @override
@@ -820,7 +1028,6 @@ class _CenterCircleButton extends StatelessWidget {
             width: size,
             height: size,
             borderRadius: size / 2,
-            color: color,
             child: Center(child: glyph),
           ),
         ),
@@ -1074,25 +1281,19 @@ class PhonePlayerCreditsCard extends StatelessWidget {
     final title = nextEpisode?.title ?? '继续播放下一集';
     final overview = nextEpisode?.overview?.trim();
 
-    return Container(
+    return PhonePlayerGlass(
       key: const Key('phone_player_credits_card'),
       width: 296,
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: const Color.fromRGBO(22, 22, 26, 0.95),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: const Color.fromRGBO(255, 255, 255, 0.12),
-          width: 1,
+      borderRadius: 18,
+      color: const Color.fromRGBO(26, 26, 31, 0.82),
+      solidColor: const Color.fromRGBO(22, 22, 26, 0.96),
+      shadows: const [
+        BoxShadow(
+          offset: Offset(0, 12),
+          blurRadius: 32,
+          color: Color.fromRGBO(0, 0, 0, 0.55),
         ),
-        boxShadow: const [
-          BoxShadow(
-            offset: Offset(0, 12),
-            blurRadius: 32,
-            color: Color.fromRGBO(0, 0, 0, 0.55),
-          ),
-        ],
-      ),
+      ],
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1578,42 +1779,56 @@ class PhonePlayerBlurredBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        if (backdrop != null)
-          Transform.scale(
-            scale: 1.1,
-            child: EvTheme.blurEnabledOf(context)
-                ? ImageFiltered(
-                    imageFilter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-                    child: Image(
+    return RepaintBoundary(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (backdrop != null)
+            Transform.scale(
+              scale: 1.1,
+              child: EvTheme.blurEnabledOf(context)
+                  ? ImageFiltered(
+                      imageFilter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+                      child: Image(
+                        image: backdrop!,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) =>
+                            const ColoredBox(color: Color(0xFF0E0E12)),
+                      ),
+                    )
+                  : Image(
                       image: backdrop!,
                       fit: BoxFit.cover,
                       errorBuilder: (_, _, _) =>
                           const ColoredBox(color: Color(0xFF0E0E12)),
                     ),
-                  )
-                : Image(
-                    image: backdrop!,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) =>
-                        const ColoredBox(color: Color(0xFF0E0E12)),
-                  ),
-          )
-        else
-          const ColoredBox(color: Color(0xFF0E0E12)),
-        ColoredBox(color: Color.fromRGBO(0, 0, 0, dimAlpha)),
-      ],
+            )
+          else
+            const ColoredBox(color: Color(0xFF0E0E12)),
+          ColoredBox(color: Color.fromRGBO(0, 0, 0, dimAlpha)),
+        ],
+      ),
     );
   }
 }
 
-/// Circular loading spinner matching `.spin` (40×40, 3px stroke).
+/// GPU-composited circular loading spinner (`RotationTransition` over a static
+/// [CustomPaint] inside a [RepaintBoundary], zero per-frame repaints).
 class PhonePlayerSpinner extends StatefulWidget {
-  const PhonePlayerSpinner({super.key, this.animate = true});
+  const PhonePlayerSpinner({
+    super.key,
+    this.animate = true,
+    this.size = 40.0,
+    this.strokeWidth = 3.0,
+    this.color = const Color(0xFFFFFFFF),
+    this.trackColor = const Color.fromRGBO(255, 255, 255, 0.20),
+  });
 
   final bool animate;
+  final double size;
+  final double strokeWidth;
+  final Color color;
+  final Color trackColor;
 
   @override
   State<PhonePlayerSpinner> createState() => _PhonePlayerSpinnerState();
@@ -1663,39 +1878,51 @@ class _PhonePlayerSpinnerState extends State<PhonePlayerSpinner>
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (_, _) => CustomPaint(
-        size: const Size(40, 40),
-        painter: _SpinnerPainter(progress: widget.animate ? _ctrl.value : 0.0),
+    final ring = CustomPaint(
+      size: Size.square(widget.size),
+      painter: _SpinnerPainter(
+        strokeWidth: widget.strokeWidth,
+        color: widget.color,
+        trackColor: widget.trackColor,
       ),
+    );
+    return RepaintBoundary(
+      child: widget.animate
+          ? RotationTransition(turns: _ctrl, child: ring)
+          : ring,
     );
   }
 }
 
 class _SpinnerPainter extends CustomPainter {
-  const _SpinnerPainter({required this.progress});
-  final double progress;
+  const _SpinnerPainter({
+    required this.strokeWidth,
+    required this.color,
+    required this.trackColor,
+  });
+
+  final double strokeWidth;
+  final Color color;
+  final Color trackColor;
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final radius = size.width / 2 - 1.5;
+    final radius = size.width / 2 - strokeWidth / 2;
     final trackPaint = Paint()
-      ..color = const Color.fromRGBO(255, 255, 255, 0.20)
+      ..color = trackColor
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 3;
+      ..strokeWidth = strokeWidth;
     canvas.drawCircle(center, radius, trackPaint);
 
     final arcPaint = Paint()
-      ..color = const Color(0xFFFFFFFF)
+      ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 3
+      ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round;
-    final startAngle = -math.pi / 2 + progress * math.pi * 2;
     canvas.drawArc(
       Rect.fromCircle(center: center, radius: radius),
-      startAngle,
+      -math.pi / 2,
       math.pi * 0.55,
       false,
       arcPaint,
@@ -1704,10 +1931,16 @@ class _SpinnerPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_SpinnerPainter oldDelegate) =>
-      oldDelegate.progress != progress;
+      oldDelegate.strokeWidth != strokeWidth ||
+      oldDelegate.color != color ||
+      oldDelegate.trackColor != trackColor;
 }
 
-/// Buffering / opening overlay.
+/// Buffering / opening overlay:
+/// - Pre-first-frame (`showBackdrop: true`): blurred backdrop + top bar +
+///   centered 40×40 spinner.
+/// - Mid-playback buffering (`showBackdrop: false`): top-center frosted glass
+///   pill (`.pbuf`, `proto.css:1191-1195`) with 16×16 warm-accent spinner.
 class PhonePlayerLoadingOverlay extends StatelessWidget {
   const PhonePlayerLoadingOverlay({
     super.key,
@@ -1731,17 +1964,50 @@ class PhonePlayerLoadingOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
-    final label = bufferPercent != null ? '缓冲 $bufferPercent%' : '缓冲中…';
+    final label = bufferPercent != null ? '缓冲 $bufferPercent%' : '正在缓冲';
+    if (!showBackdrop) {
+      // Matches `.pbuf` (proto.css:2254-2256): centered frosted glass card
+      // (border-radius: 1rem, padding: 18×24, 32×32 warm-accent spinner).
+      return IgnorePointer(
+        child: Center(
+          child: PhonePlayerGlass(
+            key: const Key('phone_player_loading'),
+            borderRadius: 16,
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                PhonePlayerSpinner(
+                  animate: animate,
+                  size: 32,
+                  strokeWidth: 3,
+                  color: _kPlayerAccent,
+                  trackColor: const Color.fromRGBO(245, 245, 247, 0.22),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  label,
+                  style: theme
+                      .bodyStyle(
+                        15,
+                        fontWeight: FontWeight.w500,
+                        color: const Color(0xFFF5F5F7),
+                      )
+                      .copyWith(fontFeatures: PhoneMetrics.tabularNums),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return Stack(
       key: const Key('phone_player_loading'),
       fit: StackFit.expand,
       children: [
-        if (showBackdrop)
-          Positioned.fill(
-            child: PhonePlayerBlurredBackdrop(backdrop: backdrop, dimAlpha: 0.55),
-          )
-        else
-          const ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.35)),
+        Positioned.fill(
+          child: PhonePlayerBlurredBackdrop(backdrop: backdrop, dimAlpha: 0.55),
+        ),
         Positioned(
           left: 0,
           right: 0,
@@ -1759,7 +2025,7 @@ class PhonePlayerLoadingOverlay extends StatelessWidget {
               PhonePlayerSpinner(animate: animate),
               const SizedBox(height: 14),
               Text(
-                label,
+                bufferPercent != null ? '缓冲 $bufferPercent%' : '缓冲中…',
                 style: theme
                     .bodyStyle(
                       15,

@@ -13,9 +13,17 @@ import '../kit/phone_metrics.dart';
 import '../kit/phone_motion.dart';
 import 'phone_player_controls.dart';
 
-const Color _kSurfaceBg = Color.fromRGBO(24, 24, 29, 0.96);
+const Color _kSurfaceGlassBg = Color.fromRGBO(26, 26, 31, 0.82);
+const Color _kSurfaceSolidBg = Color.fromRGBO(24, 24, 29, 0.96);
 const Color _kSurfaceBorder = Color.fromRGBO(255, 255, 255, 0.12);
-const Color _kWarmAccent = Color(0xFFE8A87C);
+const Color _kWarmAccent = Color(0xFFF3B48F);
+const List<BoxShadow> _kPopupShadow = [
+  BoxShadow(
+    offset: Offset(0, 12),
+    blurRadius: 32,
+    color: Color.fromRGBO(0, 0, 0, 0.45),
+  ),
+];
 
 /// Pure view model for a subtitle or audio track row in player popups.
 @immutable
@@ -65,14 +73,16 @@ class _FadingScrollBox extends StatelessWidget {
   }
 }
 
-/// Shared floating dark container for popups, bottom drawers, and right side
-/// panel with entrance animation (`ppin`: translateY 10px→0 + scale 0.96→1 +
-/// fade; or slide-from-right for the 20rem learning side panel).
+/// Shared floating frosted-glass container for popups, bottom drawers, and
+/// right side panel with entrance animation (`ppin`: 220ms `EvCurves.osd`
+/// translateY 10px→0 + scale 0.96→1 + fade; or slide-from-right for the 20rem
+/// learning side panel). Respects [EvTheme.blurEnabledOf]: renders real
+/// [BackdropFilter] when enabled and high-opacity solid surface when disabled.
 class _PopupCard extends StatelessWidget {
   const _PopupCard({
     super.key,
     required this.child,
-    this.borderRadius = 18,
+    this.borderRadius = 16,
     this.padding = const EdgeInsets.fromLTRB(16, 14, 16, 12),
     this.slideFromRight = false,
   });
@@ -87,29 +97,23 @@ class _PopupCard extends StatelessWidget {
     final card = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {},
-      child: Container(
+      child: PhonePlayerGlass(
+        borderRadius: borderRadius,
         padding: padding,
-        decoration: BoxDecoration(
-          color: _kSurfaceBg,
-          borderRadius: BorderRadius.circular(borderRadius),
-          border: Border.all(color: _kSurfaceBorder, width: 1),
-          boxShadow: const [
-            BoxShadow(
-              offset: Offset(0, 12),
-              blurRadius: 32,
-              color: Color.fromRGBO(0, 0, 0, 0.55),
-            ),
-          ],
-        ),
+        color: _kSurfaceGlassBg,
+        solidColor: _kSurfaceSolidBg,
+        shadows: _kPopupShadow,
         child: child,
       ),
     );
     if (PhoneMotion.isDisabled(context)) return card;
-    final duration = slideFromRight ? EvDurations.normal : EvDurations.fast;
+    final duration = slideFromRight
+        ? EvDurations.drawerOpen
+        : const Duration(milliseconds: 220);
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0.0, end: 1.0),
       duration: duration,
-      curve: EvCurves.out,
+      curve: EvCurves.osd,
       child: card,
       builder: (_, t, child) {
         if (slideFromRight) {
@@ -1100,8 +1104,8 @@ class PhonePlayerEpisodesDrawer extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final pad = MediaQuery.paddingOf(context);
-    final horizPad = math.max(24.0, math.max(pad.left, pad.right) + 8.0);
-    final bottomOffset = math.max(10.0, pad.bottom + 4.0) + 74.0;
+    final horizPad = math.max(36.0, math.max(pad.left, pad.right) + 8.0);
+    final bottomOffset = math.max(6.0, pad.bottom + 4.0) + 74.0;
 
     return Positioned(
       left: horizPad,
@@ -1110,7 +1114,7 @@ class PhonePlayerEpisodesDrawer extends StatelessWidget {
       child: _PopupCard(
         key: const Key('phone_player_episodes_drawer'),
         borderRadius: 20,
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1343,8 +1347,8 @@ class PhonePlayerChaptersDrawer extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final pad = MediaQuery.paddingOf(context);
-    final horizPad = math.max(24.0, math.max(pad.left, pad.right) + 8.0);
-    final bottomOffset = math.max(10.0, pad.bottom + 4.0) + 74.0;
+    final horizPad = math.max(36.0, math.max(pad.left, pad.right) + 8.0);
+    final bottomOffset = math.max(6.0, pad.bottom + 4.0) + 74.0;
 
     return Positioned(
       left: horizPad,
@@ -1353,7 +1357,7 @@ class PhonePlayerChaptersDrawer extends StatelessWidget {
       child: _PopupCard(
         key: const Key('phone_player_chapters_drawer'),
         borderRadius: 20,
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
         child: SizedBox(
           height: 128,
           child: chapters.isEmpty
@@ -1504,8 +1508,8 @@ class PhonePlayerPeopleDrawer extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final pad = MediaQuery.paddingOf(context);
-    final horizPad = math.max(24.0, math.max(pad.left, pad.right) + 8.0);
-    final bottomOffset = math.max(10.0, pad.bottom + 4.0) + 74.0;
+    final horizPad = math.max(36.0, math.max(pad.left, pad.right) + 8.0);
+    final bottomOffset = math.max(6.0, pad.bottom + 4.0) + 74.0;
 
     return Positioned(
       left: horizPad,
@@ -1514,7 +1518,7 @@ class PhonePlayerPeopleDrawer extends StatelessWidget {
       child: _PopupCard(
         key: const Key('phone_player_people_drawer'),
         borderRadius: 20,
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
         child: selectedPerson != null
             ? _buildPersonWorks(context, theme)
             : _buildPeopleRow(theme),
@@ -1839,12 +1843,12 @@ class _PhonePlayerLearningPanelState extends State<PhonePlayerLearningPanel> {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final pad = MediaQuery.paddingOf(context);
-    final rightPad = math.max(12.0, pad.right);
+    final rightPad = math.max(8.0, pad.right);
 
     return Positioned(
-      top: 10,
+      top: 8,
       right: rightPad,
-      bottom: 10,
+      bottom: 8,
       width: 320, // 20rem
       child: _PopupCard(
         key: const Key('phone_player_learning_panel'),
