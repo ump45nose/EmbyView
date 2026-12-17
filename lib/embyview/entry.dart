@@ -88,6 +88,7 @@ import 'ui/palette/ev_command_palette.dart';
 import 'ui/person/ev_person_page.dart';
 import 'ui/phone/login/phone_login_view.dart';
 import 'ui/phone/phone_host.dart';
+import 'ui/phone/shell/phone_shell.dart';
 import 'ui/phone/phone_portrait_orientation.dart';
 import 'ui/phone/network/phone_mobile_network.dart';
 import 'ui/phone/player/phone_player_page.dart';
@@ -3188,6 +3189,81 @@ class _EmbyViewSplashHostState extends State<EmbyViewSplashHost> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Covers upstream [StartupScreen] on EmbyView phone launches with the native
+/// [PhoneLaunchSplashOverlay] so the upstream Moonfin logo never appears while
+/// session restoration runs underneath.
+class EmbyViewPhoneStartupHost extends StatefulWidget {
+  const EmbyViewPhoneStartupHost({
+    super.key,
+    required this.child,
+  });
+
+  final Widget child;
+
+  @override
+  State<EmbyViewPhoneStartupHost> createState() =>
+      _EmbyViewPhoneStartupHostState();
+}
+
+class _EmbyViewPhoneStartupHostState extends State<EmbyViewPhoneStartupHost> {
+  MachinePreferences? _ownedPrefs;
+
+  EmbyViewPreferences? get _effectivePrefs =>
+      installedEmbyViewEntry?.services.preferences ?? _ownedPrefs;
+
+  @override
+  void initState() {
+    super.initState();
+    PhoneLaunchSplashOverlay.markStartupHandoff();
+    if (_effectivePrefs == null) {
+      unawaited(_openPrefs());
+    }
+  }
+
+  Future<void> _openPrefs() async {
+    try {
+      final prefs = await MachinePreferences.open();
+      if (!mounted) {
+        await prefs.close();
+        return;
+      }
+      setState(() => _ownedPrefs = prefs);
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    final owned = _ownedPrefs;
+    if (owned != null) unawaited(owned.close());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final prefs = _effectivePrefs;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        widget.child,
+        EvScaleScope(
+          sizeClass: EvSizeClass.phone,
+          child: EvThemeScope(
+            preferences: prefs,
+            sizeClass: EvSizeClass.phone,
+            themeMode: prefs == null ? ThemeMode.cinema : null,
+            child: const Stack(
+              fit: StackFit.expand,
+              children: [
+                PhoneLaunchSplashOverlay(visible: true),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

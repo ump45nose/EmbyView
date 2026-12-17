@@ -619,4 +619,180 @@ void main() {
       expect(hCtrl.offset, lessThan(200));
     });
   });
+
+  group('R4 W4.1 R1: Readiness-gated transition & detail seedCard', () {
+    testWidgets('waitForReady holds incoming at opacity 0 until markReady, then fades in immediately', (
+      tester,
+    ) async {
+      Key routeKey = const ValueKey('home');
+      var label = '首页';
+      BuildContext? incomingCtx;
+
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) {
+            return _wrapPhone(
+              Column(
+                children: [
+                  Expanded(
+                    child: PhonePageTransition(
+                      routeKey: routeKey,
+                      direction: PhoneRouteDirection.push,
+                      waitForReady: true,
+                      readyTimeout: const Duration(milliseconds: 300),
+                      child: Builder(
+                        builder: (ctx) {
+                          if (label == '详情') incomingCtx = ctx;
+                          return Center(child: Text(label));
+                        },
+                      ),
+                    ),
+                  ),
+                  GestureDetector(
+                    key: const Key('push_detail'),
+                    onTap: () => setState(() {
+                      routeKey = const ValueKey('detail');
+                      label = '详情';
+                    }),
+                    child: const Text('Push'),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('push_detail')));
+      await tester.pump();
+      // After 150ms without markReady, incoming must STILL be held at opacity 0.
+      await tester.pump(const Duration(milliseconds: 150));
+      final heldOpacity = tester.widget<Opacity>(
+        find.byKey(const Key('ev_phone_transition_top_opacity')),
+      );
+      expect(heldOpacity.opacity, 0.0);
+
+      // Signal ready -> transition begins immediately.
+      PhoneRouteReadyScope.markReady(incomingCtx!);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 180));
+      final activeOpacity = tester.widget<Opacity>(
+        find.byKey(const Key('ev_phone_transition_top_opacity')),
+      );
+      expect(activeOpacity.opacity, greaterThan(0.0));
+
+      await tester.pumpAndSettle();
+      expect(find.text('详情'), findsOneWidget);
+      expect(find.text('首页'), findsNothing);
+    });
+
+    testWidgets('waitForReady automatically starts fade-in after readyTimeout if page never reports ready', (
+      tester,
+    ) async {
+      Key routeKey = const ValueKey('home');
+      var label = '首页';
+
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) {
+            return _wrapPhone(
+              Column(
+                children: [
+                  Expanded(
+                    child: PhonePageTransition(
+                      routeKey: routeKey,
+                      direction: PhoneRouteDirection.push,
+                      waitForReady: true,
+                      readyTimeout: const Duration(milliseconds: 300),
+                      child: Center(child: Text(label)),
+                    ),
+                  ),
+                  GestureDetector(
+                    key: const Key('push_slow'),
+                    onTap: () => setState(() {
+                      routeKey = const ValueKey('slow');
+                      label = '慢页面';
+                    }),
+                    child: const Text('Push'),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('push_slow')));
+      await tester.pump();
+      // At 200ms (< 300ms timeout): still held at opacity 0.
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(
+        tester
+            .widget<Opacity>(
+              find.byKey(const Key('ev_phone_transition_top_opacity')),
+            )
+            .opacity,
+        0.0,
+      );
+
+      // Past 300ms timeout + 180ms animation: fading in normally.
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump(const Duration(milliseconds: 180));
+      expect(
+        tester
+            .widget<Opacity>(
+              find.byKey(const Key('ev_phone_transition_top_opacity')),
+            )
+            .opacity,
+        greaterThan(0.0),
+      );
+
+      await tester.pumpAndSettle();
+      expect(find.text('慢页面'), findsOneWidget);
+      expect(find.text('首页'), findsNothing);
+    });
+
+    testWidgets('PhoneDetailView with seedCard renders content immediately without skeleton while detail loads', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final detailCompleter = Completer<MediaDetail>();
+      final data = _SlowDetailFakeData(detailCompleter);
+      final services = _makeServices(data);
+      const seed = MediaCard(
+        id: 'm_seed',
+        kind: MediaKind.movie,
+        title: '第五共和国',
+        year: 2005,
+      );
+
+      await tester.pumpWidget(
+        _wrapPhone(
+          PhoneDetailView(
+            services: services,
+            itemId: 'm_seed',
+            seedCard: seed,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Seed title is already rendered on frame 0 while network detail is still pending.
+      expect(find.text('第五共和国'), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_detail_play')), findsOneWidget);
+
+      detailCompleter.complete(const MediaDetail(card: seed));
+      await tester.pumpAndSettle();
+    });
+  });
+}
+
+class _SlowDetailFakeData extends FakeData {
+  _SlowDetailFakeData(this.completer);
+  final Completer<MediaDetail> completer;
+
+  @override
+  Future<MediaDetail> detail(String id) => completer.future;
 }

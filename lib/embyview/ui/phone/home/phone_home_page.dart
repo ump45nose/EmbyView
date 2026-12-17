@@ -318,6 +318,7 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
   late final ValueNotifier<double> _scrollOffsetNotifier;
   bool _overHeroBackdrop = true;
   int _localHeroIndex = 0;
+  int _heroSwapDirection = 1;
 
   @override
   void initState() {
@@ -339,6 +340,7 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
         ? 0
         : widget.state.selectedHeroIndex.clamp(0, heroes.length - 1);
     if (nextIdx != _localHeroIndex) {
+      _heroSwapDirection = nextIdx >= _localHeroIndex ? 1 : -1;
       _localHeroIndex = nextIdx;
       if (_heroPageController.hasClients) {
         final currentPage = _heroPageController.page?.round() ?? 0;
@@ -529,6 +531,7 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
             paperFadeEnd: 0.56,
             cinemaFadeStart: 0.34,
             cinemaFadeEnd: 0.72,
+            swapDirection: _heroSwapDirection,
           ),
           NotificationListener<ScrollNotification>(
             onNotification: (n) {
@@ -564,7 +567,11 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
                         itemCount: heroes.length,
                         onPageChanged: (idx) {
                           if (idx != _localHeroIndex) {
-                            setState(() => _localHeroIndex = idx);
+                            setState(() {
+                              _heroSwapDirection =
+                                  idx >= _localHeroIndex ? 1 : -1;
+                              _localHeroIndex = idx;
+                            });
                             widget.onSelectHeroIndex?.call(idx);
                           }
                         },

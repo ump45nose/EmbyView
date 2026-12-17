@@ -14,6 +14,7 @@ import '../../detail/ev_version_picker.dart';
 import '../../icons/ev_icons.dart';
 import '../home/phone_home_mapping.dart';
 import '../home/phone_home_page.dart';
+import '../kit/phone_motion.dart';
 import '../kit/phone_widgets.dart';
 
 PhoneHeroDownloadInfo _zoneDownloadInfo(PhoneDownloadedEntry? record) {
@@ -47,6 +48,7 @@ class PhoneZoneView extends StatefulWidget {
     this.downloadsLogic,
     this.onOpenWallQuery,
     this.onOpenDetail,
+    this.onOpenDetailCard,
     this.onOpenCollection,
     this.onPlayTarget,
     this.onOpenSettings,
@@ -61,6 +63,7 @@ class PhoneZoneView extends StatefulWidget {
   final void Function(WallQuery query, String title, String iconKey, String unit)?
       onOpenWallQuery;
   final ValueChanged<String>? onOpenDetail;
+  final ValueChanged<MediaCard>? onOpenDetailCard;
   final ValueChanged<String>? onOpenCollection;
   final Future<void> Function(PlayTarget target, {CardArtwork? art})?
       onPlayTarget;
@@ -81,6 +84,15 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
   String? _toastActionLabel;
   VoidCallback? _toastAction;
   Timer? _toastTimer;
+  bool _reportedRouteReady = false;
+
+  void _reportRouteReadyIfNeeded() {
+    if (_reportedRouteReady) return;
+    _reportedRouteReady = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) PhoneRouteReadyScope.markReady(context);
+    });
+  }
 
   DownloadsLogic? get _downloads =>
       widget.downloadsLogic ?? DownloadsLogic.current;
@@ -104,6 +116,7 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
       _logic.dispose();
       _favoriteOverrides.clear();
       _selectedHeroIndex = 0;
+      _reportedRouteReady = false;
       _initLogic();
     }
   }
@@ -157,7 +170,11 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
 
   void _openHeroDetail(PhoneHomeHero? hero) {
     if (hero == null) return;
-    widget.onOpenDetail?.call(hero.card.seriesId ?? hero.card.id);
+    if (widget.onOpenDetailCard != null) {
+      widget.onOpenDetailCard!(hero.card);
+    } else {
+      widget.onOpenDetail?.call(hero.card.seriesId ?? hero.card.id);
+    }
   }
 
   Future<void> _toggleHeroFavorite(PhoneHomeHero? hero, bool next) async {
@@ -361,6 +378,9 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
         final s = _logic.state;
         final pageState = _mapZoneState(s, dpr);
         final hero = pageState.hero;
+        if (!pageState.loading) {
+          _reportRouteReadyIfNeeded();
+        }
         return PhoneHomePage(
           key: Key('ev_phone_zone_page_${widget.zoneId}'),
           state: pageState,
@@ -397,6 +417,8 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
           onTapCard: (card) {
             if (card.kind == MediaKind.collection) {
               widget.onOpenCollection?.call(card.id);
+            } else if (widget.onOpenDetailCard != null) {
+              widget.onOpenDetailCard!(card);
             } else {
               widget.onOpenDetail?.call(card.seriesId ?? card.id);
             }

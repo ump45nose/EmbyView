@@ -11,6 +11,7 @@ import '../../../logic/shared/playback_rules.dart';
 import '../../components/components.dart';
 import '../../detail/ev_version_picker.dart';
 import '../../icons/ev_icons.dart';
+import '../kit/phone_motion.dart';
 import '../kit/phone_widgets.dart';
 import '../network/phone_mobile_network.dart';
 import 'phone_detail_mapping.dart';
@@ -44,10 +45,12 @@ class PhoneDetailView extends StatefulWidget {
     super.key,
     required this.services,
     required this.itemId,
+    this.seedCard,
     this.initialScrollOffset = 0,
     this.onBack,
     this.onPlayTarget,
     this.onOpenDetail,
+    this.onOpenDetailCard,
     this.onOpenCollection,
     this.onOpenPerson,
     this.onOpenDownloads,
@@ -59,10 +62,12 @@ class PhoneDetailView extends StatefulWidget {
 
   final EmbyViewServices services;
   final String itemId;
+  final MediaCard? seedCard;
   final double initialScrollOffset;
   final VoidCallback? onBack;
   final Future<void> Function(PlayTarget target, {CardArtwork? art})? onPlayTarget;
   final ValueChanged<String>? onOpenDetail;
+  final ValueChanged<MediaCard>? onOpenDetailCard;
   final ValueChanged<String>? onOpenCollection;
   final void Function(String personId, {String? name, String? roleHint})?
       onOpenPerson;
@@ -88,6 +93,15 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
   EvIconData? _noticeIcon;
   VoidCallback? _noticeAction;
   Timer? _noticeTimer;
+  bool _reportedRouteReady = false;
+
+  void _reportRouteReadyIfNeeded() {
+    if (_reportedRouteReady) return;
+    _reportedRouteReady = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) PhoneRouteReadyScope.markReady(context);
+    });
+  }
 
   PhoneNetworkMonitor get _networkMonitor =>
       widget.networkMonitor ?? ConnectivityPhoneNetworkMonitor.shared;
@@ -115,6 +129,7 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
       _pendingWifiAsk = null;
       _pendingPlayTarget = null;
       _pendingPlayArt = null;
+      _reportedRouteReady = false;
       _logic.dispose();
       _initLogic();
     }
@@ -443,9 +458,16 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
           DetailSubtitleMode.track => PhoneDetailSubtitleMode.track,
           DetailSubtitleMode.off => PhoneDetailSubtitleMode.off,
         };
+        final effectiveDetail =
+            s.detail ??
+            (widget.seedCard != null ? MediaDetail(card: widget.seedCard!) : null);
+        final effectiveLoading = s.loading && effectiveDetail == null;
+        if (!effectiveLoading || s.error != null) {
+          _reportRouteReadyIfNeeded();
+        }
         final baseState = mapPhoneDetailState(
-          detail: s.detail,
-          loading: s.loading,
+          detail: effectiveDetail,
+          loading: effectiveLoading,
           error: s.error,
           people: s.people,
           quality: s.quality,
@@ -573,8 +595,13 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
           onTapCollection: s.detail?.collection == null
               ? null
               : () => widget.onOpenCollection?.call(s.detail!.collection!.id),
-          onTapCard: (card) =>
-              widget.onOpenDetail?.call(card.seriesId ?? card.id),
+          onTapCard: (card) {
+            if (widget.onOpenDetailCard != null) {
+              widget.onOpenDetailCard!(card);
+            } else {
+              widget.onOpenDetail?.call(card.seriesId ?? card.id);
+            }
+          },
           onTapCast: (member) => widget.onOpenPerson?.call(
             member.id,
             name: member.name,

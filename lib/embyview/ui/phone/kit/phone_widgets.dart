@@ -58,6 +58,7 @@ class PhonePosterBackdrop extends StatefulWidget {
     this.blurMax = 22.0,
     this.baseBlur = 0.0,
     this.enableKenBurns = true,
+    this.swapDirection = 1,
   });
 
   final ImageProvider<Object>? image;
@@ -71,6 +72,10 @@ class PhonePosterBackdrop extends StatefulWidget {
   final double blurMax;
   final double baseBlur;
   final bool enableKenBurns;
+
+  /// Horizontal slide direction when [image] changes (`+1` slides in from
+  /// right, `-1` slides in from left).
+  final int swapDirection;
 
   @override
   State<PhonePosterBackdrop> createState() => _PhonePosterBackdropState();
@@ -105,7 +110,7 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
     );
     _swapController = AnimationController(
       vsync: this,
-      duration: EvDurations.crossfade,
+      duration: EvDurations.normal,
       value: 1.0,
     )..addStatusListener((status) {
         if (status == AnimationStatus.completed && _previousImage != null) {
@@ -236,18 +241,28 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
     Widget artworkLayer;
     if (_previousImage != null && _swapController.value < 1.0) {
       final prevImg = _buildImageWidget(_previousImage!, theme);
-      artworkLayer = AnimatedBuilder(
-        animation: _swapController,
-        builder: (_, _) {
-          final fade = EvCurves.soft.transform(_swapController.value).clamp(0.0, 1.0);
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              prevImg,
-              Opacity(opacity: fade, child: currentImg),
-            ],
-          );
-        },
+      final dir = widget.swapDirection >= 0 ? 1.0 : -1.0;
+      artworkLayer = ClipRect(
+        child: AnimatedBuilder(
+          animation: _swapController,
+          builder: (_, _) {
+            final slideT =
+                EvCurves.out.transform(_swapController.value).clamp(0.0, 1.0);
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                FractionalTranslation(
+                  translation: Offset(-dir * slideT, 0),
+                  child: prevImg,
+                ),
+                FractionalTranslation(
+                  translation: Offset(dir * (1.0 - slideT), 0),
+                  child: currentImg,
+                ),
+              ],
+            );
+          },
+        ),
       );
     } else {
       artworkLayer = currentImg;

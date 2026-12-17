@@ -85,8 +85,9 @@ final class _PhoneWallRoute extends _PhoneRoute {
 }
 
 final class _PhoneDetailRoute extends _PhoneRoute {
-  const _PhoneDetailRoute(this.itemId);
+  const _PhoneDetailRoute(this.itemId, {this.seedCard});
   final String itemId;
+  final MediaCard? seedCard;
 }
 
 final class _PhoneCollectionRoute extends _PhoneRoute {
@@ -204,8 +205,10 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   VoidCallback? _hostNoticeAction;
   Timer? _hostNoticeTimer;
   bool _launchSplashVisible = false;
+  bool _launchSplashAnimateEntrance = true;
   bool _launchContentReady = false;
   bool _launchMinElapsed = false;
+  bool _launchPrecaching = false;
   Timer? _launchSplashMinTimer;
   Timer? _launchSplashMaxTimer;
   StreamSubscription<PhoneNetworkKind>? _networkSub;
@@ -277,11 +280,17 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     if (_root is! _PhoneHomeRoot || _stack.isNotEmpty) {
       _bootstrapZonesIfNeeded();
     } else if (widget.child == null && effectiveInitialRoute == null) {
+      final handedOff = PhoneLaunchSplashOverlay.consumeStartupHandoff();
       _launchSplashVisible = true;
-      _launchSplashMinTimer = Timer(const Duration(milliseconds: 450), () {
+      _launchSplashAnimateEntrance = !handedOff;
+      if (handedOff) {
         _launchMinElapsed = true;
-        _maybeDismissLaunchSplash();
-      });
+      } else {
+        _launchSplashMinTimer = Timer(const Duration(milliseconds: 450), () {
+          _launchMinElapsed = true;
+          _maybeDismissLaunchSplash();
+        });
+      }
       _launchSplashMaxTimer = Timer(const Duration(seconds: 4), () {
         _launchContentReady = true;
         _launchMinElapsed = true;
@@ -354,12 +363,26 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       setState(() => _offline = nextOffline);
     }
     if (nextOffline) {
-      _markLaunchContentReady();
+      _markLaunchContentReady(null);
     }
   }
 
-  void _markLaunchContentReady() {
-    if (_launchContentReady) return;
+  void _markLaunchContentReady(ImageProvider<Object>? heroBackdrop) {
+    if (_launchContentReady || _launchPrecaching) return;
+    if (heroBackdrop != null && _launchSplashVisible && mounted) {
+      _launchPrecaching = true;
+      unawaited(
+        precacheImage(heroBackdrop, context)
+            .timeout(const Duration(milliseconds: 1500))
+            .catchError((Object _) {})
+            .whenComplete(() {
+              _launchPrecaching = false;
+              _launchContentReady = true;
+              _maybeDismissLaunchSplash();
+            }),
+      );
+      return;
+    }
     _launchContentReady = true;
     _maybeDismissLaunchSplash();
   }
@@ -834,9 +857,15 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     );
   }
 
-  void _openDetail(String itemId) {
+  void _openDetail(String itemId, {MediaCard? seedCard}) {
     if (itemId.isEmpty) return;
-    _pushRoute(_PhoneDetailRoute(itemId));
+    _pushRoute(_PhoneDetailRoute(itemId, seedCard: seedCard));
+  }
+
+  void _openDetailCard(MediaCard card) {
+    final targetId = card.seriesId ?? card.id;
+    if (targetId.isEmpty) return;
+    _pushRoute(_PhoneDetailRoute(targetId, seedCard: card));
   }
 
   void _openCollection(String collectionId) {
@@ -1067,16 +1096,19 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
             canSwitchZone: false,
             onBack: _handleBack,
             onOpenDetail: top.iconKey == 'nav_box' ? _openCollection : _openDetail,
+            onOpenDetailCard: top.iconKey == 'nav_box' ? null : _openDetailCard,
           ),
-        _PhoneDetailRoute(:final itemId) => PhoneDetailView(
+        _PhoneDetailRoute(:final itemId, :final seedCard) => PhoneDetailView(
             key: ValueKey('detail_${itemId}_${_stack.length}'),
             services: widget.services,
             itemId: itemId,
+            seedCard: seedCard,
             initialScrollOffset: _stack.length == 1 ? _routeScrollOffset : 0,
             onBack: _handleBack,
             onPlayTarget: (t, {art}) =>
                 _openPlayer(t, art: art, bypassWifiCheck: true),
             onOpenDetail: _openDetail,
+            onOpenDetailCard: _openDetailCard,
             onOpenCollection: _openCollection,
             onOpenPerson: _openPerson,
             onOpenDownloads: () => _selectNavId(PhoneNavIds.downloads),
@@ -1226,6 +1258,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
           onOpenZone: _openZoneWall,
           onOpenWallQuery: _openWallQuery,
           onOpenDetail: _openDetail,
+          onOpenDetailCard: _openDetailCard,
           onOpenCollection: _openCollection,
           onPlayTarget: _openPlayer,
           onOpenSettings: _openSettings,
@@ -1275,6 +1308,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       activeTabId: PhoneNavIds.home,
       canSwitchZone: false,
       onOpenDetail: _openDetail,
+      onOpenDetailCard: _openDetailCard,
       onSelectTabId: _selectNavId,
     );
   }
@@ -1302,6 +1336,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       initialScrollOffset: _routeScrollOffset,
       onOpenWallQuery: _openWallQuery,
       onOpenDetail: _openDetail,
+      onOpenDetailCard: _openDetailCard,
       onOpenCollection: _openCollection,
       onPlayTarget: _openPlayer,
       onOpenSettings: _openSettings,
@@ -1349,6 +1384,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       initialSheet: _routeWallSheet,
       forceError: _routeWallError,
       onOpenDetail: zone.iconKey == 'nav_box' ? _openCollection : _openDetail,
+      onOpenDetailCard: zone.iconKey == 'nav_box' ? null : _openDetailCard,
       onSelectTabId: _selectNavId,
     );
   }
@@ -1397,6 +1433,17 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
         ValueKey('route_root_zone_wall_${_findZone(zoneId)?.id ?? zoneId}'),
       _PhoneDownloadsRoot() => const ValueKey('route_root_downloads'),
     };
+  }
+
+  bool _activeRouteWaitsForReady() {
+    if (widget.child != null || _offline) return false;
+    if (_stack.isNotEmpty) {
+      final top = _stack.last;
+      return top is _PhoneDetailRoute || top is _PhoneWallRoute;
+    }
+    return _root is _PhoneZoneWallRoot ||
+        _root is _PhoneFavRoot ||
+        _root is _PhoneZoneHomeRoot;
   }
 
   @override
@@ -1453,6 +1500,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
                       key: const Key('ev_phone_page_transition'),
                       routeKey: _activeRouteKey(),
                       direction: _navDirection,
+                      waitForReady: _activeRouteWaitsForReady(),
                       child: PhoneShellChromeScope(
                         data: chrome,
                         child: _buildActiveView(),
@@ -1517,6 +1565,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
                   ),
                   PhoneLaunchSplashOverlay(
                     visible: _launchSplashVisible,
+                    animateEntrance: _launchSplashAnimateEntrance,
                   ),
                 ],
               ),

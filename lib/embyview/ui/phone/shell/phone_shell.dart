@@ -1217,11 +1217,28 @@ class PhoneLaunchSplashOverlay extends StatefulWidget {
   const PhoneLaunchSplashOverlay({
     super.key,
     required this.visible,
+    this.animateEntrance = true,
     this.onDismissed,
   });
 
   final bool visible;
+  final bool animateEntrance;
   final VoidCallback? onDismissed;
+
+  static bool _startupHandoffPending = false;
+
+  /// Marks that the phone startup route already displayed this splash so the
+  /// incoming [EvPhoneHost] continues seamlessly without replaying entrance.
+  static void markStartupHandoff() {
+    _startupHandoffPending = true;
+  }
+
+  /// Consumes and returns whether a startup handoff is pending.
+  static bool consumeStartupHandoff() {
+    final pending = _startupHandoffPending;
+    _startupHandoffPending = false;
+    return pending;
+  }
 
   @override
   State<PhoneLaunchSplashOverlay> createState() =>
@@ -1242,6 +1259,7 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
     _enterCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1100),
+      value: widget.animateEntrance ? 0.0 : 1.0,
     );
     _exitCtrl = AnimationController(
       vsync: this,
@@ -1336,85 +1354,77 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
             );
           },
           child: EvBrandBackground(
-            child: Center(
-              child: AnimatedBuilder(
-                animation: _enterCtrl,
-                builder: (context, _) {
-                  final raw = _enterCtrl.value;
-                  // Icon ipop: 0..900ms of 1100ms (~0.82)
-                  final iconRaw = (raw / 0.82).clamp(0.0, 1.0);
-                  final iconT = iconCurve.transform(iconRaw);
-                  // Wordmark rise: 150..950ms (0.14..0.86)
-                  final wmRaw = ((raw - 0.14) / 0.72).clamp(0.0, 1.0);
-                  final wmT = EvCurves.out.transform(wmRaw);
-                  // Progress bar rise: 300..1100ms (0.27..1.0)
-                  final barRaw = ((raw - 0.27) / 0.73).clamp(0.0, 1.0);
-                  final barT = EvCurves.out.transform(barRaw);
+            child: AnimatedBuilder(
+              animation: _enterCtrl,
+              builder: (context, _) {
+                final raw = _enterCtrl.value;
+                // Icon ipop: 0..900ms of 1100ms (~0.82), centered at exact
+                // screen midpoint to match Android 12+ system splash icon.
+                final iconRaw = (raw / 0.82).clamp(0.0, 1.0);
+                final iconT = iconCurve.transform(iconRaw);
+                // Wordmark rise: 150..950ms (0.14..0.86)
+                final wmRaw = ((raw - 0.14) / 0.72).clamp(0.0, 1.0);
+                final wmT = EvCurves.out.transform(wmRaw);
+                // Progress bar rise: 300..1100ms (0.27..1.0)
+                final barRaw = ((raw - 0.27) / 0.73).clamp(0.0, 1.0);
+                final barT = EvCurves.out.transform(barRaw);
 
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Opacity(
-                        opacity: iconT.clamp(0.0, 1.0),
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Center(
+                      child: Opacity(
+                        opacity: widget.animateEntrance
+                            ? iconT.clamp(0.0, 1.0)
+                            : 1.0,
                         child: Transform.scale(
-                          scale: 0.8 + 0.2 * iconT,
+                          scale: widget.animateEntrance
+                              ? (0.9 + 0.1 * iconT)
+                              : 1.0,
                           child: const EvAppIcon(
                             key: Key('ev_phone_splash_icon'),
                             size: 144,
                           ),
                         ),
                       ),
-                      const SizedBox(height: 16),
-                      Opacity(
-                        opacity: wmT.clamp(0.0, 1.0),
-                        child: Transform.translate(
-                          offset: Offset(0, 16.0 * (1.0 - wmT)),
-                          child: Text(
-                            'EmbyView',
-                            key: const Key('ev_phone_splash_wordmark'),
-                            style: theme.displayStyle(38),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 28),
-                      Opacity(
-                        opacity: barT.clamp(0.0, 1.0),
-                        child: Transform.translate(
-                          offset: Offset(0, 12.0 * (1.0 - barT)),
-                          child: Container(
-                            key: const Key('ev_phone_splash_progress'),
-                            width: barWidth,
-                            height: 3,
-                            decoration: BoxDecoration(
-                              color: theme.fill2,
-                              borderRadius: BorderRadius.circular(2),
+                    ),
+                    Align(
+                      alignment: Alignment.center,
+                      child: Transform.translate(
+                        offset: const Offset(0, 132),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Opacity(
+                              opacity: wmT.clamp(0.0, 1.0),
+                              child: Transform.translate(
+                                offset: Offset(0, 16.0 * (1.0 - wmT)),
+                                child: Text(
+                                  'EmbyView',
+                                  key: const Key('ev_phone_splash_wordmark'),
+                                  style: theme.displayStyle(38),
+                                ),
+                              ),
                             ),
-                            clipBehavior: Clip.hardEdge,
-                            child: _barCtrl == null
-                                ? Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: Container(
-                                      width: barWidth * 0.4,
-                                      height: 3,
-                                      decoration: BoxDecoration(
-                                        color: theme.ink,
-                                        borderRadius: BorderRadius.circular(2),
-                                      ),
-                                    ),
-                                  )
-                                : AnimatedBuilder(
-                                    animation: _barCtrl!,
-                                    builder: (_, _) {
-                                      final v =
-                                          EvCurves.soft.transform(_barCtrl!.value);
-                                      final segW = barWidth * 0.4;
-                                      final dx = (-1.0 + 3.5 * v) * segW;
-                                      return Transform.translate(
-                                        offset: Offset(dx, 0),
-                                        child: Align(
+                            const SizedBox(height: 24),
+                            Opacity(
+                              opacity: barT.clamp(0.0, 1.0),
+                              child: Transform.translate(
+                                offset: Offset(0, 12.0 * (1.0 - barT)),
+                                child: Container(
+                                  key: const Key('ev_phone_splash_progress'),
+                                  width: barWidth,
+                                  height: 3,
+                                  decoration: BoxDecoration(
+                                    color: theme.fill2,
+                                    borderRadius: BorderRadius.circular(2),
+                                  ),
+                                  clipBehavior: Clip.hardEdge,
+                                  child: _barCtrl == null
+                                      ? Align(
                                           alignment: Alignment.centerLeft,
                                           child: Container(
-                                            width: segW,
+                                            width: barWidth * 0.4,
                                             height: 3,
                                             decoration: BoxDecoration(
                                               color: theme.ink,
@@ -1422,17 +1432,44 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
                                                   BorderRadius.circular(2),
                                             ),
                                           ),
+                                        )
+                                      : AnimatedBuilder(
+                                          animation: _barCtrl!,
+                                          builder: (_, _) {
+                                            final v = EvCurves.soft.transform(
+                                              _barCtrl!.value,
+                                            );
+                                            final segW = barWidth * 0.4;
+                                            final dx = (-1.0 + 3.5 * v) * segW;
+                                            return Transform.translate(
+                                              offset: Offset(dx, 0),
+                                              child: Align(
+                                                alignment: Alignment.centerLeft,
+                                                child: Container(
+                                                  width: segW,
+                                                  height: 3,
+                                                  decoration: BoxDecoration(
+                                                    color: theme.ink,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          2,
+                                                        ),
+                                                  ),
+                                                ),
+                                              ),
+                                            );
+                                          },
                                         ),
-                                      );
-                                    },
-                                  ),
-                          ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
-                  );
-                },
-              ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),

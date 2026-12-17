@@ -8,6 +8,7 @@ import '../../../contracts/media.dart';
 import '../../../contracts/services.dart';
 import '../../../logic/wall/wall_logic.dart';
 import '../../icons/ev_icons.dart';
+import '../kit/phone_motion.dart';
 import 'phone_wall_mapping.dart';
 import 'phone_wall_page.dart';
 
@@ -31,6 +32,7 @@ class PhoneWallView extends StatefulWidget {
     this.onBack,
     this.onSelectZone,
     this.onOpenDetail,
+    this.onOpenDetailCard,
     this.onSelectTabId,
   });
 
@@ -55,6 +57,7 @@ class PhoneWallView extends StatefulWidget {
   final VoidCallback? onBack;
   final ValueChanged<ZoneTile>? onSelectZone;
   final ValueChanged<String>? onOpenDetail;
+  final ValueChanged<MediaCard>? onOpenDetailCard;
   final ValueChanged<String>? onSelectTabId;
 
   @override
@@ -72,6 +75,15 @@ class _PhoneWallViewState extends State<PhoneWallView> {
   bool _zoneSheetOpen = false;
   bool _forcedError = false;
   WallQuery? _draftQuery;
+  bool _reportedRouteReady = false;
+
+  void _reportRouteReadyIfNeeded() {
+    if (_reportedRouteReady) return;
+    _reportedRouteReady = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) PhoneRouteReadyScope.markReady(context);
+    });
+  }
 
   @override
   void initState() {
@@ -106,6 +118,7 @@ class _PhoneWallViewState extends State<PhoneWallView> {
       _zoneSheetOpen = false;
       _forcedError = widget.forceError;
       _draftQuery = null;
+      _reportedRouteReady = false;
       if (_scrollController.hasClients) {
         _scrollController.jumpTo(0);
       }
@@ -314,6 +327,12 @@ class _PhoneWallViewState extends State<PhoneWallView> {
           selectedZoneId: widget.selectedZoneId,
           devicePixelRatio: dpr,
         );
+        if (!pageState.loading &&
+            (pageState.showingError ||
+                pageState.showingEmpty ||
+                s.pages.isNotEmpty)) {
+          _reportRouteReadyIfNeeded();
+        }
         return PhoneWallPage(
           state: pageState,
           scrollController: _scrollController,
@@ -329,7 +348,13 @@ class _PhoneWallViewState extends State<PhoneWallView> {
           onOpenFilter: _openFilterSheet,
           onSelectChip: _onSelectChip,
           onSelectLetter: _jumpToLetter,
-          onTapItem: (card) => widget.onOpenDetail?.call(card.seriesId ?? card.id),
+          onTapItem: (card) {
+            if (widget.onOpenDetailCard != null) {
+              widget.onOpenDetailCard!(card);
+            } else {
+              widget.onOpenDetail?.call(card.seriesId ?? card.id);
+            }
+          },
           onRetryIndex: (idx) => unawaited(_logic.retryPage(idx ~/ _logic.pageSize)),
           onVisibleRangeChanged: _onVisibleRangeChanged,
           onClearFilters: _resetFilters,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
@@ -41,6 +42,35 @@ enum PhoneRouteDirection {
   switchTab,
 }
 
+/// Inherited readiness channel provided by [PhonePageTransition] to its
+/// incoming route so async pages can signal when their first-screen content
+/// (such as a hero poster or first wall page) is ready to be revealed.
+class PhoneRouteReadyScope extends InheritedWidget {
+  const PhoneRouteReadyScope({
+    super.key,
+    required this.routeKey,
+    required this.onReady,
+    required super.child,
+  });
+
+  final Key routeKey;
+  final ValueChanged<Key> onReady;
+
+  /// Signals that the current incoming route's first-screen content is ready.
+  /// Safe to call even when not inside a [PhonePageTransition] (no-op).
+  static void markReady(BuildContext context) {
+    final scope = context
+        .getInheritedWidgetOfExactType<PhoneRouteReadyScope>();
+    if (scope != null) {
+      scope.onReady(scope.routeKey);
+    }
+  }
+
+  @override
+  bool updateShouldNotify(PhoneRouteReadyScope oldWidget) =>
+      routeKey != oldWidget.routeKey || onReady != oldWidget.onReady;
+}
+
 /// Unified page transition host for [EvPhoneHost] mirroring `.view` in
 /// `proto.css` (lines 172–175):
 /// - Push: outgoing stays fully opaque (`1.0`) underneath while gently scaling
@@ -52,6 +82,9 @@ enum PhoneRouteDirection {
 ///   rises & fades in on top (`normal`, `soft`).
 /// - Keeping the underlying layer opaque at `1.0` guarantees combined coverage
 ///   is always `1.0` on every frame (no dark/canvas bleed-through).
+/// - When [waitForReady] is `true`, keeps the outgoing screen fully visible
+///   (incoming mounted at opacity `0`) until the incoming page calls
+///   [PhoneRouteReadyScope.markReady] or [readyTimeout] (default 300ms) elapses.
 /// - When system animations are disabled, swaps immediately without ticking.
 class PhonePageTransition extends StatefulWidget {
   const PhonePageTransition({
@@ -59,11 +92,15 @@ class PhonePageTransition extends StatefulWidget {
     required this.routeKey,
     required this.direction,
     required this.child,
+    this.waitForReady = false,
+    this.readyTimeout = const Duration(milliseconds: 300),
   });
 
   final Key routeKey;
   final PhoneRouteDirection direction;
   final Widget child;
+  final bool waitForReady;
+  final Duration readyTimeout;
 
   /// Computes the `(bottomOpacity, topOpacity)` pair for a given [direction]
   /// and normalized animation progress [t] in `[0, 1]`.
@@ -105,6 +142,8 @@ class _PhonePageTransitionState extends State<PhonePageTransition>
   Widget? _outgoing;
   Key? _outgoingKey;
   PhoneRouteDirection _activeDirection = PhoneRouteDirection.push;
+  bool _holdingForReady = false;
+  Timer? _readyTimer;
 
   @override
   void initState() {
@@ -127,10 +166,26 @@ class _PhonePageTransitionState extends State<PhonePageTransition>
     }
   }
 
+  void _startPendingTransition() {
+    _readyTimer?.cancel();
+    _readyTimer = null;
+    if (!_holdingForReady || !mounted) return;
+    _holdingForReady = false;
+    _controller.forward(from: 0.0);
+  }
+
+  void _onIncomingReady(Key readyRouteKey) {
+    if (!_holdingForReady || readyRouteKey != widget.routeKey) return;
+    _startPendingTransition();
+  }
+
   @override
   void didUpdateWidget(PhonePageTransition oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.routeKey != oldWidget.routeKey) {
+      _readyTimer?.cancel();
+      _readyTimer = null;
+      _holdingForReady = false;
       if (PhoneMotion.isDisabled(context)) {
         _outgoing = null;
         _outgoingKey = null;
@@ -150,14 +205,25 @@ class _PhonePageTransitionState extends State<PhonePageTransition>
         PhoneRouteDirection.pop => EvDurations.medium,
         PhoneRouteDirection.switchTab => EvDurations.normal,
       };
-      _controller.forward(from: 0.0);
+      if (widget.waitForReady &&
+          _activeDirection != PhoneRouteDirection.pop) {
+        _holdingForReady = true;
+        _controller.value = 0.0;
+        _readyTimer = Timer(widget.readyTimeout, _startPendingTransition);
+      } else {
+        _controller.forward(from: 0.0);
+      }
     }
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (PhoneMotion.isDisabled(context) && _controller.isAnimating) {
+    if (PhoneMotion.isDisabled(context) &&
+        (_controller.isAnimating || _holdingForReady)) {
+      _readyTimer?.cancel();
+      _readyTimer = null;
+      _holdingForReady = false;
       _controller.value = 1.0;
       _outgoing = null;
       _outgoingKey = null;
@@ -166,6 +232,7 @@ class _PhonePageTransitionState extends State<PhonePageTransition>
 
   @override
   void dispose() {
+    _readyTimer?.cancel();
     _controller.removeStatusListener(_onStatusChanged);
     _controller.dispose();
     super.dispose();
@@ -236,11 +303,15 @@ class _PhonePageTransitionState extends State<PhonePageTransition>
     final bg = EvTheme.of(context).bg;
     final incoming = KeyedSubtree(
       key: widget.routeKey,
-      child: ColoredBox(
-        color: bg,
-        child: KeyedSubtree(
-          key: _incomingGlobalKey,
-          child: widget.child,
+      child: PhoneRouteReadyScope(
+        routeKey: widget.routeKey,
+        onReady: _onIncomingReady,
+        child: ColoredBox(
+          color: bg,
+          child: KeyedSubtree(
+            key: _incomingGlobalKey,
+            child: widget.child,
+          ),
         ),
       ),
     );

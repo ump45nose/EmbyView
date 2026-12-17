@@ -44,6 +44,7 @@ class PhoneHomeView extends StatefulWidget {
     this.onOpenZone,
     this.onOpenWallQuery,
     this.onOpenDetail,
+    this.onOpenDetailCard,
     this.onOpenCollection,
     this.onPlayTarget,
     this.onZonesLoaded,
@@ -63,6 +64,7 @@ class PhoneHomeView extends StatefulWidget {
   final ValueChanged<ZoneTile>? onOpenZone;
   final void Function(WallQuery query, String title, String iconKey, String unit)? onOpenWallQuery;
   final ValueChanged<String>? onOpenDetail;
+  final ValueChanged<MediaCard>? onOpenDetailCard;
   final ValueChanged<String>? onOpenCollection;
   final Future<void> Function(PlayTarget target, {CardArtwork? art})? onPlayTarget;
   final ValueChanged<List<ZoneTile>>? onZonesLoaded;
@@ -71,7 +73,7 @@ class PhoneHomeView extends StatefulWidget {
   final VoidCallback? onOpenUsers;
   final VoidCallback? onOpenDownloads;
   final VoidCallback? onTapUser;
-  final VoidCallback? onInitialContentReady;
+  final ValueChanged<ImageProvider<Object>?>? onInitialContentReady;
 
   @override
   State<PhoneHomeView> createState() => _PhoneHomeViewState();
@@ -113,16 +115,15 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
       unawaited(_logic.load(refreshZones: true));
     } else {
       _notifyZonesIfChanged(_logic.state.zones);
-      _notifyInitialContentReady();
     }
     _notifyProfileIfChanged(_logic.state.account.current?.id);
   }
 
-  void _notifyInitialContentReady() {
+  void _notifyInitialContentReady(ImageProvider<Object>? heroBackdrop) {
     if (_initialContentNotified) return;
     _initialContentNotified = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onInitialContentReady?.call();
+      if (mounted) widget.onInitialContentReady?.call(heroBackdrop);
     });
   }
 
@@ -147,9 +148,6 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
     final zones = s.zones.isNotEmpty ? s.zones : (s.home?.zones ?? const <ZoneTile>[]);
     _notifyZonesIfChanged(zones);
     _notifyProfileIfChanged(s.account.current?.id);
-    if (!s.loading || s.home != null || s.showingError || s.emptyLibraries) {
-      _notifyInitialContentReady();
-    }
   }
 
   void _notifyProfileIfChanged(String? profileId) {
@@ -224,7 +222,11 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
 
   void _openHeroDetail(PhoneHomeHero? hero) {
     if (hero == null) return;
-    widget.onOpenDetail?.call(hero.card.seriesId ?? hero.card.id);
+    if (widget.onOpenDetailCard != null) {
+      widget.onOpenDetailCard!(hero.card);
+    } else {
+      widget.onOpenDetail?.call(hero.card.seriesId ?? hero.card.id);
+    }
   }
 
   Future<void> _toggleHeroFavorite(PhoneHomeHero? hero, bool next) async {
@@ -342,6 +344,9 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
           toastActionLabel: _toastActionLabel,
         );
         final hero = pageState.hero;
+        if (!pageState.loading) {
+          _notifyInitialContentReady(hero?.backdrop);
+        }
         return PhoneHomePage(
           state: pageState,
           initialScrollOffset: widget.initialScrollOffset,
@@ -377,6 +382,8 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
           onTapCard: (card) {
             if (card.kind == MediaKind.collection) {
               widget.onOpenCollection?.call(card.id);
+            } else if (widget.onOpenDetailCard != null) {
+              widget.onOpenDetailCard!(card);
             } else {
               widget.onOpenDetail?.call(card.seriesId ?? card.id);
             }
