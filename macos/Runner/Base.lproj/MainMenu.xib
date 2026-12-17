@@ -254,6 +254,11 @@
                     <modifierMask key="keyEquivalentModifierMask"/>
                     <menu key="submenu" title="窗口" systemMenu="window" id="Td7-aD-5lo">
                         <items>
+                            <menuItem title="关闭" keyEquivalent="w" id="evW-01-Cls">
+                                <connections>
+                                    <action selector="performClose:" target="-1" id="evW-02-Cls"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="最小化" keyEquivalent="m" id="OY7-WF-poV">
                                 <connections>
                                     <action selector="performMiniaturize:" target="-1" id="VwT-WD-YPe"/>

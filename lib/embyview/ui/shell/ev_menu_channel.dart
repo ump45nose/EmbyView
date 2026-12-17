@@ -283,6 +283,12 @@ class EvMenuChannel {
     return dispatchAction(action, source: EvMenuActionSource.menu);
   }
 
+  Future<void> syncActiveDownloads(int count) async {
+    try {
+      await _channel.invokeMethod<void>('updateActiveDownloads', count);
+    } catch (_) {}
+  }
+
   /// Updates the native "前往" zone menu item titles (⌘2–⌘6) to reflect the
   /// active user's configured zones. Safe no-op outside macOS or in unit tests.
   Future<void> syncZones(List<ZoneTile> zones) async {

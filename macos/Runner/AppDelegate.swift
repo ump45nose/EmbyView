@@ -5,6 +5,8 @@ import FlutterMacOS
 class AppDelegate: FlutterAppDelegate {
   private var menuChannel: FlutterMethodChannel?
   private var appearanceObservation: NSKeyValueObservation?
+  private var activeDownloads = 0
+  private var terminationApproved = false
   private var recordingShortcut = false
   private var activeShortcutSpecs: [String: (String, NSEvent.ModifierFlags)] = [:]
   private var capturedDefaultShortcuts = false
@@ -38,6 +40,9 @@ class AppDelegate: FlutterAppDelegate {
     menuChannel = channel
     channel.setMethodCallHandler { [weak self] call, result in
       switch call.method {
+      case "updateActiveDownloads":
+        self?.activeDownloads = call.arguments as? Int ?? 0
+        result(nil)
       case "updateZones":
         let names = (call.arguments as? [String: Any])?["names"] as? [String] ?? []
         self?.updateZoneMenuItems(names)
@@ -277,7 +282,44 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-    return true
+    return false
+  }
+
+  private func showMainWindow() {
+    if mainFlutterWindow?.isMiniaturized == true { mainFlutterWindow?.deminiaturize(nil) }
+    mainFlutterWindow?.makeKeyAndOrderFront(nil)
+    if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+  }
+
+  override func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    if let modal = sender.modalWindow {
+      modal.makeKeyAndOrderFront(nil)
+    } else {
+      showMainWindow()
+    }
+    return false
+  }
+
+  override func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    // Flutter 收到 Dart 的退出答复后会再次进入此回调。
+    if !terminationApproved && activeDownloads > 0 {
+      showMainWindow()
+      let alert = NSAlert()
+      alert.messageText = "还有 \(activeDownloads) 个下载在进行"
+      alert.informativeText = "退出后下载会暂停，下次打开 EmbyView 时继续。"
+      let quit = alert.addButton(withTitle: "退出")
+      let cancel = alert.addButton(withTitle: "取消")
+      quit.keyEquivalent = ""
+      cancel.keyEquivalent = "\r"
+      alert.window.defaultButtonCell = cancel.cell as? NSButtonCell
+      // 主窗口恢复后才把键盘交给提示框，避免回车落到播放器。
+      RunLoop.main.perform(inModes: [.modalPanel]) {
+        alert.window.makeKeyAndOrderFront(nil)
+      }
+      guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+    }
+    terminationApproved = true
+    return super.applicationShouldTerminate(sender)
   }
 
   override func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
