@@ -1202,3 +1202,371 @@ class PhoneOfflineNoticePage extends StatelessWidget {
     );
   }
 }
+
+/// Cold-start launch splash overlay matching `proto.css` `.splash` (lines
+/// 1701–1709):
+/// - App icon enters with `@keyframes ipop` (scale `0.8 → 1.0`, opacity `0 → 1`,
+///   `900ms`, `EvCurves.spring` in cinema / `EvCurves.out` in paper).
+/// - `EmbyView` wordmark rises in after 150ms (`800ms`, `EvCurves.out`).
+/// - Thin indeterminate progress bar `.sbar` rises in after 300ms and glides
+///   across (`1400ms`, `EvCurves.soft`).
+/// - When [visible] becomes `false` (initial home content arrived), smoothly
+///   fades out (`350ms`, `EvCurves.soft`) with a subtle `1.0 → 1.03` scale over
+///   the already-rendered home underneath (zero flash), then unmounts.
+class PhoneLaunchSplashOverlay extends StatefulWidget {
+  const PhoneLaunchSplashOverlay({
+    super.key,
+    required this.visible,
+    this.onDismissed,
+  });
+
+  final bool visible;
+  final VoidCallback? onDismissed;
+
+  @override
+  State<PhoneLaunchSplashOverlay> createState() =>
+      _PhoneLaunchSplashOverlayState();
+}
+
+class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
+    with TickerProviderStateMixin {
+  late final AnimationController _enterCtrl;
+  late final AnimationController _exitCtrl;
+  AnimationController? _barCtrl;
+  bool _initialized = false;
+  bool _dismissedNotified = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _enterCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    );
+    _exitCtrl = AnimationController(
+      vsync: this,
+      duration: EvDurations.normal,
+      value: widget.visible ? 1.0 : 0.0,
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.dismissed && !_dismissedNotified) {
+          _dismissedNotified = true;
+          _barCtrl?.stop();
+          widget.onDismissed?.call();
+          if (mounted) setState(() {});
+        }
+      });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disabled = PhoneMotion.isDisabled(context);
+    if (!_initialized) {
+      _initialized = true;
+      if (disabled) {
+        _enterCtrl.value = 1.0;
+        if (!widget.visible) {
+          _exitCtrl.value = 0.0;
+        }
+      } else {
+        if (widget.visible) {
+          _enterCtrl.forward();
+          _barCtrl ??= AnimationController(
+            vsync: this,
+            duration: const Duration(milliseconds: 1400),
+          )..repeat();
+        }
+      }
+    } else if (disabled) {
+      _enterCtrl.value = 1.0;
+      _barCtrl?.dispose();
+      _barCtrl = null;
+      if (!widget.visible) {
+        _exitCtrl.value = 0.0;
+      }
+    }
+  }
+
+  @override
+  void didUpdateWidget(PhoneLaunchSplashOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.visible && !widget.visible) {
+      if (PhoneMotion.isDisabled(context)) {
+        _barCtrl?.stop();
+        _exitCtrl.value = 0.0;
+        if (!_dismissedNotified) {
+          _dismissedNotified = true;
+          widget.onDismissed?.call();
+        }
+      } else {
+        _exitCtrl.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _enterCtrl.dispose();
+    _exitCtrl.dispose();
+    _barCtrl?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.visible && _exitCtrl.isDismissed) {
+      return const SizedBox.shrink();
+    }
+    final theme = EvTheme.of(context);
+    final iconCurve = PhoneMotion.emphasizedCurve(context);
+    const barWidth = 160.0;
+
+    return Positioned.fill(
+      key: const Key('ev_phone_launch_splash'),
+      child: IgnorePointer(
+        ignoring: !widget.visible,
+        child: AnimatedBuilder(
+          animation: _exitCtrl,
+          builder: (context, child) {
+            final exitT = EvCurves.soft.transform(_exitCtrl.value);
+            final scale = 1.0 + 0.03 * (1.0 - exitT);
+            return Opacity(
+              opacity: exitT.clamp(0.0, 1.0),
+              child: Transform.scale(scale: scale, child: child),
+            );
+          },
+          child: EvBrandBackground(
+            child: Center(
+              child: AnimatedBuilder(
+                animation: _enterCtrl,
+                builder: (context, _) {
+                  final raw = _enterCtrl.value;
+                  // Icon ipop: 0..900ms of 1100ms (~0.82)
+                  final iconRaw = (raw / 0.82).clamp(0.0, 1.0);
+                  final iconT = iconCurve.transform(iconRaw);
+                  // Wordmark rise: 150..950ms (0.14..0.86)
+                  final wmRaw = ((raw - 0.14) / 0.72).clamp(0.0, 1.0);
+                  final wmT = EvCurves.out.transform(wmRaw);
+                  // Progress bar rise: 300..1100ms (0.27..1.0)
+                  final barRaw = ((raw - 0.27) / 0.73).clamp(0.0, 1.0);
+                  final barT = EvCurves.out.transform(barRaw);
+
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Opacity(
+                        opacity: iconT.clamp(0.0, 1.0),
+                        child: Transform.scale(
+                          scale: 0.8 + 0.2 * iconT,
+                          child: const EvAppIcon(
+                            key: Key('ev_phone_splash_icon'),
+                            size: 144,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Opacity(
+                        opacity: wmT.clamp(0.0, 1.0),
+                        child: Transform.translate(
+                          offset: Offset(0, 16.0 * (1.0 - wmT)),
+                          child: Text(
+                            'EmbyView',
+                            key: const Key('ev_phone_splash_wordmark'),
+                            style: theme.displayStyle(38),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 28),
+                      Opacity(
+                        opacity: barT.clamp(0.0, 1.0),
+                        child: Transform.translate(
+                          offset: Offset(0, 12.0 * (1.0 - barT)),
+                          child: Container(
+                            key: const Key('ev_phone_splash_progress'),
+                            width: barWidth,
+                            height: 3,
+                            decoration: BoxDecoration(
+                              color: theme.fill2,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                            clipBehavior: Clip.hardEdge,
+                            child: _barCtrl == null
+                                ? Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Container(
+                                      width: barWidth * 0.4,
+                                      height: 3,
+                                      decoration: BoxDecoration(
+                                        color: theme.ink,
+                                        borderRadius: BorderRadius.circular(2),
+                                      ),
+                                    ),
+                                  )
+                                : AnimatedBuilder(
+                                    animation: _barCtrl!,
+                                    builder: (_, _) {
+                                      final v =
+                                          EvCurves.soft.transform(_barCtrl!.value);
+                                      final segW = barWidth * 0.4;
+                                      final dx = (-1.0 + 3.5 * v) * segW;
+                                      return Transform.translate(
+                                        offset: Offset(dx, 0),
+                                        child: Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: Container(
+                                            width: segW,
+                                            height: 3,
+                                            decoration: BoxDecoration(
+                                              color: theme.ink,
+                                              borderRadius:
+                                                  BorderRadius.circular(2),
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Passive right-swipe detector that opens [PhoneZoneDrawer] when the user
+/// swipes right over a non-horizontally-scrollable region OR when the
+/// horizontal scrollable under the finger is already at its leftmost edge
+/// (`pixels <= minScrollExtent`).
+///
+/// - Never enters the gesture arena, so horizontal `ListView`s / `PageView`s
+///   scroll normally whenever they are not at the leftmost edge.
+/// - Excludes the left system back-gesture zone (`edgeExclusionWidth`, or
+///   `MediaQuery.systemGestureInsetsOf(context).left`, whichever is larger) so
+///   Android's edge back swipe is never stolen.
+class PhoneDrawerSwipeDetector extends StatefulWidget {
+  const PhoneDrawerSwipeDetector({
+    super.key,
+    required this.enabled,
+    required this.onOpenDrawer,
+    required this.child,
+    this.edgeExclusionWidth = 28.0,
+    this.triggerDistance = 64.0,
+  });
+
+  final bool enabled;
+  final VoidCallback onOpenDrawer;
+  final Widget child;
+  final double edgeExclusionWidth;
+  final double triggerDistance;
+
+  @override
+  State<PhoneDrawerSwipeDetector> createState() =>
+      _PhoneDrawerSwipeDetectorState();
+}
+
+class _PhoneDrawerSwipeDetectorState extends State<PhoneDrawerSwipeDetector> {
+  int? _activePointer;
+  Offset? _startPos;
+  bool _cancelled = false;
+  bool _triggered = false;
+
+  void _reset() {
+    _activePointer = null;
+    _startPos = null;
+    _cancelled = false;
+    _triggered = false;
+  }
+
+  bool _onScrollNotification(ScrollNotification notification) {
+    if (_activePointer == null || _cancelled || _triggered) return false;
+    if (notification is ScrollUpdateNotification) {
+      final delta = notification.scrollDelta ?? 0.0;
+      if (notification.metrics.axis == Axis.horizontal) {
+        // Horizontal scrollable actively moved within bounds (not overscrolling
+        // past the leftmost edge).
+        if (delta.abs() > 0.5 &&
+            notification.metrics.pixels >=
+                notification.metrics.minScrollExtent - 0.5) {
+          _cancelled = true;
+        }
+      } else if (notification.metrics.axis == Axis.vertical &&
+          delta.abs() > 2.0) {
+        // Vertical scroll won; don't accidentally open drawer on diagonal drags.
+        _cancelled = true;
+      }
+    }
+    return false;
+  }
+
+  void _onPointerDown(PointerDownEvent event) {
+    if (!widget.enabled) {
+      _reset();
+      return;
+    }
+    if (_activePointer != null) {
+      // Multi-touch: abort tracking.
+      _cancelled = true;
+      return;
+    }
+    final systemLeft = MediaQuery.maybeSystemGestureInsetsOf(context)?.left ?? 0;
+    final exclusion = math.max(widget.edgeExclusionWidth, systemLeft);
+    if (event.position.dx < exclusion) {
+      // Preserve Android left-edge system back gesture.
+      _reset();
+      return;
+    }
+    _activePointer = event.pointer;
+    _startPos = event.position;
+    _cancelled = false;
+    _triggered = false;
+  }
+
+  void _onPointerMove(PointerMoveEvent event) {
+    if (!widget.enabled ||
+        _activePointer != event.pointer ||
+        _cancelled ||
+        _triggered ||
+        _startPos == null) {
+      return;
+    }
+    final dx = event.position.dx - _startPos!.dx;
+    final dy = event.position.dy - _startPos!.dy;
+    if (dx < -12.0 || (dy.abs() > 20.0 && dy.abs() > dx.abs())) {
+      _cancelled = true;
+      return;
+    }
+    if (dx >= widget.triggerDistance && dx > dy.abs() * 1.3) {
+      _triggered = true;
+      widget.onOpenDrawer();
+    }
+  }
+
+  void _onPointerEnd(PointerEvent event) {
+    if (_activePointer == event.pointer) {
+      _reset();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onScrollNotification,
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: _onPointerDown,
+        onPointerMove: _onPointerMove,
+        onPointerUp: _onPointerEnd,
+        onPointerCancel: _onPointerEnd,
+        child: widget.child,
+      ),
+    );
+  }
+}

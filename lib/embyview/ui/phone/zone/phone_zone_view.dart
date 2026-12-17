@@ -76,7 +76,10 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
   final _versions = EvVersionPicker();
   late ZoneLogic _logic;
   final Map<String, bool> _favoriteOverrides = {};
+  int _selectedHeroIndex = 0;
   String? _toast;
+  String? _toastActionLabel;
+  VoidCallback? _toastAction;
   Timer? _toastTimer;
 
   DownloadsLogic? get _downloads =>
@@ -100,6 +103,7 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
         oldWidget.zoneId != widget.zoneId) {
       _logic.dispose();
       _favoriteOverrides.clear();
+      _selectedHeroIndex = 0;
       _initLogic();
     }
   }
@@ -111,12 +115,26 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
     super.dispose();
   }
 
-  void _showToast(String msg) {
+  void _showToast(
+    String msg, {
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
     if (!mounted) return;
     _toastTimer?.cancel();
-    setState(() => _toast = msg);
+    setState(() {
+      _toast = msg;
+      _toastActionLabel = actionLabel;
+      _toastAction = onAction;
+    });
     _toastTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted) setState(() => _toast = null);
+      if (mounted) {
+        setState(() {
+          _toast = null;
+          _toastActionLabel = null;
+          _toastAction = null;
+        });
+      }
     });
   }
 
@@ -166,7 +184,24 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
     final selected = await _versions.choose(context, widget.services, target, download: true);
     if (!mounted || selected == null) return;
     final msg = await downloads.download(selected);
-    _showToast(msg);
+    final isAdded = msg.contains('已加入下载');
+    _showToast(
+      msg,
+      actionLabel: isAdded && widget.onOpenDownloads != null ? '去查看' : null,
+      onAction: isAdded && widget.onOpenDownloads != null
+          ? () {
+              _toastTimer?.cancel();
+              if (mounted) {
+                setState(() {
+                  _toast = null;
+                  _toastActionLabel = null;
+                  _toastAction = null;
+                });
+              }
+              widget.onOpenDownloads?.call();
+            }
+          : null,
+    );
   }
 
   Future<void> _deleteHeroDownload(PhoneHomeHero? hero) async {
@@ -240,6 +275,7 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
       downloadStatusFor: _downloads == null
           ? null
           : (id) => _zoneDownloadInfo(_downloads!.statusFor(id)),
+      selectedIndex: _selectedHeroIndex,
     );
 
     final continueItems = [
@@ -293,12 +329,15 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
 
     return PhoneHomeState(
       hero: selection.hero,
+      heroes: selection.heroes,
+      selectedHeroIndex: selection.selectedIndex,
       continueWatchingTitle: zone.zone.iconKey == 'nav_anime' ? '继续追番' : '继续观看',
       continueWatching: continueItems,
       shelves: shelves,
       profileId: profileId,
       downloadBadge: 0,
       toastMessage: _toast,
+      toastActionLabel: _toastActionLabel,
     );
   }
 
@@ -337,8 +376,23 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
           onHeroDownloadingTap: widget.onOpenDownloads,
           onConfirmDeleteHeroDownload: () =>
               unawaited(_deleteHeroDownload(hero)),
-          onTapResumeItem: (card) =>
-              widget.onOpenDetail?.call(card.seriesId ?? card.id),
+          onSelectHeroIndex: (idx) {
+            if (idx != _selectedHeroIndex && mounted) {
+              setState(() => _selectedHeroIndex = idx);
+            }
+          },
+          onTapResumeItem: (card) {
+            final targetKey = card.seriesId ?? card.id;
+            final idx = pageState.heroes.indexWhere(
+              (h) =>
+                  h.card.id == card.id ||
+                  (h.card.seriesId ?? h.card.id) == targetKey,
+            );
+            if (idx >= 0 && mounted) {
+              setState(() => _selectedHeroIndex = idx);
+            }
+          },
+          onToastAction: _toastAction,
           onTapShelf: (id) => _openShelf(s, id),
           onTapCard: (card) {
             if (card.kind == MediaKind.collection) {

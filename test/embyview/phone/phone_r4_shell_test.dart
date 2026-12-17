@@ -1,0 +1,622 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
+import 'package:moonfin/embyview/logic/home/home_logic.dart';
+import 'package:moonfin/embyview/ui/phone/detail/phone_detail_view.dart';
+import 'package:moonfin/embyview/ui/phone/home/phone_home_view.dart';
+import 'package:moonfin/embyview/ui/phone/kit/phone_motion.dart';
+import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
+import 'package:moonfin/embyview/ui/phone/phone_host.dart';
+import 'package:moonfin/embyview/ui/phone/shell/phone_shell.dart';
+import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
+import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
+
+import 'shared_test_helpers.dart';
+
+Widget _wrapPhone(
+  Widget child, {
+  ThemeMode themeMode = ThemeMode.cinema,
+  Size size = const Size(390, 844),
+  EdgeInsets systemGestureInsets = EdgeInsets.zero,
+}) {
+  return Directionality(
+    textDirection: TextDirection.ltr,
+    child: MediaQuery(
+      data: MediaQueryData(
+        size: size,
+        systemGestureInsets: systemGestureInsets,
+      ),
+      child: EvScaleScope(
+        sizeClass: EvSizeClass.phone,
+        child: EvThemeScope(
+          themeMode: themeMode,
+          sizeClass: EvSizeClass.phone,
+          child: child,
+        ),
+      ),
+    ),
+  );
+}
+
+class _StatefulProbe extends StatefulWidget {
+  const _StatefulProbe({required this.label, required this.onInit});
+  final String label;
+  final VoidCallback onInit;
+
+  @override
+  State<_StatefulProbe> createState() => _StatefulProbeState();
+}
+
+class _StatefulProbeState extends State<_StatefulProbe> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onInit();
+  }
+
+  @override
+  Widget build(BuildContext context) => Center(child: Text(widget.label));
+}
+
+class _R4FakeData extends FakeData {
+  _R4FakeData({
+    required this.zoneList,
+    this.resumeItems = const [],
+    this.homeCompleter,
+    this.detailById = const {},
+  });
+
+  final List<ZoneTile> zoneList;
+  final List<ResumeCard> resumeItems;
+  final Completer<void>? homeCompleter;
+  final Map<String, MediaDetail> detailById;
+
+  @override
+  Future<List<ZoneTile>> zones() async => zoneList;
+
+  @override
+  Future<HomeData> home({ShelfSort seriesSort = ShelfSort.added}) async {
+    if (homeCompleter != null) {
+      await homeCompleter!.future;
+    }
+    return HomeData(
+      zones: zoneList,
+      continueWatching: resumeItems,
+      recentMovies: const HomeShelf(
+        id: 'movies',
+        title: '电影 · 新加入',
+        items: [
+          MediaCard(id: 'm1', kind: MediaKind.movie, title: '阿甘正传'),
+          MediaCard(id: 'm2', kind: MediaKind.movie, title: '肖申克的救赎'),
+          MediaCard(id: 'm3', kind: MediaKind.movie, title: '霸王别姬'),
+          MediaCard(id: 'm4', kind: MediaKind.movie, title: '千与千寻'),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Future<MediaDetail> detail(String id) async {
+    final hit = detailById[id];
+    if (hit != null) return hit;
+    return MediaDetail(
+      card: MediaCard(id: id, kind: MediaKind.movie, title: '测试影片 $id'),
+    );
+  }
+}
+
+class _FakeDownloadsLogic extends Fake
+    with ChangeNotifier
+    implements DownloadsLogic {
+  _FakeDownloadsLogic();
+
+  @override
+  bool get offline => false;
+
+  @override
+  List<PhoneDownloadedEntry> get active => const [];
+
+  @override
+  Future<String> download(PlayTarget target) async => '已加入下载';
+
+  @override
+  Future<String> enqueueWhenWifi(PlayTarget target) async =>
+      '已加入下载 · 等 Wi-Fi';
+
+  @override
+  PhoneDownloadedEntry? statusFor(String itemId) => null;
+}
+
+class _FakeNetworkMonitor implements PhoneNetworkMonitor {
+  _FakeNetworkMonitor(this._kind);
+  final PhoneNetworkKind _kind;
+  final _ctrl = StreamController<PhoneNetworkKind>.broadcast();
+
+  @override
+  Future<PhoneNetworkKind> currentNetwork() async => _kind;
+
+  @override
+  Stream<PhoneNetworkKind> get onNetworkChanged => _ctrl.stream;
+
+  void dispose() => _ctrl.close();
+}
+
+EmbyViewServices _makeServices(EmbyViewData data) {
+  return EmbyViewServices(
+    sessionId: 'r4_test_session',
+    accounts: FakeAccounts(
+      initial: const AccountSnapshot(
+        phase: AccountPhase.signedIn,
+        current: AccountProfile(id: 'u1', displayName: 'sfw', serverId: 's1'),
+        serverName: '家里的 Emby',
+        sessionId: 'r4_test_session',
+      ),
+    ),
+    preferences: FakePreferences(),
+    data: data,
+  );
+}
+
+void main() {
+  group('R4 W4.1 Item 1: PhonePageTransition never bleeds background', () {
+    test('combined opacity is >= 1.0 on every sampled frame for push, pop, switchTab', () {
+      for (final dir in PhoneRouteDirection.values) {
+        for (var i = 0; i <= 100; i++) {
+          final t = i / 100.0;
+          final (:bottomOpacity, :topOpacity) =
+              PhonePageTransition.layerOpacities(dir, t);
+          final combined =
+              bottomOpacity + topOpacity - bottomOpacity * topOpacity;
+          expect(
+            bottomOpacity,
+            1.0,
+            reason: '$dir at t=$t bottom layer must remain fully opaque',
+          );
+          expect(
+            combined,
+            greaterThanOrEqualTo(1.0),
+            reason: '$dir at t=$t combined opacity dipped below 1.0',
+          );
+        }
+      }
+    });
+
+    testWidgets('push/pop/switchTab keep bottom layer opaque and never remount incoming on settle', (
+      tester,
+    ) async {
+      Key routeKey = const ValueKey('home');
+      var direction = PhoneRouteDirection.push;
+      var label = '首页';
+      var detailInitCount = 0;
+
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) {
+            return _wrapPhone(
+              Column(
+                children: [
+                  Expanded(
+                    child: PhonePageTransition(
+                      routeKey: routeKey,
+                      direction: direction,
+                      child: label == '详情'
+                          ? _StatefulProbe(
+                              label: '详情',
+                              onInit: () => detailInitCount++,
+                            )
+                          : Center(child: Text(label)),
+                    ),
+                  ),
+                  GestureDetector(
+                    key: const Key('go_detail'),
+                    onTap: () => setState(() {
+                      direction = PhoneRouteDirection.push;
+                      routeKey = const ValueKey('detail');
+                      label = '详情';
+                    }),
+                    child: const Text('GoDetail'),
+                  ),
+                  GestureDetector(
+                    key: const Key('go_tab'),
+                    onTap: () => setState(() {
+                      direction = PhoneRouteDirection.switchTab;
+                      routeKey = const ValueKey('wall');
+                      label = '片库';
+                    }),
+                    child: const Text('GoTab'),
+                  ),
+                  GestureDetector(
+                    key: const Key('go_back'),
+                    onTap: () => setState(() {
+                      direction = PhoneRouteDirection.pop;
+                      routeKey = const ValueKey('home');
+                      label = '首页';
+                    }),
+                    child: const Text('GoBack'),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+
+      Future<void> verifyNoBleedDuringTransition(
+        Key triggerKey,
+        int totalMs,
+      ) async {
+        await tester.tap(find.byKey(triggerKey));
+        await tester.pump();
+        for (var elapsed = 50; elapsed < totalMs; elapsed += 50) {
+          await tester.pump(const Duration(milliseconds: 50));
+          final stack = tester.widget<Stack>(
+            find.descendant(
+              of: find.byType(PhonePageTransition),
+              matching: find.byType(Stack),
+            ),
+          );
+          expect(stack.children.length, 2);
+          // Bottom child (children.first) must NOT be wrapped in an Opacity < 1.
+          expect(stack.children.first, isNot(isA<Opacity>()));
+        }
+        await tester.pumpAndSettle();
+      }
+
+      await verifyNoBleedDuringTransition(const Key('go_detail'), 650);
+      expect(detailInitCount, 1, reason: 'incoming page must not remount when transition ends');
+
+      await verifyNoBleedDuringTransition(const Key('go_back'), 400);
+      await verifyNoBleedDuringTransition(const Key('go_tab'), 300);
+    });
+  });
+
+  group('R4 W4.1 Item 2: Hero poster wall swipe & continue watching switch', () {
+    testWidgets('hero poster wall supports horizontal swipe and continue watching switches in-place without opening detail', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final continueList = [
+        ResumeCard(
+          card: const MediaCard(
+            id: 'ep1',
+            kind: MediaKind.episode,
+            title: '第一集',
+            seriesId: 's1',
+            seriesName: '第五共和国',
+            seasonNumber: 1,
+            episodeNumber: 40,
+            duration: Duration(minutes: 60),
+          ),
+          target: const PlayTarget(itemId: 'ep1', seriesId: 's1'),
+          position: const Duration(minutes: 38),
+          duration: const Duration(minutes: 60),
+        ),
+        ResumeCard(
+          card: const MediaCard(
+            id: 'm_hp',
+            kind: MediaKind.movie,
+            title: '哈利·波特与混血王子',
+            duration: Duration(minutes: 153),
+          ),
+          target: const PlayTarget(itemId: 'm_hp'),
+          position: const Duration(minutes: 40),
+          duration: const Duration(minutes: 153),
+        ),
+        ResumeCard(
+          card: const MediaCard(
+            id: 'ep3',
+            kind: MediaKind.episode,
+            title: '第十二集',
+            seriesId: 's3',
+            seriesName: '物语系列',
+            seasonNumber: 1,
+            episodeNumber: 12,
+            duration: Duration(minutes: 24),
+          ),
+          target: const PlayTarget(itemId: 'ep3', seriesId: 's3'),
+          position: const Duration(minutes: 10),
+          duration: const Duration(minutes: 24),
+        ),
+      ];
+
+      final openedDetails = <String>[];
+      final services = _makeServices(
+        _R4FakeData(zoneList: const [], resumeItems: continueList),
+      );
+
+      await tester.pumpWidget(
+        _wrapPhone(
+          PhoneHomeView(
+            services: services,
+            homeCache: HomeCache(),
+            onOpenDetail: openedDetails.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Initially hero is 第五共和国.
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('ev_phone_hero_title')),
+          matching: find.text('第五共和国'),
+        ),
+        findsOneWidget,
+      );
+
+      // (a) Swipe left on hero poster wall -> switches to 哈利·波特与混血王子.
+      await tester.drag(
+        find.byKey(const Key('ev_phone_hero_pager')),
+        const Offset(-300, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('ev_phone_hero_title')),
+          matching: find.text('哈利·波特与混血王子'),
+        ),
+        findsOneWidget,
+      );
+      expect(openedDetails, isEmpty);
+
+      // (b) Tap 物语系列 in 「继续观看」 -> switches hero in-place, does NOT open detail.
+      await tester.tap(find.textContaining('物语系列').first);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('ev_phone_hero_title')),
+          matching: find.text('物语系列'),
+        ),
+        findsOneWidget,
+      );
+      expect(openedDetails, isEmpty);
+    });
+  });
+
+  group('R4 W4.1 Item 3: Bottom tab bar excludes documentary, drawer keeps all', () {
+    testWidgets('documentary zone is excluded from bottom tab bar even when in first 3 zones', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      const zones = [
+        ZoneTile(
+          id: 'z_movie',
+          name: '电影',
+          iconKey: 'nav_movie',
+          colorSlot: 0,
+          total: 40,
+          unit: '部',
+        ),
+        ZoneTile(
+          id: 'z_doc',
+          name: '纪录片',
+          iconKey: 'nav_doc',
+          colorSlot: 1,
+          total: 8,
+          unit: '部',
+        ),
+        ZoneTile(
+          id: 'z_tv',
+          name: '剧集',
+          iconKey: 'nav_tv',
+          colorSlot: 2,
+          total: 20,
+          unit: '部',
+        ),
+        ZoneTile(
+          id: 'z_anime',
+          name: '番剧',
+          iconKey: 'nav_anime',
+          colorSlot: 3,
+          total: 15,
+          unit: '部',
+        ),
+      ];
+
+      final services = _makeServices(_R4FakeData(zoneList: zones));
+      await tester.pumpWidget(_wrapPhone(EvPhoneHost(services: services)));
+      await tester.pumpAndSettle();
+
+      // Bottom tab bar has Home + Movie + TV + Anime + Downloads (no Documentary).
+      expect(find.byKey(const Key('ev_phone_tab_home')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_tab_z_movie')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_tab_z_tv')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_tab_z_anime')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_tab_z_doc')), findsNothing);
+      expect(find.byKey(const Key('ev_phone_tab_downloads')), findsOneWidget);
+
+      // Drawer still lists all 4 zones including Documentary.
+      await tester.tap(find.byKey(const Key('ev_phone_top_drawer')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_phone_drawer_item_z_doc')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_drawer_item_z_movie')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_drawer_item_z_tv')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_drawer_item_z_anime')), findsOneWidget);
+    });
+  });
+
+  group('R4 W4.1 Item 4: Download added notice is clickable and jumps to Downloads', () {
+    testWidgets('tapping 「已加入下载」 notice on detail view invokes onOpenDownloads', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final downloads = _FakeDownloadsLogic();
+      final net = _FakeNetworkMonitor(PhoneNetworkKind.wifi);
+      addTearDown(net.dispose);
+      var openedDownloads = false;
+
+      final services = _makeServices(
+        _R4FakeData(
+          zoneList: const [],
+          detailById: {
+            'm1': const MediaDetail(
+              card: MediaCard(id: 'm1', kind: MediaKind.movie, title: '阿甘正传'),
+            ),
+          },
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapPhone(
+          PhoneDetailView(
+            services: services,
+            itemId: 'm1',
+            downloadsLogic: downloads,
+            networkMonitor: net,
+            onOpenDownloads: () => openedDownloads = true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('ev_phone_detail_download')));
+      await tester.pump();
+      expect(find.byKey(const Key('ev_phone_notice_pill')), findsOneWidget);
+      expect(find.text('已加入下载'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('ev_phone_notice_pill')));
+      await tester.pump();
+      expect(openedDownloads, isTrue);
+    });
+
+    testWidgets('tapping 「已加入下载」 notice on home hero jumps to Downloads', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final downloads = _FakeDownloadsLogic();
+      var openedDownloads = false;
+      final services = _makeServices(_R4FakeData(zoneList: const []));
+
+      await tester.pumpWidget(
+        _wrapPhone(
+          PhoneHomeView(
+            services: services,
+            homeCache: HomeCache(),
+            downloadsLogic: downloads,
+            onOpenDownloads: () => openedDownloads = true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.bySemanticsLabel('下载'));
+      await tester.pump();
+      expect(find.byKey(const Key('ev_phone_notice_pill')), findsOneWidget);
+      expect(find.text('已加入下载'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('ev_phone_notice_pill')));
+      await tester.pump();
+      expect(openedDownloads, isTrue);
+    });
+  });
+
+  group('R4 W4.1 Item 5: Cold-start launch splash transition', () {
+    testWidgets('shows splash overlay on cold start and smoothly fades out once home loads', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final completer = Completer<void>();
+      final services = _makeServices(
+        _R4FakeData(zoneList: const [], homeCompleter: completer),
+      );
+
+      await tester.pumpWidget(_wrapPhone(EvPhoneHost(services: services)));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byKey(const Key('ev_phone_launch_splash')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_splash_icon')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_splash_wordmark')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_splash_progress')), findsOneWidget);
+
+      completer.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('ev_phone_launch_splash')), findsNothing);
+      expect(find.byKey(const Key('ev_phone_topbar')), findsOneWidget);
+    });
+  });
+
+  group('R4 W4.1 Item 6: Right swipe opens drawer only when leftmost or non-horizontal', () {
+    testWidgets('opens drawer when horizontal list is at leftmost edge, blocks when scrolled right, and respects left system edge', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final hCtrl = ScrollController();
+      addTearDown(hCtrl.dispose);
+      var drawerOpenCount = 0;
+
+      await tester.pumpWidget(
+        _wrapPhone(
+          systemGestureInsets: const EdgeInsets.only(left: 24),
+          PhoneDrawerSwipeDetector(
+            enabled: true,
+            onOpenDrawer: () => drawerOpenCount++,
+            child: Column(
+              children: [
+                SizedBox(
+                  height: 120,
+                  child: ListView.builder(
+                    key: const Key('h_list'),
+                    controller: hCtrl,
+                    scrollDirection: Axis.horizontal,
+                    itemCount: 10,
+                    itemBuilder: (_, i) => SizedBox(
+                      width: 120,
+                      child: Center(child: Text('Card $i')),
+                    ),
+                  ),
+                ),
+                const Expanded(
+                  child: ColoredBox(
+                    key: Key('static_area'),
+                    color: Color(0xFF111111),
+                    child: SizedBox.expand(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      // 1. Left system edge swipe (starts at x=10 < 28) -> must NOT open drawer.
+      await tester.dragFrom(const Offset(10, 400), const Offset(140, 0));
+      await tester.pump();
+      expect(drawerOpenCount, 0);
+
+      // 2. Non-horizontal static area right swipe (x=80 -> 200) -> opens drawer.
+      await tester.dragFrom(const Offset(80, 400), const Offset(120, 0));
+      await tester.pump();
+      expect(drawerOpenCount, 1);
+
+      // 3. Horizontal list at leftmost edge (offset == 0) right swipe -> opens drawer.
+      expect(hCtrl.offset, 0.0);
+      await tester.dragFrom(const Offset(80, 60), const Offset(120, 0));
+      await tester.pump();
+      expect(drawerOpenCount, 2);
+
+      // 4. Scroll horizontal list right (offset = 200), then swipe right -> scrolls list, must NOT open drawer.
+      hCtrl.jumpTo(200);
+      await tester.pump();
+      await tester.dragFrom(const Offset(80, 60), const Offset(120, 0));
+      await tester.pump();
+      expect(drawerOpenCount, 2);
+      expect(hCtrl.offset, lessThan(200));
+    });
+  });
+}

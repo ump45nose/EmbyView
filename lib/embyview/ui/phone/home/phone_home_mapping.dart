@@ -53,63 +53,23 @@ List<String> _heroMetaItems(MediaCard card) {
   return items;
 }
 
-/// Selects the hero item for Home / Zone homepage:
-/// - Always picks `continueWatching.first` when available (and enriches metadata
-///   from a matching recommendation card if present).
-/// - Otherwise picks `recommendations.first` (or [fallbackCard]).
-/// Returns the built [PhoneHomeHero] and the deduplicated [continueWatching] list.
-({PhoneHomeHero? hero, List<ResumeCard> remainingContinue}) selectPhoneHero({
-  required List<ResumeCard> continueWatching,
-  required List<HomeRecommendation> recommendations,
-  MediaCard? fallbackCard,
+PhoneHomeHero _buildPhoneHero({
+  required MediaCard heroCard,
+  ResumeCard? heroResume,
+  PlayTarget? heroTarget,
   required String Function(ResumeCard?) resumeLineOf,
-  required double devicePixelRatio,
-  Map<String, bool> favoriteOverrides = const {},
+  required int posterWidth,
+  required int logoWidth,
+  required Map<String, bool> favoriteOverrides,
   PhoneHeroDownloadInfo Function(String itemId)? downloadStatusFor,
 }) {
-  final posterWidth = math.max(390, (390 * devicePixelRatio).round());
-  final logoWidth = math.max(260, (260 * devicePixelRatio).round());
-
-  MediaCard? heroCard;
-  ResumeCard? heroResume;
-  PlayTarget? heroTarget;
-  final remaining = <ResumeCard>[];
-
-  if (continueWatching.isNotEmpty) {
-    final first = continueWatching.first;
-    heroResume = first;
-    heroTarget = first.target;
-    final matchKey = first.card.seriesId ?? first.card.id;
-    final recMatch = recommendations
-        .where((r) => (r.card.seriesId ?? r.card.id) == matchKey)
-        .firstOrNull;
-    heroCard = recMatch?.card ?? first.card;
-    for (var i = 1; i < continueWatching.length; i++) {
-      final item = continueWatching[i];
-      final itemKey = item.card.seriesId ?? item.card.id;
-      if (item.card.id == first.card.id || itemKey == matchKey) continue;
-      remaining.add(item);
-    }
-  } else if (recommendations.isNotEmpty) {
-    final first = recommendations.first;
-    heroCard = first.card;
-    heroResume = first.resume;
-    heroTarget = first.resume?.target ?? PlayTarget(itemId: first.card.id);
-  } else if (fallbackCard != null) {
-    heroCard = fallbackCard;
-    heroTarget = PlayTarget(itemId: fallbackCard.id);
-  }
-
-  if (heroCard == null) {
-    return (hero: null, remainingContinue: remaining);
-  }
-
   final displayTitle = (heroCard.seriesName?.isNotEmpty ?? false)
       ? heroCard.seriesName!
       : heroCard.title;
   final favKey = heroCard.seriesId ?? heroCard.id;
   final isFav = favoriteOverrides[favKey] ?? (heroCard.favorite == true);
-  final dl = (heroTarget != null ? downloadStatusFor?.call(heroTarget.itemId) : null) ??
+  final dl =
+      (heroTarget != null ? downloadStatusFor?.call(heroTarget.itemId) : null) ??
       (phase: EvDownloadPhase.idle, progress: 0.0);
   final resumeDur = heroResume?.duration ?? heroCard.duration;
   final progress = heroResume != null
@@ -125,7 +85,7 @@ List<String> _heroMetaItems(MediaCard card) {
       heroCard.art.logo?.imageForWidth(logoWidth) ??
       heroResume?.card.art.logo?.imageForWidth(logoWidth);
 
-  final hero = PhoneHomeHero(
+  return PhoneHomeHero(
     card: heroCard,
     target: heroTarget,
     title: displayTitle,
@@ -141,7 +101,118 @@ List<String> _heroMetaItems(MediaCard card) {
     downloadPhase: dl.phase,
     downloadProgress: dl.progress,
   );
-  return (hero: hero, remainingContinue: remaining);
+}
+
+/// Selects the ordered hero list and active hero for Home / Zone homepage:
+/// - When `continueWatching` is non-empty, builds a swipeable hero list from
+///   every item in `continueWatching` (enriched with matching recommendation
+///   metadata if present).
+/// - Otherwise builds heroes from `recommendations` (or [fallbackCard]).
+/// Returns the selected [hero], full [heroes] list, clamped [selectedIndex],
+/// and deduplicated [remainingContinue] excluding the currently active hero.
+({
+  PhoneHomeHero? hero,
+  List<PhoneHomeHero> heroes,
+  int selectedIndex,
+  List<ResumeCard> remainingContinue,
+}) selectPhoneHero({
+  required List<ResumeCard> continueWatching,
+  required List<HomeRecommendation> recommendations,
+  MediaCard? fallbackCard,
+  required String Function(ResumeCard?) resumeLineOf,
+  required double devicePixelRatio,
+  Map<String, bool> favoriteOverrides = const {},
+  PhoneHeroDownloadInfo Function(String itemId)? downloadStatusFor,
+  int selectedIndex = 0,
+}) {
+  final posterWidth = math.max(390, (390 * devicePixelRatio).round());
+  final logoWidth = math.max(260, (260 * devicePixelRatio).round());
+
+  final heroes = <PhoneHomeHero>[];
+  final remaining = <ResumeCard>[];
+
+  if (continueWatching.isNotEmpty) {
+    final clampedIndex = selectedIndex.clamp(0, continueWatching.length - 1);
+    for (final item in continueWatching) {
+      final matchKey = item.card.seriesId ?? item.card.id;
+      final recMatch = recommendations
+          .where((r) => (r.card.seriesId ?? r.card.id) == matchKey)
+          .firstOrNull;
+      heroes.add(
+        _buildPhoneHero(
+          heroCard: recMatch?.card ?? item.card,
+          heroResume: item,
+          heroTarget: item.target,
+          resumeLineOf: resumeLineOf,
+          posterWidth: posterWidth,
+          logoWidth: logoWidth,
+          favoriteOverrides: favoriteOverrides,
+          downloadStatusFor: downloadStatusFor,
+        ),
+      );
+    }
+    final active = continueWatching[clampedIndex];
+    final activeKey = active.card.seriesId ?? active.card.id;
+    for (var i = 0; i < continueWatching.length; i++) {
+      if (i == clampedIndex) continue;
+      final item = continueWatching[i];
+      final itemKey = item.card.seriesId ?? item.card.id;
+      if (item.card.id == active.card.id || itemKey == activeKey) continue;
+      remaining.add(item);
+    }
+    return (
+      hero: heroes[clampedIndex],
+      heroes: heroes,
+      selectedIndex: clampedIndex,
+      remainingContinue: remaining,
+    );
+  } else if (recommendations.isNotEmpty) {
+    final capped = recommendations.take(10).toList(growable: false);
+    final clampedIndex = selectedIndex.clamp(0, capped.length - 1);
+    for (final rec in capped) {
+      heroes.add(
+        _buildPhoneHero(
+          heroCard: rec.card,
+          heroResume: rec.resume,
+          heroTarget: rec.resume?.target ?? PlayTarget(itemId: rec.card.id),
+          resumeLineOf: resumeLineOf,
+          posterWidth: posterWidth,
+          logoWidth: logoWidth,
+          favoriteOverrides: favoriteOverrides,
+          downloadStatusFor: downloadStatusFor,
+        ),
+      );
+    }
+    return (
+      hero: heroes[clampedIndex],
+      heroes: heroes,
+      selectedIndex: clampedIndex,
+      remainingContinue: remaining,
+    );
+  } else if (fallbackCard != null) {
+    final single = _buildPhoneHero(
+      heroCard: fallbackCard,
+      heroTarget: PlayTarget(itemId: fallbackCard.id),
+      resumeLineOf: resumeLineOf,
+      posterWidth: posterWidth,
+      logoWidth: logoWidth,
+      favoriteOverrides: favoriteOverrides,
+      downloadStatusFor: downloadStatusFor,
+    );
+    return (
+      hero: single,
+      heroes: [single],
+      selectedIndex: 0,
+      remainingContinue: remaining,
+    );
+  }
+
+  return (
+    hero: null,
+    heroes: const [],
+    selectedIndex: 0,
+    remainingContinue: remaining,
+  );
 }
 
 String _resolvePhoneHomeServerName({
@@ -183,7 +254,9 @@ PhoneHomeState mapPhoneHomeState({
   LocalPreferences? preferences,
   Map<String, bool> favoriteOverrides = const {},
   PhoneHeroDownloadInfo Function(String itemId)? downloadStatusFor,
+  int selectedHeroIndex = 0,
   String? toastMessage,
+  String? toastActionLabel,
 }) {
   final profileId = account.current?.id ?? 'sfw';
   final userName = account.current?.displayName ?? '';
@@ -251,6 +324,7 @@ PhoneHomeState mapPhoneHomeState({
     devicePixelRatio: devicePixelRatio,
     favoriteOverrides: favoriteOverrides,
     downloadStatusFor: downloadStatusFor,
+    selectedIndex: selectedHeroIndex,
   );
 
   final continueItems = [
@@ -310,9 +384,12 @@ PhoneHomeState mapPhoneHomeState({
     profileId: profileId,
     zones: zoneChips,
     hero: selection.hero,
+    heroes: selection.heroes,
+    selectedHeroIndex: selection.selectedIndex,
     continueWatching: continueItems,
     shelves: shelves,
     downloadBadge: 0,
     toastMessage: toastMessage,
+    toastActionLabel: toastActionLabel,
   );
 }

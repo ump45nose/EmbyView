@@ -43,11 +43,15 @@ enum PhoneRouteDirection {
 
 /// Unified page transition host for [EvPhoneHost] mirroring `.view` in
 /// `proto.css` (lines 172–175):
-/// - Push: incoming opacity 0→1 (`slow`, `soft`), translateY 12→0 & scale
-///   0.992→1 (`stage`, `out`); outgoing opacity 1→0 & scale 1→1.01 (`normal`).
-/// - Pop: reverse of push (outgoing secondary drops down & fades on top while
-///   underlying page settles from scale 1.01→1).
-/// - SwitchTab: crisp crossfade + subtle rise (`normal`, `soft`).
+/// - Push: outgoing stays fully opaque (`1.0`) underneath while gently scaling
+///   1→1.01 (`normal`), and incoming enters on top with opacity 0→1 (`slow`,
+///   `soft`), translateY 12→0 & scale 0.992→1 (`stage`, `out`).
+/// - Pop: incoming stays fully opaque (`1.0`) underneath while settling from
+///   scale 1.01→1, and outgoing secondary drops down & fades out on top.
+/// - SwitchTab: outgoing stays fully opaque (`1.0`) underneath while incoming
+///   rises & fades in on top (`normal`, `soft`).
+/// - Keeping the underlying layer opaque at `1.0` guarantees combined coverage
+///   is always `1.0` on every frame (no dark/canvas bleed-through).
 /// - When system animations are disabled, swaps immediately without ticking.
 class PhonePageTransition extends StatefulWidget {
   const PhonePageTransition({
@@ -61,6 +65,35 @@ class PhonePageTransition extends StatefulWidget {
   final PhoneRouteDirection direction;
   final Widget child;
 
+  /// Computes the `(bottomOpacity, topOpacity)` pair for a given [direction]
+  /// and normalized animation progress [t] in `[0, 1]`.
+  /// Exposed for deterministic verification that combined coverage never dips
+  /// below `1.0`.
+  static ({double bottomOpacity, double topOpacity}) layerOpacities(
+    PhoneRouteDirection direction,
+    double t,
+  ) {
+    final clampedT = t.clamp(0.0, 1.0);
+    return switch (direction) {
+      PhoneRouteDirection.push => (
+        bottomOpacity: 1.0,
+        topOpacity: EvCurves.soft
+            .transform((clampedT / 0.82).clamp(0.0, 1.0))
+            .clamp(0.0, 1.0),
+      ),
+      PhoneRouteDirection.pop => (
+        bottomOpacity: 1.0,
+        topOpacity: (1.0 -
+                EvCurves.soft.transform((clampedT / 0.78).clamp(0.0, 1.0)))
+            .clamp(0.0, 1.0),
+      ),
+      PhoneRouteDirection.switchTab => (
+        bottomOpacity: 1.0,
+        topOpacity: EvCurves.soft.transform(clampedT).clamp(0.0, 1.0),
+      ),
+    };
+  }
+
   @override
   State<PhonePageTransition> createState() => _PhonePageTransitionState();
 }
@@ -68,6 +101,7 @@ class PhonePageTransition extends StatefulWidget {
 class _PhonePageTransitionState extends State<PhonePageTransition>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+  GlobalKey _incomingGlobalKey = GlobalKey();
   Widget? _outgoing;
   Key? _outgoingKey;
   PhoneRouteDirection _activeDirection = PhoneRouteDirection.push;
@@ -100,11 +134,16 @@ class _PhonePageTransitionState extends State<PhonePageTransition>
       if (PhoneMotion.isDisabled(context)) {
         _outgoing = null;
         _outgoingKey = null;
+        _incomingGlobalKey = GlobalKey();
         _controller.value = 1.0;
         return;
       }
-      _outgoing = oldWidget.child;
+      _outgoing = KeyedSubtree(
+        key: _incomingGlobalKey,
+        child: oldWidget.child,
+      );
       _outgoingKey = oldWidget.routeKey;
+      _incomingGlobalKey = GlobalKey();
       _activeDirection = widget.direction;
       _controller.duration = switch (_activeDirection) {
         PhoneRouteDirection.push => EvDurations.stage,
@@ -134,89 +173,99 @@ class _PhonePageTransitionState extends State<PhonePageTransition>
 
   Widget _buildIncoming(Widget child, double t) {
     if (_outgoing == null || t >= 1.0) return child;
+    final opacities = PhonePageTransition.layerOpacities(_activeDirection, t);
     switch (_activeDirection) {
       case PhoneRouteDirection.push:
-        // Opacity reaches 1 over ~550-600ms (ratio ~0.82 of 700ms stage).
-        final opT = EvCurves.soft.transform((t / 0.82).clamp(0.0, 1.0));
+        // Incoming sits on top: opacity 0→1 (~574ms), translateY 12→0, scale 0.992→1.
         final moveT = EvCurves.out.transform(t);
         final dy = 12.0 * (1.0 - moveT);
         final scale = 0.992 + 0.008 * moveT;
         return Opacity(
-          opacity: opT.clamp(0.0, 1.0),
+          key: const Key('ev_phone_transition_top_opacity'),
+          opacity: opacities.topOpacity,
           child: Transform.translate(
             offset: Offset(0, dy),
             child: Transform.scale(scale: scale, child: child),
           ),
         );
       case PhoneRouteDirection.pop:
-        final opT = EvCurves.soft.transform((t / 0.85).clamp(0.0, 1.0));
+        // Incoming sits underneath: stays 100% opaque while settling 1.01→1.0.
         final settleT = EvCurves.out.transform(t);
         final scale = 1.01 - 0.01 * settleT;
-        return Opacity(
-          opacity: opT.clamp(0.0, 1.0),
-          child: Transform.scale(scale: scale, child: child),
-        );
+        return Transform.scale(scale: scale, child: child);
       case PhoneRouteDirection.switchTab:
-        final opT = EvCurves.soft.transform(t);
+        // Incoming sits on top: opacity 0→1 with subtle 6px rise.
         final dy = 6.0 * (1.0 - EvCurves.out.transform(t));
         return Opacity(
-          opacity: opT.clamp(0.0, 1.0),
+          key: const Key('ev_phone_transition_top_opacity'),
+          opacity: opacities.topOpacity,
           child: Transform.translate(offset: Offset(0, dy), child: child),
         );
     }
   }
 
   Widget _buildOutgoing(Widget child, double t) {
+    final opacities = PhonePageTransition.layerOpacities(_activeDirection, t);
     switch (_activeDirection) {
       case PhoneRouteDirection.push:
-        // Outgoing finishes in 350ms (~0.5 of 700ms stage).
+        // Outgoing sits underneath: stays 100% opaque while gently scaling 1→1.01.
         final outT = EvCurves.soft.transform((t / 0.5).clamp(0.0, 1.0));
         final scale = 1.0 + 0.01 * outT;
-        return Opacity(
-          opacity: (1.0 - outT).clamp(0.0, 1.0),
-          child: Transform.scale(scale: scale, child: child),
-        );
+        return Transform.scale(scale: scale, child: child);
       case PhoneRouteDirection.pop:
+        // Outgoing sits on top: fades 1→0 while dropping 0→12 and scaling 1→0.992.
         final outT = EvCurves.soft.transform((t / 0.78).clamp(0.0, 1.0));
         final dy = 12.0 * outT;
         final scale = 1.0 - 0.008 * outT;
         return Opacity(
-          opacity: (1.0 - outT).clamp(0.0, 1.0),
+          key: const Key('ev_phone_transition_top_opacity'),
+          opacity: opacities.topOpacity,
           child: Transform.translate(
             offset: Offset(0, dy),
             child: Transform.scale(scale: scale, child: child),
           ),
         );
       case PhoneRouteDirection.switchTab:
-        final outT = EvCurves.soft.transform((t / 0.7).clamp(0.0, 1.0));
-        return Opacity(
-          opacity: (1.0 - outT).clamp(0.0, 1.0),
-          child: child,
-        );
+        // Outgoing sits underneath: stays 100% opaque until covered by incoming.
+        return child;
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final bg = EvTheme.of(context).bg;
     final incoming = KeyedSubtree(
       key: widget.routeKey,
-      child: widget.child,
-    );
-    if (_outgoing == null) {
-      return incoming;
-    }
-
-    final outgoingLayer = KeyedSubtree(
-      key: _outgoingKey,
-      child: TickerMode(
-        enabled: false,
-        child: IgnorePointer(child: _outgoing!),
+      child: ColoredBox(
+        color: bg,
+        child: KeyedSubtree(
+          key: _incomingGlobalKey,
+          child: widget.child,
+        ),
       ),
     );
+
+    final outgoingLayer = _outgoing == null
+        ? null
+        : KeyedSubtree(
+            key: _outgoingKey,
+            child: ColoredBox(
+              color: bg,
+              child: TickerMode(
+                enabled: false,
+                child: IgnorePointer(child: _outgoing!),
+              ),
+            ),
+          );
 
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, _) {
+        if (outgoingLayer == null) {
+          // Keep the same Stack parent so incoming never unmounts/remounts
+          // when the transition completes and clears _outgoing.
+          return Stack(fit: StackFit.expand, children: [incoming]);
+        }
         final t = _controller.value;
         final incomingAnim = _buildIncoming(incoming, t);
         final outgoingAnim = _buildOutgoing(outgoingLayer, t);

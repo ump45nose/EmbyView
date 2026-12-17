@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import '../../../contracts/media.dart';
 import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
+import '../../theme/ev_motion.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
 import '../kit/phone_motion.dart';
@@ -114,11 +115,14 @@ class PhoneHomeState {
     this.zones = const [],
     this.selectedZoneId,
     this.hero,
+    this.heroes = const [],
+    this.selectedHeroIndex = 0,
     this.continueWatchingTitle = '继续观看',
     this.continueWatching = const [],
     this.shelves = const [],
     this.downloadBadge = 0,
     this.toastMessage,
+    this.toastActionLabel,
   });
 
   final bool loading;
@@ -131,11 +135,18 @@ class PhoneHomeState {
   final List<PhoneHomeZoneChip> zones;
   final String? selectedZoneId;
   final PhoneHomeHero? hero;
+  final List<PhoneHomeHero> heroes;
+  final int selectedHeroIndex;
   final String continueWatchingTitle;
   final List<PhoneHomeResumeItem> continueWatching;
   final List<PhoneHomeShelf> shelves;
   final int downloadBadge;
   final String? toastMessage;
+  final String? toastActionLabel;
+
+  /// Effective ordered hero list (falls back to `[hero]` when [heroes] is empty).
+  List<PhoneHomeHero> get effectiveHeroes =>
+      heroes.isNotEmpty ? heroes : (hero != null ? [hero!] : const []);
 
   bool get showingError => errorTitle != null;
 }
@@ -158,6 +169,7 @@ class PhoneHomePage extends StatelessWidget {
     this.onStartHeroDownload,
     this.onHeroDownloadingTap,
     this.onConfirmDeleteHeroDownload,
+    this.onSelectHeroIndex,
     this.onTapContinueAll,
     this.onTapResumeItem,
     this.onTapShelf,
@@ -165,6 +177,7 @@ class PhoneHomePage extends StatelessWidget {
     this.onRetry,
     this.onOpenDownloads,
     this.onSwitchUser,
+    this.onToastAction,
   });
 
   final PhoneHomeState state;
@@ -181,6 +194,7 @@ class PhoneHomePage extends StatelessWidget {
   final VoidCallback? onStartHeroDownload;
   final VoidCallback? onHeroDownloadingTap;
   final VoidCallback? onConfirmDeleteHeroDownload;
+  final ValueChanged<int>? onSelectHeroIndex;
   final VoidCallback? onTapContinueAll;
   final ValueChanged<MediaCard>? onTapResumeItem;
   final ValueChanged<String>? onTapShelf;
@@ -188,6 +202,7 @@ class PhoneHomePage extends StatelessWidget {
   final VoidCallback? onRetry;
   final VoidCallback? onOpenDownloads;
   final VoidCallback? onSwitchUser;
+  final VoidCallback? onToastAction;
 
   @override
   Widget build(BuildContext context) {
@@ -216,6 +231,7 @@ class PhoneHomePage extends StatelessWidget {
         onStartHeroDownload: onStartHeroDownload,
         onHeroDownloadingTap: onHeroDownloadingTap,
         onConfirmDeleteHeroDownload: onConfirmDeleteHeroDownload,
+        onSelectHeroIndex: onSelectHeroIndex,
         onTapContinueAll: onTapContinueAll,
         onTapResumeItem: onTapResumeItem,
         onTapShelf: onTapShelf,
@@ -242,18 +258,14 @@ class PhoneHomePage extends StatelessWidget {
               right: 20,
               bottom: PhoneMetrics.tabBarClearance,
               child: Center(
-                child: PhoneGlass(
-                  borderRadius: 20,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
-                  ),
-                  child: Builder(
-                    builder: (ctx) => Text(
-                      state.toastMessage!,
-                      style: PhoneText.body(EvTheme.of(ctx), size: 15),
-                    ),
-                  ),
+                child: PhoneNoticePill(
+                  message: state.toastMessage!,
+                  tone: state.toastActionLabel != null
+                      ? PhoneNoticeTone.success
+                      : PhoneNoticeTone.info,
+                  icon: state.toastActionLabel != null ? EvIcons.download : null,
+                  actionLabel: state.toastActionLabel,
+                  onAction: onToastAction,
                 ),
               ),
             )
@@ -274,6 +286,7 @@ class _HomeContentBody extends StatefulWidget {
     this.onStartHeroDownload,
     this.onHeroDownloadingTap,
     this.onConfirmDeleteHeroDownload,
+    this.onSelectHeroIndex,
     this.onTapContinueAll,
     this.onTapResumeItem,
     this.onTapShelf,
@@ -289,6 +302,7 @@ class _HomeContentBody extends StatefulWidget {
   final VoidCallback? onStartHeroDownload;
   final VoidCallback? onHeroDownloadingTap;
   final VoidCallback? onConfirmDeleteHeroDownload;
+  final ValueChanged<int>? onSelectHeroIndex;
   final VoidCallback? onTapContinueAll;
   final ValueChanged<MediaCard>? onTapResumeItem;
   final ValueChanged<String>? onTapShelf;
@@ -300,31 +314,201 @@ class _HomeContentBody extends StatefulWidget {
 
 class _HomeContentBodyState extends State<_HomeContentBody> {
   late final ScrollController _scrollController;
+  late final PageController _heroPageController;
   late final ValueNotifier<double> _scrollOffsetNotifier;
   bool _overHeroBackdrop = true;
+  int _localHeroIndex = 0;
 
   @override
   void initState() {
     super.initState();
+    _localHeroIndex = widget.state.selectedHeroIndex;
     _scrollOffsetNotifier = ValueNotifier<double>(widget.initialScrollOffset);
     _overHeroBackdrop = widget.initialScrollOffset < 56.0;
     _scrollController = ScrollController(
       initialScrollOffset: widget.initialScrollOffset,
     );
+    _heroPageController = PageController(initialPage: _localHeroIndex);
+  }
+
+  @override
+  void didUpdateWidget(_HomeContentBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final heroes = widget.state.effectiveHeroes;
+    final nextIdx = heroes.isEmpty
+        ? 0
+        : widget.state.selectedHeroIndex.clamp(0, heroes.length - 1);
+    if (nextIdx != _localHeroIndex) {
+      _localHeroIndex = nextIdx;
+      if (_heroPageController.hasClients) {
+        final currentPage = _heroPageController.page?.round() ?? 0;
+        if (currentPage != nextIdx) {
+          final dur = PhoneMotion.resolve(context, EvDurations.normal);
+          if (dur == Duration.zero) {
+            _heroPageController.jumpToPage(nextIdx);
+          } else {
+            _heroPageController.animateToPage(
+              nextIdx,
+              duration: dur,
+              curve: EvCurves.out,
+            );
+          }
+        }
+      }
+      if (_scrollController.hasClients && _scrollController.offset > 4.0) {
+        final dur = PhoneMotion.resolve(context, EvDurations.normal);
+        if (dur == Duration.zero) {
+          _scrollController.jumpTo(0);
+        } else {
+          _scrollController.animateTo(0, duration: dur, curve: EvCurves.out);
+        }
+      }
+    }
   }
 
   @override
   void dispose() {
     _scrollController.dispose();
+    _heroPageController.dispose();
     _scrollOffsetNotifier.dispose();
     super.dispose();
+  }
+
+  Widget _buildHeroSlide(
+    EvTheme theme,
+    PhoneHomeHero hero, {
+    required double heroMinHeight,
+    required double topBarClearance,
+    required bool isActive,
+  }) {
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: heroMinHeight),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          PhoneMetrics.pagePadding,
+          topBarClearance,
+          PhoneMetrics.pagePadding,
+          16,
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            PhoneStaggeredEntrance(
+              index: 0,
+              child: GestureDetector(
+                key: isActive ? const Key('ev_phone_hero_title') : null,
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onTapHero,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: 260,
+                    maxHeight: 74,
+                  ),
+                  child: hero.logo != null
+                      ? Image(
+                          image: hero.logo!,
+                          height: 68,
+                          fit: BoxFit.contain,
+                          alignment: Alignment.bottomLeft,
+                          errorBuilder: (_, _, _) => Text(
+                            hero.displayTitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: PhoneText.title(theme, size: 30),
+                          ),
+                        )
+                      : Text(
+                          hero.displayTitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: PhoneText.title(theme, size: 30),
+                        ),
+                ),
+              ),
+            ),
+            if (hero.score != null || hero.metaItems.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              PhoneStaggeredEntrance(
+                index: 1,
+                child: _HeroMetaRow(
+                  score: hero.score,
+                  items: hero.metaItems,
+                ),
+              ),
+            ],
+            if (hero.overview.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              PhoneStaggeredEntrance(
+                index: 2,
+                child: Text(
+                  hero.overview,
+                  key: isActive ? const Key('ev_phone_hero_overview') : null,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: PhoneText.body(
+                    theme,
+                    size: 15,
+                    color: PhoneColors.subtle(theme),
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ],
+            if (hero.resumeLine.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              PhoneStaggeredEntrance(
+                index: 2,
+                child: Text(
+                  hero.resumeLine,
+                  key: isActive ? const Key('ev_phone_hero_resume_line') : null,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: PhoneText.body(
+                    theme,
+                    size: 15,
+                    weight: FontWeight.w600,
+                    color: theme.ink,
+                    tabular: true,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            PhoneStaggeredEntrance(
+              index: 3,
+              child: EvMediaActions(
+                key: isActive ? const Key('ev_phone_hero_actions') : null,
+                progress: hero.progress,
+                onPlay: widget.onPlayHero,
+                onRestart: widget.onRestartHero,
+                onInfo: widget.onTapHero,
+                isFavorite: hero.isFavorite,
+                onToggleFavorite: widget.onToggleHeroFavorite,
+                showDownload: hero.showDownload,
+                downloadPhase: hero.downloadPhase,
+                downloadProgress: hero.downloadProgress,
+                onStartDownload: widget.onStartHeroDownload,
+                onDownloadingTap: widget.onHeroDownloadingTap,
+                onConfirmDeleteDownload: widget.onConfirmDeleteHeroDownload,
+                onImage: !theme.isPaper,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
     final theme = EvTheme.of(context);
-    final hero = state.hero;
+    final heroes = state.effectiveHeroes;
+    final activeIdx = heroes.isEmpty
+        ? 0
+        : _localHeroIndex.clamp(0, heroes.length - 1);
+    final hero = heroes.isNotEmpty ? heroes[activeIdx] : state.hero;
     final screenH = MediaQuery.sizeOf(context).height;
     final topInset = MediaQuery.paddingOf(context).top;
     final topBarClearance = (topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop) + 64.0;
@@ -371,125 +555,35 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (hero != null)
-                    ConstrainedBox(
-                      constraints: BoxConstraints(minHeight: heroMinHeight),
-                      child: Padding(
-                        padding: EdgeInsets.fromLTRB(
-                          PhoneMetrics.pagePadding,
-                          topBarClearance,
-                          PhoneMetrics.pagePadding,
-                          16,
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            // Hero title / logo
-                            PhoneStaggeredEntrance(
-                              index: 0,
-                              child: GestureDetector(
-                                key: const Key('ev_phone_hero_title'),
-                                behavior: HitTestBehavior.opaque,
-                                onTap: widget.onTapHero,
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 260,
-                                    maxHeight: 74,
-                                  ),
-                                  child: hero.logo != null
-                                      ? Image(
-                                          image: hero.logo!,
-                                          height: 68,
-                                          fit: BoxFit.contain,
-                                          alignment: Alignment.bottomLeft,
-                                          errorBuilder: (_, _, _) => Text(
-                                            hero.displayTitle,
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: PhoneText.title(theme, size: 30),
-                                          ),
-                                        )
-                                      : Text(
-                                          hero.displayTitle,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: PhoneText.title(theme, size: 30),
-                                        ),
-                                ),
-                              ),
-                            ),
-                            if (hero.score != null || hero.metaItems.isNotEmpty) ...[
-                              const SizedBox(height: 10),
-                              PhoneStaggeredEntrance(
-                                index: 1,
-                                child: _HeroMetaRow(
-                                  score: hero.score,
-                                  items: hero.metaItems,
-                                ),
-                              ),
-                            ],
-                            if (hero.overview.isNotEmpty) ...[
-                              const SizedBox(height: 8),
-                              PhoneStaggeredEntrance(
-                                index: 2,
-                                child: Text(
-                                  hero.overview,
-                                  key: const Key('ev_phone_hero_overview'),
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: PhoneText.body(
-                                    theme,
-                                    size: 15,
-                                    color: PhoneColors.subtle(theme),
-                                    height: 1.4,
-                                  ),
-                                ),
-                              ),
-                            ],
-                            if (hero.resumeLine.isNotEmpty) ...[
-                              const SizedBox(height: 10),
-                              PhoneStaggeredEntrance(
-                                index: 2,
-                                child: Text(
-                                  hero.resumeLine,
-                                  key: const Key('ev_phone_hero_resume_line'),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: PhoneText.body(
-                                    theme,
-                                    size: 15,
-                                    weight: FontWeight.w600,
-                                    color: theme.ink,
-                                    tabular: true,
-                                  ),
-                                ),
-                              ),
-                            ],
-                            const SizedBox(height: 12),
-                            PhoneStaggeredEntrance(
-                              index: 3,
-                              child: EvMediaActions(
-                                key: const Key('ev_phone_hero_actions'),
-                                progress: hero.progress,
-                                onPlay: widget.onPlayHero,
-                                onRestart: widget.onRestartHero,
-                                onInfo: widget.onTapHero,
-                                isFavorite: hero.isFavorite,
-                                onToggleFavorite: widget.onToggleHeroFavorite,
-                                showDownload: hero.showDownload,
-                                downloadPhase: hero.downloadPhase,
-                                downloadProgress: hero.downloadProgress,
-                                onStartDownload: widget.onStartHeroDownload,
-                                onDownloadingTap: widget.onHeroDownloadingTap,
-                                onConfirmDeleteDownload:
-                                    widget.onConfirmDeleteHeroDownload,
-                                onImage: !theme.isPaper,
-                              ),
-                            ),
-                          ],
+                  if (heroes.length > 1)
+                    SizedBox(
+                      height: heroMinHeight,
+                      child: PageView.builder(
+                        key: const Key('ev_phone_hero_pager'),
+                        controller: _heroPageController,
+                        itemCount: heroes.length,
+                        onPageChanged: (idx) {
+                          if (idx != _localHeroIndex) {
+                            setState(() => _localHeroIndex = idx);
+                            widget.onSelectHeroIndex?.call(idx);
+                          }
+                        },
+                        itemBuilder: (context, index) => _buildHeroSlide(
+                          theme,
+                          heroes[index],
+                          heroMinHeight: heroMinHeight,
+                          topBarClearance: topBarClearance,
+                          isActive: index == activeIdx,
                         ),
                       ),
+                    )
+                  else if (hero != null)
+                    _buildHeroSlide(
+                      theme,
+                      hero,
+                      heroMinHeight: heroMinHeight,
+                      topBarClearance: topBarClearance,
+                      isActive: true,
                     )
                   else
                     SizedBox(height: topBarClearance),

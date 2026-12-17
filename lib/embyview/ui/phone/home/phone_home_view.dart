@@ -52,6 +52,7 @@ class PhoneHomeView extends StatefulWidget {
     this.onOpenUsers,
     this.onOpenDownloads,
     this.onTapUser,
+    this.onInitialContentReady,
   });
 
   final EmbyViewServices services;
@@ -70,6 +71,7 @@ class PhoneHomeView extends StatefulWidget {
   final VoidCallback? onOpenUsers;
   final VoidCallback? onOpenDownloads;
   final VoidCallback? onTapUser;
+  final VoidCallback? onInitialContentReady;
 
   @override
   State<PhoneHomeView> createState() => _PhoneHomeViewState();
@@ -81,7 +83,11 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
   List<ZoneTile> _lastNotifiedZones = const [];
   String? _lastNotifiedProfileId;
   final Map<String, bool> _favoriteOverrides = {};
+  int _selectedHeroIndex = 0;
+  bool _initialContentNotified = false;
   String? _toast;
+  String? _toastActionLabel;
+  VoidCallback? _toastAction;
   Timer? _toastTimer;
   StreamSubscription<LocalPreferences>? _prefsSub;
 
@@ -107,8 +113,17 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
       unawaited(_logic.load(refreshZones: true));
     } else {
       _notifyZonesIfChanged(_logic.state.zones);
+      _notifyInitialContentReady();
     }
     _notifyProfileIfChanged(_logic.state.account.current?.id);
+  }
+
+  void _notifyInitialContentReady() {
+    if (_initialContentNotified) return;
+    _initialContentNotified = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onInitialContentReady?.call();
+    });
   }
 
   @override
@@ -118,6 +133,7 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
       _logic.removeListener(_onLogicChanged);
       _logic.dispose();
       _favoriteOverrides.clear();
+      _selectedHeroIndex = 0;
       _initLogic();
       _prefsSub?.cancel();
       _prefsSub = widget.services.preferences.changes.listen((_) {
@@ -131,6 +147,9 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
     final zones = s.zones.isNotEmpty ? s.zones : (s.home?.zones ?? const <ZoneTile>[]);
     _notifyZonesIfChanged(zones);
     _notifyProfileIfChanged(s.account.current?.id);
+    if (!s.loading || s.home != null || s.showingError || s.emptyLibraries) {
+      _notifyInitialContentReady();
+    }
   }
 
   void _notifyProfileIfChanged(String? profileId) {
@@ -154,12 +173,26 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
     });
   }
 
-  void _showToast(String msg) {
+  void _showToast(
+    String msg, {
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
     if (!mounted) return;
     _toastTimer?.cancel();
-    setState(() => _toast = msg);
+    setState(() {
+      _toast = msg;
+      _toastActionLabel = actionLabel;
+      _toastAction = onAction;
+    });
     _toastTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted) setState(() => _toast = null);
+      if (mounted) {
+        setState(() {
+          _toast = null;
+          _toastActionLabel = null;
+          _toastAction = null;
+        });
+      }
     });
   }
 
@@ -218,7 +251,24 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
     final selected = await _versions.choose(context, widget.services, target, download: true);
     if (!mounted || selected == null) return;
     final msg = await downloads.download(selected);
-    _showToast(msg);
+    final isAdded = msg.contains('已加入下载');
+    _showToast(
+      msg,
+      actionLabel: isAdded && widget.onOpenDownloads != null ? '去查看' : null,
+      onAction: isAdded && widget.onOpenDownloads != null
+          ? () {
+              _toastTimer?.cancel();
+              if (mounted) {
+                setState(() {
+                  _toast = null;
+                  _toastActionLabel = null;
+                  _toastAction = null;
+                });
+              }
+              widget.onOpenDownloads?.call();
+            }
+          : null,
+    );
   }
 
   Future<void> _deleteHeroDownload(PhoneHomeHero? hero) async {
@@ -287,7 +337,9 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
           downloadStatusFor: downloads == null
               ? null
               : (id) => _downloadInfo(downloads.statusFor(id)),
+          selectedHeroIndex: _selectedHeroIndex,
           toastMessage: _toast,
+          toastActionLabel: _toastActionLabel,
         );
         final hero = pageState.hero;
         return PhoneHomePage(
@@ -304,7 +356,23 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
           onHeroDownloadingTap: widget.onOpenDownloads,
           onConfirmDeleteHeroDownload: () =>
               unawaited(_deleteHeroDownload(hero)),
-          onTapResumeItem: (card) => widget.onOpenDetail?.call(card.seriesId ?? card.id),
+          onSelectHeroIndex: (idx) {
+            if (idx != _selectedHeroIndex && mounted) {
+              setState(() => _selectedHeroIndex = idx);
+            }
+          },
+          onTapResumeItem: (card) {
+            final targetKey = card.seriesId ?? card.id;
+            final idx = pageState.heroes.indexWhere(
+              (h) =>
+                  h.card.id == card.id ||
+                  (h.card.seriesId ?? h.card.id) == targetKey,
+            );
+            if (idx >= 0 && mounted) {
+              setState(() => _selectedHeroIndex = idx);
+            }
+          },
+          onToastAction: _toastAction,
           onTapShelf: (id) => _openShelf(s, id),
           onTapCard: (card) {
             if (card.kind == MediaKind.collection) {

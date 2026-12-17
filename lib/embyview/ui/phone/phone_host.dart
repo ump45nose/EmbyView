@@ -203,6 +203,11 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   String? _hostNoticeActionLabel;
   VoidCallback? _hostNoticeAction;
   Timer? _hostNoticeTimer;
+  bool _launchSplashVisible = false;
+  bool _launchContentReady = false;
+  bool _launchMinElapsed = false;
+  Timer? _launchSplashMinTimer;
+  Timer? _launchSplashMaxTimer;
   StreamSubscription<PhoneNetworkKind>? _networkSub;
   bool _offline = false;
   final _usersKey = GlobalKey<PhoneUsersViewState>();
@@ -271,6 +276,17 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     );
     if (_root is! _PhoneHomeRoot || _stack.isNotEmpty) {
       _bootstrapZonesIfNeeded();
+    } else if (widget.child == null && effectiveInitialRoute == null) {
+      _launchSplashVisible = true;
+      _launchSplashMinTimer = Timer(const Duration(milliseconds: 450), () {
+        _launchMinElapsed = true;
+        _maybeDismissLaunchSplash();
+      });
+      _launchSplashMaxTimer = Timer(const Duration(seconds: 4), () {
+        _launchContentReady = true;
+        _launchMinElapsed = true;
+        _maybeDismissLaunchSplash();
+      });
     }
     if (_routePlayerItemId != null && _routePlayerItemId!.isNotEmpty) {
       final itemId = _routePlayerItemId!;
@@ -337,6 +353,26 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     if (mounted && nextOffline != _offline) {
       setState(() => _offline = nextOffline);
     }
+    if (nextOffline) {
+      _markLaunchContentReady();
+    }
+  }
+
+  void _markLaunchContentReady() {
+    if (_launchContentReady) return;
+    _launchContentReady = true;
+    _maybeDismissLaunchSplash();
+  }
+
+  void _maybeDismissLaunchSplash() {
+    if (!_launchSplashVisible || !_launchContentReady || !_launchMinElapsed) {
+      return;
+    }
+    _launchSplashMinTimer?.cancel();
+    _launchSplashMaxTimer?.cancel();
+    if (mounted) {
+      setState(() => _launchSplashVisible = false);
+    }
   }
 
   @override
@@ -372,6 +408,8 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   @override
   void dispose() {
     _hostNoticeTimer?.cancel();
+    _launchSplashMinTimer?.cancel();
+    _launchSplashMaxTimer?.cancel();
     unawaited(_prefsSub?.cancel());
     unawaited(_networkSub?.cancel());
     if (_menuToken != null) {
@@ -670,13 +708,21 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     return null;
   }
 
+  static bool _isDocumentaryZone(ZoneTile zone) {
+    final key = zone.iconKey.trim().toLowerCase();
+    return key == 'nav_doc' ||
+        key == 'doc' ||
+        key == 'documentary' ||
+        key == 'documentaries';
+  }
+
   List<PhoneNavTabItem> _buildNavTabs() => [
     const PhoneNavTabItem(
       id: PhoneNavIds.home,
       label: '首页',
       icon: EvIcons.navHome,
     ),
-    for (final z in _zones.take(3))
+    for (final z in _zones.where((z) => !_isDocumentaryZone(z)).take(3))
       PhoneNavTabItem(
         id: z.id,
         label: z.name,
@@ -926,6 +972,30 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     }
   }
 
+  void _showDownloadNotice(String message) {
+    final isAdded = message.contains('已加入下载');
+    _showNotice(
+      message,
+      tone: isAdded ? PhoneNoticeTone.success : PhoneNoticeTone.info,
+      icon: isAdded ? EvIcons.download : null,
+      actionLabel: isAdded ? '去查看' : null,
+      onAction: isAdded
+          ? () {
+              _hostNoticeTimer?.cancel();
+              if (mounted) {
+                setState(() {
+                  _hostNotice = null;
+                  _hostNoticeActionLabel = null;
+                  _hostNoticeAction = null;
+                  _hostNoticeIcon = null;
+                });
+              }
+              _selectNavId(PhoneNavIds.downloads);
+            }
+          : null,
+    );
+  }
+
   Future<void> _confirmHostWifiQueueDownload() async {
     final target = _pendingWifiTarget;
     setState(() {
@@ -938,12 +1008,16 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
         ? '下载服务未就绪'
         : await queue.enqueueWhenWifi(target);
     if (!mounted) return;
-    _showNotice(msg);
+    _showDownloadNotice(msg);
   }
 
   SearchLogic _ensureSearchLogic() {
-    return _searchLogic ??= SearchLogic(services: widget.services, includeGenres: true)
-      ..loadLanding();
+    final existing = _searchLogic;
+    if (existing != null) return existing;
+    final created = SearchLogic(services: widget.services, includeGenres: true);
+    _searchLogic = created;
+    unawaited(Future<void>.microtask(created.loadLanding));
+    return created;
   }
 
   ZoneTile? _findZone(String zoneId) {
@@ -1162,6 +1236,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
           onProfileLoaded: (id) {
             if (mounted && id != _profileId) setState(() => _profileId = id);
           },
+          onInitialContentReady: _markLaunchContentReady,
         ),
       _PhoneFavRoot() => _buildFavoritesWall(),
       _PhoneZoneHomeRoot(:final zoneId) => _buildZoneHome(zoneId),
@@ -1358,77 +1433,92 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
                 topBar: _buildTopBarConfig(),
               );
 
-            return PhoneShellChromeScope(
-              data: chrome,
-              child: KeyedSubtree(
-                key: const Key('ev_phone_host'),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    PhonePageTransition(
+            return KeyedSubtree(
+              key: const Key('ev_phone_host'),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  PhoneDrawerSwipeDetector(
+                    enabled:
+                        _stack.isEmpty &&
+                        !_drawerOpen &&
+                        !_launchSplashVisible &&
+                        _pendingWifiTarget == null,
+                    onOpenDrawer: () {
+                      if (mounted && !_drawerOpen) {
+                        setState(() => _drawerOpen = true);
+                      }
+                    },
+                    child: PhonePageTransition(
                       key: const Key('ev_phone_page_transition'),
                       routeKey: _activeRouteKey(),
                       direction: _navDirection,
-                      child: _buildActiveView(),
-                    ),
-                    PhoneZoneDrawer(
-                      open: _drawerOpen,
-                      items: _buildDrawerItems(dlProgress),
-                      activeId: _activeNavId,
-                      onSelect: _selectNavId,
-                      onDismiss: () => setState(() => _drawerOpen = false),
-                    ),
-                    PhoneBottomSheetHost(
-                      onDismiss: _handleBack,
-                      child: _pendingWifiTarget == null
-                          ? null
-                          : PhoneWifiAskSheetContent(
-                              data: PhoneWifiAskSheetData(
-                                playAnywayLabel: formatWifiOnlyPlayAnywayLabel(null),
-                              ),
-                              onPlayAnyway: () => unawaited(_confirmHostWifiPlayAnyway()),
-                              onQueueDownload: () =>
-                                  unawaited(_confirmHostWifiQueueDownload()),
-                              onCancel: _handleBack,
-                            ),
-                    ),
-                    Positioned(
-                      left: 16,
-                      right: 16,
-                      bottom: _stack.isEmpty ? 104 : 28,
-                      child: IgnorePointer(
-                        ignoring: _hostNotice == null,
-                        child: AnimatedSwitcher(
-                          duration: PhoneMotion.resolve(context, EvDurations.fast),
-                          switchInCurve: PhoneMotion.emphasizedCurve(context),
-                          switchOutCurve: EvCurves.soft,
-                          transitionBuilder: (child, anim) => FadeTransition(
-                            opacity: anim,
-                            child: SlideTransition(
-                              position: Tween<Offset>(
-                                begin: const Offset(0, 0.25),
-                                end: Offset.zero,
-                              ).animate(anim),
-                              child: child,
-                            ),
-                          ),
-                          child: _hostNotice == null
-                              ? const SizedBox.shrink(key: ValueKey('no_notice'))
-                              : Center(
-                                  key: ValueKey('notice_$_hostNotice'),
-                                  child: PhoneNoticePill(
-                                    message: _hostNotice!,
-                                    tone: _hostNoticeTone,
-                                    icon: _hostNoticeIcon,
-                                    actionLabel: _hostNoticeActionLabel,
-                                    onAction: _hostNoticeAction,
-                                  ),
-                                ),
-                        ),
+                      child: PhoneShellChromeScope(
+                        data: chrome,
+                        child: _buildActiveView(),
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                  PhoneZoneDrawer(
+                    open: _drawerOpen,
+                    items: _buildDrawerItems(dlProgress),
+                    activeId: _activeNavId,
+                    onSelect: _selectNavId,
+                    onDismiss: () => setState(() => _drawerOpen = false),
+                  ),
+                  PhoneBottomSheetHost(
+                    onDismiss: _handleBack,
+                    child: _pendingWifiTarget == null
+                        ? null
+                        : PhoneWifiAskSheetContent(
+                            data: PhoneWifiAskSheetData(
+                              playAnywayLabel: formatWifiOnlyPlayAnywayLabel(null),
+                            ),
+                            onPlayAnyway: () => unawaited(_confirmHostWifiPlayAnyway()),
+                            onQueueDownload: () =>
+                                unawaited(_confirmHostWifiQueueDownload()),
+                            onCancel: _handleBack,
+                          ),
+                  ),
+                  Positioned(
+                    left: 16,
+                    right: 16,
+                    bottom: _stack.isEmpty ? 104 : 28,
+                    child: IgnorePointer(
+                      ignoring: _hostNotice == null,
+                      child: AnimatedSwitcher(
+                        duration: PhoneMotion.resolve(context, EvDurations.fast),
+                        switchInCurve: PhoneMotion.emphasizedCurve(context),
+                        switchOutCurve: EvCurves.soft,
+                        transitionBuilder: (child, anim) => FadeTransition(
+                          opacity: anim,
+                          child: SlideTransition(
+                            position: Tween<Offset>(
+                              begin: const Offset(0, 0.25),
+                              end: Offset.zero,
+                            ).animate(anim),
+                            child: child,
+                          ),
+                        ),
+                        child: _hostNotice == null
+                            ? const SizedBox.shrink(key: ValueKey('no_notice'))
+                            : Center(
+                                key: ValueKey('notice_$_hostNotice'),
+                                child: PhoneNoticePill(
+                                  message: _hostNotice!,
+                                  tone: _hostNoticeTone,
+                                  icon: _hostNoticeIcon,
+                                  actionLabel: _hostNoticeActionLabel,
+                                  onAction: _hostNoticeAction,
+                                ),
+                              ),
+                      ),
+                    ),
+                  ),
+                  PhoneLaunchSplashOverlay(
+                    visible: _launchSplashVisible,
+                  ),
+                ],
               ),
             );
           },

@@ -1654,7 +1654,7 @@ class PhoneNoticePill extends StatelessWidget {
     final actionBg = theme.isPaper ? const Color(0xFFC6613F) : theme.ink;
     final actionFg = theme.isPaper ? const Color(0xFFFFFFFF) : theme.bg;
 
-    return PhoneGlass(
+    final pill = PhoneGlass(
       key: const Key('ev_phone_notice_pill'),
       borderRadius: 24,
       padding: EdgeInsets.fromLTRB(
@@ -1725,6 +1725,13 @@ class PhoneNoticePill extends StatelessWidget {
           ],
         ],
       ),
+    );
+
+    if (onAction == null) return pill;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onAction,
+      child: pill,
     );
   }
 }

@@ -156,6 +156,30 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
     });
   }
 
+  void _showDownloadNotice(String message) {
+    final isAdded = message.contains('已加入下载');
+    _showNotice(
+      message,
+      tone: isAdded ? PhoneNoticeTone.success : PhoneNoticeTone.info,
+      icon: isAdded ? EvIcons.download : null,
+      actionLabel: isAdded && widget.onOpenDownloads != null ? '去查看' : null,
+      onAction: isAdded && widget.onOpenDownloads != null
+          ? () {
+              _noticeTimer?.cancel();
+              if (mounted) {
+                setState(() {
+                  _downloadNotice = null;
+                  _noticeActionLabel = null;
+                  _noticeIcon = null;
+                  _noticeAction = null;
+                });
+              }
+              widget.onOpenDownloads?.call();
+            }
+          : null,
+    );
+  }
+
   Future<void> _handleDownloadTarget(String itemId, PlayTarget target) async {
     final downloads = _downloads;
     if (downloads == null) {
@@ -173,7 +197,7 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
           _showNotice('正在重试下载');
           return;
         case PhoneDownloadStatus.waitingWifi:
-          _showNotice('已加入下载 · 等 Wi-Fi');
+          _showDownloadNotice('已加入下载 · 等 Wi-Fi');
           return;
         case PhoneDownloadStatus.paused:
           await downloads.resume(itemId);
@@ -191,7 +215,7 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
     final selected = await _versions.choose(context, widget.services, target, download: true, page: _logic);
     if (!mounted || selected == null) return;
     final msg = await downloads.download(selected);
-    _showNotice(msg);
+    _showDownloadNotice(msg);
   }
 
   Future<void> _deletePrimaryDownload() async {
@@ -348,7 +372,7 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
       return;
     }
     final message = await queue.enqueueWhenWifi(target);
-    _showNotice(message);
+    _showDownloadNotice(message);
   }
 
   void _onTapEpisode(PhoneDetailEpisode ep) {
