@@ -20,7 +20,7 @@ import 'title_index.dart';
 
 /// One instance belongs to exactly one authorized server/user session.
 /// Its owner disposes it before replacing the authenticated client.
-class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpisodeSource {
+class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpisodeSource, MediaVersionSource {
   EmbyMediaData({
     required EmbyMediaServerClient client,
     String? serverId,
@@ -2340,6 +2340,20 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
       birthPlace: locations?.firstOrNull,
       overview: overview == null || overview.isEmpty ? null : overview,
       works: List.unmodifiable(works),
+    );
+  }
+
+  @override
+  Future<MediaVersionOptions> versionOptions(String itemId) async {
+    final raw = (await _get('item', id: itemId, params: {
+      'Fields': 'MediaSources,MediaStreams,Path',
+    }) as Map).cast<String, dynamic>();
+    await _ensureVersionPicksLoaded();
+    _check();
+    return (
+      versions: _mapper.versions(raw),
+      rememberedVersionId: _versionPicks?[itemId],
+      lastVersionTaste: _lastVersionTaste,
     );
   }
 

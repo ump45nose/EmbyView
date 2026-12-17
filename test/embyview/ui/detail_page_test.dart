@@ -10,6 +10,10 @@ import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_page.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_sections.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
+import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
+import 'package:moonfin/embyview/ui/downloads/ev_downloads_port.dart';
+import 'package:moonfin/embyview/ui/phone/detail/phone_detail_view.dart';
+import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
 
 final Uint8List _kPngBytes = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
@@ -820,7 +824,136 @@ Widget _wrapDetail(
   );
 }
 
+class _MixedEpisodes extends _FakeDetailData implements MediaVersionSource {
+  _MixedEpisodes(_FakeDetailData data) : super(
+    details: data.details, seasonsBySeries: data.seasonsBySeries, episodesBySeason: data.episodesBySeason,
+  );
+  final picked = <String, String>{};
+  @override
+  Future<MediaVersionOptions> versionOptions(String itemId) async => (
+    versions: const [
+      MediaVersion(id: 'local', name: '本地', resolution: '4K'),
+      MediaVersion(id: 'remote', name: '云盘', resolution: '1080p', origin: MediaOrigin.direct115),
+    ],
+    rememberedVersionId: picked[itemId],
+    lastVersionTaste: null,
+  );
+  @override
+  Future<void> rememberMediaVersion(String itemId, MediaVersion version) async => picked[itemId] = version.id;
+}
+
+class _Downloads extends ChangeNotifier implements DownloadsLogic, EvDownloadsPort {
+  final added = <PlayTarget>[];
+  @override
+  final List<PhoneDownloadedEntry> active = [];
+  @override
+  PhoneDownloadedEntry? statusFor(String itemId) => null;
+  @override
+  bool get offline => false;
+  @override
+  Future<String> download(PlayTarget target) async {
+    added.add(target);
+    return '已加入下载';
+  }
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Wifi implements PhoneNetworkMonitor {
+  @override
+  Future<PhoneNetworkKind> currentNetwork() async => PhoneNetworkKind.wifi;
+  @override
+  Stream<PhoneNetworkKind> get onNetworkChanged => const Stream.empty();
+}
+
 void main() {
+  for (final phone in [false, true]) {
+    testWidgets('episode and movie play and download retain separate version choices phone=$phone', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = phone ? const Size(390, 844) : const Size(1440, 900);
+      addTearDown(tester.view.reset);
+      final data = _MixedEpisodes(_buildFixtureData());
+      final h = _createHarness(data: data, initialPrefs: const LocalPreferences(detailTrailerDelay: null));
+      addTearDown(h.dispose);
+      final downloads = _Downloads();
+      evDownloadsPortOverride = downloads;
+      addTearDown(() { evDownloadsPortOverride = null; downloads.dispose(); });
+      final played = <PlayTarget>[];
+      Future<void> advance() async {
+        if (phone) {
+          // The detail hero animates continuously.
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 600));
+          await tester.pump(const Duration(milliseconds: 300));
+        } else {
+          await tester.pumpAndSettle();
+        }
+      }
+      Future<void> showDetail(String id) => tester.pumpWidget(phone
+          ? MaterialApp(home: EvThemeScope(preferences: h.prefs, sizeClass: EvSizeClass.phone, child: PhoneDetailView(
+              services: h.services, itemId: id, downloadsLogic: downloads, networkMonitor: _Wifi(),
+              onPlayTarget: (target, {art}) async => played.add(target),
+            )))
+          : _wrapDetail(h, child: EvDetailPage(
+              itemId: id, enableAnimations: false, onPlayTarget: (target, _, _) => played.add(target),
+            )));
+      await showDetail('s1');
+      await advance();
+      Future<void> tap(String key) async {
+        final button = find.byKey(Key(key));
+        await tester.ensureVisible(button);
+        await advance();
+        await tester.tap(button);
+        await advance();
+      }
+      await tap(phone ? 'ev_phone_ep_card_s2_e2' : 'ev_episode_card_s2_e2');
+      expect(find.text('选择播放版本'), findsOneWidget);
+      await tap('ev_version_row_remote');
+      expect(played.single.itemId, 's2_e2');
+      expect(played.single.mediaSourceId, 'remote');
+      expect(data.picked, {'s2_e2': 'remote'});
+      if (phone) {
+        await tap('ev_phone_ep_dl_s2_e2');
+      } else {
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        addTearDown(mouse.removePointer);
+        await mouse.moveTo(tester.getCenter(find.byKey(const Key('ev_episode_card_s2_e2'))));
+        await advance();
+        await tap('ev_episode_info_s2_e2');
+        await tap('ev_detail_epinfo_download');
+      }
+      expect(find.text('选择下载版本'), findsOneWidget);
+      await tap('ev_version_row_local');
+      expect(downloads.added.single.itemId, 's2_e2');
+      expect(downloads.added.single.mediaSourceId, 'local');
+      expect(data.picked, {'s2_e2': 'local'});
+
+      data.details['m1'] = MediaDetail(
+        card: data.details['m1']!.card,
+        versions: (await data.versionOptions('m1')).versions,
+        playTarget: const PlayTarget(itemId: 'm1'),
+      );
+      await showDetail('m1');
+      await advance();
+      if (phone) {
+        await tap('ev_phone_detail_play');
+      } else {
+        await tap('ev_detail_version_btn');
+      }
+      await tap('ev_version_row_remote');
+      if (!phone) await tap('ev_detail_play_btn');
+      expect(played.last.itemId, 'm1');
+      expect(played.last.mediaSourceId, 'remote');
+      await tap(phone ? 'ev_phone_detail_download' : 'ev_detail_download_btn');
+      expect(find.text('选择下载版本'), findsOneWidget);
+      await tap('ev_version_row_local');
+      expect(downloads.added.last.itemId, 'm1');
+      expect(downloads.added.last.mediaSourceId, 'local');
+      expect(data.picked, {'s2_e2': 'local', 'm1': 'local'});
+    });
+  }
+
   testWidgets('episode resume fill has a nonzero height matching its track', (tester) async {
     final h = _createHarness();
     addTearDown(h.dispose);

@@ -9,6 +9,7 @@ import 'package:moonfin/embyview/logic/home/featured_wall_logic.dart';
 import 'package:moonfin/embyview/logic/home/home_logic.dart';
 import 'package:moonfin/embyview/logic/shell/nav_logic.dart';
 import 'package:moonfin/embyview/ui/components/components.dart';
+import 'package:moonfin/embyview/ui/detail/ev_version_picker.dart';
 import 'package:moonfin/embyview/ui/home/ev_hero.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
@@ -41,6 +42,7 @@ class EvHomePage extends StatefulWidget {
 }
 
 class _EvHomePageState extends State<EvHomePage> {
+  final _versions = EvVersionPicker();
   final ScrollController _scrollController = ScrollController();
   final ValueNotifier<MediaCard?> _previewCard = ValueNotifier<MediaCard?>(null);
   final FocusNode _heroFocusHost = FocusNode(
@@ -740,8 +742,11 @@ class _EvHomePageState extends State<EvHomePage> {
     });
   }
 
-  void _play(PlayTarget target, CardArtwork art, {Rect? origin}) =>
-      unawaited(EvPlayer.open(context, target, origin: origin, art: art));
+  Future<void> _play(PlayTarget target, CardArtwork art, {Rect? origin}) async {
+    final selected = await _versions.choose(context, _scope?.services, target);
+    if (!mounted || selected == null) return;
+    await EvPlayer.open(context, selected, origin: origin, art: art);
+  }
 
   @override
   void dispose() {

@@ -336,12 +336,21 @@ final class DetailLogic extends ChangeNotifier {
     final token = _loadToken, refresh = ++_refreshToken;
     final favoriteRevision = _favoriteRevision,
         playedRevision = _playedRevision;
+    final selection = state.selectedVersionId;
     final updated = await _safe<MediaDetail?>(() => data.detail(itemId), null);
     if (!_current(token) || refresh != _refreshToken) return;
     if (updated != null) {
+      // The player may have changed the version while this page was covered.
+      // Preserve a newer selection made while the refresh was in flight.
+      final remembered = selection == state.selectedVersionId &&
+              event.targets.any((target) => target.itemId == itemId)
+          ? updated.versions.where((v) => v.id == updated.rememberedVersionId).firstOrNull
+          : null;
       _emit(
         state.copyWith(
           detail: updated,
+          selectedVersionId: remembered?.id ?? state.selectedVersionId,
+          quality: remembered?.toQuality() ?? state.quality,
           favorite:
               !state.savingFavorite && favoriteRevision == _favoriteRevision
               ? updated.card.favorite == true
@@ -562,6 +571,11 @@ final class DetailLogic extends ChangeNotifier {
       lastTaste: detail.lastVersionTaste,
     );
   }
+
+  // The title itself has a version button. Episodes and related movies need
+  // their own lookup, independent of the enclosing page's selection.
+  bool needsVersionLookup(PlayTarget target) =>
+      target.itemId != itemId && _data is MediaVersionSource;
 
   MediaVersion? get activeVersion => _resolveVersion(state.detail);
 

@@ -10,6 +10,7 @@ import '../../../logic/downloads/downloads_logic.dart';
 import '../../../logic/shared/playback_rules.dart';
 import '../../../logic/zone/zone_logic.dart';
 import '../../components/components.dart';
+import '../../detail/ev_version_picker.dart';
 import '../../icons/ev_icons.dart';
 import '../home/phone_home_mapping.dart';
 import '../home/phone_home_page.dart';
@@ -72,6 +73,7 @@ class PhoneZoneView extends StatefulWidget {
 }
 
 class _PhoneZoneViewState extends State<PhoneZoneView> {
+  final _versions = EvVersionPicker();
   late ZoneLogic _logic;
   final Map<String, bool> _favoriteOverrides = {};
   String? _toast;
@@ -161,7 +163,9 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
       return;
     }
     final target = hero.target ?? PlayTarget(itemId: hero.card.id);
-    final msg = await downloads.download(target);
+    final selected = await _versions.choose(context, widget.services, target, download: true);
+    if (!mounted || selected == null) return;
+    final msg = await downloads.download(selected);
     _showToast(msg);
   }
 

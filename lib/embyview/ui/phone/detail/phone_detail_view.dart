@@ -9,6 +9,7 @@ import '../../../logic/downloads/downloads_logic.dart';
 import '../../../logic/player/mobile_network_playback.dart';
 import '../../../logic/shared/playback_rules.dart';
 import '../../components/components.dart';
+import '../../detail/ev_version_picker.dart';
 import '../../icons/ev_icons.dart';
 import '../kit/phone_widgets.dart';
 import '../network/phone_mobile_network.dart';
@@ -76,6 +77,7 @@ class PhoneDetailView extends StatefulWidget {
 }
 
 class _PhoneDetailViewState extends State<PhoneDetailView> {
+  final _versions = EvVersionPicker();
   late DetailLogic _logic;
   PhoneWifiAskState? _pendingWifiAsk;
   PlayTarget? _pendingPlayTarget;
@@ -186,7 +188,9 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
           return;
       }
     }
-    final msg = await downloads.download(target);
+    final selected = await _versions.choose(context, widget.services, target, download: true, page: _logic);
+    if (!mounted || selected == null) return;
+    final msg = await downloads.download(selected);
     _showNotice(msg);
   }
 
@@ -280,6 +284,11 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
       isCellular: network == PhoneNetworkKind.cellular,
       policy: policy,
     );
+    if (decision != MobileNetworkPlaybackDecision.block) {
+      final selected = await _versions.choose(context, widget.services, target, page: _logic);
+      if (!mounted || selected == null) return;
+      target = selected;
+    }
     switch (decision) {
       case MobileNetworkPlaybackDecision.block:
         _showNotice(

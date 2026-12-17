@@ -72,6 +72,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
   int _epoch = 0, _episodesToken = 0, _castToken = 0, _personToken = 0;
   bool _episodesOpened = false, _castOpened = false, _castLoadDetail = true, _detailAttempted = false, _peopleProbed = false, _probingPeople = false, _animeProbed = false;
   Future<void>? _probeFuture;
+  Future<MediaDetail?>? _detailFuture;
   String? _seriesId;
   final _seasonCache = <String, List<EpisodeCard>>{};
   // Like intro dismissal, identify a segment by its start. Keep this across
@@ -150,6 +151,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
       _personToken++;
       _episodesOpened = _castOpened = _detailAttempted = _peopleProbed = _probingPeople = _animeProbed = false;
       _probeFuture = null;
+      _detailFuture = null;
       _seriesId = null;
       _seasonCache.clear();
       _emit(
@@ -543,6 +545,41 @@ final class PlayerFlowLogic extends ChangeNotifier {
     return future;
   }
 
+  /// Share one request between the version menu and cast panel.
+  Future<void> loadDetail() async {
+    if (!state.isOffline) await _loadDetail();
+  }
+
+  Future<MediaDetail?> _loadDetail({bool refresh = false}) async {
+    final data = _data;
+    final epoch = _epoch, itemId = state.itemId;
+    if (!_current(epoch) || data == null || itemId.isEmpty) return null;
+    if (!refresh && state.detail != null) return state.detail;
+    if (!refresh && _detailFuture != null) return _detailFuture;
+    _detailAttempted = true;
+    Future<MediaDetail?> fetch() async {
+      try {
+        return await data.detail(itemId);
+      } catch (_) {
+        return null;
+      }
+    }
+    final request = fetch();
+    _detailFuture = request;
+    try {
+      final detail = await request;
+      if (detail != null && _current(epoch) && identical(_detailFuture, request)) {
+        _emit(state.copyWith(
+          detail: detail,
+          isAnime: state.isAnime || _isAnimeFromGenres(detail.card.genres),
+        ));
+      }
+      return detail;
+    } finally {
+      if (identical(_detailFuture, request)) _detailFuture = null;
+    }
+  }
+
   Future<void> loadCast({bool refresh = false, bool loadDetail = true}) async {
     if (!_current(_epoch)) return;
     if (!refresh && _probingPeople && _probeFuture != null) {
@@ -573,25 +610,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
     // Mac loads detail independently: a detail failure must not hide cast.
     // TV cast drawer does not display detail, so it passes loadDetail: false
     // and only fetches detail if people is empty and seriesId is missing.
-    Future<MediaDetail?>? detailFuture;
-    if (loadDetail) {
-      detailFuture = () async {
-        try {
-          final detail = await data.detail(itemId);
-          if (valid()) {
-            _emit(
-              state.copyWith(
-                detail: detail,
-                isAnime: state.isAnime || _isAnimeFromGenres(detail.card.genres),
-              ),
-            );
-          }
-          return detail;
-        } catch (_) {
-          return null;
-        }
-      }();
-    }
+    final detailFuture = loadDetail ? _loadDetail(refresh: refresh) : null;
     if (!skipPeopleFetch) {
       try {
         var people = await data.people(itemId);
@@ -789,6 +808,57 @@ final class PlayerFlowLogic extends ChangeNotifier {
           lastTaste: detail.lastVersionTaste,
         );
 
+  /// Returns the ID of the version actually playing right now, falling back to
+  /// target source ID and then default/remembered resolution.
+  String? activeVersionId({MediaDetail? detail}) {
+    final effectiveDetail = detail ?? state.detail;
+    final versions = effectiveDetail?.versions ?? const <MediaVersion>[];
+    String? match(String? id) {
+      final trimmed = id?.trim();
+      if (trimmed == null || trimmed.isEmpty) return null;
+      if (versions.isEmpty || versions.any((v) => v.id == trimmed)) {
+        return trimmed;
+      }
+      return null;
+    }
+
+    return match(state.playback.mediaSourceId) ??
+        match(state.playback.target.mediaSourceId) ??
+        (effectiveDetail != null ? resolveVersion(effectiveDetail)?.id : null) ??
+        match(state.rememberedVersionId) ??
+        match(effectiveDetail?.rememberedVersionId);
+  }
+
+  /// Switches to [version] while preserving current playback position, queue,
+  /// item metadata, and persisting per-item version memory.
+  Future<PlayTarget?> switchVersion(MediaVersion version) async {
+    if (!_current(_epoch)) return null;
+    if (state.isOffline || state.savingVersion) return null;
+    if (version.id == activeVersionId()) return null;
+    final epoch = _epoch;
+    final snap = state.playback;
+    final base = snap.target;
+    final target = PlayTarget(
+      itemId: base.itemId,
+      startAt: snap.phase == PlaybackPhase.preparing || snap.phase == PlaybackPhase.opening
+          ? (snap.position > Duration.zero ? snap.position : base.startAt)
+          : snap.position,
+      seriesId: base.seriesId ?? snap.item?.seriesId ?? state.detail?.card.seriesId,
+      seasonId: base.seasonId ?? snap.item?.seasonId ?? state.detail?.card.seasonId,
+      episodeNumber: base.episodeNumber ?? snap.item?.episodeNumber,
+      mediaSourceId: version.id,
+      queueItemIds: List.unmodifiable(base.queueItemIds),
+      preferredSubtitleStreamIndex: base.preferredSubtitleStreamIndex,
+      preferredSubtitleOff: base.preferredSubtitleOff,
+      startAiSubtitle: base.startAiSubtitle,
+      openSubtitleSearch: base.openSubtitleSearch,
+    );
+    await rememberVersion(version);
+    if (!_current(epoch)) return null;
+    _emit(state.copyWith(replacementTarget: target));
+    return target;
+  }
+
   Future<void> rememberVersion(MediaVersion version) async {
     if (!_current(_epoch) || state.savingVersion || _data == null) return;
     final epoch = _epoch, itemId = state.itemId;
@@ -831,4 +901,48 @@ final class PlayerFlowLogic extends ChangeNotifier {
     unawaited(_accounts?.cancel());
     super.dispose();
   }
+}
+
+/// Concise source label for in-player version menus: `'115'` or `'本地'`.
+String playerVersionOriginLabel(MediaVersion version) =>
+    version.origin == MediaOrigin.direct115 ? '115' : '本地';
+
+/// Human-readable file size for in-player version menus, or empty when absent.
+String playerVersionSizeLabel(MediaVersion version) {
+  final bytes = version.sizeBytes;
+  if (bytes == null || bytes <= 0) return '';
+  const gb = 1024.0 * 1024.0 * 1024.0;
+  if (bytes >= gb) return version.formattedSizeGb;
+  const mb = 1024.0 * 1024.0;
+  if (bytes >= mb) return '${(bytes / mb).round()} MB';
+  return '${(bytes / 1024.0).round()} KB';
+}
+
+String _normalizePlayerVersionCodec(String? raw) {
+  final codec = raw?.trim().toUpperCase() ?? '';
+  if (codec.isEmpty) return '';
+  return switch (codec) {
+    'H265' || 'HEVC' => 'HEVC',
+    'H264' || 'AVC' => 'H.264',
+    _ => codec,
+  };
+}
+
+/// Joins quality (resolution, range, codec), audio, and optional size into a
+/// single subtitle line for both Mac and Phone player version menus.
+String playerVersionSubtitle(MediaVersion version) {
+  final parts = <String>[];
+  final seen = <String>{};
+  void addPart(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) return;
+    if (seen.add(trimmed.toLowerCase())) parts.add(trimmed);
+  }
+
+  addPart(version.resolution);
+  addPart(version.videoRange);
+  addPart(_normalizePlayerVersionCodec(version.videoCodec));
+  addPart(version.audioLabel);
+  addPart(playerVersionSizeLabel(version));
+  return parts.join(' · ');
 }

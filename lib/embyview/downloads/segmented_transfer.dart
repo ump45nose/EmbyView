@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:playback_core/playback_core.dart';
 
 import '../../util/download_utils.dart';
+import '../contracts/common.dart';
 import 'scoped_offline_repository.dart';
 import 'transfer_failure.dart';
 import 'native_transfer_receipt.dart';
@@ -199,10 +200,16 @@ class SegmentedTransfer {
       final match = RegExp(r'^bytes 0-0/(\d+)$').firstMatch(range ?? '');
       await response.listen((_) {}).cancel();
       if (response.statusCode != 206 || match == null) {
-        throw StateError('Download source did not provide a byte range');
+        throw EmbyViewFailure(
+          response.statusCode == 403
+              ? '115 拒绝了下载请求，请稍后重试。'
+              : '115 未返回有效的文件大小，请重试。',
+          retryable: true,
+          httpStatus: response.statusCode,
+        );
       }
       final size = int.parse(match.group(1)!);
-      if (size <= 0) throw StateError('Empty download source');
+      if (size <= 0) throw const EmbyViewFailure('115 返回了空文件。');
       debugPrint('[EmbyView:download] probe content-range=bytes 0-0/$size');
       return size;
     } finally {
@@ -623,7 +630,7 @@ class SegmentedTransfer {
     });
     if (await manifest.exists()) {
       if (await manifest.readAsString() != expected) {
-        throw StateError('Download version changed; delete and download again');
+        throw const EmbyViewFailure('下载版本或文件大小已变更，请删除任务后重新下载。');
       }
     } else {
       final draft = File('${manifest.path}.${_attemptId()}.new');
@@ -668,7 +675,7 @@ class SegmentedTransfer {
           checkCancel();
           if (partToken.isCancelled) throw partToken.cancelError!;
           if (address.mediaSourceId != mediaSourceId) {
-            throw StateError('Download version changed');
+            throw const EmbyViewFailure('下载地址与所选版本不符，已停止下载。');
           }
           debugPrint(
             '[EmbyView:download] Range bytes=$start-$end attempt=$attempt',
@@ -743,6 +750,7 @@ class SegmentedTransfer {
           // change. Do not disguise them as a policy pause.
           if (!connection && !policyPause) {
             if (isPaused?.call() == true ||
+                error is EmbyViewFailure && !error.retryable ||
                 error is FileSystemException ||
                 error is HandshakeException ||
                 error is DioException && error.response?.statusCode != 403 ||

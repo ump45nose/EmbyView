@@ -9,6 +9,7 @@ import 'package:moonfin/embyview/ui/detail/ev_detail_hero.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_popovers.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_sections.dart';
 import 'package:moonfin/embyview/ui/detail/ev_theme_capsule.dart';
+import 'package:moonfin/embyview/ui/detail/ev_version_picker.dart';
 import 'package:moonfin/embyview/ui/detail/ev_version_popover.dart';
 import 'package:moonfin/embyview/ui/downloads/ev_downloads_port.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
@@ -51,6 +52,7 @@ class EvDetailPage extends StatefulWidget {
 }
 
 class _EvDetailPageState extends State<EvDetailPage> {
+  final _versions = EvVersionPicker();
   final _scroll = ScrollController();
   final _playFocusNode = FocusNode(debugLabel: 'ev_detail_play');
   final _versionBtnKey = GlobalKey();
@@ -563,13 +565,18 @@ class _EvDetailPageState extends State<EvDetailPage> {
     );
   }
 
-  void _playTarget(
+  Future<void> _playTarget(
     PlayTarget target,
     CardArtwork art,
     Rect? origin, {
     bool startAiSubtitle = false,
     bool openSubtitleSearch = false,
-  }) {
+  }) async {
+    if (_logic?.needsVersionLookup(target) == true && evCurrentDownloadsPort()?.offline != true) {
+      final selected = await _versions.choose(context, _scope?.services, target, page: _logic);
+      if (!mounted || selected == null) return;
+      target = selected;
+    }
     _stopLive();
     final im = _scope?.immersion;
     if (im != null) {
@@ -852,6 +859,13 @@ class _EvDetailPageState extends State<EvDetailPage> {
                     setState(() => _epInfoCard = null);
                     _playTarget(logic.episodeTarget(epInfoCard), epInfoCard.card.art, null);
                   },
+                  onDownload: downloads == null || downloads.statusFor(epInfoCard.card.id) != null
+                      ? null
+                      : () {
+                          setState(() => _epInfoCard = null);
+                          unawaited(_versions.download(context, _scope?.services,
+                              logic.episodeTarget(epInfoCard), downloads.download, page: logic));
+                        },
                   onTogglePlayed: () => unawaited(logic.toggleEpisodePlayed(epInfoCard)),
                   onOpenSubtitlePicker: (rect) => _openSubtitlePopover(rect, episodeId: epInfoCard.card.id),
                   onDismiss: () => setState(() => _epInfoCard = null),
@@ -1023,7 +1037,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
         downloadProgress: dlEntry?.progress ?? 0.0,
         downloadSizeLabel: evDownloadSizeLabel(dlEntry),
         onStartDownload: downloads != null
-            ? () => unawaited(downloads.download(primaryTarget))
+            ? () => unawaited(_versions.download(context, _scope?.services, primaryTarget, downloads.download, page: logic))
             : _scope?.shell.onOpenDownloads,
         onDownloadingTap: _scope?.shell.onOpenDownloads,
         onConfirmDeleteDownload: downloads != null

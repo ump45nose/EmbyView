@@ -381,6 +381,76 @@ void main() {
       .where((c) => ['pause', 'cancelTasksWithIds'].contains(c.method))
       .toList();
 
+  for (final mixed in [true, false]) {
+    test(
+      'Emby original uses and retains selected local version (mixed: $mixed)',
+      () async {
+        final items = client.itemsApi;
+        when(() => items.getItem('ep', fields: any(named: 'fields')))
+            .thenAnswer(
+              (_) async => {
+                ...raw,
+                'Path': '/media/title.strm',
+                'MediaSources': [
+                  if (mixed)
+                    {
+                      'Id': 'cloud',
+                      'Protocol': 'Http',
+                      'Container': 'mp4',
+                      'Size': 9,
+                    },
+                  {
+                    'Id': 'local',
+                    'ItemId': 'local-item',
+                    'Protocol': 'File',
+                    'Container': 'mkv',
+                    'Size': 4,
+                  },
+                ],
+              },
+            );
+        final run = service.downloadItem(
+          AggregatedItem(id: 'ep', serverId: 's', rawData: raw),
+          mediaSourceId: 'local',
+        );
+        final task = await enqueued.future;
+        final url = Uri.parse(task.url);
+        await finish(task);
+        await run;
+        expect(url.origin, 'https://fixture.test');
+        expect(url.path, '/Items/local-item/Download');
+        expect(url.queryParameters['MediaSourceId'], 'local');
+        expect(task.filename, endsWith('.mkv'));
+        final row = (await repo.getItem('ep'))!;
+        expect(row.downloadStatus, 2);
+        final metadata = repo.rowToRawData(row);
+        expect(metadata[evDownloadMediaSourceKey], 'local');
+        expect(metadata['MediaSources'].first['Id'], 'local');
+        expect(metadata[evSegmentedDownloadKey], isNot(true));
+      },
+    );
+  }
+
+  test(
+    'a resumed 115 download cannot switch to the Emby file engine',
+    () async {
+      await service.downloadItem(
+        AggregatedItem(
+          id: 'ep',
+          serverId: 's',
+          rawData: {
+            ...raw,
+            evSegmentedDownloadKey: true,
+            evDownloadMediaSourceKey: 'source',
+          },
+        ),
+        mediaSourceId: 'source',
+      );
+      expect(enqueued.isCompleted, isFalse);
+      expect(service.activeDownloads['ep']?.error, contains('115 原画直连'));
+    },
+  );
+
   for (final timing in [
     'before callback',
     'after callback',

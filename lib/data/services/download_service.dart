@@ -2371,6 +2371,12 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     final id = item.mediaSources.isNotEmpty
         ? item.mediaSources.first['Id']?.toString()
         : null;
+    // EmbyView: a real file with its own ItemId remains selectable even
+    // when Emby omits its stream list after other versions disappear.
+    if (phoneTransferHook != null &&
+        item.mediaSources.firstOrNull?['ItemId'] != null) {
+      return id;
+    }
     // A channel item's lone placeholder source fails every download endpoint
     // when named, while the server finds the real file on its own without it.
     if (MediaStreamResolver.isStreamlessStaticSource(item.rawData, id)) {
@@ -2403,9 +2409,15 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     };
   }
 
+  // EmbyView: all original-file routes must name the selected version's
+  // ItemId. Its MediaSourceId is not itself an Emby item id.
+  String _downloadItemId(AggregatedItem item) => phoneTransferHook == null
+      ? mediaSourceItemId(item)
+      : item.mediaSources.firstOrNull?['ItemId']?.toString() ?? item.id;
+
   String _buildDirectItemFileUrl(AggregatedItem item) {
     final query = _encodeQuery(_baseDownloadParams(item));
-    return '${_client.baseUrl}/Items/${mediaSourceItemId(item)}/File${query.isEmpty ? '' : '?$query'}';
+    return '${_client.baseUrl}/Items/${_downloadItemId(item)}/File${query.isEmpty ? '' : '?$query'}';
   }
 
   String _buildStaticVideoStreamUrl(String itemId, AggregatedItem item) {
@@ -2430,7 +2442,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           _buildAudioDownloadUrl(item.id, item),
         _buildDirectItemDownloadUrl(item),
         _buildDirectItemFileUrl(item),
-        _buildStaticVideoStreamUrl(item.id, item),
+        _buildStaticVideoStreamUrl(
+          phoneTransferHook == null ? item.id : _downloadItemId(item),
+          item,
+        ),
       ],
     ];
 
@@ -2664,10 +2679,11 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     final query = _encodeQuery(
       _baseDownloadParams(
         item,
-        includeMediaSourceId: item.mediaSources.length > 1,
+        includeMediaSourceId:
+            phoneTransferHook != null || item.mediaSources.length > 1,
       ),
     );
-    return '${_client.baseUrl}/Items/${mediaSourceItemId(item)}/Download${query.isEmpty ? '' : '?$query'}';
+    return '${_client.baseUrl}/Items/${_downloadItemId(item)}/Download${query.isEmpty ? '' : '?$query'}';
   }
 
   String _buildDownloadUrl(
@@ -2987,6 +3003,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       }
       if (transferHook case final hook?) {
         phonePlan = await SegmentedTransfer.cancellable(hook.prepare(fullItem, mediaSourceId), cancelToken);
+        if (phonePlan == null && item.rawData[evSegmentedDownloadKey] == true) {
+          throw const EmbyViewFailure('未取得 115 原画直连地址。', retryable: true);
+        }
       }
       if (preparationCancelled()) return;
       // EmbyView: a process may die between validated file persistence and
@@ -3184,6 +3203,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
                   : {
                       ...?phonePlan?.metadata(metadata),
                       if (phonePlan == null) ...metadata,
+                      if (phonePlan == null && mediaSourceId != null)
+                        evDownloadMediaSourceKey: mediaSourceId,
                       'EmbyViewDownloadQueued': true,
                       if (phoneWifiRequired.contains(item.id))
                         'EmbyViewDownloadWifi': true,

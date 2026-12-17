@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:moonfin/data/models/aggregated_item.dart';
+import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/downloads/download_source.dart';
 import 'package:moonfin/embyview/downloads/phone_transfer_hook.dart';
 import 'package:moonfin/embyview/downloads/segmented_transfer.dart';
@@ -20,6 +21,7 @@ void main() {
   late Directory root;
   late PhoneTransferHook hook;
   late HttpServer server;
+  var rejectedProbes = 0;
   late StreamResolutionResult address;
   final item = AggregatedItem(
     id: 'ep',
@@ -30,7 +32,14 @@ void main() {
   setUp(() async {
     root = await Directory.current.createTemp('.phone-policy-');
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    rejectedProbes = 0;
     server.listen((request) async {
+      if (rejectedProbes > 0) {
+        rejectedProbes--;
+        request.response.statusCode = 403;
+        await request.response.close();
+        return;
+      }
       request.response.statusCode = 206;
       request.response.headers.set('content-range', 'bytes 0-0/12');
       request.response.add([0]);
@@ -62,6 +71,25 @@ void main() {
     );
     return (await hook.prepare(item, null))!;
   }
+
+  test('expired size probe renews once using the resolved version', () async {
+    rejectedProbes = 1;
+    final plan = await prepare(SegmentedTransfer());
+    expect(plan.total, 12);
+    verify(() => hook.resolver.resolve(item.rawData, mediaSourceId: 'source'))
+        .called(1);
+  });
+
+  test('a second 403 stops the size probe and reports the cause', () async {
+    rejectedProbes = 3;
+    await expectLater(
+      prepare(SegmentedTransfer()),
+      throwsA(
+        isA<EmbyViewFailure>().having((e) => e.httpStatus, 'status', 403),
+      ),
+    );
+    expect(rejectedProbes, 1);
+  });
 
   for (final needsWifi in [false, true]) {
     test(

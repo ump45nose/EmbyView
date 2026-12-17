@@ -7,6 +7,7 @@ import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/quicklook/quicklook_logic.dart';
 import 'package:moonfin/embyview/logic/shared/media_spec_badges.dart';
 import 'package:moonfin/embyview/logic/shared/playback_rules.dart' as playback_rules;
+import 'package:moonfin/embyview/ui/detail/ev_version_picker.dart';
 import 'package:moonfin/embyview/ui/downloads/ev_downloads_port.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
@@ -87,6 +88,7 @@ class EvQuickLookHost extends StatefulWidget {
 }
 
 class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProviderStateMixin {
+  final _versions = EvVersionPicker();
   late EvQuickLookController _controller;
   late bool _ownsController;
   late final AnimationController _anim;
@@ -272,6 +274,7 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
   // ignore: deprecated_member_use
   bool _handleKeyMessage(KeyMessage message) {
     if (!mounted ||
+        _versions.pending ||
         EvMenuChannel.instance.isRecordingShortcut ||
         widget.isSuppressed?.call() == true ||
         (_scope?.immersion.isPlayerActive ?? false)) {
@@ -415,28 +418,31 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
     return ro is RenderBox && ro.hasSize ? (ro.localToGlobal(Offset.zero) & ro.size) : null;
   }
 
-  void _playCurrent() {
+  Future<void> _playCurrent() async {
     final target = _controller.current;
     if (target == null) return;
-    final origin = _mediaRect(), playTarget = target.resume?.target ?? PlayTarget(itemId: target.card.id);
+    final origin = _mediaRect();
+    final playTarget = await _versions.choose(context, _scope?.services, target.resume?.target ?? PlayTarget(itemId: target.card.id));
+    if (!mounted || playTarget == null || _controller.current != target) return;
     _restoreFocus = null;
     _controller.close(immediate: true);
     if (widget.onPlayTarget != null) { widget.onPlayTarget!(playTarget, target.card.art, origin); }
     else { unawaited(EvPlayer.open(context, playTarget, origin: origin, art: target.card.art)); }
   }
 
-  void _restartCurrent() {
+  Future<void> _restartCurrent() async {
     final target = _controller.current;
     if (target == null) return;
     final origin = _mediaRect();
     final base = target.resume?.target;
-    final playTarget = PlayTarget(
+    final playTarget = await _versions.choose(context, _scope?.services, PlayTarget(
       itemId: base?.itemId ?? target.card.id,
       startAt: Duration.zero,
       seriesId: base?.seriesId ?? target.card.seriesId,
       seasonId: base?.seasonId ?? target.card.seasonId,
       episodeNumber: base?.episodeNumber ?? target.card.episodeNumber,
-    );
+    ));
+    if (!mounted || playTarget == null || _controller.current != target) return;
     _restoreFocus = null;
     _controller.close(immediate: true);
     if (widget.onPlayTarget != null) { widget.onPlayTarget!(playTarget, target.card.art, origin); }
@@ -759,7 +765,7 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
         downloadProgress: dlEntry?.progress ?? 0.0,
         downloadSizeLabel: evDownloadSizeLabel(dlEntry),
         onStartDownload: downloads != null
-            ? () => unawaited(downloads.download(dlTarget))
+            ? () => unawaited(_versions.download(context, _scope?.services, dlTarget, downloads.download))
             : _openDetail,
         onDownloadingTap: _scope?.shell.onOpenDownloads ?? _openDetail,
         onConfirmDeleteDownload: downloads != null

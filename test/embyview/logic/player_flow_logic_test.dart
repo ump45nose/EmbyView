@@ -1051,6 +1051,167 @@ void main() {
     expect(local.state.hasPeople, isTrue);
     expect(local.state.people, const [_person]);
   });
+
+  group('#125 player in-playback version switch', () {
+    test('loadDetail fetches detail lazily without people and skips when offline', () async {
+      await settle();
+      final peopleBefore = data.peopleCalls.length;
+      await logic.loadDetail();
+      expect(data.detailCalls, ['e1']);
+      expect(data.peopleCalls.length, peopleBefore);
+      expect(logic.state.detail?.versions.length, 2);
+
+      // Second call uses cached detail.
+      await logic.loadDetail();
+      expect(data.detailCalls, ['e1']);
+
+      // Offline skips detail fetch on new item.
+      final offlineAccounts = _Accounts(
+        initial: const AccountSnapshot(
+          phase: AccountPhase.signedIn,
+          connection: ConnectionState.disconnected,
+        ),
+      );
+      final offlineLogic = PlayerFlowLogic(
+        services: EmbyViewServices(
+          preferences: prefs,
+          accounts: offlineAccounts,
+          data: data,
+        ),
+        session: session,
+      );
+      addTearDown(offlineLogic.dispose);
+      await offlineLogic.loadDetail();
+      expect(data.detailCalls, ['e1']);
+      expect(offlineLogic.state.detail, isNull);
+    });
+
+    test('activeVersionId prefers actual playback mediaSourceId over default rule', () async {
+      // Default rule (bestQuality) would pick 4k, but playback is actually playing hd.
+      session.push(
+        const PlaybackSnapshot(
+          generation: 1,
+          target: PlayTarget(itemId: 'e1'),
+          item: _ep,
+          phase: PlaybackPhase.playing,
+          mediaSourceId: 'hd',
+        ),
+      );
+      await logic.loadDetail();
+      expect(logic.resolveVersion(logic.state.detail!)?.id, '4k');
+      expect(logic.activeVersionId(), 'hd');
+
+      // Falls back to target.mediaSourceId when snapshot.mediaSourceId is absent.
+      session.push(
+        const PlaybackSnapshot(
+          generation: 1,
+          target: PlayTarget(itemId: 'e1', mediaSourceId: 'hd'),
+          item: _ep,
+          phase: PlaybackPhase.preparing,
+        ),
+      );
+      expect(logic.activeVersionId(), 'hd');
+    });
+
+    test('switchVersion preserves position, queue, metadata and remembers version', () async {
+      session.push(
+        const PlaybackSnapshot(
+          generation: 1,
+          target: PlayTarget(
+            itemId: 'e1',
+            startAt: Duration(minutes: 2),
+            seriesId: 'series',
+            seasonId: 's2',
+            episodeNumber: 1,
+            mediaSourceId: '4k',
+            queueItemIds: ['e1', 'e2', 'e3'],
+            preferredSubtitleStreamIndex: 3,
+          ),
+          item: _ep,
+          phase: PlaybackPhase.playing,
+          position: Duration(minutes: 14, seconds: 32),
+          mediaSourceId: '4k',
+        ),
+      );
+      await logic.loadDetail();
+
+      // Selecting already-active version is a no-op.
+      final same = await logic.switchVersion(_version4k);
+      expect(same, isNull);
+      expect(logic.state.replacementTarget, isNull);
+      expect(data.remembered, isEmpty);
+
+      // Switching to another version preserves current position, queue and persists memory.
+      final switched = await logic.switchVersion(_version);
+      expect(switched, isNotNull);
+      expect(switched!.itemId, 'e1');
+      expect(switched.mediaSourceId, 'hd');
+      expect(switched.startAt, const Duration(minutes: 14, seconds: 32));
+      expect(switched.queueItemIds, ['e1', 'e2', 'e3']);
+      expect(switched.seriesId, 'series');
+      expect(switched.seasonId, 's2');
+      expect(switched.episodeNumber, 1);
+      expect(switched.preferredSubtitleStreamIndex, 3);
+      expect(data.remembered, [('e1', 'hd')]);
+      expect(logic.state.rememberedVersionId, 'hd');
+      expect(logic.takeReplacementTarget()?.mediaSourceId, 'hd');
+    });
+
+    test('switchVersion falls back to target.startAt when position is zero', () async {
+      session.push(
+        const PlaybackSnapshot(
+          generation: 1,
+          target: PlayTarget(
+            itemId: 'e1',
+            startAt: Duration(minutes: 7),
+            mediaSourceId: '4k',
+            queueItemIds: ['e1', 'e2'],
+          ),
+          item: _ep,
+          phase: PlaybackPhase.preparing,
+          position: Duration.zero,
+          mediaSourceId: '4k',
+        ),
+      );
+      await logic.loadDetail();
+
+      final switched = await logic.switchVersion(_version);
+      expect(switched?.startAt, const Duration(minutes: 7));
+      expect(switched?.queueItemIds, ['e1', 'e2']);
+    });
+
+    test('playerVersionOriginLabel and playerVersionSubtitle format origin, quality, audio and optional size', () {
+      const local4k = MediaVersion(
+        id: 'v_local',
+        name: '4K REMUX',
+        resolution: '4K',
+        videoRange: '杜比视界',
+        videoCodec: 'hevc',
+        audioLabel: 'Atmos 7.1',
+        sizeBytes: 26414048870, // ~24.6 GB
+        origin: MediaOrigin.nasLocal,
+      );
+      const cloud1080 = MediaVersion(
+        id: 'v_115',
+        name: '1080p WEB-DL',
+        resolution: '1080P',
+        videoCodec: 'h264',
+        audioLabel: 'AAC 2.0',
+        origin: MediaOrigin.direct115,
+      );
+
+      expect(playerVersionOriginLabel(local4k), '本地');
+      expect(playerVersionOriginLabel(cloud1080), '115');
+      expect(
+        playerVersionSubtitle(local4k),
+        '4K · 杜比视界 · HEVC · Atmos 7.1 · 24.6 GB',
+      );
+      expect(
+        playerVersionSubtitle(cloud1080),
+        '1080P · H.264 · AAC 2.0',
+      );
+    });
+  });
 }
 
 class _BusyDetailData extends _Data {

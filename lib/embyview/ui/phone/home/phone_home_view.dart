@@ -8,6 +8,7 @@ import '../../../contracts/services.dart';
 import '../../../logic/downloads/downloads_logic.dart';
 import '../../../logic/home/home_logic.dart';
 import '../../components/components.dart';
+import '../../detail/ev_version_picker.dart';
 import 'phone_home_mapping.dart';
 import 'phone_home_page.dart';
 
@@ -75,6 +76,7 @@ class PhoneHomeView extends StatefulWidget {
 }
 
 class _PhoneHomeViewState extends State<PhoneHomeView> {
+  final _versions = EvVersionPicker();
   late HomeLogic _logic;
   List<ZoneTile> _lastNotifiedZones = const [];
   String? _lastNotifiedProfileId;
@@ -213,7 +215,9 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
       return;
     }
     final target = hero.target ?? PlayTarget(itemId: hero.card.id);
-    final msg = await downloads.download(target);
+    final selected = await _versions.choose(context, widget.services, target, download: true);
+    if (!mounted || selected == null) return;
+    final msg = await downloads.download(selected);
     _showToast(msg);
   }
 

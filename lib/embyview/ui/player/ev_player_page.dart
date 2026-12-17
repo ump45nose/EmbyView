@@ -470,13 +470,29 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   MediaVersion? _selectedVersion() {
     final versions = _flowState?.detail?.versions;
     if (versions == null || versions.isEmpty) return null;
-    final srcId = _snap.target.mediaSourceId;
+    final srcId = _flowLogic?.activeVersionId() ?? _snap.mediaSourceId ?? _snap.target.mediaSourceId;
     if (srcId != null && srcId.isNotEmpty) {
       for (final v in versions) {
         if (v.id == srcId) return v;
       }
     }
     return versions.first;
+  }
+
+  List<MediaVersion> get _switchableVersions {
+    if (_flowState?.isOffline == true) {
+      return const <MediaVersion>[];
+    }
+    return _flowState?.detail?.versions ?? const <MediaVersion>[];
+  }
+
+  Future<void> _selectVersion(MediaVersion version) async {
+    final flow = _flowLogic;
+    if (flow == null) return;
+    final target = await flow.switchVersion(version);
+    if (!mounted || !identical(_flowLogic, flow) || target == null) return;
+    final replacement = flow.takeReplacementTarget() ?? target;
+    EvPlayer.replaceActiveTarget(context, widget.session, replacement);
   }
 
   bool get _hasPeople => _flowState?.hasPeople ?? false;
@@ -803,6 +819,12 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         if (_sheetTab == 'episodes') _ensureEpisodesLoaded();
       });
     }
+    if (_activePopover == EvPlayerPopoverKind.speed) {
+      scheduleMicrotask(() {
+        if (!mounted || _activePopover != EvPlayerPopoverKind.speed) return;
+        unawaited(_flowLogic?.loadDetail());
+      });
+    }
   }
 
   @override
@@ -839,6 +861,12 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         if (!mounted || !_sheetOpen) return;
         _ensureSheetDataLoaded();
         if (_sheetTab == 'episodes') _ensureEpisodesLoaded();
+      });
+    }
+    if (_activePopover == EvPlayerPopoverKind.speed) {
+      scheduleMicrotask(() {
+        if (!mounted || _activePopover != EvPlayerPopoverKind.speed) return;
+        unawaited(_flowLogic?.loadDetail());
       });
     }
   }
@@ -1234,6 +1262,9 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     if (syncBar && _barLogic?.state.overlay != PlayerBarOverlay.popup) {
       _barLogic?.show();
       _barLogic?.openOverlay(PlayerBarOverlay.popup);
+    }
+    if (kind == EvPlayerPopoverKind.speed) {
+      unawaited(_flowLogic?.loadDetail());
     }
     setState(() {
       _activePopover = kind;
@@ -2307,6 +2338,12 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               onOpenAudioSync: () => _openPanelTab('audio'),
               onOpenVideoPanel: () => _openPanelTab('video'),
               onToggleStats: _toggleStats,
+              versions: _switchableVersions,
+              activeVersionId:
+                  _flowLogic?.activeVersionId() ??
+                  _snap.mediaSourceId ??
+                  _snap.target.mediaSourceId,
+              onSelectVersion: (v) => unawaited(_selectVersion(v)),
               onOpenVocab: () {
                 _closePopover();
                 _openNotebook();
