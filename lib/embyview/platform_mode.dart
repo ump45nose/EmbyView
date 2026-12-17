@@ -24,3 +24,18 @@ bool get isEmbyViewPhone => isEmbyViewPhoneDevice(
   isMacOS: PlatformDetection.isMacOS,
   forcePhone: kEmbyViewForcePhone,
 );
+
+/// Canonical check for the EmbyView Android TV build (TV hardware, not a
+/// phone-layout capable device, `embyview` flavor).
+bool isEmbyViewAndroidTvDevice({
+  required bool isAndroid,
+  required bool isTV,
+  required String? flavor,
+}) => isAndroid && isTV && flavor == 'embyview';
+
+/// Live Android TV predicate shared by app routing and preference defaults.
+bool get isEmbyViewAndroidTv => isEmbyViewAndroidTvDevice(
+  isAndroid: PlatformDetection.isAndroid,
+  isTV: PlatformDetection.isTV && !PlatformDetection.canUsePhoneLayout,
+  flavor: appFlavor,
+);
