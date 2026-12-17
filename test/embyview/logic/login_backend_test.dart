@@ -222,10 +222,12 @@ void main() {
     addTearDown(prefs.close);
     await logic.connectAddresses([_primary, _backup, _third]);
     sessions.activeServerId = 'server';
+    // 这里只验证已保存的地址，不依赖测试机能否发送局域网广播。
     final reopened = LoginLogic(
       backend: backend,
       preferences: prefs,
       useOrderedAddresses: true,
+      initialDiscoveredServers: const [],
     );
     addTearDown(reopened.dispose);
     await reopened.initialize();
@@ -234,6 +236,7 @@ void main() {
       backend: backend,
       preferences: prefs,
       useOrderedAddresses: true,
+      initialDiscoveredServers: const [],
       initialServerId: 'other',
     );
     addTearDown(target.dispose);
