@@ -126,7 +126,13 @@ class _PersonContentBody extends StatefulWidget {
 }
 
 class _PersonContentBodyState extends State<_PersonContentBody> {
-  double _scrollOffset = 0;
+  final PhoneScrollOffsetTracker _scrollOffset = PhoneScrollOffsetTracker();
+
+  @override
+  void dispose() {
+    _scrollOffset.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -146,7 +152,7 @@ class _PersonContentBodyState extends State<_PersonContentBody> {
           if (state.portrait != null)
             PhonePosterBackdrop(
               image: state.portrait,
-              scrollOffset: _scrollOffset,
+              scrollOffsetListenable: _scrollOffset,
               baseBlur: 28,
               blurMax: 16,
               paperFadeStart: 0.0,
@@ -156,16 +162,8 @@ class _PersonContentBodyState extends State<_PersonContentBody> {
             )
           else
             const PhoneAmbient(),
-          NotificationListener<ScrollNotification>(
-            onNotification: (n) {
-              if (n.metrics.axis == Axis.vertical) {
-                final next = math.max(0.0, n.metrics.pixels);
-                if ((next - _scrollOffset).abs() > 0.5) {
-                  setState(() => _scrollOffset = next);
-                }
-              }
-              return false;
-            },
+          PhoneScrollOffsetObserver(
+            tracker: _scrollOffset,
             child: SingleChildScrollView(
               padding: const EdgeInsets.only(bottom: PhoneMetrics.tabBarClearance),
               child: Column(
@@ -313,7 +311,7 @@ class _PersonContentBodyState extends State<_PersonContentBody> {
               ),
             ),
           ),
-          PhoneStatusBarShield(scrollOffset: _scrollOffset),
+          PhoneTopBarBackdropShield(scrollOffsetListenable: _scrollOffset),
           Positioned(
             left: PhoneMetrics.topBarPaddingHorizontal,
             right: PhoneMetrics.topBarPaddingHorizontal,

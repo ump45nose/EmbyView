@@ -59,7 +59,7 @@ class PhoneAnkiSettingsState {
 }
 
 /// Phone foreign-language / AnkiDroid settings subpage.
-class PhoneAnkiSettingsPage extends StatelessWidget {
+class PhoneAnkiSettingsPage extends StatefulWidget {
   const PhoneAnkiSettingsPage({
     super.key,
     required this.state,
@@ -77,7 +77,20 @@ class PhoneAnkiSettingsPage extends StatelessWidget {
   final VoidCallback? onRetryPush;
   final VoidCallback? onInstallAnki;
 
-  Color _statusDotColor(EvTheme theme) => switch (state.statusKind) {
+  @override
+  State<PhoneAnkiSettingsPage> createState() => _PhoneAnkiSettingsPageState();
+}
+
+class _PhoneAnkiSettingsPageState extends State<PhoneAnkiSettingsPage> {
+  final PhoneScrollOffsetTracker _scrollOffset = PhoneScrollOffsetTracker();
+
+  @override
+  void dispose() {
+    _scrollOffset.dispose();
+    super.dispose();
+  }
+
+  Color _statusDotColor(EvTheme theme) => switch (widget.state.statusKind) {
     PhoneAnkiStatusKind.connected => PhoneColors.success(theme),
     PhoneAnkiStatusKind.notAuthorized ||
     PhoneAnkiStatusKind.needsSetup => PhoneColors.warning(theme),
@@ -87,16 +100,24 @@ class PhoneAnkiSettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final state = widget.state;
+    final onBack = widget.onBack;
+    final onRequestPermission = widget.onRequestPermission;
+    final onPushNow = widget.onPushNow;
+    final onRetryPush = widget.onRetryPush;
+    final onInstallAnki = widget.onInstallAnki;
     final theme = EvTheme.of(context);
     return PhoneSystemUiRegion(
       child: ColoredBox(
         key: const Key('ev_phone_anki_page'),
         color: theme.bg,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          const PhoneAmbient(),
-          SingleChildScrollView(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const PhoneAmbient(),
+            PhoneScrollOffsetObserver(
+              tracker: _scrollOffset,
+              child: SingleChildScrollView(
             key: const Key('ev_phone_anki_scroll'),
             padding: const EdgeInsets.only(bottom: 72),
             child: Column(
@@ -345,8 +366,14 @@ class PhoneAnkiSettingsPage extends StatelessWidget {
                       style: PhoneText.meta(theme, size: 14),
                     ),
                   ),
-              ],
+                ],
+              ),
             ),
+          ),
+          PhoneTopBarBackdropShield(
+            scrollOffsetListenable: _scrollOffset,
+            rampStart: 4.0,
+            rampDistance: 36.0,
           ),
           Positioned(
             left: PhoneMetrics.topBarPaddingHorizontal,

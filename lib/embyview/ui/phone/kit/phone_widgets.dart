@@ -1,6 +1,7 @@
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
@@ -363,6 +364,101 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
   }
 }
 
+/// Tracks primary vertical scroll offset for [PhoneTopBarBackdropShield].
+///
+/// Syncs both user scroll updates ([ScrollNotification]) and content-shrink /
+/// viewport adjustments ([ScrollMetricsNotification]), and safely resets to 0
+/// when the observed scrollable unmounts or switches content.
+class PhoneScrollOffsetTracker extends ValueNotifier<double> {
+  PhoneScrollOffsetTracker([super.initial = 0.0]);
+
+  bool _disposed = false;
+  bool _flushScheduled = false;
+  double? _pendingValue;
+
+  void sync(double rawPixels) {
+    if (_disposed) return;
+    final next = rawPixels < 0 ? 0.0 : rawPixels;
+    if (!hasListeners ||
+        SchedulerBinding.instance.schedulerPhase !=
+            SchedulerPhase.persistentCallbacks) {
+      _pendingValue = null;
+      if ((next - value).abs() > 0.5) {
+        value = next;
+      }
+      return;
+    }
+    _pendingValue = next;
+    if (!_flushScheduled) {
+      _flushScheduled = true;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        _flushScheduled = false;
+        final pending = _pendingValue;
+        _pendingValue = null;
+        if (!_disposed && pending != null && (pending - value).abs() > 0.5) {
+          value = pending;
+        }
+      });
+    }
+  }
+
+  void reset() => sync(0.0);
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _pendingValue = null;
+    super.dispose();
+  }
+}
+
+/// Observes a primary vertical scrollable [child] and forwards both
+/// [ScrollNotification] and [ScrollMetricsNotification] into [tracker].
+/// Automatically resets [tracker] to 0 when the wrapped scrollable unmounts.
+class PhoneScrollOffsetObserver extends StatefulWidget {
+  const PhoneScrollOffsetObserver({
+    super.key,
+    required this.tracker,
+    required this.child,
+  });
+
+  final PhoneScrollOffsetTracker tracker;
+  final Widget child;
+
+  @override
+  State<PhoneScrollOffsetObserver> createState() =>
+      _PhoneScrollOffsetObserverState();
+}
+
+class _PhoneScrollOffsetObserverState extends State<PhoneScrollOffsetObserver> {
+  @override
+  void dispose() {
+    widget.tracker.reset();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return NotificationListener<ScrollNotification>(
+      onNotification: (n) {
+        if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+          widget.tracker.sync(n.metrics.pixels);
+        }
+        return false;
+      },
+      child: NotificationListener<ScrollMetricsNotification>(
+        onNotification: (n) {
+          if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+            widget.tracker.sync(n.metrics.pixels);
+          }
+          return false;
+        },
+        child: widget.child,
+      ),
+    );
+  }
+}
+
 /// Top status-bar + floating top-bar backdrop shield that fades in once the
 /// user scrolls past the home/zone hero poster, preventing scrolled content
 /// from bleeding between top-bar buttons while keeping status-bar icons crisp.
@@ -373,12 +469,14 @@ class PhoneTopBarBackdropShield extends StatelessWidget {
     this.scrollOffsetListenable,
     this.rampStart = 16.0,
     this.rampDistance = 80.0,
+    this.height,
   });
 
   final double scrollOffset;
   final ValueListenable<double>? scrollOffsetListenable;
   final double rampStart;
   final double rampDistance;
+  final double? height;
 
   Widget _buildForOffset(BuildContext context, double offset) {
     final opacity = ((offset - rampStart) / rampDistance).clamp(0.0, 1.0);
@@ -386,7 +484,9 @@ class PhoneTopBarBackdropShield extends StatelessWidget {
     final theme = EvTheme.of(context);
     final topInset = MediaQuery.paddingOf(context).top;
     final barTop = topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop;
-    final totalHeight = barTop + 52.0 + 18.0;
+    final totalHeight = height ?? (barTop + 52.0 + 18.0);
+    final topAlpha = theme.glassBlur ? (theme.isPaper ? 0.96 : 0.92) : 1.0;
+    final midAlpha = theme.glassBlur ? (theme.isPaper ? 0.92 : 0.86) : 1.0;
 
     final shield = DecoratedBox(
       decoration: BoxDecoration(
@@ -395,8 +495,8 @@ class PhoneTopBarBackdropShield extends StatelessWidget {
           end: Alignment.bottomCenter,
           stops: const [0.0, 0.78, 1.0],
           colors: [
-            theme.bg.withValues(alpha: theme.isPaper ? 0.96 : 0.92),
-            theme.bg.withValues(alpha: theme.isPaper ? 0.92 : 0.86),
+            theme.bg.withValues(alpha: topAlpha),
+            theme.bg.withValues(alpha: midAlpha),
             theme.bg.withValues(alpha: 0.0),
           ],
         ),

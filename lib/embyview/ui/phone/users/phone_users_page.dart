@@ -106,7 +106,14 @@ class PhoneUsersPage extends StatefulWidget {
 }
 
 class _PhoneUsersPageState extends State<PhoneUsersPage> {
+  final PhoneScrollOffsetTracker _scrollOffset = PhoneScrollOffsetTracker();
   bool _obscurePassword = true;
+
+  @override
+  void dispose() {
+    _scrollOffset.dispose();
+    super.dispose();
+  }
 
   Color _profileColor(EvTheme theme, int slot) => switch (slot % 5) {
     0 => PhoneColors.chart1(theme),
@@ -142,8 +149,10 @@ class _PhoneUsersPageState extends State<PhoneUsersPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Expanded(
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.only(top: 140 + safeTop, bottom: 24),
+                child: PhoneScrollOffsetObserver(
+                  tracker: _scrollOffset,
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.only(top: 140 + safeTop, bottom: 24),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -182,6 +191,7 @@ class _PhoneUsersPageState extends State<PhoneUsersPage> {
                           state.passwordProfileName == null)
                         _buildErrorBanner(theme, state),
                     ],
+                  ),
                   ),
                 ),
               ),
@@ -244,6 +254,17 @@ class _PhoneUsersPageState extends State<PhoneUsersPage> {
                 ),
               ),
             ],
+          ),
+          PhoneTopBarBackdropShield(
+            scrollOffsetListenable: _scrollOffset,
+            rampStart: 4.0,
+            rampDistance: 36.0,
+            height: showTopBar
+                ? PhoneMetrics.topBarPaddingTop +
+                    safeTop +
+                    PhoneMetrics.iconBtnSize +
+                    24.0
+                : (safeTop > 0 ? safeTop + 24.0 : 44.0),
           ),
           if (showTopBar)
             Positioned(

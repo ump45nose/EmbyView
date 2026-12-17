@@ -1071,6 +1071,113 @@ void main() {
         ['dl_1', 'pause_1', 'wifi_1', 'q_first', 'q_second', 'fail_1'],
       );
     });
+
+    testWidgets('下载首页长列表滚动后缩到一条时遮挡消失，非空→空→非空切换后遮挡状态正确', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      PhoneDownloadsState buildState(int count) => PhoneDownloadsState(
+        usedGb: count * 1.2,
+        limitGb: 40,
+        downloaded: [
+          for (var i = 0; i < count; i++)
+            PhoneDownloadedItem(
+              card: MediaCard(
+                id: 'dl_$i',
+                kind: MediaKind.movie,
+                title: '已下载影片 $i',
+                year: 2024,
+                art: const CardArtwork(),
+              ),
+              subtitle: '1080p · 1.2 GB',
+              bytes: _mb(1200),
+            ),
+        ],
+      );
+
+      final shield = find.byKey(const Key('ev_phone_topbar_shield'));
+
+      await tester.pumpWidget(_wrapPhone(PhoneDownloadsPage(state: buildState(15))));
+      await tester.pumpAndSettle();
+      expect(shield, findsNothing);
+
+      // Scroll down -> shield appears.
+      await tester.drag(find.byType(SingleChildScrollView), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(shield, findsOneWidget);
+
+      // Shrink list to 1 item -> scroll position clamps to 0 -> shield disappears.
+      await tester.pumpWidget(_wrapPhone(PhoneDownloadsPage(state: buildState(1))));
+      await tester.pumpAndSettle();
+      expect(shield, findsNothing);
+
+      // Non-empty (scrolled) -> empty -> non-empty -> shield must reset to hidden.
+      await tester.pumpWidget(_wrapPhone(PhoneDownloadsPage(state: buildState(15))));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(SingleChildScrollView), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(shield, findsOneWidget);
+
+      await tester.pumpWidget(_wrapPhone(PhoneDownloadsPage(state: buildState(0))));
+      await tester.pumpAndSettle();
+      expect(shield, findsNothing);
+
+      await tester.pumpWidget(_wrapPhone(PhoneDownloadsPage(state: buildState(15))));
+      await tester.pumpAndSettle();
+      expect(shield, findsNothing);
+
+      // Scrolling again brings the shield back.
+      await tester.drag(find.byType(SingleChildScrollView), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(shield, findsOneWidget);
+    });
+
+    testWidgets('剧集下载详情页长列表滚动后缩到一条时遮挡消失', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      List<PhoneDownloadedEpisodeItem> buildEpisodes(int count) => [
+        for (var i = 1; i <= count; i++)
+          PhoneDownloadedEpisodeItem(
+            id: 'ep_$i',
+            title: 'S1:E$i 第 $i 集',
+            subtitle: '600 MB',
+            bytes: _mb(600),
+          ),
+      ];
+
+      final shield = find.byKey(const Key('ev_phone_topbar_shield'));
+
+      await tester.pumpWidget(
+        _wrapPhone(
+          PhoneDownloadedSeriesPage(
+            seriesTitle: '测试剧集',
+            summary: '已下载 15 集',
+            episodes: buildEpisodes(15),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(shield, findsNothing);
+
+      await tester.drag(find.byType(SingleChildScrollView), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(shield, findsOneWidget);
+
+      await tester.pumpWidget(
+        _wrapPhone(
+          PhoneDownloadedSeriesPage(
+            seriesTitle: '测试剧集',
+            summary: '已下载 1 集',
+            episodes: buildEpisodes(1),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(shield, findsNothing);
+    });
   });
 }
 

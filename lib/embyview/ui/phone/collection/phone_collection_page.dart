@@ -170,7 +170,28 @@ class _CollectionContentBody extends StatefulWidget {
 }
 
 class _CollectionContentBodyState extends State<_CollectionContentBody> {
-  double _scrollOffset = 0;
+  final PhoneScrollOffsetTracker _scrollOffset = PhoneScrollOffsetTracker();
+  bool _overHeroBackdrop = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollOffset.addListener(_onScrollOffsetChanged);
+  }
+
+  void _onScrollOffsetChanged() {
+    final over = _scrollOffset.value < 56.0;
+    if (over != _overHeroBackdrop && mounted) {
+      setState(() => _overHeroBackdrop = over);
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollOffset.removeListener(_onScrollOffsetChanged);
+    _scrollOffset.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -181,7 +202,7 @@ class _CollectionContentBodyState extends State<_CollectionContentBody> {
     final backTop = math.max(PhoneMetrics.topBarPaddingTop, topInset + 8.0);
     final hasActions =
         state.nextActionLabel != null || state.allPlayedLabel != null;
-    final hasDarkTopBackdrop = state.backdrop != null && _scrollOffset < 56.0;
+    final hasDarkTopBackdrop = state.backdrop != null && _overHeroBackdrop;
     final topSpacer = (screenH * (theme.isPaper ? 0.34 : 0.30)).clamp(210.0, 310.0);
     final pillRadius = BorderRadius.circular(theme.isPaper ? 10 : 22);
     final pillBg = theme.isPaper ? const Color(0xFFFFFFFF) : theme.glass;
@@ -194,22 +215,14 @@ class _CollectionContentBodyState extends State<_CollectionContentBody> {
         children: [
           PhonePosterBackdrop(
             image: state.backdrop,
-            scrollOffset: _scrollOffset,
+            scrollOffsetListenable: _scrollOffset,
             paperFadeStart: 0.24,
             paperFadeEnd: 0.44,
             cinemaFadeStart: 0.28,
             cinemaFadeEnd: 0.66,
           ),
-          NotificationListener<ScrollNotification>(
-            onNotification: (n) {
-              if (n.metrics.axis == Axis.vertical) {
-                final next = math.max(0.0, n.metrics.pixels);
-                if ((next - _scrollOffset).abs() > 0.5) {
-                  setState(() => _scrollOffset = next);
-                }
-              }
-              return false;
-            },
+          PhoneScrollOffsetObserver(
+            tracker: _scrollOffset,
             child: SingleChildScrollView(
               padding: EdgeInsets.only(
                 bottom:
@@ -351,7 +364,7 @@ class _CollectionContentBodyState extends State<_CollectionContentBody> {
               ),
             ),
           ),
-          PhoneStatusBarShield(scrollOffset: _scrollOffset),
+          PhoneTopBarBackdropShield(scrollOffsetListenable: _scrollOffset),
           Positioned(
             left: PhoneMetrics.topBarPaddingHorizontal,
             right: PhoneMetrics.topBarPaddingHorizontal,
