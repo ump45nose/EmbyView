@@ -1990,4 +1990,168 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await session.close();
   });
+
+  testWidgets('W4.2 单击空白区下一帧（0ms 等待）立即开始呼出控件，双击窗口内仍可快进且撤回显隐', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final coordinator = PhonePlayerPlatformCoordinator();
+    final prefs = FakePreferences();
+    final accounts = FakeAccounts();
+    final bridge = _FakePlatformBridge();
+    final session = _FakePlaybackSession(_playingSnapshot());
+    final services = EmbyViewServices(preferences: prefs, accounts: accounts);
+
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: session,
+          services: services,
+          platformBridge: bridge,
+          platformCoordinator: coordinator,
+          initialControlsVisible: false,
+        ),
+      ),
+    );
+    expect(find.byKey(const Key('phone_player_controls')), findsNothing);
+
+    // 单击抬起后仅 pump 1 帧（无需等待 300ms kDoubleTapTimeout），控件立即开始入场
+    await tester.tapAt(const Offset(180, 195));
+    await tester.pump();
+    expect(find.byKey(const Key('phone_player_controls')), findsOneWidget);
+
+    // 等待超过双击窗口（260ms）后再次单击隐藏
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tapAt(const Offset(180, 195));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byKey(const Key('phone_player_controls')), findsNothing);
+
+    // 双击右半屏（50ms 间隔）：第 2 下撤回第 1 下的控件切换并触发 +10 秒快进
+    await tester.tapAt(const Offset(660, 195));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(const Offset(660, 195));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(session.seekByCalls, [const Duration(seconds: 10)]);
+    expect(find.byKey(const Key('phone_player_controls')), findsNothing);
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('W4.2 毛玻璃开/关两态：开态底栏岛、弹层与缓冲胶囊带 BackdropFilter，关态为高不透明实底无 BackdropFilter', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    // 1. 毛玻璃默认开启（glassBlur: true）
+    final prefsOn = FakePreferences();
+    expect(prefsOn.current.glassBlur, isTrue);
+    final sessionOn = _FakePlaybackSession(
+      _playingSnapshot(phase: PlaybackPhase.buffering),
+    );
+    final servicesOn = EmbyViewServices(
+      preferences: prefsOn,
+      accounts: FakeAccounts(),
+      subtitles: _FakeSubtitles(
+        _FakeSubtitlePanel(const SubtitleSnapshot(generation: 1)),
+      ),
+    );
+
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: sessionOn,
+          services: servicesOn,
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // 中心播放键与返回键均带毛玻璃 BackdropFilter
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('phone_player_play_pause')),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('phone_player_back')),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsOneWidget,
+    );
+    // 播中缓冲卡片使用 GPU 隔离的 RotationTransition + RepaintBoundary + BackdropFilter
+    final loadingCard = find.byKey(const Key('phone_player_loading'));
+    expect(loadingCard, findsOneWidget);
+    expect(
+      find.descendant(of: loadingCard, matching: find.byType(BackdropFilter)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: loadingCard,
+        matching: find.byType(RotationTransition),
+      ),
+      findsOneWidget,
+    );
+
+    // 打开字幕弹层 -> 也带 BackdropFilter
+    await tester.tap(find.byKey(const Key('phone_player_cc')));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byKey(const Key('phone_player_subtitle_popup')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('phone_player_subtitle_popup')),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await sessionOn.close();
+
+    // 2. 关闭毛玻璃（glassBlur: false）-> 零 BackdropFilter，使用高不透明实底
+    final prefsOff = FakePreferences();
+    await prefsOff.update(prefsOff.current.copyWith(glassBlur: false));
+    final sessionOff = _FakePlaybackSession(
+      _playingSnapshot(phase: PlaybackPhase.buffering),
+    );
+    final servicesOff = EmbyViewServices(
+      preferences: prefsOff,
+      accounts: FakeAccounts(),
+      subtitles: _FakeSubtitles(
+        _FakeSubtitlePanel(const SubtitleSnapshot(generation: 1)),
+      ),
+    );
+
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: sessionOff,
+          services: servicesOff,
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('phone_player_cc')));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.byKey(const Key('phone_player_subtitle_popup')), findsOneWidget);
+    expect(find.byType(BackdropFilter), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await sessionOff.close();
+  });
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show kDoubleTapSlop;
 import 'package:flutter/widgets.dart';
 
 import '../../icons/ev_icons.dart';
@@ -192,6 +193,7 @@ class PhonePlayerGestureLayer extends StatefulWidget {
     required this.currentVolume,
     required this.currentBrightness,
     required this.onTap,
+    this.onRevertTap,
     required this.onSeekBy,
     required this.onScrubStart,
     required this.onScrubUpdate,
@@ -209,6 +211,10 @@ class PhonePlayerGestureLayer extends StatefulWidget {
   final double currentVolume;
   final double currentBrightness;
   final VoidCallback onTap;
+
+  /// Called when a second tap lands within the double-tap window, reverting
+  /// the optimistic single-tap toggle emitted on tap 1.
+  final VoidCallback? onRevertTap;
   final ValueChanged<Duration> onSeekBy;
   final ValueChanged<Duration> onScrubStart;
   final ValueChanged<Duration> onScrubUpdate;
@@ -224,7 +230,11 @@ class PhonePlayerGestureLayer extends StatefulWidget {
 }
 
 class _PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
-  Offset? _lastDoubleTapDown;
+  static const Duration _doubleTapWindow = Duration(milliseconds: 260);
+
+  Offset? _lastTapPos;
+  bool _tap1WasReversible = false;
+  Timer? _doubleTapResetTimer;
   int _accumulatedSeek = 0;
   Timer? _seekHudTimer;
   Timer? _barHudTimer;
@@ -254,9 +264,17 @@ class _PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
 
   @override
   void dispose() {
+    _doubleTapResetTimer?.cancel();
     _seekHudTimer?.cancel();
     _barHudTimer?.cancel();
     super.dispose();
+  }
+
+  void _clearPendingTap() {
+    _doubleTapResetTimer?.cancel();
+    _doubleTapResetTimer = null;
+    _lastTapPos = null;
+    _tap1WasReversible = false;
   }
 
   void _emitHud({
@@ -273,9 +291,34 @@ class _PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
     );
   }
 
-  void _handleDoubleTap(double width) {
+  void _handleTapUp(TapUpDetails details, double width) {
+    if (widget.scrubbing) return;
+    final pos = details.localPosition;
+    final lastPos = _lastTapPos;
+    final withinWindow = _doubleTapResetTimer != null &&
+        lastPos != null &&
+        (pos - lastPos).distance <= kDoubleTapSlop;
+
+    if (withinWindow && !widget.locked) {
+      final shouldRevert = _tap1WasReversible;
+      _clearPendingTap();
+      if (shouldRevert) {
+        widget.onRevertTap?.call();
+      }
+      _handleDoubleTap(width, pos);
+      return;
+    }
+
+    _clearPendingTap();
+    _lastTapPos = pos;
+    _tap1WasReversible = !widget.locked;
+    _doubleTapResetTimer = Timer(_doubleTapWindow, _clearPendingTap);
+    widget.onTap();
+  }
+
+  void _handleDoubleTap(double width, Offset position) {
     if (widget.locked || widget.scrubbing) return;
-    final dx = _lastDoubleTapDown?.dx ?? width / 2;
+    final dx = position.dx;
     final isLeft = dx < width / 2;
     final step = isLeft ? -10 : 10;
     final sameDirection =
@@ -296,6 +339,7 @@ class _PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
     if (widget.locked || widget.scrubbing || widget.duration.inMilliseconds <= 0) {
       return;
     }
+    _clearPendingTap();
     _horizontalDragging = true;
     _scrubStartPos = widget.currentPosition;
     _scrubCurrentPos = widget.currentPosition;
@@ -334,6 +378,7 @@ class _PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
 
   void _handleVerticalStart(DragStartDetails details, double width) {
     if (widget.locked || widget.scrubbing) return;
+    _clearPendingTap();
     _verticalDragging = true;
     _barHudTimer?.cancel();
     _verticalIsLeft = details.localPosition.dx < width / 2;
@@ -381,12 +426,7 @@ class _PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
         return GestureDetector(
           key: const Key('phone_player_gesture_layer'),
           behavior: HitTestBehavior.translucent,
-          onTap: () {
-            if (widget.scrubbing) return;
-            widget.onTap();
-          },
-          onDoubleTapDown: (d) => _lastDoubleTapDown = d.localPosition,
-          onDoubleTap: () => _handleDoubleTap(width),
+          onTapUp: (d) => _handleTapUp(d, width),
           onHorizontalDragStart: _handleHorizontalStart,
           onHorizontalDragUpdate: (d) => _handleHorizontalUpdate(d, width),
           onHorizontalDragEnd: _handleHorizontalEnd,
