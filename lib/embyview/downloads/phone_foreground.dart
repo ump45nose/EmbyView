@@ -1,16 +1,62 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../../data/services/local_notification_bootstrap.dart';
+import 'scoped_offline_repository.dart';
 
 /// One phone scheduler slot. Both transports wait on the same gate until
 /// Android acknowledges startForeground, the engine binding and the wake lock.
 class PhoneForeground with WidgetsBindingObserver {
-  PhoneForeground(this._publish, {this.onWaiting});
+  PhoneForeground(
+    this._publish, {
+    this.onWaiting,
+    this.timeout = const Duration(seconds: 10),
+  });
+  final Duration timeout;
+  String? _key;
+
+  static String key(PhoneOfflineRepository repo, String id) => sha256
+      .convert(utf8.encode(jsonEncode([repo.serverId, repo.userId, id])))
+      .toString();
+
+  static Future<void> clearTimeout(String owner) async {
+    await PhoneDownloadSettings._channel.invokeMethod<bool>(
+      'clearTimeout',
+      owner,
+    );
+  }
+
+  // Read before the queue subscribes to DB changes or drains. Acknowledge
+  // only after the pause has reached the scoped database.
+  static Future<void> restoreTimeouts(
+    PhoneOfflineRepository repo, {
+    List<String>? markers,
+    Future<void> Function(String)? acknowledge,
+  }) async {
+    if (markers == null && !Platform.isAndroid) return;
+    final pending =
+        markers ??
+        await PhoneDownloadSettings._channel.invokeListMethod<String>(
+          'timeouts',
+        );
+    if (pending == null || pending.isEmpty) return;
+    for (final row in await repo.getItems()) {
+      final owner = key(repo, row.itemId);
+      if (!pending.contains(owner)) continue;
+      await repo.patchQueue(
+        row.itemId,
+        (raw) => raw['EmbyViewDownloadPaused'] = true,
+      );
+      await (acknowledge ?? clearTimeout)(owner);
+    }
+  }
 
   static final PhoneForeground? android = Platform.isAndroid
       ? _android()
@@ -18,10 +64,15 @@ class PhoneForeground with WidgetsBindingObserver {
 
   static PhoneForeground _android() {
     const channel = PhoneDownloadSettings._channel;
-    final host = PhoneForeground((percent) async {
+    late final PhoneForeground host;
+    host = PhoneForeground((percent) async {
       if (percent == null) {
         await channel.invokeMethod<bool>('release');
-      } else if (await channel.invokeMethod<bool>('publish', percent) != true) {
+      } else if (await channel.invokeMethod<bool>('publish', {
+            'owner': host._key,
+            'percent': percent,
+          }) !=
+          true) {
         throw StateError('Foreground unavailable');
       }
     }, onWaiting: _waitingNotice);
@@ -70,6 +121,7 @@ class PhoneForeground with WidgetsBindingObserver {
   Future<void> begin(
     Object owner,
     String id, {
+    String? key,
     bool paused = false,
     bool blocked = false,
     void Function(bool)? gate,
@@ -77,6 +129,7 @@ class PhoneForeground with WidgetsBindingObserver {
   }) {
     _gate?.call(false);
     _owner = owner;
+    _key = key;
     _id = id;
     _gate = gate;
     _onTimeout = onTimeout;
@@ -95,7 +148,7 @@ class PhoneForeground with WidgetsBindingObserver {
     return _tail = _tail.then((_) async {
       if (!identical(owner, _owner) || !_eligible || _waiting) return;
       try {
-        await _publish(percent);
+        await _publish(percent).timeout(timeout);
       } catch (_) {
         // A failed progress repaint does not invalidate the running service.
         debugPrint('[EmbyView:download] notification update unavailable');
@@ -148,7 +201,12 @@ class PhoneForeground with WidgetsBindingObserver {
       final start = _eligible;
       var waiting = false;
       try {
-        await _publish(start ? _percent : null);
+        await _publish(start ? _percent : null).timeout(timeout);
+      } on TimeoutException {
+        waiting = start;
+        // Serialized release also covers a successful native start whose
+        // reply was lost. Never let a missing release reply block a retry.
+        if (start) unawaited(_publish(null).catchError((_) {}));
       } catch (_) {
         waiting = start;
         debugPrint('[EmbyView:download] foreground service unavailable');

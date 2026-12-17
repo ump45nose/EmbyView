@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'emby_file_version.dart';
+
 /// Foreground phone recovery cannot inspect the offline rows until the
 /// scoped repository and hook have been installed. Both entry points join it.
 class PhoneRecoveryBarrier {
@@ -46,19 +48,26 @@ int phoneDiskRequired(
   int reserved = 0,
 }) => total - retained + margin + reserved;
 
-typedef PhoneCheckpoint = ({int bytes, int total, String validator});
+typedef PhoneCheckpoint = ({int bytes, int total, String? validator});
 
-PhoneCheckpoint? phoneCheckpoint(File draft, {int? expectedSize}) {
+PhoneCheckpoint? phoneCheckpoint(
+  File draft, {
+  int? expectedSize,
+  EmbyFileVersion? version,
+}) {
   try {
     final bytes = draft.lengthSync();
     final record = jsonDecode(
       File('${draft.path}.resume.json').readAsStringSync(),
     );
-    if (record is! Map || record['validator'] is! String) return null;
-    final validator = phoneValidator(record['validator'] as String);
+    if (record is! Map) return null;
+    final validator = phoneValidator(
+      record['validator'] is String ? record['validator'] as String : null,
+    );
     final total = record['total'];
-    if (validator == null ||
-        total is! int ||
+    if (total is! int ||
+        (validator == null &&
+            version?.matches(record['emby'], total) != true) ||
         bytes <= 0 ||
         bytes > total ||
         (expectedSize != null && total != expectedSize)) {
@@ -80,9 +89,13 @@ void adoptPhonePartial(
   String oldPath,
   String newPath, {
   required int expectedSize,
+  EmbyFileVersion? version,
 }) {
   final draft = File('$oldPath.partial');
-  if (phoneCheckpoint(draft, expectedSize: expectedSize) == null) return;
+  if (phoneCheckpoint(draft, expectedSize: expectedSize, version: version) ==
+      null) {
+    return;
+  }
   File('${draft.path}.resume.json').renameSync('$newPath.partial.resume.json');
   draft.renameSync('$newPath.partial');
 }

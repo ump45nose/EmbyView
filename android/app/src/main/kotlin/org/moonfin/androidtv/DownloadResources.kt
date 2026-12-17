@@ -7,6 +7,7 @@ internal class DownloadResources(
     private val release: () -> Unit,
     private val stop: () -> Unit,
     private val pause: () -> Unit,
+    private val persist: () -> Unit = {},
 ) {
     private var held = false
 
@@ -20,7 +21,29 @@ internal class DownloadResources(
         stop()
         if (!held) return
         held = false
-        if (interrupted) runCatching(pause)
+        if (interrupted) {
+            runCatching(persist)
+            runCatching(pause)
+        }
         runCatching(release)
+    }
+}
+
+/** Main-looper only. A late intent must never acknowledge a newer request. */
+internal class ForegroundStart {
+    private var serial = 0L
+    private var reply: ((Boolean) -> Unit)? = null
+    val pending get() = reply != null
+    fun begin(callback: (Boolean) -> Unit): Long {
+        check(!pending)
+        reply = callback
+        return ++serial
+    }
+    fun accepts(id: Long) = pending && id == serial
+    fun finish(id: Long = serial, started: Boolean = false) {
+        if (!accepts(id)) return
+        val callback = reply
+        reply = null
+        callback?.invoke(started)
     }
 }

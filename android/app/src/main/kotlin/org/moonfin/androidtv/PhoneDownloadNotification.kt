@@ -11,6 +11,8 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
@@ -23,16 +25,19 @@ class PhoneDownloadNotification : Service(), ServiceConnection {
     companion object {
         private const val ID = 4404
         private const val CHANNEL = "moonfin_downloads"
-        private var pending: ((Boolean) -> Unit)? = null
+        private val request = ForegroundStart()
+        private val handler by lazy { Handler(Looper.getMainLooper()) }
+        fun pauses(app: Context) = app.getSharedPreferences("download_timeouts", MODE_PRIVATE)
         private var current: PhoneDownloadNotification? = null
-        val active get() = current != null || pending != null
+        val active get() = current != null || request.pending
 
-        fun start(app: Context, percent: Int, reply: (Boolean) -> Unit) {
-            if (pending != null) {
+        fun start(app: Context, percent: Int, key: String, reply: (Boolean) -> Unit) {
+            if (request.pending) {
                 reply(false)
                 return
             }
             current?.let {
+                it.owner = key
                 it.update(percent)
                 reply(true)
                 return
@@ -41,23 +46,20 @@ class PhoneDownloadNotification : Service(), ServiceConnection {
                 reply(false)
                 return
             }
-            pending = reply
+            val id = request.begin(reply)
+            handler.postDelayed({ request.finish(id) }, 10_000L)
             try {
                 ContextCompat.startForegroundService(app,
-                    Intent(app, PhoneDownloadNotification::class.java).putExtra("progress", percent))
+                    Intent(app, PhoneDownloadNotification::class.java)
+                        .putExtra("request", id).putExtra("owner", key)
+                        .putExtra("progress", percent))
             } catch (_: RuntimeException) {
-                acknowledge(false)
+                request.finish(id)
             }
         }
 
-        private fun acknowledge(started: Boolean) {
-            val reply = pending
-            pending = null
-            reply?.invoke(started)
-        }
-
         fun stop() {
-            acknowledge(false)
+            request.finish()
             current?.shutdown()
         }
     }
@@ -67,6 +69,7 @@ class PhoneDownloadNotification : Service(), ServiceConnection {
         getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "EmbyView:Download")
     }
+    private var owner = ""
     private var bound = false
     private val resources = DownloadResources(
         release = {
@@ -75,6 +78,8 @@ class PhoneDownloadNotification : Service(), ServiceConnection {
             bound = false
         },
         stop = { stopSelf() },
+        // The last binding can tear down Flutter before its callback runs.
+        persist = { pauses(this).edit().putBoolean(owner, true).commit() },
         pause = { PhoneDownloadChannel.interrupted() },
     )
 
@@ -109,8 +114,9 @@ class PhoneDownloadNotification : Service(), ServiceConnection {
 
     @SuppressLint("WakelockTimeout")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (pending == null) {
-            if (current == null) stopSelf()
+        val id = intent?.getLongExtra("request", -1L) ?: -1L
+        if (!request.accepts(id)) {
+            if (current == null) stopSelf(startId)
             return START_NOT_STICKY
         }
         try {
@@ -118,6 +124,7 @@ class PhoneDownloadNotification : Service(), ServiceConnection {
                 notifications.createNotificationChannel(
                     NotificationChannel(CHANNEL, "下载", NotificationManager.IMPORTANCE_LOW))
             }
+            owner = intent?.getStringExtra("owner").orEmpty()
             val note = notification(intent?.getIntExtra("progress", -1) ?: -1)
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(ID, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -132,10 +139,10 @@ class PhoneDownloadNotification : Service(), ServiceConnection {
                 lock.acquire()
             }
             current = this
-            acknowledge(true)
+            request.finish(id, started = true)
         } catch (_: RuntimeException) {
             shutdown()
-            acknowledge(false)
+            request.finish(id)
         }
         return START_NOT_STICKY
     }

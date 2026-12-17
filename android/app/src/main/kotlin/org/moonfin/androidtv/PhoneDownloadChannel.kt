@@ -29,9 +29,16 @@ internal object PhoneDownloadChannel {
         channel?.setMethodCallHandler { call, result ->
             val success = when (call.method) {
                 "publish" -> {
-                    PhoneDownloadNotification.start(app, call.arguments as Int) { result.success(it) }
+                    PhoneDownloadNotification.start(app, call.argument<Int>("percent")!!,
+                        call.argument<String>("owner")!!) { result.success(it) }
                     return@setMethodCallHandler
                 }
+                "timeouts" -> {
+                    result.success(PhoneDownloadNotification.pauses(app).all.keys.toList())
+                    return@setMethodCallHandler
+                }
+                "clearTimeout" -> PhoneDownloadNotification.pauses(app)
+                    .edit().remove(call.arguments as String).commit()
                 "release" -> {
                     PhoneDownloadNotification.stop()
                     true

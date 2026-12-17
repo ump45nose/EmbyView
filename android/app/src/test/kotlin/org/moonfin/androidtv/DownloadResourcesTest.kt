@@ -35,4 +35,32 @@ class DownloadResourcesTest {
         assertFalse(phoneDownloadAllowed(null))
         assertTrue(phoneDownloadAllowed(false))
     }
+
+    @Test fun missingOrLateStartCannotClaimResourcesOrStealRetry() {
+        val request = ForegroundStart()
+        val results = mutableListOf<Boolean>()
+        val old = request.begin { results.add(it) }
+        request.finish(old)
+        assertFalse(request.pending)
+        val retry = request.begin { results.add(it) }
+        assertFalse(request.accepts(old))
+        request.finish(old, true)
+        assertTrue(request.accepts(retry))
+        request.finish(retry, true)
+        request.finish(retry)
+        assertEquals(listOf(false, true), results)
+    }
+
+    @Test fun timeoutSurvivesEngineDestructionBeforeCallback() {
+        val events = mutableListOf<String>()
+        val resources = DownloadResources(
+            stop = { events.add("stop") },
+            persist = { events.add("commit") },
+            pause = { events.add("detached"); error("engine lost") },
+            release = { events.add("release") },
+        )
+        resources.acquire {}
+        resources.finish(true)
+        assertEquals(listOf("stop", "commit", "detached", "release"), events)
+    }
 }

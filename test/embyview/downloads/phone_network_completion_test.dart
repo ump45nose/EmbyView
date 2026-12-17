@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride, TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
@@ -20,6 +21,7 @@ import 'package:moonfin/data/services/download_service.dart';
 import 'package:moonfin/data/services/storage_path_service.dart';
 import 'package:moonfin/data/services/sync_service.dart';
 import 'package:moonfin/embyview/downloads/phone_transfer_hook.dart';
+import 'package:moonfin/embyview/downloads/emby_file_version.dart';
 import 'package:moonfin/embyview/downloads/download_source.dart';
 import 'package:moonfin/embyview/subtitles/subtitle_service.dart';
 import 'package:moonfin/embyview/downloads/scoped_offline_repository.dart';
@@ -887,6 +889,7 @@ void main() {
   });
 
   for (final fallback in [
+    'Mac original without validator',
     'TLS rejection',
     'native start timeout',
     'stale running record',
@@ -895,6 +898,11 @@ void main() {
     test(
       '$fallback uses the resumable phone fallback without deleting partial bytes',
       () async {
+        final mac = fallback == 'Mac original without validator';
+        if (mac) {
+          debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        }
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         final firstDone = Completer<void>();
         addTearDown(() async {
@@ -918,6 +926,7 @@ void main() {
             .thenAnswer(
               (_) async => {
                 ...raw,
+                'DateModified': '2026-12-10T12:00:00Z',
                 'MediaSources': [
                   {'Id': 'source', 'Container': 'mkv', 'Size': 8192},
                 ],
@@ -934,7 +943,7 @@ void main() {
           request.response.bufferOutput = false;
           request.response.headers.contentType = ContentType.binary;
           request.response.contentLength = data.length - start;
-          request.response.headers.set('etag', '"fixture"');
+          if (!mac) request.response.headers.set('etag', '"fixture"');
           if (start > 0) {
             request.response.statusCode = 206;
             request.response.headers.set(
@@ -973,6 +982,15 @@ void main() {
             },
           ),
         );
+        if (mac) {
+          await hook.waiting.future.timeout(const Duration(seconds: 8));
+          expect(enqueued.isCompleted,false);
+          hook.setWifiPolicy('ep', needsWifi:true, blocked:false);
+          await run.timeout(const Duration(seconds: 8));
+          expect(ranges,[null,'bytes=2048-']);
+          expect((await repo.getItem('ep'))!.downloadStatus,2);
+          return;
+        }
         final task = await enqueued.future.timeout(
           const Duration(seconds: 5),
           onTimeout: () {
@@ -1447,6 +1465,37 @@ void main() {
     }
     expect(logic.active.length, 3);
   });
+
+  for (final status in ['valid', '200', 'wrong total']) {
+    test('verified plugin segment checks response before publication $status', () async {
+      final target = File('${root.path}/movie.mkv');
+      final run = SegmentedTransfer(partBytes: 4096).transfer(
+        destination: target,
+        total: 4096,
+        mediaSourceId: 'source',
+        freshAddress: () async => address,
+        cancelToken: CancelToken(),
+        wifiOnly: false,
+        proof: const SegmentProof(4096, '"v1"', null),
+        onProgress: (_, _, {bytesPerSecond}) {},
+      );
+      final result = status == 'valid'
+          ? run
+          : expectLater(run, throwsA(isA<RestartSegments>()));
+      final task = await enqueued.future;
+      expect(task.headers['If-Range'], '"v1"');
+      expect(task.allowPause, false);
+      expect(task.retries, 0);
+      await publishNative(task, List.filled(4096, 1));
+      await emitNative('statusUpdate', task, [
+        bgd.TaskStatus.complete.index, null,
+        {'content-range': status == 'wrong total' ? 'bytes 0-4095/8192' : 'bytes 0-4095/4096'},
+        status == '200' ? 200 : 206, null, null,
+      ]);
+      await result;
+      expect(target.existsSync(), status == 'valid');
+    });
+  }
 
   for (final bad in [
     'unretained prefix',

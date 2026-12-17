@@ -283,4 +283,90 @@ void main() {
     );
     expect(File(next).readAsBytesSync(), [1, 2, 4]);
   });
+
+  for (final lateReply in [false, true]) {
+    testWidgets(
+      'missing start closes the gate and retry ignores late reply=$lateReply',
+      (tester) async {
+        final pending = Completer<void>();
+        final calls = <int?>[], notices = <bool>[];
+        final host = PhoneForeground((percent) async {
+          calls.add(percent);
+          if (calls.length == 1) await pending.future;
+        }, onWaiting: (value) async => notices.add(value));
+        var blocked = false;
+        final owner = Object();
+        final start = host.begin(
+          owner,
+          'item',
+          gate: (value) => blocked = value,
+        );
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 10));
+        await start;
+        expect(host.waitingFor('item'), true);
+        expect(calls, [-1, null]);
+        expect(notices, [true]);
+        expect(blocked, true);
+        if (lateReply) {
+          pending.complete();
+          await tester.pump();
+          expect(blocked, true);
+        }
+        host.didChangeAppLifecycleState(AppLifecycleState.resumed);
+        await tester.pump();
+        expect(blocked, false);
+        expect(notices, [true, false]);
+        await host.finish(owner);
+        expect(calls, [-1, null, -1, null]);
+      },
+    );
+  }
+
+  test(
+    'cold queue consumes native timeout before draining even if Flutter died',
+    () async {
+      final db = OfflineDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repo = PhoneOfflineRepository(db, 'server', userId: 'user');
+      await repo.upsertItem(
+        DownloadedItemsCompanion(
+          serverId: const Value('server'),
+          itemId: const Value('id'),
+          name: const Value('movie'),
+          type: const Value('Movie'),
+          metadataJson: const Value('{"EmbyViewDownloadQueued":true}'),
+          downloadStatus: const Value(1),
+        ),
+      );
+      final key = PhoneForeground.key(repo, 'id');
+      final markers = [key];
+      final reopened = PhoneOfflineRepository(db, 'server', userId: 'user');
+      await PhoneForeground.restoreTimeouts(
+        reopened,
+        markers: markers,
+        acknowledge: (id) async {
+          expect(
+            (await reopened.getItem('id'))!
+                .parsedMetadata['EmbyViewDownloadPaused'],
+            true,
+          );
+          markers.remove(id);
+        },
+      );
+      expect(markers, isEmpty);
+      expect(
+        PhoneForeground.key(
+          PhoneOfflineRepository(db, 'server', userId: 'other'),
+          'id',
+        ),
+        isNot(key),
+      );
+      expect(
+        (await reopened.getItem('id'))!
+            .parsedMetadata['EmbyViewDownloadPaused'],
+        true,
+      );
+    },
+  );
 }

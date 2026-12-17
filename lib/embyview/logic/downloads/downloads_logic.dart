@@ -247,6 +247,7 @@ class DownloadsLogic extends ChangeNotifier
     if (_closing) return;
     if (!SyncService.hasPhoneWrites(client))
       SyncService.openPhoneWrites(client);
+    await PhoneForeground.restoreTimeouts(repository);
     await service.recoverPhoneSegmentTasks();
     if (_closed || _closing) return;
     service.addListener(_changed);

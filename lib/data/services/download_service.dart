@@ -17,6 +17,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../l10n/current_app_localizations.dart';
 // EmbyView: optional shared phone/desktop transfer adapter.
+import '../../embyview/downloads/emby_file_version.dart';
 import '../../embyview/downloads/phone_foreground.dart';
 import '../../embyview/downloads/phone_recovery.dart';
 import '../../embyview/downloads/phone_transfer_hook.dart';
@@ -772,6 +773,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       final hook = phoneTransferHook;
       await foreground?.begin(
         token, queued.item.id,
+        key: PhoneForeground.key(repo, queued.item.id),
         paused: hook?.isPaused(queued.item.id) == true,
         blocked: _phoneNetworkBlocked.contains(queued.item.id),
         gate: (blocked) {
@@ -782,6 +784,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           await setPhonePaused(queued.item.id, true);
           if (identical(_cancelTokens[queued.item.id], token)) {
             await repo.patchQueue(queued.item.id, (raw) => raw['EmbyViewDownloadPaused'] = true);
+            await PhoneForeground.clearTimeout(PhoneForeground.key(repo, queued.item.id));
           }
         },
       );
@@ -2767,7 +2770,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     try {
       final data = await _client.itemsApi.getItem(
         item.id,
-        fields: kOfflineItemFields,
+        fields: phoneTransferHook == null ? kOfflineItemFields : '$kOfflineItemFields,DateModified',
       );
       return AggregatedItem(
         id: item.id,
@@ -2775,7 +2778,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         rawData: data,
       );
     } catch (_) {
-      if (item.mediaSources.isNotEmpty) return item;
+      // A cached row is not a fresh version check.
+      if (phoneTransferHook == null && item.mediaSources.isNotEmpty) return item;
       rethrow;
     }
   }
@@ -2882,6 +2886,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   }) async {
     final transferHook = phoneTransferHook;
     final foreground = phoneToken == null ? null : PhoneForeground.android;
+    // Desktop plugin retries splice private staging bytes without a hook to
+    // check Emby first. Use the same owned draft as Android for Mac originals.
+    final ownedOriginal = foreground != null ||
+        (transferHook != null && PlatformDetection.isMacOS && !quality.isTranscoded);
     // Plex items don't name their server, and a row without one never syncs
     // its offline progress back.
     if (item.serverId.isEmpty) {
@@ -3037,6 +3045,17 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         }
       }
       if (preparationCancelled()) return;
+      // Whole files use the requested version even when a fresh item lists
+      // the default first. A 115 plan already took its snapshot at the probe.
+      final sourceId = mediaSourceId ?? fullItem.mediaSources.firstOrNull?['Id']?.toString();
+      final version = phonePlan == null
+          ? EmbyFileVersion.read(fullItem.rawData, sourceId)
+          : null;
+      Future<EmbyFileVersion?> readVersion() async => EmbyFileVersion.read(
+        await _client.itemsApi.getItem(item.id, fields: 'MediaSources,DateModified'),
+        phonePlan?.mediaSourceId ?? sourceId,
+      );
+      phonePlan?.readVersion = readVersion;
       // EmbyView: a process may die between validated file persistence and
       // publishing completion. Reuse that fully validated file rather than
       // redownloading after the part directory was already cleared.
@@ -3062,10 +3081,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       final previous = job?.previous;
       final oldPath = previous?.localFilePath;
       final raw = previous == null ? null : _offlineRepo.rowToRawData(previous);
-      final retained = foreground != null && phonePlan == null && oldPath != null &&
+      final retained = ownedOriginal && phonePlan == null && oldPath != null &&
               raw?[evSegmentedDownloadKey] != true &&
-              raw?[evDownloadMediaSourceKey] == _primaryMediaSourceId(fullItem)
-          ? phoneCheckpoint(File('$oldPath.partial'), expectedSize: estimatedSize)?.bytes ?? 0
+              raw?[evDownloadMediaSourceKey] == sourceId
+          ? phoneCheckpoint(File('$oldPath.partial'), expectedSize: estimatedSize, version: version)?.bytes ?? 0
           : 0;
       final headroom = transferHook == null ? null : await _headroom(retained);
       if (preparationCancelled()) return;
@@ -3102,10 +3121,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         // Staging and destination share the root's volume, so one check
         // covers both. An unknown size still requires the headroom.
         // EmbyView: assembly needs a second media-sized file temporarily.
-        final checkpointBytes = previousPhone?.localFilePath == null
+        final checkpointBytes = previousPhone?.localFilePath == null || !phonePlan!.canAdopt(previousPhone!.localFilePath!)
             ? 0
             : await SegmentedTransfer.committedBytes(
-                previousPhone!.localFilePath!,
+                previousPhone.localFilePath!,
               );
         final physicalNeeded = phoneAlreadyAssembled
             ? (phonePlan?.subtitles.sizeBytes ?? 0)
@@ -3162,7 +3181,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
             await SegmentedTransfer.adoptCommitted(previousPhone!.localFilePath!, savePath!,
                 total: phonePlan!.total, mediaSourceId: phonePlan.mediaSourceId,
                 partBytes: phonePlan.segmentedTransfer.partBytes,
-                validated: phoneAlreadyAssembled);
+                validated: phoneAlreadyAssembled, proof: phonePlan.proof);
             await _offlineRepo.setLocalFilePath(item.id, savePath!, fileSize: phoneAlreadyAssembled ? phonePlan!.total : 0);
             return true;
           });
@@ -3177,7 +3196,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         if (retained > 0 && oldPath != null) {
           await _phoneRepo!.mutateJob(() async {
             if (cancelToken.isCancelled) return;
-            adoptPhonePartial(oldPath, savePath!, expectedSize: estimatedSize);
+            adoptPhonePartial(oldPath, savePath!, expectedSize: estimatedSize, version: version);
             await _offlineRepo.setLocalFilePath(item.id, savePath, fileSize: 0);
           });
         }
@@ -3247,8 +3266,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
                   : {
                       ...?phonePlan?.metadata(metadata),
                       if (phonePlan == null) ...metadata,
-                      if (phonePlan == null && (mediaSourceId != null || foreground != null))
-                        evDownloadMediaSourceKey: mediaSourceId ?? _primaryMediaSourceId(fullItem),
+                      if (phonePlan == null && (ownedOriginal || mediaSourceId != null))
+                        evDownloadMediaSourceKey: sourceId,
                       'EmbyViewDownloadQueued': true,
                       if (phoneWifiRequired.contains(item.id))
                         'EmbyViewDownloadWifi': true,
@@ -3260,7 +3279,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           downloadStatus: const Value(1),
           qualityPreset: Value(quality.name),
           // EmbyView: checkpoint path for interrupted transfers.
-          localFilePath: Value(phonePlan == null && foreground == null ? null : savePath),
+          localFilePath: Value(phonePlan == null && !ownedOriginal ? null : savePath),
           fileSizeBytes: phoneAlreadyAssembled
               ? Value(phonePlan!.total)
               : const Value.absent(),
@@ -3430,10 +3449,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         notifyListeners();
       }
 
-      // Android phone originals need durable offsets across job generations.
+      // Phone and Mac originals need durable offsets across job generations.
       // The native whole-file worker owns an opaque temporary file until pause.
       // Use the existing If-Range engine for these; segments still use native tasks.
-      var usePluginEngine = foreground == null && _pluginEngineFor(
+      var usePluginEngine = !ownedOriginal && _pluginEngineFor(
         transferQuality,
         destinationOnRemovableStorage: destinationOnRemovableStorage,
       );
@@ -3489,6 +3508,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           return _legacyEngine.downloadResumable(downloadUrl, savePath!,
             options: Options(headers: headers, method: 'GET'),
             cancelToken: cancelToken, onReceiveProgress: onReceiveProgress,
+            readVersion: !quality.isTranscoded ? readVersion : null,
             pauseEvents: transferHook.pauseEventsFor(item.id),
             isPaused: () => transferHook.isTransferPaused(item.id),
             waitUntilResumed: () => transferHook.waitForNetwork(item.id, cancelToken),

@@ -6,11 +6,13 @@ import 'package:flutter/foundation.dart';
 import 'package:playback_core/playback_core.dart' show StreamResolutionResult;
 
 import '../../data/models/aggregated_item.dart';
+import '../../data/services/legacy_download_engine.dart';
 import '../contracts/common.dart';
 import '../subtitles/store/subtitle_media.dart';
 import '../subtitles/subtitle_service.dart';
 import 'download_source.dart';
 import 'download_subtitles.dart';
+import 'emby_file_version.dart';
 import 'segmented_transfer.dart';
 
 const evSegmentedDownloadKey = 'EmbyViewSegmentedDownload';
@@ -138,12 +140,13 @@ class PhoneTransferHook {
     }
 
     // The initial size probe happens before segment retries are available.
-    int total;
+    final version = EmbyFileVersion.read(item.rawData, address.mediaSourceId);
+    SegmentProof probe;
     try {
-      total = await SegmentedTransfer.probeSize(address);
+      probe = await SegmentedTransfer.probe(address, version);
     } on EmbyViewFailure catch (error) {
       if (error.httpStatus != 403) rethrow;
-      total = await SegmentedTransfer.probeSize(await renew());
+      probe = await SegmentedTransfer.probe(await renew(), version);
     }
     final bundle = await DownloadSubtitleBundle.optionalNas(() async {
       final subtitleItem = await subtitles.library.item(
@@ -166,7 +169,8 @@ class PhoneTransferHook {
     return PhoneTransferPlan(
       itemId: item.id,
       mediaSourceId: address.mediaSourceId,
-      total: total,
+      total: probe.total,
+      probe: probe,
       segmentedTransfer: segmentedTransfer ?? SegmentedTransfer(),
       container: _container(
         address.container ??
@@ -196,6 +200,7 @@ class PhoneTransferPlan {
     required this.itemId,
     required this.mediaSourceId,
     required this.total,
+    this.probe,
     required this.segmentedTransfer,
     required this.container,
     required this.subtitles,
@@ -210,7 +215,17 @@ class PhoneTransferPlan {
   });
   final String itemId;
   final String mediaSourceId;
-  final int total;
+  int total;
+  SegmentProof? probe;
+  ReadEmbyVersion? readVersion;
+  SegmentProof? get proof => readVersion == null ? null : probe;
+
+  bool canAdopt(String path) => SegmentedTransfer.compatible(
+    path,
+    proof,
+    mediaSourceId,
+    segmentedTransfer.partBytes,
+  );
   final SegmentedTransfer segmentedTransfer;
   final String container;
   final DownloadSubtitleBundle subtitles;
@@ -239,30 +254,90 @@ class PhoneTransferPlan {
     SegmentProgress onProgress, {
     PublishDownloadFile? publish,
   }) async {
-    await segmentedTransfer.transfer(
-      destination: File(path),
-      total: total,
-      mediaSourceId: mediaSourceId,
-      freshAddress: fresh,
-      cancelToken: cancelToken,
-      wifiOnly: wifiOnly(),
-      wifiRequired: wifiOnly,
-      onProgress: onProgress,
-      publish: publish,
-      pauseEvents: pauseEvents,
-      isPaused: isPaused,
-      foregroundBlocked: foregroundBlocked,
-      waitUntilResumed: () => Future.any([
+    // Each attempt owns a private directory. Only previously checked, complete
+    // parts can cross attempts. Never resume the plugin's opaque temp file.
+    var reset = false;
+    while (true) {
+      await Future.any([
         waitUntilResumed(),
         cancelToken.whenCancel.then<void>((e) => throw e),
-      ]),
-      waitUntilAssemblyAllowed: () => Future.any([
-        (waitUntilAssemblyAllowed ?? waitUntilResumed)(),
-        cancelToken.whenCancel.then<void>((e) => throw e),
-      ]),
-      refreshNetworkPolicy: refreshNetworkPolicy,
-    );
-    return Response(requestOptions: RequestOptions(path: ''), statusCode: 200);
+      ]);
+      if (cancelToken.isCancelled) throw cancelToken.cancelError!;
+      // A source which initially ignored Range may now support resuming
+      // its whole-file draft. The fresh probe validated its actual length.
+      if (proof?.ranges == false || File('$path.partial').existsSync()) {
+        final address = await fresh();
+        return LegacyDownloadEngine().downloadResumable(
+          address.streamUrl,
+          path,
+          options: Options(headers: address.requestHeaders),
+          cancelToken: cancelToken,
+          expectedBytes: total,
+          readVersion: readVersion,
+          refreshRequest: () async {
+            final next = await fresh();
+            return (url: next.streamUrl, headers: next.requestHeaders);
+          },
+          pauseEvents: pauseEvents,
+          isPaused: isPaused,
+          waitUntilResumed: waitUntilResumed,
+          refreshNetworkPolicy: refreshNetworkPolicy,
+          onReceiveProgress: (got, size) => onProgress(got, size),
+        );
+      }
+      try {
+        await segmentedTransfer.transfer(
+          destination: File(path),
+          total: total,
+          mediaSourceId: mediaSourceId,
+          proof: proof,
+          freshAddress: fresh,
+          verifyResume: proof == null
+              ? null
+              : (address) async {
+                  final current = await SegmentedTransfer.probe(
+                    address,
+                    await readVersion!(),
+                  );
+                  if (!current.accepts({'size': total, ...proof!.fields})) {
+                    throw const RestartSegments();
+                  }
+                },
+          cancelToken: cancelToken,
+          wifiOnly: wifiOnly(),
+          wifiRequired: wifiOnly,
+          onProgress: onProgress,
+          publish: publish,
+          pauseEvents: pauseEvents,
+          isPaused: isPaused,
+          foregroundBlocked: foregroundBlocked,
+          waitUntilResumed: () => Future.any([
+            waitUntilResumed(),
+            cancelToken.whenCancel.then<void>((e) => throw e),
+          ]),
+          waitUntilAssemblyAllowed: () => Future.any([
+            (waitUntilAssemblyAllowed ?? waitUntilResumed)(),
+            cancelToken.whenCancel.then<void>((e) => throw e),
+          ]),
+          refreshNetworkPolicy: refreshNetworkPolicy,
+        );
+        return Response(
+          requestOptions: RequestOptions(path: ''),
+          statusCode: 200,
+        );
+      } on RestartSegments {
+        if (reset || cancelToken.isCancelled) rethrow;
+        reset = true;
+        await SegmentedTransfer.discard(path);
+        await waitUntilResumed();
+        probe = await SegmentedTransfer.probe(
+          await fresh(),
+          await readVersion!(),
+        );
+        total = probe!.total;
+        onProgress(0, total);
+      }
+    }
   }
 
   Future<void> copySubtitles(
