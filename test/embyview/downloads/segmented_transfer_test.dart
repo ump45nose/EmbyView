@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/downloads/segmented_transfer.dart';
 import 'package:playback_core/playback_core.dart';
 
@@ -97,6 +98,55 @@ void main() {
       await SegmentedTransfer.discard(file.path);
     },
   );
+  test(
+    'a refreshed address or a restart cannot change a checkpoint version',
+    () async {
+      final dir = await Directory.current.createTemp('.segment-version-');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/video');
+      final ranges = <int>[];
+      var resolutions = 0;
+      final transfer = SegmentedTransfer(
+        partBytes: 4,
+        downloadPart: (_, path, start, end, total, token, wifi, report) async {
+          ranges.add(start);
+          if (ranges.length == 2) throw StateError('HTTP 403');
+          await path.writeAsBytes([for (var i = start; i <= end; i++) i]);
+        },
+      );
+      Future<void> run(String version) => transfer.transfer(
+        destination: file,
+        total: 8,
+        mediaSourceId: version,
+        freshAddress: () async => ++resolutions == 3
+            ? const StreamResolutionResult(
+                streamUrl: 'https://download.115.com/other',
+                mediaSourceId: 'other',
+                playMethod: StreamPlayMethod.directPlay,
+              )
+            : address,
+        cancelToken: CancelToken(),
+        wifiOnly: false,
+        onProgress: (_, _, {bytesPerSecond}) {},
+      );
+      final wrongVersion = throwsA(
+        isA<EmbyViewFailure>().having(
+          (e) => e.reason,
+          'reason',
+          contains('版本'),
+        ),
+      );
+      await expectLater(run('source'), wrongVersion);
+      await expectLater(run('other'), wrongVersion);
+      expect(await file.exists(), isFalse);
+      expect(ranges, [0, 4]);
+      expect(resolutions, 3);
+      await run('source');
+      expect(ranges, [0, 4, 4]);
+      expect(await file.readAsBytes(), List.generate(8, (i) => i));
+    },
+  );
+
   test('deleted old native attempt can finish late without corrupting new download', () async {
     final dir = await Directory.current.createTemp('.segment-isolation-');
     addTearDown(() => dir.delete(recursive: true));

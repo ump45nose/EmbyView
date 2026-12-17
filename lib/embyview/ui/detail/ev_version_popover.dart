@@ -85,11 +85,13 @@ class _EvVersionButtonState extends State<EvVersionButton> {
           children: [
             EvIcon(EvIcons.list, size: s.rem(1.15), color: fgColor),
             SizedBox(width: s.rem(0.5)),
-            Text(
-              valueLabel,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: t.bodyStyle(s.font(1.0), fontWeight: FontWeight.w600, color: fgColor),
+            Flexible(
+              child: Text(
+                valueLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.bodyStyle(s.font(1.0), fontWeight: FontWeight.w600, color: fgColor),
+              ),
             ),
             SizedBox(width: s.rem(0.45)),
             EvIcon(
@@ -246,7 +248,7 @@ class EvVersionPopover extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             for (final v in versions)
-                              _EvVersionRow(
+                              EvVersionRow(
                                 key: Key('ev_version_row_${v.id}'),
                                 version: v,
                                 selected: v.id == activeVersion.id,
@@ -302,8 +304,8 @@ class EvVersionPopover extends StatelessWidget {
   }
 }
 
-class _EvVersionRow extends StatefulWidget {
-  const _EvVersionRow({
+class EvVersionRow extends StatefulWidget {
+  const EvVersionRow({
     super.key,
     required this.version,
     required this.selected,
@@ -319,10 +321,10 @@ class _EvVersionRow extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_EvVersionRow> createState() => _EvVersionRowState();
+  State<EvVersionRow> createState() => _EvVersionRowState();
 }
 
-class _EvVersionRowState extends State<_EvVersionRow> {
+class _EvVersionRowState extends State<EvVersionRow> {
   bool _hovered = false, _focused = false;
   bool get _hi => _hovered || _focused;
 
@@ -362,7 +364,7 @@ class _EvVersionRowState extends State<_EvVersionRow> {
     final metaParts = <String>[
       if (v.formattedSizeGb.isNotEmpty) v.formattedSizeGb,
       if (v.formattedBitrateMbps.isNotEmpty) v.formattedBitrateMbps,
-      v.origin == MediaOrigin.direct115 ? '云盘直连' : '本地片库',
+      v.origin == MediaOrigin.direct115 ? '115 云盘直连' : '本地片库',
     ];
     final showWarn = widget.warnHighBitrate && v.isHighBitrate;
 

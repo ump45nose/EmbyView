@@ -35,6 +35,9 @@ class EvPlayerQuickPopover extends StatefulWidget {
     this.onOpenAudioSync,
     this.onOpenVideoPanel,
     this.onToggleStats,
+    this.versions = const [],
+    this.activeVersionId,
+    this.onSelectVersion,
     this.onOpenVocab,
     this.onOpenLearningSettings,
     this.onExitLearning,
@@ -60,6 +63,9 @@ class EvPlayerQuickPopover extends StatefulWidget {
   final VoidCallback? onOpenAudioSync;
   final VoidCallback? onOpenVideoPanel;
   final VoidCallback? onToggleStats;
+  final List<MediaVersion> versions;
+  final String? activeVersionId;
+  final ValueChanged<MediaVersion>? onSelectVersion;
   final VoidCallback? onOpenVocab;
   final VoidCallback? onOpenLearningSettings;
   final VoidCallback? onExitLearning;
@@ -251,7 +257,7 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
     final Widget body = switch (kind) {
       EvPlayerPopoverKind.subs => _buildSubs(t, s, pal, maxH),
       EvPlayerPopoverKind.audio => _buildAudio(t, s, pal, maxH),
-      EvPlayerPopoverKind.speed => _buildSpeed(t, s, pal),
+      EvPlayerPopoverKind.speed => _buildSpeed(t, s, pal, maxH),
       EvPlayerPopoverKind.learn => _buildLearn(t, s, pal),
     };
 
@@ -666,8 +672,9 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
     );
   }
 
-  Widget _buildSpeed(EvTheme t, EvScale s, EvPanelPalette pal) {
+  Widget _buildSpeed(EvTheme t, EvScale s, EvPanelPalette pal, double maxH) {
     final cur = widget.snapshot.playbackSpeed;
+    final versions = widget.versions;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -694,6 +701,35 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
             ],
           ),
         ),
+        if (versions.length > 1) ...[
+          _sep(s, pal),
+          _header(t, s, pal, '版本'),
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: math.max(s.rem(6), maxH - s.rem(14)),
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final v in versions)
+                    _PopOption(
+                      key: Key('ev_pop_version_${v.id}'),
+                      checked: v.id == widget.activeVersionId,
+                      title: v.name,
+                      subtitle: playerVersionSubtitle(v),
+                      tag: playerVersionOriginLabel(v),
+                      onTap: () {
+                        widget.onClose();
+                        widget.onSelectVersion?.call(v);
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
         if (widget.onOpenVideoPanel != null || widget.onToggleStats != null) ...[
           _sep(s, pal),
           if (widget.onOpenVideoPanel != null)

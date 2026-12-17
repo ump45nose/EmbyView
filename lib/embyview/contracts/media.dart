@@ -1254,6 +1254,17 @@ abstract interface class EmbyViewData {
   Future<void> rememberMediaVersion(String itemId, MediaVersion version);
 }
 
+/// The source list for a single item, without loading its detail page.
+typedef MediaVersionOptions = ({
+  List<MediaVersion> versions,
+  String? rememberedVersionId,
+  VersionTasteProfile? lastVersionTaste,
+});
+
+abstract interface class MediaVersionSource {
+  Future<MediaVersionOptions> versionOptions(String itemId);
+}
+
 /// Neighbours in the server's episode order, independent of watched state.
 /// A successful null next means this episode is the last available episode.
 class AdjacentEpisodes {

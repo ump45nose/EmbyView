@@ -10,6 +10,7 @@ import '../../logic/home/home_logic.dart';
 import '../../logic/player/mobile_network_playback.dart';
 import '../../logic/search/search_logic.dart';
 import '../../logic/shell/nav_logic.dart';
+import '../detail/ev_version_picker.dart';
 import '../icons/ev_icons.dart';
 import '../login/ev_login_models.dart';
 import '../shell/ev_menu_channel.dart';
@@ -165,6 +166,7 @@ class EvPhoneHost extends StatefulWidget {
 }
 
 class _EvPhoneHostState extends State<EvPhoneHost> {
+  final _versions = EvVersionPicker();
   final HomeCache _homeCache = HomeCache();
   HomeLogic? _bootstrapHomeLogic;
   NavLogic? _navLogic;
@@ -843,6 +845,11 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
         isCellular: network == PhoneNetworkKind.cellular,
         policy: policy,
       );
+      if (network != PhoneNetworkKind.offline && decision != MobileNetworkPlaybackDecision.block) {
+        final selected = await _versions.choose(context, widget.services, target);
+        if (!mounted || selected == null) return;
+        target = selected;
+      }
       switch (decision) {
         case MobileNetworkPlaybackDecision.block:
           _showNotice(

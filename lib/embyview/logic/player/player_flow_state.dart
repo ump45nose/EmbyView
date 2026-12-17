@@ -134,6 +134,7 @@ final class PlayerFlowState {
       playback.nextEpisode != null ||
       seasons.isNotEmpty;
   bool get hasPeople => people.isNotEmpty;
+  bool get isOffline => connectionState == ConnectionState.disconnected;
   bool get creditsActive =>
       playback.phase != PlaybackPhase.failed &&
       playback.creditsPrompt == CreditsPromptState.countingDown &&

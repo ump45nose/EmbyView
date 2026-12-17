@@ -3,8 +3,10 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:playback_core/playback_core.dart' show StreamResolutionResult;
 
 import '../../data/models/aggregated_item.dart';
+import '../contracts/common.dart';
 import '../subtitles/store/subtitle_media.dart';
 import '../subtitles/subtitle_service.dart';
 import 'download_source.dart';
@@ -107,7 +109,25 @@ class PhoneTransferHook {
       mediaSourceId: sourceId,
     );
     if (address == null) return null;
-    final total = await SegmentedTransfer.probeSize(address);
+    Future<StreamResolutionResult> renew() async {
+      final next = await resolver.resolve(
+        item.rawData,
+        mediaSourceId: address.mediaSourceId,
+      );
+      if (next == null || next.mediaSourceId != address.mediaSourceId) {
+        throw const EmbyViewFailure('未取得所选版本的 115 直连地址。', retryable: true);
+      }
+      return next;
+    }
+
+    // The initial size probe happens before segment retries are available.
+    int total;
+    try {
+      total = await SegmentedTransfer.probeSize(address);
+    } on EmbyViewFailure catch (error) {
+      if (error.httpStatus != 403) rethrow;
+      total = await SegmentedTransfer.probeSize(await renew());
+    }
     final bundle = await DownloadSubtitleBundle.optionalNas(() async {
       final subtitleItem = await subtitles.library.item(
         item.id,
@@ -143,14 +163,7 @@ class PhoneTransferHook {
           : item.type == 'Movie'
           ? 'movie'
           : 'series',
-      fresh: () async {
-        final next = await resolver.resolve(
-          item.rawData,
-          mediaSourceId: address.mediaSourceId,
-        );
-        if (next == null) throw StateError('115 address unavailable');
-        return next;
-      },
+      fresh: renew,
       pauseEvents: _pauseEvents.stream.where((id) => id == item.id).map((_) {}),
       isPaused: () => isPaused(item.id) || _wifiBlocked.containsKey(item.id),
       waitUntilResumed: () async {

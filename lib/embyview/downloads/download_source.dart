@@ -49,6 +49,15 @@ class PhoneDownloadSourceResolver {
   }) async {
     if (_closed) throw const EmbyViewFailure('下载账号已切换。');
     try {
+      final sources = (item['MediaSources'] as List? ?? const [])
+          .whereType<Map>();
+      Map? sourceFor(String id) =>
+          sources.where((s) => s['Id']?.toString() == id).firstOrNull;
+      if (mediaSourceId != null &&
+          sources.isNotEmpty &&
+          sourceFor(mediaSourceId) == null) {
+        throw const EmbyViewFailure('所选下载版本已不存在。');
+      }
       final result = await _resolver.resolve(
         item,
         mediaSourceId: mediaSourceId,
@@ -67,14 +76,21 @@ class PhoneDownloadSourceResolver {
           (uri.scheme != 'http' && uri.scheme != 'https')) {
         throw const EmbyViewFailure('此片源不能下载原画。');
       }
+      // Path belongs to the title's primary version. The chosen source can
+      // instead be a file on Emby, or a remote original on a local title.
+      final source = sourceFor(result.mediaSourceId);
+      final remote = _isRemote(source);
       if (PlaybackRedirectCache.sameOrigin(uri, Uri.parse(_serverUrl()))) {
-        // Never silently route a known strm object through Emby's large-file
-        // proxy when a gateway fails to offer the direct original address.
-        if ((item['Path'] as String?)?.toLowerCase().endsWith('.strm') ==
-            true) {
+        if (remote ?? _isStrm(item['Path'])) {
           throw const EmbyViewFailure('未取得 115 原画直连地址。', retryable: true);
         }
+        if (mediaSourceId != null && source == null) {
+          throw const EmbyViewFailure('无法确认所选下载版本，请刷新后重试。');
+        }
         return null;
+      }
+      if (remote == false) {
+        throw const EmbyViewFailure('未取得所选本地版本的 Emby 原文件。');
       }
       if (!is115MediaHost(uri.host)) {
         throw const EmbyViewFailure('未取得 115 原画直连地址。', retryable: true);
@@ -90,6 +106,24 @@ class PhoneDownloadSourceResolver {
         httpStatus: extractPlaybackHttpStatus(error),
       );
     }
+  }
+
+  static bool _isStrm(Object? path) =>
+      path?.toString().toLowerCase().endsWith('.strm') == true;
+
+  static bool? _isRemote(Map? source) {
+    final protocol = source?['Protocol']?.toString().toLowerCase();
+    final path = source?['Path']?.toString().toLowerCase() ?? '';
+    if (protocol == 'http' ||
+        protocol == 'https' ||
+        path.startsWith('http://') ||
+        path.startsWith('https://') ||
+        _isStrm(path) ||
+        source?['IsRemote'] == true) {
+      return true;
+    }
+    if (protocol == 'file' || path.isNotEmpty) return false;
+    return null;
   }
 
   void dispose() {

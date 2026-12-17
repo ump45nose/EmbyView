@@ -453,6 +453,13 @@ void main() {
       expect(target.queueItemIds, ['root', 'next']);
       expect(target.startAt, position);
       expect(target.preferredSubtitleStreamIndex, 3);
+
+      // The player switches back to the low version while the page remains mounted.
+      events.emit(target);
+      await _settle();
+      expect(logic.primaryTarget().mediaSourceId, low.id);
+      expect(logic.state.quality?.resolution, low.resolution);
+      expect(logic.primaryTarget().preferredSubtitleStreamIndex, 3);
     },
   );
 

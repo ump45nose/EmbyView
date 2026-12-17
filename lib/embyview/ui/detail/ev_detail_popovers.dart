@@ -354,6 +354,7 @@ class EvEpisodeInfoPopover extends StatelessWidget {
     required this.anchorRect,
     this.playedBusy = false,
     required this.onPlay,
+    this.onDownload,
     required this.onTogglePlayed,
     this.onOpenSubtitlePicker,
     required this.onDismiss,
@@ -366,6 +367,7 @@ class EvEpisodeInfoPopover extends StatelessWidget {
   final Rect anchorRect;
   final bool playedBusy;
   final VoidCallback onPlay;
+  final VoidCallback? onDownload;
   final VoidCallback onTogglePlayed;
   final void Function(Rect anchorRect)? onOpenSubtitlePicker;
   final VoidCallback onDismiss;
@@ -523,6 +525,15 @@ class EvEpisodeInfoPopover extends StatelessWidget {
                                       small: true,
                                       onPressed: playedBusy ? null : onTogglePlayed,
                                     ),
+                                    if (onDownload != null)
+                                      EvButton.ghost(
+                                        key: const Key('ev_detail_epinfo_download'),
+                                        icon: EvIcons.download,
+                                        round: true,
+                                        small: true,
+                                        tooltip: '下载本集',
+                                        onPressed: onDownload,
+                                      ),
                                     if (onOpenSubtitlePicker != null)
                                       Builder(
                                         builder: (btnCtx) => EvButton.ghost(

@@ -8,6 +8,7 @@ import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/shared/playback_rules.dart';
 import 'package:moonfin/embyview/ui/components/components.dart';
 import 'package:moonfin/embyview/ui/detail/ev_theme_capsule.dart';
+import 'package:moonfin/embyview/ui/detail/ev_version_picker.dart';
 import 'package:moonfin/embyview/ui/downloads/ev_downloads_port.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
@@ -67,6 +68,7 @@ class EvHero extends StatefulWidget {
 }
 
 class _EvHeroState extends State<EvHero> {
+  final _versions = EvVersionPicker();
   String? _failedLogoKey;
   String? _initialStaggerCardId;
   bool _staggerConsumed = false;
@@ -548,7 +550,7 @@ class _EvHeroState extends State<EvHero> {
         onInfo: () => _handleDetail(rec),
         onToggleFavorite: (next) => widget.onToggleFavorite?.call(rec, next),
         onStartDownload: dlPort != null && canDirectDownload
-            ? () => unawaited(dlPort.download(dlTarget))
+            ? () => unawaited(_versions.download(context, scope?.services, dlTarget, dlPort.download))
             : (widget.onDownload != null ? () => widget.onDownload!(rec) : null),
         onDownloadingTap: scope?.shell.onOpenDownloads,
         onConfirmDeleteDownload: dlPort != null

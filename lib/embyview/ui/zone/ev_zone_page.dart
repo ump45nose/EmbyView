@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/zone/zone_logic.dart';
+import 'package:moonfin/embyview/ui/detail/ev_version_picker.dart';
 import 'package:moonfin/embyview/ui/home/ev_hero.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/zone/ev_zone_all_section.dart';
@@ -27,6 +28,7 @@ class EvZonePage extends StatefulWidget {
 }
 
 class _EvZonePageState extends State<EvZonePage> {
+  final _versions = EvVersionPicker();
   final ScrollController _scrollController = ScrollController();
   final ValueNotifier<MediaCard?> _previewCard = ValueNotifier<MediaCard?>(null);
   final FocusNode _heroFocusHost = FocusNode(
@@ -564,8 +566,11 @@ class _EvZonePageState extends State<EvZonePage> {
     return true;
   }
 
-  void _play(PlayTarget target, CardArtwork art, {Rect? origin}) =>
-      unawaited(EvPlayer.open(context, target, origin: origin, art: art));
+  Future<void> _play(PlayTarget target, CardArtwork art, {Rect? origin}) async {
+    final selected = await _versions.choose(context, _scope?.services, target);
+    if (!mounted || selected == null) return;
+    await EvPlayer.open(context, selected, origin: origin, art: art);
+  }
 
   @override
   void dispose() {

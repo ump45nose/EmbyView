@@ -7,6 +7,7 @@ import '../../../contracts/learning.dart';
 import '../../../contracts/media.dart';
 import '../../../contracts/subtitles.dart';
 import '../../icons/ev_icons.dart';
+import '../../player/controls/ev_player_format.dart';
 import '../../theme/ev_motion.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
@@ -897,16 +898,58 @@ class PhonePlayerSpeedPopup extends StatelessWidget {
                   ),
                 ),
               ),
-              for (final v in versions)
-                _TrackRowWidget(
-                  key: Key('phone_version_${v.id}'),
-                  selected: v.id == selectedVersionId,
-                  title: v.name,
-                  meta: v.audioLabel,
-                  onTap: () => onSelectVersion?.call(v),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: math.max(120.0, size.height * 0.35),
                 ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final v in versions)
+                        _TrackRowWidget(
+                          key: Key('phone_version_${v.id}'),
+                          selected: v.id == selectedVersionId,
+                          title: v.name,
+                          meta: playerVersionSubtitle(v),
+                          trailing: _VersionOriginBadge(
+                            label: playerVersionOriginLabel(v),
+                          ),
+                          onTap: () => onSelectVersion?.call(v),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _VersionOriginBadge extends StatelessWidget {
+  const _VersionOriginBadge({required this.label});
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: const Color.fromRGBO(255, 255, 255, 0.08),
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: const Color.fromRGBO(255, 255, 255, 0.16)),
+      ),
+      child: Text(
+        label,
+        style: theme.bodyStyle(
+          12,
+          fontWeight: FontWeight.w500,
+          color: const Color.fromRGBO(235, 235, 245, 0.80),
         ),
       ),
     );

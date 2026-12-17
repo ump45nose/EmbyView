@@ -2137,6 +2137,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       unawaited(_flow.loadEpisodes());
     } else if (nextPanel == _PhonePanelKind.people) {
       unawaited(_flow.loadCast());
+    } else if (nextPanel == _PhonePanelKind.speed) {
+      if (!_isOffline) unawaited(_flow.loadDetail());
     } else if (nextPanel == _PhonePanelKind.learningPanel) {
       unawaited(_learning.loadVocab());
     }
@@ -2765,12 +2767,10 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
         !_mobileGateOpen;
 
     final detail = flowState.detail;
-    final versions = detail?.versions ?? const <MediaVersion>[];
-    final resolvedVersionId = detail != null
-        ? (_flow.resolveVersion(detail)?.id ??
-            flowState.rememberedVersionId ??
-            _snap.mediaSourceId)
-        : (flowState.rememberedVersionId ?? _snap.mediaSourceId);
+    final versions = _isOffline
+        ? const <MediaVersion>[]
+        : (detail?.versions ?? const <MediaVersion>[]);
+    final resolvedVersionId = _flow.activeVersionId(detail: detail);
 
     final controlsWanted = _controlsVisible &&
         !_locked &&
@@ -3192,26 +3192,13 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                       },
                       onSelectVersion: (v) {
                         setState(() => _panel = _PhonePanelKind.none);
+                        if (_isOffline) return;
+                        if (v.id == resolvedVersionId) {
+                          _scheduleAutoHideIfNeeded();
+                          return;
+                        }
                         if (!_ensureMobilePlaybackPermitted()) return;
-                        unawaited(_flow.rememberVersion(v));
-                        final next = PlayerFlowLogic.resumeTarget(
-                          _snap.target,
-                          mediaSourceId: v.id,
-                        );
-                        if (_permit.allowedOnceForSession) {
-                          PhoneMobilePlaybackPermit.armPendingLaunchGrant(
-                            next.itemId,
-                            now: _now(),
-                          );
-                        }
-                        final replaced = EvPlayer.replaceActiveTarget(
-                          context,
-                          widget.session,
-                          next,
-                        );
-                        if (!replaced) {
-                          Navigator.maybeOf(context)?.pop<PlayTarget>(next);
-                        }
+                        unawaited(_flow.switchVersion(v));
                       },
                     )
                   else if (_panel == _PhonePanelKind.episodes)
