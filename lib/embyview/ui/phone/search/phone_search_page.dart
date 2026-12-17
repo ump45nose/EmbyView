@@ -159,7 +159,7 @@ class PhoneSearchPage extends StatefulWidget {
 }
 
 class _PhoneSearchPageState extends State<PhoneSearchPage> {
-  final ValueNotifier<double> _scrollOffsetNotifier = ValueNotifier<double>(0);
+  final PhoneScrollOffsetTracker _scrollOffset = PhoneScrollOffsetTracker();
 
   bool _isShowingResults(PhoneSearchState s) =>
       s.hasQuery &&
@@ -184,24 +184,14 @@ class _PhoneSearchPageState extends State<PhoneSearchPage> {
       _isShowingResults(widget.state),
     );
     if (oldMode != newMode) {
-      _scrollOffsetNotifier.value = 0;
+      _scrollOffset.reset();
     }
   }
 
   @override
   void dispose() {
-    _scrollOffsetNotifier.dispose();
+    _scrollOffset.dispose();
     super.dispose();
-  }
-
-  bool _onScrollNotification(ScrollNotification n) {
-    if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
-      final next = n.metrics.pixels < 0 ? 0.0 : n.metrics.pixels;
-      if ((next - _scrollOffsetNotifier.value).abs() > 0.5) {
-        _scrollOffsetNotifier.value = next;
-      }
-    }
-    return false;
   }
 
   @override
@@ -230,8 +220,9 @@ class _PhoneSearchPageState extends State<PhoneSearchPage> {
           else if (state.showingEmpty)
             _SearchNoneBody(query: state.query.trim())
           else if (showResults)
-            NotificationListener<ScrollNotification>(
-              onNotification: _onScrollNotification,
+            PhoneScrollOffsetObserver(
+              key: const ValueKey('search_results_scroll'),
+              tracker: _scrollOffset,
               child: _SearchResultsBody(
                 state: state,
                 onTapPerson: widget.onTapPerson,
@@ -241,8 +232,9 @@ class _PhoneSearchPageState extends State<PhoneSearchPage> {
               ),
             )
           else
-            NotificationListener<ScrollNotification>(
-              onNotification: _onScrollNotification,
+            PhoneScrollOffsetObserver(
+              key: const ValueKey('search_default_scroll'),
+              tracker: _scrollOffset,
               child: _SearchDefaultBody(
                 state: state,
                 onTapRecent: widget.onTapRecent,
@@ -250,7 +242,7 @@ class _PhoneSearchPageState extends State<PhoneSearchPage> {
               ),
             ),
           PhoneTopBarBackdropShield(
-            scrollOffsetListenable: _scrollOffsetNotifier,
+            scrollOffsetListenable: _scrollOffset,
             rampStart: 4.0,
             rampDistance: 36.0,
             height: shieldHeight,

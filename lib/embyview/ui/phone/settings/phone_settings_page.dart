@@ -104,11 +104,11 @@ class PhoneSettingsPage extends StatefulWidget {
 }
 
 class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
-  final ValueNotifier<double> _scrollOffsetNotifier = ValueNotifier<double>(0);
+  final PhoneScrollOffsetTracker _scrollOffset = PhoneScrollOffsetTracker();
 
   @override
   void dispose() {
-    _scrollOffsetNotifier.dispose();
+    _scrollOffset.dispose();
     super.dispose();
   }
 
@@ -131,16 +131,8 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
           fit: StackFit.expand,
           children: [
             const PhoneAmbient(),
-            NotificationListener<ScrollNotification>(
-              onNotification: (n) {
-                if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
-                  final next = n.metrics.pixels < 0 ? 0.0 : n.metrics.pixels;
-                  if ((next - _scrollOffsetNotifier.value).abs() > 0.5) {
-                    _scrollOffsetNotifier.value = next;
-                  }
-                }
-                return false;
-              },
+            PhoneScrollOffsetObserver(
+              tracker: _scrollOffset,
               child: SingleChildScrollView(
               key: const Key('ev_phone_settings_scroll'),
               padding: EdgeInsets.fromLTRB(0, backTop + 60, 0, 72),
@@ -332,7 +324,7 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
               ),
             ),
             PhoneTopBarBackdropShield(
-              scrollOffsetListenable: _scrollOffsetNotifier,
+              scrollOffsetListenable: _scrollOffset,
               rampStart: 4.0,
               rampDistance: 36.0,
             ),
@@ -1099,11 +1091,11 @@ class _PhoneSectionScaffold extends StatefulWidget {
 }
 
 class _PhoneSectionScaffoldState extends State<_PhoneSectionScaffold> {
-  final ValueNotifier<double> _scrollOffsetNotifier = ValueNotifier<double>(0);
+  final PhoneScrollOffsetTracker _scrollOffset = PhoneScrollOffsetTracker();
 
   @override
   void dispose() {
-    _scrollOffsetNotifier.dispose();
+    _scrollOffset.dispose();
     super.dispose();
   }
 
@@ -1121,16 +1113,8 @@ class _PhoneSectionScaffoldState extends State<_PhoneSectionScaffold> {
           fit: StackFit.expand,
           children: [
             const PhoneAmbient(),
-            NotificationListener<ScrollNotification>(
-              onNotification: (n) {
-                if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
-                  final next = n.metrics.pixels < 0 ? 0.0 : n.metrics.pixels;
-                  if ((next - _scrollOffsetNotifier.value).abs() > 0.5) {
-                    _scrollOffsetNotifier.value = next;
-                  }
-                }
-                return false;
-              },
+            PhoneScrollOffsetObserver(
+              tracker: _scrollOffset,
               child: SingleChildScrollView(
                 padding: EdgeInsets.fromLTRB(0, backTop + 56, 0, 72 + bottomInset),
                 child: Column(
@@ -1151,7 +1135,7 @@ class _PhoneSectionScaffoldState extends State<_PhoneSectionScaffold> {
               ),
             ),
             PhoneTopBarBackdropShield(
-              scrollOffsetListenable: _scrollOffsetNotifier,
+              scrollOffsetListenable: _scrollOffset,
               rampStart: 4.0,
               rampDistance: 36.0,
             ),

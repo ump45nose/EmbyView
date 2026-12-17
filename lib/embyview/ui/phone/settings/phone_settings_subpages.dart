@@ -35,11 +35,11 @@ class _SettingsSubpageScaffold extends StatefulWidget {
 }
 
 class _SettingsSubpageScaffoldState extends State<_SettingsSubpageScaffold> {
-  final ValueNotifier<double> _scrollOffsetNotifier = ValueNotifier<double>(0);
+  final PhoneScrollOffsetTracker _scrollOffset = PhoneScrollOffsetTracker();
 
   @override
   void dispose() {
-    _scrollOffsetNotifier.dispose();
+    _scrollOffset.dispose();
     super.dispose();
   }
 
@@ -54,16 +54,8 @@ class _SettingsSubpageScaffoldState extends State<_SettingsSubpageScaffold> {
           fit: StackFit.expand,
           children: [
             const PhoneAmbient(),
-            NotificationListener<ScrollNotification>(
-              onNotification: (n) {
-                if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
-                  final next = n.metrics.pixels < 0 ? 0.0 : n.metrics.pixels;
-                  if ((next - _scrollOffsetNotifier.value).abs() > 0.5) {
-                    _scrollOffsetNotifier.value = next;
-                  }
-                }
-                return false;
-              },
+            PhoneScrollOffsetObserver(
+              tracker: _scrollOffset,
               child: SingleChildScrollView(
                 padding: EdgeInsets.only(bottom: 72 + bottomInset),
                 child: Column(
@@ -90,7 +82,7 @@ class _SettingsSubpageScaffoldState extends State<_SettingsSubpageScaffold> {
               ),
             ),
             PhoneTopBarBackdropShield(
-              scrollOffsetListenable: _scrollOffsetNotifier,
+              scrollOffsetListenable: _scrollOffset,
               rampStart: 4.0,
               rampDistance: 36.0,
             ),

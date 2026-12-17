@@ -188,11 +188,11 @@ class PhoneDownloadsPage extends StatefulWidget {
 }
 
 class _PhoneDownloadsPageState extends State<PhoneDownloadsPage> {
-  final ValueNotifier<double> _scrollOffsetNotifier = ValueNotifier<double>(0);
+  final PhoneScrollOffsetTracker _scrollOffset = PhoneScrollOffsetTracker();
 
   @override
   void dispose() {
-    _scrollOffsetNotifier.dispose();
+    _scrollOffset.dispose();
     super.dispose();
   }
 
@@ -254,16 +254,8 @@ class _PhoneDownloadsPageState extends State<PhoneDownloadsPage> {
               onGoLibrary: onGoLibrary,
             )
           else
-            NotificationListener<ScrollNotification>(
-              onNotification: (n) {
-                if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
-                  final next = n.metrics.pixels < 0 ? 0.0 : n.metrics.pixels;
-                  if ((next - _scrollOffsetNotifier.value).abs() > 0.5) {
-                    _scrollOffsetNotifier.value = next;
-                  }
-                }
-                return false;
-              },
+            PhoneScrollOffsetObserver(
+              tracker: _scrollOffset,
               child: SingleChildScrollView(
               padding: EdgeInsets.fromLTRB(
                 PhoneMetrics.pagePadding,
@@ -516,7 +508,7 @@ class _PhoneDownloadsPageState extends State<PhoneDownloadsPage> {
             ),
           if (!state.isEmpty)
             PhoneTopBarBackdropShield(
-              scrollOffsetListenable: _scrollOffsetNotifier,
+              scrollOffsetListenable: _scrollOffset,
               rampStart: 4.0,
               rampDistance: 36.0,
               height: topInset > 0 ? topInset + 24.0 : 44.0,
@@ -559,11 +551,11 @@ class PhoneDownloadedSeriesPage extends StatefulWidget {
 }
 
 class _PhoneDownloadedSeriesPageState extends State<PhoneDownloadedSeriesPage> {
-  final ValueNotifier<double> _scrollOffsetNotifier = ValueNotifier<double>(0);
+  final PhoneScrollOffsetTracker _scrollOffset = PhoneScrollOffsetTracker();
 
   @override
   void dispose() {
-    _scrollOffsetNotifier.dispose();
+    _scrollOffset.dispose();
     super.dispose();
   }
 
@@ -589,16 +581,8 @@ class _PhoneDownloadedSeriesPageState extends State<PhoneDownloadedSeriesPage> {
         fit: StackFit.expand,
         children: [
           const PhoneAmbient(),
-          NotificationListener<ScrollNotification>(
-            onNotification: (n) {
-              if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
-                final next = n.metrics.pixels < 0 ? 0.0 : n.metrics.pixels;
-                if ((next - _scrollOffsetNotifier.value).abs() > 0.5) {
-                  _scrollOffsetNotifier.value = next;
-                }
-              }
-              return false;
-            },
+          PhoneScrollOffsetObserver(
+            tracker: _scrollOffset,
             child: SingleChildScrollView(
             padding: const EdgeInsets.only(bottom: PhoneMetrics.tabBarClearance),
             child: Column(
@@ -681,7 +665,7 @@ class _PhoneDownloadedSeriesPageState extends State<PhoneDownloadedSeriesPage> {
           ),
           ),
           PhoneTopBarBackdropShield(
-            scrollOffsetListenable: _scrollOffsetNotifier,
+            scrollOffsetListenable: _scrollOffset,
             rampStart: 4.0,
             rampDistance: 36.0,
             height: topInset > 0 ? topInset + 24.0 : 44.0,

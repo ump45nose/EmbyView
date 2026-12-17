@@ -82,11 +82,11 @@ class PhoneAnkiSettingsPage extends StatefulWidget {
 }
 
 class _PhoneAnkiSettingsPageState extends State<PhoneAnkiSettingsPage> {
-  final ValueNotifier<double> _scrollOffsetNotifier = ValueNotifier<double>(0);
+  final PhoneScrollOffsetTracker _scrollOffset = PhoneScrollOffsetTracker();
 
   @override
   void dispose() {
-    _scrollOffsetNotifier.dispose();
+    _scrollOffset.dispose();
     super.dispose();
   }
 
@@ -115,16 +115,8 @@ class _PhoneAnkiSettingsPageState extends State<PhoneAnkiSettingsPage> {
           fit: StackFit.expand,
           children: [
             const PhoneAmbient(),
-            NotificationListener<ScrollNotification>(
-              onNotification: (n) {
-                if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
-                  final next = n.metrics.pixels < 0 ? 0.0 : n.metrics.pixels;
-                  if ((next - _scrollOffsetNotifier.value).abs() > 0.5) {
-                    _scrollOffsetNotifier.value = next;
-                  }
-                }
-                return false;
-              },
+            PhoneScrollOffsetObserver(
+              tracker: _scrollOffset,
               child: SingleChildScrollView(
             key: const Key('ev_phone_anki_scroll'),
             padding: const EdgeInsets.only(bottom: 72),
@@ -379,7 +371,7 @@ class _PhoneAnkiSettingsPageState extends State<PhoneAnkiSettingsPage> {
             ),
           ),
           PhoneTopBarBackdropShield(
-            scrollOffsetListenable: _scrollOffsetNotifier,
+            scrollOffsetListenable: _scrollOffset,
             rampStart: 4.0,
             rampDistance: 36.0,
           ),

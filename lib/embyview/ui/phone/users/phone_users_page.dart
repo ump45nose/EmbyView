@@ -106,12 +106,12 @@ class PhoneUsersPage extends StatefulWidget {
 }
 
 class _PhoneUsersPageState extends State<PhoneUsersPage> {
-  final ValueNotifier<double> _scrollOffsetNotifier = ValueNotifier<double>(0);
+  final PhoneScrollOffsetTracker _scrollOffset = PhoneScrollOffsetTracker();
   bool _obscurePassword = true;
 
   @override
   void dispose() {
-    _scrollOffsetNotifier.dispose();
+    _scrollOffset.dispose();
     super.dispose();
   }
 
@@ -149,16 +149,8 @@ class _PhoneUsersPageState extends State<PhoneUsersPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Expanded(
-                child: NotificationListener<ScrollNotification>(
-                  onNotification: (n) {
-                    if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
-                      final next = n.metrics.pixels < 0 ? 0.0 : n.metrics.pixels;
-                      if ((next - _scrollOffsetNotifier.value).abs() > 0.5) {
-                        _scrollOffsetNotifier.value = next;
-                      }
-                    }
-                    return false;
-                  },
+                child: PhoneScrollOffsetObserver(
+                  tracker: _scrollOffset,
                   child: SingleChildScrollView(
                     padding: EdgeInsets.only(top: 140 + safeTop, bottom: 24),
                   child: Column(
@@ -264,7 +256,7 @@ class _PhoneUsersPageState extends State<PhoneUsersPage> {
             ],
           ),
           PhoneTopBarBackdropShield(
-            scrollOffsetListenable: _scrollOffsetNotifier,
+            scrollOffsetListenable: _scrollOffset,
             rampStart: 4.0,
             rampDistance: 36.0,
             height: showTopBar
