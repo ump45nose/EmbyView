@@ -607,38 +607,14 @@ class DownloadsLogic extends ChangeNotifier
     );
   }
 
-  Future<void> _patch(
-    String id,
-    void Function(Map<String, dynamic>) patch, {
-    int? status,
-  }) async {
-    final row = await repository.getItem(id);
-    if (row == null) return;
-    final raw = repository.rowToRawData(row);
-    patch(raw);
-    await repository.upsertItem(
-      row
-          .toCompanion(false)
-          .copyWith(
-            metadataJson: Value(jsonEncode(raw)),
-            downloadStatus: status == null
-                ? const Value.absent()
-                : Value(status),
-            errorMessage: status == 0
-                ? const Value(null)
-                : const Value.absent(),
-          ),
-    );
-  }
-
   Future<void> pause(String id) async {
     await service.setPhonePaused(id, true);
-    await _patch(id, (raw) => raw[_pausedKey] = true);
+    await repository.patchQueue(id, (raw) => raw[_pausedKey] = true);
     await refresh();
   }
 
   Future<void> resume(String id) async {
-    await _patch(id, (raw) => raw.remove(_pausedKey));
+    await repository.patchQueue(id, (raw) => raw.remove(_pausedKey));
     await service.setPhonePaused(id, false);
     await _drain();
     await refresh();
@@ -646,7 +622,7 @@ class DownloadsLogic extends ChangeNotifier
 
   Future<void> retry(String id) async {
     await repository.beginJob(id);
-    await _patch(id, (raw) {
+    await repository.patchQueue(id, (raw) {
       raw.remove(_pausedKey);
       raw.remove(_shortfallKey);
       raw[_queueKey] = true;

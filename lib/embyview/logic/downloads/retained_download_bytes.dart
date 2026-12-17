@@ -33,7 +33,11 @@ Future<RetainedDownloadBytes> retainedDownloadBytes(
 
   final video = File(path);
   final finalBytes = await size(path);
-  var storage = finalBytes;
+  final partialBytes = row.downloadStatus != 2 &&
+          row.parsedMetadata[evSegmentedDownloadKey] != true
+      ? await size('$path.partial')
+      : 0;
+  var storage = finalBytes + partialBytes;
   final ranges = <int, int>{};
   final partName = RegExp(
     r'^(\d+)\.(?:part|(?:part|evpart-\d+-\d+)\.pending)$',
@@ -90,6 +94,6 @@ Future<RetainedDownloadBytes> retainedDownloadBytes(
   }
   return (
     storageBytes: storage,
-    mediaBytes: math.max(finalBytes, ranges.values.fold(0, (a, b) => a + b)),
+    mediaBytes: math.max(math.max(finalBytes, partialBytes), ranges.values.fold<int>(0, (a, b) => a + b)),
   );
 }

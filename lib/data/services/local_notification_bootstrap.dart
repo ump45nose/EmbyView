@@ -86,6 +86,13 @@ String? _requestIdFromPayload(String? payload) {
 
 void _navigate(String? route) {
   if (route == null || route.trim().isEmpty) return;
+  // EmbyView phone tabs change inside their host without changing the URI.
+  // A second tap must recreate that host even if the URI still says downloads.
+  if (route == '/embyview/downloads' &&
+      appRouter.routerDelegate.currentConfiguration.uri.path == route) {
+    unawaited(appRouter.pushReplacement<void>(route));
+    return;
+  }
   unawaited(openLinkedRoute(appRouter, route.trim()));
 }
 

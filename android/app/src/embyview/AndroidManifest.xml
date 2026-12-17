@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <!-- The transfer queue outlives its Activity; leave playback unchanged. -->
+        <service
+            android:name="com.dexterous.flutterlocalnotifications.ForegroundService"
+            android:stopWithTask="false"
+            tools:replace="android:stopWithTask" />
+    </application>
+</manifest>

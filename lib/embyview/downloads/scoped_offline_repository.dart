@@ -127,6 +127,21 @@ class PhoneOfflineRepository extends OfflineRepository {
     return true;
   });
 
+  // A pause is a patch, not a replacement row. Do not overwrite a
+  // concurrent checkpoint, completion or per-user playback position.
+  Future<void> patchQueue(String id, void Function(Map<String, dynamic>) patch,
+      {int? status}) => db.transaction(() async {
+    final row = await _rawItem(id);
+    if (row == null || row.downloadStatus == 2) return;
+    final raw = rowToRawData(row);
+    patch(raw);
+    await _write(id, DownloadedItemsCompanion(
+      metadataJson: Value(jsonEncode(raw)),
+      downloadStatus: status == null ? const Value.absent() : Value(status),
+      errorMessage: status == 0 ? const Value(null) : const Value.absent(),
+    ));
+  });
+
   Future<void> recordJobFailure(String id, String error, int? shortfall) =>
       mutateJob(() async {
         final row = await _rawItem(id);
