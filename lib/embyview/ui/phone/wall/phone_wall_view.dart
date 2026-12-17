@@ -80,10 +80,9 @@ class _PhoneWallViewState extends State<PhoneWallView> {
   WallQuery? _draftQuery;
   bool _reportedRouteReady = false;
 
-  bool get _hasOpenSheet => _sortSheetOpen || _filterSheetOpen || _zoneSheetOpen;
+  bool get _canShowSheets => !_forcedError && _logic.state.info != null;
 
-  void _notifySheetOpenIfChanged({bool postFrame = false}) {
-    final open = _hasOpenSheet;
+  void _syncSheetOpen(bool open, {bool postFrame = false}) {
     if (open == _lastReportedSheetOpen) return;
     _lastReportedSheetOpen = open;
     if (postFrame) {
@@ -109,7 +108,6 @@ class _PhoneWallViewState extends State<PhoneWallView> {
     _forcedError = widget.forceError;
     _sortSheetOpen = widget.initialSheet == 'sort';
     _filterSheetOpen = widget.initialSheet == 'filter';
-    _notifySheetOpenIfChanged(postFrame: true);
     _initLogic();
   }
 
@@ -135,7 +133,7 @@ class _PhoneWallViewState extends State<PhoneWallView> {
       _sortSheetOpen = widget.initialSheet == 'sort';
       _filterSheetOpen = widget.initialSheet == 'filter';
       _zoneSheetOpen = false;
-      _notifySheetOpenIfChanged(postFrame: true);
+      _syncSheetOpen(false, postFrame: true);
       _forcedError = widget.forceError;
       _draftQuery = null;
       _reportedRouteReady = false;
@@ -273,22 +271,22 @@ class _PhoneWallViewState extends State<PhoneWallView> {
   }
 
   void _openSortSheet() {
+    if (!_canShowSheets) return;
     setState(() {
       _zoneSheetOpen = false;
       _filterSheetOpen = false;
       _sortSheetOpen = true;
     });
-    _notifySheetOpenIfChanged();
   }
 
   void _openFilterSheet() {
+    if (!_canShowSheets) return;
     setState(() {
       _zoneSheetOpen = false;
       _sortSheetOpen = false;
       _filterSheetOpen = true;
       _draftQuery = _logic.state.query;
     });
-    _notifySheetOpenIfChanged();
   }
 
   void _applyDraft() {
@@ -297,7 +295,6 @@ class _PhoneWallViewState extends State<PhoneWallView> {
       _filterSheetOpen = false;
       _draftQuery = null;
     });
-    _notifySheetOpenIfChanged();
     if (draft != null) {
       _applyQuery(draft);
     }
@@ -312,7 +309,6 @@ class _PhoneWallViewState extends State<PhoneWallView> {
       _filterSheetOpen = false;
       _draftQuery = null;
     });
-    _notifySheetOpenIfChanged();
     if (_scrollController.hasClients) {
       _scrollController.jumpTo(0);
     }
@@ -358,6 +354,11 @@ class _PhoneWallViewState extends State<PhoneWallView> {
           selectedZoneId: widget.selectedZoneId,
           devicePixelRatio: dpr,
         );
+        final effectiveSheetOpen =
+            pageState.sortSheet != null ||
+            pageState.filterSheet != null ||
+            pageState.zoneSheetOptions != null;
+        _syncSheetOpen(effectiveSheetOpen, postFrame: true);
         if (!pageState.loading &&
             (pageState.showingError ||
                 pageState.showingEmpty ||
@@ -370,12 +371,12 @@ class _PhoneWallViewState extends State<PhoneWallView> {
           onBack: widget.onBack,
           onTapTitle: widget.canSwitchZone && widget.availableZones.length > 1
               ? () {
+                  if (!_canShowSheets) return;
                   setState(() {
                     _sortSheetOpen = false;
                     _filterSheetOpen = false;
                     _zoneSheetOpen = true;
                   });
-                  _notifySheetOpenIfChanged();
                 }
               : null,
           onOpenSort: _openSortSheet,
@@ -398,22 +399,15 @@ class _PhoneWallViewState extends State<PhoneWallView> {
             }
             unawaited(_logic.reload());
           },
-          onDismissSort: () {
-            setState(() => _sortSheetOpen = false);
-            _notifySheetOpenIfChanged();
-          },
-          onDismissFilter: () {
-            setState(() {
-              _filterSheetOpen = false;
-              _draftQuery = null;
-            });
-            _notifySheetOpenIfChanged();
-          },
+          onDismissSort: () => setState(() => _sortSheetOpen = false),
+          onDismissFilter: () => setState(() {
+            _filterSheetOpen = false;
+            _draftQuery = null;
+          }),
           onSelectSort: (sort) {
             final cur = _logic.state.query;
             final nextOrder = sort.defaultOrder;
             setState(() => _sortSheetOpen = false);
-            _notifySheetOpenIfChanged();
             _applyQuery((
               scope: cur.scope,
               sort: sort,
@@ -430,7 +424,6 @@ class _PhoneWallViewState extends State<PhoneWallView> {
                 ? WallSortOrder.ascending
                 : WallSortOrder.descending;
             setState(() => _sortSheetOpen = false);
-            _notifySheetOpenIfChanged();
             _applyQuery((
               scope: cur.scope,
               sort: cur.sort,
@@ -499,13 +492,9 @@ class _PhoneWallViewState extends State<PhoneWallView> {
           },
           onResetFilter: _resetFilters,
           onApplyFilter: _applyDraft,
-          onDismissZoneSheet: () {
-            setState(() => _zoneSheetOpen = false);
-            _notifySheetOpenIfChanged();
-          },
+          onDismissZoneSheet: () => setState(() => _zoneSheetOpen = false),
           onSelectZoneOption: (zoneId) {
             setState(() => _zoneSheetOpen = false);
-            _notifySheetOpenIfChanged();
             final hit = widget.availableZones.where((z) => z.id == zoneId).firstOrNull;
             if (hit != null) widget.onSelectZone?.call(hit);
           },

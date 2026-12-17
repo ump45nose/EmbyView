@@ -1,8 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/widgets.dart' hide Page;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
@@ -67,21 +68,57 @@ class _StatefulProbeState extends State<_StatefulProbe> {
   Widget build(BuildContext context) => Center(child: Text(widget.label));
 }
 
+class _R4WallListing implements WallListing {
+  _R4WallListing(this.items);
+  final List<MediaCard> items;
+
+  @override
+  WallInfo get info => WallInfo(total: items.length);
+
+  @override
+  Future<Page<MediaCard>> page({required int offset, required int limit}) async {
+    final slice = items.skip(offset).take(limit).toList(growable: false);
+    return Page<MediaCard>(items: slice, total: items.length);
+  }
+}
+
 class _R4FakeData extends FakeData {
   _R4FakeData({
     required this.zoneList,
     this.resumeItems = const [],
     this.homeCompleter,
     this.detailById = const {},
+    this.wallError,
   });
 
   final List<ZoneTile> zoneList;
   final List<ResumeCard> resumeItems;
   final Completer<void>? homeCompleter;
   final Map<String, MediaDetail> detailById;
+  final Object? wallError;
 
   @override
   Future<List<ZoneTile>> zones() async => zoneList;
+
+  @override
+  Future<WallListing> openWall(WallQuery query) async {
+    if (wallError != null) throw wallError!;
+    return _R4WallListing(const [
+      MediaCard(id: 'm1', kind: MediaKind.movie, title: '阿甘正传'),
+      MediaCard(id: 'm2', kind: MediaKind.movie, title: '肖申克的救赎'),
+    ]);
+  }
+
+  @override
+  Future<WallFacets> wallFacets(WallQuery query) async {
+    if (wallError != null) throw wallError!;
+    return const WallFacets(
+      sorts: [
+        FacetOption(value: WallSort.title, label: '片名'),
+        FacetOption(value: WallSort.added, label: '最近添加'),
+      ],
+    );
+  }
 
   @override
   Future<HomeData> home({ShelfSort seriesSort = ShelfSort.added}) async {
@@ -1357,10 +1394,21 @@ void _registerW41cTests() {
       );
       await tester.pumpAndSettle();
 
+      // Verify the sort sheet is genuinely mounted before asserting swipe block.
+      expect(find.byKey(const Key('ev_phone_wall_sort_sheet')), findsOneWidget);
+
       // Sort sheet is open -> right swipe must NOT open the zone drawer.
       await tester.dragFrom(const Offset(80, 400), const Offset(160, 0));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('ev_phone_drawer_item_home')), findsNothing);
+
+      // Dismiss sort sheet by tapping an option -> right swipe now opens drawer.
+      await tester.tap(find.byKey(const Key('ev_phone_wall_sort_opt_title')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_phone_wall_sort_sheet')), findsNothing);
+      await tester.dragFrom(const Offset(80, 400), const Offset(160, 0));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_phone_drawer_item_home')), findsOneWidget);
     });
 
     testWidgets('6. Bottom tab bar excludes ZoneKind.documentaries regardless of iconKey', (
@@ -1509,6 +1557,371 @@ void _registerW41cTests() {
           .topLeft
           .x;
       expect(rEnd, closeTo(26.0, 0.5));
+    });
+  });
+
+  _registerW41cR1Tests();
+}
+
+class _FlakyDetailFakeData extends FakeData {
+  _FlakyDetailFakeData({required this.detailResult});
+  int attempts = 0;
+  bool shouldFail = true;
+  final MediaDetail detailResult;
+
+  @override
+  Future<MediaDetail> detail(String id) async {
+    attempts++;
+    if (shouldFail) {
+      throw const EmbyViewFailure('连接超时', retryable: true);
+    }
+    return detailResult;
+  }
+}
+
+void _registerW41cR1Tests() {
+  group('R4 W4.1c R1: Regression tests for 6 review items', () {
+    testWidgets('R1-1: Hero [A,B] -> [B] -> [A,B] keeps PageView, backdrop and tap target on B', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      const heroA = PhoneHomeHero(
+        card: MediaCard(id: 'a', kind: MediaKind.movie, title: '影片A'),
+        title: '影片A',
+      );
+      const heroB = PhoneHomeHero(
+        card: MediaCard(id: 'b', kind: MediaKind.movie, title: '影片B'),
+        title: '影片B',
+      );
+
+      var heroes = const [heroA, heroB];
+      var selectedIndex = 1; // B selected
+      final tappedIds = <String>[];
+      late StateSetter outerSetState;
+
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) {
+            outerSetState = setState;
+            return _wrapPhone(
+              PhoneHomePage(
+                state: PhoneHomeState(
+                  hero: heroes[selectedIndex],
+                  heroes: heroes,
+                  selectedHeroIndex: selectedIndex,
+                ),
+                onHeroAction: (hero, action, {favoriteValue}) {
+                  if (action == PhoneHeroActionKind.info) {
+                    tappedIds.add(hero.card.id);
+                  }
+                },
+              ),
+            );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Shrink list to [B] (index 0) -> PageView unmounts.
+      outerSetState(() {
+        heroes = const [heroB];
+        selectedIndex = 0;
+      });
+      await tester.pumpAndSettle();
+
+      // Restore list to [A, B] with B still selected at index 1 -> PageView remounts.
+      outerSetState(() {
+        heroes = const [heroA, heroB];
+        selectedIndex = 1;
+      });
+      await tester.pumpAndSettle();
+
+      // Visible title and tap target must both be B (not A at page 0).
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('ev_phone_hero_title')),
+          matching: find.text('影片B'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('ev_phone_hero_title')));
+      await tester.pump();
+      expect(tappedIds, ['b']);
+    });
+
+    testWidgets('R1-2: Detail with seedCard shows error and retry when detail load fails', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      const seed = MediaCard(
+        id: 'm_fail',
+        kind: MediaKind.movie,
+        title: '失败测试片',
+        year: 2025,
+      );
+      final data = _FlakyDetailFakeData(
+        detailResult: const MediaDetail(card: seed),
+      );
+      final services = _makeServices(data);
+      final net = _FakeNetworkMonitor(PhoneNetworkKind.wifi);
+      addTearDown(net.dispose);
+      final played = <String>[];
+
+      await tester.pumpWidget(
+        _wrapPhone(
+          PhoneDetailView(
+            services: services,
+            itemId: 'm_fail',
+            seedCard: seed,
+            networkMonitor: net,
+            onPlayTarget: (t, {art}) async => played.add(t.itemId),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Error message and retry button must be visible instead of stuck on seedCard.
+      expect(find.text('详情没加载出来'), findsOneWidget);
+      expect(find.text('重试'), findsOneWidget);
+
+      // Tap retry after network recovers -> loads detail and enables play.
+      data.shouldFail = false;
+      await tester.tap(find.text('重试'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('失败测试片'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('ev_phone_detail_play')));
+      await tester.pump();
+      expect(played, ['m_fail']);
+    });
+
+    testWidgets('R1-3: Wall initial load failure does not lock out drawer swipe after tapping sort/filter', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      const zones = [
+        ZoneTile(
+          id: 'z_movie',
+          name: '电影',
+          iconKey: 'nav_movie',
+          colorSlot: 0,
+          total: 20,
+          unit: '部',
+          kind: ZoneKind.movies,
+        ),
+      ];
+      final services = _makeServices(
+        _R4FakeData(
+          zoneList: zones,
+          wallError: const EmbyViewFailure('网络异常', retryable: true),
+        ),
+      );
+      await tester.pumpWidget(
+        _wrapPhone(
+          EvPhoneHost(
+            services: services,
+            initialRoute: '/embyview/wall?zone=z_movie',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('ev_phone_wall_error')), findsOneWidget);
+      // Tap sort & filter buttons while wall is in error state: no sheet mounts.
+      await tester.tap(find.byKey(const Key('ev_phone_wall_sort_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_phone_wall_sort_sheet')), findsNothing);
+
+      // Right swipe must still open the zone drawer (not permanently locked out).
+      await tester.dragFrom(const Offset(80, 400), const Offset(160, 0));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_phone_drawer_item_home')), findsOneWidget);
+    });
+
+    testWidgets('R1-4: Invisible incoming page does not receive taps while waiting for ready', (
+      tester,
+    ) async {
+      Key routeKey = const ValueKey('old');
+      var isIncoming = false;
+      var oldTaps = 0;
+      var newTaps = 0;
+      BuildContext? incomingCtx;
+
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) {
+            return _wrapPhone(
+              Column(
+                children: [
+                  Expanded(
+                    child: PhonePageTransition(
+                      routeKey: routeKey,
+                      direction: PhoneRouteDirection.push,
+                      waitForReady: true,
+                      readyTimeout: const Duration(milliseconds: 300),
+                      child: Builder(
+                        builder: (ctx) {
+                          if (isIncoming) incomingCtx = ctx;
+                          return Center(
+                            child: GestureDetector(
+                              key: Key(isIncoming ? 'new_btn' : 'old_btn'),
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {
+                                if (isIncoming) {
+                                  newTaps++;
+                                } else {
+                                  oldTaps++;
+                                }
+                              },
+                              child: SizedBox(
+                                width: 200,
+                                height: 100,
+                                child: Text(isIncoming ? '新页面按钮' : '旧页面按钮'),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  GestureDetector(
+                    key: const Key('go_new'),
+                    onTap: () => setState(() {
+                      routeKey = const ValueKey('new');
+                      isIncoming = true;
+                    }),
+                    child: const Text('Go'),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('go_new')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Still holding at opacity 0 -> tapping center must hit neither new nor old button.
+      await tester.tapAt(tester.getCenter(find.byType(PhonePageTransition)));
+      await tester.pump();
+      expect(newTaps, 0);
+      expect(oldTaps, 0);
+
+      // Once ready and transition settles, tapping new button works normally.
+      PhoneRouteReadyScope.markReady(incomingCtx!);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('new_btn')));
+      await tester.pump();
+      expect(newTaps, 1);
+    });
+
+    testWidgets('R1-5a: Startup splash maxVisibleDuration enforces 1.5s cap during session restore', (
+      tester,
+    ) async {
+      PhoneLaunchSplashOverlay.clearStartupTimeline(resetSystemSplash: true);
+      addTearDown(() => PhoneLaunchSplashOverlay.clearStartupTimeline(resetSystemSplash: true));
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        _wrapPhone(
+          const Stack(
+            fit: StackFit.expand,
+            children: [
+              Center(child: Text('底层恢复界面')),
+              PhoneLaunchSplashOverlay(
+                visible: true,
+                maxVisibleDuration: Duration(milliseconds: 1500),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const Key('ev_phone_launch_splash')), findsOneWidget);
+
+      // Past 1.5s cap + 350ms fade-out -> splash dismisses even though visible stayed true.
+      await tester.pump(const Duration(milliseconds: 1350));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const Key('ev_phone_launch_splash')), findsNothing);
+      expect(PhoneLaunchSplashOverlay.hasTimedOut, isTrue);
+    });
+
+    testWidgets('R1-5b: Unmounting splash without fade-out resets progress to radius 80 for next launch', (
+      tester,
+    ) async {
+      PhoneLaunchSplashOverlay.clearStartupTimeline(resetSystemSplash: true);
+      addTearDown(() => PhoneLaunchSplashOverlay.clearStartupTimeline(resetSystemSplash: true));
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      // First startup splash completes morph (radius 80 -> 26).
+      PhoneLaunchSplashOverlay.markStartupHandoff();
+      await tester.pumpWidget(
+        _wrapPhone(
+          const Stack(
+            fit: StackFit.expand,
+            children: [
+              PhoneLaunchSplashOverlay(key: ValueKey('first'), visible: true),
+            ],
+          ),
+        ),
+      );
+      for (var i = 0; i < 32; i++) {
+        await tester.pump(const Duration(milliseconds: 32));
+      }
+      expect(
+        (tester
+                .widget<ClipRRect>(find.byKey(const Key('ev_phone_splash_icon_clip')))
+                .borderRadius as BorderRadius)
+            .topLeft
+            .x,
+        closeTo(26.0, 0.5),
+      );
+
+      // Redirect to login screen (splash unmounted directly without fade-out).
+      await tester.pumpWidget(_wrapPhone(const Center(child: Text('登录页'))));
+      await tester.pump();
+
+      // Re-enter startup flow: new splash must start fresh at circle radius 80.
+      PhoneLaunchSplashOverlay.markStartupHandoff();
+      await tester.pumpWidget(
+        _wrapPhone(
+          const Stack(
+            fit: StackFit.expand,
+            children: [
+              PhoneLaunchSplashOverlay(key: ValueKey('second'), visible: true),
+            ],
+          ),
+        ),
+      );
+      expect(
+        (tester
+                .widget<ClipRRect>(find.byKey(const Key('ev_phone_splash_icon_clip')))
+                .borderRadius as BorderRadius)
+            .topLeft
+            .x,
+        closeTo(80.0, 0.1),
+      );
+    });
+
+    test('R1-6: MainActivity registers embyview/phone_splash only on Android 12+ phone devices', () {
+      final src = File(
+        'android/app/src/main/kotlin/org/moonfin/androidtv/MainActivity.kt',
+      ).readAsStringSync();
+      final regPattern = RegExp(
+        r'phoneSplashChannel\s*=\s*if\s*\(\s*Build\.VERSION\.SDK_INT\s*>=\s*Build\.VERSION_CODES\.S\s*&&\s*isPhoneDevice\s*\)\s*\{[^}]*embyview/phone_splash',
+        dotAll: true,
+      );
+      expect(regPattern.hasMatch(src), isTrue);
     });
   });
 }

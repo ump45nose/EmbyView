@@ -3181,7 +3181,10 @@ class _EmbyViewSplashHostState extends State<EmbyViewSplashHost> {
           child: const Stack(
             fit: StackFit.expand,
             children: [
-              PhoneLaunchSplashOverlay(visible: true),
+              PhoneLaunchSplashOverlay(
+                visible: true,
+                maxVisibleDuration: Duration(milliseconds: 1500),
+              ),
             ],
           ),
         ),
@@ -3277,7 +3280,10 @@ class _EmbyViewPhoneStartupHostState extends State<EmbyViewPhoneStartupHost> {
             child: const Stack(
               fit: StackFit.expand,
               children: [
-                PhoneLaunchSplashOverlay(visible: true),
+                PhoneLaunchSplashOverlay(
+                  visible: true,
+                  maxVisibleDuration: Duration(milliseconds: 1500),
+                ),
               ],
             ),
           ),

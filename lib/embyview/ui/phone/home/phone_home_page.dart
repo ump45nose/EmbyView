@@ -344,7 +344,7 @@ class _HomeContentBody extends StatefulWidget {
 
 class _HomeContentBodyState extends State<_HomeContentBody> {
   late final ScrollController _scrollController;
-  late final PageController _heroPageController;
+  late PageController _heroPageController;
   late final ValueNotifier<double> _scrollOffsetNotifier;
   bool _overHeroBackdrop = true;
   int _localHeroIndex = 0;
@@ -381,6 +381,40 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
     }
   }
 
+  void _recreatePageController(int initialPage) {
+    final old = _heroPageController;
+    _heroPageController = PageController(initialPage: initialPage);
+    old.dispose();
+  }
+
+  void _syncPageControllerToLocalHero() {
+    final heroes = widget.state.effectiveHeroes;
+    if (heroes.length <= 1) return;
+    final target = _localHeroIndex.clamp(0, heroes.length - 1);
+    if (_heroPageController.hasClients) {
+      final currentPage = _heroPageController.page?.round() ?? 0;
+      if (currentPage != target) {
+        _programmaticJump = true;
+        _heroPageController.jumpToPage(target);
+        _programmaticJump = false;
+      }
+    } else {
+      _recreatePageController(target);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_heroPageController.hasClients) return;
+        final currentHeroes = widget.state.effectiveHeroes;
+        if (currentHeroes.length <= 1) return;
+        final clamped = _localHeroIndex.clamp(0, currentHeroes.length - 1);
+        final currentPage = _heroPageController.page?.round() ?? 0;
+        if (currentPage != clamped) {
+          _programmaticJump = true;
+          _heroPageController.jumpToPage(clamped);
+          _programmaticJump = false;
+        }
+      });
+    }
+  }
+
   void _commitHeroSwitch(int nextIdx) {
     if (!mounted) return;
     final heroes = widget.state.effectiveHeroes;
@@ -412,6 +446,8 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
           );
         }
       }
+    } else if (heroes.length > 1) {
+      _syncPageControllerToLocalHero();
     }
     if (_scrollController.hasClients && _scrollController.offset > 4.0) {
       final dur = PhoneMotion.resolve(context, EvDurations.normal);
@@ -447,11 +483,7 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
               (nextHero.card.seriesId ?? nextHero.card.id);
       if (sameIdentity) {
         _localHeroIndex = nextIdx;
-        if (_heroPageController.hasClients) {
-          _programmaticJump = true;
-          _heroPageController.jumpToPage(nextIdx);
-          _programmaticJump = false;
-        }
+        _syncPageControllerToLocalHero();
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _prefetchAdjacentHeroes(_localHeroIndex);
         });
@@ -482,6 +514,9 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
       // Cancel any in-flight precache swap when selection returns to the
       // currently displayed hero (e.g. A -> B -> A before B finishes loading).
       ++_swapToken;
+      if (oldHeroes.length <= 1 && heroes.length > 1) {
+        _syncPageControllerToLocalHero();
+      }
       if (oldHeroes.length != heroes.length) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _prefetchAdjacentHeroes(_localHeroIndex);

@@ -460,7 +460,9 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
         };
         final effectiveDetail =
             s.detail ??
-            (widget.seedCard != null ? MediaDetail(card: widget.seedCard!) : null);
+            (s.error == null && widget.seedCard != null
+                ? MediaDetail(card: widget.seedCard!)
+                : null);
         final effectiveLoading = s.loading && effectiveDetail == null;
         if (!effectiveLoading || s.error != null) {
           _reportRouteReadyIfNeeded();

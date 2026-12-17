@@ -338,7 +338,12 @@ class _PhonePageTransitionState extends State<PhonePageTransition>
           return Stack(fit: StackFit.expand, children: [incoming]);
         }
         final t = _controller.value;
-        final incomingAnim = _buildIncoming(incoming, t);
+        // Block taps on the incoming route while waiting for readiness or
+        // animating in so an invisible (opacity 0) incoming page cannot receive
+        // accidental clicks; outgoingLayer is already wrapped in IgnorePointer.
+        final incomingAnim = IgnorePointer(
+          child: _buildIncoming(incoming, t),
+        );
         final outgoingAnim = _buildOutgoing(outgoingLayer, t);
         // On pop, keep the exiting secondary route visually above the revealed
         // parent screen; on push/tab switch, incoming sits above outgoing.

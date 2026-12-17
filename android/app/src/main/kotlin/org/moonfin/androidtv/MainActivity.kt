@@ -469,16 +469,20 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        phoneSplashChannel = MethodChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
-            "embyview/phone_splash",
-        ).apply {
-            setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "isSystemSplashExited" -> result.success(phoneSystemSplashExited)
-                    else -> result.notImplemented()
+        phoneSplashChannel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isPhoneDevice) {
+            MethodChannel(
+                flutterEngine.dartExecutor.binaryMessenger,
+                "embyview/phone_splash",
+            ).apply {
+                setMethodCallHandler { call, result ->
+                    when (call.method) {
+                        "isSystemSplashExited" -> result.success(phoneSystemSplashExited)
+                        else -> result.notImplemented()
+                    }
                 }
             }
+        } else {
+            null
         }
         AnkiDroidChannel.register(this, flutterEngine)
         tvSurfaceHost?.close()

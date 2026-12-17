@@ -291,7 +291,8 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       const maxSplashDuration = Duration(milliseconds: 1500);
       const minSplashDuration = Duration(milliseconds: 700);
       final remainingMax = maxSplashDuration - elapsed;
-      if (remainingMax <= Duration.zero) {
+      if ((handedOff && PhoneLaunchSplashOverlay.hasTimedOut) ||
+          remainingMax <= Duration.zero) {
         _launchSplashVisible = false;
         _launchContentReady = true;
         _launchMinElapsed = true;

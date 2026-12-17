@@ -1222,16 +1222,22 @@ class PhoneLaunchSplashOverlay extends StatefulWidget {
     super.key,
     required this.visible,
     this.animateEntrance = true,
+    this.maxVisibleDuration,
     this.onDismissed,
   });
 
   final bool visible;
   final bool animateEntrance;
+  /// Optional hard cap from the moment this splash first becomes visible.
+  /// Used by startup hosts so the 1.5s cap covers session restoration as well.
+  final Duration? maxVisibleDuration;
   final VoidCallback? onDismissed;
 
   static bool _startupHandoffPending = false;
   static DateTime? _entranceStartedAt;
   static double _lastEnterValue = 0.0;
+  static bool _timedOut = false;
+  static int _activeInstanceCount = 0;
   static bool _systemSplashExited = false;
   static bool _splashChannelInstalled = false;
   static Timer? _systemSplashFallbackTimer;
@@ -1239,6 +1245,17 @@ class PhoneLaunchSplashOverlay extends StatefulWidget {
   static const MethodChannel _phoneSplashChannel = MethodChannel(
     'embyview/phone_splash',
   );
+
+  /// Whether the active launch splash already reached its 1.5s timeout cap.
+  static bool get hasTimedOut => _timedOut;
+
+  static void _removeSystemSplashWaiter(VoidCallback waiter) {
+    _systemSplashExitWaiters.remove(waiter);
+    if (_systemSplashExitWaiters.isEmpty) {
+      _systemSplashFallbackTimer?.cancel();
+      _systemSplashFallbackTimer = null;
+    }
+  }
 
   static void _ensureSplashChannel() {
     if (_splashChannelInstalled) return;
@@ -1295,6 +1312,9 @@ class PhoneLaunchSplashOverlay extends StatefulWidget {
   /// Marks that the phone startup route already displayed this splash so the
   /// incoming [EvPhoneHost] continues seamlessly without replaying entrance.
   static void markStartupHandoff() {
+    if (_activeInstanceCount == 0) {
+      clearStartupTimeline();
+    }
     _startupHandoffPending = true;
   }
 
@@ -1305,15 +1325,19 @@ class PhoneLaunchSplashOverlay extends StatefulWidget {
     return pending;
   }
 
-  /// Clears static splash handoff state (for tests or after dismiss).
-  static void clearStartupTimeline() {
+  /// Clears static splash handoff state (for tests, after dismiss, or when the
+  /// splash is unmounted without handing off to another splash overlay).
+  static void clearStartupTimeline({bool resetSystemSplash = false}) {
     _startupHandoffPending = false;
     _entranceStartedAt = null;
     _lastEnterValue = 0.0;
+    _timedOut = false;
     _systemSplashFallbackTimer?.cancel();
     _systemSplashFallbackTimer = null;
-    _systemSplashExited = false;
     _systemSplashExitWaiters.clear();
+    if (resetSystemSplash) {
+      _systemSplashExited = false;
+    }
   }
 
   @override
@@ -1328,8 +1352,11 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
   double _enterValue = 0.0;
   late final AnimationController _exitCtrl;
   AnimationController? _barCtrl;
+  Timer? _maxVisibleTimer;
+  VoidCallback? _pendingSplashExitWaiter;
   bool _initialized = false;
   bool _entranceStarted = false;
+  bool _selfTimedOut = false;
   bool _dismissedNotified = false;
 
   static const int _entranceDurationMs = 750;
@@ -1337,9 +1364,15 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
   // can never consume the entire circle-to-squircle morph in a single frame.
   static const int _maxFrameStepMs = 32;
 
+  bool get _effectivelyVisible => widget.visible && !_selfTimedOut;
+
   @override
   void initState() {
     super.initState();
+    PhoneLaunchSplashOverlay._activeInstanceCount++;
+    if (PhoneLaunchSplashOverlay._timedOut) {
+      _selfTimedOut = true;
+    }
     if (widget.animateEntrance) {
       _enterValue = PhoneLaunchSplashOverlay._lastEnterValue.clamp(0.0, 1.0);
     } else {
@@ -1348,17 +1381,54 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
     _exitCtrl = AnimationController(
       vsync: this,
       duration: EvDurations.normal,
-      value: widget.visible ? 1.0 : 0.0,
+      value: _effectivelyVisible ? 1.0 : 0.0,
     )..addStatusListener((status) {
         if (status == AnimationStatus.dismissed && !_dismissedNotified) {
           _dismissedNotified = true;
           _enterTicker?.stop();
           _barCtrl?.stop();
-          PhoneLaunchSplashOverlay.clearStartupTimeline();
+          if (!_selfTimedOut) {
+            PhoneLaunchSplashOverlay.clearStartupTimeline();
+          }
           widget.onDismissed?.call();
           if (mounted) setState(() {});
         }
       });
+  }
+
+  void _armMaxVisibleTimer() {
+    final maxDur = widget.maxVisibleDuration;
+    if (maxDur == null || _selfTimedOut || !widget.visible) return;
+    _maxVisibleTimer?.cancel();
+    final startedAt = PhoneLaunchSplashOverlay._entranceStartedAt ?? DateTime.now();
+    PhoneLaunchSplashOverlay._entranceStartedAt ??= startedAt;
+    final remaining = maxDur - DateTime.now().difference(startedAt);
+    if (remaining <= Duration.zero) {
+      _triggerMaxVisibleTimeout();
+    } else {
+      _maxVisibleTimer = Timer(remaining, _triggerMaxVisibleTimeout);
+    }
+  }
+
+  void _triggerMaxVisibleTimeout() {
+    if (!mounted || _selfTimedOut) return;
+    _selfTimedOut = true;
+    PhoneLaunchSplashOverlay._timedOut = true;
+    _maxVisibleTimer?.cancel();
+    _maxVisibleTimer = null;
+    if (PhoneMotion.isDisabled(context)) {
+      _enterTicker?.stop();
+      _barCtrl?.stop();
+      _exitCtrl.value = 0.0;
+      if (!_dismissedNotified) {
+        _dismissedNotified = true;
+        widget.onDismissed?.call();
+      }
+      setState(() {});
+    } else {
+      setState(() {});
+      _exitCtrl.reverse();
+    }
   }
 
   void _onEnterTick(Duration elapsed) {
@@ -1388,11 +1458,13 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
       if (disabled) {
         _enterValue = 1.0;
         PhoneLaunchSplashOverlay._lastEnterValue = 1.0;
-        if (!widget.visible) {
+        if (!_effectivelyVisible) {
           _exitCtrl.value = 0.0;
+        } else {
+          _armMaxVisibleTimer();
         }
       } else {
-        if (widget.visible) {
+        if (_effectivelyVisible) {
           _scheduleEntranceStart();
           _barCtrl ??= AnimationController(
             vsync: this,
@@ -1406,22 +1478,25 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
       PhoneLaunchSplashOverlay._lastEnterValue = 1.0;
       _barCtrl?.dispose();
       _barCtrl = null;
-      if (!widget.visible) {
+      if (!_effectivelyVisible) {
         _exitCtrl.value = 0.0;
       }
     }
   }
 
   void _scheduleEntranceStart() {
-    if (_entranceStarted || _enterValue >= 1.0) return;
+    if (_entranceStarted) return;
     _entranceStarted = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !widget.visible || _enterValue >= 1.0) return;
-      PhoneLaunchSplashOverlay._whenSystemSplashExited(() {
-        if (!mounted || !widget.visible || _enterValue >= 1.0) return;
+      if (!mounted || !_effectivelyVisible) return;
+      void onReady() {
+        _pendingSplashExitWaiter = null;
+        if (!mounted || !_effectivelyVisible) return;
         // Record the visible-splash clock only once Android's system splash
         // view has actually been removed and Flutter's circular icon is on screen.
         PhoneLaunchSplashOverlay._entranceStartedAt ??= DateTime.now();
+        _armMaxVisibleTimer();
+        if (_enterValue >= 1.0) return;
         if (PhoneMotion.isDisabled(context)) {
           setState(() {
             _enterValue = 1.0;
@@ -1434,7 +1509,10 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
         if (!_enterTicker!.isActive) {
           _enterTicker!.start();
         }
-      });
+      }
+
+      _pendingSplashExitWaiter = onReady;
+      PhoneLaunchSplashOverlay._whenSystemSplashExited(onReady);
     });
   }
 
@@ -1459,15 +1537,30 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
 
   @override
   void dispose() {
+    _maxVisibleTimer?.cancel();
+    _maxVisibleTimer = null;
+    final waiter = _pendingSplashExitWaiter;
+    _pendingSplashExitWaiter = null;
+    if (waiter != null) {
+      PhoneLaunchSplashOverlay._removeSystemSplashWaiter(waiter);
+    }
     _enterTicker?.dispose();
     _exitCtrl.dispose();
     _barCtrl?.dispose();
+    PhoneLaunchSplashOverlay._activeInstanceCount =
+        math.max(0, PhoneLaunchSplashOverlay._activeInstanceCount - 1);
+    scheduleMicrotask(() {
+      if (PhoneLaunchSplashOverlay._activeInstanceCount == 0) {
+        PhoneLaunchSplashOverlay.clearStartupTimeline();
+      }
+    });
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.visible && _exitCtrl.isDismissed) {
+    final effectivelyVisible = _effectivelyVisible;
+    if (!effectivelyVisible && _exitCtrl.isDismissed) {
       return const SizedBox.shrink();
     }
     final theme = EvTheme.of(context);
@@ -1477,7 +1570,7 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
     return Positioned.fill(
       key: const Key('ev_phone_launch_splash'),
       child: IgnorePointer(
-        ignoring: !widget.visible,
+        ignoring: !effectivelyVisible,
         child: AnimatedBuilder(
           animation: _exitCtrl,
           builder: (context, child) {
