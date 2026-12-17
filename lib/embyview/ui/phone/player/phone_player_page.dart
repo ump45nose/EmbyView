@@ -465,7 +465,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   bool _controlsVisible = true;
   bool _controlsBeforeLastTap = true;
   bool _canRevertLastTap = false;
-  bool _doubleTapWindowActive = false;
+  final _gestureLayer = GlobalKey<PhonePlayerGestureLayerState>();
   bool _lockHintBeforeLastTap = false;
   final GlobalKey _progressBarKey = GlobalKey();
   late final AnimationController _osdCtrl;
@@ -1182,6 +1182,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     if (!mounted) return;
     final wasInPip = _inPip;
     if (inPip == wasInPip) return;
+    _gestureLayer.currentState?.pipChanged(inPip);
     if (inPip) {
       _autoHideTimer?.cancel();
       _cancelScrub(notify: false);
@@ -1374,6 +1375,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     final nextItemId = _snapshotItemId(next);
     final itemChanged = _lastItemId != null && nextItemId != _lastItemId;
     final becameReady = !_hasFirstFrame && _isFrameReady(next);
+    final lostDuration = _scrubbing &&
+        (next.duration ?? Duration.zero).inMilliseconds <= 0;
     setState(() {
       _snap = next;
       _lastItemId = nextItemId;
@@ -1384,7 +1387,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       } else if (becameReady) {
         _hasFirstFrame = true;
       }
-      if (genChanged || itemChanged || next.phase == PlaybackPhase.failed) {
+      if (genChanged || itemChanged || lostDuration ||
+          next.phase == PlaybackPhase.failed) {
         _cancelScrub(notify: false);
       }
       if (next.phase == PlaybackPhase.failed) {
@@ -1417,7 +1421,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     if (genChanged && _lastNetwork == PhoneNetworkKind.cellular) {
       _showCellPill();
     }
-    if (prevPhase != next.phase || becameReady || genChanged) {
+    if (prevPhase != next.phase || becameReady || genChanged || lostDuration) {
       _scheduleAutoHideIfNeeded();
     }
   }
@@ -2353,6 +2357,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     }
     if (notify && mounted) {
       setState(clear);
+      _scheduleAutoHideIfNeeded();
     } else {
       clear();
     }
@@ -2843,6 +2848,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                 Positioned.fill(
                   key: const Key('phone_player_gesture_slot'),
                   child: PhonePlayerGestureLayer(
+                    key: _gestureLayer,
+                    buffering: isBuffering,
                     locked: _locked,
                     scrubbing: _scrubbing,
                     currentPosition: _snap.position,
@@ -2851,10 +2858,6 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                     currentBrightness: _brightness,
                     onTap: _handleScreenTap,
                     onRevertTap: _revertScreenTap,
-                    onDoubleTapWindowChanged: (active) {
-                      if (!mounted || _doubleTapWindowActive == active) return;
-                      setState(() => _doubleTapWindowActive = active);
-                    },
                     progressBarRect: _currentProgressBarRect,
                     onSeekBy: (delta) => unawaited(widget.session.seekBy(delta)),
                     onScrubStart: (pos) => _gestureScrubSerial = _beginScrub(pos),
@@ -2924,13 +2927,11 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                     ),
                   ),
 
-                // 7–9. Unified floating overlay container: during the 260ms
-                // double-tap window, ALL floating buttons (controls, skip-intro,
-                // credits, lock/unlock) ignore pointer events so the 2nd tap
-                // reaches PhonePlayerGestureLayer uniformly.
+                // Keep the controls mounted when the buffering sibling changes.
                 Positioned.fill(
-                  child: IgnorePointer(
-                    ignoring: _doubleTapWindowActive,
+                  key: const Key('phone_player_floating_overlay'),
+                  child: PhonePlayerControlHitTest(
+                    layer: _gestureLayer,
                     child: Stack(
                       fit: StackFit.expand,
                       children: [

@@ -1,12 +1,16 @@
 import 'dart:async';
+import 'dart:math' show Point, Rectangle;
 
-import 'package:flutter/gestures.dart' show kDoubleTapSlop;
+import 'package:flutter/gestures.dart'
+    show HitTestEntry, kDoubleTapSlop, kTouchSlop;
+import 'package:flutter/rendering.dart' show BoxHitTestResult, RenderProxyBox;
 import 'package:flutter/widgets.dart';
 
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
 import 'phone_player_controls.dart';
+import 'phone_player_gesture_machine.dart';
 
 /// HUD state for gesture feedback (double-tap ripple arc + volume/brightness bar).
 @immutable
@@ -194,7 +198,7 @@ class PhonePlayerGestureLayer extends StatefulWidget {
     required this.currentBrightness,
     required this.onTap,
     this.onRevertTap,
-    this.onDoubleTapWindowChanged,
+    required this.buffering,
     this.progressBarRect,
     required this.onSeekBy,
     required this.onScrubStart,
@@ -218,13 +222,9 @@ class PhonePlayerGestureLayer extends StatefulWidget {
   /// the optimistic single-tap toggle emitted on tap 1.
   final VoidCallback? onRevertTap;
 
-  /// Notifies the parent whenever the 260ms double-tap guard window opens or closes
-  /// so all floating overlay buttons ignore taps during the window.
-  final ValueChanged<bool>? onDoubleTapWindowChanged;
+  final bool buffering;
 
-  /// Returns the global screen rect of the progress bar when controls are visible
-  /// so a horizontal drag starting on the bar during the double-tap window scrubs
-  /// by absolute bar position instead of relative screen delta.
+  /// Sample the animated bar only at pointer-down.
   final Rect? Function()? progressBarRect;
   final ValueChanged<Duration> onSeekBy;
   final ValueChanged<Duration> onScrubStart;
@@ -237,86 +237,219 @@ class PhonePlayerGestureLayer extends StatefulWidget {
 
   @override
   State<PhonePlayerGestureLayer> createState() =>
-      _PhonePlayerGestureLayerState();
+      PhonePlayerGestureLayerState();
 }
 
-class _PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
-  static const Duration _doubleTapWindow = Duration(milliseconds: 260);
+Point<double> _point(Offset offset) => Point(offset.dx, offset.dy);
 
-  Offset? _firstTapLocalPos;
-  Offset? _lastPointerDownGlobal;
-  bool _secondTapCandidate = false;
-  bool _doubleTapWindowActive = false;
-  Timer? _doubleTapWindowTimer;
+/// Same footprint as the former IgnorePointer. Only a nearby second press
+/// passes through the floating controls to the gesture layer underneath.
+class PhonePlayerControlHitTest extends SingleChildRenderObjectWidget {
+  const PhonePlayerControlHitTest({
+    super.key,
+    required this.layer,
+    required super.child,
+  });
+
+  final GlobalKey<PhonePlayerGestureLayerState> layer;
+
+  @override
+  RenderControlHitTest createRenderObject(BuildContext context) =>
+      RenderControlHitTest(layer);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    RenderControlHitTest renderObject,
+  ) {
+    renderObject.gestureKey = layer;
+  }
+}
+
+class RenderControlHitTest extends RenderProxyBox {
+  RenderControlHitTest(this.gestureKey);
+
+  GlobalKey<PhonePlayerGestureLayerState> gestureKey;
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    final state = gestureKey.currentState;
+    if (state != null &&
+        state._machine.route(_point(position), state._ms) ==
+            PlayerGestureAction.capture) {
+      return false;
+    }
+    return super.hitTest(result, position: position);
+  }
+
+  @override
+  void handleEvent(PointerEvent event, HitTestEntry entry) {
+    if (event is PointerDownEvent) {
+      gestureKey.currentState?._down(event, control: true);
+    }
+  }
+}
+
+class PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
+  final _elapsed = Stopwatch()..start();
+  int get _ms => _elapsed.elapsedMilliseconds;
+  late final _machine = PlayerGestureMachine(
+    doubleTapSlop: kDoubleTapSlop,
+    touchSlop: kTouchSlop,
+    locked: widget.locked,
+    seekable: widget.duration.inMilliseconds > 0,
+  );
+  Timer? _windowTimer;
   int _accumulatedSeek = 0;
   Timer? _seekHudTimer;
   Timer? _barHudTimer;
-
-  // Horizontal scrub drag state
-  bool _horizontalDragging = false;
-  bool _draggingProgressBar = false;
-  Rect? _activeProgressBarRect;
   Duration _scrubStartPos = Duration.zero;
   Duration _scrubCurrentPos = Duration.zero;
   double _scrubAccumDx = 0;
-
-  // Vertical drag state
-  bool _verticalDragging = false;
-  bool _verticalIsLeft = false;
   double _verticalLevel = 0.5;
 
   @override
   void didUpdateWidget(PhonePlayerGestureLayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.scrubbing && !widget.scrubbing) {
-      _horizontalDragging = false;
+    if (oldWidget.locked != widget.locked) {
+      _machine.lockChanged(widget.locked);
     }
-    if (!oldWidget.scrubbing && widget.scrubbing && _verticalDragging) {
-      _verticalDragging = false;
-      _barHudTimer?.cancel();
+    if (oldWidget.buffering != widget.buffering) {
+      _machine.bufferingChanged(widget.buffering);
     }
+    if ((oldWidget.duration.inMilliseconds > 0) !=
+        (widget.duration.inMilliseconds > 0)) {
+      _machine.seekableChanged(widget.duration.inMilliseconds > 0);
+    }
+    // The page already owns cancellation on session changes, and a physical
+    // bar drag takes priority over an in-flight screen gesture.
+    if (oldWidget.scrubbing != widget.scrubbing &&
+        widget.scrubbing != _machine.scrubbing) {
+      _machine.interrupt();
+    }
+    _syncWindow();
+  }
+
+  void pipChanged(bool inPip) {
+    _machine.pipChanged(inPip);
+    _syncWindow();
   }
 
   @override
   void dispose() {
-    _doubleTapWindowTimer?.cancel();
+    _machine.dispose();
+    _syncWindow();
     _seekHudTimer?.cancel();
     _barHudTimer?.cancel();
     super.dispose();
   }
 
-  void _setDoubleTapWindowActive(bool active) {
-    if (_doubleTapWindowActive == active) return;
-    _doubleTapWindowActive = active;
-    widget.onDoubleTapWindowChanged?.call(active);
-  }
-
-  void _clearDoubleTapWindow() {
-    _doubleTapWindowTimer?.cancel();
-    _doubleTapWindowTimer = null;
-    _firstTapLocalPos = null;
-    _secondTapCandidate = false;
-    _setDoubleTapWindowActive(false);
-  }
-
-  void _handlePointerDown(PointerDownEvent event) {
-    _lastPointerDownGlobal = event.position;
-    if (widget.scrubbing) return;
-    if (_doubleTapWindowTimer != null && _firstTapLocalPos != null) {
-      if ((event.localPosition - _firstTapLocalPos!).distance <=
-          kDoubleTapSlop) {
-        // Standard double-tap rule: 2nd pointer-down within 260ms locks in as
-        // a double-tap candidate even if pointer-up arrives slightly later.
-        _doubleTapWindowTimer?.cancel();
-        _doubleTapWindowTimer = null;
-        _secondTapCandidate = true;
-      }
+  void _syncWindow() {
+    if (_machine.phase != PlayerGesturePhase.waiting) {
+      _windowTimer?.cancel();
+      _windowTimer = null;
+    } else {
+      _windowTimer ??= Timer(PlayerGestureMachine.window, () {
+        _windowTimer = null;
+        _machine.timeout();
+      });
     }
   }
 
-  void _handlePointerCancel(PointerCancelEvent event) {
-    if (_secondTapCandidate) {
-      _clearDoubleTapWindow();
+  void _down(PointerDownEvent event, {bool control = false}) {
+    if (widget.scrubbing) return;
+    final rect = control
+        ? null
+        : widget.progressBarRect?.call()?.shift(
+            event.localPosition - event.position,
+          );
+    _machine.down(
+      event.pointer,
+      _point(event.localPosition),
+      _ms,
+      control: control,
+      bar: rect == null
+          ? null
+          : Rectangle(rect.left, rect.top, rect.width, rect.height),
+    );
+    _syncWindow();
+  }
+
+  void _apply(PlayerGestureAction action, PointerEvent event, Size size) {
+    _syncWindow();
+    switch (action) {
+      case PlayerGestureAction.none:
+      case PlayerGestureAction.capture:
+      case PlayerGestureAction.pass:
+        return;
+      case PlayerGestureAction.toggle:
+        widget.onTap();
+      case PlayerGestureAction.revert:
+        widget.onRevertTap?.call();
+      case PlayerGestureAction.revertBack:
+      case PlayerGestureAction.revertForward:
+        widget.onRevertTap?.call();
+        _handleDoubleTap(action == PlayerGestureAction.revertBack ? -10 : 10);
+      case PlayerGestureAction.startBar:
+      case PlayerGestureAction.updateBar:
+        final bar = _machine.activeBar!;
+        final fraction = ((event.localPosition.dx - bar.left) / bar.width)
+            .clamp(0.0, 1.0);
+        _scrubCurrentPos = Duration(
+          milliseconds: (widget.duration.inMilliseconds * fraction).round(),
+        );
+        if (action == PlayerGestureAction.startBar) {
+          widget.onScrubStart(_scrubCurrentPos);
+        } else {
+          widget.onScrubUpdate(_scrubCurrentPos);
+        }
+      case PlayerGestureAction.startHorizontal:
+        _scrubStartPos = _scrubCurrentPos = widget.currentPosition;
+        _scrubAccumDx = 0;
+        widget.onScrubStart(_scrubCurrentPos);
+      case PlayerGestureAction.updateHorizontal:
+        _scrubAccumDx += event.localDelta.dx;
+        final duration = widget.duration.inMilliseconds;
+        final span = duration.clamp(0, 180000);
+        final delta = (_scrubAccumDx / size.width * span).round();
+        _scrubCurrentPos = Duration(
+          milliseconds: (_scrubStartPos.inMilliseconds + delta).clamp(
+            0,
+            duration,
+          ),
+        );
+        widget.onScrubUpdate(_scrubCurrentPos);
+      case PlayerGestureAction.commit:
+        widget.onScrubEnd(_scrubCurrentPos);
+      case PlayerGestureAction.cancelScrub:
+        widget.onScrubCancel?.call();
+      case PlayerGestureAction.startBrightness:
+        _barHudTimer?.cancel();
+        _verticalLevel = widget.currentBrightness;
+        _emitHud(brightnessLevel: _verticalLevel);
+      case PlayerGestureAction.startVolume:
+        _barHudTimer?.cancel();
+        _verticalLevel = widget.currentVolume;
+        _emitHud(volumeLevel: _verticalLevel);
+      case PlayerGestureAction.brightness:
+      case PlayerGestureAction.volume:
+        _verticalLevel =
+            (_verticalLevel - event.localDelta.dy / (size.height * 0.65)).clamp(
+              0.0,
+              1.0,
+            );
+        if (action == PlayerGestureAction.brightness) {
+          widget.onBrightnessChanged(_verticalLevel);
+          _emitHud(brightnessLevel: _verticalLevel);
+        } else {
+          widget.onVolumeChanged(_verticalLevel);
+          _emitHud(volumeLevel: _verticalLevel);
+        }
+      case PlayerGestureAction.endLevel:
+        _barHudTimer?.cancel();
+        _barHudTimer = Timer(const Duration(milliseconds: 650), () {
+          if (mounted) _emitHud();
+        });
     }
   }
 
@@ -334,32 +467,8 @@ class _PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
     );
   }
 
-  void _handleTapUp(TapUpDetails details, double width) {
-    if (widget.scrubbing) return;
-    if (_secondTapCandidate) {
-      _clearDoubleTapWindow();
-      widget.onRevertTap?.call();
-      if (!widget.locked) {
-        _handleDoubleTap(width, details.localPosition);
-      }
-      return;
-    }
-
-    _doubleTapWindowTimer?.cancel();
-    _firstTapLocalPos = details.localPosition;
-    _secondTapCandidate = false;
-    _setDoubleTapWindowActive(true);
-    _doubleTapWindowTimer = Timer(_doubleTapWindow, _clearDoubleTapWindow);
-    widget.onTap();
-  }
-
-  void _handleDoubleTap(double width, Offset position) {
-    if (widget.locked || widget.scrubbing) return;
-    final dx = position.dx;
-    final isLeft = dx < width / 2;
-    final step = isLeft ? -10 : 10;
-    final sameDirection =
-        (_accumulatedSeek < 0 && isLeft) || (_accumulatedSeek > 0 && !isLeft);
+  void _handleDoubleTap(int step) {
+    final sameDirection = _accumulatedSeek.sign == step.sign;
     _accumulatedSeek = sameDirection ? _accumulatedSeek + step : step;
 
     widget.onSeekBy(Duration(seconds: step));
@@ -372,145 +481,38 @@ class _PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
     });
   }
 
-  Duration _positionForProgressBarDx(double globalDx, Rect barRect) {
-    if (barRect.width <= 0 || widget.duration.inMilliseconds <= 0) {
-      return Duration.zero;
-    }
-    final frac = ((globalDx - barRect.left) / barRect.width).clamp(0.0, 1.0);
-    return Duration(
-      milliseconds: (widget.duration.inMilliseconds * frac).round(),
-    );
-  }
-
-  void _handleHorizontalStart(DragStartDetails details) {
-    if (widget.locked || widget.scrubbing || widget.duration.inMilliseconds <= 0) {
-      return;
-    }
-    _clearDoubleTapWindow();
-    _horizontalDragging = true;
-    final barRect = widget.progressBarRect?.call();
-    final startGlobal = _lastPointerDownGlobal ?? details.globalPosition;
-    if (barRect != null && barRect.contains(startGlobal)) {
-      _draggingProgressBar = true;
-      _activeProgressBarRect = barRect;
-      _scrubCurrentPos = _positionForProgressBarDx(
-        details.globalPosition.dx,
-        barRect,
-      );
-      widget.onScrubStart(_scrubCurrentPos);
-      return;
-    }
-    _draggingProgressBar = false;
-    _activeProgressBarRect = null;
-    _scrubStartPos = widget.currentPosition;
-    _scrubCurrentPos = widget.currentPosition;
-    _scrubAccumDx = 0;
-    widget.onScrubStart(_scrubCurrentPos);
-  }
-
-  void _handleHorizontalUpdate(DragUpdateDetails details, double width) {
-    if (!_horizontalDragging ||
-        widget.locked ||
-        widget.duration.inMilliseconds <= 0 ||
-        width <= 0) {
-      return;
-    }
-    if (_draggingProgressBar && _activeProgressBarRect != null) {
-      _scrubCurrentPos = _positionForProgressBarDx(
-        details.globalPosition.dx,
-        _activeProgressBarRect!,
-      );
-      widget.onScrubUpdate(_scrubCurrentPos);
-      return;
-    }
-    _scrubAccumDx += details.delta.dx;
-    // Full width drag scrubs up to 180 seconds (or full duration if shorter).
-    final maxSpanMs = widget.duration.inMilliseconds < 180000
-        ? widget.duration.inMilliseconds
-        : 180000;
-    final deltaMs = (_scrubAccumDx / width * maxSpanMs).round();
-    final targetMs = (_scrubStartPos.inMilliseconds + deltaMs)
-        .clamp(0, widget.duration.inMilliseconds);
-    _scrubCurrentPos = Duration(milliseconds: targetMs);
-    widget.onScrubUpdate(_scrubCurrentPos);
-  }
-
-  void _handleHorizontalEnd(DragEndDetails details) {
-    if (!_horizontalDragging) return;
-    _horizontalDragging = false;
-    _draggingProgressBar = false;
-    _activeProgressBarRect = null;
-    if (widget.locked || widget.duration.inMilliseconds <= 0) {
-      widget.onScrubCancel?.call();
-      return;
-    }
-    widget.onScrubEnd(_scrubCurrentPos);
-  }
-
-  void _handleVerticalStart(DragStartDetails details, double width) {
-    if (widget.locked || widget.scrubbing) return;
-    _clearDoubleTapWindow();
-    _verticalDragging = true;
-    _barHudTimer?.cancel();
-    _verticalIsLeft = details.localPosition.dx < width / 2;
-    _verticalLevel =
-        _verticalIsLeft ? widget.currentBrightness : widget.currentVolume;
-    if (_verticalIsLeft) {
-      _emitHud(brightnessLevel: _verticalLevel);
-    } else {
-      _emitHud(volumeLevel: _verticalLevel);
-    }
-  }
-
-  void _handleVerticalUpdate(DragUpdateDetails details, double height) {
-    if (!_verticalDragging || widget.locked || widget.scrubbing || height <= 0) {
-      return;
-    }
-    final sensitivity = height * 0.65;
-    _verticalLevel = (_verticalLevel - details.delta.dy / sensitivity)
-        .clamp(0.0, 1.0);
-    if (_verticalIsLeft) {
-      widget.onBrightnessChanged(_verticalLevel);
-      _emitHud(brightnessLevel: _verticalLevel);
-    } else {
-      widget.onVolumeChanged(_verticalLevel);
-      _emitHud(volumeLevel: _verticalLevel);
-    }
-  }
-
-  void _handleVerticalEnd(DragEndDetails details) {
-    if (!_verticalDragging) return;
-    _verticalDragging = false;
-    if (widget.locked || widget.scrubbing) return;
-    _barHudTimer?.cancel();
-    _barHudTimer = Timer(const Duration(milliseconds: 650), () {
-      if (mounted) _emitHud();
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        final height = constraints.maxHeight;
+        final size = constraints.biggest;
         return Listener(
-          behavior: HitTestBehavior.translucent,
-          onPointerDown: _handlePointerDown,
-          onPointerCancel: _handlePointerCancel,
-          child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: _down,
+          onPointerMove: (event) => _apply(
+            _machine.move(
+              event.pointer,
+              _point(event.localPosition),
+              width: size.width,
+            ),
+            event,
+            size,
+          ),
+          onPointerUp: (event) => _apply(
+            _machine.up(
+              event.pointer,
+              _point(event.localPosition),
+              _ms,
+              width: size.width,
+            ),
+            event,
+            size,
+          ),
+          onPointerCancel: (event) =>
+              _apply(_machine.cancel(event.pointer), event, size),
+          child: Semantics(
             key: const Key('phone_player_gesture_layer'),
-            behavior: HitTestBehavior.translucent,
-            onTapUp: (d) => _handleTapUp(d, width),
-            onHorizontalDragStart: _handleHorizontalStart,
-            onHorizontalDragUpdate: (d) => _handleHorizontalUpdate(d, width),
-            onHorizontalDragEnd: _handleHorizontalEnd,
-            onHorizontalDragCancel: () =>
-                _handleHorizontalEnd(DragEndDetails()),
-            onVerticalDragStart: (d) => _handleVerticalStart(d, width),
-            onVerticalDragUpdate: (d) => _handleVerticalUpdate(d, height),
-            onVerticalDragEnd: _handleVerticalEnd,
-            onVerticalDragCancel: () => _handleVerticalEnd(DragEndDetails()),
+            onTap: widget.onTap,
             child: const SizedBox.expand(),
           ),
         );
