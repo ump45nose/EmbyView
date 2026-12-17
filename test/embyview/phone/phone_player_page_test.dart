@@ -9,6 +9,7 @@ import 'package:moonfin/embyview/contracts/services.dart';
 import 'package:moonfin/embyview/contracts/subtitles.dart';
 import 'package:moonfin/embyview/entry.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
+import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_controls.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_page.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_system_bridge.dart';
@@ -16,6 +17,14 @@ import 'package:moonfin/embyview/ui/phone/preview/phone_player_previews.dart';
 import 'package:moonfin/embyview/ui/phone/preview/phone_preview.dart';
 
 import 'shared_test_helpers.dart';
+
+class _WifiNetwork implements PhoneNetworkMonitor {
+  @override
+  Future<PhoneNetworkKind> currentNetwork() async => PhoneNetworkKind.wifi;
+
+  @override
+  Stream<PhoneNetworkKind> get onNetworkChanged => const Stream.empty();
+}
 
 class _PipBridge extends DefaultPhonePlayerSystemBridge {
   final changes = StreamController<bool>.broadcast(sync: true);
@@ -2365,9 +2374,9 @@ void main() {
 
     final barTop =
         tester.getTopLeft(find.byKey(const Key('phone_player_progress_bar'))).dy;
-    final subBottom =
-        tester.getBottomLeft(find.text('English secondary subtitle')).dy;
-    expect(subBottom, lessThanOrEqualTo(barTop));
+    for (final line in ['中文主字幕测试', 'English secondary subtitle']) {
+      expect(tester.getBottomLeft(find.text(line)).dy, lessThanOrEqualTo(barTop));
+    }
 
     await tester.pumpWidget(const SizedBox.shrink());
     await session.close();
@@ -2397,6 +2406,13 @@ void main() {
     );
     await tester.pump();
 
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('phone_player_play_pause')),
+        matching: find.bySemanticsLabel('暂停'),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.byKey(const Key('phone_player_play_pause')));
     await tester.pump();
     expect(session.pauseCalls, 1);
@@ -2479,6 +2495,10 @@ void main() {
     for (var i = 0; i < 4; i++) {
       await tester.tap(find.byKey(const Key('phone_player_cc')));
       await tester.pump(const Duration(milliseconds: 85));
+      expect(
+        find.byKey(const Key('phone_player_subtitle_popup')),
+        i.isEven ? findsOneWidget : findsNothing,
+      );
     }
     expect(tester.takeException(), isNull);
 
@@ -2725,11 +2745,63 @@ void main() {
             platformBridge: platform,
             platformCoordinator: PhonePlayerPlatformCoordinator(),
             systemBridge: system,
+            networkMonitor: _WifiNetwork(),
             initialControlsVisible: visible,
           ),
         ),
       );
       await tester.pump();
+    }
+
+    testWidgets('双击只经过模拟时间 50ms，真实耗时超过 260ms 仍后退一次', (tester) async {
+      await open(tester);
+      await tester.tapAt(blank);
+      await tester.pump(const Duration(milliseconds: 50));
+      // Simulate a slow host without advancing the player's fake clock.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      );
+      await tester.tapAt(blank);
+      await tester.pump();
+      expect(session.seekByCalls, [const Duration(seconds: -10)]);
+      expect(find.text('−10 秒'), findsOneWidget);
+      expect(find.byKey(const Key('phone_player_controls')), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('一次横移后立即松手也按整段位移跳转', (tester) async {
+      await open(tester);
+      final finger = await tester.startGesture(blank);
+      await finger.moveBy(const Offset(422, 0));
+      expect(session.seekCalls, isEmpty);
+      await finger.up();
+      await tester.pump();
+      expect(session.seekCalls, [const Duration(seconds: 690)]);
+      expect(session.seekByCalls, isEmpty);
+      expect(find.byKey(const Key('phone_player_seek_overlay')), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    for (final brightness in [true, false]) {
+      testWidgets('一次纵移后立即松手也调整${brightness ? "亮度" : "音量"}', (tester) async {
+        await open(tester);
+        final finger = await tester.startGesture(
+          brightness ? blank : const Offset(660, 195),
+        );
+        await finger.moveBy(const Offset(0, -100));
+        await finger.up();
+        await tester.pump();
+        final changes = brightness
+            ? platform.brightnessChanges
+            : platform.volumeChanges;
+        expect(changes.single, closeTo(0.5 + 100 / (390 * 0.65), 0.0001));
+        expect(
+          brightness ? platform.volumeChanges : platform.brightnessChanges,
+          isEmpty,
+        );
+        expect(session.seekCalls, isEmpty);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
     }
 
     for (final delta in [const Offset(15, 15), const Offset(45, 0)]) {

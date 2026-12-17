@@ -277,6 +277,27 @@ void main() {
     expect(g.phase, S.idle);
   });
 
+  test('首段拖动计入按下到越过阈值的全部位移，抬手清零', () {
+    for (final (start, delta, action, distance) in [
+      (left, const P(422, 0), A.startHorizontal, 422),
+      (left, const P(0, -100), A.startBrightness, -100),
+      (pause, const P(0, 100), A.startVolume, 100),
+    ]) {
+      final g = machine();
+      first(g, start);
+      expect(g.down(2, start, 50), A.capture);
+      expect(g.move(2, start + delta * 0.03, width: 844), A.none);
+      expect(g.move(2, start + delta, width: 844), action);
+      expect(g.initialDragDelta, distance);
+      expect(
+        g.up(2, start + delta, 90, width: 844),
+        action == A.startHorizontal ? A.commit : A.endLevel,
+      );
+      expect(g.initialDragDelta, 0);
+      expect(g.phase, S.idle);
+    }
+  });
+
   test('纵向拖动只调起手一侧的亮度或音量，松手回到空闲', () {
     for (final at in [left, pause]) {
       final g = machine();

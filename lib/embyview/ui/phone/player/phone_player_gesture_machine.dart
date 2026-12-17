@@ -60,6 +60,11 @@ class PlayerGestureMachine {
   Rectangle<double>? _bar;
   Rectangle<double>? get activeBar => _bar;
 
+  // The move crossing touch slop may be the only one before release. Include
+  // sub-threshold moves too, so event coalescing doesn't change the distance.
+  double _initialDragDelta = 0;
+  double get initialDragDelta => _initialDragDelta;
+
   /// Hit testing may be speculative. Only a real down consumes the window.
   PlayerGestureAction route(Point<double> at, int ms) =>
       _phase == PlayerGesturePhase.waiting &&
@@ -124,6 +129,7 @@ class PlayerGestureMachine {
           _phase = PlayerGesturePhase.bar;
           return PlayerGestureAction.startBar;
         }
+        _initialDragDelta = horizontal ? at.x - start.x : at.y - start.y;
         if (horizontal) {
           _phase = PlayerGesturePhase.horizontal;
           return PlayerGestureAction.startHorizontal;
@@ -213,6 +219,7 @@ class PlayerGestureMachine {
     _origin = null;
     _firstUp = null;
     _bar = null;
+    _initialDragDelta = 0;
     return action;
   }
 }

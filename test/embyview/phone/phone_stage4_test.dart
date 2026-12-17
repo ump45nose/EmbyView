@@ -4,6 +4,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -23,6 +24,7 @@ import 'package:moonfin/embyview/ui/phone/player/phone_player_subtitles.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_system_bridge.dart';
 import 'package:moonfin/embyview/ui/phone/settings/phone_settings_view.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
+import 'package:moonfin/platform/pip_service.dart';
 import 'package:moonfin/playback/playback_lifecycle_handler.dart';
 import 'package:moonfin/util/system_ui.dart';
 
@@ -743,6 +745,84 @@ void main() {
         systemBridge.dispose();
         netMonitor.dispose();
       },
+    );
+
+    testWidgets(
+      'W4.2-R2 #5 画中画普通缓冲：Android 暂停/播放图标与按钮回调一致',
+      (tester) async {
+        tester.view.physicalSize = const Size(844, 390);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        // Exercise the real page → system bridge → PipService path. Only
+        // Android's end of the channel is replaced by the test messenger.
+        const channel = MethodChannel('org.moonfin.androidtv/pip');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        final updates = <MethodCall>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'updatePiPActions') updates.add(call);
+          return null;
+        });
+        final pip = PipService();
+        GetIt.instance.registerSingleton<PipService>(pip);
+        addTearDown(() async {
+          messenger.setMockMethodCallHandler(channel, null);
+          await GetIt.instance.unregister<PipService>(instance: pip);
+          pip.dispose();
+        });
+
+        Future<void> fromAndroid(String method, Object value) async {
+          await messenger.handlePlatformMessage(
+            channel.name,
+            channel.codec.encodeMethodCall(MethodCall(method, value)),
+            null,
+          );
+          await tester.pump();
+        }
+
+        // MainActivity.buildPiPParams selects ic_pip_pause for isPlaying
+        // and ic_pip_play otherwise. Require a fresh phone update each time.
+        void expectButton({required bool pause}) {
+          expect(updates, isNotEmpty);
+          final args = updates.last.arguments as Map;
+          expect(args['phoneActions'], isTrue);
+          expect(args['isPlaying'], pause);
+          updates.clear();
+        }
+
+        final session = _FakePlaybackSession(_playingEpisodeSnapshot());
+        final network = _FakeNetworkMonitor(PhoneNetworkKind.wifi);
+        addTearDown(network.dispose);
+        await tester.pumpWidget(_wrapLandscape(PhonePlayerPage(
+          session: session,
+          services: EmbyViewServices(
+            preferences: _FakePreferences(),
+            accounts: _FakeAccounts(),
+            sessionId: 's_pip_buttons',
+          ),
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+          networkMonitor: network,
+        )));
+        await tester.pump();
+        await fromAndroid('onPiPChanged', true);
+        expect(find.byKey(const Key('phone_player_controls_slot')), findsNothing);
+        expectButton(pause: true);
+
+        session.emit(_playingEpisodeSnapshot(phase: PlaybackPhase.buffering));
+        await tester.pump();
+        expectButton(pause: true);
+        await fromAndroid('onPiPAction', 'playPause');
+        expect(session.pauseCalls, 1);
+        expect(session.resumeCalls, 0);
+        expectButton(pause: false);
+        await fromAndroid('onPiPAction', 'playPause');
+        expect(session.pauseCalls, 1);
+        expect(session.resumeCalls, 1);
+        expectButton(pause: true);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
     );
 
     for (final automatic in [false, true]) {

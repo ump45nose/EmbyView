@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' show Point, Rectangle;
 
 import 'package:flutter/gestures.dart'
-    show HitTestEntry, kDoubleTapSlop, kTouchSlop;
+    show GestureBinding, HitTestEntry, kDoubleTapSlop, kTouchSlop;
 import 'package:flutter/rendering.dart' show BoxHitTestResult, RenderProxyBox;
 import 'package:flutter/widgets.dart';
 
@@ -291,7 +291,9 @@ class RenderControlHitTest extends RenderProxyBox {
 }
 
 class PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
-  final _elapsed = Stopwatch()..start();
+  // Flutter supplies a monotonic stopwatch in the app and injects the same
+  // simulated clock as Timer and pump() in widget tests.
+  final _elapsed = GestureBinding.instance.samplingClock.stopwatch()..start();
   int get _ms => _elapsed.elapsedMilliseconds;
   late final _machine = PlayerGestureMachine(
     doubleTapSlop: kDoubleTapSlop,
@@ -404,11 +406,14 @@ class PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
           widget.onScrubUpdate(_scrubCurrentPos);
         }
       case PlayerGestureAction.startHorizontal:
-        _scrubStartPos = _scrubCurrentPos = widget.currentPosition;
-        _scrubAccumDx = 0;
-        widget.onScrubStart(_scrubCurrentPos);
       case PlayerGestureAction.updateHorizontal:
-        _scrubAccumDx += event.localDelta.dx;
+        final starting = action == PlayerGestureAction.startHorizontal;
+        if (starting) {
+          _scrubStartPos = widget.currentPosition;
+          _scrubAccumDx = _machine.initialDragDelta;
+        } else {
+          _scrubAccumDx += event.localDelta.dx;
+        }
         final duration = widget.duration.inMilliseconds;
         final span = duration.clamp(0, 180000);
         final delta = (_scrubAccumDx / size.width * span).round();
@@ -418,27 +423,32 @@ class PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
             duration,
           ),
         );
-        widget.onScrubUpdate(_scrubCurrentPos);
+        if (starting) {
+          widget.onScrubStart(_scrubCurrentPos);
+        } else {
+          widget.onScrubUpdate(_scrubCurrentPos);
+        }
       case PlayerGestureAction.commit:
         widget.onScrubEnd(_scrubCurrentPos);
       case PlayerGestureAction.cancelScrub:
         widget.onScrubCancel?.call();
       case PlayerGestureAction.startBrightness:
-        _barHudTimer?.cancel();
-        _verticalLevel = widget.currentBrightness;
-        _emitHud(brightnessLevel: _verticalLevel);
       case PlayerGestureAction.startVolume:
-        _barHudTimer?.cancel();
-        _verticalLevel = widget.currentVolume;
-        _emitHud(volumeLevel: _verticalLevel);
       case PlayerGestureAction.brightness:
       case PlayerGestureAction.volume:
+        final starting = action == PlayerGestureAction.startBrightness ||
+            action == PlayerGestureAction.startVolume;
+        final brightness = action == PlayerGestureAction.startBrightness ||
+            action == PlayerGestureAction.brightness;
+        if (starting) {
+          _barHudTimer?.cancel();
+          _verticalLevel =
+              brightness ? widget.currentBrightness : widget.currentVolume;
+        }
+        final dy = starting ? _machine.initialDragDelta : event.localDelta.dy;
         _verticalLevel =
-            (_verticalLevel - event.localDelta.dy / (size.height * 0.65)).clamp(
-              0.0,
-              1.0,
-            );
-        if (action == PlayerGestureAction.brightness) {
+            (_verticalLevel - dy / (size.height * 0.65)).clamp(0.0, 1.0);
+        if (brightness) {
           widget.onBrightnessChanged(_verticalLevel);
           _emitHud(brightnessLevel: _verticalLevel);
         } else {
