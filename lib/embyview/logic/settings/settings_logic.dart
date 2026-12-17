@@ -1033,6 +1033,41 @@ final class SettingsLogic extends ChangeNotifier {
                 lower.contains('unknown')));
   }
 
+  static String? _extractErrorMessage(String body, {String? secret}) {
+    String? raw;
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map) {
+        final err = decoded['error'];
+        if (err is Map && err['message'] is String) {
+          raw = err['message'] as String;
+        } else if (err is String) {
+          raw = err;
+        } else if (decoded['message'] is String) {
+          raw = decoded['message'] as String;
+        }
+      }
+    } catch (_) {
+      return null;
+    }
+    if (raw == null) return null;
+    var sanitized = raw;
+    if (secret != null && secret.isNotEmpty) {
+      sanitized = sanitized.replaceAll(secret, '***');
+    }
+    sanitized = sanitized
+        .replaceAll(RegExp(r'\bsk-[A-Za-z0-9_-]{8,}\b'), '***')
+        .replaceAll(RegExp(r'Bearer\s+\S+', caseSensitive: false), 'Bearer ***')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (sanitized.isEmpty) return null;
+    const maxLen = 120;
+    if (sanitized.length > maxLen) {
+      return '${sanitized.substring(0, maxLen - 1).trimRight()}…';
+    }
+    return sanitized;
+  }
+
   static String? _extractTranslationText(String body) {
     try {
       final decoded = jsonDecode(body);
@@ -1142,7 +1177,7 @@ final class SettingsLogic extends ChangeNotifier {
             body: jsonEncode({
               'model': cleanModel,
               'temperature': 0,
-              'max_tokens': 64,
+              'max_completion_tokens': 64,
               'messages': [
                 {
                   'role': 'system',
@@ -1203,7 +1238,8 @@ final class SettingsLogic extends ChangeNotifier {
         address: cleanAddress,
         model: cleanModel,
         elapsed: sw.elapsed,
-        detail: 'HTTP ${res.statusCode}',
+        httpStatus: res.statusCode,
+        detail: _extractErrorMessage(bodyText, secret: apiKey),
       );
       _emit(_state.copyWith(translationTest: next));
       return next;

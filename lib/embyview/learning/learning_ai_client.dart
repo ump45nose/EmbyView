@@ -391,14 +391,12 @@ final class LearningAiClient {
       final body = <String, dynamic>{
         'model': endpoint.model,
         'temperature': 0.2,
+        'max_completion_tokens': ?maxTokens,
         'messages': [
           {'role': 'system', 'content': system},
           {'role': 'user', 'content': user},
         ],
       };
-      if (maxTokens != null) {
-        body['max_tokens'] = maxTokens;
-      }
       final response = await client
           .post(
             endpoint.url,
