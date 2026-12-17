@@ -53,7 +53,7 @@ class EvSideRail extends StatefulWidget {
   final ValueChanged<ZoneTile>? onOpenAllZone;
   final void Function(ZoneTile zone, NamedRef genre)? onOpenGenre;
   final ValueChanged<ZoneTile>? onShuffleZone;
-  final VoidCallback? onOpenAvatarMenu;
+  final ValueChanged<Rect?>? onOpenAvatarMenu;
   final VoidCallback? onRailCollapsed;
 
   @override
@@ -62,6 +62,8 @@ class EvSideRail extends StatefulWidget {
 
 class _EvSideRailState extends State<EvSideRail> with TickerProviderStateMixin {
   final FocusScopeNode _railScope = FocusScopeNode(debugLabel: 'ev_side_rail_scope');
+  final GlobalKey _avatarRowKey = GlobalKey();
+  bool _suppressCollapseFocusRestore = false;
   late final AnimationController _spinCtrl = AnimationController(
     vsync: this,
     duration: const Duration(seconds: 1),
@@ -209,10 +211,14 @@ class _EvSideRailState extends State<EvSideRail> with TickerProviderStateMixin {
       _hoverCloseTimer = null;
       final ret = _returnFocus;
       final prevDest = _destWhenExpanded;
+      final suppressRestore = _suppressCollapseFocusRestore;
+      _suppressCollapseFocusRestore = false;
       _returnFocus = null;
       _destWhenExpanded = null;
       final destChanged = !_sameNavDest(prevDest, state.current);
-      if (!destChanged && ret != null && ret.canRequestFocus && ret.context != null) {
+      if (suppressRestore) {
+        // Focus is intentionally moving into a rail-triggered modal (e.g. avatar menu).
+      } else if (!destChanged && ret != null && ret.canRequestFocus && ret.context != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || widget.navLogic.state.railMode == NavRailMode.expanded) return;
           if (ret.canRequestFocus && ret.context != null && ret.context!.mounted) {
@@ -286,11 +292,19 @@ class _EvSideRailState extends State<EvSideRail> with TickerProviderStateMixin {
     return null;
   }
 
+  Rect? _avatarRowRect() {
+    final ro = _avatarRowKey.currentContext?.findRenderObject();
+    if (ro is! RenderBox || !ro.hasSize) return null;
+    return ro.localToGlobal(Offset.zero) & ro.size;
+  }
+
   void _activateRailRow(NavState state, NavRailRow row) {
     _hoverOpened = false;
     if (row.kind == NavRowKind.avatar) {
+      final anchorRect = _avatarRowRect();
+      _suppressCollapseFocusRestore = true;
       widget.navLogic.collapseRail();
-      widget.onOpenAvatarMenu?.call();
+      widget.onOpenAvatarMenu?.call(anchorRect);
       return;
     }
     widget.onSelectRow?.call(row);
@@ -873,6 +887,7 @@ class _EvSideRailState extends State<EvSideRail> with TickerProviderStateMixin {
             behavior: HitTestBehavior.opaque,
             onTap: () => _activateRailRow(state, row),
             child: AnimatedContainer(
+              key: isAvatar ? _avatarRowKey : null,
               duration: disableAnimations ? Duration.zero : EvDurations.slow,
               curve: EvCurves.out,
               height: rowH,

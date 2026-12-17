@@ -567,16 +567,19 @@ void main() {
 
     Future<({EvShellController shell, _FakeData data, _FakePrefs prefs, _FakeAccounts accounts})> pumpRealHost(
       WidgetTester tester, {
+      Size size = const Size(1440, 900),
+      UiSizePreference uiSize = UiSizePreference.desk,
       bool showOnboardingOverlay = false,
       int wallItemCount = 60,
       String? initialDetailId,
     }) async {
-      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
       final prefs = _FakePrefs(LocalPreferences(
+        uiSize: uiSize,
         onboardingDismissed: !showOnboardingOverlay,
         backgroundVideo: false,
         themeMusic: false,
@@ -1106,6 +1109,197 @@ void main() {
       expect(prevZoneCalls, 1);
       expect(nextZoneCalls, 1);
       expect(hostBackCalls, 1);
+    });
+
+    Future<void> verifyRailAvatarMenuOnCurrentPage(
+      WidgetTester tester,
+      EvShellController shell, {
+      required Size viewport,
+      required bool expandByEsc,
+      required NavRailMode expectedCollapsedMode,
+      required String label,
+    }) async {
+      final nav = shell.navLogic!;
+      if (expandByEsc) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      } else {
+        nav.expandRail();
+      }
+      await settle(tester, 450);
+      expect(nav.state.railMode, NavRailMode.expanded, reason: '$label: rail should expand');
+
+      // Move down until NavRowKind.avatar is focused
+      for (var step = 0; step < 12; step++) {
+        final curRow = nav.state.rows[nav.state.focusedRow];
+        if (curRow.kind == NavRowKind.avatar) break;
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await settle(tester, 80);
+      }
+      expect(
+        nav.state.rows[nav.state.focusedRow].kind,
+        NavRowKind.avatar,
+        reason: '$label: avatar row should be focused',
+      );
+
+      final avatarRowFinder = find.byKey(const Key('ev_rail_row_avatar'));
+      expect(avatarRowFinder, findsOneWidget, reason: '$label: avatar row finder');
+      final avatarRect = tester.getRect(avatarRowFinder);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle(tester, 450);
+
+      final menuFinder = find.byKey(const Key('ev_avatar_menu'));
+      expect(menuFinder, findsOneWidget, reason: '$label: avatar menu should open');
+      final menuRect = tester.getRect(menuFinder);
+
+      expect(
+        menuRect.left,
+        greaterThanOrEqualTo(avatarRect.right),
+        reason: '$label: menu left (${menuRect.left}) should be >= avatar right (${avatarRect.right})',
+      );
+      expect(menuRect.top, greaterThanOrEqualTo(0.0), reason: '$label: menu top should stay on screen');
+      expect(menuRect.bottom, lessThanOrEqualTo(viewport.height), reason: '$label: menu bottom should stay on screen');
+      // Bottom aligns with avatar row unless bottom-aligning would push the top off-screen.
+      final margin = viewport.width >= 1900 ? viewport.width * 0.01795 * 0.75 : 12.0;
+      if (avatarRect.bottom - menuRect.height >= margin) {
+        expect(
+          (menuRect.bottom - avatarRect.bottom).abs(),
+          lessThanOrEqualTo(2.0),
+          reason: '$label: menu bottom (${menuRect.bottom}) should align with avatar bottom (${avatarRect.bottom})',
+        );
+      } else {
+        expect(
+          menuRect.top,
+          closeTo(margin, 2.0),
+          reason: '$label: overflowing menu should clamp top to screen margin ($margin)',
+        );
+      }
+
+      // Esc closes menu and keeps rail collapsed/dots
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester, 450);
+      expect(find.byKey(const Key('ev_avatar_menu')), findsNothing, reason: '$label: Esc should close menu');
+      expect(nav.state.railMode, expectedCollapsedMode, reason: '$label: rail should remain closed');
+      final restoredFocus = FocusManager.instance.primaryFocus;
+      expect(restoredFocus, isNotNull, reason: '$label: focus should be restored after closing menu');
+      expect(
+        restoredFocus!.debugLabel,
+        isNot('ev_side_rail_scope'),
+        reason: '$label: focus should return to page content, not rail',
+      );
+    }
+
+    for (final preset in const [
+      (name: 'desk 1440x900', size: Size(1440, 900), uiSize: UiSizePreference.desk),
+      (name: 'big 1920x1080', size: Size(1920, 1080), uiSize: UiSizePreference.big),
+    ]) {
+      testWidgets('A9: rail avatar row opens anchored menu on Home, Zone, Detail, Wall, Search (${preset.name})', (tester) async {
+        final env = await pumpRealHost(tester, size: preset.size, uiSize: preset.uiSize);
+        final nav = env.shell.navLogic!;
+
+        // 1. Home
+        await verifyRailAvatarMenuOnCurrentPage(
+          tester,
+          env.shell,
+          viewport: preset.size,
+          expandByEsc: true,
+          expectedCollapsedMode: NavRailMode.collapsed,
+          label: '${preset.name} Home',
+        );
+
+        // 2. Zone
+        nav.selectChannel(const NavZone('movie'));
+        await settle(tester, 650);
+        await verifyRailAvatarMenuOnCurrentPage(
+          tester,
+          env.shell,
+          viewport: preset.size,
+          expandByEsc: true,
+          expectedCollapsedMode: NavRailMode.dots,
+          label: '${preset.name} Zone',
+        );
+
+        // 3. Wall
+        nav.openPanelWall(
+          const (
+            scope: ZoneWallScope('movie'),
+            sort: WallSort.title,
+            sortOrder: null,
+            watched: WatchFilter.all,
+            genreId: null,
+            years: null,
+            technology: null,
+          ),
+          title: '电影',
+        );
+        await settle(tester, 650);
+        await verifyRailAvatarMenuOnCurrentPage(
+          tester,
+          env.shell,
+          viewport: preset.size,
+          expandByEsc: false,
+          expectedCollapsedMode: NavRailMode.dots,
+          label: '${preset.name} Wall',
+        );
+
+        // 4. Detail
+        env.shell.onOpenDetail?.call('movie_detail_1');
+        await settle(tester, 450);
+        expect(find.byKey(const Key('ev_detail_play_btn')), findsOneWidget);
+        await verifyRailAvatarMenuOnCurrentPage(
+          tester,
+          env.shell,
+          viewport: preset.size,
+          expandByEsc: false,
+          expectedCollapsedMode: NavRailMode.dots,
+          label: '${preset.name} Detail',
+        );
+
+        // 5. Search
+        nav.selectChannel(const NavSearch());
+        await settle(tester, 450);
+        await verifyRailAvatarMenuOnCurrentPage(
+          tester,
+          env.shell,
+          viewport: preset.size,
+          expandByEsc: true,
+          expectedCollapsedMode: NavRailMode.dots,
+          label: '${preset.name} Search',
+        );
+      });
+    }
+
+    testWidgets('A9: opening rail avatar menu on Home leaves no stale flag when entering Detail', (tester) async {
+      final env = await pumpRealHost(tester);
+      final nav = env.shell.navLogic!;
+
+      // Open avatar menu from rail on Home, then Esc close
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester, 450);
+      for (var step = 0; step < 12; step++) {
+        if (nav.state.rows[nav.state.focusedRow].kind == NavRowKind.avatar) break;
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await settle(tester, 80);
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle(tester, 450);
+      expect(find.byKey(const Key('ev_avatar_menu')), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester, 450);
+      expect(find.byKey(const Key('ev_avatar_menu')), findsNothing);
+      expect(nav.state.railMode, NavRailMode.collapsed);
+
+      // Navigate into Detail -> menu must NOT pop up and Esc must still pop Detail back to Home
+      env.shell.onOpenDetail?.call('movie_detail_1');
+      await settle(tester, 450);
+      expect(find.byKey(const Key('ev_detail_play_btn')), findsOneWidget);
+      expect(find.byKey(const Key('ev_avatar_menu')), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester, 650);
+      expect(find.byKey(const Key('ev_detail_play_btn')), findsNothing);
+      expect(env.shell.current, const EvHomeDestination());
     });
   });
 }
