@@ -194,6 +194,8 @@ class PhonePlayerGestureLayer extends StatefulWidget {
     required this.currentBrightness,
     required this.onTap,
     this.onRevertTap,
+    this.onDoubleTapWindowChanged,
+    this.progressBarRect,
     required this.onSeekBy,
     required this.onScrubStart,
     required this.onScrubUpdate,
@@ -215,6 +217,15 @@ class PhonePlayerGestureLayer extends StatefulWidget {
   /// Called when a second tap lands within the double-tap window, reverting
   /// the optimistic single-tap toggle emitted on tap 1.
   final VoidCallback? onRevertTap;
+
+  /// Notifies the parent whenever the 260ms double-tap guard window opens or closes
+  /// so all floating overlay buttons ignore taps during the window.
+  final ValueChanged<bool>? onDoubleTapWindowChanged;
+
+  /// Returns the global screen rect of the progress bar when controls are visible
+  /// so a horizontal drag starting on the bar during the double-tap window scrubs
+  /// by absolute bar position instead of relative screen delta.
+  final Rect? Function()? progressBarRect;
   final ValueChanged<Duration> onSeekBy;
   final ValueChanged<Duration> onScrubStart;
   final ValueChanged<Duration> onScrubUpdate;
@@ -232,15 +243,19 @@ class PhonePlayerGestureLayer extends StatefulWidget {
 class _PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
   static const Duration _doubleTapWindow = Duration(milliseconds: 260);
 
-  Offset? _lastTapPos;
-  bool _tap1WasReversible = false;
-  Timer? _doubleTapResetTimer;
+  Offset? _firstTapLocalPos;
+  Offset? _lastPointerDownGlobal;
+  bool _secondTapCandidate = false;
+  bool _doubleTapWindowActive = false;
+  Timer? _doubleTapWindowTimer;
   int _accumulatedSeek = 0;
   Timer? _seekHudTimer;
   Timer? _barHudTimer;
 
   // Horizontal scrub drag state
   bool _horizontalDragging = false;
+  bool _draggingProgressBar = false;
+  Rect? _activeProgressBarRect;
   Duration _scrubStartPos = Duration.zero;
   Duration _scrubCurrentPos = Duration.zero;
   double _scrubAccumDx = 0;
@@ -264,17 +279,45 @@ class _PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
 
   @override
   void dispose() {
-    _doubleTapResetTimer?.cancel();
+    _doubleTapWindowTimer?.cancel();
     _seekHudTimer?.cancel();
     _barHudTimer?.cancel();
     super.dispose();
   }
 
-  void _clearPendingTap() {
-    _doubleTapResetTimer?.cancel();
-    _doubleTapResetTimer = null;
-    _lastTapPos = null;
-    _tap1WasReversible = false;
+  void _setDoubleTapWindowActive(bool active) {
+    if (_doubleTapWindowActive == active) return;
+    _doubleTapWindowActive = active;
+    widget.onDoubleTapWindowChanged?.call(active);
+  }
+
+  void _clearDoubleTapWindow() {
+    _doubleTapWindowTimer?.cancel();
+    _doubleTapWindowTimer = null;
+    _firstTapLocalPos = null;
+    _secondTapCandidate = false;
+    _setDoubleTapWindowActive(false);
+  }
+
+  void _handlePointerDown(PointerDownEvent event) {
+    _lastPointerDownGlobal = event.position;
+    if (widget.scrubbing) return;
+    if (_doubleTapWindowTimer != null && _firstTapLocalPos != null) {
+      if ((event.localPosition - _firstTapLocalPos!).distance <=
+          kDoubleTapSlop) {
+        // Standard double-tap rule: 2nd pointer-down within 260ms locks in as
+        // a double-tap candidate even if pointer-up arrives slightly later.
+        _doubleTapWindowTimer?.cancel();
+        _doubleTapWindowTimer = null;
+        _secondTapCandidate = true;
+      }
+    }
+  }
+
+  void _handlePointerCancel(PointerCancelEvent event) {
+    if (_secondTapCandidate) {
+      _clearDoubleTapWindow();
+    }
   }
 
   void _emitHud({
@@ -293,28 +336,20 @@ class _PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
 
   void _handleTapUp(TapUpDetails details, double width) {
     if (widget.scrubbing) return;
-    final pos = details.localPosition;
-    final lastPos = _lastTapPos;
-    final withinWindow = _doubleTapResetTimer != null &&
-        lastPos != null &&
-        (pos - lastPos).distance <= kDoubleTapSlop;
-
-    if (withinWindow) {
-      final shouldRevert = _tap1WasReversible;
-      _clearPendingTap();
-      if (shouldRevert) {
-        widget.onRevertTap?.call();
-      }
+    if (_secondTapCandidate) {
+      _clearDoubleTapWindow();
+      widget.onRevertTap?.call();
       if (!widget.locked) {
-        _handleDoubleTap(width, pos);
+        _handleDoubleTap(width, details.localPosition);
       }
       return;
     }
 
-    _clearPendingTap();
-    _lastTapPos = pos;
-    _tap1WasReversible = true;
-    _doubleTapResetTimer = Timer(_doubleTapWindow, _clearPendingTap);
+    _doubleTapWindowTimer?.cancel();
+    _firstTapLocalPos = details.localPosition;
+    _secondTapCandidate = false;
+    _setDoubleTapWindowActive(true);
+    _doubleTapWindowTimer = Timer(_doubleTapWindow, _clearDoubleTapWindow);
     widget.onTap();
   }
 
@@ -337,12 +372,36 @@ class _PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
     });
   }
 
+  Duration _positionForProgressBarDx(double globalDx, Rect barRect) {
+    if (barRect.width <= 0 || widget.duration.inMilliseconds <= 0) {
+      return Duration.zero;
+    }
+    final frac = ((globalDx - barRect.left) / barRect.width).clamp(0.0, 1.0);
+    return Duration(
+      milliseconds: (widget.duration.inMilliseconds * frac).round(),
+    );
+  }
+
   void _handleHorizontalStart(DragStartDetails details) {
     if (widget.locked || widget.scrubbing || widget.duration.inMilliseconds <= 0) {
       return;
     }
-    _clearPendingTap();
+    _clearDoubleTapWindow();
     _horizontalDragging = true;
+    final barRect = widget.progressBarRect?.call();
+    final startGlobal = _lastPointerDownGlobal ?? details.globalPosition;
+    if (barRect != null && barRect.contains(startGlobal)) {
+      _draggingProgressBar = true;
+      _activeProgressBarRect = barRect;
+      _scrubCurrentPos = _positionForProgressBarDx(
+        details.globalPosition.dx,
+        barRect,
+      );
+      widget.onScrubStart(_scrubCurrentPos);
+      return;
+    }
+    _draggingProgressBar = false;
+    _activeProgressBarRect = null;
     _scrubStartPos = widget.currentPosition;
     _scrubCurrentPos = widget.currentPosition;
     _scrubAccumDx = 0;
@@ -354,6 +413,14 @@ class _PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
         widget.locked ||
         widget.duration.inMilliseconds <= 0 ||
         width <= 0) {
+      return;
+    }
+    if (_draggingProgressBar && _activeProgressBarRect != null) {
+      _scrubCurrentPos = _positionForProgressBarDx(
+        details.globalPosition.dx,
+        _activeProgressBarRect!,
+      );
+      widget.onScrubUpdate(_scrubCurrentPos);
       return;
     }
     _scrubAccumDx += details.delta.dx;
@@ -371,6 +438,8 @@ class _PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
   void _handleHorizontalEnd(DragEndDetails details) {
     if (!_horizontalDragging) return;
     _horizontalDragging = false;
+    _draggingProgressBar = false;
+    _activeProgressBarRect = null;
     if (widget.locked || widget.duration.inMilliseconds <= 0) {
       widget.onScrubCancel?.call();
       return;
@@ -380,7 +449,7 @@ class _PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
 
   void _handleVerticalStart(DragStartDetails details, double width) {
     if (widget.locked || widget.scrubbing) return;
-    _clearPendingTap();
+    _clearDoubleTapWindow();
     _verticalDragging = true;
     _barHudTimer?.cancel();
     _verticalIsLeft = details.localPosition.dx < width / 2;
@@ -425,19 +494,25 @@ class _PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final height = constraints.maxHeight;
-        return GestureDetector(
-          key: const Key('phone_player_gesture_layer'),
+        return Listener(
           behavior: HitTestBehavior.translucent,
-          onTapUp: (d) => _handleTapUp(d, width),
-          onHorizontalDragStart: _handleHorizontalStart,
-          onHorizontalDragUpdate: (d) => _handleHorizontalUpdate(d, width),
-          onHorizontalDragEnd: _handleHorizontalEnd,
-          onHorizontalDragCancel: () => _handleHorizontalEnd(DragEndDetails()),
-          onVerticalDragStart: (d) => _handleVerticalStart(d, width),
-          onVerticalDragUpdate: (d) => _handleVerticalUpdate(d, height),
-          onVerticalDragEnd: _handleVerticalEnd,
-          onVerticalDragCancel: () => _handleVerticalEnd(DragEndDetails()),
-          child: const SizedBox.expand(),
+          onPointerDown: _handlePointerDown,
+          onPointerCancel: _handlePointerCancel,
+          child: GestureDetector(
+            key: const Key('phone_player_gesture_layer'),
+            behavior: HitTestBehavior.translucent,
+            onTapUp: (d) => _handleTapUp(d, width),
+            onHorizontalDragStart: _handleHorizontalStart,
+            onHorizontalDragUpdate: (d) => _handleHorizontalUpdate(d, width),
+            onHorizontalDragEnd: _handleHorizontalEnd,
+            onHorizontalDragCancel: () =>
+                _handleHorizontalEnd(DragEndDetails()),
+            onVerticalDragStart: (d) => _handleVerticalStart(d, width),
+            onVerticalDragUpdate: (d) => _handleVerticalUpdate(d, height),
+            onVerticalDragEnd: _handleVerticalEnd,
+            onVerticalDragCancel: () => _handleVerticalEnd(DragEndDetails()),
+            child: const SizedBox.expand(),
+          ),
         );
       },
     );

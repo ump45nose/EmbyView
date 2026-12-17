@@ -595,6 +595,7 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
     this.chapters = const [],
     this.introRange,
     this.showSkipIntro = false,
+    this.progressBarKey,
     this.now,
     this.onBack,
     this.onLock,
@@ -621,6 +622,7 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
   final List<ChapterMark> chapters;
   final TimeRange? introRange;
   final bool showSkipIntro;
+  final GlobalKey? progressBarKey;
   final DateTime? now;
   final VoidCallback? onBack;
   final VoidCallback? onLock;
@@ -792,16 +794,19 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
               ),
               const SizedBox(height: 2),
               // Row 2: progress bar
-              PhonePlayerProgressBar(
-                position: position,
-                duration: duration,
-                bufferedUntil: bufferedUntil,
-                introRange: introRange,
-                chapters: chapters,
-                onTapSeek: onTapSeek,
-                onScrubStart: onScrubStart,
-                onScrubUpdate: onScrubUpdate,
-                onScrubEnd: onScrubEnd,
+              KeyedSubtree(
+                key: progressBarKey,
+                child: PhonePlayerProgressBar(
+                  position: position,
+                  duration: duration,
+                  bufferedUntil: bufferedUntil,
+                  introRange: introRange,
+                  chapters: chapters,
+                  onTapSeek: onTapSeek,
+                  onScrubStart: onScrubStart,
+                  onScrubUpdate: onScrubUpdate,
+                  onScrubEnd: onScrubEnd,
+                ),
               ),
               const SizedBox(height: 2),
               // Row 3: unified flat button bar (proto.css:2523, 2526, 2719:
@@ -2205,12 +2210,10 @@ class PhonePlayerLockOverlay extends StatelessWidget {
     super.key,
     required this.visible,
     required this.onUnlock,
-    this.ignoreTap = false,
   });
 
   final bool visible;
   final VoidCallback onUnlock;
-  final bool ignoreTap;
 
   @override
   Widget build(BuildContext context) {
@@ -2220,28 +2223,25 @@ class PhonePlayerLockOverlay extends StatelessWidget {
       left: leftPad,
       top: 0,
       bottom: 0,
-      child: IgnorePointer(
-        ignoring: ignoreTap,
-        child: Center(
-          child: Semantics(
-            button: true,
-            label: '解锁',
-            child: GestureDetector(
-              key: const Key('phone_player_unlock'),
-              behavior: HitTestBehavior.opaque,
-              onTap: onUnlock,
-              child: const PhonePlayerGlass(
-                width: 48,
-                height: 48,
-                borderRadius: 24,
-                color: Color.fromRGBO(28, 28, 33, 0.68),
-                child: Center(
-                  child: EvIcon(
-                    EvIcons.lock,
-                    size: 22,
-                    color: Color(0xFFFFFFFF),
-                    forcePaper: false,
-                  ),
+      child: Center(
+        child: Semantics(
+          button: true,
+          label: '解锁',
+          child: GestureDetector(
+            key: const Key('phone_player_unlock'),
+            behavior: HitTestBehavior.opaque,
+            onTap: onUnlock,
+            child: const PhonePlayerGlass(
+              width: 48,
+              height: 48,
+              borderRadius: 24,
+              color: Color.fromRGBO(28, 28, 33, 0.68),
+              child: Center(
+                child: EvIcon(
+                  EvIcons.lock,
+                  size: 22,
+                  color: Color(0xFFFFFFFF),
+                  forcePaper: false,
                 ),
               ),
             ),

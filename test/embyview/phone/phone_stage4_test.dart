@@ -119,6 +119,7 @@ class _FakeSystemBridge extends PhonePlayerSystemBridge {
   bool enterPiPResult = true;
   bool? lastEnterPiPHasNext;
   int updateActionsCalls = 0;
+  bool? lastActionsIsPlaying;
   bool? lastActionsHasNext;
   String? lastNowPlayingTitle;
   String? lastNowPlayingSubtitle;
@@ -188,6 +189,7 @@ class _FakeSystemBridge extends PhonePlayerSystemBridge {
     required bool hasNext,
   }) async {
     updateActionsCalls++;
+    lastActionsIsPlaying = isPlaying;
     lastActionsHasNext = hasNext;
   }
 
@@ -696,6 +698,47 @@ void main() {
         await tester.pump(const Duration(seconds: 6));
         expect(session.playNextCalls, 3);
         expect(session.closeCalls, 0);
+        await tester.pumpWidget(const SizedBox.shrink());
+        systemBridge.dispose();
+        netMonitor.dispose();
+      },
+    );
+
+    testWidgets(
+      'W4.2-R2 #5 PiP buffering reports isPlaying=true matching playPause -> pause()',
+      (tester) async {
+        tester.view.physicalSize = const Size(844, 390);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final session = _FakePlaybackSession(_playingEpisodeSnapshot());
+        final systemBridge = _FakeSystemBridge();
+        final netMonitor = _FakeNetworkMonitor(PhoneNetworkKind.wifi);
+        await tester.pumpWidget(_wrapLandscape(PhonePlayerPage(
+          session: session,
+          services: EmbyViewServices(
+            preferences: _FakePreferences(),
+            accounts: _FakeAccounts(),
+            sessionId: 's_pip_buf',
+          ),
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+          systemBridge: systemBridge,
+          networkMonitor: netMonitor,
+        )));
+        await tester.pump();
+
+        systemBridge.emitPipChanged(true);
+        await tester.pump();
+        session.emit(_playingEpisodeSnapshot(phase: PlaybackPhase.buffering));
+        await tester.pump();
+
+        expect(systemBridge.lastActionsIsPlaying, isTrue);
+        systemBridge.emitPipAction('playPause');
+        await tester.pump();
+        expect(session.pauseCalls, 1);
+        expect(session.resumeCalls, 0);
+
         await tester.pumpWidget(const SizedBox.shrink());
         systemBridge.dispose();
         netMonitor.dispose();
