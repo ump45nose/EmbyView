@@ -1848,6 +1848,8 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
       onBackKeyDownDismiss: _dismissTopOverlay,
       shouldIgnoreBackKey: () =>
           _shell.screensaverActive || EvMenuChannel.instance.isRecordingShortcut,
+      onBackKeyTrace: (event, details) =>
+          EvDiagnosticsLog.instance.record('back_key', event, details: details),
       onPrevZone: _handlePrevZone,
       onNextZone: _handleNextZone,
       onLeftEdge: _handleLeftEdge,
@@ -2946,23 +2948,11 @@ String embyViewLoginRoute({
       : Uri(path: embyViewLoginPath, queryParameters: params).toString();
 }
 
-bool isEmbyViewAndroidTvDevice({
-  required bool isAndroid,
-  required bool isTV,
-  required String? flavor,
-}) => isAndroid && isTV && flavor == 'embyview';
-
 bool isEmbyViewTvDevice({
   required bool isAndroid,
   required bool isTV,
   required String? flavor,
 }) => isEmbyViewAndroidTvDevice(isAndroid: isAndroid, isTV: isTV, flavor: flavor);
-
-bool get isEmbyViewAndroidTv => isEmbyViewAndroidTvDevice(
-  isAndroid: PlatformDetection.isAndroid,
-  isTV: PlatformDetection.isTV && !PlatformDetection.canUsePhoneLayout,
-  flavor: appFlavor,
-);
 
 bool get isEmbyViewTv => isEmbyViewTvDevice(
   isAndroid: PlatformDetection.isAndroid,

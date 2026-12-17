@@ -21,6 +21,7 @@ import '../contracts/playback.dart';
 import '../contracts/preferences.dart';
 import '../contracts/shortcuts.dart';
 import '../contracts/subtitles.dart';
+import '../platform_mode.dart';
 
 /// Device choices are independent of Moonfin's per-user preference scope.
 class MachinePreferences implements EmbyViewPreferences {
@@ -32,10 +33,15 @@ class MachinePreferences implements EmbyViewPreferences {
     this._loadDefaultZones,
     this._smbChannel,
     this._useSmb,
+    this._defaultGlassBlur,
   ) {
     try {
       final raw = _store.getString(_key);
       final stored = raw == null ? <String, dynamic>{} : jsonDecode(raw) as Map;
+      // Before the user-set marker existed, glass was on by default
+      // everywhere, so a stored `false` can only be a manual choice.
+      _glassBlurUserSet = stored['glassBlurUserSet'] == true ||
+          (!stored.containsKey('glassBlurUserSet') && stored['glassBlur'] == false);
       _current = _decode(stored);
       final smb = stored['smbMediaFolder'];
       if (smb is Map) {
@@ -46,7 +52,7 @@ class MachinePreferences implements EmbyViewPreferences {
       _localIdentity = stored['mediaFolderIdentity'] as String? ?? '';
 
     } catch (_) {
-      _current = LocalPreferences(zones: _defaults);
+      _current = LocalPreferences(zones: _defaults, glassBlur: _defaultGlassBlur);
     }
   }
 
@@ -61,6 +67,7 @@ class MachinePreferences implements EmbyViewPreferences {
     bool? useSmb,
     List<ZonePreference> defaultZones = const [],
     Future<List<ZonePreference>> Function()? loadDefaultZones,
+    bool? defaultGlassBlur,
   }) async {
     final result = MachinePreferences._(
       store ?? await SharedPreferences.getInstance(),
@@ -70,6 +77,7 @@ class MachinePreferences implements EmbyViewPreferences {
       loadDefaultZones,
       smbChannel,
       useSmb ?? (Platform.isAndroid || Platform.isWindows),
+      defaultGlassBlur ?? defaultGlassBlurForPlatform(isAndroidTv: isEmbyViewAndroidTv),
     );
     if (result._useSmb || result._smbConfig != null) {
       await result._openSmb(connect: false);
@@ -128,8 +136,14 @@ class MachinePreferences implements EmbyViewPreferences {
     return _directory = await LocalMediaDirectory.open(status, identity: identity, preserveLegacyJobs: _localIdentity.isEmpty);
   });
 
+  /// Glass is off by default on Android TV and on everywhere else; only a
+  /// value the user changed in Settings overrides the platform default.
+  static bool defaultGlassBlurForPlatform({required bool isAndroidTv}) => !isAndroidTv;
+
   final List<ZonePreference> _defaults;
   final Future<List<ZonePreference>> Function()? _loadDefaultZones;
+  final bool _defaultGlassBlur;
+  bool _glassBlurUserSet = false;
   final _changes = StreamController<LocalPreferences>.broadcast(sync: true);
   late LocalPreferences _current;
   Future<void> _write = Future.value();
@@ -140,8 +154,10 @@ class MachinePreferences implements EmbyViewPreferences {
 
   Future<void> _save(FutureOr<LocalPreferences> Function() value) {
     final operation = _write.then((_) async {
+      final next = await value();
+      if (next.glassBlur != _current.glassBlur) _glassBlurUserSet = true;
       final candidate = _decode(
-        _encode(await value()),
+        _encode(next),
         mediaFolder: _current.mediaFolder,
       );
       try {
@@ -461,6 +477,7 @@ class MachinePreferences implements EmbyViewPreferences {
     },
     'theme': p.theme.name,
     'glassBlur': p.glassBlur,
+    'glassBlurUserSet': _glassBlurUserSet,
     'uiSize': p.uiSize?.name,
     'seriesSort': p.seriesSort.name,
     'chooseUser': p.chooseUserOnStartup,
@@ -515,11 +532,11 @@ class MachinePreferences implements EmbyViewPreferences {
       state: MediaFolderState.unconfigured,
     ),
   }) {
-    final d = LocalPreferences(zones: _defaults);
+    final d = LocalPreferences(zones: _defaults, glassBlur: _defaultGlassBlur);
     final p = {..._encode(d), ...stored};
     return LocalPreferences(
       theme: _enum(ThemeMode.values, p['theme'], d.theme),
-      glassBlur: p['glassBlur'] is bool ? p['glassBlur'] as bool : d.glassBlur,
+      glassBlur: _glassBlurUserSet && p['glassBlur'] is bool ? p['glassBlur'] as bool : d.glassBlur,
       uiSize: _nullableEnum(UiSizePreference.values, p['uiSize']),
       seriesSort: _enum(ShelfSort.values, p['seriesSort'], d.seriesSort),
       chooseUserOnStartup: p['chooseUser'] as bool,
