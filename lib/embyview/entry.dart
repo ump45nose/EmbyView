@@ -29,6 +29,7 @@ import '../data/database/offline_database.dart';
 import '../data/services/download_service.dart';
 import '../data/services/sync_service.dart';
 import 'platform_mode.dart';
+import 'mac_background.dart';
 
 export 'platform_mode.dart';
 import '../data/services/remove_watched_service.dart';
@@ -2511,6 +2512,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
             )
           : null;
       DownloadsLogic? downloads;
+      VoidCallback? unbindMacDownloads;
       final playback = MoonfinPlaybackAdapter(
         manager: manager,
         client: client,
@@ -2540,7 +2542,11 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
           other: preferences.current.anime4kForOther,
         ),
         isAnimeItem: data.isAnimePlaybackItem,
-        phoneLocalPlayback: phoneRepo == null ? null : PhoneLocalPlayback(phoneRepo, onStopped: () async { await downloads?.localPlaybackStopped(); }),
+        phoneLocalPlayback: phoneRepo == null ? null : PhoneLocalPlayback(
+          phoneRepo,
+          isOnline: () => downloads?.offline == false,
+          onStopped: () async { await downloads?.localPlaybackStopped(); },
+        ),
       );
       final subtitles = subtitleRuntime.bind(
         profileId,
@@ -2572,6 +2578,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         SyncService.openPhoneWrites(client, repository: phoneRepo);
         SyncService.bindPhoneDelete(client, (item, generation) => service.deletePhoneJob(item.id, expectedGeneration: generation, requireSession: true));
         DownloadsLogic.current = downloads;
+        if (PlatformDetection.isMacOS) unbindMacDownloads = bindMacDownloads(downloads);
         unawaited(data.defaultZonePreferences().catchError((_) => <ZonePreference>[]));
         unawaited(downloads.start());
       }
@@ -2598,6 +2605,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         learning: learning,
         idle: idle,
         invalidate: () {
+          unbindMacDownloads?.call();
           downloads?.beginClose();
           unawaited(wakelock.dispose().catchError((_) {}));
           unawaited(idle.close().catchError((_) {}));

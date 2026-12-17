@@ -274,7 +274,6 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
   void Function() _bindManager() {
     final restoreSource = manager.bindPlaybackSource(
       _resolver,
-      // EmbyView: local sessions record progress instead of online reports.
       phoneLocalPlayback == null ? EmbyPlaySessionService(client) : PhoneLocalPlayerService(client, phoneLocalPlayback!),
       backend: native.backend,
       verifyExternalSubtitles: true,

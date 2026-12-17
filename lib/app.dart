@@ -34,6 +34,7 @@ import 'data/services/topshelf_service.dart';
 import 'data/services/watch_next_service.dart';
 import 'di/providers.dart';
 import 'embyview/entry.dart';
+import 'embyview/mac_background.dart';
 import 'embyview/ui/shell/ev_menu_channel.dart';
 import 'embyview/ui/shell/ev_player.dart';
 import 'l10n/app_localizations.dart';
@@ -1159,6 +1160,7 @@ class _GlobalShortcutScopeState extends State<_GlobalShortcutScope>
     // Read the window bounds before hiding so the saved geometry stays correct
     // on platforms where a hidden window reports stale size or position.
     await _saveWindowGeometry();
+    if (await handleMacWindowClose(EvPlayer.activeSessionListenable.value)) return;
     // Hide right away so the window disappears instantly while the slower
     // database and preference teardown finishes.
     try {
