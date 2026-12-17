@@ -458,6 +458,7 @@ class EvAvatarMenuOverlay extends StatefulWidget {
     super.key,
     required this.open,
     this.scopeNode,
+    this.anchorRect,
     required this.onDismiss,
     this.onClosed,
     required this.child,
@@ -465,6 +466,7 @@ class EvAvatarMenuOverlay extends StatefulWidget {
 
   final bool open;
   final FocusScopeNode? scopeNode;
+  final Rect? anchorRect;
   final VoidCallback onDismiss;
   final VoidCallback? onClosed;
   final Widget child;
@@ -562,6 +564,47 @@ class _EvAvatarMenuOverlayState extends State<EvAvatarMenuOverlay>
     if (!_mountedOverlay && !widget.open) return const SizedBox.shrink();
     final scale = EvScale.of(context);
     final dyPx = scale.rem(0.375);
+    final anchorRect = widget.anchorRect;
+    final menuFence = EvFocusFence(
+      key: const Key('ev_avatar_menu_fence'),
+      debugLabel: 'ev_avatar_menu_fence',
+      scopeNode: widget.scopeNode,
+      autofocus: widget.open,
+      onDismiss: widget.open ? widget.onDismiss : () {},
+      child: IgnorePointer(
+        ignoring: !widget.open,
+        child: AnimatedBuilder(
+          animation: _ctrl,
+          builder: (_, child) {
+            final op = _fadeAnim.value.clamp(0.0, 1.0);
+            final tr = _transformAnim.value;
+            return Opacity(
+              opacity: op,
+              child: Transform.translate(
+                offset: Offset(0, -(1.0 - tr) * dyPx),
+                child: Transform.scale(
+                  scale: 0.97 + 0.03 * tr,
+                  alignment: anchorRect != null ? Alignment.bottomLeft : Alignment.topRight,
+                  child: child,
+                ),
+              ),
+            );
+          },
+          child: widget.child,
+        ),
+      ),
+    );
+
+    Rect? localAnchor = anchorRect;
+    if (localAnchor != null) {
+      final ro = context.findRenderObject();
+      if (ro is RenderBox && ro.hasSize) {
+        localAnchor = Rect.fromPoints(
+          ro.globalToLocal(localAnchor.topLeft),
+          ro.globalToLocal(localAnchor.bottomRight),
+        );
+      }
+    }
 
     return Stack(
       fit: StackFit.expand,
@@ -573,40 +616,52 @@ class _EvAvatarMenuOverlayState extends State<EvAvatarMenuOverlay>
               onDismiss: widget.onDismiss,
             ),
           ),
-        Positioned(
-          right: scale.rem(1.5),
-          top: scale.rem(4.0),
-          child: EvFocusFence(
-            key: const Key('ev_avatar_menu_fence'),
-            debugLabel: 'ev_avatar_menu_fence',
-            scopeNode: widget.scopeNode,
-            autofocus: widget.open,
-            onDismiss: widget.open ? widget.onDismiss : () {},
-            child: IgnorePointer(
-              ignoring: !widget.open,
-              child: AnimatedBuilder(
-                animation: _ctrl,
-                builder: (_, child) {
-                  final op = _fadeAnim.value.clamp(0.0, 1.0);
-                  final tr = _transformAnim.value;
-                  return Opacity(
-                    opacity: op,
-                    child: Transform.translate(
-                      offset: Offset(0, -(1.0 - tr) * dyPx),
-                      child: Transform.scale(
-                        scale: 0.97 + 0.03 * tr,
-                        alignment: Alignment.topRight,
-                        child: child,
-                      ),
-                    ),
-                  );
-                },
-                child: widget.child,
+        if (localAnchor != null)
+          Positioned.fill(
+            child: CustomSingleChildLayout(
+              delegate: _EvAnchoredMenuLayoutDelegate(
+                anchorRect: localAnchor,
+                gap: scale.rem(0.75),
               ),
+              child: menuFence,
             ),
+          )
+        else
+          Positioned(
+            right: scale.rem(1.5),
+            top: scale.rem(4.0),
+            child: menuFence,
           ),
-        ),
       ],
     );
   }
+}
+
+class _EvAnchoredMenuLayoutDelegate extends SingleChildLayoutDelegate {
+  const _EvAnchoredMenuLayoutDelegate({
+    required this.anchorRect,
+    required this.gap,
+  });
+
+  final Rect anchorRect;
+  final double gap;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints.loose(constraints.biggest);
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final maxLeft = math.max(0.0, size.width - childSize.width);
+    final left = (anchorRect.right + gap).clamp(0.0, maxLeft).toDouble();
+    final maxTop = math.max(0.0, size.height - childSize.height);
+    final minTop = math.min(gap, maxTop);
+    final idealTop = anchorRect.bottom - childSize.height;
+    final top = idealTop.clamp(minTop, maxTop).toDouble();
+    return Offset(left, top);
+  }
+
+  @override
+  bool shouldRelayout(_EvAnchoredMenuLayoutDelegate oldDelegate) =>
+      oldDelegate.anchorRect != anchorRect || oldDelegate.gap != gap;
 }

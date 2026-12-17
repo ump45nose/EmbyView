@@ -546,4 +546,152 @@ void main() {
       ['armed', 'hold', 'release_after_hold'],
     );
   });
+
+  testWidgets(
+    'A9: scan-code-0 short press ignores aliased altLeft up and fires onBack once',
+    (tester) async {
+      const scanCodeZeroKey = PhysicalKeyboardKey(0x1600000000);
+      final pressed = <PhysicalKeyboardKey>{};
+      var onBack = 0;
+      var onBackHold = 0;
+      final traces = <String>[];
+
+      final tracker = EvBackHoldTracker(
+        holdDuration: const Duration(milliseconds: 600),
+        isPhysicalKeyPressed: pressed.contains,
+        onBack: () => onBack++,
+        onBackHold: () => onBackHold++,
+        onTrace: (event, _) => traces.add(event),
+      );
+      addTearDown(tracker.dispose);
+
+      // Esc down on physical key 0x1600000000.
+      pressed.add(scanCodeZeroKey);
+      tracker.arm(
+        const KeyDownEvent(
+          physicalKey: scanCodeZeroKey,
+          logicalKey: LogicalKeyboardKey.escape,
+          timeStamp: Duration.zero,
+        ),
+        source: 'hardware',
+      );
+
+      // Same physical key receives aliased altLeft up (removes physical key from pressed).
+      pressed.remove(scanCodeZeroKey);
+      final aliasConsumed = tracker.handleHeldKeyEvent(
+        const KeyUpEvent(
+          physicalKey: scanCodeZeroKey,
+          logicalKey: LogicalKeyboardKey.altLeft,
+          timeStamp: Duration(milliseconds: 1),
+        ),
+        source: 'hardware',
+      );
+      expect(aliasConsumed, isFalse);
+      expect(tracker.isHolding, isTrue);
+      expect(tracker.isPhysicalKeyAliased, isTrue);
+
+      await tester.pump(const Duration(milliseconds: 80));
+
+      // Real Esc up ends the press as short back.
+      final escUpConsumed = tracker.handleHeldKeyEvent(
+        const KeyUpEvent(
+          physicalKey: scanCodeZeroKey,
+          logicalKey: LogicalKeyboardKey.escape,
+          timeStamp: Duration(milliseconds: 81),
+        ),
+        source: 'hardware',
+      );
+      expect(escUpConsumed, isTrue);
+      expect(tracker.isHolding, isFalse);
+      expect(tracker.isPhysicalKeyAliased, isFalse);
+
+      await tester.pump(const Duration(milliseconds: 700));
+
+      expect(onBack, 1);
+      expect(onBackHold, 0);
+      expect(traces, ['armed', 'ignored_alias_up', 'short']);
+    },
+  );
+
+  testWidgets(
+    'A9: scan-code-0 long press ignores aliased altLeft up, skips physicalKeysPressed recheck, and fires onBackHold once',
+    (tester) async {
+      const scanCodeZeroKey = PhysicalKeyboardKey(0x1600000000);
+      final pressed = <PhysicalKeyboardKey>{};
+      var onBack = 0;
+      var onBackHold = 0;
+      final traces = <String>[];
+
+      final tracker = EvBackHoldTracker(
+        holdDuration: const Duration(milliseconds: 600),
+        isPhysicalKeyPressed: pressed.contains,
+        onBack: () => onBack++,
+        onBackHold: () => onBackHold++,
+        onTrace: (event, _) => traces.add(event),
+      );
+      addTearDown(tracker.dispose);
+
+      // Esc down on physical key 0x1600000000.
+      pressed.add(scanCodeZeroKey);
+      tracker.arm(
+        const KeyDownEvent(
+          physicalKey: scanCodeZeroKey,
+          logicalKey: LogicalKeyboardKey.escape,
+          timeStamp: Duration.zero,
+        ),
+        source: 'hardware',
+      );
+
+      // Same physical key receives aliased altLeft up (removes physical key from pressed).
+      pressed.remove(scanCodeZeroKey);
+      final aliasConsumed = tracker.handleHeldKeyEvent(
+        const KeyUpEvent(
+          physicalKey: scanCodeZeroKey,
+          logicalKey: LogicalKeyboardKey.altLeft,
+          timeStamp: Duration(milliseconds: 1),
+        ),
+        source: 'hardware',
+      );
+      expect(aliasConsumed, isFalse);
+      expect(pressed.contains(scanCodeZeroKey), isFalse);
+
+      // Hold for 650ms -> skips physicalKeysPressed check and fires onBackHold.
+      await tester.pump(const Duration(milliseconds: 650));
+      expect(onBackHold, 1);
+      expect(onBack, 0);
+
+      // Later real Esc up releases without firing onBack.
+      final escUpConsumed = tracker.handleHeldKeyEvent(
+        const KeyUpEvent(
+          physicalKey: scanCodeZeroKey,
+          logicalKey: LogicalKeyboardKey.escape,
+          timeStamp: Duration(milliseconds: 651),
+        ),
+        source: 'hardware',
+      );
+      expect(escUpConsumed, isTrue);
+      expect(tracker.isHolding, isFalse);
+      expect(tracker.isPhysicalKeyAliased, isFalse);
+
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(onBackHold, 1);
+      expect(onBack, 0);
+      expect(traces, ['armed', 'ignored_alias_up', 'hold', 'release_after_hold']);
+
+      // Subsequent normal press without alias still runs short_unpressed_on_timer when key is no longer pressed.
+      traces.clear();
+      tracker.arm(
+        const KeyDownEvent(
+          physicalKey: PhysicalKeyboardKey.escape,
+          logicalKey: LogicalKeyboardKey.escape,
+          timeStamp: Duration(milliseconds: 800),
+        ),
+        source: 'hardware',
+      );
+      await tester.pump(const Duration(milliseconds: 650));
+      expect(onBack, 1);
+      expect(onBackHold, 1);
+      expect(traces, ['armed', 'short_unpressed_on_timer']);
+    },
+  );
 }

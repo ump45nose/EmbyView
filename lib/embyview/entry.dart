@@ -713,6 +713,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
   final List<({_S4Entry entry, _StageSnap? saved, FocusNode? savedFocus})> _s4Stack = [];
   final Map<int, SearchLogic> _searchLogics = <int, SearchLogic>{};
   bool _shellMounted = true, _avatarMenuOpen = false, _avatarMenuClosing = false, _onboardingDismissedLocally = false;
+  Rect? _avatarMenuAnchor;
   int _nextEntryId = 1, _zonesToken = 0;
   final GlobalKey _s4BoundaryKey = GlobalKey();
   ui.Image? _exitingS4Snapshot;
@@ -1286,7 +1287,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
     _palette.close();
     _shell.closeShortcuts();
     _shell.onCloseAvatarMenu?.call();
-    if (_avatarMenuOpen || _avatarMenuClosing) { _avatarMenuOpen = false; _avatarMenuClosing = false; if (rebuild && mounted) setState(() {}); }
+    if (_avatarMenuOpen || _avatarMenuClosing) { _avatarMenuOpen = false; _avatarMenuClosing = false; _avatarMenuAnchor = null; if (rebuild && mounted) setState(() {}); }
   }
 
   void _toggleCommandPalette() {
@@ -1457,7 +1458,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
         _shell.onOpenDownloads?.call();
       case NavRowKind.avatar:
         nav?.collapseRail();
-        _toggleAvatarMenu();
+        _openAvatarMenuFromRail(null);
     }
   }
 
@@ -1774,7 +1775,16 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
     _popStageFour();
   }
 
-  void _toggleAvatarMenu() {
+  void _openAvatarMenuFromRail(Rect? anchorRect) {
+    if (_s4Stack.isNotEmpty) {
+      if (_s4Stack.last.entry is _S4Users) return;
+      _toggleAvatarMenu(anchorRect: anchorRect);
+      return;
+    }
+    _shell.onOpenAvatarMenu?.call(anchorRect);
+  }
+
+  void _toggleAvatarMenu({Rect? anchorRect}) {
     if (_avatarMenuOpen) {
       _closeAvatarMenu();
       return;
@@ -1782,6 +1792,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
     setState(() {
       _avatarMenuOpen = true;
       _avatarMenuClosing = false;
+      _avatarMenuAnchor = anchorRect;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && _avatarMenuOpen) _s4MenuScope.requestFocus(); });
   }
@@ -1797,6 +1808,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
   void _onAvatarMenuClosed() {
     if (!_avatarMenuClosing) return;
     _avatarMenuClosing = false;
+    _avatarMenuAnchor = null;
     if (mounted) setState(() {});
     _restoreActiveContentFocus();
   }
@@ -1996,7 +2008,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
                         onOpenAllZone: _handleRailOpenAllZone,
                         onOpenGenre: _handleRailOpenGenre,
                         onShuffleZone: (z) => unawaited(_handleRailShuffleZone(z)),
-                        onOpenAvatarMenu: _toggleAvatarMenu,
+                        onOpenAvatarMenu: _openAvatarMenuFromRail,
                         onRailCollapsed: _restoreActiveContentFocus,
                       ),
                     ),
@@ -2137,7 +2149,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
                       onBack: _handleUnifiedBack,
                       onSearchTap: _openSearch,
                       onDownloadsTap: _shell.onOpenDownloads,
-                      onAvatarTap: _toggleAvatarMenu,
+                      onAvatarTap: () => _toggleAvatarMenu(),
                       onDownToPrimary: _shell.onFocusPrimaryAction,
                       searchFocusNode: _s4TopBarSearchFocus,
                     ),
@@ -2147,6 +2159,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
                     child: EvAvatarMenuOverlay(
                       open: _avatarMenuOpen,
                       scopeNode: _s4MenuScope,
+                      anchorRect: _avatarMenuAnchor,
                       onDismiss: _closeAvatarMenu,
                       onClosed: _onAvatarMenuClosed,
                       child: EvAvatarMenu(

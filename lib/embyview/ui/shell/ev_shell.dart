@@ -94,6 +94,7 @@ class _EvShellState extends State<EvShell> {
   bool _pendingForcedZonesSync = false;
   bool _avatarMenuOpen = false;
   bool _avatarMenuClosing = false;
+  Rect? _avatarMenuAnchor;
   Object? _avatarModalToken;
 
   late FocusScopeNode _shellScope;
@@ -141,6 +142,7 @@ class _EvShellState extends State<EvShell> {
     _lastHasVisibleLibraries = _shell.hasVisibleLibraries;
     _lastShortcutsOpen = _shell.shortcutsOpen;
     _lastNotice = _shell.notice;
+    _shell.onOpenAvatarMenu = _openMenuFromAnchor;
     _shell.onCloseAvatarMenu = _closeMenuIfOpen;
     _attachServices(widget.services, initial: true);
     _attachNav(widget.services);
@@ -175,12 +177,16 @@ class _EvShellState extends State<EvShell> {
       _shell.removeListener(_onShellChanged);
       _shell.releaseModalBlock(_avatarModalToken);
       _avatarModalToken = null;
+      if (identical(_shell.onOpenAvatarMenu, _openMenuFromAnchor)) {
+        _shell.onOpenAvatarMenu = null;
+      }
       if (identical(_shell.onCloseAvatarMenu, _closeMenuIfOpen)) {
         _shell.onCloseAvatarMenu = null;
       }
       if (_ownsShell) _shell.dispose();
       _ownsShell = widget.controller == null;
       _shell = widget.controller ?? EvShellController(initial: widget.initialDestination ?? const EvHomeDestination());
+      _shell.onOpenAvatarMenu = _openMenuFromAnchor;
       _shell.onCloseAvatarMenu = _closeMenuIfOpen;
       if (_avatarMenuOpen) _avatarModalToken = _shell.acquireModalBlock();
       _lastDestination = _shell.current;
@@ -520,6 +526,7 @@ class _EvShellState extends State<EvShell> {
       if (_avatarMenuOpen || _avatarMenuClosing) {
         _avatarMenuOpen = false;
         _avatarMenuClosing = false;
+        _avatarMenuAnchor = null;
         _syncAvatarModalBlock();
       }
       _syncStageForDestination(_lastDestination);
@@ -658,7 +665,7 @@ class _EvShellState extends State<EvShell> {
         _shell.onOpenDownloads?.call();
       case NavRowKind.avatar:
         nav?.collapseRail();
-        _toggleMenu();
+        _openMenuFromAnchor(null);
     }
   }
 
@@ -746,7 +753,9 @@ class _EvShellState extends State<EvShell> {
     return true;
   }
 
-  void _toggleMenu() {
+  void _openMenuFromAnchor(Rect? anchorRect) => _toggleMenu(anchorRect: anchorRect);
+
+  void _toggleMenu({Rect? anchorRect}) {
     if (_avatarMenuOpen) {
       _closeMenu();
       return;
@@ -754,6 +763,7 @@ class _EvShellState extends State<EvShell> {
     setState(() {
       _avatarMenuOpen = true;
       _avatarMenuClosing = false;
+      _avatarMenuAnchor = anchorRect;
     });
     _syncAvatarModalBlock();
     WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && _avatarMenuOpen) _menuScope.requestFocus(); });
@@ -763,6 +773,7 @@ class _EvShellState extends State<EvShell> {
     if (!_avatarMenuOpen && !_avatarMenuClosing) return;
     _avatarMenuOpen = false;
     _avatarMenuClosing = !immediate;
+    if (immediate) _avatarMenuAnchor = null;
     _syncAvatarModalBlock();
     if (!mounted) return;
     WidgetsBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks
@@ -772,8 +783,10 @@ class _EvShellState extends State<EvShell> {
   void _onAvatarMenuClosed() {
     if (!_avatarMenuClosing) return;
     _avatarMenuClosing = false;
+    _avatarMenuAnchor = null;
     _syncAvatarModalBlock();
     if (mounted) setState(() {});
+    _restoreShellFocus();
   }
 
   @override
@@ -796,6 +809,9 @@ class _EvShellState extends State<EvShell> {
     _logic?.removeListener(_onLogicChanged);
     _logic?.dispose();
     _logic = null;
+    if (identical(_shell.onOpenAvatarMenu, _openMenuFromAnchor)) {
+      _shell.onOpenAvatarMenu = null;
+    }
     if (identical(_shell.onCloseAvatarMenu, _closeMenuIfOpen)) {
       _shell.onCloseAvatarMenu = null;
     }
@@ -944,7 +960,7 @@ class _EvShellState extends State<EvShell> {
                                       onOpenAllZone: _handleRailOpenAllZone,
                                       onOpenGenre: _handleRailOpenGenre,
                                       onShuffleZone: (z) => unawaited(_handleRailShuffleZone(z)),
-                                      onOpenAvatarMenu: _toggleMenu,
+                                      onOpenAvatarMenu: _openMenuFromAnchor,
                                       onRailCollapsed: _restoreShellFocus,
                                     );
                                   },
@@ -961,6 +977,7 @@ class _EvShellState extends State<EvShell> {
                               child: EvAvatarMenuOverlay(
                                 open: _avatarMenuOpen,
                                 scopeNode: _menuScope,
+                                anchorRect: _avatarMenuAnchor,
                                 onDismiss: _closeMenu,
                                 onClosed: _onAvatarMenuClosed,
                                 child: EvAvatarMenu(

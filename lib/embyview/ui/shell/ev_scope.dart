@@ -231,6 +231,7 @@ class EvShellController extends ChangeNotifier {
   VoidCallback? onToggleCommandPalette, onGoHome, onRetryHome;
   FutureOr<void> Function()? onRetryConnection;
   bool Function()? onBack;
+  ValueChanged<Rect?>? onOpenAvatarMenu;
   bool Function()? onCloseAvatarMenu;
   ValueChanged<String>? onOpenZoneById;
   Future<void> Function()? onExportDiagnostics;

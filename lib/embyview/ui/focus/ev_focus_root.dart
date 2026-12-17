@@ -16,6 +16,198 @@ import 'package:moonfin/embyview/ui/focus/ev_spatial_policy.dart';
 typedef EvBackKeyTraceCallback =
     void Function(String event, Map<String, Object?> details);
 
+/// Pure state machine tracking back-key short-press vs long-press hold timing.
+///
+/// Requires both [KeyEvent.physicalKey] and [KeyEvent.logicalKey] to match the
+/// armed press before ending it, so scan-code-0 key synthesis (which maps
+/// multiple logical keys onto the same physical key `0x1600000000`) does not
+/// prematurely end a held back key on an unrelated key's `KeyUpEvent`.
+class EvBackHoldTracker {
+  EvBackHoldTracker({
+    required this.holdDuration,
+    required this.isPhysicalKeyPressed,
+    this.onBack,
+    this.onBackHold,
+    this.onTrace,
+  });
+
+  Duration holdDuration;
+  final bool Function(PhysicalKeyboardKey physicalKey) isPhysicalKeyPressed;
+  VoidCallback? onBack;
+  VoidCallback? onBackHold;
+  EvBackKeyTraceCallback? onTrace;
+
+  Timer? _timer;
+  PhysicalKeyboardKey? _heldPhysicalKey;
+  LogicalKeyboardKey? _heldLogicalKey;
+  bool _holdFired = false;
+  bool _physicalKeyAliased = false;
+
+  bool get isHolding => _heldPhysicalKey != null || _heldLogicalKey != null;
+
+  bool get isPhysicalKeyAliased => _physicalKeyAliased;
+
+  bool matchesHeldKey(KeyEvent event) =>
+      _heldPhysicalKey != null &&
+      _heldLogicalKey != null &&
+      event.physicalKey == _heldPhysicalKey &&
+      event.logicalKey == _heldLogicalKey;
+
+  bool _isAliasUp(KeyEvent event) =>
+      event is KeyUpEvent &&
+      _heldPhysicalKey != null &&
+      event.physicalKey == _heldPhysicalKey &&
+      event.logicalKey != _heldLogicalKey;
+
+  void _clearHeldState() {
+    _timer?.cancel();
+    _timer = null;
+    _heldPhysicalKey = null;
+    _heldLogicalKey = null;
+    _holdFired = false;
+    _physicalKeyAliased = false;
+  }
+
+  void traceKeyEvent(
+    KeyEvent event, {
+    required String source,
+    required String decision,
+    required bool held,
+  }) {
+    final trace = onTrace;
+    if (trace == null) return;
+    final eventType = switch (event) {
+      KeyDownEvent() => 'down',
+      KeyRepeatEvent() => 'repeat',
+      KeyUpEvent() => 'up',
+      _ => 'other',
+    };
+    trace(decision, <String, Object?>{
+      'eventType': eventType,
+      'source': source,
+      'logicalKeyId': '0x${event.logicalKey.keyId.toRadixString(16)}',
+      'physicalKeyId': '0x${event.physicalKey.usbHidUsage.toRadixString(16)}',
+      'hasCharacter': event.character != null && event.character!.isNotEmpty,
+      'held': held,
+      'decision': decision,
+    });
+  }
+
+  void _traceTimer({
+    required PhysicalKeyboardKey physicalKey,
+    required LogicalKeyboardKey? logicalKey,
+    required String decision,
+  }) {
+    final trace = onTrace;
+    if (trace == null) return;
+    trace(decision, <String, Object?>{
+      'eventType': 'timer',
+      'source': 'timer',
+      'logicalKeyId': logicalKey == null
+          ? null
+          : '0x${logicalKey.keyId.toRadixString(16)}',
+      'physicalKeyId': '0x${physicalKey.usbHidUsage.toRadixString(16)}',
+      'hasCharacter': false,
+      'held': true,
+      'decision': decision,
+    });
+  }
+
+  void arm(KeyDownEvent event, {required String source}) {
+    _timer?.cancel();
+    _heldPhysicalKey = event.physicalKey;
+    _heldLogicalKey = event.logicalKey;
+    _holdFired = false;
+    _physicalKeyAliased = false;
+    _timer = Timer(holdDuration, _onTimer);
+    traceKeyEvent(event, source: source, decision: 'armed', held: false);
+  }
+
+  /// Processes events related to an already-armed back key press.
+  ///
+  /// Returns `true` if the event was consumed (matching release, repeat, or
+  /// duplicate down). Returns `false` for unrelated events, including an
+  /// aliased `KeyUpEvent` sharing the same physical key with a different
+  /// logical key.
+  bool handleHeldKeyEvent(
+    KeyEvent event, {
+    required String source,
+    bool canFireShort = true,
+    bool recordAlias = true,
+  }) {
+    if (event is KeyUpEvent) {
+      if (matchesHeldKey(event)) {
+        final fired = _holdFired;
+        _clearHeldState();
+        final decision = fired
+            ? 'release_after_hold'
+            : (canFireShort ? 'short' : 'ignored_unmounted');
+        traceKeyEvent(event, source: source, decision: decision, held: true);
+        if (!fired && canFireShort) {
+          onBack?.call();
+        }
+        return true;
+      }
+      if (_isAliasUp(event)) {
+        if (recordAlias) {
+          _physicalKeyAliased = true;
+          traceKeyEvent(
+            event,
+            source: source,
+            decision: 'ignored_alias_up',
+            held: true,
+          );
+        }
+        return false;
+      }
+      return false;
+    }
+    if (!isHolding) return false;
+    if (event is KeyRepeatEvent && matchesHeldKey(event)) {
+      traceKeyEvent(event, source: source, decision: 'repeat', held: true);
+      return true;
+    }
+    if (event is KeyDownEvent && matchesHeldKey(event)) {
+      traceKeyEvent(
+        event,
+        source: source,
+        decision: 'ignored_already_held',
+        held: true,
+      );
+      return true;
+    }
+    return false;
+  }
+
+  void _onTimer() {
+    _timer = null;
+    final physicalKey = _heldPhysicalKey;
+    final logicalKey = _heldLogicalKey;
+    if (physicalKey == null) return;
+    if (!_physicalKeyAliased && !isPhysicalKeyPressed(physicalKey)) {
+      _clearHeldState();
+      _traceTimer(
+        physicalKey: physicalKey,
+        logicalKey: logicalKey,
+        decision: 'short_unpressed_on_timer',
+      );
+      onBack?.call();
+      return;
+    }
+    _holdFired = true;
+    _traceTimer(
+      physicalKey: physicalKey,
+      logicalKey: logicalKey,
+      decision: 'hold',
+    );
+    onBackHold?.call();
+  }
+
+  void dispose() {
+    _clearHeldState();
+  }
+}
+
 /// App-root focus coordinator providing:
 /// 1. Single global [EvFocusModality] (mouse/pointer hides focus rings;
 ///    directional / remote / gamepad keys reveal them immediately).
@@ -89,18 +281,18 @@ class _EvFocusRootState extends State<EvFocusRoot> {
   EvKeyHoldController? _ownedHold;
   EvFocusFenceRegistry? _ownedFences;
   Offset? _lastPointerPos;
-  Timer? _backHoldTimer;
-  PhysicalKeyboardKey? _heldBackPhysicalKey;
-  LogicalKeyboardKey? _heldBackLogicalKey;
-  bool _backHoldFired = false;
-
-  bool get _isHoldingBack =>
-      _heldBackPhysicalKey != null || _heldBackLogicalKey != null;
-
-  bool _matchesHeldBackKey(KeyEvent event) =>
-      (_heldBackPhysicalKey != null &&
-          event.physicalKey == _heldBackPhysicalKey) ||
-      (_heldBackLogicalKey != null && event.logicalKey == _heldBackLogicalKey);
+  late final EvBackHoldTracker _backTracker = EvBackHoldTracker(
+    holdDuration: widget.backHoldDuration,
+    isPhysicalKeyPressed: (key) =>
+        HardwareKeyboard.instance.physicalKeysPressed.contains(key),
+    onBack: () {
+      if (mounted) widget.onBack?.call();
+    },
+    onBackHold: () {
+      if (mounted) widget.onBackHold?.call();
+    },
+    onTrace: widget.onBackKeyTrace,
+  );
 
   EvFocusModalityController get _modality =>
       widget.modalityController ??
@@ -123,6 +315,9 @@ class _EvFocusRootState extends State<EvFocusRoot> {
   @override
   void didUpdateWidget(EvFocusRoot oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _backTracker
+      ..holdDuration = widget.backHoldDuration
+      ..onTrace = widget.onBackKeyTrace;
     if (oldWidget.modalityController == null &&
         widget.modalityController != null) {
       _ownedModality?.dispose();
@@ -136,8 +331,7 @@ class _EvFocusRootState extends State<EvFocusRoot> {
 
   @override
   void dispose() {
-    _backHoldTimer?.cancel();
-    _backHoldTimer = null;
+    _backTracker.dispose();
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     _backKeyHost.dispose();
     _ownedModality?.dispose();
@@ -145,119 +339,17 @@ class _EvFocusRootState extends State<EvFocusRoot> {
     super.dispose();
   }
 
-  void _traceBackKey(
-    KeyEvent event, {
-    required String source,
-    required String decision,
-    required bool held,
-  }) {
-    final trace = widget.onBackKeyTrace;
-    if (trace == null) return;
-    final eventType = switch (event) {
-      KeyDownEvent() => 'down',
-      KeyRepeatEvent() => 'repeat',
-      KeyUpEvent() => 'up',
-      _ => 'other',
-    };
-    trace(decision, <String, Object?>{
-      'eventType': eventType,
-      'source': source,
-      'logicalKeyId': '0x${event.logicalKey.keyId.toRadixString(16)}',
-      'physicalKeyId': '0x${event.physicalKey.usbHidUsage.toRadixString(16)}',
-      'hasCharacter': event.character != null && event.character!.isNotEmpty,
-      'held': held,
-      'decision': decision,
-    });
-  }
-
-  void _traceBackKeyTimer({
-    required PhysicalKeyboardKey physicalKey,
-    required LogicalKeyboardKey? logicalKey,
-    required String decision,
-  }) {
-    final trace = widget.onBackKeyTrace;
-    if (trace == null) return;
-    trace(decision, <String, Object?>{
-      'eventType': 'timer',
-      'source': 'timer',
-      'logicalKeyId': logicalKey == null
-          ? null
-          : '0x${logicalKey.keyId.toRadixString(16)}',
-      'physicalKeyId': '0x${physicalKey.usbHidUsage.toRadixString(16)}',
-      'hasCharacter': false,
-      'held': true,
-      'decision': decision,
-    });
-  }
-
-  bool _releaseHeldBackKey(KeyEvent event, {required String source}) {
-    if (!_matchesHeldBackKey(event)) return false;
-    _backHoldTimer?.cancel();
-    _backHoldTimer = null;
-    final fired = _backHoldFired;
-    _heldBackPhysicalKey = null;
-    _heldBackLogicalKey = null;
-    _backHoldFired = false;
-    final decision = fired
-        ? 'release_after_hold'
-        : (mounted ? 'short' : 'ignored_unmounted');
-    _traceBackKey(event, source: source, decision: decision, held: true);
-    if (!fired && mounted) {
-      widget.onBack?.call();
-    }
-    return true;
-  }
-
-  void _onBackHoldTimer() {
-    _backHoldTimer = null;
-    final physicalKey = _heldBackPhysicalKey;
-    final logicalKey = _heldBackLogicalKey;
-    if (!mounted || physicalKey == null) return;
-    if (!HardwareKeyboard.instance.physicalKeysPressed.contains(physicalKey)) {
-      _heldBackPhysicalKey = null;
-      _heldBackLogicalKey = null;
-      _backHoldFired = false;
-      _traceBackKeyTimer(
-        physicalKey: physicalKey,
-        logicalKey: logicalKey,
-        decision: 'short_unpressed_on_timer',
-      );
-      widget.onBack?.call();
-      return;
-    }
-    _backHoldFired = true;
-    _traceBackKeyTimer(
-      physicalKey: physicalKey,
-      logicalKey: logicalKey,
-      decision: 'hold',
-    );
-    widget.onBackHold?.call();
-  }
-
   KeyEventResult _handleBackKeyEvent(
     KeyEvent event, {
     String source = 'focus',
   }) {
-    if (event is KeyUpEvent && _matchesHeldBackKey(event)) {
-      _releaseHeldBackKey(event, source: source);
+    if (_backTracker.handleHeldKeyEvent(
+      event,
+      source: source,
+      canFireShort: mounted,
+      recordAlias: source == 'hardware',
+    )) {
       return KeyEventResult.handled;
-    }
-    if (_isHoldingBack) {
-      if (event is KeyRepeatEvent && _matchesHeldBackKey(event)) {
-        _traceBackKey(event, source: source, decision: 'repeat', held: true);
-        return KeyEventResult.handled;
-      }
-      if (event is KeyDownEvent &&
-          _heldBackPhysicalKey != null &&
-          event.physicalKey == _heldBackPhysicalKey) {
-        _traceBackKey(
-          event,
-          source: source,
-          decision: 'ignored_already_held',
-          held: true,
-        );
-        return KeyEventResult.handled;
-      }
     }
 
     if (widget.onBackHold == null) return KeyEventResult.ignored;
@@ -267,11 +359,11 @@ class _EvFocusRootState extends State<EvFocusRoot> {
     );
     if (widget.shouldIgnoreBackKey?.call() == true) {
       if (isBackRaw) {
-        _traceBackKey(
+        _backTracker.traceKeyEvent(
           event,
           source: source,
           decision: 'ignored_should_ignore',
-          held: _isHoldingBack,
+          held: _backTracker.isHolding,
         );
       }
       return KeyEventResult.ignored;
@@ -279,49 +371,48 @@ class _EvFocusRootState extends State<EvFocusRoot> {
     final editing = EvKeyMapper.isTextInputFocused();
     if (!EvKeyMapper.isBackKey(event.logicalKey, isEditingText: editing)) {
       if (isBackRaw && editing) {
-        _traceBackKey(
+        _backTracker.traceKeyEvent(
           event,
           source: source,
           decision: 'ignored_editing',
-          held: _isHoldingBack,
+          held: _backTracker.isHolding,
         );
       }
       return KeyEventResult.ignored;
     }
     if (event is KeyDownEvent) {
       if (_fences.dismissTop()) {
-        _traceBackKey(
+        _backTracker.traceKeyEvent(
           event,
           source: source,
           decision: 'dismissed_fence',
-          held: _isHoldingBack,
+          held: _backTracker.isHolding,
         );
         return KeyEventResult.handled;
       }
       if (widget.onBackKeyDownDismiss?.call() == true) {
-        _traceBackKey(
+        _backTracker.traceKeyEvent(
           event,
           source: source,
           decision: 'dismissed_overlay',
-          held: _isHoldingBack,
+          held: _backTracker.isHolding,
         );
         return KeyEventResult.handled;
       }
-      _heldBackPhysicalKey = event.physicalKey;
-      _heldBackLogicalKey = event.logicalKey;
-      _backHoldFired = false;
-      _backHoldTimer?.cancel();
-      _backHoldTimer = Timer(widget.backHoldDuration, _onBackHoldTimer);
-      _traceBackKey(event, source: source, decision: 'armed', held: false);
+      _backTracker.arm(event, source: source);
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
   }
 
   bool _onHardwareKey(KeyEvent event) {
-    if (event is KeyUpEvent && _matchesHeldBackKey(event)) {
+    if (event is KeyUpEvent && _backTracker.matchesHeldKey(event)) {
       _hold.handleKeyEvent(event);
-      _releaseHeldBackKey(event, source: 'hardware');
+      _backTracker.handleHeldKeyEvent(
+        event,
+        source: 'hardware',
+        canFireShort: mounted,
+      );
       return true;
     }
     _hold.handleKeyEvent(event);
@@ -330,27 +421,13 @@ class _EvFocusRootState extends State<EvFocusRoot> {
         _modality.enterKeyboardMode();
       }
     }
-    if (_isHoldingBack) {
-      if (event is KeyRepeatEvent && _matchesHeldBackKey(event)) {
-        _traceBackKey(
-          event,
-          source: 'hardware',
-          decision: 'repeat',
-          held: true,
-        );
-        return true;
-      }
-      if (event is KeyDownEvent &&
-          _heldBackPhysicalKey != null &&
-          event.physicalKey == _heldBackPhysicalKey) {
-        _traceBackKey(
-          event,
-          source: 'hardware',
-          decision: 'ignored_already_held',
-          held: true,
-        );
-        return true;
-      }
+    if (_backTracker.handleHeldKeyEvent(
+      event,
+      source: 'hardware',
+      canFireShort: mounted,
+      recordAlias: true,
+    )) {
+      return true;
     }
     if (!mounted || widget.onBackHold == null) return false;
     final isBackRaw = EvKeyMapper.isBackKey(
@@ -359,22 +436,22 @@ class _EvFocusRootState extends State<EvFocusRoot> {
     );
     if (ModalRoute.of(context)?.isCurrent == false) {
       if (isBackRaw) {
-        _traceBackKey(
+        _backTracker.traceKeyEvent(
           event,
           source: 'hardware',
           decision: 'ignored_not_current_route',
-          held: _isHoldingBack,
+          held: _backTracker.isHolding,
         );
       }
       return false;
     }
     if (widget.shouldIgnoreBackKey?.call() == true) {
       if (isBackRaw) {
-        _traceBackKey(
+        _backTracker.traceKeyEvent(
           event,
           source: 'hardware',
           decision: 'ignored_should_ignore',
-          held: _isHoldingBack,
+          held: _backTracker.isHolding,
         );
       }
       return false;
@@ -387,11 +464,11 @@ class _EvFocusRootState extends State<EvFocusRoot> {
             KeyEventResult.handled;
       }
     } else if (isBackRaw && editing) {
-      _traceBackKey(
+      _backTracker.traceKeyEvent(
         event,
         source: 'hardware',
         decision: 'ignored_editing',
-        held: _isHoldingBack,
+        held: _backTracker.isHolding,
       );
     }
     return false;
