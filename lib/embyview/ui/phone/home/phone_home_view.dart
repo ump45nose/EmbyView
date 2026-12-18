@@ -39,6 +39,8 @@ class PhoneHomeView extends StatefulWidget {
     required this.services,
     required this.homeCache,
     this.initialScrollOffset = 0,
+    this.reconnectId,
+    this.onReconnectFinished,
     this.downloadsLogic,
     this.onSelectTabId,
     this.onOpenZone,
@@ -59,6 +61,8 @@ class PhoneHomeView extends StatefulWidget {
   final EmbyViewServices services;
   final HomeCache homeCache;
   final double initialScrollOffset;
+  final int? reconnectId;
+  final void Function(String? sessionId, int reconnectId)? onReconnectFinished;
   final DownloadsLogic? downloadsLogic;
   final ValueChanged<String>? onSelectTabId;
   final ValueChanged<ZoneTile>? onOpenZone;
@@ -111,12 +115,23 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
       cache: widget.homeCache,
     );
     _logic.addListener(_onLogicChanged);
-    if (_logic.state.home == null) {
+    final reconnectId = widget.reconnectId;
+    if (reconnectId != null) {
+      unawaited(_refreshAfterReconnect(reconnectId));
+    } else if (_logic.state.home == null) {
       unawaited(_logic.load(refreshZones: true));
     } else {
       _notifyZonesIfChanged(_logic.state.zones);
     }
     _notifyProfileIfChanged(_logic.state.account.current?.id);
+  }
+
+  Future<void> _refreshAfterReconnect(int reconnectId) async {
+    final sessionId = widget.services.sessionId;
+    await _logic.load(refreshZones: true);
+    // A disposed home leaves the refresh pending for its next mount.
+    if (!mounted) return;
+    widget.onReconnectFinished?.call(sessionId, reconnectId);
   }
 
   void _notifyInitialContentReady(ImageProvider<Object>? heroBackdrop) {
@@ -130,6 +145,7 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
   @override
   void didUpdateWidget(PhoneHomeView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final reconnectId = widget.reconnectId;
     if (oldWidget.services.sessionId != widget.services.sessionId) {
       _logic.removeListener(_onLogicChanged);
       _logic.dispose();
@@ -140,6 +156,8 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
       _prefsSub = widget.services.preferences.changes.listen((_) {
         if (mounted) setState(() {});
       });
+    } else if (reconnectId != null && reconnectId != oldWidget.reconnectId) {
+      unawaited(_refreshAfterReconnect(reconnectId));
     }
   }
 

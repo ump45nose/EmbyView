@@ -7,6 +7,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:server_core/server_core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../data/database/offline_database.dart';
 import '../../../data/models/aggregated_item.dart';
@@ -114,6 +115,50 @@ class PhoneDownloadGroup {
   String? get posterPath => seriesPosterPath ?? entries.first.posterPath;
 }
 
+/// Platform adapter for Android background download settings (battery
+/// optimization & notifications). Kept in logic layer so UI never imports
+/// `PhoneDownloadSettings` directly.
+class PhoneBackgroundDownloadAdapter {
+  const PhoneBackgroundDownloadAdapter({
+    this.isSupported,
+    this.isIgnoringBatteryOptimizations,
+    this.openBatterySettings,
+    this.openAppSettings,
+    this.notificationsEnabled,
+    this.openNotificationSettings,
+  });
+
+  final bool Function()? isSupported;
+  final Future<bool> Function()? isIgnoringBatteryOptimizations;
+  final Future<bool> Function()? openBatterySettings;
+  final Future<bool> Function()? openAppSettings;
+  final Future<bool> Function()? notificationsEnabled;
+  final Future<bool> Function()? openNotificationSettings;
+
+  bool get supported =>
+      isSupported != null ? isSupported!() : (!kIsWeb && Platform.isAndroid);
+
+  Future<bool> readBatteryExempt() => isIgnoringBatteryOptimizations != null
+      ? isIgnoringBatteryOptimizations!()
+      : PhoneDownloadSettings.isIgnoringBatteryOptimizations();
+
+  Future<bool> launchBatterySettings() => openBatterySettings != null
+      ? openBatterySettings!()
+      : PhoneDownloadSettings.openBatterySettings();
+
+  Future<bool> launchAppSettings() => openAppSettings != null
+      ? openAppSettings!()
+      : PhoneDownloadSettings.openAppSettings();
+
+  Future<bool> readNotificationsEnabled() => notificationsEnabled != null
+      ? notificationsEnabled!()
+      : PhoneDownloadSettings.notificationsEnabled();
+
+  Future<bool> launchNotificationSettings() => openNotificationSettings != null
+      ? openNotificationSettings!()
+      : PhoneDownloadSettings.openNotificationSettings();
+}
+
 /// Use current (injected for Android phone, Mac and Windows), listen with
 /// ChangeNotifier, read usedBytes/limitBytes/categoryBytes, active/completed,
 /// offline/pendingSyncCount, statusFor(itemId), removeWatchedHours/wifiOnly.
@@ -138,7 +183,10 @@ class DownloadsLogic extends ChangeNotifier
     @visibleForTesting this.readNativeResumeData,
     @visibleForTesting this.readTimeouts,
     PhoneNetworkMonitor? network,
-  }) : network = network ?? ConnectivityPhoneNetworkMonitor.shared;
+    PhoneBackgroundDownloadAdapter? backgroundDownloadAdapter,
+  }) : network = network ?? ConnectivityPhoneNetworkMonitor.shared,
+       _backgroundAdapter =
+           backgroundDownloadAdapter ?? const PhoneBackgroundDownloadAdapter();
 
   static DownloadsLogic? current;
   final bool supportsWifiOnly;
@@ -152,6 +200,7 @@ class DownloadsLogic extends ChangeNotifier
   final bool? Function(Map<String, dynamic>) isAnime;
   final bool Function()? canDownload;
   final PhoneNetworkMonitor network;
+  final PhoneBackgroundDownloadAdapter _backgroundAdapter;
   final Future<List<bgd.ResumeData>> Function()? readNativeResumeData;
   final Future<List<String>?> Function()? readTimeouts;
   late final _mapper = MediaMapper(
@@ -172,6 +221,10 @@ class DownloadsLogic extends ChangeNotifier
   static const _wifiKey = 'EmbyViewDownloadWifi';
   static const _pausedKey = 'EmbyViewDownloadPaused';
   static const _shortfallKey = 'EmbyViewDownloadShortfall';
+  static const _bgGuideDismissedPrefKey =
+      'embyview_phone_bg_download_guide_dismissed';
+  static const _hasStartedDownloadPrefKey =
+      'embyview_phone_has_started_download';
   final _jobs = <String, Future<void>>{};
   final _policyIds = <String>{};
   StreamSubscription? _connectivity, _dbChanges;
@@ -183,6 +236,36 @@ class DownloadsLogic extends ChangeNotifier
   bool _refreshAgain = false, _draining = false;
   Future<void>? _refreshFuture;
   Future<void>? _pendingFlush;
+  bool _lifecycleObserved = false;
+
+  bool _batteryOptimizationExempt = true;
+  bool _notificationsEnabled = true;
+  bool _backgroundGuideDismissed = false;
+  bool _hasStartedDownload = false;
+
+  /// Whether Android background-download battery/notification settings apply.
+  bool get supportsBackgroundDownloadSettings => _backgroundAdapter.supported;
+
+  /// Whether the OS currently exempts this app from battery optimization.
+  bool get batteryOptimizationExempt => _batteryOptimizationExempt;
+
+  /// Whether OS notifications are currently enabled for this app.
+  bool get notificationsEnabled => _notificationsEnabled;
+
+  /// Whether the user has permanently dismissed the downloads-page guide.
+  bool get backgroundGuideDismissed => _backgroundGuideDismissed;
+
+  /// Whether the user has ever started a download on this device.
+  bool get hasStartedDownload =>
+      _hasStartedDownload || active.isNotEmpty || completed.isNotEmpty;
+
+  /// Whether the dismissible battery-optimization tip should show at the top
+  /// of the phone Downloads page.
+  bool get showBackgroundDownloadBanner =>
+      supportsBackgroundDownloadSettings &&
+      hasStartedDownload &&
+      !_batteryOptimizationExempt &&
+      !_backgroundGuideDismissed;
 
   int usedBytes = 0;
   int? deviceFreeBytes;
@@ -266,17 +349,94 @@ class DownloadsLogic extends ChangeNotifier
       if (!offline && !_closing) unawaited(flushProgress());
     });
     await refresh();
+    await _loadBackgroundDownloadPrefs();
+    await refreshBackgroundDownloadStatus();
     await _drain();
-    if (removeWatched != null && !_closed) {
+    if (!_closed && (removeWatched != null || supportsBackgroundDownloadSettings)) {
       WidgetsBinding.instance.addObserver(this);
-      unawaited(flushProgress());
+      _lifecycleObserved = true;
+      if (removeWatched != null) {
+        unawaited(flushProgress());
+      }
     }
+  }
+
+  Future<void> _loadBackgroundDownloadPrefs() async {
+    if (!supportsBackgroundDownloadSettings) return;
+    try {
+      final sp = await SharedPreferences.getInstance();
+      _backgroundGuideDismissed =
+          sp.getBool(_bgGuideDismissedPrefKey) ?? false;
+      _hasStartedDownload =
+          sp.getBool(_hasStartedDownloadPrefKey) ??
+          (active.isNotEmpty || completed.isNotEmpty);
+    } catch (_) {}
+  }
+
+  Future<void> _markDownloadStarted() async {
+    if (_hasStartedDownload) return;
+    _hasStartedDownload = true;
+    try {
+      final sp = await SharedPreferences.getInstance();
+      await sp.setBool(_hasStartedDownloadPrefKey, true);
+    } catch (_) {}
+    if (!_closed && !_closing) notifyListeners();
+  }
+
+  /// Refreshes Android battery optimization & notification permission states.
+  Future<void> refreshBackgroundDownloadStatus() async {
+    if (!supportsBackgroundDownloadSettings || _closed || _closing) return;
+    try {
+      final exempt = await _backgroundAdapter.readBatteryExempt();
+      final notif = await _backgroundAdapter.readNotificationsEnabled();
+      if (_closed || _closing) return;
+      if (exempt != _batteryOptimizationExempt ||
+          notif != _notificationsEnabled) {
+        _batteryOptimizationExempt = exempt;
+        _notificationsEnabled = notif;
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  /// Opens Android battery optimization settings, falling back to app details.
+  Future<bool> openBatteryOptimizationSettings() =>
+      _openSettingsWithFallback(_backgroundAdapter.launchBatterySettings);
+
+  /// Opens Android notification settings, falling back to app details.
+  Future<bool> openNotificationSettings() =>
+      _openSettingsWithFallback(_backgroundAdapter.launchNotificationSettings);
+
+  Future<bool> _openSettingsWithFallback(Future<bool> Function() open) async {
+    if (!supportsBackgroundDownloadSettings) return false;
+    for (final launch in [open, _backgroundAdapter.launchAppSettings]) {
+      try {
+        if (await launch()) return true;
+      } catch (_) {
+        // A channel error means this settings page is unavailable.
+      }
+    }
+    return false;
+  }
+
+  /// Permanently dismisses the top battery-optimization guide on Downloads page.
+  Future<void> dismissBackgroundDownloadBanner() async {
+    if (_backgroundGuideDismissed) return;
+    _backgroundGuideDismissed = true;
+    try {
+      final sp = await SharedPreferences.getInstance();
+      await sp.setBool(_bgGuideDismissedPrefKey, true);
+    } catch (_) {}
+    if (!_closed && !_closing) notifyListeners();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && !_closing && !_closed) {
-      unawaited(flushProgress());
+      if (removeWatched != null) unawaited(flushProgress());
+      if (supportsBackgroundDownloadSettings) {
+        unawaited(refreshBackgroundDownloadStatus());
+      }
     }
   }
 
@@ -507,6 +667,7 @@ class DownloadsLogic extends ChangeNotifier
   ].where((e) => e.itemId == itemId).firstOrNull;
 
   Future<String> download(PlayTarget target) => _queue(target, false);
+
   @override
   Future<String> enqueueWhenWifi(PlayTarget target) => _queue(target, true);
 
@@ -565,6 +726,10 @@ class DownloadsLogic extends ChangeNotifier
       epoch,
     );
     if (!accepted) return '下载作业已变更，请重试';
+    if (supportsBackgroundDownloadSettings) {
+      await _markDownloadStarted();
+      unawaited(refreshBackgroundDownloadStatus());
+    }
     await refresh();
     unawaited(_drain());
     return _waitForWifi(raw) ? '已加入下载 · 等 Wi-Fi' : '已加入下载';
@@ -785,7 +950,10 @@ class DownloadsLogic extends ChangeNotifier
   void dispose() {
     transfer.refreshNetworkPolicy = null;
     _closed = true;
-    if (removeWatched != null) WidgetsBinding.instance.removeObserver(this);
+    if (_lifecycleObserved) {
+      _lifecycleObserved = false;
+      WidgetsBinding.instance.removeObserver(this);
+    }
     service.removeListener(_changed);
     prefs.removeListener(_changed);
     unawaited(_connectivity?.cancel());

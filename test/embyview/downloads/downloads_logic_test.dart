@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:background_downloader/background_downloader.dart' as bgd;
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
@@ -108,6 +109,80 @@ void main() {
   tearDown(() async {
     await GetIt.instance.unregister<UserPreferences>();
     await db.close();
+  });
+
+  group('background download settings', () {
+    final calls = <String>[];
+
+    DownloadsLogic makeLogic(
+      Future<bool> Function() openSettings,
+      Future<bool> Function() openApp,
+    ) {
+      calls.clear();
+      final logic = DownloadsLogic(
+        client: client,
+        repository: repo,
+        service: _Service(),
+        transfer: _Transfer(),
+        prefs: prefs,
+        sync: _Sync(),
+        isAnime: (_) => false,
+        backgroundDownloadAdapter: PhoneBackgroundDownloadAdapter(
+          isSupported: () => true,
+          openBatterySettings: () {
+            calls.add('battery');
+            return openSettings();
+          },
+          openNotificationSettings: () {
+            calls.add('notifications');
+            return openSettings();
+          },
+          openAppSettings: () {
+            calls.add('app');
+            return openApp();
+          },
+        ),
+      );
+      addTearDown(logic.dispose);
+      return logic;
+    }
+
+    test('channel errors fall back to app details', () async {
+      final logic = makeLogic(
+        () async => throw PlatformException(code: 'unavailable'),
+        () async => true,
+      );
+      expect(await logic.openBatteryOptimizationSettings(), isTrue);
+      expect(await logic.openNotificationSettings(), isTrue);
+      expect(calls, ['battery', 'app', 'notifications', 'app']);
+    });
+
+    test('returns false when app details also fail to open', () async {
+      final logic = makeLogic(
+        () async => false,
+        () async => throw MissingPluginException(),
+      );
+      expect(await logic.openBatteryOptimizationSettings(), isFalse);
+      expect(await logic.openNotificationSettings(), isFalse);
+      expect(calls, ['battery', 'app', 'notifications', 'app']);
+    });
+
+    test('returns false when both channel calls throw', () async {
+      final logic = makeLogic(
+        () => throw MissingPluginException(),
+        () async => throw PlatformException(code: 'unavailable'),
+      );
+      expect(await logic.openBatteryOptimizationSettings(), isFalse);
+      expect(await logic.openNotificationSettings(), isFalse);
+      expect(calls, ['battery', 'app', 'notifications', 'app']);
+    });
+
+    test('successful launches skip app details', () async {
+      final logic = makeLogic(() async => true, () async => false);
+      expect(await logic.openBatteryOptimizationSettings(), isTrue);
+      expect(await logic.openNotificationSettings(), isTrue);
+      expect(calls, ['battery', 'notifications']);
+    });
   });
 
   for (final failure in [false, true]) {

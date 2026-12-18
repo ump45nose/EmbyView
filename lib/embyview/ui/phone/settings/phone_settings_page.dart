@@ -6,6 +6,7 @@ import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
+import '../kit/phone_motion.dart';
 import '../kit/phone_widgets.dart';
 import '../shell/phone_shell.dart';
 import 'phone_settings_subpages.dart';
@@ -18,6 +19,12 @@ enum PhoneSettingsSection {
   subtitles,
   learning,
   about,
+}
+
+/// Optional target row inside a settings subpage to scroll into view after
+/// layout completes (e.g. jumping from the Downloads page battery guide banner).
+enum PhoneSettingsFocusTarget {
+  backgroundDownload,
 }
 
 /// Immutable state for [PhoneSettingsPage] and its section subpages.
@@ -255,38 +262,42 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
                   // Bottom separate group: 退出登录
                   PhoneListCard(
                     children: [
-                      GestureDetector(
-                        key: const Key('ev_phone_settings_logout'),
-                        behavior: HitTestBehavior.opaque,
-                        onTap: onLogout,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 56),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 12,
-                            ),
-                            child: Row(
-                              children: [
-                                EvIcon(
-                                  EvIcons.logout,
-                                  size: 22,
-                                  color: PhoneColors.destructive(theme),
-                                  active: false,
-                                ),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                  child: Text(
-                                    '退出登录',
-                                    style: PhoneText.body(
-                                      theme,
-                                      size: 16,
-                                      weight: FontWeight.w500,
-                                      color: PhoneColors.destructive(theme),
+                      PhonePressScale(
+                        enabled: onLogout != null,
+                        pressedScale: 0.97,
+                        child: GestureDetector(
+                          key: const Key('ev_phone_settings_logout'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: onLogout,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 56),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 12,
+                              ),
+                              child: Row(
+                                children: [
+                                  EvIcon(
+                                    EvIcons.logout,
+                                    size: 22,
+                                    color: PhoneColors.destructive(theme),
+                                    active: false,
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Text(
+                                      '退出登录',
+                                      style: PhoneText.body(
+                                        theme,
+                                        size: 16,
+                                        weight: FontWeight.w500,
+                                        color: PhoneColors.destructive(theme),
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -295,28 +306,19 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
                   ),
                   if (state.error != null)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-                      child: Text(
-                        state.error!,
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                      child: PhoneSettingsToast(
                         key: const Key('ev_phone_settings_error'),
-                        style: PhoneText.body(
-                          theme,
-                          size: 14,
-                          color: PhoneColors.destructive(theme),
-                        ),
+                        text: state.error!,
+                        isError: true,
                       ),
                     )
                   else if (state.notice != null)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-                      child: Text(
-                        state.notice!,
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                      child: PhoneSettingsToast(
                         key: const Key('ev_phone_settings_notice'),
-                        style: PhoneText.meta(
-                          theme,
-                          size: 14,
-                          color: PhoneColors.success(theme),
-                        ),
+                        text: state.notice!,
                       ),
                     ),
                   ],
@@ -358,6 +360,7 @@ class PhoneSettingsRow extends StatelessWidget {
     this.valueWidget,
     this.trailing,
     this.showChevron = true,
+    this.enabled = true,
     this.onTap,
   });
 
@@ -367,71 +370,81 @@ class PhoneSettingsRow extends StatelessWidget {
   final Widget? valueWidget;
   final Widget? trailing;
   final bool showChevron;
+  final bool enabled;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 56),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(
-            children: [
-              EvIcon(
-                resolvePhoneIcon(icon, isPaper: theme.isPaper),
-                size: 22,
-                color: PhoneColors.mutedFg(theme),
-                active: false,
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: PhoneText.body(theme, size: 16),
-                ),
-              ),
-              if (valueWidget != null) ...[
-                const SizedBox(width: 8),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 180),
-                  child: valueWidget!,
-                ),
-              ] else if (value != null) ...[
-                const SizedBox(width: 8),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 180),
-                  child: Text(
-                    value!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.end,
-                    style: PhoneText.meta(theme, size: 15),
-                  ),
-                ),
-              ],
-              if (trailing != null) ...[
-                const SizedBox(width: 8),
-                trailing!,
-              ] else if (showChevron) ...[
-                const SizedBox(width: 8),
+    final tappable = enabled && onTap != null;
+    final row = PhonePressScale(
+      enabled: tappable,
+      pressedScale: 0.97,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: tappable ? onTap : null,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 56),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(
+              children: [
                 EvIcon(
-                  EvIcons.right,
-                  size: 18,
-                  color: PhoneColors.faint(theme),
+                  resolvePhoneIcon(icon, isPaper: theme.isPaper),
+                  size: 22,
+                  color: PhoneColors.mutedFg(theme),
                   active: false,
                 ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: PhoneText.body(theme, size: 16),
+                  ),
+                ),
+                if (valueWidget != null) ...[
+                  const SizedBox(width: 8),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 180),
+                    child: valueWidget!,
+                  ),
+                ] else if (value != null) ...[
+                  const SizedBox(width: 8),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 180),
+                    child: Text(
+                      value!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: PhoneText.meta(theme, size: 15),
+                    ),
+                  ),
+                ],
+                if (trailing != null) ...[
+                  const SizedBox(width: 8),
+                  trailing!,
+                ] else if (showChevron) ...[
+                  const SizedBox(width: 8),
+                  EvIcon(
+                    EvIcons.right,
+                    size: 18,
+                    color: PhoneColors.faint(theme),
+                    active: false,
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
     );
+    if (!enabled) {
+      return Opacity(opacity: 0.4, child: row);
+    }
+    return row;
   }
 }
 
@@ -617,7 +630,7 @@ class PhonePlaybackSettingsPage extends StatelessWidget {
 
 /// Downloads section subpage (`设置 → 下载`).
 /// Matches `settings:dl`: 空间上限 (20/40/80 GB/不限), 看完自动删除, 只用 Wi-Fi 下载, 移动网络播放 (先问/直接播/不播); no save path.
-class PhoneDownloadsSettingsPage extends StatelessWidget {
+class PhoneDownloadsSettingsPage extends StatefulWidget {
   const PhoneDownloadsSettingsPage({
     super.key,
     required this.autoDeleteWatched,
@@ -625,12 +638,18 @@ class PhoneDownloadsSettingsPage extends StatelessWidget {
     required this.wifiOnlyDownload,
     this.storageLimitMb = 40 * 1024,
     this.mobilePlayPolicy = MobileNetworkPlaybackPolicy.wifiOnly,
+    this.showBackgroundDownload = false,
+    this.batteryOptimizationExempt = true,
+    this.notificationsEnabled = true,
+    this.focusTarget,
     this.onBack,
     this.onToggleAutoDelete,
     this.onOpenStorageLimit,
     this.onSelectStorageLimitMb,
     this.onToggleWifiOnlyDownload,
     this.onSelectMobilePlayPolicy,
+    this.onOpenBatterySettings,
+    this.onOpenNotificationSettings,
   });
 
   final bool autoDeleteWatched;
@@ -638,21 +657,72 @@ class PhoneDownloadsSettingsPage extends StatelessWidget {
   final int storageLimitMb;
   final bool wifiOnlyDownload;
   final MobileNetworkPlaybackPolicy mobilePlayPolicy;
+  final bool showBackgroundDownload;
+  final bool batteryOptimizationExempt;
+  final bool notificationsEnabled;
+  final PhoneSettingsFocusTarget? focusTarget;
   final VoidCallback? onBack;
   final ValueChanged<bool>? onToggleAutoDelete;
   final VoidCallback? onOpenStorageLimit;
   final ValueChanged<int>? onSelectStorageLimitMb;
   final ValueChanged<bool>? onToggleWifiOnlyDownload;
   final ValueChanged<MobileNetworkPlaybackPolicy>? onSelectMobilePlayPolicy;
+  final VoidCallback? onOpenBatterySettings;
+  final VoidCallback? onOpenNotificationSettings;
+
+  @override
+  State<PhoneDownloadsSettingsPage> createState() =>
+      _PhoneDownloadsSettingsPageState();
+}
+
+class _PhoneDownloadsSettingsPageState
+    extends State<PhoneDownloadsSettingsPage> {
+  final GlobalKey _backgroundDownloadCardKey = GlobalKey();
+  bool _scrolledToTarget = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _maybeScheduleFocusScroll();
+  }
+
+  @override
+  void didUpdateWidget(PhoneDownloadsSettingsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusTarget != widget.focusTarget ||
+        (!oldWidget.showBackgroundDownload && widget.showBackgroundDownload)) {
+      _scrolledToTarget = false;
+      _maybeScheduleFocusScroll();
+    }
+  }
+
+  void _maybeScheduleFocusScroll() {
+    if (_scrolledToTarget) return;
+    if (widget.focusTarget != PhoneSettingsFocusTarget.backgroundDownload ||
+        !widget.showBackgroundDownload) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _scrolledToTarget) return;
+      final ctx = _backgroundDownloadCardKey.currentContext;
+      if (ctx == null) return;
+      _scrolledToTarget = true;
+      Scrollable.ensureVisible(
+        ctx,
+        duration: Duration.zero,
+        alignment: 0.85,
+      );
+    });
+  }
 
   int get _selectedPresetMb {
-    if (storageLimitMb <= 0) return 0;
-    if (storageLimitMb <= 25 * 1024) return 20 * 1024;
-    if (storageLimitMb <= 60 * 1024) return 40 * 1024;
+    if (widget.storageLimitMb <= 0) return 0;
+    if (widget.storageLimitMb <= 25 * 1024) return 20 * 1024;
+    if (widget.storageLimitMb <= 60 * 1024) return 40 * 1024;
     return 80 * 1024;
   }
 
-  String get _mobilePlaySubtitle => switch (mobilePlayPolicy) {
+  String get _mobilePlaySubtitle => switch (widget.mobilePlayPolicy) {
     MobileNetworkPlaybackPolicy.wifiOnly => '用移动网络时先问一次',
     MobileNetworkPlaybackPolicy.original => '用移动网络时直接播放',
     MobileNetworkPlaybackPolicy.never => '用移动网络时不播放',
@@ -664,7 +734,7 @@ class PhoneDownloadsSettingsPage extends StatelessWidget {
     return _PhoneSectionScaffold(
       key: const Key('ev_phone_settings_page_downloads'),
       title: '下载',
-      onBack: onBack,
+      onBack: widget.onBack,
       children: [
         const PhoneListHeader(title: '空间'),
         PhoneListCard(
@@ -695,10 +765,10 @@ class PhoneDownloadsSettingsPage extends StatelessWidget {
                     ],
                     selected: _selectedPresetMb,
                     onChanged: (mb) {
-                      if (onSelectStorageLimitMb != null) {
-                        onSelectStorageLimitMb!(mb);
+                      if (widget.onSelectStorageLimitMb != null) {
+                        widget.onSelectStorageLimitMb!(mb);
                       } else {
-                        onOpenStorageLimit?.call();
+                        widget.onOpenStorageLimit?.call();
                       }
                     },
                   ),
@@ -732,8 +802,8 @@ class PhoneDownloadsSettingsPage extends StatelessWidget {
                   ),
                   const SizedBox(width: 12),
                   PhoneSwitch(
-                    value: autoDeleteWatched,
-                    onChanged: onToggleAutoDelete,
+                    value: widget.autoDeleteWatched,
+                    onChanged: widget.onToggleAutoDelete,
                   ),
                 ],
               ),
@@ -770,8 +840,8 @@ class PhoneDownloadsSettingsPage extends StatelessWidget {
                   ),
                   const SizedBox(width: 12),
                   PhoneSwitch(
-                    value: wifiOnlyDownload,
-                    onChanged: onToggleWifiOnlyDownload,
+                    value: widget.wifiOnlyDownload,
+                    onChanged: widget.onToggleWifiOnlyDownload,
                   ),
                 ],
               ),
@@ -799,15 +869,155 @@ class PhoneDownloadsSettingsPage extends StatelessWidget {
                       (MobileNetworkPlaybackPolicy.original, '直接播'),
                       (MobileNetworkPlaybackPolicy.never, '不播'),
                     ],
-                    selected: mobilePlayPolicy,
-                    onChanged: onSelectMobilePlayPolicy,
+                    selected: widget.mobilePlayPolicy,
+                    onChanged: widget.onSelectMobilePlayPolicy,
                   ),
                 ],
               ),
             ),
           ],
         ),
+        if (widget.showBackgroundDownload) ...[
+          const PhoneListHeader(title: '后台'),
+          PhoneListCard(
+            key: _backgroundDownloadCardKey,
+            children: [
+              _BackgroundDownloadRow(
+                batteryOptimizationExempt: widget.batteryOptimizationExempt,
+                notificationsEnabled: widget.notificationsEnabled,
+                onTap: () {
+                  if (!widget.batteryOptimizationExempt) {
+                    widget.onOpenBatterySettings?.call();
+                  } else if (!widget.notificationsEnabled) {
+                    widget.onOpenNotificationSettings?.call();
+                  } else {
+                    widget.onOpenBatterySettings?.call();
+                  }
+                },
+                onOpenNotificationSettings: !widget.notificationsEnabled
+                    ? widget.onOpenNotificationSettings
+                    : null,
+              ),
+            ],
+          ),
+        ],
       ],
+    );
+  }
+}
+
+class _BackgroundDownloadRow extends StatelessWidget {
+  const _BackgroundDownloadRow({
+    required this.batteryOptimizationExempt,
+    required this.notificationsEnabled,
+    this.onTap,
+    this.onOpenNotificationSettings,
+  });
+
+  final bool batteryOptimizationExempt;
+  final bool notificationsEnabled;
+  final VoidCallback? onTap;
+  final VoidCallback? onOpenNotificationSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    final batteryOk = batteryOptimizationExempt;
+    final notifOk = notificationsEnabled;
+    final allOk = batteryOk && notifOk;
+    final statusColor = allOk
+        ? PhoneColors.success(theme)
+        : PhoneColors.warning(theme);
+    final statusSummary =
+        '电池优化${batteryOk ? '已放行' : '未放行'} · 通知${notifOk ? '已开' : '未开'}';
+
+    return PhonePressScale(
+      enabled: onTap != null,
+      pressedScale: 0.97,
+      child: GestureDetector(
+        key: const Key('ev_phone_settings_background_download'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '后台下载',
+                          style: PhoneText.body(
+                            theme,
+                            size: 17,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                color: statusColor,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                statusSummary,
+                                key: const Key(
+                                  'ev_phone_settings_bg_dl_status',
+                                ),
+                                style: PhoneText.body(
+                                  theme,
+                                  size: 14,
+                                  color: statusColor,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  EvIcon(
+                    EvIcons.right,
+                    size: 18,
+                    color: PhoneColors.faint(theme),
+                    active: false,
+                  ),
+                ],
+              ),
+              if (!batteryOk) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '小米手机请在省电策略里选「无限制」，锁屏后下载才不会断',
+                  key: const Key('ev_phone_settings_bg_dl_hint'),
+                  style: PhoneText.meta(theme, size: 13),
+                ),
+              ],
+              if (!notifOk && !batteryOk && onOpenNotificationSettings != null) ...[
+                const SizedBox(height: 10),
+                PhoneButton(
+                  key: const Key('ev_phone_settings_bg_dl_notif_btn'),
+                  label: '开启通知权限',
+                  style: PhoneButtonStyle.secondary,
+                  height: 36,
+                  onTap: onOpenNotificationSettings,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1009,7 +1219,6 @@ class PhoneAboutSettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = EvTheme.of(context);
     return _PhoneSectionScaffold(
       key: const Key('ev_phone_settings_page_about'),
       title: '关于',
@@ -1039,34 +1248,26 @@ class PhoneAboutSettingsPage extends StatelessWidget {
                 icon: EvIcons.download,
                 label: '导出诊断日志',
                 value: exportingLogs ? '导出中…' : logSizeLabel,
+                enabled: !exportingLogs,
                 onTap: exportingLogs ? null : onExportLogs,
               ),
           ],
         ),
         if (error != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-            child: Text(
-              error!,
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+            child: PhoneSettingsToast(
               key: const Key('ev_phone_settings_error'),
-              style: PhoneText.body(
-                theme,
-                size: 14,
-                color: PhoneColors.destructive(theme),
-              ),
+              text: error!,
+              isError: true,
             ),
           )
         else if (notice != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-            child: Text(
-              notice!,
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+            child: PhoneSettingsToast(
               key: const Key('ev_phone_settings_notice'),
-              style: PhoneText.meta(
-                theme,
-                size: 14,
-                color: PhoneColors.success(theme),
-              ),
+              text: notice!,
             ),
           ),
       ],
@@ -1335,10 +1536,13 @@ class _MobileOptionCard extends StatelessWidget {
     final theme = EvTheme.of(context);
     final iconColor =
         selected ? PhoneColors.brand(theme) : PhoneColors.mutedFg(theme);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: PhoneListCard(
+    return PhonePressScale(
+      enabled: onTap != null,
+      pressedScale: 0.97,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: PhoneListCard(
         selected: selected,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
         children: [
@@ -1391,6 +1595,7 @@ class _MobileOptionCard extends StatelessWidget {
           ),
         ],
       ),
+    ),
     );
   }
 }

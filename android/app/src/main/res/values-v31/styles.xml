@@ -6,6 +6,12 @@
         <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
         <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_background</item>
     </style>
+    <style name="LaunchThemePaper" parent="LaunchTheme">
+        <item name="android:windowBackground">@color/ev_paper_splash_background</item>
+        <item name="android:windowSplashScreenBackground">@color/ev_paper_splash_background</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/ev_paper_splash_background</item>
+    </style>
+    <style name="LaunchThemeAuto" parent="LaunchThemePaper" />
     <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
         <item name="android:windowBackground">@color/ic_launcher_background</item>
     </style>

@@ -115,6 +115,7 @@ class PhoneDownloadsState {
     this.segments = const [],
     this.activeTasks = const [],
     this.downloaded = const [],
+    this.showBackgroundDownloadBanner = false,
   });
 
   final bool offline;
@@ -127,6 +128,7 @@ class PhoneDownloadsState {
   final List<PhoneStorageSegment> segments;
   final List<PhoneDownloadTask> activeTasks;
   final List<PhoneDownloadedItem> downloaded;
+  final bool showBackgroundDownloadBanner;
 
   String get effectiveLimitLabel =>
       limitLabel ?? (limitGb <= 0 ? '不限' : '$limitGb GB');
@@ -162,6 +164,8 @@ class PhoneDownloadsPage extends StatefulWidget {
     this.onToggleExpandSeries,
     this.onGoLibrary,
     this.onSelectTabId,
+    this.onTapBackgroundDownloadBanner,
+    this.onDismissBackgroundDownloadBanner,
     this.overlay,
   });
 
@@ -181,6 +185,8 @@ class PhoneDownloadsPage extends StatefulWidget {
   final ValueChanged<String>? onToggleExpandSeries;
   final VoidCallback? onGoLibrary;
   final ValueChanged<String>? onSelectTabId;
+  final VoidCallback? onTapBackgroundDownloadBanner;
+  final VoidCallback? onDismissBackgroundDownloadBanner;
   final Widget? overlay;
 
   @override
@@ -267,6 +273,14 @@ class _PhoneDownloadsPageState extends State<PhoneDownloadsPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text('下载', style: PhoneText.title(theme)),
+                  if (state.showBackgroundDownloadBanner) ...[
+                    const SizedBox(height: 12),
+                    _BackgroundDownloadGuideBanner(
+                      onTap: widget.onTapBackgroundDownloadBanner ??
+                          onOpenSettings,
+                      onDismiss: widget.onDismissBackgroundDownloadBanner,
+                    ),
+                  ],
                   const SizedBox(height: 16),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
@@ -1615,6 +1629,102 @@ class _DownloadsEmptyBody extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Dismissible top banner prompting the user to exempt EmbyView from Android
+/// battery optimization after their first download starts.
+class _BackgroundDownloadGuideBanner extends StatelessWidget {
+  const _BackgroundDownloadGuideBanner({
+    this.onTap,
+    this.onDismiss,
+  });
+
+  final VoidCallback? onTap;
+  final VoidCallback? onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    final warn = PhoneColors.warning(theme);
+    return PhonePressScale(
+      enabled: onTap != null,
+      pressedScale: 0.97,
+      child: GestureDetector(
+        key: const Key('ev_phone_downloads_bg_guide_banner'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+          decoration: BoxDecoration(
+            color: warn.withValues(alpha: theme.isPaper ? 0.10 : 0.14),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: warn.withValues(alpha: theme.isPaper ? 0.35 : 0.40),
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: warn,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '后台下载未放行电池优化',
+                      style: PhoneText.body(
+                        theme,
+                        size: 14,
+                        weight: FontWeight.w600,
+                        color: theme.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '点此去设置放行，锁屏后下载才不会断',
+                      style: PhoneText.meta(theme, size: 12),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '去设置',
+                style: PhoneText.body(
+                  theme,
+                  size: 13,
+                  weight: FontWeight.w600,
+                  color: warn,
+                ),
+              ),
+              const SizedBox(width: 4),
+              GestureDetector(
+                key: const Key('ev_phone_downloads_bg_guide_dismiss'),
+                behavior: HitTestBehavior.opaque,
+                onTap: onDismiss,
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: EvIcon(
+                    EvIcons.x,
+                    size: 16,
+                    color: PhoneColors.mutedFg(theme),
+                    active: false,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

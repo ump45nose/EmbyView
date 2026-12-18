@@ -1004,11 +1004,11 @@ void _registerR2Tests() {
         ),
       );
 
-      // Frame 0: 160dp perfect circle (radius 80).
+      // Frame 0: 192dp perfect circle (radius 96).
       final clip0 = tester.widget<ClipRRect>(
         find.byKey(const Key('ev_phone_splash_icon_clip')),
       );
-      expect(clip0.borderRadius, BorderRadius.circular(80.0));
+      expect(clip0.borderRadius, BorderRadius.circular(96.0));
 
       // After ~30 real frames (~960ms): morphed smoothly to rounded-square (radius 26).
       for (var i = 0; i < 32; i++) {
@@ -1541,7 +1541,7 @@ void _registerW41cTests() {
           .topLeft
           .x;
       expect(rBefore, greaterThan(26.0));
-      expect(rBefore, lessThan(80.0));
+      expect(rBefore, lessThan(96.0));
 
       // Handoff to EvPhoneHost's overlay: radius must continue from ~rBefore, NOT snap to 26.
       await tester.pumpWidget(
@@ -1928,7 +1928,7 @@ void _registerW41cR1Tests() {
                 .borderRadius as BorderRadius)
             .topLeft
             .x,
-        closeTo(80.0, 0.1),
+        closeTo(96.0, 0.1),
       );
     });
 
@@ -2046,7 +2046,7 @@ void _registerW41cR2Tests() {
       final clip = tester.widget<ClipRRect>(
         find.byKey(const Key('ev_phone_splash_icon_clip')),
       );
-      expect((clip.borderRadius as BorderRadius).topLeft.x, closeTo(80.0, 0.1));
+      expect((clip.borderRadius as BorderRadius).topLeft.x, closeTo(96.0, 0.1));
     });
 
     testWidgets('R2-3: Missing Android splash-exit callback still enforces 1.5s cap instead of 2.4s', (

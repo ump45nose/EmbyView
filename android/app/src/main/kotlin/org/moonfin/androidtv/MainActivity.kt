@@ -482,6 +482,22 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
                 setMethodCallHandler { call, result ->
                     when (call.method) {
                         "isSystemSplashExited" -> result.success(phoneSystemSplashExited)
+                        "supportsThemedSplash" ->
+                            result.success(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+                        "setSplashTheme" -> {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                val mode = call.arguments as? String
+                                val themeRes = when (mode) {
+                                    "paper" -> R.style.LaunchThemePaper
+                                    "automatic" -> R.style.LaunchThemeAuto
+                                    else -> R.style.LaunchTheme
+                                }
+                                runCatching { splashScreen.setSplashScreenTheme(themeRes) }
+                                result.success(true)
+                            } else {
+                                result.success(false)
+                            }
+                        }
                         else -> result.notImplemented()
                     }
                 }
