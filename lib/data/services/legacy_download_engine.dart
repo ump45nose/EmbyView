@@ -7,8 +7,12 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:server_core/server_core.dart';
 
+import '../../embyview/downloads/emby_file_version.dart';
+import '../../embyview/downloads/phone_recovery.dart';
 import '../../embyview/downloads/transfer_failure.dart';
 import '../../embyview/downloads/verified_publication.dart';
+
+class _RestartOriginal { const _RestartOriginal(); }
 
 Future<void> _downloadIsolateMain(Map<String, Object?> args) async {
   final sendPort = args['sendPort'] as SendPort;
@@ -56,14 +60,14 @@ Future<void> _downloadIsolateMain(Map<String, Object?> args) async {
     );
     final resumable = args['resume'] == true;
     final file = File(savePath);
-    var offset = resumable && file.existsSync() ? file.lengthSync() : 0;
+    final version = args['version'] as EmbyFileVersion?;
+    final saved = resumable ? phoneCheckpoint(file, version: version) : null;
+    var offset = saved?.bytes ?? 0;
     final checkpoint = File('$savePath.resume.json');
-    if (offset > 0) {
+    if (saved != null) {
       request.headers.set('Range', 'bytes=$offset-');
-      if (checkpoint.existsSync()) {
-        final validator =
-            (jsonDecode(checkpoint.readAsStringSync()) as Map)['validator'];
-        if (validator is String) request.headers.set('If-Range', validator);
+      if (saved.validator case final validator?) {
+        request.headers.set('If-Range', validator);
       }
     }
     request.headers.set('accept-encoding', 'identity');
@@ -71,6 +75,19 @@ Future<void> _downloadIsolateMain(Map<String, Object?> args) async {
     final response = await request.close();
     final statusCode = response.statusCode;
 
+    // A failed Emby-only range proof must never append to the old draft.
+    // A 200 already contains the complete replacement and is opened truncated.
+    if (saved != null && saved.validator == null && statusCode != 200 &&
+        (statusCode != 206 ||
+         response.headers.value('content-range') !=
+             'bytes $offset-${saved.total - 1}/${saved.total}')) {
+      client.close(force: true);
+      cancelPort.close();
+      await checkpoint.delete();
+      await file.delete();
+      sendPort.send(<String, Object?>{'t': 'restart'});
+      return;
+    }
     if (statusCode < 200 || statusCode >= 300) {
       await response.drain<void>().catchError((_) {});
       client.close();
@@ -86,9 +103,12 @@ Future<void> _downloadIsolateMain(Map<String, Object?> args) async {
       final start = int.tryParse(match?.group(1) ?? '');
       final end = int.tryParse(match?.group(2) ?? '');
       rangeTotal = int.tryParse(match?.group(3) ?? '');
-      final savedTotal = checkpoint.existsSync()
-          ? (jsonDecode(checkpoint.readAsStringSync()) as Map)['total']
-          : null;
+      final savedTotal = saved?.total;
+      final returned = response.headers.value(
+        saved?.validator?.startsWith('"') == true ? 'etag' : 'last-modified');
+      if (saved?.validator != null && returned != null && returned != saved!.validator) {
+        throw const HttpException('Resume validator mismatch');
+      }
       if (start != offset ||
           end == null ||
           rangeTotal == null ||
@@ -113,17 +133,24 @@ Future<void> _downloadIsolateMain(Map<String, Object?> args) async {
       'ct': contentType,
     });
 
+    // Invalidate old bytes before publishing a replacement validator.
+    raf = await file.open(mode: offset > 0 ? FileMode.append : FileMode.write);
+    if (offset > 0) {
+      final length = await raf.length();
+      if (length < offset) throw const HttpException('Resume draft shortened');
+      if (length > offset) await raf.truncate(offset);
+      await raf.setPosition(offset);
+    }
     if (resumable) {
-      final etag = response.headers.value('etag');
-      final validator = etag != null && !etag.startsWith('W/')
-          ? etag
-          : response.headers.value('last-modified');
+      final validator = offset > 0 ? saved!.validator :
+          phoneValidator(response.headers.value('etag')) ??
+          phoneValidator(response.headers.value('last-modified'));
       await checkpoint.writeAsString(
-        jsonEncode({'validator': validator, 'total': contentLength}),
+        jsonEncode({'validator': validator, 'total': contentLength,
+          if (version != null) 'emby': version.checkpoint(contentLength)}),
         flush: true,
       );
     }
-    raf = await file.open(mode: offset > 0 ? FileMode.append : FileMode.write);
     var received = offset;
     sendPort.send(<String, Object?>{
       't': 'p',
@@ -232,6 +259,7 @@ class LegacyDownloadEngine {
     required void Function(int, int) onReceiveProgress,
     ClientCertificateMaterial? clientCertificate,
     bool resume = false,
+    EmbyFileVersion? version,
   }) async {
     final fromIsolate = ReceivePort();
 
@@ -247,6 +275,7 @@ class LegacyDownloadEngine {
       'allowSelfSigned': gAllowSelfSignedCertificates,
       'clientCertificate': clientCertificate,
       'resume': resume,
+      'version': version,
     });
 
     SendPort? toIsolate;
@@ -272,6 +301,10 @@ class LegacyDownloadEngine {
           break;
         case 'p':
           onReceiveProgress(msg['r'] as int, msg['l'] as int);
+          break;
+        case 'restart':
+          fromIsolate.close();
+          done.completeError(const _RestartOriginal());
           break;
         case 'd':
           if (resume && responseContentLength < 0) {
@@ -356,12 +389,15 @@ class LegacyDownloadEngine {
     int? expectedBytes,
     Future<void> Function()? refreshNetworkPolicy,
     ClientCertificateMaterial? clientCertificate,
+    ReadEmbyVersion? readVersion,
+    Future<({String url, Map<String, String> headers})> Function()? refreshRequest,
   }) async {
     // A native worker abandoned by the start watchdog can finish late. It
     // writes the final path; the fallback must never truncate that file.
     final draft = File('$savePath.partial');
     final target = File(savePath);
     final checkpoint = File('${draft.path}.resume.json');
+    var retry = false;
     final published = Completer<void>();
     StreamSubscription<FileSystemEvent>? publicationWatch;
     try {
@@ -369,9 +405,11 @@ class LegacyDownloadEngine {
         if (!published.isCompleted && target.existsSync()) published.complete();
       }, onError: (Object _) {});
     } on FileSystemException {}
-    Future<Response> completed(Response? response) async {
+    Future<Response> completed(Response? response, {EmbyFileVersion? version}) async {
+      // The preflight estimate can belong to the old version, or the .strm
+      // pointer. For a fresh Emby snapshot, use the verified HTTP body size.
       final length =
-          expectedBytes ??
+          (version == null ? expectedBytes : null) ??
           int.tryParse(response?.headers.value('content-length') ?? '') ??
           (checkpoint.existsSync()
               ? (jsonDecode(checkpoint.readAsStringSync()) as Map)['total']
@@ -422,12 +460,19 @@ class LegacyDownloadEngine {
         );
         if (isPaused()) pause();
         try {
+          final version = readVersion == null
+              ? null
+              : await queryDownloadVersion(readVersion, attempt);
+          final replacement = retry ? await refreshRequest?.call() : null;
+          retry = true;
+          if (attempt.isCancelled) throw attempt.cancelError!;
           final response = await _bufferedDownloadToFile(
-            url,
+            replacement?.url ?? url,
             draft.path,
-            options: options,
+            options: replacement == null ? options : options.copyWith(headers: replacement.headers),
             cancelToken: attempt,
             resume: true,
+            version: version,
             clientCertificate: clientCertificate,
             onReceiveProgress: (got, expected) {
               received = got;
@@ -435,7 +480,9 @@ class LegacyDownloadEngine {
               onReceiveProgress(got, expected);
             },
           );
-          return await completed(response);
+          return await completed(response, version: version);
+        } on _RestartOriginal {
+          continue;
         } catch (error) {
           if (cancelToken.isCancelled) throw cancelToken.cancelError!;
           if (target.existsSync()) return await completed(null);

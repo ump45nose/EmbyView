@@ -17,6 +17,9 @@ import 'package:uuid/uuid.dart';
 
 import '../../l10n/current_app_localizations.dart';
 // EmbyView: optional shared phone/desktop transfer adapter.
+import '../../embyview/downloads/emby_file_version.dart';
+import '../../embyview/downloads/mac_original_migration.dart';
+import '../../embyview/downloads/phone_foreground.dart';
 import '../../embyview/downloads/phone_recovery.dart';
 import '../../embyview/downloads/phone_transfer_hook.dart';
 import '../../embyview/contracts/common.dart' show EmbyViewFailure;
@@ -358,8 +361,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     }
   }
 
-  // EmbyView: ordinary phone downloads still use Moonfin's native task;
-  // the same controls work for both transfer paths.
+  // EmbyView: shared controls for native segments and HTTP originals.
   Future<void> setPhonePaused(String itemId, bool paused) async {
     final hook = phoneTransferHook;
     if (hook == null) return;
@@ -368,6 +370,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     } else {
       hook.resume(itemId);
     }
+    await PhoneForeground.android?.pause(itemId, paused);
     await _syncPhonePluginPause(itemId);
     notifyListeners();
   }
@@ -380,6 +383,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     } else {
       _phoneNetworkBlocked.remove(itemId);
     }
+    unawaited(PhoneForeground.android?.networkBlocked(itemId, blocked));
     unawaited(_syncPhonePluginPause(itemId));
   }
 
@@ -757,12 +761,36 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     _cancelTokens[queued.item.id] = token;
     unawaited(token.whenCancel.then((_) => queued.abandoned = true));
     final repo = phoneRepository;
+    final foreground = repo == null ? null : PhoneForeground.android;
     Future<void> run() async {
       if (repo == null) {
         await _downloadItemNow(queued.item, quality: queued.quality,
             source: queued.source, mediaSourceId: queued.mediaSourceId,
             audioStreamIndex: queued.audioStreamIndex);
         return;
+      }
+      // Claim synchronously before awaiting the lease: the previous job may
+      // otherwise stop the service between episodes while the app is hidden.
+      final hook = phoneTransferHook;
+      await foreground?.begin(
+        token, queued.item.id,
+        key: PhoneForeground.key(repo, queued.item.id),
+        paused: hook?.isPaused(queued.item.id) == true,
+        blocked: _phoneNetworkBlocked.contains(queued.item.id),
+        gate: (blocked) {
+          hook?.setForegroundBlocked(queued.item.id, blocked);
+          notifyListeners();
+        },
+        onTimeout: () async {
+          await setPhonePaused(queued.item.id, true);
+          if (identical(_cancelTokens[queued.item.id], token)) {
+            await repo.patchQueue(queued.item.id, (raw) => raw['EmbyViewDownloadPaused'] = true);
+            await PhoneForeground.clearTimeout(PhoneForeground.key(repo, queued.item.id));
+          }
+        },
+      );
+      if (foreground != null) {
+        await hook!.waitForNetwork(queued.item.id, token);
       }
       final lease = await queued.phoneLease;
       if (lease == null || token.isCancelled || !await repo.isCurrent(lease)) return;
@@ -820,6 +848,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       }
       _runningDownloadCount--;
       _drainDownloadQueue();
+      await foreground?.finish(token);
     }
   }
 
@@ -915,7 +944,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   /// Room for new downloads: under the storage limit when one is set, and
   /// on the device itself when the platform reports its free space.
   @override
-  Future<int?> storageHeadroomBytes() async {
+  Future<int?> storageHeadroomBytes() => _headroom(0);
+
+  Future<int?> _headroom(int retained) async {
     final reserved = _reservedBytes;
     int? headroom;
     final limitMb = _prefs.get(UserPreferences.downloadStorageLimitMb);
@@ -925,7 +956,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     }
     final free = await _deviceFreeBytes();
     if (free != null) {
-      final onDevice = free - _freeSpaceMargin - reserved;
+      final onDevice = free + retained - _freeSpaceMargin - reserved;
       headroom = headroom == null ? onDevice : min(headroom, onDevice);
     }
     debugPrint(
@@ -936,7 +967,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   }
 
   /// Why [estimatedBytes] more cannot be downloaded right now, or null.
-  Future<String?> _storageRefusal(int estimatedBytes) async {
+  Future<String?> _storageRefusal(int estimatedBytes, {int retained = 0}) async {
     final l10n = currentAppLocalizations();
     if (!await _checkStorageLimit(estimatedBytes)) {
       return l10n.downloadStorageLimitReached;
@@ -946,9 +977,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       '[DownloadService] admit ${formatBytes(estimatedBytes)}? free=$free',
     );
     if (free != null &&
-        estimatedBytes + _reservedBytes + _freeSpaceMargin > free) {
+        phoneDiskRequired(estimatedBytes, retained,
+            margin: _freeSpaceMargin, reserved: _reservedBytes) > free) {
       return l10n.downloadNotEnoughStorage(
-        formatBytes(estimatedBytes),
+        formatBytes(phoneDiskRequired(estimatedBytes, retained)),
         formatBytes(free),
       );
     }
@@ -2028,6 +2060,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   /// a task from a previous app run (finished while the app was dead, or
   /// rescheduled by the plugin at startup) or from before a server switch.
   void _handleUnattendedTaskUpdate(String itemId, bgd.TaskStatusUpdate update) {
+    if ((deferPhoneRecovery || phoneTransferHook != null) &&
+        BackgroundDownloadCoordinator.isMacOriginal(update.task)) {
+      return;
+    }
     final repo = phoneRepository;
     if (repo != null) {
       unawaited(() async {
@@ -2739,7 +2775,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     try {
       final data = await _client.itemsApi.getItem(
         item.id,
-        fields: kOfflineItemFields,
+        fields: phoneTransferHook == null ? kOfflineItemFields : '$kOfflineItemFields,DateModified',
       );
       return AggregatedItem(
         id: item.id,
@@ -2747,7 +2783,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         rawData: data,
       );
     } catch (_) {
-      if (item.mediaSources.isNotEmpty) return item;
+      // A cached row is not a fresh version check.
+      if (phoneTransferHook == null && item.mediaSources.isNotEmpty) return item;
       rethrow;
     }
   }
@@ -2790,6 +2827,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       return recoverIncompleteDownloads().then((_) => downloadItem(item,
         quality: quality, source: source, mediaSourceId: mediaSourceId,
         audioStreamIndex: audioStreamIndex));
+    }
+    if (phoneRepository?.pendingMacMigrations.contains(item.id) == true) {
+      return Future.value();
     }
     if (!canDownloadTranscoded || phoneTransferHook != null) quality = DownloadQuality.original;
     // Browser downloads are delegated to the platform and do not have a
@@ -2853,6 +2893,11 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     CancelToken? phoneToken,
   }) async {
     final transferHook = phoneTransferHook;
+    final foreground = phoneToken == null ? null : PhoneForeground.android;
+    // Desktop plugin retries splice private staging bytes without a hook to
+    // check Emby first. Use the same owned draft as Android for Mac originals.
+    final ownedOriginal = foreground != null ||
+        (transferHook != null && PlatformDetection.isMacOS && !quality.isTranscoded);
     // Plex items don't name their server, and a row without one never syncs
     // its offline progress back.
     if (item.serverId.isEmpty) {
@@ -2964,7 +3009,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     // has to stay on regardless of what the plugin engine would have done.
     var useTransmuxEngine = false;
     bool pluginOwnsNotifications() =>
-        phonePlan == null && !useTransmuxEngine &&
+        foreground == null && phonePlan == null && !useTransmuxEngine &&
         _pluginNotificationsFor(
           transferQuality,
           destinationOnRemovableStorage: destinationOnRemovableStorage,
@@ -2992,7 +3037,12 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     try {
       final fullItem = withPreferredMediaSource(
         await (transferHook == null ? _ensureFullItem(item) :
-            SegmentedTransfer.cancellable(_ensureFullItem(item), cancelToken)),
+            SegmentedTransfer.cancellable(
+              ownedOriginal && job?.previous?.localFilePath != null
+                  ? queryDownloadVersion(() => _ensureFullItem(item), cancelToken)
+                  : _ensureFullItem(item),
+              cancelToken,
+            )),
         mediaSourceId,
       );
       if (preparationCancelled()) return;
@@ -3008,13 +3058,25 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         }
       }
       if (preparationCancelled()) return;
+      // Whole files use the requested version even when a fresh item lists
+      // the default first. A 115 plan already took its snapshot at the probe.
+      final sourceId = mediaSourceId ?? fullItem.mediaSources.firstOrNull?['Id']?.toString();
+      final version = phonePlan == null
+          ? EmbyFileVersion.read(fullItem.rawData, sourceId)
+          : null;
+      Future<EmbyFileVersion?> readVersion() async => EmbyFileVersion.read(
+        await _client.itemsApi.getItem(item.id, fields: 'MediaSources,DateModified'),
+        phonePlan?.mediaSourceId ?? sourceId,
+      );
+      phonePlan?.readVersion = readVersion;
       // EmbyView: a process may die between validated file persistence and
-      // publishing completion. Reuse that fully validated file rather than
-      // redownloading after the part directory was already cleared.
+      // publishing completion. Only a fresh probe matching the assembly
+      // manifest can establish that the previous version is still current.
       final previousPhone = phonePlan == null ? null : job?.previous ?? await _ownRow(item.id);
       if (previousPhone?.localFilePath case final path?) {
         phoneAlreadyAssembled =
             previousPhone!.fileSizeBytes == phonePlan!.total &&
+            phonePlan.proof != null && phonePlan.canAdopt(path) &&
             _offlineRepo.rowToRawData(
                   previousPhone,
                 )[evDownloadMediaSourceKey] ==
@@ -3026,11 +3088,21 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         if (job == null) await SegmentedTransfer.cleanupUncommittedAssembly(path, validated: phoneAlreadyAssembled);
       }
       if (preparationCancelled()) return;
-      final estimatedSize =
-          phonePlan?.sizeBytes ?? estimateDownloadSizeBytes(fullItem, quality);
-      final headroom = transferHook == null
-          ? null
-          : await storageHeadroomBytes();
+      // The library quota still counts the full movie. Only physical space
+      // and its safety margin get credit for a reusable partial.
+      final previous = job?.previous;
+      final oldPath = previous?.localFilePath;
+      final raw = previous == null ? null : _offlineRepo.rowToRawData(previous);
+      final saved = ownedOriginal && phonePlan == null && oldPath != null &&
+              raw?[evSegmentedDownloadKey] != true &&
+              raw?[evDownloadMediaSourceKey] == sourceId
+          ? phoneCheckpoint(File('$oldPath.partial'), version: version)
+          : null;
+      final retained = saved?.bytes ?? 0;
+      // A strm pointer or bitrate estimate is not the response length.
+      final estimatedSize = saved?.total ?? phonePlan?.sizeBytes ??
+          estimateDownloadSizeBytes(fullItem, quality);
+      final headroom = transferHook == null ? null : await _headroom(retained);
       if (preparationCancelled()) return;
       final shortfall = headroom == null ? 0 : estimatedSize - headroom;
       if (shortfall > 0) {
@@ -3041,7 +3113,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       }
       final refusal = shortfall > 0
           ? '空间不足 · 差 ${(shortfall / 1000000000).toStringAsFixed(2)} GB'
-          : await _storageRefusal(estimatedSize);
+          : await _storageRefusal(estimatedSize, retained: retained);
       if (refusal != null) {
         await _phoneRepo?.recordJobFailure(item.id, refusal, phoneStorageShortfalls[item.id]);
         if (preparationCancelled()) return;
@@ -3065,14 +3137,14 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         // Staging and destination share the root's volume, so one check
         // covers both. An unknown size still requires the headroom.
         // EmbyView: assembly needs a second media-sized file temporarily.
-        final checkpointBytes = previousPhone?.localFilePath == null
+        final checkpointBytes = previousPhone?.localFilePath == null || !phonePlan!.canAdopt(previousPhone!.localFilePath!)
             ? 0
             : await SegmentedTransfer.committedBytes(
-                previousPhone!.localFilePath!,
+                previousPhone.localFilePath!,
               );
         final physicalNeeded = phoneAlreadyAssembled
             ? (phonePlan?.subtitles.sizeBytes ?? 0)
-            : estimatedSize +
+            : phoneDiskRequired(estimatedSize, retained) +
                   (phonePlan == null
                       ? 0
                       : (phonePlan.total - checkpointBytes).clamp(
@@ -3086,7 +3158,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           final message = phonePlan != null
               ? '空间不足 · 差 ${(delta / 1000000000).toStringAsFixed(2)} GB'
               : 'Not enough free space in ${downloadsDir.path}. '
-                'Needs about ${formatBytes(estimatedSize + _freeSpaceHeadroomBytes)}, '
+                'Needs about ${formatBytes(physicalNeeded + _freeSpaceHeadroomBytes)}, '
                 '${formatBytes(free)} available.';
           await _phoneRepo?.recordJobFailure(item.id, message, phoneStorageShortfalls[item.id]);
           if (preparationCancelled()) return;
@@ -3123,9 +3195,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           final adopted = await _phoneRepo!.mutateJob(() async {
             if (cancelToken.isCancelled) return false;
             await SegmentedTransfer.adoptCommitted(previousPhone!.localFilePath!, savePath!,
-                total: phonePlan!.total, mediaSourceId: phonePlan!.mediaSourceId,
-                partBytes: phonePlan!.segmentedTransfer.partBytes,
-                validated: phoneAlreadyAssembled);
+                total: phonePlan!.total, mediaSourceId: phonePlan.mediaSourceId,
+                partBytes: phonePlan.segmentedTransfer.partBytes,
+                validated: phoneAlreadyAssembled, proof: phonePlan.proof);
             await _offlineRepo.setLocalFilePath(item.id, savePath!, fileSize: phoneAlreadyAssembled ? phonePlan!.total : 0);
             return true;
           });
@@ -3137,6 +3209,13 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           phoneAlreadyAssembled = false;
         }
         if (!phoneAlreadyAssembled && await stale.exists()) await stale.delete();
+        if (retained > 0 && oldPath != null) {
+          await _phoneRepo!.mutateJob(() async {
+            if (cancelToken.isCancelled) return;
+            adoptPhonePartial(oldPath, savePath!, expectedSize: estimatedSize, version: version);
+            await _offlineRepo.setLocalFilePath(item.id, savePath, fileSize: 0);
+          });
+        }
       }
       if (preparationCancelled()) return;
       destinationOnRemovableStorage = await _storagePath.isOnRemovableStorage(
@@ -3203,12 +3282,12 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
                   : {
                       ...?phonePlan?.metadata(metadata),
                       if (phonePlan == null) ...metadata,
-                      if (phonePlan == null && mediaSourceId != null)
-                        evDownloadMediaSourceKey: mediaSourceId,
+                      if (phonePlan == null && (ownedOriginal || mediaSourceId != null))
+                        evDownloadMediaSourceKey: sourceId,
                       'EmbyViewDownloadQueued': true,
                       if (phoneWifiRequired.contains(item.id))
                         'EmbyViewDownloadWifi': true,
-                      if (transferHook!.isPaused(item.id))
+                      if (transferHook.isPaused(item.id))
                         'EmbyViewDownloadPaused': true,
                     },
             ),
@@ -3216,7 +3295,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           downloadStatus: const Value(1),
           qualityPreset: Value(quality.name),
           // EmbyView: checkpoint path for interrupted transfers.
-          localFilePath: Value(phonePlan == null ? null : savePath),
+          localFilePath: Value(phonePlan == null && !ownedOriginal ? null : savePath),
           fileSizeBytes: phoneAlreadyAssembled
               ? Value(phonePlan!.total)
               : const Value.absent(),
@@ -3264,7 +3343,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         progress: initialProgress,
         quality: quality,
       );
-      if (!pluginOwnsNotifications()) {
+      if (foreground == null && !pluginOwnsNotifications()) {
         await _notificationService.showProgress(
           itemName: _notificationLabel(item),
           progress: initialProgress,
@@ -3363,13 +3442,16 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         );
         if (update == null) return;
         final progress = update.progress;
+        if (foreground != null) {
+          unawaited(foreground.progress(phoneToken!, progress));
+        }
         _activeDownloads[item.id] = update;
         if (_shouldPersistProgress(item.id, progress)) {
           Future<void> persist() => _offlineRepo.updateDownloadStatus(
               item.id, 1, progress: _storedProgress(progress));
           unawaited(job == null ? persist() : progressRepo!.inJob(job, persist));
         }
-        if (!pluginOwnsNotifications() &&
+        if (foreground == null && !pluginOwnsNotifications() &&
             _shouldUpdateSystemNotification(item.id, progress)) {
           unawaited(
             _notificationService.showProgress(
@@ -3383,7 +3465,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         notifyListeners();
       }
 
-      var usePluginEngine = _pluginEngineFor(
+      // Phone and Mac originals need durable offsets across job generations.
+      // The native whole-file worker owns an opaque temporary file until pause.
+      // Use the existing If-Range engine for these; segments still use native tasks.
+      var usePluginEngine = !ownedOriginal && _pluginEngineFor(
         transferQuality,
         destinationOnRemovableStorage: destinationOnRemovableStorage,
       );
@@ -3439,6 +3524,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           return _legacyEngine.downloadResumable(downloadUrl, savePath!,
             options: Options(headers: headers, method: 'GET'),
             cancelToken: cancelToken, onReceiveProgress: onReceiveProgress,
+            readVersion: !quality.isTranscoded ? readVersion : null,
             pauseEvents: transferHook.pauseEventsFor(item.id),
             isPaused: () => transferHook.isTransferPaused(item.id),
             waitUntilResumed: () => transferHook.waitForNetwork(item.id, cancelToken),
@@ -3570,11 +3656,16 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         savePath,
         fileSize: finalSize,
       );
-      // EmbyView: after fileSizeBytes is durable, drop the checkpoints before
-      // publishing complete. Recovery can recognize a validated assembled file.
-      if (phonePlan != null) await SegmentedTransfer.discard(savePath);
+      // The manifest is the only version proof for an assembled movie.
       if (transferHook != null && cancelToken.isCancelled) throw cancelToken.cancelError!;
       await _offlineRepo.updateDownloadStatus(item.id, 2);
+      if (phonePlan != null) {
+        try {
+          await SegmentedTransfer.discard(savePath);
+        } on FileSystemException {
+          debugPrint('[EmbyView:download] completed segment cleanup failed');
+        }
+      }
       if (serverTicket != null) {
         final ticket = serverTicket;
         unawaited(
@@ -3602,6 +3693,11 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           serverTicket: serverTicket,
         ),
       );
+    } on DownloadVersionUnavailable {
+      if (ownsMemory() && !cancelToken.isCancelled) {
+        transferHook!.waitForVersion(item.id);
+        _activeDownloads.remove(item.id);
+      }
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel && !_isGuardTimeoutCancel(e)) {
         // EmbyView: account switching suspends, rather than deletes, a job.
@@ -4852,21 +4948,131 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     return _recoverIncompleteDownloads();
   }
 
+  Future<List<bgd.TaskRecord>> _mediaTaskRecords() async {
+    await _coordinator!.ensureInitialized();
+    return bgd.FileDownloader().database.allRecords(
+      group: BackgroundDownloadCoordinator.mediaGroup,
+    );
+  }
+
+  // Classify once when populating pendingMacMigrations. Queue recovery,
+  // direct downloads and retries all consult that same per-account hold.
+  bool _mayNeedMacPluginMigration(DownloadedItem row) {
+    if (row.downloadStatus > 1 ||
+        DownloadQuality.fromName(row.qualityPreset).isTranscoded ||
+        _pluginContexts.containsKey(row.itemId)) {
+      return false;
+    }
+    final raw = row.parsedMetadata;
+    if (raw[evSegmentedDownloadKey] == true) return false;
+
+    // Both engines used job generations and source IDs. Only the whole-file
+    // engine persists the destination before transfer, even before the first
+    // checkpoint. Its source key is present even if the ID itself is null.
+    final owned = row.jobGeneration > 0 &&
+        row.localFilePath?.isNotEmpty == true &&
+        raw.containsKey(evDownloadMediaSourceKey);
+    return !owned;
+  }
+
+  Future<Map<String, DownloadedItem?>> _trackMacOriginals(
+    List<bgd.TaskRecord> records, {
+    String? onlyId,
+  }) async {
+    final repo = phoneRepository!;
+    final root = await _storagePath.getOfflineRoot();
+    final live = await bgd.FileDownloader().allTasks(
+      group: BackgroundDownloadCoordinator.mediaGroup,
+    );
+    final unfinished = {
+      for (final record in records)
+        if (!record.status.isFinalState) record.taskId: record,
+    };
+    final candidates = {
+      for (final record in unfinished.values) record.taskId: record.task,
+      for (final task in live) task.taskId: task,
+    };
+    final originals = <String, DownloadedItem?>{};
+    for (final task in candidates.values) {
+      if (!BackgroundDownloadCoordinator.isMacOriginal(task)) continue;
+      final id = _itemIdForTask(task)!;
+      if (onlyId != null && id != onlyId) continue;
+      final row = await repo.getItem(id);
+      if (row == null || !_mayNeedMacPluginMigration(row)) continue;
+      final generation = _phoneTaskGeneration(task);
+      if (_phoneTaskServerId(task) != null) {
+        if (!_phoneTaskMatchesSession(task)) continue;
+      } else {
+        // Before account metadata, require both the current server and
+        // the desktop download root. Never claim a task by item id alone.
+        final uri = Uri.tryParse(task.url);
+        if (uri == null ||
+            uri.authority != Uri.parse(_client.baseUrl).authority ||
+            !p.isWithin(root.path, await task.filePath())) {
+          continue;
+        }
+      }
+      repo.macMigrations
+          .putIfAbsent(id, MacOriginalMigration.new)
+          .track(task, unfinished[task.taskId]);
+      originals[id] ??= (generation ?? 0) == row.jobGeneration ? row : null;
+    }
+    return originals;
+  }
+
+  Future<bool> retryMacOriginalMigration(String id) async {
+    final repo = phoneRepository;
+    if (repo == null || !repo.pendingMacMigrations.contains(id)) return false;
+    final row = await repo.getItem(id);
+    if (_disposed || row == null || row.downloadStatus > 1) return false;
+    return _finishMacMigration(id, row, manual: true);
+  }
+
+  Future<bool> _finishMacMigration(
+    String id,
+    DownloadedItem? row, {
+    required bool manual,
+  }) async {
+    final repo = phoneRepository!;
+    final migration = repo.macMigrations[id];
+    if (migration == null) return false;
+    final success = await migration.run(
+      manual: manual,
+      discover: () async {
+        await _trackMacOriginals(await _mediaTaskRecords(), onlyId: id);
+      },
+      retire: _coordinator!.retireMacOriginal,
+      requeue: () async {
+        if (row != null) await repo.requeuePluginOriginal(row);
+      },
+    );
+    if (success) repo.macMigrations.remove(id);
+    return success;
+  }
+
   Future<void> _recoverIncompleteDownloads() async {
     // Reconcile with the native engine's task database first: tasks may have
     // finished while the app was dead, still be running natively, or have
     // been rescheduled by the plugin at startup.
     var pluginRecords = <String, bgd.TaskRecord>{};
     final refused = <String>{};
+    var macScanPending = false;
     if (_pluginEngineSupported) {
+      macScanPending = phoneRepository != null && PlatformDetection.isMacOS;
       try {
-        await _coordinator!.ensureInitialized();
-        final records = await bgd.FileDownloader().database.allRecords(
-          group: BackgroundDownloadCoordinator.mediaGroup,
-        );
+        final records = await _mediaTaskRecords();
+        if (macScanPending) {
+          final originals = await _trackMacOriginals(records);
+          macScanPending = false;
+          // Retire all generations before either recovery path can start a writer.
+          for (final entry in originals.entries) {
+            await _finishMacMigration(entry.key, entry.value, manual: false);
+          }
+        }
         pluginRecords = {
           for (final record in records)
-            if (_itemIdForTask(record.task) != null &&
+            if ((phoneTransferHook == null || !BackgroundDownloadCoordinator.isMacOriginal(record.task)) &&
+                _itemIdForTask(record.task) != null &&
                 (phoneTransferHook == null ||
                   (_phoneTaskGeneration(record.task) == null &&
                    _phoneTaskMatchesSession(record.task))))
@@ -4879,12 +5085,23 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     final allItems = await _offlineRepo.getItems();
 
     for (final item in allItems) {
+      // A live worker may have no database record. A failed scan cannot
+      // exclude it, even for rows already queued with a job generation.
+      if (macScanPending && _mayNeedMacPluginMigration(item)) {
+        phoneRepository!.macMigrations
+            .putIfAbsent(item.itemId, MacOriginalMigration.new)
+            .discoveryFailed();
+        continue;
+      }
       // EmbyView: the installed segment coordinator recovers its own rows.
       // Without the hook, the legacy recovery must be completely unchanged.
       if (phoneTransferHook != null &&
           (item.metadataJson.contains('"$evSegmentedDownloadKey":true') || (item.jobGeneration > 0 && item.downloadStatus != 2)))
         continue;
-      if (refused.contains(item.itemId)) continue;
+      if (refused.contains(item.itemId) ||
+          phoneRepository?.pendingMacMigrations.contains(item.itemId) == true) {
+        continue;
+      }
       if (item.downloadStatus == 1) {
         final record = pluginRecords[item.itemId];
         if (record != null && await _recoverFromTaskRecord(item, record)) {
@@ -4898,7 +5115,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           final qualityName = item.qualityPreset;
           final quality = DownloadQuality.fromName(qualityName);
           final isStatic = !quality.isTranscoded;
-          if (isStatic) {
+          if (isStatic && phoneRepository != null && PlatformDetection.isMacOS &&
+              (item.type == 'Movie' || item.type == 'Episode')) {
+            await phoneRepository!.requeuePluginOriginal(item);
+          } else if (isStatic) {
             await _offlineRepo.updateDownloadStatus(item.itemId, 0);
           } else {
             await _offlineRepo.updateDownloadStatus(
@@ -4957,12 +5177,14 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       final candidates = [
         ...await downloader.database.allRecords(group: SegmentedTransfer.group),
         ...(await downloader.database.allRecords(group: BackgroundDownloadCoordinator.mediaGroup))
-          .where((r) => _phoneTaskGeneration(r.task) != null),
+          .where((r) => _phoneTaskGeneration(r.task) != null &&
+              !BackgroundDownloadCoordinator.isMacOriginal(r.task)),
       ];
       final native = [
         ...await downloader.allTasks(group: SegmentedTransfer.group),
         ...(await downloader.allTasks(group: BackgroundDownloadCoordinator.mediaGroup))
-          .where((t) => _phoneTaskGeneration(t) != null),
+          .where((t) => _phoneTaskGeneration(t) != null &&
+              !BackgroundDownloadCoordinator.isMacOriginal(t)),
       ];
       final parts = <bgd.TaskRecord>[];
       for (final record in candidates) {

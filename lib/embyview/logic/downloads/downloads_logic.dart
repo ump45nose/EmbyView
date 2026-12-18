@@ -16,6 +16,7 @@ import '../../../data/services/remove_watched_service.dart';
 import '../../../preference/user_preferences.dart';
 import '../../contracts/media.dart';
 import '../../data/media_mapper.dart';
+import '../../downloads/phone_foreground.dart';
 import '../../downloads/phone_transfer_hook.dart';
 import '../../downloads/scoped_offline_repository.dart';
 import '../../ui/phone/network/phone_mobile_network.dart';
@@ -43,6 +44,7 @@ class PhoneDownloadedEntry {
     this.bytesPerSecond,
     this.progress = 0,
     this.error,
+    this.migrationFailed = false,
     this.shortfallBytes,
     this.seriesId,
     this.seriesTitle,
@@ -63,6 +65,7 @@ class PhoneDownloadedEntry {
   final String itemId, title;
   final DownloadCategory category;
   final PhoneDownloadStatus status;
+  final bool migrationFailed;
   final int bytes, totalBytes;
 
   /// Actual bytes retained on disk, including resumable partial transfers.
@@ -133,6 +136,7 @@ class DownloadsLogic extends ChangeNotifier
     this.supportsWifiOnly = true,
     this.removeWatched,
     @visibleForTesting this.readNativeResumeData,
+    @visibleForTesting this.readTimeouts,
     PhoneNetworkMonitor? network,
   }) : network = network ?? ConnectivityPhoneNetworkMonitor.shared;
 
@@ -149,6 +153,7 @@ class DownloadsLogic extends ChangeNotifier
   final bool Function()? canDownload;
   final PhoneNetworkMonitor network;
   final Future<List<bgd.ResumeData>> Function()? readNativeResumeData;
+  final Future<List<String>?> Function()? readTimeouts;
   late final _mapper = MediaMapper(
     serverUrl: () => client.baseUrl,
     serverId: repository.serverId,
@@ -171,6 +176,7 @@ class DownloadsLogic extends ChangeNotifier
   final _policyIds = <String>{};
   StreamSubscription? _connectivity, _dbChanges;
   PhoneNetworkKind _kind = PhoneNetworkKind.other;
+  bool _ready = false;
   bool _closed = false;
   bool _closing = false;
   final _deleting = <String>{};
@@ -246,12 +252,15 @@ class DownloadsLogic extends ChangeNotifier
     if (_closing) return;
     if (!SyncService.hasPhoneWrites(client))
       SyncService.openPhoneWrites(client);
+    await PhoneForeground.restoreTimeouts(repository, read: readTimeouts);
     await service.recoverPhoneSegmentTasks();
     if (_closed || _closing) return;
+    _ready = true;
     service.addListener(_changed);
     prefs.addListener(_changed);
     _dbChanges = repository.watchItemChanges().listen((_) => _changed());
     _connectivity = network.onNetworkChanged.listen((kind) {
+      if (kind != PhoneNetworkKind.offline) transfer.networkRestored();
       _kind = kind;
       _changed();
       if (!offline && !_closing) unawaited(flushProgress());
@@ -355,11 +364,15 @@ class DownloadsLogic extends ChangeNotifier
         final totalBytes = (info?.totalBytes ?? 0) > 0
             ? info!.totalBytes
             : row.fileSizeBytes;
+        final migrationError = repository.macMigrations[row.itemId]?.error;
         final status = row.downloadStatus == 2
             ? PhoneDownloadStatus.complete
-            : info?.error != null || row.downloadStatus == 3
+            : migrationError != null ||
+              info?.error != null ||
+              row.downloadStatus == 3
             ? PhoneDownloadStatus.failed
-            : transfer.isPaused(row.itemId) || raw[_pausedKey] == true
+            : PhoneForeground.android?.waitingFor(row.itemId) == true ||
+              transfer.isPaused(row.itemId) || raw[_pausedKey] == true
             ? PhoneDownloadStatus.paused
             : offline
             ? PhoneDownloadStatus.paused
@@ -381,10 +394,12 @@ class DownloadsLogic extends ChangeNotifier
               : totalBytes > 0
               ? (disk.mediaBytes / totalBytes).clamp(0.0, 0.999)
               : 0,
-          error: info?.error ?? row.errorMessage,
-          shortfallBytes:
-              service.phoneStorageShortfalls[row.itemId] ??
-              raw[_shortfallKey] as int?,
+          migrationFailed: migrationError != null,
+          error: migrationError ?? info?.error ?? row.errorMessage,
+          shortfallBytes: migrationError != null
+              ? null
+              : service.phoneStorageShortfalls[row.itemId] ??
+                    raw[_shortfallKey] as int?,
           seriesId: row.seriesId,
           seriesTitle: row.seriesName,
           seasonNumber: row.parentIndexNumber,
@@ -556,12 +571,13 @@ class DownloadsLogic extends ChangeNotifier
   }
 
   Future<void> _drain() async {
-    if (_closed || _closing || _draining || offline) return;
+    if (!_ready || _closed || _closing || _draining || offline) return;
     _draining = true;
     try {
       for (final row in await repository.getItems()) {
         if (_closed || _closing) return;
-        if (_deleting.contains(row.itemId) ||
+        if (repository.pendingMacMigrations.contains(row.itemId) ||
+            _deleting.contains(row.itemId) ||
             _jobs.containsKey(row.itemId) ||
             service.activeDownloads[row.itemId]?.isInFlight == true ||
             row.downloadStatus == 2 ||
@@ -570,7 +586,9 @@ class DownloadsLogic extends ChangeNotifier
         final raw = repository.rowToRawData(row);
         if (raw[_queueKey] != true && raw[evSegmentedDownloadKey] != true)
           continue;
-        if (raw[_pausedKey] == true || _waitForWifi(raw)) continue;
+        if (raw[_pausedKey] == true || transfer.isPaused(row.itemId) || _waitForWifi(raw)) {
+          continue;
+        }
         service.phoneWifiRequired.remove(row.itemId);
         if (supportsWifiOnly && raw[_wifiKey] == true) {
           service.phoneWifiRequired.add(row.itemId);
@@ -607,46 +625,28 @@ class DownloadsLogic extends ChangeNotifier
     );
   }
 
-  Future<void> _patch(
-    String id,
-    void Function(Map<String, dynamic>) patch, {
-    int? status,
-  }) async {
-    final row = await repository.getItem(id);
-    if (row == null) return;
-    final raw = repository.rowToRawData(row);
-    patch(raw);
-    await repository.upsertItem(
-      row
-          .toCompanion(false)
-          .copyWith(
-            metadataJson: Value(jsonEncode(raw)),
-            downloadStatus: status == null
-                ? const Value.absent()
-                : Value(status),
-            errorMessage: status == 0
-                ? const Value(null)
-                : const Value.absent(),
-          ),
-    );
-  }
-
   Future<void> pause(String id) async {
     await service.setPhonePaused(id, true);
-    await _patch(id, (raw) => raw[_pausedKey] = true);
+    await repository.patchQueue(id, (raw) => raw[_pausedKey] = true);
     await refresh();
   }
 
   Future<void> resume(String id) async {
-    await _patch(id, (raw) => raw.remove(_pausedKey));
+    if (repository.pendingMacMigrations.contains(id)) {
+      final migrated = await service.retryMacOriginalMigration(id);
+      if (_closing || _closed) return;
+      if (!migrated) return refresh();
+    }
+    await repository.patchQueue(id, (raw) => raw.remove(_pausedKey));
     await service.setPhonePaused(id, false);
     await _drain();
     await refresh();
   }
 
   Future<void> retry(String id) async {
+    if (repository.pendingMacMigrations.contains(id)) return resume(id);
     await repository.beginJob(id);
-    await _patch(id, (raw) {
+    await repository.patchQueue(id, (raw) {
       raw.remove(_pausedKey);
       raw.remove(_shortfallKey);
       raw[_queueKey] = true;

@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../../data/database/offline_database.dart';
 import '../../data/repositories/offline_repository.dart';
+import 'mac_original_migration.dart';
 
 /// Captured once. The epoch ledger survives deletion of its download row.
 class PhoneDownloadJob {
@@ -42,6 +43,10 @@ class PhoneOfflineRepository extends OfflineRepository {
   PhoneDownloadJob? get job => Zone.current[_jobZone] as PhoneDownloadJob?;
   final OfflineDatabase db;
   final String serverId;
+
+  // Only successful migration releases the hold for this account and item.
+  final macMigrations = <String, MacOriginalMigration>{};
+  Iterable<String> get pendingMacMigrations => macMigrations.keys;
 
   Expression<bool> _server($DownloadedItemsTable t) =>
       t.serverId.equals(serverId);
@@ -126,6 +131,45 @@ class PhoneOfflineRepository extends OfflineRepository {
     await upsertItem(item.copyWith(jobGeneration: Value(expected)));
     return true;
   });
+
+  // A pause is a patch, not a replacement row. Do not overwrite a
+  // concurrent checkpoint, completion or per-user playback position.
+  Future<void> patchQueue(String id, void Function(Map<String, dynamic>) patch,
+      {int? status}) => db.transaction(() async {
+    final row = await _rawItem(id);
+    if (row == null || row.downloadStatus == 2) return;
+    final raw = rowToRawData(row);
+    patch(raw);
+    await _write(id, DownloadedItemsCompanion(
+      metadataJson: Value(jsonEncode(raw)),
+      downloadStatus: status == null ? const Value.absent() : Value(status),
+      errorMessage: status == 0 ? const Value(null) : const Value.absent(),
+    ));
+  });
+
+  /// A legacy plugin row has no owned draft. Preserve its pause and Wi-Fi
+  /// policy, but give the next job no path or byte count to adopt.
+  Future<void> requeuePluginOriginal(DownloadedItem previous) =>
+      db.transaction(() async {
+        final row = await _rawItem(previous.itemId);
+        if (row == null ||
+            row.jobGeneration != previous.jobGeneration ||
+            row.downloadStatus > 1 ||
+            row.localFilePath != previous.localFilePath) {
+          return;
+        }
+        final raw = rowToRawData(row)..['EmbyViewDownloadQueued'] = true;
+        await _write(
+          row.itemId,
+          DownloadedItemsCompanion(
+            metadataJson: Value(jsonEncode(raw)),
+            localFilePath: const Value(null),
+            fileSizeBytes: const Value(0),
+            downloadStatus: const Value(0),
+            downloadProgress: const Value(0),
+          ),
+        );
+      });
 
   Future<void> recordJobFailure(String id, String error, int? shortfall) =>
       mutateJob(() async {

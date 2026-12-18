@@ -18,6 +18,7 @@ import 'package:moonfin/data/services/storage_path_service.dart';
 import 'package:moonfin/data/services/sync_service.dart';
 import 'package:moonfin/data/services/remove_watched_service.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
+import 'package:moonfin/embyview/downloads/phone_foreground.dart';
 import 'package:moonfin/embyview/downloads/phone_transfer_hook.dart';
 import 'package:moonfin/embyview/downloads/scoped_offline_repository.dart';
 import 'package:moonfin/embyview/downloads/segmented_transfer.dart';
@@ -108,6 +109,57 @@ void main() {
     await GetIt.instance.unregister<UserPreferences>();
     await db.close();
   });
+
+  for (final failure in [false, true]) {
+    test('queue waits for timeout restoration, read failure=$failure', () async {
+      final service = _Service(), hook = _Transfer(), network = _Network();
+      final pending = Completer<List<String>>();
+      final started = <String>[];
+      when(() => service.activeDownloads).thenReturn({});
+      when(() => service.phoneStorageShortfalls).thenReturn({});
+      when(() => service.phoneWifiRequired).thenReturn({});
+      when(() => service.recoverPhoneSegmentTasks()).thenAnswer((_) async {});
+      when(() => hook.isPaused(any())).thenReturn(false);
+      when(() => service.downloadItem(any(), mediaSourceId: any(named: 'mediaSourceId')))
+          .thenAnswer((call) async {
+        final id = (call.positionalArguments.first as AggregatedItem).id;
+        started.add(id);
+        await repo.updateDownloadStatus(id, 2);
+      });
+      when(() => items.getItem('70118')).thenAnswer((_) async => {
+        'Id': '70118', 'Name': '走向共和开头', 'Type': 'Episode',
+      });
+      await repo.upsertItem(DownloadedItemsCompanion(
+        itemId: const Value('70119'), serverId: const Value('s'),
+        type: const Value('Episode'), name: const Value('走向共和结尾'),
+        downloadStatus: const Value(1),
+        metadataJson: const Value('{"EmbyViewDownloadQueued":true}'),
+      ));
+      final logic = DownloadsLogic(
+        client: client, repository: repo, service: service, transfer: hook,
+        prefs: prefs, sync: _Sync(), isAnime: (_) => false, network: network,
+        readTimeouts: () => pending.future,
+      );
+      addTearDown(() async {
+        logic.dispose();
+        await network.events.close();
+      });
+      final boot = logic.start();
+      await logic.download(const PlayTarget(itemId: '70118'));
+      await Future<void>.delayed(Duration.zero);
+      expect(started, isEmpty);
+      if (failure) {
+        pending.completeError(StateError('channel unavailable'));
+      } else {
+        pending.complete([PhoneForeground.key(repo, '70119')]);
+      }
+      await boot;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(started, unorderedEquals(['70118', if (failure) '70119']));
+      verify(() => service.recoverPhoneSegmentTasks()).called(1);
+      expect(network.events.hasListener, isTrue);
+    });
+  }
 
   test('A3-2c disk bytes survive restart/offline pause and drive cards and capacity', () async {
     final dir = await Directory.current.createTemp('.a32c-retained-');
@@ -218,8 +270,10 @@ void main() {
     await add('network-failure', status: 3);
     await prefs.setRemoveWatchedAfterHours(-1); // manual cleanup still works
     final logic = DownloadsLogic(client: client, repository: repo,
-      service: service, transfer: hook, prefs: prefs, sync: _Sync(), isAnime: (_) => false);
+      service: service, transfer: hook, prefs: prefs, sync: _Sync(), isAnime: (_) => false, network: _Network());
     addTearDown(logic.dispose);
+    when(() => service.recoverPhoneSegmentTasks()).thenAnswer((_) async {});
+    await logic.start();
     expect(await logic.clearWatched(), 1);
     verify(() => service.deletePhoneJob('watched')).called(1);
     expect(await repo.getItem('watched'), isNull);

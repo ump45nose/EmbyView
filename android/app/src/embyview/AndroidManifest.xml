@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Only the phone queue starts this notification host. The upstream
+             notification and playback services keep their stopWithTask flags. -->
+        <service
+            android:name=".PhoneDownloadNotification"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"
+            android:stopWithTask="false" />
+    </application>
+</manifest>

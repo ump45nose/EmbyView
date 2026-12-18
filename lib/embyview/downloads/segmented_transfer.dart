@@ -6,11 +6,14 @@ import 'dart:math' as math;
 import 'package:background_downloader/background_downloader.dart' as bgd;
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:path/path.dart' as p;
 import 'package:playback_core/playback_core.dart';
 
 import '../../util/download_utils.dart';
 import '../contracts/common.dart';
+import 'emby_file_version.dart';
+import 'phone_recovery.dart';
 import 'scoped_offline_repository.dart';
 import 'transfer_failure.dart';
 import 'native_transfer_receipt.dart';
@@ -48,15 +51,24 @@ typedef PartDownload = Future<void> Function(
 // change during that cleanup must not turn a complete segment into a cancel.
 class _SegmentCancelToken extends CancelToken {
   bool complete = false;
+  SegmentProof? proof;
   Future<void> Function()? pauseTransfer;
   Future<void> Function()? waitUntilResumed;
   Future<void> Function()? refreshNetworkPolicy;
   bool Function()? isPaused;
+  bool Function()? foregroundBlocked;
 
   @override
   void cancel([Object? reason]) {
     if (reason == 'paused') {
       if (complete) return;
+      // WorkManager may reschedule an interrupted worker even if pause()
+      // never acknowledged. Retire that attempt before it can bypass a failed
+      // foreground start. Committed parts still belong to the queue.
+      if (proof != null || foregroundBlocked?.call() == true) {
+        super.cancel(reason);
+        return;
+      }
       if (pauseTransfer != null) {
         unawaited(pauseTransfer!());
         return;
@@ -186,7 +198,10 @@ class SegmentedTransfer {
     }
   }
 
-  static Future<int> probeSize(StreamResolutionResult address) async {
+  static Future<int> probeSize(StreamResolutionResult address) async =>
+      (await probe(address, null)).total;
+
+  static Future<SegmentProof> probe(StreamResolutionResult address, EmbyFileVersion? version) async {
     final http = HttpClient()..connectionTimeout = const Duration(seconds: 20);
     try {
       final req = await http.getUrl(Uri.parse(address.streamUrl));
@@ -198,7 +213,13 @@ class SegmentedTransfer {
       final range = response.headers.value('content-range');
       // Raw Dart regex uses exactly one backslash for decimal digits.
       final match = RegExp(r'^bytes 0-0/(\d+)$').firstMatch(range ?? '');
+      final etag = response.headers.value('etag');
+      final modified = response.headers.value('last-modified');
+      final validator = phoneValidator(etag) ?? phoneValidator(modified);
       await response.listen((_) {}).cancel();
+      if (response.statusCode == 200 && response.contentLength > 0) {
+        return SegmentProof(response.contentLength, validator, version, ranges: false);
+      }
       if (response.statusCode != 206 || match == null) {
         throw EmbyViewFailure(
           response.statusCode == 403
@@ -211,10 +232,43 @@ class SegmentedTransfer {
       final size = int.parse(match.group(1)!);
       if (size <= 0) throw const EmbyViewFailure('115 返回了空文件。');
       debugPrint('[EmbyView:download] probe content-range=bytes 0-0/$size');
-      return size;
+      return SegmentProof(
+        size,
+        validator,
+        version,
+        etag: etag,
+        lastModified: modified,
+      );
     } finally {
       http.close(force: true);
     }
+  }
+
+  // A one-byte probe may omit headers that the actual ranges supply.
+  // Pin each header on first sight, and compare both even when If-Range
+  // already uses the stronger one.
+  static SegmentProof _checkResponse(
+    SegmentProof proof,
+    Map<String, String> headers,
+  ) {
+    final tag = proof.validator;
+    final oldEtag = proof.etag ?? (tag?.startsWith('"') == true ? tag : null);
+    final oldDate =
+        proof.lastModified ?? (tag?.startsWith('"') == false ? tag : null);
+    final etag = headers['etag'] ?? oldEtag;
+    final date = headers['last-modified'] ?? oldDate;
+    if (oldEtag != null && oldEtag != etag ||
+        oldDate != null && oldDate != date) {
+      throw const RestartSegments();
+    }
+    if (oldEtag == etag && oldDate == date) return proof;
+    return SegmentProof(
+      proof.total,
+      phoneValidator(etag) ?? phoneValidator(date),
+      proof.version,
+      etag: etag,
+      lastModified: date,
+    );
   }
 
   static Future<void> nativeDownloadPart(
@@ -246,6 +300,7 @@ class SegmentedTransfer {
       url = 'http://127.0.0.1:${fixture.port}/segment';
     }
     final job = PhoneOfflineRepository.activeJobRepository?.job;
+    final proof = cancelToken is _SegmentCancelToken ? cancelToken.proof : null;
     final task = bgd.DownloadTask(
       // The plugin identity and its private output filename are one attempt.
       taskId: _attemptName.firstMatch(filename)!.group(1)!,
@@ -257,12 +312,13 @@ class SegmentedTransfer {
       headers: {
         ...address.requestHeaders,
         'Range': 'bytes=$start-$end',
+        'If-Range': ?proof?.validator,
         'Accept-Encoding': 'identity',
       },
-      // Keep the native resume data while its connectivity listener catches
-      // up with WorkManager. retries=0 clears that data on the first failure.
-      retries: 3,
-      allowPause: true,
+      // Versioned attempts retry through the queue so the plugin cannot
+      // splice an opaque staging file before we have verified the version.
+      retries: proof == null ? 3 : 0,
+      allowPause: proof == null,
       options: bgd.TaskOptions(onTaskFinished: recordPhoneNativeStatus),
       requiresWiFi: wifiOnly,
       metaData: jsonEncode({
@@ -302,7 +358,7 @@ class SegmentedTransfer {
     }
 
     void checkPublication() {
-      if (!active || cancelToken.isCancelled) return;
+      if (!active || cancelToken.isCancelled || proof != null) return;
       try {
         // The plugin's private staging path is never considered here. The
         // destination has to contain the entire requested range, even at .999.
@@ -395,11 +451,22 @@ class SegmentedTransfer {
       await prefixUpdate;
       if (!active) return;
       if (event.status == bgd.TaskStatus.complete) {
-        final headers = event.responseHeaders ?? const <String, String>{};
+        final headers = {
+          for (final e
+              in (event.responseHeaders ?? const <String, String>{}).entries)
+            e.key.toLowerCase(): e.value,
+        };
         final range = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$')
             .firstMatch(headers['content-range'] ?? '');
         final contentLength = int.tryParse(headers['content-length'] ?? '');
         final responseStart = int.tryParse(range?.group(1) ?? '');
+        if (proof != null) {
+          if (event.responseStatusCode != 206 || range?.group(3) != '$total') {
+            fail(const RestartSegments());
+            return;
+          }
+          control!.proof = _checkResponse(proof, headers);
+        }
         if (event.responseStatusCode != 206 ||
             range == null ||
             responseStart != start + prefix ||
@@ -417,7 +484,7 @@ class SegmentedTransfer {
           complete();
         }
       } else if (event.status.isFinalState) {
-        if (event.status == bgd.TaskStatus.canceled &&
+        if (proof == null && event.status == bgd.TaskStatus.canceled &&
             !cancelToken.isCancelled &&
             destination.existsSync() &&
             destination.lengthSync() == end - start + 1) {
@@ -460,6 +527,11 @@ class SegmentedTransfer {
               ),
             ),
           );
+        } else if (event.status == bgd.TaskStatus.canceled &&
+            !cancelToken.isCancelled && Platform.isAndroid) {
+          // A network constraint can stop the worker before the connectivity
+          // stream closes the gate. Refresh the policy before resolving again.
+          fail(const SocketException('Worker interrupted'));
         } else {
           fail(
             StateError(
@@ -579,7 +651,9 @@ class SegmentedTransfer {
       }
       if (!await downloader.enqueue(task))
         throw StateError('Cannot enqueue segment');
-      if (control?.isPaused?.call() == true) unawaited(pause());
+      if (!cancelToken.isCancelled && control?.isPaused?.call() == true) {
+        control!.cancel('paused');
+      }
       await done.future;
       if (cancelToken.isCancelled) throw cancelToken.cancelError!;
     } finally {
@@ -587,6 +661,18 @@ class SegmentedTransfer {
       active = false;
       poll?.cancel();
       publicationGrace?.cancel();
+      if (Platform.isAndroid && control != null && !control.complete) {
+        // A WorkManager constraint stop can report "canceled" before our
+        // pause arrives. The fork's ordinary cancel skips paused/retrying
+        // tasks. Also retire this exact worker from WorkManager, even then.
+        await downloader.cancelTaskWithId(task.taskId).catchError((_) => false);
+        try {
+          await const MethodChannel('com.bbflight.background_downloader')
+              .invokeMethod<void>('killTaskWithId', task.taskId);
+        } catch (_) {
+          debugPrint('[EmbyView:download] worker cleanup unavailable');
+        }
+      }
       await watch?.cancel();
       _nativeCallbacks.remove(task.taskId);
       if (_nativeCallbacks.isEmpty)
@@ -613,6 +699,11 @@ class SegmentedTransfer {
     Future<void> Function()? refreshNetworkPolicy,
     Stream<void>? pauseEvents,
     bool Function()? isPaused,
+    bool Function()? foregroundBlocked,
+    SegmentProof? proof,
+    StreamResolutionResult? initialAddress,
+    Future<void> Function(StreamResolutionResult, SegmentProof)? verifyResume,
+    Future<void> Function()? verifyCompletion,
     PublishDownloadFile? publish,
   }) async {
     void checkCancel() {
@@ -623,20 +714,17 @@ class SegmentedTransfer {
     final parts = partsFor(destination.path);
     await parts.create(recursive: true);
     final manifest = File(p.join(parts.path, 'manifest.json'));
-    final expected = jsonEncode({
+    String snapshot() => jsonEncode({
       'size': total,
       'partBytes': partBytes,
       'source': mediaSourceId,
+      ...?proof?.fields,
     });
-    if (await manifest.exists()) {
-      if (await manifest.readAsString() != expected) {
-        throw const EmbyViewFailure('下载版本或文件大小已变更，请删除任务后重新下载。');
-      }
-    } else {
+    Future<void> saveSnapshot() async {
       final draft = File('${manifest.path}.${_attemptId()}.new');
       _activeTemps.add(p.normalize(draft.path));
       try {
-        await draft.writeAsString(expected, flush: true);
+        await draft.writeAsString(snapshot(), flush: true);
         checkCancel();
         draft.renameSync(manifest.path);
       } finally {
@@ -644,6 +732,17 @@ class SegmentedTransfer {
         await _removeTemp(draft);
       }
     }
+
+    if (await manifest.exists()) {
+      if (await manifest.readAsString() != snapshot()) {
+        if (proof != null) throw const RestartSegments();
+        throw const EmbyViewFailure('下载版本或文件大小已变更，请删除任务后重新下载。');
+      }
+    } else {
+      await saveSnapshot();
+    }
+    var addressForParts = initialAddress;
+    var verify = false;
     for (var start = 0; start < total; start += partBytes) {
       final end = math.min(start + partBytes, total) - 1;
       final length = end - start + 1;
@@ -655,6 +754,7 @@ class SegmentedTransfer {
         continue;
       }
       for (var attempt = 1; ; attempt++) {
+        if (isPaused?.call() == true) verify = true;
         await waitUntilResumed?.call();
         checkCancel();
         final pending = File(
@@ -664,6 +764,8 @@ class SegmentedTransfer {
         partToken.waitUntilResumed = waitUntilResumed;
         partToken.refreshNetworkPolicy = refreshNetworkPolicy;
         partToken.isPaused = isPaused;
+        partToken.foregroundBlocked = foregroundBlocked;
+        partToken.proof = proof;
         unawaited(
           cancelToken.whenCancel.then((e) => partToken.cancel(e.error)),
         );
@@ -671,7 +773,9 @@ class SegmentedTransfer {
         if (isPaused?.call() == true) partToken.cancel('paused');
         var started = false, settled = false;
         try {
-          final address = await cancellable(freshAddress(), partToken);
+          final address = !verify && addressForParts != null
+              ? addressForParts
+              : await cancellable(freshAddress(), partToken);
           checkCancel();
           if (partToken.isCancelled) throw partToken.cancelError!;
           if (address.mediaSourceId != mediaSourceId) {
@@ -680,6 +784,11 @@ class SegmentedTransfer {
           debugPrint(
             '[EmbyView:download] Range bytes=$start-$end attempt=$attempt',
           );
+          if (verify && verifyResume != null && proof != null) {
+            await cancellable(verifyResume(address, proof), partToken);
+          }
+          if (proof != null) addressForParts = address;
+          verify = false;
           var lastLog = start;
           _activeTemps.add(p.normalize(pending.path));
           started = true;
@@ -729,6 +838,11 @@ class SegmentedTransfer {
           }
           checkCancel();
           if (partToken.isCancelled) throw partToken.cancelError!;
+          if (proof != partToken.proof) {
+            proof = partToken.proof;
+            await saveSnapshot();
+            checkCancel();
+          }
           if (publish == null) {
             pending.renameSync(part.path);
           } else if (!await publish(pending, part))
@@ -737,8 +851,12 @@ class SegmentedTransfer {
           onProgress(end + 1, total);
           break;
         } catch (error) {
-          if (error is StaleDownloadJob) rethrow;
+          if (error is StaleDownloadJob || error is RestartSegments ||
+              error is DownloadVersionUnavailable) {
+            rethrow;
+          }
           checkCancel();
+          verify = true;
           final connection = isTransferConnectionFailure(error);
           final policyPause =
               error is DioException &&
@@ -746,6 +864,22 @@ class SegmentedTransfer {
               partToken.cancelError?.error == 'paused';
           await _removeTemp(pending);
           onProgress(start, total, bytesPerSecond: 0);
+          if (!started && error is EmbyViewFailure &&
+              error.retryable && error.httpStatus == null) {
+            // A stale "connected" snapshot can race address resolution.
+            await refreshNetworkPolicy?.call();
+            if (isPaused?.call() == true) {
+              attempt--;
+              continue;
+            }
+            if (attempt < 3) {
+              await cancellable(
+                Future<void>.delayed(const Duration(seconds: 2)),
+                cancelToken,
+              );
+              continue;
+            }
+          }
           // Known content/storage/TLS failures win over a simultaneous network
           // change. Do not disguise them as a policy pause.
           if (!connection && !policyPause) {
@@ -801,6 +935,9 @@ class SegmentedTransfer {
         throw StateError('Download size mismatch');
       await (waitUntilAssemblyAllowed ?? waitUntilResumed)?.call();
       checkCancel();
+      // Check only once after assembly, while the file is still private.
+      await verifyCompletion?.call();
+      checkCancel();
       if (publish == null) {
         draft.renameSync(destination.path);
       } else if (!await publish(draft, destination))
@@ -843,6 +980,18 @@ class SegmentedTransfer {
     if (!validated && await target.exists()) await target.delete();
   }
 
+  static bool compatible(String path, SegmentProof? proof, String id, int partBytes) {
+    if (proof == null) return true;
+    try {
+      final old = jsonDecode(File(p.join(partsFor(path).path, 'manifest.json')).readAsStringSync());
+      return old is Map && old['source'] == id && old['partBytes'] == partBytes && proof.accepts(old);
+    } on FormatException {
+      return false;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
   static Future<void> adoptCommitted(
     String oldPath,
     String newPath, {
@@ -850,12 +999,13 @@ class SegmentedTransfer {
     required String mediaSourceId,
     required int partBytes,
     required bool validated,
+    SegmentProof? proof,
   }) async {
     if (oldPath == newPath) return;
     final old = File(oldPath), target = File(newPath);
-    if (validated && old.existsSync() && old.lengthSync() == total) {
-      old.renameSync(target.path);
-      return;
+    if (proof != null && proof.ranges && File('$oldPath.partial').existsSync()) {
+      adoptPhonePartial(oldPath, newPath, expectedSize: total, version: proof.version);
+      if (File('$newPath.partial').existsSync()) return;
     }
     final oldParts = partsFor(oldPath), next = partsFor(newPath);
     final manifest = File(p.join(oldParts.path, 'manifest.json'));
@@ -863,12 +1013,18 @@ class SegmentedTransfer {
       'size': total,
       'partBytes': partBytes,
       'source': mediaSourceId,
+      ...?proof?.fields,
     });
-    if (!manifest.existsSync() || manifest.readAsStringSync() != expected)
-      return;
+    if (!compatible(oldPath, proof, mediaSourceId, partBytes) ||
+        !manifest.existsSync() ||
+        (proof == null && manifest.readAsStringSync() != expected)) return;
     next.createSync(recursive: true);
     File(p.join(next.path, 'manifest.json'))
         .writeAsStringSync(expected, flush: true);
+    if (validated && proof != null && old.existsSync() && old.lengthSync() == total) {
+      old.renameSync(target.path);
+      return;
+    }
     for (var start = 0; start < total; start += partBytes) {
       final part = File(p.join(oldParts.path, '$start.part'));
       final length = math.min(partBytes, total - start);

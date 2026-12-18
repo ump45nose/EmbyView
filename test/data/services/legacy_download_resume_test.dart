@@ -135,9 +135,10 @@ void main() {
     'bytes 2047-8191/8192',
     'bytes 2048-8190/8192',
     'bytes 2048-12287/12288',
+    'bytes 2048-8191/8192', // correct range, wrong version
   ]) {
     test(
-      'resumed download rejects inconsistent range $range without publishing',
+      'resumed download rejects inconsistent response $range without publishing',
       () async {
         final root = await Directory.current.createTemp('.legacy-range-');
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -150,7 +151,10 @@ void main() {
         await draft.writeAsBytes(List.filled(2048, 7));
         await File('${draft.path}.resume.json')
             .writeAsString(jsonEncode({'validator': '"v1"', 'total': 8192}));
+        final changed = range == 'bytes 2048-8191/8192';
         server.listen((request) async {
+          expect(request.headers.value('if-range'), '"v1"');
+          if (changed) request.response.headers.set('etag', '"v2"');
           request.response.statusCode = 206;
           request.response.headers.set('content-range', range);
           request.response.contentLength = 6144;
@@ -174,7 +178,7 @@ void main() {
             isA<DioException>().having(
               (e) => e.message,
               'range failure',
-              contains('Invalid resume byte range'),
+              contains(changed ? 'Resume validator mismatch' : 'Invalid resume byte range'),
             ),
           ),
         );

@@ -362,6 +362,11 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         } else {
             phoneSystemSplashExited = true
         }
+        // A retained engine has already processed its cold-start notification.
+        if (PhoneDownloadChannel.active && intent.action == "SELECT_NOTIFICATION" &&
+            intent.getStringExtra("payload") == "/embyview/downloads") {
+            super.onNewIntent(intent)
+        }
         tvSurfaceHost?.prepareBrowsing()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching { window.colorMode = ActivityInfo.COLOR_MODE_HDR }
@@ -490,6 +495,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
             Media3TvSurfaceHost(this, flutterEngine.dartExecutor.binaryMessenger)
         } else null
         engineHandedToActivity = flutterEngine
+        PhoneDownloadChannel.register(this, flutterEngine)
         installEmbySmbChannel(flutterEngine)
         embyLearningSpeech?.close()
         embyLearningSpeech = EmbyLearningSpeechChannel(this, flutterEngine.dartExecutor.binaryMessenger)
@@ -1538,7 +1544,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         externalPlayerPendingResult = null
         super.onDestroy()
 
-        if (shouldTerminateProcess) {
+        if (shouldTerminateProcess && !PhoneDownloadChannel.active) {
             // Recents-close can destroy activity while native callbacks from the old
             // engine lifetime are still in flight. Terminating this process prevents
             // a new engine from attaching to stale native callback state.

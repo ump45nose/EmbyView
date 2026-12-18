@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
 
+import '../../embyview/downloads/mac_original_migration.dart';
 import '../../l10n/current_app_localizations.dart';
 import '../../preference/user_preferences.dart';
 import '../../util/platform_detection.dart';
@@ -232,6 +233,31 @@ class BackgroundDownloadCoordinator {
     } catch (_) {}
   }
 
+  // Old desktop originals have opaque plugin staging bytes without a
+  // version proof. Only EmbyView's Mac queue has switched engines.
+  static bool isMacOriginal(Task task) {
+    if (!PlatformDetection.isMacOS || task.group != mediaGroup) return false;
+    try {
+      final meta = jsonDecode(task.metaData);
+      return meta is Map &&
+          meta['quality'] == 'original' &&
+          meta['itemId'] is String;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  Future<void> retireMacOriginal(
+    Task task,
+    TaskRecord? record, {
+    required bool allowDiscard,
+  }) async => retireMacPluginTask(
+    task,
+    record,
+    await _resolveStagingPath(),
+    allowDiscard: allowDiscard,
+  );
+
   // EmbyView: the phone owns segment retries, not the plugin's global
   // rescheduler. Preserve ordinary Moonfin downloads without reviving parts.
   Future<void> rescheduleKilledMediaTasks() async {
@@ -242,6 +268,7 @@ class BackgroundDownloadCoordinator {
       final live = (await downloader.allTasks(group: mediaGroup))
           .map((t) => t.taskId).toSet();
       for (final record in records) {
+        if (isMacOriginal(record.task)) continue;
         try {
           if ((jsonDecode(record.task.metaData) as Map)['EmbyViewJobGeneration'] != null) continue;
         } catch (_) {}

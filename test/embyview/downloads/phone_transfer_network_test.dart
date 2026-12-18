@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
+import 'package:moonfin/embyview/downloads/phone_foreground.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:moonfin/data/models/aggregated_item.dart';
@@ -90,6 +92,110 @@ void main() {
     );
     expect(rejectedProbes, 1);
   });
+
+  test(
+    'reconnect cannot enqueue a segment until foreground is acknowledged',
+    () async {
+      final entered = Completer<void>(), stopped = Completer<void>();
+      final ranges = <int>[];
+      final plan = await prepare(
+        SegmentedTransfer(
+          partBytes: 4,
+          downloadPart:
+              (_, file, start, end, total, token, wifi, report) async {
+                ranges.add(start);
+                if (ranges.length == 2) {
+                  entered.complete();
+                  final pause = await token.whenCancel;
+                  stopped.complete();
+                  throw pause;
+                }
+                await file.writeAsBytes(
+                  List.generate(end - start + 1, (i) => start + i),
+                );
+              },
+        ),
+      );
+      var denied = false;
+      final owner = Object();
+      final host = PhoneForeground((percent) async {
+        if (percent != null && denied) throw StateError('denied');
+      });
+      await host.begin(
+        owner,
+        'ep',
+        gate: (v) => hook.setForegroundBlocked('ep', v),
+      );
+      final file = File('${root.path}/video');
+      final run = plan.transfer(
+        file.path,
+        CancelToken(),
+        () => true,
+        (received, total, {bytesPerSecond}) {},
+      );
+      await entered.future;
+      await host.networkBlocked('ep', true);
+      await stopped.future;
+      denied = true;
+      await host.networkBlocked('ep', false);
+      await Future<void>.delayed(Duration.zero);
+      expect(host.waitingFor('ep'), isTrue);
+      expect(hook.isTransferPaused('ep'), isTrue);
+      expect(ranges, [0, 4]);
+      expect(await SegmentedTransfer.committedBytes(file.path), 4);
+      denied = false;
+      host.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await run;
+      expect(ranges, [0, 4, 4, 8]);
+      expect(await file.readAsBytes(), List.generate(12, (i) => i));
+      await host.finish(owner);
+    },
+  );
+
+  test(
+    'disconnect during address refresh waits for the network before retry',
+    () async {
+      final offline = Completer<void>();
+      final plan = await prepare(
+        SegmentedTransfer(
+          downloadPart:
+              (_, file, start, end, total, token, wifi, report) async {
+                await file.writeAsBytes(List.filled(total, 7));
+              },
+        ),
+      );
+      var resolutions = 0;
+      when(
+        () => hook.resolver.resolve(
+          any(),
+          mediaSourceId: any(named: 'mediaSourceId'),
+        ),
+      ).thenAnswer((_) async {
+        if (++resolutions == 1) {
+          throw const EmbyViewFailure('offline', retryable: true);
+        }
+        return address;
+      });
+      hook.refreshNetworkPolicy = () async {
+        hook.setWifiPolicy('ep', needsWifi: false, blocked: true);
+        offline.complete();
+      };
+      final file = File('${root.path}/video');
+      final run = plan.transfer(
+        file.path,
+        CancelToken(),
+        () => false,
+        (received, total, {bytesPerSecond}) {},
+      );
+      await offline.future;
+      expect(resolutions, 1);
+      expect(file.existsSync(), false);
+      hook.setWifiPolicy('ep', needsWifi: false, blocked: false);
+      await run;
+      expect(resolutions, 2);
+      expect(await file.length(), 12);
+    },
+  );
 
   for (final needsWifi in [false, true]) {
     test(
