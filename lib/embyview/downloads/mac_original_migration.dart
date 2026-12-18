@@ -5,31 +5,104 @@ import 'package:path/path.dart' as p;
 
 final _pluginName = RegExp(r'^com[.]bbflight[.]background_downloader[0-9]+$');
 
+typedef RetireMacTask = Future<void> Function(
+  Task task,
+  TaskRecord? record, {
+  required bool allowDiscard,
+});
+
+/// Keep only the approved tasks for this account and item. A live worker
+/// may have no database record and can disappear before a manual retry.
+class MacOriginalMigration {
+  final _tasks = <String, (Task, TaskRecord?)>{};
+  int _failures = 0;
+  bool _busy = false;
+  String? error;
+
+  void track(Task task, TaskRecord? record) {
+    _tasks[task.taskId] = (task, record);
+  }
+
+  Future<bool> run({
+    required bool manual,
+    required RetireMacTask retire,
+    required Future<void> Function() requeue,
+  }) async {
+    if (_busy) return false;
+    _busy = true;
+    try {
+      // Only a deliberate retry after three failed attempts can discard
+      // a stale record. Each worker still has to pass the liveness check.
+      final allowDiscard = manual && _failures >= 3;
+      for (final (task, record) in _tasks.values.toList()) {
+        await retire(task, record, allowDiscard: allowDiscard);
+        _tasks.remove(task.taskId);
+      }
+      await requeue();
+      return true;
+    } catch (failure) {
+      _failures++;
+      error = switch (failure) {
+        _StopFailure.running => '旧版下载仍在进行，请等它停止后再重试',
+        _StopFailure.unknown => '暂时无法确认旧版下载是否已停止，请稍后重试',
+        _StopFailure.rejected => '旧版下载没能停止，点重试会重新开始',
+        _ => '旧版下载没能清理完，请点重试',
+      };
+      return false;
+    } finally {
+      _busy = false;
+    }
+  }
+}
+
+enum _StopFailure implements Exception { running, unknown, rejected }
+
+Future<void> _stopWorker(
+  FileDownloader downloader,
+  String id,
+  bool allowDiscard,
+) async {
+  var cancelled = false;
+  try {
+    cancelled = await downloader.cancelTaskWithId(id);
+  } catch (_) {
+    // A plugin error is not proof the worker stopped.
+  }
+  if (!cancelled && !allowDiscard) throw _StopFailure.rejected;
+
+  try {
+    // Desktop cancellation sends a message to the worker. Allow an
+    // acknowledged cancellation time to finish before checking again.
+    for (var attempt = 0; await downloader.taskForId(id) != null; attempt++) {
+      if (!cancelled || attempt >= 20) throw _StopFailure.running;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    if (allowDiscard &&
+        (await downloader.allTasks(allGroups: true))
+            .any((task) => task.taskId == id)) {
+      throw _StopFailure.running;
+    }
+  } on _StopFailure {
+    rethrow;
+  } catch (_) {
+    throw _StopFailure.unknown;
+  }
+}
+
 /// [staging] is the plugin's configured directory, separate from the new
 /// engine's EmbyView/Downloads tree. Do not sweep other groups' files.
 Future<void> retireMacPluginTask(
   Task task,
   TaskRecord? record,
-  String? staging,
-) async {
+  String? staging, {
+  required bool allowDiscard,
+}) async {
   final downloader = FileDownloader();
   // Cancel can erase the only mapping from task id to random staging name.
   // ignore: invalid_use_of_visible_for_testing_member
   final storage = downloader.database.storage;
   final resume = await storage.retrieveResumeData(task.taskId);
-  if (!await downloader.cancelTaskWithId(task.taskId)) {
-    throw StateError('Could not cancel legacy Mac download');
-  }
-  // Desktop cancellation sends a message to the worker. Do not hand over
-  // the item while the worker is still listed as running.
-  for (
-    var attempt = 0;
-    await downloader.taskForId(task.taskId) != null;
-    attempt++
-  ) {
-    if (attempt >= 20) throw StateError('Legacy Mac worker still running');
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-  }
+  await _stopWorker(downloader, task.taskId, allowDiscard);
   if (resume != null && resume.task.taskId == task.taskId) {
     final path = p.normalize(resume.tempFilepath);
     if (staging != null &&

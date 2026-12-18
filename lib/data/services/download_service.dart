@@ -18,6 +18,7 @@ import 'package:uuid/uuid.dart';
 import '../../l10n/current_app_localizations.dart';
 // EmbyView: optional shared phone/desktop transfer adapter.
 import '../../embyview/downloads/emby_file_version.dart';
+import '../../embyview/downloads/mac_original_migration.dart';
 import '../../embyview/downloads/phone_foreground.dart';
 import '../../embyview/downloads/phone_recovery.dart';
 import '../../embyview/downloads/phone_transfer_hook.dart';
@@ -4961,8 +4962,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       for (final record in unfinished.values) record.taskId: record.task,
       for (final task in live) task.taskId: task,
     };
-    final failed = <String>{};
-    final retired = <String, DownloadedItem?>{};
+    final originals = <String, DownloadedItem?>{};
     for (final task in candidates.values) {
       if (!BackgroundDownloadCoordinator.isMacOriginal(task)) continue;
       final id = _itemIdForTask(task)!;
@@ -4987,23 +4987,43 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           continue;
         }
       }
-      repo.pendingMacMigrations.add(id);
-      try {
-        await _coordinator!.retireMacOriginal(task, unfinished[task.taskId]);
-        retired[id] ??= (generation ?? 0) == row.jobGeneration ? row : null;
-      } catch (_) {
-        failed.add(id);
-        debugPrint('[EmbyView:download] legacy Mac original cleanup failed');
-      }
+      repo.macMigrations
+          .putIfAbsent(id, MacOriginalMigration.new)
+          .track(task, unfinished[task.taskId]);
+      originals[id] ??= (generation ?? 0) == row.jobGeneration ? row : null;
     }
-    // Several generations can still refer to one item. Every old worker
-    // must retire before either recovery path can schedule a new writer.
-    for (final id in retired.keys) {
-      if (failed.contains(id)) continue;
-      final row = retired[id];
-      if (row != null) await repo.requeuePluginOriginal(row);
-      repo.pendingMacMigrations.remove(id);
+    // Several generations can still refer to one item. Retire all workers
+    // before either recovery path can schedule a new writer.
+    for (final entry in originals.entries) {
+      await _finishMacMigration(entry.key, entry.value, manual: false);
     }
+  }
+
+  Future<bool> retryMacOriginalMigration(String id) async {
+    final repo = phoneRepository;
+    if (repo == null || !repo.pendingMacMigrations.contains(id)) return false;
+    final row = await repo.getItem(id);
+    if (_disposed || row == null || row.downloadStatus > 1) return false;
+    return _finishMacMigration(id, row, manual: true);
+  }
+
+  Future<bool> _finishMacMigration(
+    String id,
+    DownloadedItem? row, {
+    required bool manual,
+  }) async {
+    final repo = phoneRepository!;
+    final migration = repo.macMigrations[id];
+    if (migration == null) return false;
+    final success = await migration.run(
+      manual: manual,
+      retire: _coordinator!.retireMacOriginal,
+      requeue: () async {
+        if (row != null) await repo.requeuePluginOriginal(row);
+      },
+    );
+    if (success) repo.macMigrations.remove(id);
+    return success;
   }
 
   Future<void> _recoverIncompleteDownloads() async {

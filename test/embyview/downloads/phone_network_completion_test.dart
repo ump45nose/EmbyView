@@ -29,6 +29,8 @@ import 'package:moonfin/embyview/downloads/scoped_offline_repository.dart';
 import 'package:moonfin/embyview/downloads/segmented_transfer.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
+import 'package:moonfin/embyview/mac_background.dart';
+import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:server_core/server_core.dart';
@@ -214,6 +216,7 @@ void main() {
   int failedPauses = 0;
   bool throwPause = false;
   String? cancelFailure;
+  var lookupFails = false;
   const raw = {
     'Id': 'ep',
     'Type': 'Movie',
@@ -274,6 +277,7 @@ void main() {
     failedPauses = 0;
     throwPause = false;
     cancelFailure = null;
+    lookupFails = false;
     bgd.FileDownloader().isConnected = true;
     bgd.FileDownloader().isWiFi = true;
     messenger.setMockMethodCallHandler(
@@ -291,6 +295,7 @@ void main() {
           if (!enqueued.isCompleted) enqueued.complete(task);
           return true;
         case 'taskForId':
+          if (lookupFails) throw PlatformException(code: 'lookup-unavailable');
           final task = tasks[call.arguments];
           return task == null ? null : jsonEncode(task.toJson());
         case 'allTasks':
@@ -310,7 +315,10 @@ void main() {
         case 'cancelTasksWithIds':
           if ((call.arguments as List).contains('70119::old')) {
             if (cancelFailure == 'throws') {
-              throw PlatformException(code: 'cancel-unavailable');
+              throw PlatformException(
+                code: 'cancel-unavailable',
+                message: 'HTTP 500 /legacy/temp',
+              );
             }
             if (cancelFailure == 'false') return false;
             tasks.remove('70119::old');
@@ -911,12 +919,21 @@ void main() {
     'upgrade with scoped generation',
     'upgrade cancel false',
     'upgrade cancel throws',
+    'upgrade manual retry',
+    'upgrade manual resume',
+    'upgrade manual force stopped',
+    'upgrade manual force running',
+    'upgrade manual force unknown',
     'new job with zero-size strm',
     'version lookup offline until network returns',
   ]) {
     test('Mac original recovery: $scenario', () async {
       final upgrade = scenario.startsWith('upgrade');
       final concurrent = scenario.endsWith('concurrent worker');
+      final manual = scenario.startsWith('upgrade manual');
+      if (manual) {
+        cancelFailure = scenario.endsWith('retry') ? 'false' : 'throws';
+      }
       if (scenario.startsWith('upgrade cancel')) {
         cancelFailure = scenario.split(' ').last;
       }
@@ -1085,12 +1102,105 @@ void main() {
           isAnime: (_) => false,
           network: network,
         );
+        const menu = MethodChannel(EvMenuChannel.channelName);
+        final counts = <int>[];
+        messenger.setMockMethodCallHandler(menu, (call) async {
+          if (call.method == 'updateActiveDownloads') {
+            counts.add(call.arguments as int);
+          }
+          return null;
+        });
+        final unbind = bindMacDownloads(logic);
+        addTearDown(() {
+          unbind();
+          messenger.setMockMethodCallHandler(menu, null);
+        });
         await logic.start();
-        expect(logic.statusFor(id)?.status, PhoneDownloadStatus.paused);
+        int attempts() => calls
+            .where(
+              (c) =>
+                  c.method == 'cancelTasksWithIds' &&
+                  (c.arguments as List).contains('70119::old'),
+            )
+            .length;
+        void expectBlocked(String reason) {
+          final entry = logic.statusFor(id)!;
+          expect(entry.status, PhoneDownloadStatus.failed);
+          expect(entry.migrationFailed, isTrue);
+          expect(entry.error, contains(reason));
+          expect(entry.error, matches(RegExp(r'^[\u4e00-\u9fff，。]+$')));
+          expect(counts, [0], reason: '⌘Q excludes failed migrations');
+          expect(ranges, isEmpty);
+          expect(repo.pendingMacMigrations, contains(id));
+          expect(pluginStorage.records, contains('70119::old'));
+          expect(
+            File(pluginStorage.resumeData!.tempFilepath).existsSync(),
+            true,
+          );
+        }
+
+        expectBlocked('没能停止');
+        expect(attempts(), 1);
         await service.downloadItem(AggregatedItem.fromOffline(pending));
         expect(service.inFlightItemIds, isEmpty);
         expect(ranges, isEmpty);
         expect(notifications.finished.isCompleted, false);
+        if (manual) {
+          addTearDown(() async {
+            logic.dispose();
+            await network.events.close();
+          });
+          final staging = File(pluginStorage.resumeData!.tempFilepath);
+          if (scenario.contains('force')) {
+            if (!scenario.endsWith('running')) tasks.remove('70119::old');
+            await logic.retry(id);
+            expect(attempts(), 2);
+            expectBlocked('没能停止');
+            await logic.resume(id);
+            expect(attempts(), 3);
+            expectBlocked('没能停止');
+            lookupFails = scenario.endsWith('unknown');
+            await logic.retry(id);
+            expect(attempts(), 4);
+            if (lookupFails || scenario.endsWith('running')) {
+              expectBlocked(lookupFails ? '无法确认' : '仍在进行');
+              await service.downloadItem(AggregatedItem.fromOffline(pending));
+              expect(service.inFlightItemIds, isEmpty);
+              expect(ranges, isEmpty);
+              // A previous refusal must not strand the item once the old
+              // writer has gone and its absence can be confirmed.
+              lookupFails = false;
+              tasks.remove('70119::old');
+              await logic.retry(id);
+              expect(attempts(), 5);
+            }
+          } else {
+            cancelFailure = null;
+            if (scenario.endsWith('resume')) {
+              await logic.resume(id);
+            } else {
+              await logic.retry(id);
+            }
+            expect(attempts(), 2);
+          }
+          await notifications.finished.future.timeout(
+            const Duration(seconds: 10),
+          );
+          await logic.refresh();
+          expect(repo.pendingMacMigrations, isEmpty);
+          expect(pluginStorage.records, isEmpty);
+          expect(staging.existsSync(), isFalse);
+          expect(
+            staging.parent.listSync().single.path,
+            endsWith('background_downloader70118'),
+          );
+          expect(ranges, [null], reason: 'new writer starts at byte zero');
+          final done = (await repo.getItem(id))!;
+          expect(done.downloadStatus, 2);
+          expect(logic.statusFor(id)?.migrationFailed, false);
+          expect(File(done.localFilePath!).readAsBytesSync(), bytes);
+          return;
+        }
         logic.dispose();
         await network.events.close();
 

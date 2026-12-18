@@ -44,6 +44,7 @@ class PhoneDownloadedEntry {
     this.bytesPerSecond,
     this.progress = 0,
     this.error,
+    this.migrationFailed = false,
     this.shortfallBytes,
     this.seriesId,
     this.seriesTitle,
@@ -64,6 +65,7 @@ class PhoneDownloadedEntry {
   final String itemId, title;
   final DownloadCategory category;
   final PhoneDownloadStatus status;
+  final bool migrationFailed;
   final int bytes, totalBytes;
 
   /// Actual bytes retained on disk, including resumable partial transfers.
@@ -362,12 +364,14 @@ class DownloadsLogic extends ChangeNotifier
         final totalBytes = (info?.totalBytes ?? 0) > 0
             ? info!.totalBytes
             : row.fileSizeBytes;
+        final migrationError = repository.macMigrations[row.itemId]?.error;
         final status = row.downloadStatus == 2
             ? PhoneDownloadStatus.complete
-            : info?.error != null || row.downloadStatus == 3
+            : migrationError != null ||
+              info?.error != null ||
+              row.downloadStatus == 3
             ? PhoneDownloadStatus.failed
             : PhoneForeground.android?.waitingFor(row.itemId) == true ||
-              repository.pendingMacMigrations.contains(row.itemId) ||
               transfer.isPaused(row.itemId) || raw[_pausedKey] == true
             ? PhoneDownloadStatus.paused
             : offline
@@ -390,10 +394,12 @@ class DownloadsLogic extends ChangeNotifier
               : totalBytes > 0
               ? (disk.mediaBytes / totalBytes).clamp(0.0, 0.999)
               : 0,
-          error: info?.error ?? row.errorMessage,
-          shortfallBytes:
-              service.phoneStorageShortfalls[row.itemId] ??
-              raw[_shortfallKey] as int?,
+          migrationFailed: migrationError != null,
+          error: migrationError ?? info?.error ?? row.errorMessage,
+          shortfallBytes: migrationError != null
+              ? null
+              : service.phoneStorageShortfalls[row.itemId] ??
+                    raw[_shortfallKey] as int?,
           seriesId: row.seriesId,
           seriesTitle: row.seriesName,
           seasonNumber: row.parentIndexNumber,
@@ -626,6 +632,11 @@ class DownloadsLogic extends ChangeNotifier
   }
 
   Future<void> resume(String id) async {
+    if (repository.pendingMacMigrations.contains(id)) {
+      final migrated = await service.retryMacOriginalMigration(id);
+      if (_closing || _closed) return;
+      if (!migrated) return refresh();
+    }
     await repository.patchQueue(id, (raw) => raw.remove(_pausedKey));
     await service.setPhonePaused(id, false);
     await _drain();
@@ -633,6 +644,7 @@ class DownloadsLogic extends ChangeNotifier
   }
 
   Future<void> retry(String id) async {
+    if (repository.pendingMacMigrations.contains(id)) return resume(id);
     await repository.beginJob(id);
     await repository.patchQueue(id, (raw) {
       raw.remove(_pausedKey);

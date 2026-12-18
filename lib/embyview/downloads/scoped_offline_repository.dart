@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../../data/database/offline_database.dart';
 import '../../data/repositories/offline_repository.dart';
+import 'mac_original_migration.dart';
 
 /// Captured once. The epoch ledger survives deletion of its download row.
 class PhoneDownloadJob {
@@ -43,9 +44,9 @@ class PhoneOfflineRepository extends OfflineRepository {
   final OfflineDatabase db;
   final String serverId;
 
-  // Session-only hold. The plugin record survives failure and is retried
-  // on next startup. Manual resume and network changes cannot lift this hold.
-  final pendingMacMigrations = <String>{};
+  // Only successful migration releases the hold for this account and item.
+  final macMigrations = <String, MacOriginalMigration>{};
+  Iterable<String> get pendingMacMigrations => macMigrations.keys;
 
   Expression<bool> _server($DownloadedItemsTable t) =>
       t.serverId.equals(serverId);

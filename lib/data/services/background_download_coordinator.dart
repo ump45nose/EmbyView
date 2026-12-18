@@ -247,8 +247,16 @@ class BackgroundDownloadCoordinator {
     }
   }
 
-  Future<void> retireMacOriginal(Task task, TaskRecord? record) async =>
-      retireMacPluginTask(task, record, await _resolveStagingPath());
+  Future<void> retireMacOriginal(
+    Task task,
+    TaskRecord? record, {
+    required bool allowDiscard,
+  }) async => retireMacPluginTask(
+    task,
+    record,
+    await _resolveStagingPath(),
+    allowDiscard: allowDiscard,
+  );
 
   // EmbyView: the phone owns segment retries, not the plugin's global
   // rescheduler. Preserve ordinary Moonfin downloads without reviving parts.
