@@ -4955,11 +4955,25 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     );
   }
 
-  bool _mayBeMacOriginal(DownloadedItem row) =>
-      row.downloadStatus <= 1 &&
-      row.parsedMetadata[evSegmentedDownloadKey] != true &&
-      !DownloadQuality.fromName(row.qualityPreset).isTranscoded &&
-      !_pluginContexts.containsKey(row.itemId);
+  // Classify once when populating pendingMacMigrations. Queue recovery,
+  // direct downloads and retries all consult that same per-account hold.
+  bool _mayNeedMacPluginMigration(DownloadedItem row) {
+    if (row.downloadStatus > 1 ||
+        DownloadQuality.fromName(row.qualityPreset).isTranscoded ||
+        _pluginContexts.containsKey(row.itemId)) {
+      return false;
+    }
+    final raw = row.parsedMetadata;
+    if (raw[evSegmentedDownloadKey] == true) return false;
+
+    // Both engines used job generations and source IDs. Only the whole-file
+    // engine persists the destination before transfer, even before the first
+    // checkpoint. Its source key is present even if the ID itself is null.
+    final owned = row.jobGeneration > 0 &&
+        row.localFilePath?.isNotEmpty == true &&
+        raw.containsKey(evDownloadMediaSourceKey);
+    return !owned;
+  }
 
   Future<Map<String, DownloadedItem?>> _trackMacOriginals(
     List<bgd.TaskRecord> records, {
@@ -4984,7 +4998,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       final id = _itemIdForTask(task)!;
       if (onlyId != null && id != onlyId) continue;
       final row = await repo.getItem(id);
-      if (row == null || !_mayBeMacOriginal(row)) continue;
+      if (row == null || !_mayNeedMacPluginMigration(row)) continue;
       final generation = _phoneTaskGeneration(task);
       if (_phoneTaskServerId(task) != null) {
         if (!_phoneTaskMatchesSession(task)) continue;
@@ -5073,7 +5087,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     for (final item in allItems) {
       // A live worker may have no database record. A failed scan cannot
       // exclude it, even for rows already queued with a job generation.
-      if (macScanPending && _mayBeMacOriginal(item)) {
+      if (macScanPending && _mayNeedMacPluginMigration(item)) {
         phoneRepository!.macMigrations
             .putIfAbsent(item.itemId, MacOriginalMigration.new)
             .discoveryFailed();

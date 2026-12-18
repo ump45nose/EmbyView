@@ -933,6 +933,9 @@ void main() {
     'upgrade manual force running',
     'upgrade manual force unknown',
     'new job with zero-size strm',
+    'new job direct download during list failure',
+    'new job during list failure alongside old plugin job',
+    'new job retry after list failure',
     'version lookup offline until network returns',
   ]) {
     test('Mac original recovery: $scenario', () async {
@@ -940,6 +943,8 @@ void main() {
       final concurrent = scenario.endsWith('concurrent worker');
       final manual = scenario.startsWith('upgrade manual');
       listFails = scenario.contains('list failure');
+      final retryOwned = scenario == 'new job retry after list failure';
+      final mixed = scenario.endsWith('alongside old plugin job');
       if (manual && !listFails) {
         cancelFailure = scenario.endsWith('retry') ? 'false' : 'throws';
       }
@@ -1081,11 +1086,48 @@ void main() {
               if (!upgrade) ...{
                 evDownloadMediaSourceKey: source,
                 'EmbyViewDownloadQueued': true,
+                if (retryOwned) 'EmbyViewDownloadPaused': true,
               },
             }),
           ),
         ),
       );
+      if (mixed) {
+        // The old plugin also recorded generation, queue and source, but
+        // kept the unfinished file in its private staging directory.
+        const other = '70118';
+        await repo.beginJob(other);
+        await repo.upsertItem(
+          DownloadedItemsCompanion(
+            itemId: const Value(other),
+            serverId: const Value('s'),
+            type: const Value('Episode'),
+            name: const Value('旧版下载'),
+            downloadStatus: const Value(1),
+            metadataJson: Value(jsonEncode({
+              ...item,
+              'Id': other,
+              evDownloadMediaSourceKey: 'mediasource_70118',
+              'EmbyViewDownloadQueued': true,
+            })),
+          ),
+        );
+        final task = bgd.DownloadTask(
+          taskId: '70118::old',
+          url: '$base/Items/70118/Download',
+          filename: '70118.mkv',
+          group: BackgroundDownloadCoordinator.mediaGroup,
+          metaData: jsonEncode({
+            'itemId': other,
+            'quality': 'original',
+            'EmbyViewJobGeneration': 1,
+            'EmbyViewJobServerId': 's',
+          }),
+        );
+        tasks[task.taskId] = task;
+        pluginStorage.records[task.taskId] =
+            bgd.TaskRecord(task, bgd.TaskStatus.running, .25, 8192);
+      }
       final ranges = <String?>[];
       server.listen((request) async {
         final range = request.headers.value('range');
@@ -1100,7 +1142,11 @@ void main() {
         await request.response.close();
       });
       await service.recoverIncompleteDownloads();
-      if (cancelFailure != null || listFails) {
+      if (!upgrade && listFails) {
+        expect(repo.pendingMacMigrations, mixed ? ['70118'] : isEmpty);
+        expect((await repo.getItem(id))!.localFilePath, old);
+      }
+      if (upgrade && (cancelFailure != null || listFails)) {
         final pending = (await repo.getItem(id))!;
         expect(pending.downloadStatus, 1);
         expect(repo.pendingMacMigrations, contains(id));
@@ -1276,7 +1322,7 @@ void main() {
         );
         expect(row.parsedMetadata['EmbyViewDownloadQueued'], true);
       }
-      if (outage) {
+      if (outage || mixed || retryOwned) {
         final sync = _Sync(), network = _Network();
         when(() => sync.syncPhoneProgress(client, serverId: 's'))
             .thenAnswer((_) async => const SyncResult(synced: 0, failed: 0));
@@ -1302,13 +1348,25 @@ void main() {
           }
         });
         await logic.start();
-        await paused.future.timeout(const Duration(seconds: 10));
-        expect(service.inFlightItemIds, isEmpty);
-        expect(queries, 3);
-        expect(ranges, isEmpty);
-        outage = false;
-        network.events.add(PhoneNetworkKind.offline);
-        network.events.add(PhoneNetworkKind.wifi);
+        expect(logic.statusFor(id)?.migrationFailed, false);
+        if (mixed) {
+          expect(logic.statusFor('70118')?.migrationFailed, true);
+          expect(logic.statusFor('70118')?.error, contains('无法确认'));
+        } else if (retryOwned) {
+          expect(ranges, isEmpty);
+          listFails = false;
+          await service.recoverIncompleteDownloads();
+          expect((await repo.getItem(id))!.localFilePath, old);
+          await logic.retry(id);
+        } else {
+          await paused.future.timeout(const Duration(seconds: 10));
+          expect(service.inFlightItemIds, isEmpty);
+          expect(queries, 3);
+          expect(ranges, isEmpty);
+          outage = false;
+          network.events.add(PhoneNetworkKind.offline);
+          network.events.add(PhoneNetworkKind.wifi);
+        }
         await notifications.finished.future.timeout(
           const Duration(seconds: 10),
         );
