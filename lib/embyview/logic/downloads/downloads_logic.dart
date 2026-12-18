@@ -367,6 +367,7 @@ class DownloadsLogic extends ChangeNotifier
             : info?.error != null || row.downloadStatus == 3
             ? PhoneDownloadStatus.failed
             : PhoneForeground.android?.waitingFor(row.itemId) == true ||
+              repository.pendingMacMigrations.contains(row.itemId) ||
               transfer.isPaused(row.itemId) || raw[_pausedKey] == true
             ? PhoneDownloadStatus.paused
             : offline
@@ -569,7 +570,8 @@ class DownloadsLogic extends ChangeNotifier
     try {
       for (final row in await repository.getItems()) {
         if (_closed || _closing) return;
-        if (_deleting.contains(row.itemId) ||
+        if (repository.pendingMacMigrations.contains(row.itemId) ||
+            _deleting.contains(row.itemId) ||
             _jobs.containsKey(row.itemId) ||
             service.activeDownloads[row.itemId]?.isInFlight == true ||
             row.downloadStatus == 2 ||

@@ -43,6 +43,10 @@ class PhoneOfflineRepository extends OfflineRepository {
   final OfflineDatabase db;
   final String serverId;
 
+  // Session-only hold. The plugin record survives failure and is retried
+  // on next startup. Manual resume and network changes cannot lift this hold.
+  final pendingMacMigrations = <String>{};
+
   Expression<bool> _server($DownloadedItemsTable t) =>
       t.serverId.equals(serverId);
   Expression<bool> _item($DownloadedItemsTable t, String id) =>

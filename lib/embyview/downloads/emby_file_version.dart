@@ -73,24 +73,47 @@ class SegmentProof {
     this.validator,
     this.version, {
     this.ranges = true,
+    this.etag,
+    this.lastModified,
   });
   final int total;
   final String? validator;
   final EmbyFileVersion? version;
   final bool ranges;
+  // If-Range can carry just one validator. Preserve both response headers
+  // (even a weak ETag) for comparison across parts and process restarts.
+  final String? etag, lastModified;
+
+  bool matchesVersion(EmbyFileVersion current) =>
+      current.matches(version?.checkpoint(total), total) &&
+      // A pointer size may stay invalid or become the actual length.
+      // A new, different positive size must be probed again.
+      (current.size == version?.size ||
+          current.size == total ||
+          (current.size ?? 0) <= 0);
 
   Map<String, dynamic> get fields => {
     'validator': validator,
+    if (etag != null) 'etag': etag,
+    if (lastModified != null) 'lastModified': lastModified,
     if (version != null) 'emby': version!.checkpoint(total),
   };
 
   bool accepts(Map old) {
     if (!ranges || old['size'] != total) return false;
-    if (old['validator'] != null) return old['validator'] == validator;
-    return version?.matches(old['emby'], total) == true;
+    if (old['etag'] != null && old['etag'] != etag ||
+        old['lastModified'] != null && old['lastModified'] != lastModified ||
+        old['validator'] != null && old['validator'] != validator) {
+      return false;
+    }
+    if (old['emby'] != null) {
+      return version?.matches(old['emby'], total) == true;
+    }
+    return old['validator'] != null;
   }
 }
 
 class RestartSegments implements Exception {
-  const RestartSegments();
+  const RestartSegments([this.replacement]);
+  final EmbyFileVersion? replacement;
 }

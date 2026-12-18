@@ -150,12 +150,14 @@ class PhoneTransferHook {
 
     // The initial size probe happens before segment retries are available.
     final version = EmbyFileVersion.read(item.rawData, address.mediaSourceId);
+    var initialAddress = address;
     SegmentProof probe;
     try {
       probe = await SegmentedTransfer.probe(address, version);
     } on EmbyViewFailure catch (error) {
       if (error.httpStatus != 403) rethrow;
-      probe = await SegmentedTransfer.probe(await renew(), version);
+      initialAddress = await renew();
+      probe = await SegmentedTransfer.probe(initialAddress, version);
     }
     final bundle = await DownloadSubtitleBundle.optionalNas(() async {
       final subtitleItem = await subtitles.library.item(
@@ -180,6 +182,7 @@ class PhoneTransferHook {
       mediaSourceId: address.mediaSourceId,
       total: probe.total,
       probe: probe,
+      initialAddress: initialAddress,
       segmentedTransfer: segmentedTransfer ?? SegmentedTransfer(),
       container: _container(
         address.container ??
@@ -210,6 +213,7 @@ class PhoneTransferPlan {
     required this.mediaSourceId,
     required this.total,
     this.probe,
+    this.initialAddress,
     required this.segmentedTransfer,
     required this.container,
     required this.subtitles,
@@ -226,6 +230,7 @@ class PhoneTransferPlan {
   final String mediaSourceId;
   int total;
   SegmentProof? probe;
+  final StreamResolutionResult? initialAddress;
   ReadEmbyVersion? readVersion;
   SegmentProof? get proof => readVersion == null ? null : probe;
 
@@ -266,6 +271,15 @@ class PhoneTransferPlan {
     // Each attempt owns a private directory. Only previously checked, complete
     // parts can cross attempts. Never resume the plugin's opaque temp file.
     var reset = false;
+    var address = proof == null ? null : initialAddress;
+    Future<EmbyFileVersion> currentVersion() async {
+      final current = await queryDownloadVersion(readVersion!, cancelToken);
+      if (current == null || current.source != mediaSourceId) {
+        throw const RestartSegments();
+      }
+      return current;
+    }
+
     while (true) {
       await Future.any([
         waitUntilResumed(),
@@ -301,15 +315,29 @@ class PhoneTransferPlan {
           mediaSourceId: mediaSourceId,
           proof: proof,
           freshAddress: fresh,
+          initialAddress: address,
           verifyResume: proof == null
               ? null
-              : (address) async {
-                  final current = await SegmentedTransfer.probe(
-                    address,
-                    await queryDownloadVersion(readVersion!, cancelToken),
+              : (renewed, snapshot) async {
+                  final current = await currentVersion();
+                  final checked = await SegmentedTransfer.probe(
+                    renewed,
+                    current,
                   );
-                  if (!current.accepts({'size': total, ...proof!.fields})) {
-                    throw const RestartSegments();
+                  if (!checked.accepts({'size': total, ...snapshot.fields})) {
+                    throw RestartSegments(current);
+                  }
+                },
+          verifyCompletion: proof == null
+              ? null
+              : () async {
+                  await SegmentedTransfer.cancellable(
+                    waitUntilResumed(),
+                    cancelToken,
+                  );
+                  final current = await currentVersion();
+                  if (!proof!.matchesVersion(current)) {
+                    throw RestartSegments(current);
                   }
                 },
           cancelToken: cancelToken,
@@ -334,15 +362,14 @@ class PhoneTransferPlan {
           requestOptions: RequestOptions(path: ''),
           statusCode: 200,
         );
-      } on RestartSegments {
+      } on RestartSegments catch (change) {
+        await SegmentedTransfer.discard(path);
         if (reset || cancelToken.isCancelled) rethrow;
         reset = true;
-        await SegmentedTransfer.discard(path);
-        await waitUntilResumed();
-        probe = await SegmentedTransfer.probe(
-          await fresh(),
-          await queryDownloadVersion(readVersion!, cancelToken),
-        );
+        await SegmentedTransfer.cancellable(waitUntilResumed(), cancelToken);
+        final version = change.replacement ?? await currentVersion();
+        address = await fresh();
+        probe = await SegmentedTransfer.probe(address, version);
         total = probe!.total;
         onProgress(0, total);
       }

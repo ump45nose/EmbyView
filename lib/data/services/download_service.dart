@@ -2827,6 +2827,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         quality: quality, source: source, mediaSourceId: mediaSourceId,
         audioStreamIndex: audioStreamIndex));
     }
+    if (phoneRepository?.pendingMacMigrations.contains(item.id) == true) {
+      return Future.value();
+    }
     if (!canDownloadTranscoded || phoneTransferHook != null) quality = DownloadQuality.original;
     // Browser downloads are delegated to the platform and do not have a
     // process-owned transfer to schedule.
@@ -4958,6 +4961,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       for (final record in unfinished.values) record.taskId: record.task,
       for (final task in live) task.taskId: task,
     };
+    final failed = <String>{};
+    final retired = <String, DownloadedItem?>{};
     for (final task in candidates.values) {
       if (!BackgroundDownloadCoordinator.isMacOriginal(task)) continue;
       final id = _itemIdForTask(task)!;
@@ -4982,15 +4987,22 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           continue;
         }
       }
+      repo.pendingMacMigrations.add(id);
       try {
         await _coordinator!.retireMacOriginal(task, unfinished[task.taskId]);
+        retired[id] ??= (generation ?? 0) == row.jobGeneration ? row : null;
       } catch (_) {
+        failed.add(id);
         debugPrint('[EmbyView:download] legacy Mac original cleanup failed');
-        continue;
       }
-      if ((generation ?? 0) == row.jobGeneration) {
-        await repo.requeuePluginOriginal(row);
-      }
+    }
+    // Several generations can still refer to one item. Every old worker
+    // must retire before either recovery path can schedule a new writer.
+    for (final id in retired.keys) {
+      if (failed.contains(id)) continue;
+      final row = retired[id];
+      if (row != null) await repo.requeuePluginOriginal(row);
+      repo.pendingMacMigrations.remove(id);
     }
   }
 
@@ -5030,7 +5042,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       if (phoneTransferHook != null &&
           (item.metadataJson.contains('"$evSegmentedDownloadKey":true') || (item.jobGeneration > 0 && item.downloadStatus != 2)))
         continue;
-      if (refused.contains(item.itemId)) continue;
+      if (refused.contains(item.itemId) ||
+          phoneRepository?.pendingMacMigrations.contains(item.itemId) == true) {
+        continue;
+      }
       if (item.downloadStatus == 1) {
         final record = pluginRecords[item.itemId];
         if (record != null && await _recoverFromTaskRecord(item, record)) {
@@ -5106,12 +5121,14 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       final candidates = [
         ...await downloader.database.allRecords(group: SegmentedTransfer.group),
         ...(await downloader.database.allRecords(group: BackgroundDownloadCoordinator.mediaGroup))
-          .where((r) => _phoneTaskGeneration(r.task) != null),
+          .where((r) => _phoneTaskGeneration(r.task) != null &&
+              !BackgroundDownloadCoordinator.isMacOriginal(r.task)),
       ];
       final native = [
         ...await downloader.allTasks(group: SegmentedTransfer.group),
         ...(await downloader.allTasks(group: BackgroundDownloadCoordinator.mediaGroup))
-          .where((t) => _phoneTaskGeneration(t) != null),
+          .where((t) => _phoneTaskGeneration(t) != null &&
+              !BackgroundDownloadCoordinator.isMacOriginal(t)),
       ];
       final parts = <bgd.TaskRecord>[];
       for (final record in candidates) {
