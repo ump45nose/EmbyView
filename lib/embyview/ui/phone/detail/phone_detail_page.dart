@@ -297,7 +297,9 @@ class _PhoneDetailPageState extends State<PhoneDetailPage> {
         onStartDownload: widget.onStartDownload,
         onDownloadingTap: widget.onDownloadingTap,
         onConfirmDeleteDownload: widget.onConfirmDeleteDownload,
-        onOpenSubtitles: () => setState(() => _subtitleSheetOpen = true),
+        onOpenSubtitles: widget.onSelectSubtitle == null
+            ? null
+            : () => setState(() => _subtitleSheetOpen = true),
         onSelectSeason: widget.onSelectSeason,
         onTapEpisode: widget.onTapEpisode,
         onDownloadEpisode: widget.onDownloadEpisode,

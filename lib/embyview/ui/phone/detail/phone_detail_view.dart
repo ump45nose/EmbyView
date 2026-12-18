@@ -11,6 +11,7 @@ import '../../../logic/shared/playback_rules.dart';
 import '../../components/components.dart';
 import '../../detail/ev_version_picker.dart';
 import '../../icons/ev_icons.dart';
+import '../kit/phone_motion.dart';
 import '../kit/phone_widgets.dart';
 import '../network/phone_mobile_network.dart';
 import 'phone_detail_mapping.dart';
@@ -44,10 +45,12 @@ class PhoneDetailView extends StatefulWidget {
     super.key,
     required this.services,
     required this.itemId,
+    this.seedCard,
     this.initialScrollOffset = 0,
     this.onBack,
     this.onPlayTarget,
     this.onOpenDetail,
+    this.onOpenDetailCard,
     this.onOpenCollection,
     this.onOpenPerson,
     this.onOpenDownloads,
@@ -59,10 +62,12 @@ class PhoneDetailView extends StatefulWidget {
 
   final EmbyViewServices services;
   final String itemId;
+  final MediaCard? seedCard;
   final double initialScrollOffset;
   final VoidCallback? onBack;
   final Future<void> Function(PlayTarget target, {CardArtwork? art})? onPlayTarget;
   final ValueChanged<String>? onOpenDetail;
+  final ValueChanged<MediaCard>? onOpenDetailCard;
   final ValueChanged<String>? onOpenCollection;
   final void Function(String personId, {String? name, String? roleHint})?
       onOpenPerson;
@@ -88,6 +93,15 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
   EvIconData? _noticeIcon;
   VoidCallback? _noticeAction;
   Timer? _noticeTimer;
+  bool _reportedRouteReady = false;
+
+  void _reportRouteReadyIfNeeded() {
+    if (_reportedRouteReady) return;
+    _reportedRouteReady = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) PhoneRouteReadyScope.markReady(context);
+    });
+  }
 
   PhoneNetworkMonitor get _networkMonitor =>
       widget.networkMonitor ?? ConnectivityPhoneNetworkMonitor.shared;
@@ -115,6 +129,7 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
       _pendingWifiAsk = null;
       _pendingPlayTarget = null;
       _pendingPlayArt = null;
+      _reportedRouteReady = false;
       _logic.dispose();
       _initLogic();
     }
@@ -156,6 +171,30 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
     });
   }
 
+  void _showDownloadNotice(String message) {
+    final isAdded = message.contains('已加入下载');
+    _showNotice(
+      message,
+      tone: isAdded ? PhoneNoticeTone.success : PhoneNoticeTone.info,
+      icon: isAdded ? EvIcons.download : null,
+      actionLabel: isAdded && widget.onOpenDownloads != null ? '去查看' : null,
+      onAction: isAdded && widget.onOpenDownloads != null
+          ? () {
+              _noticeTimer?.cancel();
+              if (mounted) {
+                setState(() {
+                  _downloadNotice = null;
+                  _noticeActionLabel = null;
+                  _noticeIcon = null;
+                  _noticeAction = null;
+                });
+              }
+              widget.onOpenDownloads?.call();
+            }
+          : null,
+    );
+  }
+
   Future<void> _handleDownloadTarget(String itemId, PlayTarget target) async {
     final downloads = _downloads;
     if (downloads == null) {
@@ -173,7 +212,7 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
           _showNotice('正在重试下载');
           return;
         case PhoneDownloadStatus.waitingWifi:
-          _showNotice('已加入下载 · 等 Wi-Fi');
+          _showDownloadNotice('已加入下载 · 等 Wi-Fi');
           return;
         case PhoneDownloadStatus.paused:
           await downloads.resume(itemId);
@@ -191,7 +230,7 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
     final selected = await _versions.choose(context, widget.services, target, download: true, page: _logic);
     if (!mounted || selected == null) return;
     final msg = await downloads.download(selected);
-    _showNotice(msg);
+    _showDownloadNotice(msg);
   }
 
   Future<void> _deletePrimaryDownload() async {
@@ -348,7 +387,7 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
       return;
     }
     final message = await queue.enqueueWhenWifi(target);
-    _showNotice(message);
+    _showDownloadNotice(message);
   }
 
   void _onTapEpisode(PhoneDetailEpisode ep) {
@@ -419,9 +458,18 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
           DetailSubtitleMode.track => PhoneDetailSubtitleMode.track,
           DetailSubtitleMode.off => PhoneDetailSubtitleMode.off,
         };
+        final effectiveDetail =
+            s.detail ??
+            (s.error == null && widget.seedCard != null
+                ? MediaDetail(card: widget.seedCard!)
+                : null);
+        final effectiveLoading = s.loading && effectiveDetail == null;
+        if (!effectiveLoading || s.error != null) {
+          _reportRouteReadyIfNeeded();
+        }
         final baseState = mapPhoneDetailState(
-          detail: s.detail,
-          loading: s.loading,
+          detail: effectiveDetail,
+          loading: effectiveLoading,
           error: s.error,
           people: s.people,
           quality: s.quality,
@@ -502,55 +550,77 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
                 wifiAsk: _pendingWifiAsk,
                 downloadBadge: baseState.downloadBadge,
               );
+        final detailReady = s.detail != null;
         return PhoneDetailPage(
           state: pageState,
           initialScrollOffset: widget.initialScrollOffset,
           onBack: widget.onBack,
-          onPlay: () => unawaited(
-            _requestPlay(
-              _logic.primaryTarget(),
-              art: s.detail?.card.art,
-            ),
-          ),
-          onRestart: () => unawaited(
-            _requestPlay(
-              _restartTarget(),
-              art: s.detail?.card.art,
-            ),
-          ),
-          onToggleFavorite: (_) => unawaited(_logic.toggleFavorite()),
-          onTogglePlayed: (_) => unawaited(_logic.togglePlayed()),
-          onStartDownload: () {
-            final target = _logic.primaryTarget();
-            unawaited(_handleDownloadTarget(target.itemId, target));
-          },
-          onDownloadingTap: widget.onOpenDownloads ??
-              () {
-                final target = _logic.primaryTarget();
-                unawaited(_handleDownloadTarget(target.itemId, target));
-              },
-          onConfirmDeleteDownload: () => unawaited(_deletePrimaryDownload()),
-          onSelectSubtitle: (opt) {
-            final sel = switch (opt.mode) {
-              PhoneDetailSubtitleMode.auto =>
-                const DetailSubtitleSelection.auto(),
-              PhoneDetailSubtitleMode.off =>
-                const DetailSubtitleSelection.off(),
-              PhoneDetailSubtitleMode.track => DetailSubtitleSelection.track(
-                streamIndex: opt.streamIndex ?? 0,
-                chipLabel: opt.chipLabel,
-              ),
-            };
-            _logic.selectSubtitle(sel);
-          },
+          onPlay: detailReady
+              ? () => unawaited(
+                    _requestPlay(
+                      _logic.primaryTarget(),
+                      art: s.detail?.card.art,
+                    ),
+                  )
+              : null,
+          onRestart: detailReady
+              ? () => unawaited(
+                    _requestPlay(
+                      _restartTarget(),
+                      art: s.detail?.card.art,
+                    ),
+                  )
+              : null,
+          onToggleFavorite: detailReady
+              ? (_) => unawaited(_logic.toggleFavorite())
+              : null,
+          onTogglePlayed: detailReady
+              ? (_) => unawaited(_logic.togglePlayed())
+              : null,
+          onStartDownload: detailReady
+              ? () {
+                  final target = _logic.primaryTarget();
+                  unawaited(_handleDownloadTarget(target.itemId, target));
+                }
+              : null,
+          onDownloadingTap: detailReady
+              ? (widget.onOpenDownloads ??
+                    () {
+                      final target = _logic.primaryTarget();
+                      unawaited(_handleDownloadTarget(target.itemId, target));
+                    })
+              : null,
+          onConfirmDeleteDownload: detailReady
+              ? () => unawaited(_deletePrimaryDownload())
+              : null,
+          onSelectSubtitle: detailReady
+              ? (opt) {
+                  final sel = switch (opt.mode) {
+                    PhoneDetailSubtitleMode.auto =>
+                      const DetailSubtitleSelection.auto(),
+                    PhoneDetailSubtitleMode.off =>
+                      const DetailSubtitleSelection.off(),
+                    PhoneDetailSubtitleMode.track => DetailSubtitleSelection.track(
+                      streamIndex: opt.streamIndex ?? 0,
+                      chipLabel: opt.chipLabel,
+                    ),
+                  };
+                  _logic.selectSubtitle(sel);
+                }
+              : null,
           onSelectSeason: (index) => unawaited(_logic.selectSeason(index)),
           onTapEpisode: _onTapEpisode,
           onDownloadEpisode: _onDownloadEpisode,
           onTapCollection: s.detail?.collection == null
               ? null
               : () => widget.onOpenCollection?.call(s.detail!.collection!.id),
-          onTapCard: (card) =>
-              widget.onOpenDetail?.call(card.seriesId ?? card.id),
+          onTapCard: (card) {
+            if (widget.onOpenDetailCard != null) {
+              widget.onOpenDetailCard!(card);
+            } else {
+              widget.onOpenDetail?.call(card.seriesId ?? card.id);
+            }
+          },
           onTapCast: (member) => widget.onOpenPerson?.call(
             member.id,
             name: member.name,

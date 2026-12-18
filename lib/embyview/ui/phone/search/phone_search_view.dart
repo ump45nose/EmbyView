@@ -78,7 +78,7 @@ class _PhoneSearchViewState extends State<PhoneSearchView> {
       if (_logic.state.landing == null &&
           !_logic.state.loadingLanding &&
           _logic.state.query.trim().isEmpty) {
-        unawaited(_logic.loadLanding());
+        unawaited(Future<void>.microtask(_logic.loadLanding));
       }
       return;
     }

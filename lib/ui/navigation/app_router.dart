@@ -307,7 +307,11 @@ final appRouter = GoRouter(
       path: Destinations.startup,
       builder: (context, state) {
         final bootstrap = state.uri.queryParameters['bootstrap'] == '1';
-        return StartupScreen(bootstrapActiveSession: bootstrap);
+        final screen = StartupScreen(bootstrapActiveSession: bootstrap);
+        if (isEmbyViewPhone) {
+          return EmbyViewPhoneStartupHost(child: screen);
+        }
+        return screen;
       },
     ),
     GoRoute(

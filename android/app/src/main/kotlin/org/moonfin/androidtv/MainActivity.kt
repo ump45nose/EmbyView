@@ -91,6 +91,8 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     }
 
     private var methodChannel: MethodChannel? = null
+    private var phoneSplashChannel: MethodChannel? = null
+    private var phoneSystemSplashExited = false
     private var discoveryMulticastLock: android.net.wifi.WifiManager.MulticastLock? = null
     private var castChannel: MethodChannel? = null
     private var castEventsChannel: EventChannel? = null
@@ -346,6 +348,20 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         }
         discardHeadlessEngine()
         super.onCreate(savedInstanceState)
+        // Android 12+ default splash exit fades the system icon out to black
+        // before Flutter's first frame takes over. On phone, remove the system
+        // splash view immediately so Flutter's matching circular icon morphs
+        // continuously with zero black dip.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isPhoneDevice) {
+            phoneSystemSplashExited = false
+            splashScreen.setOnExitAnimationListener { splashScreenView ->
+                splashScreenView.remove()
+                phoneSystemSplashExited = true
+                phoneSplashChannel?.invokeMethod("onSystemSplashExited", null)
+            }
+        } else {
+            phoneSystemSplashExited = true
+        }
         tvSurfaceHost?.prepareBrowsing()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching { window.colorMode = ActivityInfo.COLOR_MODE_HDR }
@@ -453,6 +469,21 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        phoneSplashChannel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isPhoneDevice) {
+            MethodChannel(
+                flutterEngine.dartExecutor.binaryMessenger,
+                "embyview/phone_splash",
+            ).apply {
+                setMethodCallHandler { call, result ->
+                    when (call.method) {
+                        "isSystemSplashExited" -> result.success(phoneSystemSplashExited)
+                        else -> result.notImplemented()
+                    }
+                }
+            }
+        } else {
+            null
+        }
         AnkiDroidChannel.register(this, flutterEngine)
         tvSurfaceHost?.close()
         tvSurfaceHost = if (layeredTvPlayback) {

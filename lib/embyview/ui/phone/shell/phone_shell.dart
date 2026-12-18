@@ -1,6 +1,10 @@
+import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -1198,6 +1202,683 @@ class PhoneOfflineNoticePage extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Cold-start launch splash overlay matching `proto.css` `.splash` (lines
+/// 1701–1709):
+/// - App icon enters with `@keyframes ipop` (scale `0.8 → 1.0`, opacity `0 → 1`,
+///   `900ms`, `EvCurves.spring` in cinema / `EvCurves.out` in paper).
+/// - `EmbyView` wordmark rises in after 150ms (`800ms`, `EvCurves.out`).
+/// - Thin indeterminate progress bar `.sbar` rises in after 300ms and glides
+///   across (`1400ms`, `EvCurves.soft`).
+/// - When [visible] becomes `false` (initial home content arrived), smoothly
+///   fades out (`350ms`, `EvCurves.soft`) with a subtle `1.0 → 1.03` scale over
+///   the already-rendered home underneath (zero flash), then unmounts.
+class PhoneLaunchSplashOverlay extends StatefulWidget {
+  const PhoneLaunchSplashOverlay({
+    super.key,
+    required this.visible,
+    this.animateEntrance = true,
+    this.maxVisibleDuration,
+    this.onDismissed,
+  });
+
+  final bool visible;
+  final bool animateEntrance;
+  /// Optional hard cap from the moment this splash first becomes visible.
+  /// Used by startup hosts so the 1.5s cap covers session restoration as well.
+  final Duration? maxVisibleDuration;
+  final VoidCallback? onDismissed;
+
+  static bool _startupHandoffPending = false;
+  static DateTime? _entranceStartedAt;
+  static double _lastEnterValue = 0.0;
+  static bool _timedOut = false;
+  static int _activeInstanceCount = 0;
+  static bool _systemSplashExited = false;
+  static bool _splashChannelInstalled = false;
+  static Timer? _systemSplashFallbackTimer;
+  static final List<VoidCallback> _systemSplashExitWaiters = [];
+  static const MethodChannel _phoneSplashChannel = MethodChannel(
+    'embyview/phone_splash',
+  );
+
+  /// Test-only override to simulate Android platform channel behavior on desktop test runners.
+  @visibleForTesting
+  static bool? debugOverrideIsAndroid;
+
+  static bool get _isAndroidPlatform =>
+      debugOverrideIsAndroid ?? (!kIsWeb && Platform.isAndroid);
+
+  /// Whether the active launch splash already reached its 1.5s timeout cap.
+  static bool get hasTimedOut => _timedOut;
+
+  static void _removeSystemSplashWaiter(VoidCallback waiter) {
+    _systemSplashExitWaiters.remove(waiter);
+    if (_systemSplashExitWaiters.isEmpty) {
+      _systemSplashFallbackTimer?.cancel();
+      _systemSplashFallbackTimer = null;
+    }
+  }
+
+  static void _ensureSplashChannel() {
+    if (_splashChannelInstalled) return;
+    _splashChannelInstalled = true;
+    _phoneSplashChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onSystemSplashExited') {
+        _markSystemSplashExited();
+      }
+    });
+  }
+
+  static void _markSystemSplashExited() {
+    _systemSplashFallbackTimer?.cancel();
+    _systemSplashFallbackTimer = null;
+    if (_systemSplashExited) return;
+    _systemSplashExited = true;
+    final waiters = List<VoidCallback>.of(_systemSplashExitWaiters);
+    _systemSplashExitWaiters.clear();
+    for (final cb in waiters) {
+      cb();
+    }
+  }
+
+  static void _whenSystemSplashExited(VoidCallback onReady) {
+    if (_systemSplashExited || !_isAndroidPlatform) {
+      onReady();
+      return;
+    }
+    _ensureSplashChannel();
+    _systemSplashExitWaiters.add(onReady);
+    unawaited(
+      _phoneSplashChannel
+          .invokeMethod<bool>('isSystemSplashExited')
+          .then((exited) {
+            if (exited == true) {
+              _markSystemSplashExited();
+            }
+          })
+          .catchError((Object _) {
+            _markSystemSplashExited();
+          }),
+    );
+    _systemSplashFallbackTimer?.cancel();
+    _systemSplashFallbackTimer = Timer(
+      const Duration(milliseconds: 900),
+      _markSystemSplashExited,
+    );
+  }
+
+  /// Timestamp when the active cold-start splash entrance began, shared across
+  /// the startup-to-home handoff so total splash duration stays capped at 1.5s.
+  static DateTime? get entranceStartedAt => _entranceStartedAt;
+
+  /// Marks that the phone startup route already displayed this splash so the
+  /// incoming [EvPhoneHost] continues seamlessly without replaying entrance.
+  static void markStartupHandoff() {
+    if (_activeInstanceCount == 0 || _timedOut) {
+      clearStartupTimeline();
+    }
+    _startupHandoffPending = true;
+  }
+
+  /// Consumes and returns whether a startup handoff is pending.
+  static bool consumeStartupHandoff() {
+    final pending = _startupHandoffPending;
+    _startupHandoffPending = false;
+    return pending;
+  }
+
+  /// Clears static splash handoff state (for tests, after dismiss, or when the
+  /// splash is unmounted without handing off to another splash overlay).
+  static void clearStartupTimeline({bool resetSystemSplash = false}) {
+    _startupHandoffPending = false;
+    _entranceStartedAt = null;
+    _lastEnterValue = 0.0;
+    _timedOut = false;
+    _systemSplashFallbackTimer?.cancel();
+    _systemSplashFallbackTimer = null;
+    _systemSplashExitWaiters.clear();
+    if (resetSystemSplash) {
+      _systemSplashExited = false;
+    }
+  }
+
+  @override
+  State<PhoneLaunchSplashOverlay> createState() =>
+      _PhoneLaunchSplashOverlayState();
+}
+
+class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
+    with TickerProviderStateMixin {
+  Ticker? _enterTicker;
+  Duration? _lastEnterTick;
+  double _enterValue = 0.0;
+  late final AnimationController _exitCtrl;
+  AnimationController? _barCtrl;
+  Timer? _maxVisibleTimer;
+  VoidCallback? _pendingSplashExitWaiter;
+  bool _initialized = false;
+  bool _entranceStarted = false;
+  bool _selfTimedOut = false;
+  bool _dismissedNotified = false;
+
+  static const int _entranceDurationMs = 750;
+  // Clamp each animation tick so cold-start JIT / shader compilation stalls
+  // can never consume the entire circle-to-squircle morph in a single frame.
+  static const int _maxFrameStepMs = 32;
+
+  bool get _effectivelyVisible => widget.visible && !_selfTimedOut;
+
+  @override
+  void initState() {
+    super.initState();
+    PhoneLaunchSplashOverlay._activeInstanceCount++;
+    if (PhoneLaunchSplashOverlay._timedOut) {
+      _selfTimedOut = true;
+    }
+    if (widget.animateEntrance) {
+      _enterValue = PhoneLaunchSplashOverlay._lastEnterValue.clamp(0.0, 1.0);
+    } else {
+      _enterValue = 1.0;
+    }
+    _exitCtrl = AnimationController(
+      vsync: this,
+      duration: EvDurations.normal,
+      value: _effectivelyVisible ? 1.0 : 0.0,
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.dismissed && !_dismissedNotified) {
+          _dismissedNotified = true;
+          _enterTicker?.stop();
+          _barCtrl?.stop();
+          if (!_selfTimedOut) {
+            PhoneLaunchSplashOverlay.clearStartupTimeline();
+          }
+          _notifyDismissed();
+          if (mounted) setState(() {});
+        }
+      });
+  }
+
+  void _notifyDismissed({bool deferToPostFrame = false}) {
+    if (!deferToPostFrame) {
+      widget.onDismissed?.call();
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.onDismissed?.call();
+    });
+  }
+
+  void _armMaxVisibleTimer() {
+    final maxDur = widget.maxVisibleDuration;
+    if (maxDur == null || _selfTimedOut || !widget.visible || _maxVisibleTimer != null) {
+      return;
+    }
+    final startedAt = PhoneLaunchSplashOverlay._entranceStartedAt ?? DateTime.now();
+    PhoneLaunchSplashOverlay._entranceStartedAt ??= startedAt;
+    final remaining = maxDur - DateTime.now().difference(startedAt);
+    if (remaining <= Duration.zero) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _triggerMaxVisibleTimeout();
+      });
+    } else {
+      _maxVisibleTimer = Timer(remaining, _triggerMaxVisibleTimeout);
+    }
+  }
+
+  void _triggerMaxVisibleTimeout() {
+    if (!mounted || _selfTimedOut) return;
+    _selfTimedOut = true;
+    PhoneLaunchSplashOverlay._timedOut = true;
+    _maxVisibleTimer?.cancel();
+    _maxVisibleTimer = null;
+    if (PhoneMotion.isDisabled(context)) {
+      _enterTicker?.stop();
+      _barCtrl?.stop();
+      final shouldNotify = !_dismissedNotified;
+      _dismissedNotified = true;
+      _exitCtrl.value = 0.0;
+      if (shouldNotify) {
+        _notifyDismissed();
+      }
+      setState(() {});
+    } else {
+      setState(() {});
+      _exitCtrl.reverse();
+    }
+  }
+
+  void _onEnterTick(Duration elapsed) {
+    final prev = _lastEnterTick;
+    _lastEnterTick = elapsed;
+    if (prev == null) return;
+    final rawDeltaMs = (elapsed - prev).inMilliseconds;
+    if (rawDeltaMs <= 0) return;
+    final clampedMs = rawDeltaMs.clamp(1, _maxFrameStepMs);
+    final next = (_enterValue + clampedMs / _entranceDurationMs).clamp(0.0, 1.0);
+    if (next != _enterValue) {
+      _enterValue = next;
+      PhoneLaunchSplashOverlay._lastEnterValue = next;
+      if (mounted) setState(() {});
+    }
+    if (_enterValue >= 1.0) {
+      _enterTicker?.stop();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disabled = PhoneMotion.isDisabled(context);
+    if (!_initialized) {
+      _initialized = true;
+      if (disabled) {
+        _enterValue = 1.0;
+        PhoneLaunchSplashOverlay._lastEnterValue = 1.0;
+        if (!_effectivelyVisible) {
+          _dismissedNotified = true;
+          _exitCtrl.value = 0.0;
+        } else {
+          _armMaxVisibleTimer();
+        }
+      } else {
+        if (_effectivelyVisible) {
+          // Start the hard 1.5s cap clock as soon as the Flutter overlay mounts,
+          // running in parallel with the 900ms native splash-exit channel
+          // fallback so a missing native callback can never push timeout to 2.4s.
+          PhoneLaunchSplashOverlay._entranceStartedAt ??= DateTime.now();
+          _armMaxVisibleTimer();
+          _scheduleEntranceStart();
+          _barCtrl ??= AnimationController(
+            vsync: this,
+            duration: const Duration(milliseconds: 1400),
+          )..repeat();
+        }
+      }
+    } else if (disabled) {
+      _enterTicker?.stop();
+      _enterValue = 1.0;
+      PhoneLaunchSplashOverlay._lastEnterValue = 1.0;
+      _barCtrl?.dispose();
+      _barCtrl = null;
+      if (!_effectivelyVisible) {
+        final shouldNotify = !_dismissedNotified;
+        _dismissedNotified = true;
+        _exitCtrl.value = 0.0;
+        if (shouldNotify) {
+          _notifyDismissed(deferToPostFrame: true);
+        }
+      }
+    }
+  }
+
+  void _scheduleEntranceStart() {
+    if (_entranceStarted) return;
+    _entranceStarted = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_effectivelyVisible) return;
+      void onReady() {
+        _pendingSplashExitWaiter = null;
+        if (!mounted || !_effectivelyVisible) return;
+        // Record the visible-splash clock if not already armed on mount.
+        PhoneLaunchSplashOverlay._entranceStartedAt ??= DateTime.now();
+        if (_enterValue >= 1.0) return;
+        if (PhoneMotion.isDisabled(context)) {
+          setState(() {
+            _enterValue = 1.0;
+            PhoneLaunchSplashOverlay._lastEnterValue = 1.0;
+          });
+          return;
+        }
+        _lastEnterTick = null;
+        _enterTicker ??= createTicker(_onEnterTick);
+        if (!_enterTicker!.isActive) {
+          _enterTicker!.start();
+        }
+      }
+
+      _pendingSplashExitWaiter = onReady;
+      PhoneLaunchSplashOverlay._whenSystemSplashExited(onReady);
+    });
+  }
+
+  @override
+  void didUpdateWidget(PhoneLaunchSplashOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.visible && !widget.visible) {
+      if (PhoneMotion.isDisabled(context)) {
+        _enterTicker?.stop();
+        _barCtrl?.stop();
+        final shouldNotify = !_dismissedNotified;
+        _dismissedNotified = true;
+        _exitCtrl.value = 0.0;
+        if (shouldNotify) {
+          PhoneLaunchSplashOverlay.clearStartupTimeline();
+          _notifyDismissed(deferToPostFrame: true);
+        }
+      } else {
+        _exitCtrl.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _maxVisibleTimer?.cancel();
+    _maxVisibleTimer = null;
+    final waiter = _pendingSplashExitWaiter;
+    _pendingSplashExitWaiter = null;
+    if (waiter != null) {
+      PhoneLaunchSplashOverlay._removeSystemSplashWaiter(waiter);
+    }
+    _enterTicker?.dispose();
+    _exitCtrl.dispose();
+    _barCtrl?.dispose();
+    PhoneLaunchSplashOverlay._activeInstanceCount =
+        math.max(0, PhoneLaunchSplashOverlay._activeInstanceCount - 1);
+    scheduleMicrotask(() {
+      if (PhoneLaunchSplashOverlay._activeInstanceCount == 0) {
+        PhoneLaunchSplashOverlay.clearStartupTimeline();
+      }
+    });
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final effectivelyVisible = _effectivelyVisible;
+    if (!effectivelyVisible && _exitCtrl.isDismissed) {
+      return const SizedBox.shrink();
+    }
+    final theme = EvTheme.of(context);
+    const barWidth = 160.0;
+    const systemSplashBg = Color(0xFF0A0A0A);
+
+    return Positioned.fill(
+      key: const Key('ev_phone_launch_splash'),
+      child: IgnorePointer(
+        ignoring: !effectivelyVisible,
+        child: AnimatedBuilder(
+          animation: _exitCtrl,
+          builder: (context, child) {
+            final exitT = EvCurves.soft.transform(_exitCtrl.value);
+            final scale = 1.0 + 0.03 * (1.0 - exitT);
+            return Opacity(
+              opacity: exitT.clamp(0.0, 1.0),
+              child: Transform.scale(scale: scale, child: child),
+            );
+          },
+          child: Builder(
+            builder: (context) {
+              final raw = widget.animateEntrance ? _enterValue : 1.0;
+              // Morph continuously from Android 12+ circular 160dp system
+              // splash icon on #0A0A0A into EmbyView's 116dp squircle icon +
+              // themed backdrop (0..450ms).
+              final morphT = Curves.easeInOutCubic.transform(
+                (raw / 0.60).clamp(0.0, 1.0),
+              );
+              final bgFadeT = Curves.easeOutCubic.transform(
+                (raw / 0.56).clamp(0.0, 1.0),
+              );
+              // Wordmark rise & fade: 150..560ms
+              final wmRaw = ((raw - 0.20) / 0.55).clamp(0.0, 1.0);
+              final wmT = Curves.easeOutCubic.transform(wmRaw);
+              // Progress bar rise & fade: 260..680ms
+              final barRaw = ((raw - 0.35) / 0.55).clamp(0.0, 1.0);
+              final barT = Curves.easeOutCubic.transform(barRaw);
+
+              final clipSize = 160.0 + (116.0 - 160.0) * morphT;
+              final clipRadius = 80.0 + (26.0 - 80.0) * morphT;
+              final iconCanvasSize = 200.0 + (144.0 - 200.0) * morphT;
+
+              return ColoredBox(
+                color: systemSplashBg,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Opacity(
+                      opacity: bgFadeT.clamp(0.0, 1.0),
+                      child: const EvBrandBackground(child: SizedBox.expand()),
+                    ),
+                    Center(
+                      child: ClipRRect(
+                        key: const Key('ev_phone_splash_icon_clip'),
+                        borderRadius: BorderRadius.circular(clipRadius),
+                        child: SizedBox(
+                          width: clipSize,
+                          height: clipSize,
+                          child: OverflowBox(
+                            maxWidth: iconCanvasSize,
+                            maxHeight: iconCanvasSize,
+                            child: EvAppIcon(
+                              key: const Key('ev_phone_splash_icon'),
+                              size: iconCanvasSize,
+                              showShadow: false,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment.center,
+                      child: Transform.translate(
+                        offset: const Offset(0, 124),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Opacity(
+                              opacity: wmT.clamp(0.0, 1.0),
+                              child: Transform.translate(
+                                offset: Offset(0, 16.0 * (1.0 - wmT)),
+                                child: Text(
+                                  'EmbyView',
+                                  key: const Key('ev_phone_splash_wordmark'),
+                                  style: theme.displayStyle(38),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 24),
+                            Opacity(
+                              opacity: barT.clamp(0.0, 1.0),
+                              child: Transform.translate(
+                                offset: Offset(0, 12.0 * (1.0 - barT)),
+                                child: Container(
+                                  key: const Key('ev_phone_splash_progress'),
+                                  width: barWidth,
+                                  height: 3,
+                                  decoration: BoxDecoration(
+                                    color: theme.fill2,
+                                    borderRadius: BorderRadius.circular(2),
+                                  ),
+                                  clipBehavior: Clip.hardEdge,
+                                  child: _barCtrl == null
+                                      ? Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: Container(
+                                            width: barWidth * 0.4,
+                                            height: 3,
+                                            decoration: BoxDecoration(
+                                              color: theme.ink,
+                                              borderRadius:
+                                                  BorderRadius.circular(2),
+                                            ),
+                                          ),
+                                        )
+                                      : AnimatedBuilder(
+                                          animation: _barCtrl!,
+                                          builder: (_, _) {
+                                            final v = EvCurves.soft.transform(
+                                              _barCtrl!.value,
+                                            );
+                                            final segW = barWidth * 0.4;
+                                            final dx = (-1.0 + 3.5 * v) * segW;
+                                            return Transform.translate(
+                                              offset: Offset(dx, 0),
+                                              child: Align(
+                                                alignment: Alignment.centerLeft,
+                                                child: Container(
+                                                  width: segW,
+                                                  height: 3,
+                                                  decoration: BoxDecoration(
+                                                    color: theme.ink,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          2,
+                                                        ),
+                                                  ),
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Passive right-swipe detector that opens [PhoneZoneDrawer] when the user
+/// swipes right over a non-horizontally-scrollable region OR when the
+/// horizontal scrollable under the finger is already at its leftmost edge
+/// (`pixels <= minScrollExtent`).
+///
+/// - Never enters the gesture arena, so horizontal `ListView`s / `PageView`s
+///   scroll normally whenever they are not at the leftmost edge.
+/// - Excludes the left system back-gesture zone (`edgeExclusionWidth`, or
+///   `MediaQuery.systemGestureInsetsOf(context).left`, whichever is larger) so
+///   Android's edge back swipe is never stolen.
+class PhoneDrawerSwipeDetector extends StatefulWidget {
+  const PhoneDrawerSwipeDetector({
+    super.key,
+    required this.enabled,
+    required this.onOpenDrawer,
+    required this.child,
+    this.edgeExclusionWidth = 28.0,
+    this.triggerDistance = 64.0,
+  });
+
+  final bool enabled;
+  final VoidCallback onOpenDrawer;
+  final Widget child;
+  final double edgeExclusionWidth;
+  final double triggerDistance;
+
+  @override
+  State<PhoneDrawerSwipeDetector> createState() =>
+      _PhoneDrawerSwipeDetectorState();
+}
+
+class _PhoneDrawerSwipeDetectorState extends State<PhoneDrawerSwipeDetector> {
+  int? _activePointer;
+  Offset? _startPos;
+  bool _cancelled = false;
+  bool _triggered = false;
+
+  void _reset() {
+    _activePointer = null;
+    _startPos = null;
+    _cancelled = false;
+    _triggered = false;
+  }
+
+  bool _onScrollNotification(ScrollNotification notification) {
+    if (_activePointer == null || _cancelled || _triggered) return false;
+    if (notification is ScrollUpdateNotification) {
+      final delta = notification.scrollDelta ?? 0.0;
+      if (notification.metrics.axis == Axis.horizontal) {
+        // Horizontal scrollable actively moved within bounds (not overscrolling
+        // past the leftmost edge).
+        if (delta.abs() > 0.5 &&
+            notification.metrics.pixels >=
+                notification.metrics.minScrollExtent - 0.5) {
+          _cancelled = true;
+        }
+      } else if (notification.metrics.axis == Axis.vertical &&
+          delta.abs() > 2.0) {
+        // Vertical scroll won; don't accidentally open drawer on diagonal drags.
+        _cancelled = true;
+      }
+    }
+    return false;
+  }
+
+  void _onPointerDown(PointerDownEvent event) {
+    if (!widget.enabled) {
+      _reset();
+      return;
+    }
+    if (_activePointer != null) {
+      // Multi-touch: abort tracking.
+      _cancelled = true;
+      return;
+    }
+    final systemLeft = MediaQuery.maybeSystemGestureInsetsOf(context)?.left ?? 0;
+    final exclusion = math.max(widget.edgeExclusionWidth, systemLeft);
+    if (event.position.dx < exclusion) {
+      // Preserve Android left-edge system back gesture.
+      _reset();
+      return;
+    }
+    _activePointer = event.pointer;
+    _startPos = event.position;
+    _cancelled = false;
+    _triggered = false;
+  }
+
+  void _onPointerMove(PointerMoveEvent event) {
+    if (!widget.enabled ||
+        _activePointer != event.pointer ||
+        _cancelled ||
+        _triggered ||
+        _startPos == null) {
+      return;
+    }
+    final dx = event.position.dx - _startPos!.dx;
+    final dy = event.position.dy - _startPos!.dy;
+    if (dx < -12.0 || (dy.abs() > 20.0 && dy.abs() > dx.abs())) {
+      _cancelled = true;
+      return;
+    }
+    if (dx >= widget.triggerDistance && dx > dy.abs() * 1.3) {
+      _triggered = true;
+      widget.onOpenDrawer();
+    }
+  }
+
+  void _onPointerEnd(PointerEvent event) {
+    if (_activePointer == event.pointer) {
+      _reset();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onScrollNotification,
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: _onPointerDown,
+        onPointerMove: _onPointerMove,
+        onPointerUp: _onPointerEnd,
+        onPointerCancel: _onPointerEnd,
+        child: widget.child,
       ),
     );
   }

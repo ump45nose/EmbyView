@@ -86,8 +86,10 @@ import 'ui/learning/ev_vocab_page.dart';
 import 'ui/login/ev_moonfin_login_backend.dart';
 import 'ui/palette/ev_command_palette.dart';
 import 'ui/person/ev_person_page.dart';
+import 'ui/phone/home/phone_home_page.dart';
 import 'ui/phone/login/phone_login_view.dart';
 import 'ui/phone/phone_host.dart';
+import 'ui/phone/shell/phone_shell.dart';
 import 'ui/phone/phone_portrait_orientation.dart';
 import 'ui/phone/network/phone_mobile_network.dart';
 import 'ui/phone/player/phone_player_page.dart';
@@ -3082,6 +3084,82 @@ bool isEmbyViewAppMode({
   return true;
 }
 
+class _EmbyViewPhoneStartupHostTracker extends ChangeNotifier {
+  int _activeCount = 0;
+
+  bool get isActive => _activeCount > 0;
+
+  void enter() {
+    _activeCount++;
+    if (_activeCount == 1) _notifySafe();
+  }
+
+  void exit() {
+    if (_activeCount == 0) return;
+    _activeCount--;
+    if (_activeCount == 0) _notifySafe();
+  }
+
+  void _notifySafe() {
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.idle ||
+        phase == SchedulerPhase.postFrameCallbacks) {
+      notifyListeners();
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => notifyListeners());
+    }
+  }
+}
+
+final _embyViewPhoneStartupHostTracker = _EmbyViewPhoneStartupHostTracker();
+
+/// Notifies listeners when an EmbyView phone startup/splash host mounts or unmounts.
+Listenable get embyViewPhoneStartupHostListenable =>
+    _embyViewPhoneStartupHostTracker;
+
+/// Whether any EmbyView phone startup/splash host is currently mounted.
+bool get isEmbyViewPhoneStartupHostActive =>
+    _embyViewPhoneStartupHostTracker.isActive;
+
+/// Whether the outer app shell should suppress upstream Moonfin banners
+/// (such as [OfflineBanner] and [AppUpdateBanner]).
+///
+/// Matches [isEmbyViewAppMode] on all platforms, and additionally suppresses
+/// upstream banners on EmbyView phone during the cold-start phase (startup
+/// route `/` or while [EmbyViewPhoneStartupHost] / [EmbyViewSplashHost] is
+/// mounted).
+bool shouldSuppressLegacyBannersForEmbyView({
+  required String path,
+  required bool isMacOS,
+  bool isWindows = false,
+  bool isEmbyTV = false,
+  bool isEmbyPhone = false,
+  bool? phoneStartupHostActive,
+  bool? embyServersOnly,
+  ServerType? activeServerType,
+}) {
+  if (isEmbyViewAppMode(
+    path: path,
+    isMacOS: isMacOS,
+    isWindows: isWindows,
+    isEmbyTV: isEmbyTV,
+    isEmbyPhone: isEmbyPhone,
+    embyServersOnly: embyServersOnly,
+    activeServerType: activeServerType,
+  )) {
+    return true;
+  }
+  if (isEmbyPhone) {
+    if (path.isEmpty || path == '/' || path == '/startup') {
+      return true;
+    }
+    if (phoneStartupHostActive ?? isEmbyViewPhoneStartupHostActive) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// The caller supplies verified platform, server and authentication state.
 String? embyViewRouteRedirect({
   required String path,
@@ -3130,6 +3208,7 @@ class EmbyViewSplashHost extends StatefulWidget {
 
 class _EmbyViewSplashHostState extends State<EmbyViewSplashHost> {
   MachinePreferences? _ownedPrefs;
+  bool _trackedPhoneStartup = false;
 
   EmbyViewPreferences? get _effectivePrefs =>
       widget.preferences ?? installedEmbyViewEntry?.services.preferences ?? _ownedPrefs;
@@ -3138,6 +3217,11 @@ class _EmbyViewSplashHostState extends State<EmbyViewSplashHost> {
   void initState() {
     super.initState();
     EvDiagnosticsLog.instance.record('app', 'splash_init');
+    if (isEmbyViewPhone) {
+      _trackedPhoneStartup = true;
+      _embyViewPhoneStartupHostTracker.enter();
+      PhoneLaunchSplashOverlay.markStartupHandoff();
+    }
     if (_effectivePrefs == null) {
       unawaited(_openPrefs());
     }
@@ -3156,6 +3240,10 @@ class _EmbyViewSplashHostState extends State<EmbyViewSplashHost> {
 
   @override
   void dispose() {
+    if (_trackedPhoneStartup) {
+      _trackedPhoneStartup = false;
+      _embyViewPhoneStartupHostTracker.exit();
+    }
     final owned = _ownedPrefs;
     if (owned != null) unawaited(owned.close());
     super.dispose();
@@ -3167,6 +3255,28 @@ class _EmbyViewSplashHostState extends State<EmbyViewSplashHost> {
       return EvGalleryHost(config: EvGalleryLaunchConfig.fromEnvironment());
     }
     final prefs = _effectivePrefs;
+    if (isEmbyViewPhone) {
+      return EvScaleScope(
+        sizeClass: EvSizeClass.phone,
+        child: EvThemeScope(
+          preferences: prefs,
+          sizeClass: EvSizeClass.phone,
+          themeMode: prefs == null ? ThemeMode.cinema : null,
+          child: const Stack(
+            fit: StackFit.expand,
+            children: [
+              PhoneHomePage(
+                state: PhoneHomeState(loading: true, downloadBadge: 0),
+              ),
+              PhoneLaunchSplashOverlay(
+                visible: true,
+                maxVisibleDuration: Duration(milliseconds: 1500),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return EvThemeScope(
       preferences: prefs,
       host: installedEmbyViewEntry?.services.host,
@@ -3188,6 +3298,92 @@ class _EmbyViewSplashHostState extends State<EmbyViewSplashHost> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Covers upstream [StartupScreen] on EmbyView phone launches with the native
+/// [PhoneLaunchSplashOverlay] so the upstream Moonfin logo never appears while
+/// session restoration runs underneath.
+class EmbyViewPhoneStartupHost extends StatefulWidget {
+  const EmbyViewPhoneStartupHost({
+    super.key,
+    required this.child,
+  });
+
+  final Widget child;
+
+  @override
+  State<EmbyViewPhoneStartupHost> createState() =>
+      _EmbyViewPhoneStartupHostState();
+}
+
+class _EmbyViewPhoneStartupHostState extends State<EmbyViewPhoneStartupHost> {
+  MachinePreferences? _ownedPrefs;
+
+  EmbyViewPreferences? get _effectivePrefs =>
+      installedEmbyViewEntry?.services.preferences ?? _ownedPrefs;
+
+  @override
+  void initState() {
+    super.initState();
+    _embyViewPhoneStartupHostTracker.enter();
+    PhoneLaunchSplashOverlay.markStartupHandoff();
+    if (_effectivePrefs == null) {
+      unawaited(_openPrefs());
+    }
+  }
+
+  Future<void> _openPrefs() async {
+    try {
+      final prefs = await MachinePreferences.open();
+      if (!mounted) {
+        await prefs.close();
+        return;
+      }
+      setState(() => _ownedPrefs = prefs);
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _embyViewPhoneStartupHostTracker.exit();
+    final owned = _ownedPrefs;
+    if (owned != null) unawaited(owned.close());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final prefs = _effectivePrefs;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // Keep upstream StartupScreen mounted offstage so its session restore
+        // & redirect logic runs, while never exposing the upstream Moonfin logo
+        // or spinner if the 1.5s splash cap expires first.
+        Offstage(offstage: true, child: widget.child),
+        EvScaleScope(
+          sizeClass: EvSizeClass.phone,
+          child: EvThemeScope(
+            preferences: prefs,
+            sizeClass: EvSizeClass.phone,
+            themeMode: prefs == null ? ThemeMode.cinema : null,
+            child: const Stack(
+              fit: StackFit.expand,
+              children: [
+                PhoneHomePage(
+                  state: PhoneHomeState(loading: true, downloadBadge: 0),
+                ),
+                PhoneLaunchSplashOverlay(
+                  visible: true,
+                  maxVisibleDuration: Duration(milliseconds: 1500),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

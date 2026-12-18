@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import '../../../contracts/media.dart';
 import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
+import '../../theme/ev_motion.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
 import '../kit/phone_motion.dart';
@@ -38,6 +40,7 @@ class PhoneHomeHero {
     this.resumeLine = '',
     this.progress = 0,
     this.backdrop,
+    this.fallbackThumb,
     this.logo,
     this.isFavorite = false,
     this.showDownload = true,
@@ -54,6 +57,7 @@ class PhoneHomeHero {
   final String resumeLine;
   final double progress;
   final ImageProvider<Object>? backdrop;
+  final ImageProvider<Object>? fallbackThumb;
   final ImageProvider<Object>? logo;
   final bool isFavorite;
   final bool showDownload;
@@ -114,11 +118,14 @@ class PhoneHomeState {
     this.zones = const [],
     this.selectedZoneId,
     this.hero,
+    this.heroes = const [],
+    this.selectedHeroIndex = 0,
     this.continueWatchingTitle = '继续观看',
     this.continueWatching = const [],
     this.shelves = const [],
     this.downloadBadge = 0,
     this.toastMessage,
+    this.toastActionLabel,
   });
 
   final bool loading;
@@ -131,14 +138,38 @@ class PhoneHomeState {
   final List<PhoneHomeZoneChip> zones;
   final String? selectedZoneId;
   final PhoneHomeHero? hero;
+  final List<PhoneHomeHero> heroes;
+  final int selectedHeroIndex;
   final String continueWatchingTitle;
   final List<PhoneHomeResumeItem> continueWatching;
   final List<PhoneHomeShelf> shelves;
   final int downloadBadge;
   final String? toastMessage;
+  final String? toastActionLabel;
+
+  /// Effective ordered hero list (falls back to `[hero]` when [heroes] is empty).
+  List<PhoneHomeHero> get effectiveHeroes =>
+      heroes.isNotEmpty ? heroes : (hero != null ? [hero!] : const []);
 
   bool get showingError => errorTitle != null;
 }
+
+/// Hero action triggered from a specific visible hero slide.
+enum PhoneHeroActionKind {
+  play,
+  restart,
+  info,
+  toggleFavorite,
+  startDownload,
+  downloadingTap,
+  confirmDeleteDownload,
+}
+
+typedef PhoneHeroActionCallback = void Function(
+  PhoneHomeHero hero,
+  PhoneHeroActionKind action, {
+  bool? favoriteValue,
+});
 
 /// Phone home & zone browse page (pure presentation).
 class PhoneHomePage extends StatelessWidget {
@@ -158,6 +189,8 @@ class PhoneHomePage extends StatelessWidget {
     this.onStartHeroDownload,
     this.onHeroDownloadingTap,
     this.onConfirmDeleteHeroDownload,
+    this.onHeroAction,
+    this.onSelectHeroIndex,
     this.onTapContinueAll,
     this.onTapResumeItem,
     this.onTapShelf,
@@ -165,6 +198,8 @@ class PhoneHomePage extends StatelessWidget {
     this.onRetry,
     this.onOpenDownloads,
     this.onSwitchUser,
+    this.onToastAction,
+    this.heroPrecacheTimeout = const Duration(milliseconds: 300),
   });
 
   final PhoneHomeState state;
@@ -181,6 +216,8 @@ class PhoneHomePage extends StatelessWidget {
   final VoidCallback? onStartHeroDownload;
   final VoidCallback? onHeroDownloadingTap;
   final VoidCallback? onConfirmDeleteHeroDownload;
+  final PhoneHeroActionCallback? onHeroAction;
+  final ValueChanged<int>? onSelectHeroIndex;
   final VoidCallback? onTapContinueAll;
   final ValueChanged<MediaCard>? onTapResumeItem;
   final ValueChanged<String>? onTapShelf;
@@ -188,6 +225,8 @@ class PhoneHomePage extends StatelessWidget {
   final VoidCallback? onRetry;
   final VoidCallback? onOpenDownloads;
   final VoidCallback? onSwitchUser;
+  final VoidCallback? onToastAction;
+  final Duration heroPrecacheTimeout;
 
   @override
   Widget build(BuildContext context) {
@@ -216,10 +255,13 @@ class PhoneHomePage extends StatelessWidget {
         onStartHeroDownload: onStartHeroDownload,
         onHeroDownloadingTap: onHeroDownloadingTap,
         onConfirmDeleteHeroDownload: onConfirmDeleteHeroDownload,
+        onHeroAction: onHeroAction,
+        onSelectHeroIndex: onSelectHeroIndex,
         onTapContinueAll: onTapContinueAll,
         onTapResumeItem: onTapResumeItem,
         onTapShelf: onTapShelf,
         onTapCard: onTapCard,
+        heroPrecacheTimeout: heroPrecacheTimeout,
       );
     }
 
@@ -242,18 +284,14 @@ class PhoneHomePage extends StatelessWidget {
               right: 20,
               bottom: PhoneMetrics.tabBarClearance,
               child: Center(
-                child: PhoneGlass(
-                  borderRadius: 20,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
-                  ),
-                  child: Builder(
-                    builder: (ctx) => Text(
-                      state.toastMessage!,
-                      style: PhoneText.body(EvTheme.of(ctx), size: 15),
-                    ),
-                  ),
+                child: PhoneNoticePill(
+                  message: state.toastMessage!,
+                  tone: state.toastActionLabel != null
+                      ? PhoneNoticeTone.success
+                      : PhoneNoticeTone.info,
+                  icon: state.toastActionLabel != null ? EvIcons.download : null,
+                  actionLabel: state.toastActionLabel,
+                  onAction: onToastAction,
                 ),
               ),
             )
@@ -274,10 +312,13 @@ class _HomeContentBody extends StatefulWidget {
     this.onStartHeroDownload,
     this.onHeroDownloadingTap,
     this.onConfirmDeleteHeroDownload,
+    this.onHeroAction,
+    this.onSelectHeroIndex,
     this.onTapContinueAll,
     this.onTapResumeItem,
     this.onTapShelf,
     this.onTapCard,
+    this.heroPrecacheTimeout = const Duration(milliseconds: 300),
   });
 
   final PhoneHomeState state;
@@ -289,10 +330,13 @@ class _HomeContentBody extends StatefulWidget {
   final VoidCallback? onStartHeroDownload;
   final VoidCallback? onHeroDownloadingTap;
   final VoidCallback? onConfirmDeleteHeroDownload;
+  final PhoneHeroActionCallback? onHeroAction;
+  final ValueChanged<int>? onSelectHeroIndex;
   final VoidCallback? onTapContinueAll;
   final ValueChanged<MediaCard>? onTapResumeItem;
   final ValueChanged<String>? onTapShelf;
   final ValueChanged<MediaCard>? onTapCard;
+  final Duration heroPrecacheTimeout;
 
   @override
   State<_HomeContentBody> createState() => _HomeContentBodyState();
@@ -300,31 +344,359 @@ class _HomeContentBody extends StatefulWidget {
 
 class _HomeContentBodyState extends State<_HomeContentBody> {
   late final ScrollController _scrollController;
+  late PageController _heroPageController;
   late final ValueNotifier<double> _scrollOffsetNotifier;
   bool _overHeroBackdrop = true;
+  int _localHeroIndex = 0;
+  int _heroSwapDirection = 1;
+  int _swapToken = 0;
+  bool _programmaticJump = false;
 
   @override
   void initState() {
     super.initState();
+    _localHeroIndex = widget.state.selectedHeroIndex;
     _scrollOffsetNotifier = ValueNotifier<double>(widget.initialScrollOffset);
     _overHeroBackdrop = widget.initialScrollOffset < 56.0;
     _scrollController = ScrollController(
       initialScrollOffset: widget.initialScrollOffset,
     );
+    _heroPageController = PageController(initialPage: _localHeroIndex);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _prefetchAdjacentHeroes(_localHeroIndex);
+    });
+  }
+
+  void _prefetchAdjacentHeroes(int centerIdx) {
+    final heroes = widget.state.effectiveHeroes;
+    if (heroes.isEmpty || !mounted) return;
+    for (final offset in const [-1, 1]) {
+      final idx = centerIdx + offset;
+      if (idx >= 0 && idx < heroes.length) {
+        final img = heroes[idx].backdrop;
+        if (img != null) {
+          unawaited(precacheImage(img, context).catchError((Object _) {}));
+        }
+      }
+    }
+  }
+
+  void _recreatePageController(int initialPage) {
+    final old = _heroPageController;
+    _heroPageController = PageController(initialPage: initialPage);
+    old.dispose();
+  }
+
+  void _syncPageControllerToLocalHero() {
+    final heroes = widget.state.effectiveHeroes;
+    if (heroes.length <= 1) return;
+    final target = _localHeroIndex.clamp(0, heroes.length - 1);
+    if (_heroPageController.hasClients) {
+      final currentPage = _heroPageController.page?.round() ?? 0;
+      if (currentPage != target) {
+        _programmaticJump = true;
+        _heroPageController.jumpToPage(target);
+        _programmaticJump = false;
+      }
+    } else {
+      _recreatePageController(target);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_heroPageController.hasClients) return;
+        final currentHeroes = widget.state.effectiveHeroes;
+        if (currentHeroes.length <= 1) return;
+        final clamped = _localHeroIndex.clamp(0, currentHeroes.length - 1);
+        final currentPage = _heroPageController.page?.round() ?? 0;
+        if (currentPage != clamped) {
+          _programmaticJump = true;
+          _heroPageController.jumpToPage(clamped);
+          _programmaticJump = false;
+        }
+      });
+    }
+  }
+
+  void _commitHeroSwitch(int nextIdx) {
+    if (!mounted) return;
+    final heroes = widget.state.effectiveHeroes;
+    if (heroes.isEmpty) return;
+    final clamped = nextIdx.clamp(0, heroes.length - 1);
+    final prevIdx = _localHeroIndex;
+    setState(() {
+      _heroSwapDirection = clamped >= prevIdx ? 1 : -1;
+      _localHeroIndex = clamped;
+    });
+    if (_heroPageController.hasClients) {
+      final currentPage = _heroPageController.page?.round() ?? 0;
+      if (currentPage != clamped) {
+        final dur = PhoneMotion.resolve(context, EvDurations.normal);
+        // Jump directly when skipping > 1 page so PageView never fires
+        // intermediate onPageChanged callbacks; PhonePosterBackdrop performs
+        // a single clean horizontal slide from prevIdx to clamped.
+        if (dur == Duration.zero || (clamped - currentPage).abs() > 1) {
+          _programmaticJump = true;
+          _heroPageController.jumpToPage(clamped);
+          _programmaticJump = false;
+        } else {
+          unawaited(
+            _heroPageController.animateToPage(
+              clamped,
+              duration: dur,
+              curve: EvCurves.out,
+            ),
+          );
+        }
+      }
+    } else if (heroes.length > 1) {
+      _syncPageControllerToLocalHero();
+    }
+    if (_scrollController.hasClients && _scrollController.offset > 4.0) {
+      final dur = PhoneMotion.resolve(context, EvDurations.normal);
+      if (dur == Duration.zero) {
+        _scrollController.jumpTo(0);
+      } else {
+        unawaited(
+          _scrollController.animateTo(0, duration: dur, curve: EvCurves.out),
+        );
+      }
+    }
+    _prefetchAdjacentHeroes(clamped);
+  }
+
+  @override
+  void didUpdateWidget(_HomeContentBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final heroes = widget.state.effectiveHeroes;
+    final oldHeroes = oldWidget.state.effectiveHeroes;
+    final nextIdx = heroes.isEmpty
+        ? 0
+        : widget.state.selectedHeroIndex.clamp(0, heroes.length - 1);
+    if (nextIdx != _localHeroIndex) {
+      final token = ++_swapToken;
+      final oldHero = (_localHeroIndex >= 0 && _localHeroIndex < oldHeroes.length)
+          ? oldHeroes[_localHeroIndex]
+          : null;
+      final nextHero = heroes.isNotEmpty ? heroes[nextIdx] : null;
+      final sameIdentity =
+          oldHero != null &&
+          nextHero != null &&
+          (oldHero.card.seriesId ?? oldHero.card.id) ==
+              (nextHero.card.seriesId ?? nextHero.card.id);
+      if (sameIdentity) {
+        _localHeroIndex = nextIdx;
+        _syncPageControllerToLocalHero();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _prefetchAdjacentHeroes(_localHeroIndex);
+        });
+        return;
+      }
+      final targetBackdrop = nextHero?.backdrop;
+      if (targetBackdrop != null && widget.heroPrecacheTimeout > Duration.zero) {
+        unawaited(
+          precacheImage(targetBackdrop, context)
+              .timeout(widget.heroPrecacheTimeout)
+              .catchError((Object _) {})
+              .whenComplete(() {
+                if (!mounted || token != _swapToken) return;
+                final currentHeroes = widget.state.effectiveHeroes;
+                final currentSelected = currentHeroes.isEmpty
+                    ? 0
+                    : widget.state.selectedHeroIndex
+                        .clamp(0, currentHeroes.length - 1);
+                if (currentSelected == nextIdx) {
+                  _commitHeroSwitch(nextIdx);
+                }
+              }),
+        );
+      } else {
+        _commitHeroSwitch(nextIdx);
+      }
+    } else {
+      // Cancel any in-flight precache swap when selection returns to the
+      // currently displayed hero (e.g. A -> B -> A before B finishes loading).
+      ++_swapToken;
+      if (oldHeroes.length <= 1 && heroes.length > 1) {
+        _syncPageControllerToLocalHero();
+      }
+      if (oldHeroes.length != heroes.length) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _prefetchAdjacentHeroes(_localHeroIndex);
+        });
+      }
+    }
   }
 
   @override
   void dispose() {
     _scrollController.dispose();
+    _heroPageController.dispose();
     _scrollOffsetNotifier.dispose();
     super.dispose();
+  }
+
+  Widget _buildHeroSlide(
+    EvTheme theme,
+    PhoneHomeHero hero, {
+    required double heroMinHeight,
+    required double topBarClearance,
+    required bool isActive,
+  }) {
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: heroMinHeight),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          PhoneMetrics.pagePadding,
+          topBarClearance,
+          PhoneMetrics.pagePadding,
+          16,
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            PhoneStaggeredEntrance(
+              index: 0,
+              child: GestureDetector(
+                key: isActive ? const Key('ev_phone_hero_title') : null,
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onHeroAction != null
+                    ? () => widget.onHeroAction!(hero, PhoneHeroActionKind.info)
+                    : widget.onTapHero,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: 260,
+                    maxHeight: 74,
+                  ),
+                  child: hero.logo != null
+                      ? Image(
+                          image: hero.logo!,
+                          height: 68,
+                          fit: BoxFit.contain,
+                          alignment: Alignment.bottomLeft,
+                          errorBuilder: (_, _, _) => Text(
+                            hero.displayTitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: PhoneText.title(theme, size: 30),
+                          ),
+                        )
+                      : Text(
+                          hero.displayTitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: PhoneText.title(theme, size: 30),
+                        ),
+                ),
+              ),
+            ),
+            if (hero.score != null || hero.metaItems.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              PhoneStaggeredEntrance(
+                index: 1,
+                child: _HeroMetaRow(
+                  score: hero.score,
+                  items: hero.metaItems,
+                ),
+              ),
+            ],
+            if (hero.overview.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              PhoneStaggeredEntrance(
+                index: 2,
+                child: Text(
+                  hero.overview,
+                  key: isActive ? const Key('ev_phone_hero_overview') : null,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: PhoneText.body(
+                    theme,
+                    size: 15,
+                    color: PhoneColors.subtle(theme),
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ],
+            if (hero.resumeLine.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              PhoneStaggeredEntrance(
+                index: 2,
+                child: Text(
+                  hero.resumeLine,
+                  key: isActive ? const Key('ev_phone_hero_resume_line') : null,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: PhoneText.body(
+                    theme,
+                    size: 15,
+                    weight: FontWeight.w600,
+                    color: theme.ink,
+                    tabular: true,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            PhoneStaggeredEntrance(
+              index: 3,
+              child: EvMediaActions(
+                key: isActive ? const Key('ev_phone_hero_actions') : null,
+                progress: hero.progress,
+                onPlay: widget.onHeroAction != null
+                    ? () => widget.onHeroAction!(hero, PhoneHeroActionKind.play)
+                    : widget.onPlayHero,
+                onRestart: widget.onHeroAction != null
+                    ? () => widget.onHeroAction!(hero, PhoneHeroActionKind.restart)
+                    : widget.onRestartHero,
+                onInfo: widget.onHeroAction != null
+                    ? () => widget.onHeroAction!(hero, PhoneHeroActionKind.info)
+                    : widget.onTapHero,
+                isFavorite: hero.isFavorite,
+                onToggleFavorite: widget.onHeroAction != null
+                    ? (next) => widget.onHeroAction!(
+                          hero,
+                          PhoneHeroActionKind.toggleFavorite,
+                          favoriteValue: next,
+                        )
+                    : widget.onToggleHeroFavorite,
+                showDownload: hero.showDownload,
+                downloadPhase: hero.downloadPhase,
+                downloadProgress: hero.downloadProgress,
+                onStartDownload: widget.onHeroAction != null
+                    ? () => widget.onHeroAction!(
+                          hero,
+                          PhoneHeroActionKind.startDownload,
+                        )
+                    : widget.onStartHeroDownload,
+                onDownloadingTap: widget.onHeroAction != null
+                    ? () => widget.onHeroAction!(
+                          hero,
+                          PhoneHeroActionKind.downloadingTap,
+                        )
+                    : widget.onHeroDownloadingTap,
+                onConfirmDeleteDownload: widget.onHeroAction != null
+                    ? () => widget.onHeroAction!(
+                          hero,
+                          PhoneHeroActionKind.confirmDeleteDownload,
+                        )
+                    : widget.onConfirmDeleteHeroDownload,
+                onImage: !theme.isPaper,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
     final theme = EvTheme.of(context);
-    final hero = state.hero;
+    final heroes = state.effectiveHeroes;
+    final activeIdx = heroes.isEmpty
+        ? 0
+        : _localHeroIndex.clamp(0, heroes.length - 1);
+    final hero = heroes.isNotEmpty ? heroes[activeIdx] : state.hero;
     final screenH = MediaQuery.sizeOf(context).height;
     final topInset = MediaQuery.paddingOf(context).top;
     final topBarClearance = (topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop) + 64.0;
@@ -340,11 +712,20 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
         children: [
           PhonePosterBackdrop(
             image: hero?.backdrop,
+            fallbackImage: hero?.fallbackThumb,
             scrollOffsetListenable: _scrollOffsetNotifier,
             paperFadeStart: 0.28,
             paperFadeEnd: 0.56,
             cinemaFadeStart: 0.34,
             cinemaFadeEnd: 0.72,
+            swapDirection: _heroSwapDirection,
+            pageController: heroes.length > 1 ? _heroPageController : null,
+            pageImages: heroes.length > 1
+                ? [for (final h in heroes) h.backdrop]
+                : null,
+            pageFallbackImages: heroes.length > 1
+                ? [for (final h in heroes) h.fallbackThumb]
+                : null,
           ),
           NotificationListener<ScrollNotification>(
             onNotification: (n) {
@@ -371,125 +752,42 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (hero != null)
-                    ConstrainedBox(
-                      constraints: BoxConstraints(minHeight: heroMinHeight),
-                      child: Padding(
-                        padding: EdgeInsets.fromLTRB(
-                          PhoneMetrics.pagePadding,
-                          topBarClearance,
-                          PhoneMetrics.pagePadding,
-                          16,
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            // Hero title / logo
-                            PhoneStaggeredEntrance(
-                              index: 0,
-                              child: GestureDetector(
-                                key: const Key('ev_phone_hero_title'),
-                                behavior: HitTestBehavior.opaque,
-                                onTap: widget.onTapHero,
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 260,
-                                    maxHeight: 74,
-                                  ),
-                                  child: hero.logo != null
-                                      ? Image(
-                                          image: hero.logo!,
-                                          height: 68,
-                                          fit: BoxFit.contain,
-                                          alignment: Alignment.bottomLeft,
-                                          errorBuilder: (_, _, _) => Text(
-                                            hero.displayTitle,
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: PhoneText.title(theme, size: 30),
-                                          ),
-                                        )
-                                      : Text(
-                                          hero.displayTitle,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: PhoneText.title(theme, size: 30),
-                                        ),
-                                ),
-                              ),
-                            ),
-                            if (hero.score != null || hero.metaItems.isNotEmpty) ...[
-                              const SizedBox(height: 10),
-                              PhoneStaggeredEntrance(
-                                index: 1,
-                                child: _HeroMetaRow(
-                                  score: hero.score,
-                                  items: hero.metaItems,
-                                ),
-                              ),
-                            ],
-                            if (hero.overview.isNotEmpty) ...[
-                              const SizedBox(height: 8),
-                              PhoneStaggeredEntrance(
-                                index: 2,
-                                child: Text(
-                                  hero.overview,
-                                  key: const Key('ev_phone_hero_overview'),
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: PhoneText.body(
-                                    theme,
-                                    size: 15,
-                                    color: PhoneColors.subtle(theme),
-                                    height: 1.4,
-                                  ),
-                                ),
-                              ),
-                            ],
-                            if (hero.resumeLine.isNotEmpty) ...[
-                              const SizedBox(height: 10),
-                              PhoneStaggeredEntrance(
-                                index: 2,
-                                child: Text(
-                                  hero.resumeLine,
-                                  key: const Key('ev_phone_hero_resume_line'),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: PhoneText.body(
-                                    theme,
-                                    size: 15,
-                                    weight: FontWeight.w600,
-                                    color: theme.ink,
-                                    tabular: true,
-                                  ),
-                                ),
-                              ),
-                            ],
-                            const SizedBox(height: 12),
-                            PhoneStaggeredEntrance(
-                              index: 3,
-                              child: EvMediaActions(
-                                key: const Key('ev_phone_hero_actions'),
-                                progress: hero.progress,
-                                onPlay: widget.onPlayHero,
-                                onRestart: widget.onRestartHero,
-                                onInfo: widget.onTapHero,
-                                isFavorite: hero.isFavorite,
-                                onToggleFavorite: widget.onToggleHeroFavorite,
-                                showDownload: hero.showDownload,
-                                downloadPhase: hero.downloadPhase,
-                                downloadProgress: hero.downloadProgress,
-                                onStartDownload: widget.onStartHeroDownload,
-                                onDownloadingTap: widget.onHeroDownloadingTap,
-                                onConfirmDeleteDownload:
-                                    widget.onConfirmDeleteHeroDownload,
-                                onImage: !theme.isPaper,
-                              ),
-                            ),
-                          ],
+                  if (heroes.length > 1)
+                    SizedBox(
+                      height: heroMinHeight,
+                      child: PageView.builder(
+                        key: const Key('ev_phone_hero_pager'),
+                        controller: _heroPageController,
+                        itemCount: heroes.length,
+                        onPageChanged: (idx) {
+                          if (_programmaticJump) return;
+                          if (idx != _localHeroIndex) {
+                            _swapToken++;
+                            setState(() {
+                              _heroSwapDirection =
+                                  idx >= _localHeroIndex ? 1 : -1;
+                              _localHeroIndex = idx;
+                            });
+                            widget.onSelectHeroIndex?.call(idx);
+                            _prefetchAdjacentHeroes(idx);
+                          }
+                        },
+                        itemBuilder: (context, index) => _buildHeroSlide(
+                          theme,
+                          heroes[index],
+                          heroMinHeight: heroMinHeight,
+                          topBarClearance: topBarClearance,
+                          isActive: index == activeIdx,
                         ),
                       ),
+                    )
+                  else if (hero != null)
+                    _buildHeroSlide(
+                      theme,
+                      hero,
+                      heroMinHeight: heroMinHeight,
+                      topBarClearance: topBarClearance,
+                      isActive: true,
                     )
                   else
                     SizedBox(height: topBarClearance),

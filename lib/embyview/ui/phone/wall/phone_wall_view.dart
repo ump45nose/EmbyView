@@ -8,6 +8,7 @@ import '../../../contracts/media.dart';
 import '../../../contracts/services.dart';
 import '../../../logic/wall/wall_logic.dart';
 import '../../icons/ev_icons.dart';
+import '../kit/phone_motion.dart';
 import 'phone_wall_mapping.dart';
 import 'phone_wall_page.dart';
 
@@ -31,7 +32,9 @@ class PhoneWallView extends StatefulWidget {
     this.onBack,
     this.onSelectZone,
     this.onOpenDetail,
+    this.onOpenDetailCard,
     this.onSelectTabId,
+    this.onModalSheetOpenChanged,
   });
 
   final EmbyViewServices services;
@@ -55,7 +58,9 @@ class PhoneWallView extends StatefulWidget {
   final VoidCallback? onBack;
   final ValueChanged<ZoneTile>? onSelectZone;
   final ValueChanged<String>? onOpenDetail;
+  final ValueChanged<MediaCard>? onOpenDetailCard;
   final ValueChanged<String>? onSelectTabId;
+  final ValueChanged<bool>? onModalSheetOpenChanged;
 
   @override
   State<PhoneWallView> createState() => _PhoneWallViewState();
@@ -70,8 +75,32 @@ class _PhoneWallViewState extends State<PhoneWallView> {
   bool _sortSheetOpen = false;
   bool _filterSheetOpen = false;
   bool _zoneSheetOpen = false;
+  bool _lastReportedSheetOpen = false;
   bool _forcedError = false;
   WallQuery? _draftQuery;
+  bool _reportedRouteReady = false;
+
+  bool get _canShowSheets => !_forcedError && _logic.state.info != null;
+
+  void _syncSheetOpen(bool open, {bool postFrame = false}) {
+    if (open == _lastReportedSheetOpen) return;
+    _lastReportedSheetOpen = open;
+    if (postFrame) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onModalSheetOpenChanged?.call(open);
+      });
+    } else {
+      widget.onModalSheetOpenChanged?.call(open);
+    }
+  }
+
+  void _reportRouteReadyIfNeeded() {
+    if (_reportedRouteReady) return;
+    _reportedRouteReady = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) PhoneRouteReadyScope.markReady(context);
+    });
+  }
 
   @override
   void initState() {
@@ -104,8 +133,10 @@ class _PhoneWallViewState extends State<PhoneWallView> {
       _sortSheetOpen = widget.initialSheet == 'sort';
       _filterSheetOpen = widget.initialSheet == 'filter';
       _zoneSheetOpen = false;
+      _syncSheetOpen(false, postFrame: true);
       _forcedError = widget.forceError;
       _draftQuery = null;
+      _reportedRouteReady = false;
       if (_scrollController.hasClients) {
         _scrollController.jumpTo(0);
       }
@@ -115,6 +146,13 @@ class _PhoneWallViewState extends State<PhoneWallView> {
 
   @override
   void dispose() {
+    if (_lastReportedSheetOpen) {
+      _lastReportedSheetOpen = false;
+      final cb = widget.onModalSheetOpenChanged;
+      if (cb != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => cb(false));
+      }
+    }
     _scrollController.dispose();
     _logic.dispose();
     super.dispose();
@@ -233,6 +271,7 @@ class _PhoneWallViewState extends State<PhoneWallView> {
   }
 
   void _openSortSheet() {
+    if (!_canShowSheets) return;
     setState(() {
       _zoneSheetOpen = false;
       _filterSheetOpen = false;
@@ -241,6 +280,7 @@ class _PhoneWallViewState extends State<PhoneWallView> {
   }
 
   void _openFilterSheet() {
+    if (!_canShowSheets) return;
     setState(() {
       _zoneSheetOpen = false;
       _sortSheetOpen = false;
@@ -314,22 +354,42 @@ class _PhoneWallViewState extends State<PhoneWallView> {
           selectedZoneId: widget.selectedZoneId,
           devicePixelRatio: dpr,
         );
+        final effectiveSheetOpen =
+            pageState.sortSheet != null ||
+            pageState.filterSheet != null ||
+            pageState.zoneSheetOptions != null;
+        _syncSheetOpen(effectiveSheetOpen, postFrame: true);
+        if (!pageState.loading &&
+            (pageState.showingError ||
+                pageState.showingEmpty ||
+                s.pages.isNotEmpty)) {
+          _reportRouteReadyIfNeeded();
+        }
         return PhoneWallPage(
           state: pageState,
           scrollController: _scrollController,
           onBack: widget.onBack,
           onTapTitle: widget.canSwitchZone && widget.availableZones.length > 1
-              ? () => setState(() {
+              ? () {
+                  if (!_canShowSheets) return;
+                  setState(() {
                     _sortSheetOpen = false;
                     _filterSheetOpen = false;
                     _zoneSheetOpen = true;
-                  })
+                  });
+                }
               : null,
           onOpenSort: _openSortSheet,
           onOpenFilter: _openFilterSheet,
           onSelectChip: _onSelectChip,
           onSelectLetter: _jumpToLetter,
-          onTapItem: (card) => widget.onOpenDetail?.call(card.seriesId ?? card.id),
+          onTapItem: (card) {
+            if (widget.onOpenDetailCard != null) {
+              widget.onOpenDetailCard!(card);
+            } else {
+              widget.onOpenDetail?.call(card.seriesId ?? card.id);
+            }
+          },
           onRetryIndex: (idx) => unawaited(_logic.retryPage(idx ~/ _logic.pageSize)),
           onVisibleRangeChanged: _onVisibleRangeChanged,
           onClearFilters: _resetFilters,

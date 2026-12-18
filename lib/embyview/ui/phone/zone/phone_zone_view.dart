@@ -14,6 +14,7 @@ import '../../detail/ev_version_picker.dart';
 import '../../icons/ev_icons.dart';
 import '../home/phone_home_mapping.dart';
 import '../home/phone_home_page.dart';
+import '../kit/phone_motion.dart';
 import '../kit/phone_widgets.dart';
 
 PhoneHeroDownloadInfo _zoneDownloadInfo(PhoneDownloadedEntry? record) {
@@ -47,6 +48,7 @@ class PhoneZoneView extends StatefulWidget {
     this.downloadsLogic,
     this.onOpenWallQuery,
     this.onOpenDetail,
+    this.onOpenDetailCard,
     this.onOpenCollection,
     this.onPlayTarget,
     this.onOpenSettings,
@@ -61,6 +63,7 @@ class PhoneZoneView extends StatefulWidget {
   final void Function(WallQuery query, String title, String iconKey, String unit)?
       onOpenWallQuery;
   final ValueChanged<String>? onOpenDetail;
+  final ValueChanged<MediaCard>? onOpenDetailCard;
   final ValueChanged<String>? onOpenCollection;
   final Future<void> Function(PlayTarget target, {CardArtwork? art})?
       onPlayTarget;
@@ -76,8 +79,20 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
   final _versions = EvVersionPicker();
   late ZoneLogic _logic;
   final Map<String, bool> _favoriteOverrides = {};
+  String? _selectedHeroId;
   String? _toast;
+  String? _toastActionLabel;
+  VoidCallback? _toastAction;
   Timer? _toastTimer;
+  bool _reportedRouteReady = false;
+
+  void _reportRouteReadyIfNeeded() {
+    if (_reportedRouteReady) return;
+    _reportedRouteReady = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) PhoneRouteReadyScope.markReady(context);
+    });
+  }
 
   DownloadsLogic? get _downloads =>
       widget.downloadsLogic ?? DownloadsLogic.current;
@@ -100,6 +115,8 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
         oldWidget.zoneId != widget.zoneId) {
       _logic.dispose();
       _favoriteOverrides.clear();
+      _selectedHeroId = null;
+      _reportedRouteReady = false;
       _initLogic();
     }
   }
@@ -111,12 +128,26 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
     super.dispose();
   }
 
-  void _showToast(String msg) {
+  void _showToast(
+    String msg, {
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
     if (!mounted) return;
     _toastTimer?.cancel();
-    setState(() => _toast = msg);
+    setState(() {
+      _toast = msg;
+      _toastActionLabel = actionLabel;
+      _toastAction = onAction;
+    });
     _toastTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted) setState(() => _toast = null);
+      if (mounted) {
+        setState(() {
+          _toast = null;
+          _toastActionLabel = null;
+          _toastAction = null;
+        });
+      }
     });
   }
 
@@ -139,7 +170,11 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
 
   void _openHeroDetail(PhoneHomeHero? hero) {
     if (hero == null) return;
-    widget.onOpenDetail?.call(hero.card.seriesId ?? hero.card.id);
+    if (widget.onOpenDetailCard != null) {
+      widget.onOpenDetailCard!(hero.card);
+    } else {
+      widget.onOpenDetail?.call(hero.card.seriesId ?? hero.card.id);
+    }
   }
 
   Future<void> _toggleHeroFavorite(PhoneHomeHero? hero, bool next) async {
@@ -166,7 +201,24 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
     final selected = await _versions.choose(context, widget.services, target, download: true);
     if (!mounted || selected == null) return;
     final msg = await downloads.download(selected);
-    _showToast(msg);
+    final isAdded = msg.contains('已加入下载');
+    _showToast(
+      msg,
+      actionLabel: isAdded && widget.onOpenDownloads != null ? '去查看' : null,
+      onAction: isAdded && widget.onOpenDownloads != null
+          ? () {
+              _toastTimer?.cancel();
+              if (mounted) {
+                setState(() {
+                  _toast = null;
+                  _toastActionLabel = null;
+                  _toastAction = null;
+                });
+              }
+              widget.onOpenDownloads?.call();
+            }
+          : null,
+    );
   }
 
   Future<void> _deleteHeroDownload(PhoneHomeHero? hero) async {
@@ -240,6 +292,7 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
       downloadStatusFor: _downloads == null
           ? null
           : (id) => _zoneDownloadInfo(_downloads!.statusFor(id)),
+      selectedHeroId: _selectedHeroId,
     );
 
     final continueItems = [
@@ -293,12 +346,15 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
 
     return PhoneHomeState(
       hero: selection.hero,
+      heroes: selection.heroes,
+      selectedHeroIndex: selection.selectedIndex,
       continueWatchingTitle: zone.zone.iconKey == 'nav_anime' ? '继续追番' : '继续观看',
       continueWatching: continueItems,
       shelves: shelves,
       profileId: profileId,
       downloadBadge: 0,
       toastMessage: _toast,
+      toastActionLabel: _toastActionLabel,
     );
   }
 
@@ -307,6 +363,29 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
       return 0;
     }
     return (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0);
+  }
+
+  void _handleHeroAction(
+    PhoneHomeHero hero,
+    PhoneHeroActionKind action, {
+    bool? favoriteValue,
+  }) {
+    switch (action) {
+      case PhoneHeroActionKind.play:
+        _playHero(hero);
+      case PhoneHeroActionKind.restart:
+        _playHero(hero, restart: true);
+      case PhoneHeroActionKind.info:
+        _openHeroDetail(hero);
+      case PhoneHeroActionKind.toggleFavorite:
+        unawaited(_toggleHeroFavorite(hero, favoriteValue ?? !hero.isFavorite));
+      case PhoneHeroActionKind.startDownload:
+        unawaited(_startHeroDownload(hero));
+      case PhoneHeroActionKind.downloadingTap:
+        widget.onOpenDownloads?.call();
+      case PhoneHeroActionKind.confirmDeleteDownload:
+        unawaited(_deleteHeroDownload(hero));
+    }
   }
 
   @override
@@ -321,28 +400,45 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
       builder: (context, _) {
         final s = _logic.state;
         final pageState = _mapZoneState(s, dpr);
-        final hero = pageState.hero;
+        if (!pageState.loading) {
+          _reportRouteReadyIfNeeded();
+        }
         return PhoneHomePage(
           key: Key('ev_phone_zone_page_${widget.zoneId}'),
           state: pageState,
           activeTabId: widget.zoneId,
           showTopBar: true,
           initialScrollOffset: widget.initialScrollOffset,
-          onPlayHero: () => _playHero(hero),
-          onRestartHero: () => _playHero(hero, restart: true),
-          onTapHero: () => _openHeroDetail(hero),
-          onToggleHeroFavorite: (next) =>
-              unawaited(_toggleHeroFavorite(hero, next)),
-          onStartHeroDownload: () => unawaited(_startHeroDownload(hero)),
-          onHeroDownloadingTap: widget.onOpenDownloads,
-          onConfirmDeleteHeroDownload: () =>
-              unawaited(_deleteHeroDownload(hero)),
-          onTapResumeItem: (card) =>
-              widget.onOpenDetail?.call(card.seriesId ?? card.id),
+          onHeroAction: _handleHeroAction,
+          onSelectHeroIndex: (idx) {
+            if (idx >= 0 && idx < pageState.heroes.length && mounted) {
+              final nextId = phoneHeroIdentity(pageState.heroes[idx].card);
+              if (nextId != _selectedHeroId) {
+                setState(() => _selectedHeroId = nextId);
+              }
+            }
+          },
+          onTapResumeItem: (card) {
+            final targetKey = phoneHeroIdentity(card);
+            final idx = pageState.heroes.indexWhere(
+              (h) =>
+                  h.card.id == card.id ||
+                  phoneHeroIdentity(h.card) == targetKey,
+            );
+            if (idx >= 0 && mounted) {
+              final nextId = phoneHeroIdentity(pageState.heroes[idx].card);
+              if (nextId != _selectedHeroId) {
+                setState(() => _selectedHeroId = nextId);
+              }
+            }
+          },
+          onToastAction: _toastAction,
           onTapShelf: (id) => _openShelf(s, id),
           onTapCard: (card) {
             if (card.kind == MediaKind.collection) {
               widget.onOpenCollection?.call(card.id);
+            } else if (widget.onOpenDetailCard != null) {
+              widget.onOpenDetailCard!(card);
             } else {
               widget.onOpenDetail?.call(card.seriesId ?? card.id);
             }
