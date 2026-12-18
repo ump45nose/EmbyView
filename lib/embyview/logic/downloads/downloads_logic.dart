@@ -662,24 +662,10 @@ class DownloadsLogic extends ChangeNotifier
     ...completed.expand((g) => g.entries),
   ].where((e) => e.itemId == itemId).firstOrNull;
 
-  Future<String> download(PlayTarget target) async {
-    final msg = await _queue(target, false);
-    if (supportsBackgroundDownloadSettings) {
-      unawaited(_markDownloadStarted());
-      unawaited(refreshBackgroundDownloadStatus());
-    }
-    return msg;
-  }
+  Future<String> download(PlayTarget target) => _queue(target, false);
 
   @override
-  Future<String> enqueueWhenWifi(PlayTarget target) async {
-    final msg = await _queue(target, true);
-    if (supportsBackgroundDownloadSettings) {
-      unawaited(_markDownloadStarted());
-      unawaited(refreshBackgroundDownloadStatus());
-    }
-    return msg;
-  }
+  Future<String> enqueueWhenWifi(PlayTarget target) => _queue(target, true);
 
   Future<String> _queue(PlayTarget target, bool forceWifi) async {
     if (_closed || _closing) return '下载账号已切换';
@@ -736,6 +722,10 @@ class DownloadsLogic extends ChangeNotifier
       epoch,
     );
     if (!accepted) return '下载作业已变更，请重试';
+    if (supportsBackgroundDownloadSettings) {
+      await _markDownloadStarted();
+      unawaited(refreshBackgroundDownloadStatus());
+    }
     await refresh();
     unawaited(_drain());
     return _waitForWifi(raw) ? '已加入下载 · 等 Wi-Fi' : '已加入下载';

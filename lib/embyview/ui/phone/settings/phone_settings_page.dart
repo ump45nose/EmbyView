@@ -21,6 +21,12 @@ enum PhoneSettingsSection {
   about,
 }
 
+/// Optional target row inside a settings subpage to scroll into view after
+/// layout completes (e.g. jumping from the Downloads page battery guide banner).
+enum PhoneSettingsFocusTarget {
+  backgroundDownload,
+}
+
 /// Immutable state for [PhoneSettingsPage] and its section subpages.
 @immutable
 class PhoneSettingsState {
@@ -624,7 +630,7 @@ class PhonePlaybackSettingsPage extends StatelessWidget {
 
 /// Downloads section subpage (`设置 → 下载`).
 /// Matches `settings:dl`: 空间上限 (20/40/80 GB/不限), 看完自动删除, 只用 Wi-Fi 下载, 移动网络播放 (先问/直接播/不播); no save path.
-class PhoneDownloadsSettingsPage extends StatelessWidget {
+class PhoneDownloadsSettingsPage extends StatefulWidget {
   const PhoneDownloadsSettingsPage({
     super.key,
     required this.autoDeleteWatched,
@@ -635,6 +641,7 @@ class PhoneDownloadsSettingsPage extends StatelessWidget {
     this.showBackgroundDownload = false,
     this.batteryOptimizationExempt = true,
     this.notificationsEnabled = true,
+    this.focusTarget,
     this.onBack,
     this.onToggleAutoDelete,
     this.onOpenStorageLimit,
@@ -653,6 +660,7 @@ class PhoneDownloadsSettingsPage extends StatelessWidget {
   final bool showBackgroundDownload;
   final bool batteryOptimizationExempt;
   final bool notificationsEnabled;
+  final PhoneSettingsFocusTarget? focusTarget;
   final VoidCallback? onBack;
   final ValueChanged<bool>? onToggleAutoDelete;
   final VoidCallback? onOpenStorageLimit;
@@ -662,14 +670,59 @@ class PhoneDownloadsSettingsPage extends StatelessWidget {
   final VoidCallback? onOpenBatterySettings;
   final VoidCallback? onOpenNotificationSettings;
 
+  @override
+  State<PhoneDownloadsSettingsPage> createState() =>
+      _PhoneDownloadsSettingsPageState();
+}
+
+class _PhoneDownloadsSettingsPageState
+    extends State<PhoneDownloadsSettingsPage> {
+  final GlobalKey _backgroundDownloadCardKey = GlobalKey();
+  bool _scrolledToTarget = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _maybeScheduleFocusScroll();
+  }
+
+  @override
+  void didUpdateWidget(PhoneDownloadsSettingsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusTarget != widget.focusTarget ||
+        (!oldWidget.showBackgroundDownload && widget.showBackgroundDownload)) {
+      _scrolledToTarget = false;
+      _maybeScheduleFocusScroll();
+    }
+  }
+
+  void _maybeScheduleFocusScroll() {
+    if (_scrolledToTarget) return;
+    if (widget.focusTarget != PhoneSettingsFocusTarget.backgroundDownload ||
+        !widget.showBackgroundDownload) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _scrolledToTarget) return;
+      final ctx = _backgroundDownloadCardKey.currentContext;
+      if (ctx == null) return;
+      _scrolledToTarget = true;
+      Scrollable.ensureVisible(
+        ctx,
+        duration: Duration.zero,
+        alignment: 0.85,
+      );
+    });
+  }
+
   int get _selectedPresetMb {
-    if (storageLimitMb <= 0) return 0;
-    if (storageLimitMb <= 25 * 1024) return 20 * 1024;
-    if (storageLimitMb <= 60 * 1024) return 40 * 1024;
+    if (widget.storageLimitMb <= 0) return 0;
+    if (widget.storageLimitMb <= 25 * 1024) return 20 * 1024;
+    if (widget.storageLimitMb <= 60 * 1024) return 40 * 1024;
     return 80 * 1024;
   }
 
-  String get _mobilePlaySubtitle => switch (mobilePlayPolicy) {
+  String get _mobilePlaySubtitle => switch (widget.mobilePlayPolicy) {
     MobileNetworkPlaybackPolicy.wifiOnly => '用移动网络时先问一次',
     MobileNetworkPlaybackPolicy.original => '用移动网络时直接播放',
     MobileNetworkPlaybackPolicy.never => '用移动网络时不播放',
@@ -681,7 +734,7 @@ class PhoneDownloadsSettingsPage extends StatelessWidget {
     return _PhoneSectionScaffold(
       key: const Key('ev_phone_settings_page_downloads'),
       title: '下载',
-      onBack: onBack,
+      onBack: widget.onBack,
       children: [
         const PhoneListHeader(title: '空间'),
         PhoneListCard(
@@ -712,10 +765,10 @@ class PhoneDownloadsSettingsPage extends StatelessWidget {
                     ],
                     selected: _selectedPresetMb,
                     onChanged: (mb) {
-                      if (onSelectStorageLimitMb != null) {
-                        onSelectStorageLimitMb!(mb);
+                      if (widget.onSelectStorageLimitMb != null) {
+                        widget.onSelectStorageLimitMb!(mb);
                       } else {
-                        onOpenStorageLimit?.call();
+                        widget.onOpenStorageLimit?.call();
                       }
                     },
                   ),
@@ -749,8 +802,8 @@ class PhoneDownloadsSettingsPage extends StatelessWidget {
                   ),
                   const SizedBox(width: 12),
                   PhoneSwitch(
-                    value: autoDeleteWatched,
-                    onChanged: onToggleAutoDelete,
+                    value: widget.autoDeleteWatched,
+                    onChanged: widget.onToggleAutoDelete,
                   ),
                 ],
               ),
@@ -787,8 +840,8 @@ class PhoneDownloadsSettingsPage extends StatelessWidget {
                   ),
                   const SizedBox(width: 12),
                   PhoneSwitch(
-                    value: wifiOnlyDownload,
-                    onChanged: onToggleWifiOnlyDownload,
+                    value: widget.wifiOnlyDownload,
+                    onChanged: widget.onToggleWifiOnlyDownload,
                   ),
                 ],
               ),
@@ -816,32 +869,33 @@ class PhoneDownloadsSettingsPage extends StatelessWidget {
                       (MobileNetworkPlaybackPolicy.original, '直接播'),
                       (MobileNetworkPlaybackPolicy.never, '不播'),
                     ],
-                    selected: mobilePlayPolicy,
-                    onChanged: onSelectMobilePlayPolicy,
+                    selected: widget.mobilePlayPolicy,
+                    onChanged: widget.onSelectMobilePlayPolicy,
                   ),
                 ],
               ),
             ),
           ],
         ),
-        if (showBackgroundDownload) ...[
+        if (widget.showBackgroundDownload) ...[
           const PhoneListHeader(title: '后台'),
           PhoneListCard(
+            key: _backgroundDownloadCardKey,
             children: [
               _BackgroundDownloadRow(
-                batteryOptimizationExempt: batteryOptimizationExempt,
-                notificationsEnabled: notificationsEnabled,
+                batteryOptimizationExempt: widget.batteryOptimizationExempt,
+                notificationsEnabled: widget.notificationsEnabled,
                 onTap: () {
-                  if (!batteryOptimizationExempt) {
-                    onOpenBatterySettings?.call();
-                  } else if (!notificationsEnabled) {
-                    onOpenNotificationSettings?.call();
+                  if (!widget.batteryOptimizationExempt) {
+                    widget.onOpenBatterySettings?.call();
+                  } else if (!widget.notificationsEnabled) {
+                    widget.onOpenNotificationSettings?.call();
                   } else {
-                    onOpenBatterySettings?.call();
+                    widget.onOpenBatterySettings?.call();
                   }
                 },
-                onOpenNotificationSettings: !notificationsEnabled
-                    ? onOpenNotificationSettings
+                onOpenNotificationSettings: !widget.notificationsEnabled
+                    ? widget.onOpenNotificationSettings
                     : null,
               ),
             ],
@@ -1194,6 +1248,7 @@ class PhoneAboutSettingsPage extends StatelessWidget {
                 icon: EvIcons.download,
                 label: '导出诊断日志',
                 value: exportingLogs ? '导出中…' : logSizeLabel,
+                enabled: !exportingLogs,
                 onTap: exportingLogs ? null : onExportLogs,
               ),
           ],

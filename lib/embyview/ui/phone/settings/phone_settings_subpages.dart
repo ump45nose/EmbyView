@@ -404,51 +404,60 @@ class PhoneSubtitleLangSettingsPage extends StatelessWidget {
                         ),
                       ),
                       if (i > 0)
-                        GestureDetector(
-                          key: Key('ev_phone_sub_lang_up_${orderedSelected[i]}'),
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => _moveLanguage(i, -1),
-                          child: Padding(
-                            padding: const EdgeInsets.all(8),
-                            child: EvIcon(
-                              EvIcons.arrowUp,
-                              size: 18,
-                              color: theme.ink,
-                              active: false,
+                        PhonePressScale(
+                          pressedScale: 0.97,
+                          child: GestureDetector(
+                            key: Key('ev_phone_sub_lang_up_${orderedSelected[i]}'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => _moveLanguage(i, -1),
+                            child: Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: EvIcon(
+                                EvIcons.arrowUp,
+                                size: 18,
+                                color: theme.ink,
+                                active: false,
+                              ),
                             ),
                           ),
                         ),
                       if (i < orderedSelected.length - 1)
-                        GestureDetector(
-                          key: Key(
-                            'ev_phone_sub_lang_down_${orderedSelected[i]}',
-                          ),
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => _moveLanguage(i, 1),
-                          child: Padding(
-                            padding: const EdgeInsets.all(8),
-                            child: EvIcon(
-                              EvIcons.arrowDown,
-                              size: 18,
-                              color: theme.ink,
-                              active: false,
+                        PhonePressScale(
+                          pressedScale: 0.97,
+                          child: GestureDetector(
+                            key: Key(
+                              'ev_phone_sub_lang_down_${orderedSelected[i]}',
+                            ),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => _moveLanguage(i, 1),
+                            child: Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: EvIcon(
+                                EvIcons.arrowDown,
+                                size: 18,
+                                color: theme.ink,
+                                active: false,
+                              ),
                             ),
                           ),
                         ),
                       if (orderedSelected.length > 1)
-                        GestureDetector(
-                          key: Key(
-                            'ev_phone_sub_lang_remove_${orderedSelected[i]}',
-                          ),
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => _toggleLanguage(orderedSelected[i]),
-                          child: Padding(
-                            padding: const EdgeInsets.all(8),
-                            child: EvIcon(
-                              EvIcons.x,
-                              size: 18,
-                              color: PhoneColors.mutedFg(theme),
-                              active: false,
+                        PhonePressScale(
+                          pressedScale: 0.97,
+                          child: GestureDetector(
+                            key: Key(
+                              'ev_phone_sub_lang_remove_${orderedSelected[i]}',
+                            ),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => _toggleLanguage(orderedSelected[i]),
+                            child: Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: EvIcon(
+                                EvIcons.x,
+                                size: 18,
+                                color: PhoneColors.mutedFg(theme),
+                                active: false,
+                              ),
                             ),
                           ),
                         ),
@@ -463,34 +472,37 @@ class PhoneSubtitleLangSettingsPage extends StatelessWidget {
           PhoneListCard(
             children: [
               for (final opt in unselected)
-                GestureDetector(
-                  key: Key('ev_phone_sub_lang_add_${opt.code}'),
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => _toggleLanguage(opt.code),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 56),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              opt.label,
-                              style: PhoneText.body(theme, size: 16),
+                PhonePressScale(
+                  pressedScale: 0.97,
+                  child: GestureDetector(
+                    key: Key('ev_phone_sub_lang_add_${opt.code}'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _toggleLanguage(opt.code),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 56),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                opt.label,
+                                style: PhoneText.body(theme, size: 16),
+                              ),
                             ),
-                          ),
-                          Text(
-                            '添加',
-                            style: PhoneText.meta(
-                              theme,
-                              size: 14,
-                              color: PhoneColors.brand(theme),
+                            Text(
+                              '添加',
+                              style: PhoneText.meta(
+                                theme,
+                                size: 14,
+                                color: PhoneColors.brand(theme),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),

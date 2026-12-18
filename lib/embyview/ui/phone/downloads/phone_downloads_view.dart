@@ -178,6 +178,7 @@ class PhoneDownloadsView extends StatefulWidget {
     this.now,
     this.forceOffline = false,
     this.onOpenSettings,
+    this.onOpenBackgroundDownloadSettings,
     this.onPlayTarget,
     this.onGoLibrary,
     this.onSelectTabId,
@@ -190,6 +191,7 @@ class PhoneDownloadsView extends StatefulWidget {
   final DateTime Function()? now;
   final bool forceOffline;
   final VoidCallback? onOpenSettings;
+  final VoidCallback? onOpenBackgroundDownloadSettings;
   final Future<void> Function(PlayTarget target, {CardArtwork? art})?
       onPlayTarget;
   final VoidCallback? onGoLibrary;
@@ -502,7 +504,9 @@ class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
           return PhoneDownloadsPage(
             state: state,
             onOpenSettings: widget.onOpenSettings,
-            onTapBackgroundDownloadBanner: widget.onOpenSettings,
+            onTapBackgroundDownloadBanner:
+                widget.onOpenBackgroundDownloadSettings ??
+                widget.onOpenSettings,
             onDismissBackgroundDownloadBanner: port is DownloadsLogicPort
                 ? () => unawaited(port.logic.dismissBackgroundDownloadBanner())
                 : null,

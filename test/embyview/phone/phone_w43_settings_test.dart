@@ -3,9 +3,15 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moonfin/data/services/download_service.dart';
+import 'package:moonfin/data/services/sync_service.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
-import 'package:moonfin/embyview/contracts/preferences.dart' show ThemeMode;
+import 'package:moonfin/embyview/contracts/preferences.dart'
+    show LocalPreferences, SubtitleAutoMode, ThemeMode;
 import 'package:moonfin/embyview/contracts/services.dart';
+import 'package:moonfin/embyview/downloads/phone_transfer_hook.dart';
+import 'package:moonfin/embyview/downloads/scoped_offline_repository.dart';
+import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/phone/downloads/phone_downloads_page.dart';
 import 'package:moonfin/embyview/ui/phone/kit/phone_motion.dart';
@@ -13,12 +19,55 @@ import 'package:moonfin/embyview/ui/phone/kit/phone_widgets.dart';
 import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
 import 'package:moonfin/embyview/ui/phone/phone_host.dart';
 import 'package:moonfin/embyview/ui/phone/settings/phone_settings_page.dart';
+import 'package:moonfin/embyview/ui/phone/settings/phone_settings_subpages.dart';
 import 'package:moonfin/embyview/ui/phone/shell/phone_shell.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
+import 'package:moonfin/preference/user_preferences.dart';
+import 'package:server_core/server_core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'shared_test_helpers.dart';
+
+class _FakeClient extends Fake implements MediaServerClient {
+  @override
+  String get baseUrl => 'http://192.0.2.1:8096';
+  @override
+  String? get userId => 'u1';
+  @override
+  String? get accessToken => 'tok';
+}
+
+class _FakeOfflineRepo extends Fake implements PhoneOfflineRepository {
+  @override
+  String get serverId => 'srv1';
+}
+
+class _FakeDownloadService extends Fake implements DownloadService {}
+
+class _FakeTransferHook extends Fake implements PhoneTransferHook {}
+
+class _FakeUserPrefs extends Fake implements UserPreferences {}
+
+class _FakeSyncService extends Fake implements SyncService {}
+
+class _SwitchableHomeFakeData extends FakeData implements ZoneCacheSource {
+  _SwitchableHomeFakeData(this.cached, this.responses);
+  final List<ZoneTile> cached;
+  final List<Future<HomeData> Function()> responses;
+  int homeCalls = 0;
+
+  @override
+  List<ZoneTile>? cachedZones() => cached;
+
+  @override
+  Future<HomeData> home({ShelfSort seriesSort = ShelfSort.added}) {
+    final idx = homeCalls < responses.length ? homeCalls : responses.length - 1;
+    homeCalls++;
+    return responses[idx]();
+  }
+}
 
 class _CachedZonesFakeData extends FakeData implements ZoneCacheSource {
   _CachedZonesFakeData(this.cached);
@@ -29,13 +78,43 @@ class _CachedZonesFakeData extends FakeData implements ZoneCacheSource {
 
 class _OfflineNetworkMonitor implements PhoneNetworkMonitor {
   _OfflineNetworkMonitor(this._kind);
-  final PhoneNetworkKind _kind;
+  PhoneNetworkKind _kind;
   final _ctrl = StreamController<PhoneNetworkKind>.broadcast();
+  void emit(PhoneNetworkKind next) {
+    _kind = next;
+    _ctrl.add(next);
+  }
+
   @override
   Future<PhoneNetworkKind> currentNetwork() async => _kind;
   @override
   Stream<PhoneNetworkKind> get onNetworkChanged => _ctrl.stream;
   Future<void> close() => _ctrl.close();
+}
+
+HomeData _makeHomeData(String heroTitle, List<ZoneTile> zones) {
+  final card = MediaCard(
+    id: 'item_$heroTitle',
+    title: heroTitle,
+    kind: MediaKind.movie,
+    year: 2026,
+    overview: 'Overview for $heroTitle',
+    rating: '8.1',
+  );
+  return HomeData(
+    zones: zones,
+    recommendations: [
+      HomeRecommendation(
+        card: card,
+        reason: RecommendationReason.daily,
+      ),
+    ],
+    recentMovies: HomeShelf(
+      id: 'recent_movies',
+      title: '最近电影',
+      items: [card],
+    ),
+  );
 }
 
 Widget _wrapPhone(
@@ -587,6 +666,374 @@ void main() {
           find.byKey(const Key('ev_phone_offline_cached_zone_z-series')),
           findsOneWidget,
         );
+      },
+    );
+  });
+
+  group('W4.3 R1 regressions (Items 1-5)', () {
+    test(
+      'R1-1: download and enqueueWhenWifi do not mark download started when permission denied',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final net = _OfflineNetworkMonitor(PhoneNetworkKind.wifi);
+        addTearDown(net.close);
+        final logic = DownloadsLogic(
+          client: _FakeClient(),
+          repository: _FakeOfflineRepo(),
+          service: _FakeDownloadService(),
+          transfer: _FakeTransferHook(),
+          prefs: _FakeUserPrefs(),
+          sync: _FakeSyncService(),
+          isAnime: (_) => false,
+          canDownload: () => false,
+          network: net,
+          backgroundDownloadAdapter: PhoneBackgroundDownloadAdapter(
+            isSupported: () => true,
+            isIgnoringBatteryOptimizations: () async => false,
+            notificationsEnabled: () async => true,
+          ),
+        );
+        await logic.refreshBackgroundDownloadStatus();
+        expect(logic.batteryOptimizationExempt, isFalse);
+        expect(logic.hasStartedDownload, isFalse);
+        expect(logic.showBackgroundDownloadBanner, isFalse);
+
+        const target = PlayTarget(itemId: 'movie-1');
+        final r1 = await logic.download(target);
+        final r2 = await logic.enqueueWhenWifi(target);
+        expect(r1, '当前用户没有下载权限');
+        expect(r2, '当前用户没有下载权限');
+        expect(logic.hasStartedDownload, isFalse);
+        expect(logic.showBackgroundDownloadBanner, isFalse);
+        final sp = await SharedPreferences.getInstance();
+        expect(sp.getBool('embyview_phone_has_started_download'), isNull);
+      },
+    );
+
+    testWidgets(
+      'R1-2: background download row scrolls into view automatically on 360x640 when opened from banner',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(360, 640));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        var openedBattery = 0;
+        await tester.pumpWidget(
+          _wrapPhone(
+            PhoneDownloadsSettingsPage(
+              autoDeleteWatched: false,
+              storageLimit: '40 GB',
+              wifiOnlyDownload: true,
+              showBackgroundDownload: true,
+              batteryOptimizationExempt: false,
+              notificationsEnabled: true,
+              focusTarget: PhoneSettingsFocusTarget.backgroundDownload,
+              onOpenBatterySettings: () => openedBattery++,
+            ),
+            size: const Size(360, 640),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final rowFinder = find.byKey(
+          const Key('ev_phone_settings_background_download'),
+        );
+        final rect = tester.getRect(rowFinder);
+        expect(rect.top, greaterThanOrEqualTo(0.0));
+        expect(rect.bottom, lessThanOrEqualTo(640.0));
+
+        // Tapping directly without tester.ensureVisible succeeds.
+        await tester.tap(rowFinder);
+        await tester.pump();
+        expect(openedBattery, 1);
+
+        // Normal gear entry (no focusTarget) stays at top of the page.
+        await tester.pumpWidget(
+          _wrapPhone(
+            const PhoneDownloadsSettingsPage(
+              key: ValueKey('normal_gear'),
+              autoDeleteWatched: false,
+              storageLimit: '40 GB',
+              wifiOnlyDownload: true,
+              showBackgroundDownload: true,
+              batteryOptimizationExempt: false,
+              notificationsEnabled: true,
+            ),
+            size: const Size(360, 640),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final topRect = tester.getRect(rowFinder);
+        expect(topRect.bottom, greaterThan(640.0));
+      },
+    );
+
+    testWidgets(
+      'R1-3: subtitle language rows/buttons use 0.97 press scale and exporting logs row dims to 0.4',
+      (tester) async {
+        await tester.pumpWidget(
+          _wrapPhone(
+            PhoneSubtitleLangSettingsPage(
+              autoMode: SubtitleAutoMode.always,
+              languages: const ['zh', 'en'],
+              onLanguagesChanged: (_) {},
+            ),
+          ),
+        );
+
+        for (final key in [
+          const Key('ev_phone_sub_lang_down_zh'),
+          const Key('ev_phone_sub_lang_up_en'),
+          const Key('ev_phone_sub_lang_remove_zh'),
+          const Key('ev_phone_sub_lang_add_ja'),
+        ]) {
+          final pressScale = tester.widget<PhonePressScale>(
+            find
+                .ancestor(of: find.byKey(key), matching: find.byType(PhonePressScale))
+                .first,
+          );
+          expect(pressScale.pressedScale, 0.97);
+        }
+
+        await tester.pumpWidget(
+          _wrapPhone(
+            const PhoneAboutSettingsPage(
+              versionLabel: '1.0.0',
+              upstreamLabel: '基于 Moonfin 3.1.1',
+              logSizeLabel: '1.2 MB',
+              exportingLogs: true,
+            ),
+          ),
+        );
+
+        final exportOpacity = tester.widget<Opacity>(
+          find.descendant(
+            of: find.byKey(const Key('ev_phone_settings_export_logs')),
+            matching: find.byType(Opacity),
+          ),
+        );
+        expect(exportOpacity.opacity, 0.4);
+        // Static display rows remain full brightness (no Opacity wrapper).
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('ev_phone_settings_version')),
+            matching: find.byType(Opacity),
+          ),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'R1-4: switching sessions on same EvPhoneHost keeps syncing setSplashTheme on theme changes',
+      (tester) async {
+        PhoneLaunchSplashOverlay.debugOverrideIsAndroid = true;
+        PhoneLaunchSplashOverlay.clearStartupTimeline(resetSystemSplash: true);
+        addTearDown(() {
+          PhoneLaunchSplashOverlay.debugOverrideIsAndroid = null;
+          PhoneLaunchSplashOverlay.clearStartupTimeline(resetSystemSplash: true);
+        });
+
+        final syncedThemes = <String>[];
+        const channel = MethodChannel('embyview/phone_splash');
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (call) async {
+              if (call.method == 'setSplashTheme') {
+                syncedThemes.add(call.arguments as String);
+                return true;
+              }
+              if (call.method == 'isSystemSplashExited') return true;
+              if (call.method == 'supportsThemedSplash') return true;
+              return null;
+            });
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(channel, null);
+        });
+
+        final prefsA = FakePreferences(
+          const LocalPreferences(theme: ThemeMode.cinema),
+        );
+        final accountsA = FakeAccounts();
+        final prefsB = FakePreferences(
+          const LocalPreferences(theme: ThemeMode.paper),
+        );
+        final accountsB = FakeAccounts();
+        addTearDown(() async {
+          await prefsA.close();
+          await accountsA.close();
+          await prefsB.close();
+          await accountsB.close();
+        });
+
+        final servicesA = EmbyViewServices(
+          sessionId: 'sess_A',
+          preferences: prefsA,
+          accounts: accountsA,
+          data: FakeData(),
+        );
+        final servicesB = EmbyViewServices(
+          sessionId: 'sess_B',
+          preferences: prefsB,
+          accounts: accountsB,
+          data: FakeData(),
+        );
+
+        var activeServices = servicesA;
+        late StateSetter hostSetState;
+        await tester.pumpWidget(
+          StatefulBuilder(
+            builder: (context, setState) {
+              hostSetState = setState;
+              return _wrapPhone(
+                EvPhoneHost(
+                  services: activeServices,
+                  child: const SizedBox.shrink(),
+                ),
+              );
+            },
+          ),
+        );
+        await tester.pump();
+        expect(syncedThemes, ['cinema']);
+
+        // Session A switches cinema -> paper.
+        await prefsA.update(const LocalPreferences(theme: ThemeMode.paper));
+        await tester.pump();
+        expect(syncedThemes, ['cinema', 'paper']);
+
+        // Switch to Session B on the same EvPhoneHost, then switch back to cinema.
+        hostSetState(() => activeServices = servicesB);
+        await tester.pump();
+        await prefsB.update(const LocalPreferences(theme: ThemeMode.cinema));
+        await tester.pump();
+        expect(syncedThemes.last, 'cinema');
+      },
+    );
+
+    testWidgets(
+      'R1-5a: going offline mid-session then reconnecting refreshes cached home (and keeps cache on failure)',
+      (tester) async {
+        final prefs = FakePreferences();
+        final accounts = FakeAccounts();
+        addTearDown(() async {
+          await prefs.close();
+          await accounts.close();
+        });
+        const zones = [
+          ZoneTile(
+            id: 'z-movies',
+            name: '电影',
+            iconKey: 'nav_movie',
+            colorSlot: 0,
+            total: 10,
+            unit: '部',
+            kind: ZoneKind.movies,
+          ),
+        ];
+        final data = _SwitchableHomeFakeData(zones, [
+          () async => _makeHomeData('HomeA', zones),
+          () async => throw Exception('temporary network error'),
+          () async => _makeHomeData('HomeB', zones),
+        ]);
+        final services = EmbyViewServices(
+          sessionId: 'sess_reconnect_mid',
+          preferences: prefs,
+          accounts: accounts,
+          data: data,
+        );
+        final net = _OfflineNetworkMonitor(PhoneNetworkKind.wifi);
+        addTearDown(net.close);
+
+        await tester.pumpWidget(
+          _wrapPhone(
+            EvPhoneHost(
+              services: services,
+              networkMonitor: net,
+              initialRoute: '/embyview/home',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(data.homeCalls, 1);
+        expect(find.text('HomeA'), findsWidgets);
+
+        // Drop network -> offline notice + cached home shown.
+        net.emit(PhoneNetworkKind.offline);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_phone_offline_notice')), findsOneWidget);
+
+        // Reconnect #1: refresh fails -> cached HomeA is preserved.
+        net.emit(PhoneNetworkKind.wifi);
+        await tester.pumpAndSettle();
+        expect(data.homeCalls, 2);
+        expect(find.text('HomeA'), findsWidgets);
+
+        // Drop and reconnect #2: refresh succeeds -> HomeB replaces HomeA.
+        net.emit(PhoneNetworkKind.offline);
+        await tester.pumpAndSettle();
+        net.emit(PhoneNetworkKind.wifi);
+        await tester.pumpAndSettle();
+        expect(data.homeCalls, 3);
+        expect(find.text('HomeB'), findsWidgets);
+        expect(find.text('HomeA'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'R1-5b: cold-starting offline then connecting fetches fresh home instead of stale cache',
+      (tester) async {
+        final prefs = FakePreferences();
+        final accounts = FakeAccounts();
+        addTearDown(() async {
+          await prefs.close();
+          await accounts.close();
+        });
+        const zones = [
+          ZoneTile(
+            id: 'z-movies',
+            name: '电影',
+            iconKey: 'nav_movie',
+            colorSlot: 0,
+            total: 10,
+            unit: '部',
+            kind: ZoneKind.movies,
+          ),
+        ];
+        final data = _SwitchableHomeFakeData(zones, [
+          () async => _makeHomeData('ColdHomeA', zones),
+          () async => _makeHomeData('FreshHomeB', zones),
+        ]);
+        final services = EmbyViewServices(
+          sessionId: 'sess_reconnect_cold',
+          preferences: prefs,
+          accounts: accounts,
+          data: data,
+        );
+        final net = _OfflineNetworkMonitor(PhoneNetworkKind.offline);
+        addTearDown(net.close);
+
+        await tester.pumpWidget(
+          _wrapPhone(
+            EvPhoneHost(
+              services: services,
+              networkMonitor: net,
+              initialRoute: '/embyview/home',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_phone_offline_notice')), findsOneWidget);
+        expect(
+          find.byKey(const Key('ev_phone_offline_cached_home')),
+          findsOneWidget,
+        );
+
+        // Connect to Wi-Fi -> requests fresh home and renders FreshHomeB.
+        net.emit(PhoneNetworkKind.wifi);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_phone_offline_notice')), findsNothing);
+        expect(data.homeCalls, greaterThanOrEqualTo(2));
+        expect(find.text('FreshHomeB'), findsWidgets);
       },
     );
   });

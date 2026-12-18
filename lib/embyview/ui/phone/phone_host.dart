@@ -113,8 +113,9 @@ final class _PhoneVocabRoute extends _PhoneRoute {
 }
 
 final class _PhoneSettingsRoute extends _PhoneRoute {
-  const _PhoneSettingsRoute({this.initialSection});
+  const _PhoneSettingsRoute({this.initialSection, this.focusTarget});
   final PhoneSettingsSection? initialSection;
+  final PhoneSettingsFocusTarget? focusTarget;
 }
 
 final class _PhoneMobileNetRoute extends _PhoneRoute {
@@ -218,6 +219,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   Timer? _launchSplashMaxTimer;
   StreamSubscription<PhoneNetworkKind>? _networkSub;
   bool _offline = false;
+  bool _homeReconnectRefreshPending = false;
   final _usersKey = GlobalKey<PhoneUsersViewState>();
   final _loginKey = GlobalKey<PhoneLoginViewState>();
 
@@ -238,18 +240,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       _zones = cachedZones;
       _lastZoneId ??= cachedZones.first.id;
     }
-    _prefTabMode = widget.services.preferences.current.phoneTabBarMode;
-    unawaited(
-      PhoneLaunchSplashOverlay.syncSystemSplashTheme(
-        widget.services.preferences.current.theme,
-      ),
-    );
-    _prefsSub = widget.services.preferences.changes.listen((p) {
-      unawaited(PhoneLaunchSplashOverlay.syncSystemSplashTheme(p.theme));
-      if (mounted && p.phoneTabBarMode != _prefTabMode) {
-        setState(() => _prefTabMode = p.phoneTabBarMode);
-      }
-    });
+    _bindPreferences();
     final platformRoute = WidgetsBinding.instance.platformDispatcher.defaultRouteName;
     final effectiveInitialRoute = widget.initialRoute ??
         (platformRoute.startsWith('/embyview/') ? platformRoute : null);
@@ -260,7 +251,12 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       final nextOffline = kind == PhoneNetworkKind.offline;
       final wasOffline = _offline;
       if (mounted && nextOffline != _offline) {
-        setState(() => _offline = nextOffline);
+        setState(() {
+          _offline = nextOffline;
+          if (!nextOffline && wasOffline) {
+            _homeReconnectRefreshPending = true;
+          }
+        });
       }
       if (!mounted) return;
       if (nextOffline && !wasOffline) {
@@ -393,11 +389,30 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     });
   }
 
+  void _bindPreferences() {
+    unawaited(_prefsSub?.cancel());
+    final current = widget.services.preferences.current;
+    _prefTabMode = current.phoneTabBarMode;
+    unawaited(PhoneLaunchSplashOverlay.syncSystemSplashTheme(current.theme));
+    _prefsSub = widget.services.preferences.changes.listen((p) {
+      unawaited(PhoneLaunchSplashOverlay.syncSystemSplashTheme(p.theme));
+      if (mounted && p.phoneTabBarMode != _prefTabMode) {
+        setState(() => _prefTabMode = p.phoneTabBarMode);
+      }
+    });
+  }
+
   Future<void> _initNetwork() async {
     final kind = await _networkMonitor.currentNetwork();
     final nextOffline = kind == PhoneNetworkKind.offline;
     if (mounted && nextOffline != _offline) {
-      setState(() => _offline = nextOffline);
+      final wasOffline = _offline;
+      setState(() {
+        _offline = nextOffline;
+        if (!nextOffline && wasOffline) {
+          _homeReconnectRefreshPending = true;
+        }
+      });
     }
     if (nextOffline) {
       _markLaunchContentReady(null);
@@ -456,14 +471,9 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       _bootstrapHomeLogic = null;
       _navLogic?.dispose();
       _navLogic = NavLogic.forServices(widget.services);
-      unawaited(_prefsSub?.cancel());
-      _prefTabMode = widget.services.preferences.current.phoneTabBarMode;
-      _prefsSub = widget.services.preferences.changes.listen((p) {
-        if (mounted && p.phoneTabBarMode != _prefTabMode) {
-          setState(() => _prefTabMode = p.phoneTabBarMode);
-        }
-      });
+      _bindPreferences();
       _homeCache.clear();
+      _homeReconnectRefreshPending = false;
       _searchLogic?.dispose();
       _searchLogic = null;
       _searchController.clear();
@@ -927,8 +937,16 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     _pushRoute(const _PhoneVocabRoute());
   }
 
-  void _openSettings({PhoneSettingsSection? section}) {
-    _pushRoute(_PhoneSettingsRoute(initialSection: section));
+  void _openSettings({
+    PhoneSettingsSection? section,
+    PhoneSettingsFocusTarget? focusTarget,
+  }) {
+    _pushRoute(
+      _PhoneSettingsRoute(
+        initialSection: section,
+        focusTarget: focusTarget,
+      ),
+    );
   }
 
   void _openMobileNetSettings() {
@@ -1297,10 +1315,12 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
             services: widget.services,
             onBack: _handleBack,
           ),
-        _PhoneSettingsRoute(:final initialSection) => PhoneSettingsView(
+        _PhoneSettingsRoute(:final initialSection, :final focusTarget) =>
+          PhoneSettingsView(
             key: ValueKey('settings_${_stack.length}'),
             services: widget.services,
             initialSection: initialSection,
+            initialFocusTarget: focusTarget,
             onBack: _handleBack,
             onOpenVocab: _openVocab,
             onSwitchUser: _openUsers,
@@ -1388,6 +1408,12 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
           services: widget.services,
           homeCache: _homeCache,
           initialScrollOffset: _routeScrollOffset,
+          forceRefreshOnMount: _homeReconnectRefreshPending,
+          onForcedRefreshStarted: () {
+            if (mounted && _homeReconnectRefreshPending) {
+              setState(() => _homeReconnectRefreshPending = false);
+            }
+          },
           onSelectTabId: _selectNavId,
           onOpenZone: _openZoneWall,
           onOpenWallQuery: _openWallQuery,
@@ -1413,6 +1439,10 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
           forceOffline: _routeDownloadsOffline,
           onOpenSettings: () =>
               _openSettings(section: PhoneSettingsSection.downloads),
+          onOpenBackgroundDownloadSettings: () => _openSettings(
+            section: PhoneSettingsSection.downloads,
+            focusTarget: PhoneSettingsFocusTarget.backgroundDownload,
+          ),
           onPlayTarget: (t, {art}) =>
               _openPlayer(t, art: art, bypassWifiCheck: true),
           onGoLibrary: () {

@@ -39,6 +39,8 @@ class PhoneHomeView extends StatefulWidget {
     required this.services,
     required this.homeCache,
     this.initialScrollOffset = 0,
+    this.forceRefreshOnMount = false,
+    this.onForcedRefreshStarted,
     this.downloadsLogic,
     this.onSelectTabId,
     this.onOpenZone,
@@ -59,6 +61,8 @@ class PhoneHomeView extends StatefulWidget {
   final EmbyViewServices services;
   final HomeCache homeCache;
   final double initialScrollOffset;
+  final bool forceRefreshOnMount;
+  final VoidCallback? onForcedRefreshStarted;
   final DownloadsLogic? downloadsLogic;
   final ValueChanged<String>? onSelectTabId;
   final ValueChanged<ZoneTile>? onOpenZone;
@@ -111,7 +115,12 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
       cache: widget.homeCache,
     );
     _logic.addListener(_onLogicChanged);
-    if (_logic.state.home == null) {
+    if (_logic.state.home == null || widget.forceRefreshOnMount) {
+      if (widget.forceRefreshOnMount) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) widget.onForcedRefreshStarted?.call();
+        });
+      }
       unawaited(_logic.load(refreshZones: true));
     } else {
       _notifyZonesIfChanged(_logic.state.zones);
@@ -140,6 +149,11 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
       _prefsSub = widget.services.preferences.changes.listen((_) {
         if (mounted) setState(() {});
       });
+    } else if (!oldWidget.forceRefreshOnMount && widget.forceRefreshOnMount) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onForcedRefreshStarted?.call();
+      });
+      unawaited(_logic.load(refreshZones: true));
     }
   }
 

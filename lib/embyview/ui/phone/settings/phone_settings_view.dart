@@ -40,6 +40,7 @@ class PhoneSettingsView extends StatefulWidget {
     this.onRequestAnkiPermission,
     this.onPushAnkiNow,
     this.initialSection,
+    this.initialFocusTarget,
     this.onBack,
     this.onOpenVocab,
     this.onSwitchUser,
@@ -55,6 +56,7 @@ class PhoneSettingsView extends StatefulWidget {
   final Future<void> Function()? onRequestAnkiPermission;
   final Future<void> Function()? onPushAnkiNow;
   final PhoneSettingsSection? initialSection;
+  final PhoneSettingsFocusTarget? initialFocusTarget;
   final VoidCallback? onBack;
   final VoidCallback? onOpenVocab;
   final VoidCallback? onSwitchUser;
@@ -71,6 +73,7 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView>
   late SettingsLogic _logic;
   late bool _ownsLogic;
   PhoneSettingsSection? _section;
+  PhoneSettingsFocusTarget? _focusTarget;
   _PhoneSettingsLeafSubpage? _leaf;
   String? _localNotice;
   final _aiKeyDraft = OriginBoundSecretDraft();
@@ -82,6 +85,7 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView>
   void initState() {
     super.initState();
     _section = widget.initialSection;
+    _focusTarget = widget.initialFocusTarget;
     _initLogic();
     WidgetsBinding.instance.addObserver(this);
     if (_section == PhoneSettingsSection.downloads) {
@@ -213,6 +217,7 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView>
     setState(() {
       _localNotice = null;
       _section = section;
+      _focusTarget = null;
       _leaf = null;
     });
     _backDispatcher?.takePriority();
@@ -223,6 +228,7 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView>
     setState(() {
       _localNotice = null;
       _section = null;
+      _focusTarget = null;
       _leaf = null;
     });
   }
@@ -508,6 +514,7 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView>
             batteryOptimizationExempt:
                 downloads?.batteryOptimizationExempt ?? true,
             notificationsEnabled: downloads?.notificationsEnabled ?? true,
+            focusTarget: _focusTarget,
             onBack: sectionBack,
             onToggleAutoDelete: downloads == null
                 ? null
