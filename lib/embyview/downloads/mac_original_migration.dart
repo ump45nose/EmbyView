@@ -14,10 +14,18 @@ typedef RetireMacTask = Future<void> Function(
 /// Keep only the approved tasks for this account and item. A live worker
 /// may have no database record and can disappear before a manual retry.
 class MacOriginalMigration {
+  static const _unknown = '暂时无法确认旧版下载是否已停止，请稍后重试';
   final _tasks = <String, (Task, TaskRecord?)>{};
   int _failures = 0;
   bool _busy = false;
+  bool _needsDiscovery = false;
   String? error;
+
+  void discoveryFailed() {
+    _needsDiscovery = true;
+    _failures++;
+    error = _unknown;
+  }
 
   void track(Task task, TaskRecord? record) {
     _tasks[task.taskId] = (task, record);
@@ -25,12 +33,22 @@ class MacOriginalMigration {
 
   Future<bool> run({
     required bool manual,
+    required Future<void> Function() discover,
     required RetireMacTask retire,
     required Future<void> Function() requeue,
   }) async {
     if (_busy) return false;
     _busy = true;
     try {
+      if (_needsDiscovery) {
+        try {
+          await discover();
+          _needsDiscovery = false;
+        } catch (_) {
+          discoveryFailed();
+          return false;
+        }
+      }
       // Only a deliberate retry after three failed attempts can discard
       // a stale record. Each worker still has to pass the liveness check.
       final allowDiscard = manual && _failures >= 3;
@@ -44,7 +62,7 @@ class MacOriginalMigration {
       _failures++;
       error = switch (failure) {
         _StopFailure.running => '旧版下载仍在进行，请等它停止后再重试',
-        _StopFailure.unknown => '暂时无法确认旧版下载是否已停止，请稍后重试',
+        _StopFailure.unknown => _unknown,
         _StopFailure.rejected => '旧版下载没能停止，点重试会重新开始',
         _ => '旧版下载没能清理完，请点重试',
       };

@@ -217,6 +217,7 @@ void main() {
   bool throwPause = false;
   String? cancelFailure;
   var lookupFails = false;
+  var listFails = false;
   const raw = {
     'Id': 'ep',
     'Type': 'Movie',
@@ -278,6 +279,7 @@ void main() {
     throwPause = false;
     cancelFailure = null;
     lookupFails = false;
+    listFails = false;
     bgd.FileDownloader().isConnected = true;
     bgd.FileDownloader().isWiFi = true;
     messenger.setMockMethodCallHandler(
@@ -299,6 +301,10 @@ void main() {
           final task = tasks[call.arguments];
           return task == null ? null : jsonEncode(task.toJson());
         case 'allTasks':
+          if (listFails &&
+              call.arguments == BackgroundDownloadCoordinator.mediaGroup) {
+            throw PlatformException(code: 'list-unavailable');
+          }
           return tasks.values
               .where((t) => call.arguments == null || t.group == call.arguments)
               .map((t) => jsonEncode(t.toJson()))
@@ -921,6 +927,8 @@ void main() {
     'upgrade cancel throws',
     'upgrade manual retry',
     'upgrade manual resume',
+    'upgrade manual list failure',
+    'upgrade manual list failure with scoped generation',
     'upgrade manual force stopped',
     'upgrade manual force running',
     'upgrade manual force unknown',
@@ -931,7 +939,8 @@ void main() {
       final upgrade = scenario.startsWith('upgrade');
       final concurrent = scenario.endsWith('concurrent worker');
       final manual = scenario.startsWith('upgrade manual');
-      if (manual) {
+      listFails = scenario.contains('list failure');
+      if (manual && !listFails) {
         cancelFailure = scenario.endsWith('retry') ? 'false' : 'throws';
       }
       if (scenario.startsWith('upgrade cancel')) {
@@ -983,9 +992,10 @@ void main() {
       service.installPhoneTransfer(repo, hook, storage: _Storage(owned));
       final old = '${owned.path}/old.mkv';
       final bytes = [...mediaBytes, ...List.filled(8188, 7)];
+      final scoped =
+          scenario.endsWith('generation') || cancelFailure == 'throws';
+      final hasRecord = !listFails || scoped;
       if (upgrade) {
-        final scoped =
-            scenario.endsWith('generation') || cancelFailure == 'throws';
         if (scoped) await repo.beginJob(id);
         final staging = await GetIt.instance<StoragePathService>()
             .getStagingDir();
@@ -1007,15 +1017,20 @@ void main() {
             },
           }),
         );
-        if (scenario.endsWith('native worker') || cancelFailure != null) {
+        if (scenario.endsWith('native worker') ||
+            cancelFailure != null ||
+            listFails) {
           tasks[task.taskId] = task;
         }
-        pluginStorage.records[task.taskId] = bgd.TaskRecord(
-          task,
-          bgd.TaskStatus.running,
-          .25,
-          8192,
-        );
+        // A live worker need not have a corresponding database entry.
+        if (hasRecord) {
+          pluginStorage.records[task.taskId] = bgd.TaskRecord(
+            task,
+            bgd.TaskStatus.running,
+            .25,
+            8192,
+          );
+        }
         final file = File(
           '${staging.path}/com.bbflight.background_downloader70119',
         )..writeAsBytesSync(bytes.sublist(0, 2048));
@@ -1061,7 +1076,8 @@ void main() {
           metadataJson: Value(
             jsonEncode({
               ...item,
-              if (cancelFailure == 'throws') 'EmbyViewDownloadQueued': true,
+              if (cancelFailure == 'throws' || listFails && scoped)
+                'EmbyViewDownloadQueued': true,
               if (!upgrade) ...{
                 evDownloadMediaSourceKey: source,
                 'EmbyViewDownloadQueued': true,
@@ -1084,11 +1100,10 @@ void main() {
         await request.response.close();
       });
       await service.recoverIncompleteDownloads();
-      if (cancelFailure != null) {
+      if (cancelFailure != null || listFails) {
         final pending = (await repo.getItem(id))!;
         expect(pending.downloadStatus, 1);
         expect(repo.pendingMacMigrations, contains(id));
-        expect(pluginStorage.records, contains('70119::old'));
         expect(tasks, contains('70119::old'));
         expect(File(pluginStorage.resumeData!.tempFilepath).existsSync(), true);
         final network = _Network();
@@ -1132,15 +1147,15 @@ void main() {
           expect(counts, [0], reason: '⌘Q excludes failed migrations');
           expect(ranges, isEmpty);
           expect(repo.pendingMacMigrations, contains(id));
-          expect(pluginStorage.records, contains('70119::old'));
+          expect(pluginStorage.records.containsKey('70119::old'), hasRecord);
           expect(
             File(pluginStorage.resumeData!.tempFilepath).existsSync(),
             true,
           );
         }
 
-        expectBlocked('没能停止');
-        expect(attempts(), 1);
+        expectBlocked(listFails ? '无法确认' : '没能停止');
+        expect(attempts(), listFails ? 0 : 1);
         await service.downloadItem(AggregatedItem.fromOffline(pending));
         expect(service.inFlightItemIds, isEmpty);
         expect(ranges, isEmpty);
@@ -1151,7 +1166,19 @@ void main() {
             await network.events.close();
           });
           final staging = File(pluginStorage.resumeData!.tempFilepath);
-          if (scenario.contains('force')) {
+          if (listFails) {
+            if (hasRecord) {
+              for (var i = 0; i < 3; i++) {
+                await logic.retry(id);
+                expectBlocked('无法确认');
+                expect(attempts(), 0);
+              }
+            }
+            listFails = false;
+            await logic.retry(id);
+            expect(attempts(), 1);
+            expect(tasks, isNot(contains('70119::old')));
+          } else if (scenario.contains('force')) {
             if (!scenario.endsWith('running')) tasks.remove('70119::old');
             await logic.retry(id);
             expect(attempts(), 2);

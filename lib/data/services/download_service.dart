@@ -4948,7 +4948,23 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     return _recoverIncompleteDownloads();
   }
 
-  Future<void> _migrateMacOriginals(List<bgd.TaskRecord> records) async {
+  Future<List<bgd.TaskRecord>> _mediaTaskRecords() async {
+    await _coordinator!.ensureInitialized();
+    return bgd.FileDownloader().database.allRecords(
+      group: BackgroundDownloadCoordinator.mediaGroup,
+    );
+  }
+
+  bool _mayBeMacOriginal(DownloadedItem row) =>
+      row.downloadStatus <= 1 &&
+      row.parsedMetadata[evSegmentedDownloadKey] != true &&
+      !DownloadQuality.fromName(row.qualityPreset).isTranscoded &&
+      !_pluginContexts.containsKey(row.itemId);
+
+  Future<Map<String, DownloadedItem?>> _trackMacOriginals(
+    List<bgd.TaskRecord> records, {
+    String? onlyId,
+  }) async {
     final repo = phoneRepository!;
     final root = await _storagePath.getOfflineRoot();
     final live = await bgd.FileDownloader().allTasks(
@@ -4966,14 +4982,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     for (final task in candidates.values) {
       if (!BackgroundDownloadCoordinator.isMacOriginal(task)) continue;
       final id = _itemIdForTask(task)!;
+      if (onlyId != null && id != onlyId) continue;
       final row = await repo.getItem(id);
-      if (row == null ||
-          row.downloadStatus > 1 ||
-          row.parsedMetadata[evSegmentedDownloadKey] == true ||
-          DownloadQuality.fromName(row.qualityPreset).isTranscoded ||
-          _pluginContexts.containsKey(id)) {
-        continue;
-      }
+      if (row == null || !_mayBeMacOriginal(row)) continue;
       final generation = _phoneTaskGeneration(task);
       if (_phoneTaskServerId(task) != null) {
         if (!_phoneTaskMatchesSession(task)) continue;
@@ -4992,11 +5003,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           .track(task, unfinished[task.taskId]);
       originals[id] ??= (generation ?? 0) == row.jobGeneration ? row : null;
     }
-    // Several generations can still refer to one item. Retire all workers
-    // before either recovery path can schedule a new writer.
-    for (final entry in originals.entries) {
-      await _finishMacMigration(entry.key, entry.value, manual: false);
-    }
+    return originals;
   }
 
   Future<bool> retryMacOriginalMigration(String id) async {
@@ -5017,6 +5024,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     if (migration == null) return false;
     final success = await migration.run(
       manual: manual,
+      discover: () async {
+        await _trackMacOriginals(await _mediaTaskRecords(), onlyId: id);
+      },
       retire: _coordinator!.retireMacOriginal,
       requeue: () async {
         if (row != null) await repo.requeuePluginOriginal(row);
@@ -5032,14 +5042,18 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     // been rescheduled by the plugin at startup.
     var pluginRecords = <String, bgd.TaskRecord>{};
     final refused = <String>{};
+    var macScanPending = false;
     if (_pluginEngineSupported) {
+      macScanPending = phoneRepository != null && PlatformDetection.isMacOS;
       try {
-        await _coordinator!.ensureInitialized();
-        final records = await bgd.FileDownloader().database.allRecords(
-          group: BackgroundDownloadCoordinator.mediaGroup,
-        );
-        if (phoneRepository != null && PlatformDetection.isMacOS) {
-          await _migrateMacOriginals(records);
+        final records = await _mediaTaskRecords();
+        if (macScanPending) {
+          final originals = await _trackMacOriginals(records);
+          macScanPending = false;
+          // Retire all generations before either recovery path can start a writer.
+          for (final entry in originals.entries) {
+            await _finishMacMigration(entry.key, entry.value, manual: false);
+          }
         }
         pluginRecords = {
           for (final record in records)
@@ -5057,6 +5071,14 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     final allItems = await _offlineRepo.getItems();
 
     for (final item in allItems) {
+      // A live worker may have no database record. A failed scan cannot
+      // exclude it, even for rows already queued with a job generation.
+      if (macScanPending && _mayBeMacOriginal(item)) {
+        phoneRepository!.macMigrations
+            .putIfAbsent(item.itemId, MacOriginalMigration.new)
+            .discoveryFailed();
+        continue;
+      }
       // EmbyView: the installed segment coordinator recovers its own rows.
       // Without the hook, the legacy recovery must be completely unchanged.
       if (phoneTransferHook != null &&
