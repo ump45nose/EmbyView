@@ -745,4 +745,183 @@ void main() {
       expect(tester.widget<EvDownloadButton>(dlFinder).phase, EvDownloadPhase.idle);
     });
   });
+
+  group('R4 Mac 下载页修复（4a / 4b / 4e）', () {
+    testWidgets('4a: 进度推进时显示的百分比与顶部占用同步更新', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final port = _FakeDownloadsPort(
+        usedBytes: 0,
+        limitMb: 40 * 1024,
+        categoryBytes: const {},
+        active: [
+          PhoneDownloadedEntry(
+            itemId: 'mv-1',
+            title: '星际穿越',
+            category: DownloadCategory.movie,
+            status: PhoneDownloadStatus.downloading,
+            bytes: 0,
+            totalBytes: 4 * _gb,
+            bytesPerSecond: 74 * 1024 * 1024,
+            progress: 0.0,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        _wrap(child: EvDownloadsPage(port: port)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('0%　74 MB/s'), findsOneWidget);
+      expect(find.text('0.0'), findsOneWidget);
+
+      port.usedBytes = (1.68 * _gb).round();
+      port.categoryBytes = {DownloadCategory.movie: (1.68 * _gb).round()};
+      port.active = [
+        PhoneDownloadedEntry(
+          itemId: 'mv-1',
+          title: '星际穿越',
+          category: DownloadCategory.movie,
+          status: PhoneDownloadStatus.downloading,
+          bytes: (1.68 * _gb).round(),
+          totalBytes: 4 * _gb,
+          bytesPerSecond: 74 * 1024 * 1024,
+          progress: 0.42,
+        ),
+      ];
+      port.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('42%　74 MB/s'), findsOneWidget);
+      expect(find.text('1.7'), findsOneWidget);
+
+      port.usedBytes = (3.4 * _gb).round();
+      port.categoryBytes = {DownloadCategory.movie: (3.4 * _gb).round()};
+      port.active = [
+        PhoneDownloadedEntry(
+          itemId: 'mv-1',
+          title: '星际穿越',
+          category: DownloadCategory.movie,
+          status: PhoneDownloadStatus.downloading,
+          bytes: (3.4 * _gb).round(),
+          totalBytes: 4 * _gb,
+          bytesPerSecond: 74 * 1024 * 1024,
+          progress: 0.85,
+        ),
+      ];
+      port.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('85%　74 MB/s'), findsOneWidget);
+      expect(find.text('3.4'), findsOneWidget);
+    });
+
+    testWidgets('4b: 空间不足和超长报错限一行省略号，不溢出且重试/取消按钮始终可见', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(960, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final longErr = '下载失败 · ${'这是一段非常长的错误说明文字用于验证单行省略号截断不会把右侧按钮顶出屏幕' * 3}';
+      final port = _FakeDownloadsPort(
+        active: [
+          PhoneDownloadedEntry(
+            itemId: 'shortfall-1',
+            title: '沙丘 2',
+            category: DownloadCategory.movie,
+            status: PhoneDownloadStatus.failed,
+            bytes: 0,
+            totalBytes: 8 * _gb,
+            shortfallBytes: (2.4 * _gb).round(),
+          ),
+          PhoneDownloadedEntry(
+            itemId: 'long-err-1',
+            title: '奥本海默',
+            category: DownloadCategory.movie,
+            status: PhoneDownloadStatus.failed,
+            bytes: 0,
+            totalBytes: 6 * _gb,
+            error: longErr,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        _wrap(
+          viewport: const Size(960, 720),
+          child: EvDownloadsPage(port: port),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      expect(find.text('空间不足 · 差 2.4 GB'), findsOneWidget);
+      final longErrText = tester.widget<Text>(find.text(longErr));
+      expect(longErrText.maxLines, 1);
+      expect(longErrText.overflow, TextOverflow.ellipsis);
+
+      // 右侧重试和取消按钮都在视口内且可点击
+      final retryFinder = find.byKey(const Key('ev_dl_retry_long-err-1'));
+      final cancelFinder = find.byKey(const Key('ev_dl_cancel_long-err-1'));
+      expect(retryFinder, findsOneWidget);
+      expect(cancelFinder, findsOneWidget);
+      expect(tester.getRect(retryFinder).right, lessThanOrEqualTo(960));
+      expect(tester.getRect(cancelFinder).right, lessThanOrEqualTo(960));
+
+      await tester.tap(retryFinder);
+      await tester.pump();
+      expect(port.retriedIds, ['long-err-1']);
+    });
+
+    testWidgets('4e: 迁移失败和普通失败均显示中文原因（一行省略号）与重试按钮并调用 retry', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      const migrationMsg = '旧版下载仍在进行，请等它停止后再重试';
+      const normalFailMsg = '下载失败 · 服务器出错，请稍后重试';
+      final port = _FakeDownloadsPort(
+        active: [
+          const PhoneDownloadedEntry(
+            itemId: 'mig-1',
+            title: '千与千寻',
+            category: DownloadCategory.anime,
+            status: PhoneDownloadStatus.failed,
+            migrationFailed: true,
+            bytes: 0,
+            totalBytes: 3 * _gb,
+            error: migrationMsg,
+          ),
+          const PhoneDownloadedEntry(
+            itemId: 'fail-1',
+            title: '盗梦空间',
+            category: DownloadCategory.movie,
+            status: PhoneDownloadStatus.failed,
+            bytes: 0,
+            totalBytes: 4 * _gb,
+            error: normalFailMsg,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        _wrap(
+          viewport: const Size(1280, 800),
+          child: EvDownloadsPage(port: port),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final migText = tester.widget<Text>(find.text(migrationMsg));
+      expect(migText.maxLines, 1);
+      expect(migText.overflow, TextOverflow.ellipsis);
+      final failText = tester.widget<Text>(find.text(normalFailMsg));
+      expect(failText.maxLines, 1);
+      expect(failText.overflow, TextOverflow.ellipsis);
+      expect(migText.style?.fontSize, failText.style?.fontSize);
+
+      await tester.tap(find.byKey(const Key('ev_dl_retry_mig-1')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('ev_dl_retry_fail-1')));
+      await tester.pump();
+      expect(port.retriedIds, ['mig-1', 'fail-1']);
+    });
+  });
 }

@@ -17,6 +17,7 @@ import 'phone_recovery.dart';
 import 'scoped_offline_repository.dart';
 import 'transfer_failure.dart';
 import 'native_transfer_receipt.dart';
+import 'plugin_staging_cleanup.dart';
 
 class StaleDownloadJob implements Exception {
   const StaleDownloadJob();
@@ -442,7 +443,15 @@ class SegmentedTransfer {
       if (!active) return;
       fail(cancelToken.cancelError!);
       unawaited(
-        downloader.cancelTaskWithId(task.taskId).catchError((_) => false),
+        downloader
+            .cancelTaskWithId(task.taskId)
+            .catchError((_) => false)
+            .whenComplete(
+              () => cleanupPluginTaskStaging(
+                task.taskId,
+                downloader: downloader,
+              ),
+            ),
       );
     }
 
@@ -491,6 +500,9 @@ class SegmentedTransfer {
           complete();
           return;
         }
+        unawaited(
+          cleanupPluginTaskStaging(task.taskId, downloader: downloader),
+        );
         final exception = event.exception;
         final code = exception is bgd.TaskHttpException
             ? exception.httpResponseCode

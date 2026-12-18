@@ -42,9 +42,16 @@ void Function() listenPhoneNativeStatus(
   };
 }
 
+int _draftSeq = 0;
+
 /// Android invokes this in its callback engine, after posting the normal
 /// status. The plugin can replace that status with waitingToRetry and discard
 /// its exception; retain the original result before consulting connectivity.
+///
+/// Desktop background_downloader invokes this synchronously inside a worker
+/// isolate right before the isolate exits (without awaiting the returned
+/// Future). Writing synchronously ensures the draft file descriptor is closed
+/// and renamed before the isolate terminates, preventing 0-byte FD leaks.
 @pragma('vm:entry-point')
 Future<void> recordPhoneNativeStatus(bgd.TaskStatusUpdate update) async {
   IsolateNameServer.lookupPortByName(_portName)?.send(update.toJson());
@@ -57,14 +64,18 @@ Future<void> recordPhoneNativeStatus(bgd.TaskStatusUpdate update) async {
     meta['savePath'] as String? ?? await update.task.filePath(),
   );
   if (!file.parent.existsSync()) return; // Never revive a deleted generation.
-  final draft = File('${file.path}.${update.task.taskId}.new');
+  final draft = File('${file.path}.${update.task.taskId}.${_draftSeq++}.new');
   try {
-    await draft.writeAsString(jsonEncode(update.toJson()), flush: true);
+    draft.writeAsStringSync(jsonEncode(update.toJson()), flush: true);
     draft.renameSync(file.path);
   } on FileSystemException {
     // Completion still has the normal callback and exact-size disk check.
   } finally {
-    if (draft.existsSync()) draft.deleteSync();
+    try {
+      if (draft.existsSync()) draft.deleteSync();
+    } on FileSystemException {
+      // Ignore cleanup races with a concurrent directory deletion.
+    }
   }
 }
 

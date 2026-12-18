@@ -6,6 +6,7 @@ class AppDelegate: FlutterAppDelegate {
   private var menuChannel: FlutterMethodChannel?
   private var appearanceObservation: NSKeyValueObservation?
   private var activeDownloads = 0
+  private var downloadActivity: NSObjectProtocol?
   private var terminationApproved = false
   private var recordingShortcut = false
   private var activeShortcutSpecs: [String: (String, NSEvent.ModifierFlags)] = [:]
@@ -22,6 +23,10 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   override func applicationWillTerminate(_ notification: Notification) {
+    if let token = downloadActivity {
+      ProcessInfo.processInfo.endActivity(token)
+      downloadActivity = nil
+    }
     appearanceObservation?.invalidate()
     appearanceObservation = nil
     super.applicationWillTerminate(notification)
@@ -41,7 +46,7 @@ class AppDelegate: FlutterAppDelegate {
     channel.setMethodCallHandler { [weak self] call, result in
       switch call.method {
       case "updateActiveDownloads":
-        self?.activeDownloads = call.arguments as? Int ?? 0
+        self?.updateActiveDownloads(call.arguments as? Int ?? 0)
         result(nil)
       case "updateZones":
         let names = (call.arguments as? [String: Any])?["names"] as? [String] ?? []
@@ -58,6 +63,22 @@ class AppDelegate: FlutterAppDelegate {
       default:
         result(FlutterMethodNotImplemented)
       }
+    }
+  }
+
+  private func updateActiveDownloads(_ count: Int) {
+    let normalized = max(0, count)
+    activeDownloads = normalized
+    if normalized > 0 {
+      if downloadActivity == nil {
+        downloadActivity = ProcessInfo.processInfo.beginActivity(
+          options: [.userInitiated],
+          reason: "下载进行中"
+        )
+      }
+    } else if let token = downloadActivity {
+      ProcessInfo.processInfo.endActivity(token)
+      downloadActivity = nil
     }
   }
 
