@@ -3,7 +3,7 @@ import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -1246,6 +1246,13 @@ class PhoneLaunchSplashOverlay extends StatefulWidget {
     'embyview/phone_splash',
   );
 
+  /// Test-only override to simulate Android platform channel behavior on desktop test runners.
+  @visibleForTesting
+  static bool? debugOverrideIsAndroid;
+
+  static bool get _isAndroidPlatform =>
+      debugOverrideIsAndroid ?? (!kIsWeb && Platform.isAndroid);
+
   /// Whether the active launch splash already reached its 1.5s timeout cap.
   static bool get hasTimedOut => _timedOut;
 
@@ -1280,7 +1287,7 @@ class PhoneLaunchSplashOverlay extends StatefulWidget {
   }
 
   static void _whenSystemSplashExited(VoidCallback onReady) {
-    if (_systemSplashExited || kIsWeb || !Platform.isAndroid) {
+    if (_systemSplashExited || !_isAndroidPlatform) {
       onReady();
       return;
     }
@@ -1312,7 +1319,7 @@ class PhoneLaunchSplashOverlay extends StatefulWidget {
   /// Marks that the phone startup route already displayed this splash so the
   /// incoming [EvPhoneHost] continues seamlessly without replaying entrance.
   static void markStartupHandoff() {
-    if (_activeInstanceCount == 0) {
+    if (_activeInstanceCount == 0 || _timedOut) {
       clearStartupTimeline();
     }
     _startupHandoffPending = true;
@@ -1398,8 +1405,9 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
 
   void _armMaxVisibleTimer() {
     final maxDur = widget.maxVisibleDuration;
-    if (maxDur == null || _selfTimedOut || !widget.visible) return;
-    _maxVisibleTimer?.cancel();
+    if (maxDur == null || _selfTimedOut || !widget.visible || _maxVisibleTimer != null) {
+      return;
+    }
     final startedAt = PhoneLaunchSplashOverlay._entranceStartedAt ?? DateTime.now();
     PhoneLaunchSplashOverlay._entranceStartedAt ??= startedAt;
     final remaining = maxDur - DateTime.now().difference(startedAt);
@@ -1465,6 +1473,11 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
         }
       } else {
         if (_effectivelyVisible) {
+          // Start the hard 1.5s cap clock as soon as the Flutter overlay mounts,
+          // running in parallel with the 900ms native splash-exit channel
+          // fallback so a missing native callback can never push timeout to 2.4s.
+          PhoneLaunchSplashOverlay._entranceStartedAt ??= DateTime.now();
+          _armMaxVisibleTimer();
           _scheduleEntranceStart();
           _barCtrl ??= AnimationController(
             vsync: this,
@@ -1492,10 +1505,8 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
       void onReady() {
         _pendingSplashExitWaiter = null;
         if (!mounted || !_effectivelyVisible) return;
-        // Record the visible-splash clock only once Android's system splash
-        // view has actually been removed and Flutter's circular icon is on screen.
+        // Record the visible-splash clock if not already armed on mount.
         PhoneLaunchSplashOverlay._entranceStartedAt ??= DateTime.now();
-        _armMaxVisibleTimer();
         if (_enterValue >= 1.0) return;
         if (PhoneMotion.isDisabled(context)) {
           setState(() {

@@ -206,6 +206,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   VoidCallback? _hostNoticeAction;
   Timer? _hostNoticeTimer;
   bool _launchSplashVisible = false;
+  bool _launchSplashMounted = false;
   bool _launchSplashAnimateEntrance = true;
   bool _launchContentReady = false;
   bool _launchMinElapsed = false;
@@ -294,10 +295,13 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       if ((handedOff && PhoneLaunchSplashOverlay.hasTimedOut) ||
           remainingMax <= Duration.zero) {
         _launchSplashVisible = false;
+        _launchSplashMounted = false;
         _launchContentReady = true;
         _launchMinElapsed = true;
+        PhoneLaunchSplashOverlay.clearStartupTimeline();
       } else {
         _launchSplashVisible = true;
+        _launchSplashMounted = true;
         // Keep entrance animation running continuously from startup handoff
         // instead of snapping straight to 1.0.
         _launchSplashAnimateEntrance = true;
@@ -430,6 +434,11 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     if (oldWidget.services.sessionId != widget.services.sessionId) {
       widget.onCloseActivePlayer?.call();
       PhoneMobilePlaybackPermit.clearPendingLaunchGrant();
+      _launchSplashMinTimer?.cancel();
+      _launchSplashMaxTimer?.cancel();
+      _launchSplashVisible = false;
+      _launchSplashMounted = false;
+      PhoneLaunchSplashOverlay.clearStartupTimeline();
       _bootstrapHomeLogic?.dispose();
       _bootstrapHomeLogic = null;
       _navLogic?.dispose();
@@ -1590,10 +1599,16 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
                       ),
                     ),
                   ),
-                  PhoneLaunchSplashOverlay(
-                    visible: _launchSplashVisible,
-                    animateEntrance: _launchSplashAnimateEntrance,
-                  ),
+                  if (_launchSplashMounted)
+                    PhoneLaunchSplashOverlay(
+                      visible: _launchSplashVisible,
+                      animateEntrance: _launchSplashAnimateEntrance,
+                      onDismissed: () {
+                        if (mounted && _launchSplashMounted) {
+                          setState(() => _launchSplashMounted = false);
+                        }
+                      },
+                    ),
                 ],
               ),
             );

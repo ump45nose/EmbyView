@@ -3,9 +3,11 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide Page;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/entry.dart' show EmbyViewPhoneStartupHost;
 import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
 import 'package:moonfin/embyview/logic/home/home_logic.dart';
 import 'package:moonfin/embyview/ui/components/components.dart';
@@ -187,15 +189,18 @@ class _FakeNetworkMonitor implements PhoneNetworkMonitor {
   void dispose() => _ctrl.close();
 }
 
-EmbyViewServices _makeServices(EmbyViewData data) {
+EmbyViewServices _makeServices(
+  EmbyViewData data, {
+  String sessionId = 'r4_test_session',
+}) {
   return EmbyViewServices(
-    sessionId: 'r4_test_session',
+    sessionId: sessionId,
     accounts: FakeAccounts(
-      initial: const AccountSnapshot(
+      initial: AccountSnapshot(
         phase: AccountPhase.signedIn,
-        current: AccountProfile(id: 'u1', displayName: 'sfw', serverId: 's1'),
+        current: const AccountProfile(id: 'u1', displayName: 'sfw', serverId: 's1'),
         serverName: '家里的 Emby',
-        sessionId: 'r4_test_session',
+        sessionId: sessionId,
       ),
     ),
     preferences: FakePreferences(),
@@ -1922,6 +1927,153 @@ void _registerW41cR1Tests() {
         dotAll: true,
       );
       expect(regPattern.hasMatch(src), isTrue);
+    });
+  });
+
+  _registerW41cR2Tests();
+}
+
+void _registerW41cR2Tests() {
+  group('R4 W4.1c R2: Cold-start splash regression tests', () {
+    testWidgets('R2-1: EmbyViewPhoneStartupHost timeout reveals home skeleton and hides upstream Moonfin startup screen', (
+      tester,
+    ) async {
+      PhoneLaunchSplashOverlay.clearStartupTimeline(resetSystemSplash: true);
+      addTearDown(
+        () => PhoneLaunchSplashOverlay.clearStartupTimeline(resetSystemSplash: true),
+      );
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: MediaQuery(
+            data: const MediaQueryData(size: Size(390, 844)),
+            child: EmbyViewPhoneStartupHost(
+              child: const Center(
+                key: Key('upstream_moonfin_logo'),
+                child: Text('Moonfin'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const Key('ev_phone_launch_splash')), findsOneWidget);
+
+      // Past 1.5s cap + 350ms exit fade: splash dismisses, home skeleton shows,
+      // upstream Moonfin startup child stays offstage and is never exposed.
+      await tester.pump(const Duration(milliseconds: 1350));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const Key('ev_phone_launch_splash')), findsNothing);
+      expect(find.byType(PhoneSkeleton), findsWidgets);
+      expect(find.byKey(const Key('upstream_moonfin_logo')), findsNothing);
+      expect(
+        find.byKey(const Key('upstream_moonfin_logo'), skipOffstage: false),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('R2-2: Timeout into home then switching user resets splash state for next startup', (
+      tester,
+    ) async {
+      PhoneLaunchSplashOverlay.clearStartupTimeline(resetSystemSplash: true);
+      addTearDown(
+        () => PhoneLaunchSplashOverlay.clearStartupTimeline(resetSystemSplash: true),
+      );
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      // 1) Startup splash times out at 1.5s.
+      PhoneLaunchSplashOverlay.markStartupHandoff();
+      await tester.pumpWidget(
+        _wrapPhone(
+          const Stack(
+            fit: StackFit.expand,
+            children: [
+              PhoneLaunchSplashOverlay(
+                visible: true,
+                maxVisibleDuration: Duration(milliseconds: 1500),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 1550));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(PhoneLaunchSplashOverlay.hasTimedOut, isTrue);
+
+      // 2) Enter EvPhoneHost as user 1 -> splash is not permanently mounted.
+      final s1 = _makeServices(_R4FakeData(zoneList: const []), sessionId: 'u1');
+      await tester.pumpWidget(_wrapPhone(EvPhoneHost(services: s1)));
+      await tester.pumpAndSettle();
+      expect(find.byType(PhoneLaunchSplashOverlay), findsNothing);
+
+      // 3) Switch to user 2 on the same EvPhoneHost -> timeout & timeline are cleared.
+      final s2 = _makeServices(_R4FakeData(zoneList: const []), sessionId: 'u2');
+      await tester.pumpWidget(_wrapPhone(EvPhoneHost(services: s2)));
+      await tester.pumpAndSettle();
+      expect(PhoneLaunchSplashOverlay.hasTimedOut, isFalse);
+      expect(PhoneLaunchSplashOverlay.entranceStartedAt, isNull);
+
+      // 4) Re-enter startup host -> new splash mounts and starts fresh at radius 80.
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: MediaQuery(
+            data: const MediaQueryData(size: Size(390, 844)),
+            child: const EmbyViewPhoneStartupHost(child: SizedBox.shrink()),
+          ),
+        ),
+      );
+      expect(find.byKey(const Key('ev_phone_launch_splash')), findsOneWidget);
+      final clip = tester.widget<ClipRRect>(
+        find.byKey(const Key('ev_phone_splash_icon_clip')),
+      );
+      expect((clip.borderRadius as BorderRadius).topLeft.x, closeTo(80.0, 0.1));
+    });
+
+    testWidgets('R2-3: Missing Android splash-exit callback still enforces 1.5s cap instead of 2.4s', (
+      tester,
+    ) async {
+      PhoneLaunchSplashOverlay.clearStartupTimeline(resetSystemSplash: true);
+      PhoneLaunchSplashOverlay.debugOverrideIsAndroid = true;
+      const channel = MethodChannel('embyview/phone_splash');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'isSystemSplashExited') return false;
+            return null;
+          });
+      addTearDown(() {
+        PhoneLaunchSplashOverlay.debugOverrideIsAndroid = null;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+        PhoneLaunchSplashOverlay.clearStartupTimeline(resetSystemSplash: true);
+      });
+
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        _wrapPhone(
+          const Stack(
+            fit: StackFit.expand,
+            children: [
+              PhoneLaunchSplashOverlay(
+                visible: true,
+                maxVisibleDuration: Duration(milliseconds: 1500),
+              ),
+            ],
+          ),
+        ),
+      );
+      // 1.5s cap runs in parallel with the 900ms channel fallback.
+      await tester.pump(const Duration(milliseconds: 1510));
+      expect(PhoneLaunchSplashOverlay.hasTimedOut, isTrue);
+
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const Key('ev_phone_launch_splash')), findsNothing);
     });
   });
 }

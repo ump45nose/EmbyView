@@ -86,6 +86,7 @@ import 'ui/learning/ev_vocab_page.dart';
 import 'ui/login/ev_moonfin_login_backend.dart';
 import 'ui/palette/ev_command_palette.dart';
 import 'ui/person/ev_person_page.dart';
+import 'ui/phone/home/phone_home_page.dart';
 import 'ui/phone/login/phone_login_view.dart';
 import 'ui/phone/phone_host.dart';
 import 'ui/phone/shell/phone_shell.dart';
@@ -3181,6 +3182,9 @@ class _EmbyViewSplashHostState extends State<EmbyViewSplashHost> {
           child: const Stack(
             fit: StackFit.expand,
             children: [
+              PhoneHomePage(
+                state: PhoneHomeState(loading: true, downloadBadge: 0),
+              ),
               PhoneLaunchSplashOverlay(
                 visible: true,
                 maxVisibleDuration: Duration(milliseconds: 1500),
@@ -3270,7 +3274,10 @@ class _EmbyViewPhoneStartupHostState extends State<EmbyViewPhoneStartupHost> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        widget.child,
+        // Keep upstream StartupScreen mounted offstage so its session restore
+        // & redirect logic runs, while never exposing the upstream Moonfin logo
+        // or spinner if the 1.5s splash cap expires first.
+        Offstage(offstage: true, child: widget.child),
         EvScaleScope(
           sizeClass: EvSizeClass.phone,
           child: EvThemeScope(
@@ -3280,6 +3287,9 @@ class _EmbyViewPhoneStartupHostState extends State<EmbyViewPhoneStartupHost> {
             child: const Stack(
               fit: StackFit.expand,
               children: [
+                PhoneHomePage(
+                  state: PhoneHomeState(loading: true, downloadBadge: 0),
+                ),
                 PhoneLaunchSplashOverlay(
                   visible: true,
                   maxVisibleDuration: Duration(milliseconds: 1500),
