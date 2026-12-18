@@ -1409,7 +1409,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
           homeCache: _homeCache,
           initialScrollOffset: _routeScrollOffset,
           forceRefreshOnMount: _homeReconnectRefreshPending,
-          onForcedRefreshStarted: () {
+          onForcedRefreshFinished: () {
             if (mounted && _homeReconnectRefreshPending) {
               setState(() => _homeReconnectRefreshPending = false);
             }

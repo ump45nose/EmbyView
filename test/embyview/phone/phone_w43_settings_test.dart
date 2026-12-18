@@ -1,17 +1,22 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:moonfin/data/services/download_service.dart';
 import 'package:moonfin/data/services/sync_service.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart'
     show LocalPreferences, SubtitleAutoMode, ThemeMode;
 import 'package:moonfin/embyview/contracts/services.dart';
+import 'package:moonfin/embyview/data/diagnostics_exporter.dart';
 import 'package:moonfin/embyview/downloads/phone_transfer_hook.dart';
 import 'package:moonfin/embyview/downloads/scoped_offline_repository.dart';
 import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
+import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/phone/downloads/phone_downloads_page.dart';
 import 'package:moonfin/embyview/ui/phone/kit/phone_motion.dart';
@@ -20,6 +25,7 @@ import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
 import 'package:moonfin/embyview/ui/phone/phone_host.dart';
 import 'package:moonfin/embyview/ui/phone/settings/phone_settings_page.dart';
 import 'package:moonfin/embyview/ui/phone/settings/phone_settings_subpages.dart';
+import 'package:moonfin/embyview/ui/phone/settings/phone_settings_view.dart';
 import 'package:moonfin/embyview/ui/phone/shell/phone_shell.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
@@ -44,13 +50,40 @@ class _FakeOfflineRepo extends Fake implements PhoneOfflineRepository {
   String get serverId => 'srv1';
 }
 
-class _FakeDownloadService extends Fake implements DownloadService {}
+class _FakeDownloadService extends Fake implements DownloadService {
+  @override
+  void removeListener(VoidCallback listener) {}
+}
 
-class _FakeTransferHook extends Fake implements PhoneTransferHook {}
+class _FakeTransferHook extends Fake implements PhoneTransferHook {
+  @override
+  Future<void> Function()? refreshNetworkPolicy;
+}
 
-class _FakeUserPrefs extends Fake implements UserPreferences {}
+class _FakeUserPrefs extends Fake implements UserPreferences {
+  @override
+  T get<T>(Preference<T> pref) {
+    if (pref == UserPreferences.downloadStorageLimitMb) return (40 * 1024) as T;
+    if (pref == UserPreferences.downloadRemoveWatchedAfterHours) return (-1) as T;
+    if (pref == UserPreferences.downloadWifiOnly) return true as T;
+    return pref.defaultValue;
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {}
+}
 
 class _FakeSyncService extends Fake implements SyncService {}
+
+class _StubDiagnosticsExporter extends EvDiagnosticsExporter {
+  const _StubDiagnosticsExporter();
+  @override
+  Future<int> estimateRecentLogsBytes({
+    DateTime? now,
+    Duration window = EvDiagnosticsExporter.defaultWindow,
+    List<Directory>? logDirectories,
+  }) async => 1024 * 1024;
+}
 
 class _SwitchableHomeFakeData extends FakeData implements ZoneCacheSource {
   _SwitchableHomeFakeData(this.cached, this.responses);
@@ -711,65 +744,127 @@ void main() {
     );
 
     testWidgets(
-      'R1-2: background download row scrolls into view automatically on 360x640 when opened from banner',
+      'R1-2: on 360x640 tapping downloads banner scrolls background download row into view while gear opens at top',
       (tester) async {
+        SharedPreferences.setMockInitialValues({});
         await tester.binding.setSurfaceSize(const Size(360, 640));
         addTearDown(() => tester.binding.setSurfaceSize(null));
 
+        final prefs = FakePreferences();
+        final accounts = FakeAccounts();
+        final net = _OfflineNetworkMonitor(PhoneNetworkKind.wifi);
+        addTearDown(() async {
+          await prefs.close();
+          await accounts.close();
+          await net.close();
+        });
+
         var openedBattery = 0;
+        final downloads = DownloadsLogic(
+          client: _FakeClient(),
+          repository: _FakeOfflineRepo(),
+          service: _FakeDownloadService(),
+          transfer: _FakeTransferHook(),
+          prefs: _FakeUserPrefs(),
+          sync: _FakeSyncService(),
+          isAnime: (_) => false,
+          network: net,
+          backgroundDownloadAdapter: PhoneBackgroundDownloadAdapter(
+            isSupported: () => true,
+            isIgnoringBatteryOptimizations: () async => false,
+            notificationsEnabled: () async => true,
+            openBatterySettings: () async {
+              openedBattery++;
+              return true;
+            },
+          ),
+        );
+        downloads.active = const [
+          PhoneDownloadedEntry(
+            itemId: 'ep-1',
+            title: '测试影片',
+            category: DownloadCategory.movie,
+            status: PhoneDownloadStatus.downloading,
+            bytes: 1024 * 1024 * 200,
+            totalBytes: 1024 * 1024 * 500,
+            progress: 0.4,
+          ),
+        ];
+        await downloads.refreshBackgroundDownloadStatus();
+        DownloadsLogic.current = downloads;
+        addTearDown(() {
+          if (identical(DownloadsLogic.current, downloads)) {
+            DownloadsLogic.current = null;
+          }
+          downloads.dispose();
+        });
+
+        final services = EmbyViewServices(
+          sessionId: 'sess_dl_banner_360',
+          preferences: prefs,
+          accounts: accounts,
+          data: FakeData(),
+        );
+
         await tester.pumpWidget(
           _wrapPhone(
-            PhoneDownloadsSettingsPage(
-              autoDeleteWatched: false,
-              storageLimit: '40 GB',
-              wifiOnlyDownload: true,
-              showBackgroundDownload: true,
-              batteryOptimizationExempt: false,
-              notificationsEnabled: true,
-              focusTarget: PhoneSettingsFocusTarget.backgroundDownload,
-              onOpenBatterySettings: () => openedBattery++,
+            EvPhoneHost(
+              services: services,
+              downloadsLogic: downloads,
+              networkMonitor: net,
+              initialRoute: '/embyview/downloads',
             ),
             size: const Size(360, 640),
           ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1) Tap the top battery-optimization guide banner on Downloads page.
+        expect(
+          find.byKey(const Key('ev_phone_downloads_bg_guide_banner')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const Key('ev_phone_downloads_bg_guide_banner')),
         );
         await tester.pumpAndSettle();
 
         final rowFinder = find.byKey(
           const Key('ev_phone_settings_background_download'),
         );
-        final rect = tester.getRect(rowFinder);
-        expect(rect.top, greaterThanOrEqualTo(0.0));
-        expect(rect.bottom, lessThanOrEqualTo(640.0));
+        final bannerRect = tester.getRect(rowFinder);
+        expect(bannerRect.top, greaterThanOrEqualTo(0.0));
+        expect(bannerRect.bottom, lessThanOrEqualTo(640.0));
 
-        // Tapping directly without tester.ensureVisible succeeds.
+        // Directly tappable without tester.ensureVisible.
         await tester.tap(rowFinder);
         await tester.pump();
         expect(openedBattery, 1);
 
-        // Normal gear entry (no focusTarget) stays at top of the page.
-        await tester.pumpWidget(
-          _wrapPhone(
-            const PhoneDownloadsSettingsPage(
-              key: ValueKey('normal_gear'),
-              autoDeleteWatched: false,
-              storageLimit: '40 GB',
-              wifiOnlyDownload: true,
-              showBackgroundDownload: true,
-              batteryOptimizationExempt: false,
-              notificationsEnabled: true,
-            ),
-            size: const Size(360, 640),
-          ),
+        // 2) Go back to Downloads page and tap the normal gear icon.
+        await tester.tap(
+          find.byKey(const Key('ev_phone_settings_section_back')),
         );
         await tester.pumpAndSettle();
-        final topRect = tester.getRect(rowFinder);
-        expect(topRect.bottom, greaterThan(640.0));
+        await tester.tap(find.byKey(const Key('ev_phone_downloads_settings')));
+        await tester.pumpAndSettle();
+
+        final scrollable = tester.state<ScrollableState>(
+          find.descendant(
+            of: find.byKey(const Key('ev_phone_settings_page_downloads')),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        expect(scrollable.position.pixels, 0.0);
+        final gearRect = tester.getRect(rowFinder);
+        expect(gearRect.bottom, greaterThan(640.0));
       },
     );
 
     testWidgets(
-      'R1-3: subtitle language rows/buttons use 0.97 press scale and exporting logs row dims to 0.4',
+      'R1-3: subtitle language controls physically scale to 0.97 on hold and real log export dims row & blocks repeat taps',
       (tester) async {
+        // Part A: hold each subtitle language control and measure actual rendered scale.
         await tester.pumpWidget(
           _wrapPhone(
             PhoneSubtitleLangSettingsPage(
@@ -779,6 +874,7 @@ void main() {
             ),
           ),
         );
+        await tester.pumpAndSettle();
 
         for (final key in [
           const Key('ev_phone_sub_lang_down_zh'),
@@ -786,38 +882,108 @@ void main() {
           const Key('ev_phone_sub_lang_remove_zh'),
           const Key('ev_phone_sub_lang_add_ja'),
         ]) {
-          final pressScale = tester.widget<PhonePressScale>(
-            find
-                .ancestor(of: find.byKey(key), matching: find.byType(PhonePressScale))
-                .first,
+          final finder = find.byKey(key);
+          await tester.ensureVisible(finder);
+          await tester.pumpAndSettle();
+          final beforeWidth = tester.getRect(finder).width;
+          final gesture = await tester.startGesture(tester.getCenter(finder));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 150));
+          final pressedWidth = tester.getRect(finder).width;
+          expect(
+            pressedWidth / beforeWidth,
+            closeTo(0.97, 0.01),
+            reason: 'Control $key should physically scale to 0.97 while held',
           );
-          expect(pressScale.pressedScale, 0.97);
+          await gesture.cancel();
+          await tester.pumpAndSettle();
+          expect(tester.getRect(finder).width, closeTo(beforeWidth, 0.5));
         }
+
+        // Part B: tap real "导出诊断日志" in PhoneSettingsView while simulated save dialog is pending.
+        FilePickerMacOS.registerWith();
+        final saveCompleter = Completer<String?>();
+        var saveCalls = 0;
+        const pickerChannel = MethodChannel(
+          'miguelruivo.flutter.plugins.filepicker',
+        );
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pickerChannel, (call) async {
+              if (call.method == 'saveFile' || call.method == 'save') {
+                saveCalls++;
+                return saveCompleter.future;
+              }
+              return null;
+            });
+        addTearDown(() {
+          if (!saveCompleter.isCompleted) saveCompleter.complete(null);
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(pickerChannel, null);
+        });
+
+        final prefs = FakePreferences();
+        final accounts = FakeAccounts();
+        addTearDown(() async {
+          await prefs.close();
+          await accounts.close();
+        });
+        final services = EmbyViewServices(
+          sessionId: 'sess_about_export',
+          preferences: prefs,
+          accounts: accounts,
+          data: FakeData(),
+        );
+        final settingsLogic = SettingsLogic(
+          services: services,
+          diagnosticsExporter: const _StubDiagnosticsExporter(),
+        );
+        await settingsLogic.load();
+        addTearDown(settingsLogic.dispose);
 
         await tester.pumpWidget(
           _wrapPhone(
-            const PhoneAboutSettingsPage(
-              versionLabel: '1.0.0',
-              upstreamLabel: '基于 Moonfin 3.1.1',
-              logSizeLabel: '1.2 MB',
-              exportingLogs: true,
+            PhoneSettingsView(
+              services: services,
+              settingsLogic: settingsLogic,
+              initialSection: PhoneSettingsSection.about,
             ),
           ),
         );
+        await tester.pumpAndSettle();
 
+        final exportRow = find.byKey(const Key('ev_phone_settings_export_logs'));
+        expect(exportRow, findsOneWidget);
+
+        // Tap once -> export enters pending state while saveFile dialog awaits.
+        await tester.tap(exportRow);
+        await tester.pump();
+        expect(saveCalls, 1);
+        expect(find.text('导出中…'), findsOneWidget);
+
+        // Export row dimmed to 0.4, version row stays full brightness.
         final exportOpacity = tester.widget<Opacity>(
-          find.descendant(
-            of: find.byKey(const Key('ev_phone_settings_export_logs')),
-            matching: find.byType(Opacity),
-          ),
+          find.descendant(of: exportRow, matching: find.byType(Opacity)),
         );
         expect(exportOpacity.opacity, 0.4);
-        // Static display rows remain full brightness (no Opacity wrapper).
         expect(
           find.descendant(
             of: find.byKey(const Key('ev_phone_settings_version')),
             matching: find.byType(Opacity),
           ),
+          findsNothing,
+        );
+
+        // Tapping again while exporting does not start a duplicate export.
+        await tester.tap(exportRow);
+        await tester.pump();
+        expect(saveCalls, 1);
+
+        // Dismiss save dialog -> exits exporting state cleanly.
+        saveCompleter.complete(null);
+        await tester.pumpAndSettle();
+        expect(find.text('导出中…'), findsNothing);
+        expect(
+          find.descendant(of: exportRow, matching: find.byType(Opacity)),
           findsNothing,
         );
       },
@@ -1034,6 +1200,148 @@ void main() {
         expect(find.byKey(const Key('ev_phone_offline_notice')), findsNothing);
         expect(data.homeCalls, greaterThanOrEqualTo(2));
         expect(find.text('FreshHomeB'), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      'R1-5c: switching to Downloads while reconnect refresh is in-flight still shows fresh HomeB upon returning (mid-session offline)',
+      (tester) async {
+        final prefs = FakePreferences();
+        final accounts = FakeAccounts();
+        addTearDown(() async {
+          await prefs.close();
+          await accounts.close();
+        });
+        const zones = [
+          ZoneTile(
+            id: 'z-movies',
+            name: '电影',
+            iconKey: 'nav_movie',
+            colorSlot: 0,
+            total: 10,
+            unit: '部',
+            kind: ZoneKind.movies,
+          ),
+        ];
+        final secondReq = Completer<HomeData>();
+        final data = _SwitchableHomeFakeData(zones, [
+          () async => _makeHomeData('HomeA', zones),
+          () => secondReq.future,
+          () async => _makeHomeData('HomeB', zones),
+        ]);
+        final services = EmbyViewServices(
+          sessionId: 'sess_reconnect_switch_mid',
+          preferences: prefs,
+          accounts: accounts,
+          data: data,
+        );
+        final net = _OfflineNetworkMonitor(PhoneNetworkKind.wifi);
+        addTearDown(net.close);
+
+        await tester.pumpWidget(
+          _wrapPhone(
+            EvPhoneHost(
+              services: services,
+              networkMonitor: net,
+              initialRoute: '/embyview/home',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('HomeA'), findsWidgets);
+
+        // Drop network, then reconnect while 2nd home request stays pending.
+        net.emit(PhoneNetworkKind.offline);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_phone_offline_notice')), findsOneWidget);
+
+        net.emit(PhoneNetworkKind.wifi);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_phone_offline_notice')), findsNothing);
+        expect(data.homeCalls, 2);
+
+        // Switch away to Downloads while request is still in-flight.
+        await tester.tap(find.byKey(const Key('ev_phone_tab_downloads')));
+        await tester.pumpAndSettle();
+
+        // In-flight request completes with HomeB while user is on Downloads.
+        secondReq.complete(_makeHomeData('HomeB', zones));
+        await tester.pumpAndSettle();
+
+        // Return to Home -> must display HomeB, not stale HomeA.
+        await tester.tap(find.byKey(const Key('ev_phone_tab_home')));
+        await tester.pumpAndSettle();
+        expect(find.text('HomeB'), findsWidgets);
+        expect(find.text('HomeA'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'R1-5d: switching to Downloads while reconnect refresh is in-flight still shows fresh HomeB upon returning (cold-start offline)',
+      (tester) async {
+        final prefs = FakePreferences();
+        final accounts = FakeAccounts();
+        addTearDown(() async {
+          await prefs.close();
+          await accounts.close();
+        });
+        const zones = [
+          ZoneTile(
+            id: 'z-movies',
+            name: '电影',
+            iconKey: 'nav_movie',
+            colorSlot: 0,
+            total: 10,
+            unit: '部',
+            kind: ZoneKind.movies,
+          ),
+        ];
+        final secondReq = Completer<HomeData>();
+        final data = _SwitchableHomeFakeData(zones, [
+          () async => _makeHomeData('ColdHomeA', zones),
+          () => secondReq.future,
+          () async => _makeHomeData('FreshHomeB', zones),
+        ]);
+        final services = EmbyViewServices(
+          sessionId: 'sess_reconnect_switch_cold',
+          preferences: prefs,
+          accounts: accounts,
+          data: data,
+        );
+        final net = _OfflineNetworkMonitor(PhoneNetworkKind.offline);
+        addTearDown(net.close);
+
+        await tester.pumpWidget(
+          _wrapPhone(
+            EvPhoneHost(
+              services: services,
+              networkMonitor: net,
+              initialRoute: '/embyview/home',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_phone_offline_notice')), findsOneWidget);
+
+        // Reconnect while 2nd home request stays pending.
+        net.emit(PhoneNetworkKind.wifi);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('ev_phone_offline_notice')), findsNothing);
+        expect(data.homeCalls, 2);
+
+        // Switch away to Downloads while request is in-flight.
+        await tester.tap(find.byKey(const Key('ev_phone_tab_downloads')));
+        await tester.pumpAndSettle();
+
+        // In-flight request completes with FreshHomeB.
+        secondReq.complete(_makeHomeData('FreshHomeB', zones));
+        await tester.pumpAndSettle();
+
+        // Return to Home -> must display FreshHomeB, not ColdHomeA.
+        await tester.tap(find.byKey(const Key('ev_phone_tab_home')));
+        await tester.pumpAndSettle();
+        expect(find.text('FreshHomeB'), findsWidgets);
+        expect(find.text('ColdHomeA'), findsNothing);
       },
     );
   });

@@ -40,7 +40,7 @@ class PhoneHomeView extends StatefulWidget {
     required this.homeCache,
     this.initialScrollOffset = 0,
     this.forceRefreshOnMount = false,
-    this.onForcedRefreshStarted,
+    this.onForcedRefreshFinished,
     this.downloadsLogic,
     this.onSelectTabId,
     this.onOpenZone,
@@ -62,7 +62,7 @@ class PhoneHomeView extends StatefulWidget {
   final HomeCache homeCache;
   final double initialScrollOffset;
   final bool forceRefreshOnMount;
-  final VoidCallback? onForcedRefreshStarted;
+  final VoidCallback? onForcedRefreshFinished;
   final DownloadsLogic? downloadsLogic;
   final ValueChanged<String>? onSelectTabId;
   final ValueChanged<ZoneTile>? onOpenZone;
@@ -115,17 +115,20 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
       cache: widget.homeCache,
     );
     _logic.addListener(_onLogicChanged);
-    if (_logic.state.home == null || widget.forceRefreshOnMount) {
-      if (widget.forceRefreshOnMount) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) widget.onForcedRefreshStarted?.call();
-        });
-      }
+    if (widget.forceRefreshOnMount) {
+      unawaited(_runForcedRefresh());
+    } else if (_logic.state.home == null) {
       unawaited(_logic.load(refreshZones: true));
     } else {
       _notifyZonesIfChanged(_logic.state.zones);
     }
     _notifyProfileIfChanged(_logic.state.account.current?.id);
+  }
+
+  Future<void> _runForcedRefresh() async {
+    await _logic.load(refreshZones: true);
+    if (!mounted) return;
+    widget.onForcedRefreshFinished?.call();
   }
 
   void _notifyInitialContentReady(ImageProvider<Object>? heroBackdrop) {
@@ -150,10 +153,7 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
         if (mounted) setState(() {});
       });
     } else if (!oldWidget.forceRefreshOnMount && widget.forceRefreshOnMount) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) widget.onForcedRefreshStarted?.call();
-      });
-      unawaited(_logic.load(refreshZones: true));
+      unawaited(_runForcedRefresh());
     }
   }
 
