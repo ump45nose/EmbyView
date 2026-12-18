@@ -1157,50 +1157,76 @@ class PhoneShellScaffold extends StatelessWidget {
 
 /// Offline notice shown on non-download pages while the device has no network.
 /// Keeps the bottom tab bar mounted with non-download tabs dimmed & disabled.
+/// When [cachedContent] is provided (cached home shelves or persistent zone
+/// cache on home), renders it below the existing offline notice.
 class PhoneOfflineNoticePage extends StatelessWidget {
   const PhoneOfflineNoticePage({
     super.key,
     required this.activeTabId,
     required this.onOpenDownloads,
     this.onSelectTabId,
+    this.cachedContent,
   });
 
   final String activeTabId;
   final VoidCallback onOpenDownloads;
   final ValueChanged<String>? onSelectTabId;
+  final Widget? cachedContent;
+
+  Widget _buildNotice() => PhoneEmptyState(
+    key: const Key('ev_phone_offline_notice'),
+    illustration: EvIcons.illPlug,
+    illustrationSize: 96,
+    title: '当前处于离线模式',
+    message: '连上网络后可浏览片库，现在可以看已下载的影片',
+    actions: [
+      PhoneButton(
+        key: const Key('ev_phone_offline_go_downloads'),
+        label: '去看已下载',
+        icon: EvIcons.download,
+        style: PhoneButtonStyle.primary,
+        onTap: onOpenDownloads,
+      ),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
+    final topInset = MediaQuery.paddingOf(context).top;
     return PhoneShellScaffold(
       activeTabId: activeTabId,
       onSelectTabId: onSelectTabId,
       offlineDim: true,
-      bottomFadeHeight: 0,
+      bottomFadeHeight: cachedContent == null ? 0 : 108,
       body: Stack(
         fit: StackFit.expand,
         children: [
           const PhoneAmbient(),
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 260,
-            child: PhoneEmptyState(
-              key: const Key('ev_phone_offline_notice'),
-              illustration: EvIcons.illPlug,
-              illustrationSize: 96,
-              title: '当前处于离线模式',
-              message: '连上网络后可浏览片库，现在可以看已下载的影片',
-              actions: [
-                PhoneButton(
-                  key: const Key('ev_phone_offline_go_downloads'),
-                  label: '去看已下载',
-                  icon: EvIcons.download,
-                  style: PhoneButtonStyle.primary,
-                  onTap: onOpenDownloads,
-                ),
-              ],
+          if (cachedContent == null)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 260,
+              child: _buildNotice(),
+            )
+          else
+            SingleChildScrollView(
+              key: const Key('ev_phone_offline_cached_scroll'),
+              padding: EdgeInsets.fromLTRB(
+                0,
+                topInset + 56,
+                0,
+                PhoneMetrics.tabBarClearance,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildNotice(),
+                  const SizedBox(height: 28),
+                  cachedContent!,
+                ],
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -1240,18 +1266,53 @@ class PhoneLaunchSplashOverlay extends StatefulWidget {
   static int _activeInstanceCount = 0;
   static bool _systemSplashExited = false;
   static bool _splashChannelInstalled = false;
+  static bool? _supportsThemedSplash;
+  static ThemeMode? _lastSyncedSplashTheme;
   static Timer? _systemSplashFallbackTimer;
   static final List<VoidCallback> _systemSplashExitWaiters = [];
   static const MethodChannel _phoneSplashChannel = MethodChannel(
     'embyview/phone_splash',
   );
 
+  /// Android 12+ SplashScreen spec (when icon background matches window
+  /// background): foreground drawable sits in a 288dp canvas masked to a
+  /// 192dp circle (`288 * 2/3 = 192dp`). Verified pixel-for-pixel on API 34.
+  static const double systemSplashCanvasDp = 288.0;
+  static const double systemSplashCircleDp = 192.0;
+
   /// Test-only override to simulate Android platform channel behavior on desktop test runners.
   @visibleForTesting
   static bool? debugOverrideIsAndroid;
 
+  /// Test-only override for API 33+ `SplashScreen.setSplashScreenTheme` support.
+  @visibleForTesting
+  static bool? debugOverrideSupportsThemedSplash;
+
   static bool get _isAndroidPlatform =>
       debugOverrideIsAndroid ?? (!kIsWeb && Platform.isAndroid);
+
+  static bool get _hasThemedSplashSupport =>
+      debugOverrideSupportsThemedSplash ?? (_supportsThemedSplash ?? true);
+
+  /// Persists the next cold-start Android 13+ (API 33+) system splash theme
+  /// so paper theme boots on a light `#FAF9F5` canvas and cinema on `#0A0A0A`.
+  /// No-op on non-Android platforms or Android 12 (API 31–32).
+  static Future<void> syncSystemSplashTheme(ThemeMode mode) async {
+    if (!_isAndroidPlatform) return;
+    if (_lastSyncedSplashTheme == mode && _supportsThemedSplash != null) return;
+    _lastSyncedSplashTheme = mode;
+    try {
+      final supported = await _phoneSplashChannel.invokeMethod<bool>(
+        'setSplashTheme',
+        mode.name,
+      );
+      if (supported != null) {
+        _supportsThemedSplash = supported;
+      }
+    } catch (_) {
+      // Channel unavailable on desktop/TV/tests.
+    }
+  }
 
   /// Whether the active launch splash already reached its 1.5s timeout cap.
   static bool get hasTimedOut => _timedOut;
@@ -1305,6 +1366,18 @@ class PhoneLaunchSplashOverlay extends StatefulWidget {
             _markSystemSplashExited();
           }),
     );
+    if (_supportsThemedSplash == null) {
+      unawaited(
+        _phoneSplashChannel
+            .invokeMethod<bool>('supportsThemedSplash')
+            .then((supported) {
+              if (supported != null) {
+                _supportsThemedSplash = supported;
+              }
+            })
+            .catchError((Object _) {}),
+      );
+    }
     _systemSplashFallbackTimer?.cancel();
     _systemSplashFallbackTimer = Timer(
       const Duration(milliseconds: 900),
@@ -1344,6 +1417,8 @@ class PhoneLaunchSplashOverlay extends StatefulWidget {
     _systemSplashExitWaiters.clear();
     if (resetSystemSplash) {
       _systemSplashExited = false;
+      _supportsThemedSplash = null;
+      _lastSyncedSplashTheme = null;
     }
   }
 
@@ -1597,7 +1672,14 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
     }
     final theme = EvTheme.of(context);
     const barWidth = 160.0;
-    const systemSplashBg = Color(0xFF0A0A0A);
+    // On API 33+, LaunchThemePaper already renders `#FAF9F5` so the overlay
+    // starts directly on `theme.bg` with zero dark flash. On API 31–32, system
+    // splash is fixed at `#0A0A0A`, so the overlay smoothly cross-fades from
+    // `#0A0A0A` into the paper backdrop.
+    final systemSplashBg =
+        (theme.isPaper && PhoneLaunchSplashOverlay._hasThemedSplashSupport)
+        ? theme.bg
+        : const Color(0xFF0A0A0A);
 
     return Positioned.fill(
       key: const Key('ev_phone_launch_splash'),
@@ -1632,9 +1714,17 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
               final barRaw = ((raw - 0.35) / 0.55).clamp(0.0, 1.0);
               final barT = Curves.easeOutCubic.transform(barRaw);
 
-              final clipSize = 160.0 + (116.0 - 160.0) * morphT;
-              final clipRadius = 80.0 + (26.0 - 80.0) * morphT;
-              final iconCanvasSize = 200.0 + (144.0 - 200.0) * morphT;
+              final clipSize =
+                  PhoneLaunchSplashOverlay.systemSplashCircleDp +
+                  (116.0 - PhoneLaunchSplashOverlay.systemSplashCircleDp) *
+                      morphT;
+              final startRadius =
+                  PhoneLaunchSplashOverlay.systemSplashCircleDp / 2.0;
+              final clipRadius = startRadius + (26.0 - startRadius) * morphT;
+              final iconCanvasSize =
+                  PhoneLaunchSplashOverlay.systemSplashCanvasDp +
+                  (144.0 - PhoneLaunchSplashOverlay.systemSplashCanvasDp) *
+                      morphT;
 
               return ColoredBox(
                 color: systemSplashBg,

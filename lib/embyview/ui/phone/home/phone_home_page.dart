@@ -1185,3 +1185,135 @@ class _HomeEmptyBody extends StatelessWidget {
     );
   }
 }
+
+/// Read-only cached home preview rendered below [PhoneOfflineNoticePage] when
+/// the device is offline and cached zones or cached home shelves are available.
+class PhoneOfflineCachedHomeContent extends StatelessWidget {
+  const PhoneOfflineCachedHomeContent({
+    super.key,
+    this.zones = const [],
+    this.shelves = const [],
+  });
+
+  final List<ZoneTile> zones;
+  final List<HomeShelf> shelves;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    return Opacity(
+      opacity: 0.78,
+      child: Column(
+        key: const Key('ev_phone_offline_cached_home'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (zones.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: PhoneMetrics.pagePadding,
+              ),
+              child: Text(
+                '片库分区（离线缓存）',
+                key: const Key('ev_phone_offline_cached_zones_header'),
+                style: PhoneText.listHead(theme),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: PhoneMetrics.pagePadding,
+              ),
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  for (final z in zones)
+                    Container(
+                      key: Key('ev_phone_offline_cached_zone_${z.id}'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: PhoneColors.card(theme),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: theme.line),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          PhoneZoneIcon(
+                            EvIcons.byKey(z.iconKey),
+                            size: 16,
+                            color: PhoneColors.mutedFg(theme),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            z.name,
+                            style: PhoneText.body(
+                              theme,
+                              size: 14,
+                              weight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+          ],
+          for (final shelf in shelves)
+            if (shelf.items.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: PhoneMetrics.pagePadding,
+                ),
+                child: Text(
+                  shelf.title,
+                  style: PhoneText.listHead(theme),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 196,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: PhoneMetrics.pagePadding,
+                  ),
+                  itemCount: shelf.items.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 12),
+                  itemBuilder: (context, index) {
+                    final card = shelf.items[index];
+                    return SizedBox(
+                      width: 112,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          PhonePoster(
+                            width: 112,
+                            fallbackTitle: card.title,
+                            fallbackColor: card.art.poster.fallbackColor,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            card.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: PhoneText.body(theme, size: 13),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 20),
+            ],
+        ],
+      ),
+    );
+  }
+}

@@ -1022,6 +1022,7 @@ class PhoneButton extends StatelessWidget {
     this.progress,
     this.onTap,
     this.textColor,
+    this.pressedScale = 0.97,
   });
 
   final String label;
@@ -1033,6 +1034,7 @@ class PhoneButton extends StatelessWidget {
   final double? progress;
   final VoidCallback? onTap;
   final Color? textColor;
+  final double pressedScale;
 
   @override
   Widget build(BuildContext context) {
@@ -1057,9 +1059,11 @@ class PhoneButton extends StatelessWidget {
     }
     final effectiveFg = textColor ?? fg;
     final radius = BorderRadius.circular(height / 2);
+    final enabled = onTap != null;
 
-    return PhonePressScale(
-      enabled: onTap != null,
+    final button = PhonePressScale(
+      enabled: enabled,
+      pressedScale: pressedScale,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
@@ -1132,6 +1136,10 @@ class PhoneButton extends StatelessWidget {
       ),
     ),
     );
+    if (!enabled) {
+      return Opacity(opacity: 0.4, child: button);
+    }
+    return button;
   }
 }
 
@@ -2142,7 +2150,9 @@ class _PhoneBottomSheetHostState extends State<PhoneBottomSheetHost> {
 }
 
 /// Segmented control (`.seg`) for sort / theme selectors.
-class PhoneSegmented<T> extends StatelessWidget {
+/// Indicator `.sgi` glides across items via `left` + `width` (`280ms`,
+/// `EvCurves.out`); pressed item scales to `0.96`; disabled dims to `0.4`.
+class PhoneSegmented<T> extends StatefulWidget {
   const PhoneSegmented({
     super.key,
     required this.items,
@@ -2154,83 +2164,205 @@ class PhoneSegmented<T> extends StatelessWidget {
   final T selected;
   final ValueChanged<T>? onChanged;
 
+  static const Duration indicatorDuration = Duration(milliseconds: 280);
+  static const Duration textDuration = Duration(milliseconds: 200);
+  static const double pressedScale = 0.96;
+
+  @override
+  State<PhoneSegmented<T>> createState() => _PhoneSegmentedState<T>();
+}
+
+class _PhoneSegmentedState<T> extends State<PhoneSegmented<T>> {
+  final GlobalKey _trackKey = GlobalKey();
+  List<GlobalKey> _itemKeys = const [];
+  Rect? _indicatorRect;
+  bool _hasMeasured = false;
+  bool _measureScheduled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncKeys();
+    _scheduleMeasure();
+  }
+
+  @override
+  void didUpdateWidget(PhoneSegmented<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.items.length != widget.items.length) {
+      _syncKeys();
+    }
+    _scheduleMeasure();
+  }
+
+  void _syncKeys() {
+    _itemKeys = List<GlobalKey>.generate(
+      widget.items.length,
+      (_) => GlobalKey(),
+      growable: false,
+    );
+  }
+
+  void _scheduleMeasure() {
+    if (_measureScheduled) return;
+    _measureScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _measureScheduled = false;
+      if (!mounted) return;
+      _measureSelected();
+    });
+  }
+
+  void _measureSelected() {
+    final idx = widget.items.indexWhere((e) => e.$1 == widget.selected);
+    if (idx < 0 || idx >= _itemKeys.length) return;
+    final trackBox =
+        _trackKey.currentContext?.findRenderObject() as RenderBox?;
+    final itemBox =
+        _itemKeys[idx].currentContext?.findRenderObject() as RenderBox?;
+    if (trackBox == null ||
+        itemBox == null ||
+        !trackBox.hasSize ||
+        !itemBox.hasSize) {
+      return;
+    }
+    final offset = itemBox.localToGlobal(Offset.zero, ancestor: trackBox);
+    final next = Rect.fromLTWH(
+      offset.dx,
+      offset.dy,
+      itemBox.size.width,
+      itemBox.size.height,
+    );
+    if (_indicatorRect != next || !_hasMeasured) {
+      setState(() {
+        _indicatorRect = next;
+        _hasMeasured = true;
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
-    final duration = PhoneMotion.resolve(context, EvDurations.fast);
-    final curve = PhoneMotion.emphasizedCurve(context);
-    final count = items.length;
-    final selectedIndex = items.indexWhere((item) => item.$1 == selected);
-    final alignX = count > 1 && selectedIndex >= 0
-        ? -1.0 + 2.0 * (selectedIndex / (count - 1))
-        : 0.0;
+    final enabled = widget.onChanged != null;
+    final indicatorDuration = PhoneMotion.resolve(
+      context,
+      PhoneSegmented.indicatorDuration,
+    );
+    final textDuration = PhoneMotion.resolve(
+      context,
+      PhoneSegmented.textDuration,
+    );
+    final count = widget.items.length;
+    final selectedIndex = widget.items.indexWhere(
+      (item) => item.$1 == widget.selected,
+    );
 
-    return Container(
+    final indicatorDecoration = BoxDecoration(
+      color: theme.isPaper
+          ? const Color(0xFFFFFFFF)
+          : const Color.fromRGBO(255, 255, 255, 0.20),
+      borderRadius: BorderRadius.circular(18),
+      boxShadow: [
+        if (theme.isPaper)
+          const BoxShadow(
+            offset: Offset(0, 1),
+            blurRadius: 2,
+            color: Color.fromRGBO(20, 20, 19, 0.12),
+          )
+        else
+          const BoxShadow(
+            offset: Offset(0, 1),
+            blurRadius: 3,
+            color: Color.fromRGBO(0, 0, 0, 0.15),
+          ),
+      ],
+    );
+
+    final control = Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: PhoneColors.secondary(theme),
         borderRadius: BorderRadius.circular(22),
       ),
-      child: Stack(
-        children: [
-          if (count > 0 && selectedIndex >= 0)
-            Positioned.fill(
-              child: AnimatedAlign(
-                alignment: Alignment(alignX, 0),
-                duration: duration,
-                curve: curve,
-                child: FractionallySizedBox(
-                  widthFactor: 1.0 / count,
-                  heightFactor: 1.0,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: theme.isPaper
-                          ? theme.bg
-                          : const Color.fromRGBO(255, 255, 255, 0.20),
-                      borderRadius: BorderRadius.circular(18),
-                      boxShadow: const [
-                        BoxShadow(
-                          offset: Offset(0, 1),
-                          blurRadius: 3,
-                          color: Color.fromRGBO(0, 0, 0, 0.18),
-                        ),
-                      ],
-                    ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final fallbackWidth =
+              count > 0 && constraints.maxWidth.isFinite
+                  ? constraints.maxWidth / count
+                  : 0.0;
+          final measured = _indicatorRect;
+          final left = measured != null
+              ? measured.left
+              : (selectedIndex >= 0 ? selectedIndex * fallbackWidth : 0.0);
+          final width = measured != null ? measured.width : fallbackWidth;
+
+          return Stack(
+            key: _trackKey,
+            children: [
+              if (count > 0 && selectedIndex >= 0 && width > 0)
+                AnimatedPositioned(
+                  key: const Key('ev_phone_seg_indicator'),
+                  left: left,
+                  top: 0,
+                  bottom: 0,
+                  width: width,
+                  duration: _hasMeasured ? indicatorDuration : Duration.zero,
+                  curve: EvCurves.out,
+                  child: IgnorePointer(
+                    child: DecoratedBox(decoration: indicatorDecoration),
                   ),
                 ),
-              ),
-            ),
-          Row(
-            children: [
-              for (final (value, label) in items)
-                Expanded(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => onChanged?.call(value),
-                    child: Container(
-                      height: 40,
-                      alignment: Alignment.center,
-                      child: AnimatedDefaultTextStyle(
-                        duration: duration,
-                        curve: EvCurves.soft,
-                        style: PhoneText.body(
-                          theme,
-                          size: 15,
-                          weight: value == selected ? FontWeight.w600 : FontWeight.w400,
-                          color: value == selected
-                              ? theme.ink
-                              : PhoneColors.subtle(theme),
+              Row(
+                children: [
+                  for (var i = 0; i < count; i++)
+                    Expanded(
+                      child: PhonePressScale(
+                        enabled: enabled,
+                        pressedScale: PhoneSegmented.pressedScale,
+                        pressDuration: const Duration(milliseconds: 100),
+                        releaseDuration: const Duration(milliseconds: 300),
+                        releaseCurve: EvCurves.spring,
+                        child: GestureDetector(
+                          key: _itemKeys[i],
+                          behavior: HitTestBehavior.opaque,
+                          onTap: enabled
+                              ? () => widget.onChanged!(widget.items[i].$1)
+                              : null,
+                          child: Container(
+                            height: 40,
+                            alignment: Alignment.center,
+                            child: AnimatedDefaultTextStyle(
+                              duration: textDuration,
+                              curve: EvCurves.soft,
+                              style: PhoneText.body(
+                                theme,
+                                size: 15,
+                                weight: widget.items[i].$1 == widget.selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                                color: widget.items[i].$1 == widget.selected
+                                    ? theme.ink
+                                    : PhoneColors.subtle(theme),
+                              ),
+                              child: Text(widget.items[i].$2),
+                            ),
+                          ),
                         ),
-                        child: Text(label),
                       ),
                     ),
-                  ),
-                ),
+                ],
+              ),
             ],
-          ),
-        ],
+          );
+        },
       ),
     );
+
+    if (!enabled) {
+      return Opacity(opacity: 0.4, child: control);
+    }
+    return control;
   }
 }
 
@@ -2335,8 +2467,15 @@ class PhoneListCard extends StatelessWidget {
   }
 }
 
-/// Toggle switch (`.sw`, 52×32), added for W1.3.
-class PhoneSwitch extends StatelessWidget {
+/// Toggle switch (`.toggle`, 52×32) matching `proto.css` lines 825–828 & 913–921:
+/// - Track background color: `250ms`
+/// - Thumb translation: `350ms`, `EvCurves.spring`
+/// - Press: whole switch scales to `0.94` (`100ms`), thumb stretches horizontally
+///   by `1.6275 / 1.3125` (`26 → 32.2`, `160ms`, `EvCurves.spring`), extending
+///   leftward when checked.
+/// - Paper theme active color `#B5532F` with `rgba(181, 83, 47, .28)` glow;
+///   cinema theme `#34C759` with `rgba(52, 199, 89, .34)` glow.
+class PhoneSwitch extends StatefulWidget {
   const PhoneSwitch({
     super.key,
     required this.value,
@@ -2346,34 +2485,133 @@ class PhoneSwitch extends StatelessWidget {
   final bool value;
   final ValueChanged<bool>? onChanged;
 
+  static const double trackWidth = 52.0;
+  static const double trackHeight = 32.0;
+  static const double trackPadding = 3.0;
+  static const double thumbSize = 26.0;
+  static const double stretchedThumbWidth = 32.2; // 26 * (1.6275 / 1.3125)
+  static const double pressedScale = 0.94;
+  static const Duration bgDuration = Duration(milliseconds: 250);
+  static const Duration thumbMoveDuration = Duration(milliseconds: 350);
+  static const Duration thumbStretchDuration = Duration(milliseconds: 160);
+  static const Duration pressScaleDuration = Duration(milliseconds: 100);
+  static const Duration releaseScaleDuration = Duration(milliseconds: 220);
+
+  @override
+  State<PhoneSwitch> createState() => _PhoneSwitchState();
+}
+
+class _PhoneSwitchState extends State<PhoneSwitch> {
+  bool _pressed = false;
+
+  void _setPressed(bool next) {
+    if (_pressed == next || !mounted) return;
+    setState(() => _pressed = next);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
-    final activeBg = theme.isPaper ? theme.priBg : PhoneColors.success(theme);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onChanged == null ? null : () => onChanged!(!value),
-      child: Container(
-        width: 52,
-        height: 32,
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          color: value ? activeBg : PhoneColors.input(theme),
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Align(
-          alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-          child: Container(
-            width: 26,
-            height: 26,
-            decoration: const BoxDecoration(
-              color: Color(0xFFFFFFFF),
-              shape: BoxShape.circle,
+    final enabled = widget.onChanged != null;
+    final bgDuration = PhoneMotion.resolve(context, PhoneSwitch.bgDuration);
+    final moveDuration = PhoneMotion.resolve(
+      context,
+      PhoneSwitch.thumbMoveDuration,
+    );
+    final stretchDuration = PhoneMotion.resolve(
+      context,
+      PhoneSwitch.thumbStretchDuration,
+    );
+    final scaleDuration = PhoneMotion.resolve(
+      context,
+      _pressed
+          ? PhoneSwitch.pressScaleDuration
+          : PhoneSwitch.releaseScaleDuration,
+    );
+
+    final activeBg = theme.isPaper
+        ? const Color(0xFFB5532F)
+        : const Color(0xFF34C759);
+    final glowColor = theme.isPaper
+        ? (widget.value
+              ? const Color.fromRGBO(181, 83, 47, 0.28)
+              : const Color.fromRGBO(20, 20, 19, 0.08))
+        : (widget.value
+              ? const Color.fromRGBO(52, 199, 89, 0.34)
+              : const Color.fromRGBO(255, 255, 255, 0.12));
+
+    final thumbWidth = (_pressed && enabled)
+        ? PhoneSwitch.stretchedThumbWidth
+        : PhoneSwitch.thumbSize;
+    final thumbLeft = widget.value
+        ? PhoneSwitch.trackWidth - PhoneSwitch.trackPadding - thumbWidth
+        : PhoneSwitch.trackPadding;
+
+    final sw = Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: enabled ? (_) => _setPressed(true) : null,
+      onPointerUp: enabled ? (_) => _setPressed(false) : null,
+      onPointerCancel: enabled ? (_) => _setPressed(false) : null,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: enabled ? () => widget.onChanged!(!widget.value) : null,
+        child: AnimatedScale(
+          key: const Key('ev_phone_switch_scale'),
+          scale: (_pressed && enabled) ? PhoneSwitch.pressedScale : 1.0,
+          duration: scaleDuration,
+          curve: _pressed ? EvCurves.soft : EvCurves.spring,
+          child: AnimatedContainer(
+            key: const Key('ev_phone_switch_track'),
+            width: PhoneSwitch.trackWidth,
+            height: PhoneSwitch.trackHeight,
+            duration: bgDuration,
+            curve: EvCurves.soft,
+            decoration: BoxDecoration(
+              color: widget.value ? activeBg : PhoneColors.input(theme),
+              borderRadius: BorderRadius.circular(16),
               boxShadow: [
-                BoxShadow(
-                  offset: Offset(0, 1),
-                  blurRadius: 3,
-                  color: Color.fromRGBO(0, 0, 0, 0.25),
+                if (_pressed && enabled)
+                  BoxShadow(
+                    blurRadius: 8,
+                    spreadRadius: 1,
+                    color: glowColor,
+                  )
+                else if (widget.value && theme.isPaper)
+                  const BoxShadow(
+                    blurRadius: 6,
+                    spreadRadius: 0.5,
+                    color: Color.fromRGBO(181, 83, 47, 0.18),
+                  ),
+              ],
+            ),
+            child: Stack(
+              children: [
+                AnimatedPositioned(
+                  key: const Key('ev_phone_switch_thumb_pos'),
+                  left: thumbLeft,
+                  top: PhoneSwitch.trackPadding,
+                  duration: _pressed ? stretchDuration : moveDuration,
+                  curve: EvCurves.spring,
+                  child: AnimatedContainer(
+                    key: const Key('ev_phone_switch_thumb'),
+                    width: thumbWidth,
+                    height: PhoneSwitch.thumbSize,
+                    duration: stretchDuration,
+                    curve: EvCurves.spring,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFFFFF),
+                      borderRadius: BorderRadius.circular(
+                        PhoneSwitch.thumbSize / 2,
+                      ),
+                      boxShadow: const [
+                        BoxShadow(
+                          offset: Offset(0, 1),
+                          blurRadius: 3,
+                          color: Color.fromRGBO(0, 0, 0, 0.30),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -2381,27 +2619,231 @@ class PhoneSwitch extends StatelessWidget {
         ),
       ),
     );
+
+    if (!enabled) {
+      return Opacity(opacity: 0.4, child: sw);
+    }
+    return sw;
   }
 }
 
-/// Radio indicator (`.radio`, 24×24), added for W1.3.
-class PhoneRadio extends StatelessWidget {
+/// Radio indicator (`.radio`, 24×24) with `300ms` `EvCurves.spring` scale motion.
+class PhoneRadio extends StatefulWidget {
   const PhoneRadio({super.key, required this.selected});
 
   final bool selected;
+
+  static const Duration motionDuration = Duration(milliseconds: 300);
+
+  @override
+  State<PhoneRadio> createState() => _PhoneRadioState();
+}
+
+class _PhoneRadioState extends State<PhoneRadio>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulse = AnimationController(
+      vsync: this,
+      duration: PhoneRadio.motionDuration,
+      value: 1.0,
+    );
+  }
+
+  @override
+  void didUpdateWidget(PhoneRadio oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selected != widget.selected) {
+      if (PhoneMotion.isDisabled(context)) {
+        _pulse.value = 1.0;
+      } else {
+        _pulse.forward(from: 0.0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final activeColor = theme.isPaper ? theme.priBg : PhoneColors.brand(theme);
-    return Container(
-      width: 24,
-      height: 24,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        border: Border.all(
-          color: selected ? activeColor : PhoneColors.input(theme),
-          width: selected ? 7 : 2,
+    final duration = PhoneMotion.resolve(context, PhoneRadio.motionDuration);
+    return AnimatedBuilder(
+      animation: _pulse,
+      builder: (context, child) {
+        final t = EvCurves.spring.transform(_pulse.value);
+        final scale = _pulse.isAnimating
+            ? (widget.selected ? 0.86 + 0.14 * t : 1.0)
+            : 1.0;
+        return Transform.scale(scale: scale, child: child);
+      },
+      child: AnimatedContainer(
+        width: 24,
+        height: 24,
+        duration: duration,
+        curve: EvCurves.spring,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: widget.selected ? activeColor : PhoneColors.input(theme),
+            width: widget.selected ? 7 : 2,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Settings confirmation toast matching `.set-toast` / `.sbbar.ok` in
+/// `proto.css` (lines 900–909 & 2122–2124).
+class PhoneSettingsToast extends StatefulWidget {
+  const PhoneSettingsToast({
+    super.key,
+    required this.text,
+    this.isError = false,
+  });
+
+  final String text;
+  final bool isError;
+
+  @override
+  State<PhoneSettingsToast> createState() => _PhoneSettingsToastState();
+}
+
+class _PhoneSettingsToastState extends State<PhoneSettingsToast>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _enter;
+
+  @override
+  void initState() {
+    super.initState();
+    _enter = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (PhoneMotion.isDisabled(context)) {
+      _enter.value = 1.0;
+    } else if (_enter.status == AnimationStatus.dismissed) {
+      _enter.forward();
+    }
+  }
+
+  @override
+  void didUpdateWidget(PhoneSettingsToast oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text || oldWidget.isError != widget.isError) {
+      if (PhoneMotion.isDisabled(context)) {
+        _enter.value = 1.0;
+      } else {
+        _enter.forward(from: 0.0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _enter.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    final isPaper = theme.isPaper;
+    final Color bg;
+    final Border border;
+    final List<BoxShadow> shadows;
+    final Color textColor;
+    final Color dotColor;
+
+    if (widget.isError) {
+      final err = isPaper
+          ? const Color(0xFFC8463A)
+          : const Color(0xFFE5484D);
+      bg = const Color.fromRGBO(229, 72, 77, 0.14);
+      border = Border.all(
+        color: const Color.fromRGBO(229, 72, 77, 0.45),
+        width: 1,
+      );
+      shadows = const [];
+      textColor = err;
+      dotColor = err;
+    } else if (isPaper) {
+      bg = const Color(0xFFFFFFFF);
+      border = Border.all(color: const Color(0xFFD1CFC5), width: 1);
+      shadows = const [
+        BoxShadow(
+          offset: Offset(0, 4),
+          blurRadius: 14,
+          color: Color.fromRGBO(20, 20, 19, 0.06),
+        ),
+      ];
+      textColor = theme.ink;
+      dotColor = const Color(0xFF5F7346);
+    } else {
+      bg = theme.glassSolid;
+      border = Border.all(color: theme.glassEdge, width: 1);
+      shadows = theme.glassShadow;
+      textColor = theme.ink;
+      dotColor = const Color(0xFF34C759);
+    }
+
+    return AnimatedBuilder(
+      animation: _enter,
+      builder: (context, child) {
+        final t = EvCurves.out.transform(_enter.value);
+        return Opacity(
+          opacity: t.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(0, -6.0 * (1.0 - t)),
+            child: child,
+          ),
+        );
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(12),
+          border: border,
+          boxShadow: shadows,
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: dotColor,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                widget.text,
+                style: PhoneText.body(
+                  theme,
+                  size: 14,
+                  weight: FontWeight.w500,
+                  color: textColor,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

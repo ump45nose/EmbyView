@@ -478,20 +478,26 @@ class _PhoneStaggeredEntranceState extends State<PhoneStaggeredEntrance>
   }
 }
 
-/// Subtle tactile press-scale feedback (`.btn:active { transform: scale(.96) }`)
-/// using a passive [Listener] so it never interferes with gesture arenas,
-/// scrollables, or tap callbacks.
+/// Subtle tactile press-scale feedback (`.btn:active { transform: scale(.97) }`,
+/// `.seg button:active { transform: scale(.96) }`) using a passive [Listener] so
+/// it never interferes with gesture arenas, scrollables, or tap callbacks.
 class PhonePressScale extends StatefulWidget {
   const PhonePressScale({
     super.key,
     required this.child,
     this.pressedScale = 0.96,
     this.enabled = true,
+    this.pressDuration = const Duration(milliseconds: 100),
+    this.releaseDuration = const Duration(milliseconds: 220),
+    this.releaseCurve,
   });
 
   final Widget child;
   final double pressedScale;
   final bool enabled;
+  final Duration pressDuration;
+  final Duration releaseDuration;
+  final Curve? releaseCurve;
 
   @override
   State<PhonePressScale> createState() => _PhonePressScaleState();
@@ -517,9 +523,169 @@ class _PhonePressScaleState extends State<PhonePressScale> {
       onPointerCancel: (_) => _setPressed(false),
       child: AnimatedScale(
         scale: _pressed ? widget.pressedScale : 1.0,
-        duration: EvDurations.fast,
-        curve: _pressed ? EvCurves.soft : PhoneMotion.emphasizedCurve(context),
+        duration: _pressed ? widget.pressDuration : widget.releaseDuration,
+        curve: _pressed
+            ? EvCurves.soft
+            : (widget.releaseCurve ?? EvCurves.spring),
         child: widget.child,
+      ),
+    );
+  }
+}
+
+/// Settings pane enter/leave transition mirroring `.pane.enter` / `.pane.leave`
+/// in `proto.css` (lines 896–899):
+/// - Enter: `200ms`, `EvCurves.out`, fade in while rising from `+1.5%` Y.
+/// - Leave: `140ms`, `EvCurves.soft`, fade out (`IgnorePointer`).
+/// Runs regardless of `glassBlur`; swaps immediately when system animations are
+/// disabled (`PhoneMotion.isDisabled`).
+class PhoneSettingsPaneTransition extends StatefulWidget {
+  const PhoneSettingsPaneTransition({
+    super.key,
+    required this.paneKey,
+    required this.child,
+  });
+
+  final Key paneKey;
+  final Widget child;
+
+  static const Duration enterDuration = Duration(milliseconds: 200);
+  static const Duration leaveDuration = Duration(milliseconds: 140);
+  static const double enterOffsetFraction = 0.015;
+
+  @override
+  State<PhoneSettingsPaneTransition> createState() =>
+      _PhoneSettingsPaneTransitionState();
+}
+
+class _PhoneSettingsPaneTransitionState
+    extends State<PhoneSettingsPaneTransition>
+    with TickerProviderStateMixin {
+  late final AnimationController _enterCtrl;
+  late final AnimationController _leaveCtrl;
+  GlobalKey _activeGlobalKey = GlobalKey();
+  Widget? _leaving;
+  Key? _leavingKey;
+
+  @override
+  void initState() {
+    super.initState();
+    _enterCtrl = AnimationController(
+      vsync: this,
+      duration: PhoneSettingsPaneTransition.enterDuration,
+      value: 1.0,
+    );
+    _leaveCtrl = AnimationController(
+      vsync: this,
+      duration: PhoneSettingsPaneTransition.leaveDuration,
+      value: 1.0,
+    )..addStatusListener(_onLeaveStatus);
+  }
+
+  void _onLeaveStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && _leaving != null && mounted) {
+      setState(() {
+        _leaving = null;
+        _leavingKey = null;
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(PhoneSettingsPaneTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.paneKey != oldWidget.paneKey) {
+      if (PhoneMotion.isDisabled(context)) {
+        _leaving = null;
+        _leavingKey = null;
+        _activeGlobalKey = GlobalKey();
+        _enterCtrl.value = 1.0;
+        _leaveCtrl.value = 1.0;
+        return;
+      }
+      _leaving = KeyedSubtree(
+        key: _activeGlobalKey,
+        child: oldWidget.child,
+      );
+      _leavingKey = oldWidget.paneKey;
+      _activeGlobalKey = GlobalKey();
+      _enterCtrl.forward(from: 0.0);
+      _leaveCtrl.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (PhoneMotion.isDisabled(context) &&
+        (_enterCtrl.isAnimating || _leaveCtrl.isAnimating)) {
+      _enterCtrl.value = 1.0;
+      _leaveCtrl.value = 1.0;
+      _leaving = null;
+      _leavingKey = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _leaveCtrl.removeStatusListener(_onLeaveStatus);
+    _enterCtrl.dispose();
+    _leaveCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = EvTheme.of(context).bg;
+    final active = KeyedSubtree(
+      key: widget.paneKey,
+      child: KeyedSubtree(
+        key: _activeGlobalKey,
+        child: widget.child,
+      ),
+    );
+    final leaving = _leaving;
+    return ColoredBox(
+      color: bg,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (leaving != null)
+            AnimatedBuilder(
+              key: ValueKey(('settings_pane_leave', _leavingKey)),
+              animation: _leaveCtrl,
+              child: IgnorePointer(
+                child: TickerMode(enabled: false, child: leaving),
+              ),
+              builder: (context, child) {
+                final outT = EvCurves.soft.transform(_leaveCtrl.value);
+                return Opacity(
+                  opacity: (1.0 - outT).clamp(0.0, 1.0),
+                  child: child,
+                );
+              },
+            ),
+          AnimatedBuilder(
+            animation: _enterCtrl,
+            child: active,
+            builder: (context, child) {
+              if (_enterCtrl.value >= 1.0) return child!;
+              final inT = EvCurves.out.transform(_enterCtrl.value);
+              return Opacity(
+                key: const Key('ev_phone_settings_pane_enter'),
+                opacity: inT.clamp(0.0, 1.0),
+                child: FractionalTranslation(
+                  translation: Offset(
+                    0,
+                    PhoneSettingsPaneTransition.enterOffsetFraction *
+                        (1.0 - inT),
+                  ),
+                  child: child,
+                ),
+              );
+            },
+          ),
+        ],
       ),
     );
   }

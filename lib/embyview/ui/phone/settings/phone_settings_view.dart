@@ -14,6 +14,7 @@ import '../../../logic/downloads/downloads_logic.dart';
 import '../../../logic/settings/settings_logic.dart';
 import '../../shell/ev_menu_channel.dart';
 import '../downloads/phone_downloads_mapping.dart';
+import '../kit/phone_motion.dart';
 import 'phone_anki_page.dart';
 import 'phone_settings_mapping.dart';
 import 'phone_settings_page.dart';
@@ -39,6 +40,7 @@ class PhoneSettingsView extends StatefulWidget {
     this.onRequestAnkiPermission,
     this.onPushAnkiNow,
     this.initialSection,
+    this.initialFocusTarget,
     this.onBack,
     this.onOpenVocab,
     this.onSwitchUser,
@@ -54,6 +56,7 @@ class PhoneSettingsView extends StatefulWidget {
   final Future<void> Function()? onRequestAnkiPermission;
   final Future<void> Function()? onPushAnkiNow;
   final PhoneSettingsSection? initialSection;
+  final PhoneSettingsFocusTarget? initialFocusTarget;
   final VoidCallback? onBack;
   final VoidCallback? onOpenVocab;
   final VoidCallback? onSwitchUser;
@@ -65,10 +68,12 @@ class PhoneSettingsView extends StatefulWidget {
   State<PhoneSettingsView> createState() => _PhoneSettingsViewState();
 }
 
-class _PhoneSettingsViewState extends State<PhoneSettingsView> {
+class _PhoneSettingsViewState extends State<PhoneSettingsView>
+    with WidgetsBindingObserver {
   late SettingsLogic _logic;
   late bool _ownsLogic;
   PhoneSettingsSection? _section;
+  PhoneSettingsFocusTarget? _focusTarget;
   _PhoneSettingsLeafSubpage? _leaf;
   String? _localNotice;
   final _aiKeyDraft = OriginBoundSecretDraft();
@@ -80,7 +85,12 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
   void initState() {
     super.initState();
     _section = widget.initialSection;
+    _focusTarget = widget.initialFocusTarget;
     _initLogic();
+    WidgetsBinding.instance.addObserver(this);
+    if (_section == PhoneSettingsSection.downloads) {
+      unawaited(_downloads?.refreshBackgroundDownloadStatus());
+    }
     InlineBackInterceptor.push(_handleInlineBack);
     _menuToken = EvMenuChannel.instance.registerHandler(
       (action, _) => action == EvMenuAction.back ? _handleInlineBack() : false,
@@ -178,7 +188,15 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      unawaited(_downloads?.refreshBackgroundDownloadStatus());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     if (_menuToken != null) {
       EvMenuChannel.instance.unregisterHandler(_menuToken!);
     }
@@ -193,9 +211,13 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
 
   void _openSection(PhoneSettingsSection section) {
     _logic.clearNotice();
+    if (section == PhoneSettingsSection.downloads) {
+      unawaited(_downloads?.refreshBackgroundDownloadStatus());
+    }
     setState(() {
       _localNotice = null;
       _section = section;
+      _focusTarget = null;
       _leaf = null;
     });
     _backDispatcher?.takePriority();
@@ -206,6 +228,7 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
     setState(() {
       _localNotice = null;
       _section = null;
+      _focusTarget = null;
       _leaf = null;
     });
   }
@@ -333,6 +356,25 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
   }
 
   Widget _buildWithAnki(
+    BuildContext context,
+    SettingsState settings,
+    DownloadsLogic? downloads,
+    AnkiPushState anki,
+  ) {
+    final leaf = _leaf;
+    final section = _section;
+    final Key paneKey = leaf != null
+        ? ValueKey('phone_settings_leaf_${leaf.name}')
+        : section != null
+            ? ValueKey('phone_settings_section_${section.name}')
+            : const ValueKey('phone_settings_root');
+    return PhoneSettingsPaneTransition(
+      paneKey: paneKey,
+      child: _buildPaneContent(context, settings, downloads, anki),
+    );
+  }
+
+  Widget _buildPaneContent(
     BuildContext context,
     SettingsState settings,
     DownloadsLogic? downloads,
@@ -467,6 +509,12 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
             storageLimitMb: downloads?.limitMb ?? 40 * 1024,
             wifiOnlyDownload: state.wifiOnlyDownload,
             mobilePlayPolicy: settings.prefs.mobileNetworkPlaybackPolicy,
+            showBackgroundDownload:
+                downloads?.supportsBackgroundDownloadSettings ?? false,
+            batteryOptimizationExempt:
+                downloads?.batteryOptimizationExempt ?? true,
+            notificationsEnabled: downloads?.notificationsEnabled ?? true,
+            focusTarget: _focusTarget,
             onBack: sectionBack,
             onToggleAutoDelete: downloads == null
                 ? null
@@ -485,6 +533,12 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView> {
                 (p) => p.copyWith(mobileNetworkPlaybackPolicy: policy),
               ),
             ),
+            onOpenBatterySettings: downloads == null
+                ? null
+                : () => unawaited(downloads.openBatteryOptimizationSettings()),
+            onOpenNotificationSettings: downloads == null
+                ? null
+                : () => unawaited(downloads.openNotificationSettings()),
           ),
         PhoneSettingsSection.subtitles => PhoneSubtitlesHubSettingsPage(
             defaultSubtitle: state.defaultSubtitle,

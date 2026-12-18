@@ -350,6 +350,7 @@ PhoneDownloadsState mapPhoneDownloadsState({
   required List<PhoneDownloadEntryRecord> active,
   required List<PhoneDownloadGroupRecord> completed,
   DateTime? now,
+  bool showBackgroundDownloadBanner = false,
 }) {
   const orderedZones = [
     (PhoneStorageZone.tv, '剧集'),
@@ -588,6 +589,7 @@ PhoneDownloadsState mapPhoneDownloadsState({
     segments: segments,
     activeTasks: activeTasks,
     downloaded: downloaded,
+    showBackgroundDownloadBanner: showBackgroundDownloadBanner,
   );
 }
 
