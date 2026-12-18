@@ -278,7 +278,7 @@ class SegmentedTransfer {
       headers: {
         ...address.requestHeaders,
         'Range': 'bytes=$start-$end',
-        if (proof?.validator case final tag?) 'If-Range': tag,
+        'If-Range': ?proof?.validator,
         'Accept-Encoding': 'identity',
       },
       // Versioned attempts retry through the queue so the plugin cannot
@@ -798,7 +798,10 @@ class SegmentedTransfer {
           onProgress(end + 1, total);
           break;
         } catch (error) {
-          if (error is StaleDownloadJob || error is RestartSegments) rethrow;
+          if (error is StaleDownloadJob || error is RestartSegments ||
+              error is DownloadVersionUnavailable) {
+            rethrow;
+          }
           checkCancel();
           verify = true;
           final connection = isTransferConnectionFailure(error);
@@ -944,10 +947,6 @@ class SegmentedTransfer {
   }) async {
     if (oldPath == newPath) return;
     final old = File(oldPath), target = File(newPath);
-    if (validated && old.existsSync() && old.lengthSync() == total) {
-      old.renameSync(target.path);
-      return;
-    }
     if (proof != null && proof.ranges && File('$oldPath.partial').existsSync()) {
       adoptPhonePartial(oldPath, newPath, expectedSize: total, version: proof.version);
       if (File('$newPath.partial').existsSync()) return;
@@ -966,6 +965,10 @@ class SegmentedTransfer {
     next.createSync(recursive: true);
     File(p.join(next.path, 'manifest.json'))
         .writeAsStringSync(expected, flush: true);
+    if (validated && proof != null && old.existsSync() && old.lengthSync() == total) {
+      old.renameSync(target.path);
+      return;
+    }
     for (var start = 0; start < total; start += partBytes) {
       final part = File(p.join(oldParts.path, '$start.part'));
       final length = math.min(partBytes, total - start);

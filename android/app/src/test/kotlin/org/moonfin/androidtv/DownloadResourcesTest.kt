@@ -4,6 +4,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DownloadResourcesTest {
+    @Test fun repeatedTimeoutSurvivesFailedCommitAndEngineLoss() {
+        val dir = java.nio.file.Files.createTempDirectory(java.io.File(".").toPath(), "timeout").toFile()
+        try {
+            var failures = 0
+            val markers = TimeoutMarkers(dir, { _, _ -> false }, { failures++ })
+            val owner = "a".repeat(64)
+            val resources = DownloadResources({}, {}, { error("detached") }, { markers.save(owner) })
+            repeat(2) {
+                resources.acquire {}
+                resources.finish(true)
+                resources.finish(true)
+            }
+            assertEquals(2, failures)
+            val reopened = TimeoutMarkers(dir, { _, _ -> true }, { fail() })
+            assertEquals(setOf(owner), reopened.pending(emptySet()))
+            assertTrue(reopened.clear(owner))
+            assertTrue(reopened.pending(emptySet()).isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun systemTimeoutStopsBeforeFlutterEvenIfFlutterIsGone() {
         val events = mutableListOf<String>()
         val resources = DownloadResources(

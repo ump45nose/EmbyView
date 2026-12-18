@@ -1,3 +1,34 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+
+import 'transfer_failure.dart';
+
+class DownloadVersionUnavailable implements Exception {
+  const DownloadVersionUnavailable();
+}
+
+/// A failed metadata lookup must not enter the transfer's indefinite
+/// connection retry loop. Relinquish the worker after two retries.
+Future<T> queryDownloadVersion<T>(
+  Future<T> Function() read,
+  CancelToken token,
+) async {
+  for (var attempt = 0; ; attempt++) {
+    if (token.isCancelled) throw token.cancelError!;
+    try {
+      return await read();
+    } catch (error) {
+      if (!isTransferConnectionFailure(error)) rethrow;
+      if (attempt >= 2) throw const DownloadVersionUnavailable();
+      await Future.any([
+        Future<void>.delayed(Duration(seconds: 1 << attempt)),
+        token.whenCancel.then<void>((e) => throw e),
+      ]);
+    }
+  }
+}
+
 /// Emby may report the size of the .strm pointer, not the movie.
 class EmbyFileVersion {
   const EmbyFileVersion(this.source, this.modified, this.size);

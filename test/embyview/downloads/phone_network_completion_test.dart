@@ -158,6 +158,8 @@ class _PluginStorage extends Mock implements bgd.PersistentStorage {
   @override
   Future<void> removePausedTask(String? id) async {}
   @override
+  Future<List<bgd.ResumeData>> retrieveAllResumeData() async => [?resumeData];
+  @override
   Future<bgd.ResumeData?> retrieveResumeData(String id) async => resumeData;
   @override
   Future<void> storeResumeData(bgd.ResumeData data) async {
@@ -887,6 +889,211 @@ void main() {
     expect(pluginStorage.records.containsKey(running.taskId), true);
     expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
   });
+
+  for (final scenario in [
+    'upgrade with native worker',
+    'upgrade with plugin record only',
+    'upgrade with no resume mapping',
+    'upgrade with scoped generation',
+    'new job with zero-size strm',
+    'version lookup offline until network returns',
+  ]) {
+    test('Mac original recovery: $scenario', () async {
+      final upgrade = scenario.startsWith('upgrade');
+      var outage = scenario.startsWith('version');
+      var queries = 0;
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const id = '70119', source = 'mediasource_70119';
+      const version = EmbyFileVersion(
+        source,
+        '2026-11-11T08:29:18.0000000Z',
+        0,
+      );
+      final item = {
+        'Id': id,
+        'Name': '走向共和结尾',
+        'Type': 'Episode',
+        'MediaType': 'Video',
+        'DateModified': version.modified,
+        'MediaSources': [
+          {'Id': source, 'Container': 'strm', 'Size': 0},
+        ],
+      };
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final base = 'http://127.0.0.1:${server.port}';
+      when(() => client.baseUrl).thenReturn(base);
+      final api = client.itemsApi;
+      when(() => api.getItem(id, fields: any(named: 'fields')))
+          .thenAnswer((call) async {
+            if (call.namedArguments[#fields] == 'MediaSources,DateModified') {
+              queries++;
+              if (outage) throw const SocketException('offline');
+            }
+            return Map.of(item);
+          });
+      when(() => api.getMediaSegments(id)).thenAnswer((_) async => []);
+      final resolver = _Resolver();
+      when(
+        () =>
+            resolver.resolve(any(), mediaSourceId: any(named: 'mediaSourceId')),
+      ).thenAnswer((_) async => null);
+      final hook = _FallbackHook(resolver, _Subtitles());
+      addTearDown(hook.dispose);
+      final owned = await Directory('${root.path}/EmbyView/Downloads')
+          .create(recursive: true);
+      service.installPhoneTransfer(repo, hook, storage: _Storage(owned));
+      final old = '${owned.path}/old.mkv';
+      final bytes = [...mediaBytes, ...List.filled(8188, 7)];
+      if (upgrade) {
+        final scoped = scenario.endsWith('generation');
+        if (scoped) await repo.beginJob(id);
+        final staging = await GetIt.instance<StoragePathService>()
+            .getStagingDir();
+        final task = bgd.DownloadTask(
+          taskId: '70119::old',
+          url: '$base/Items/70119/Download',
+          baseDirectory: bgd.BaseDirectory.root,
+          directory: owned.path.substring(1),
+          filename: 'old.mkv',
+          group: BackgroundDownloadCoordinator.mediaGroup,
+          metaData: jsonEncode({
+            'itemId': id,
+            'quality': 'original',
+            'savePath': old,
+            if (scoped) ...{
+              'EmbyViewJobGeneration': 1,
+              'EmbyViewJobServerId': 's',
+            },
+          }),
+        );
+        if (scenario.endsWith('worker')) tasks[task.taskId] = task;
+        pluginStorage.records[task.taskId] = bgd.TaskRecord(
+          task,
+          bgd.TaskStatus.running,
+          .25,
+          8192,
+        );
+        final file = File(
+          '${staging.path}/com.bbflight.background_downloader70119',
+        )..writeAsBytesSync(bytes.sublist(0, 2048));
+        if (!scenario.endsWith('mapping')) {
+          pluginStorage.resumeData = bgd.ResumeData(task, file.path, 2048);
+        }
+        File('${staging.path}/com.bbflight.background_downloader70118')
+            .writeAsBytesSync([1]);
+      } else {
+        await repo.beginJob(id);
+        File('$old.partial').writeAsBytesSync(bytes.sublist(0, 2048));
+        File('$old.partial.resume.json').writeAsStringSync(
+          jsonEncode({'total': 8192, 'emby': version.checkpoint(8192)}),
+        );
+      }
+      await repo.upsertItem(
+        DownloadedItemsCompanion(
+          itemId: const Value(id),
+          serverId: const Value('s'),
+          type: const Value('Episode'),
+          name: const Value('走向共和结尾'),
+          downloadStatus: const Value(1),
+          localFilePath: Value(upgrade ? null : old),
+          qualityPreset: const Value('original'),
+          metadataJson: Value(
+            jsonEncode({
+              ...item,
+              if (!upgrade) ...{
+                evDownloadMediaSourceKey: source,
+                'EmbyViewDownloadQueued': true,
+              },
+            }),
+          ),
+        ),
+      );
+      final ranges = <String?>[];
+      server.listen((request) async {
+        final range = request.headers.value('range');
+        ranges.add(range);
+        if (range != null) {
+          request.response.statusCode = 206;
+          request.response.headers.set('content-range', 'bytes 2048-8191/8192');
+        }
+        request.response.headers.contentType = ContentType.binary;
+        request.response.contentLength = range == null ? 8192 : 6144;
+        request.response.add(bytes.sublist(range == null ? 0 : 2048));
+        await request.response.close();
+      });
+      await service.recoverIncompleteDownloads();
+      final row = (await repo.getItem(id))!;
+      if (upgrade) {
+        expect(
+          calls
+              .where((c) => c.method == 'cancelTasksWithIds')
+              .any((c) => (c.arguments as List).contains('70119::old')),
+          true,
+        );
+        expect(pluginStorage.records, isEmpty);
+        expect(
+          File('${root.path}/.incoming/com.bbflight.background_downloader70119')
+              .existsSync(),
+          false,
+        );
+        expect(
+          File('${root.path}/.incoming/com.bbflight.background_downloader70118')
+              .existsSync(),
+          true,
+        );
+        expect(row.parsedMetadata['EmbyViewDownloadQueued'], true);
+      }
+      if (outage) {
+        final sync = _Sync(), network = _Network();
+        when(() => sync.syncPhoneProgress(client, serverId: 's'))
+            .thenAnswer((_) async => const SyncResult(synced: 0, failed: 0));
+        final logic = DownloadsLogic(
+          client: client,
+          repository: repo,
+          service: service,
+          transfer: hook,
+          prefs: prefs,
+          sync: sync,
+          isAnime: (_) => false,
+          network: network,
+        );
+        addTearDown(() async {
+          logic.dispose();
+          await network.events.close();
+        });
+        final paused = Completer<void>();
+        logic.addListener(() {
+          if (!paused.isCompleted &&
+              logic.statusFor(id)?.status == PhoneDownloadStatus.paused) {
+            paused.complete();
+          }
+        });
+        await logic.start();
+        await paused.future.timeout(const Duration(seconds: 10));
+        expect(service.inFlightItemIds, isEmpty);
+        expect(queries, 3);
+        expect(ranges, isEmpty);
+        outage = false;
+        network.events.add(PhoneNetworkKind.offline);
+        network.events.add(PhoneNetworkKind.wifi);
+        await notifications.finished.future.timeout(
+          const Duration(seconds: 10),
+        );
+      } else {
+        await service.downloadItem(
+          AggregatedItem.fromOffline(row),
+          mediaSourceId: source,
+        );
+      }
+      expect(ranges, [upgrade ? null : 'bytes=2048-']);
+      expect(enqueued.isCompleted, false);
+      final done = (await repo.getItem(id))!;
+      expect(done.downloadStatus, 2);
+      expect(File(done.localFilePath!).readAsBytesSync(), bytes);
+    });
+  }
 
   for (final fallback in [
     'Mac original without validator',

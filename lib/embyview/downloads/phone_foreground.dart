@@ -27,10 +27,18 @@ class PhoneForeground with WidgetsBindingObserver {
       .toString();
 
   static Future<void> clearTimeout(String owner) async {
-    await PhoneDownloadSettings._channel.invokeMethod<bool>(
-      'clearTimeout',
-      owner,
-    );
+    try {
+      if (await PhoneDownloadSettings._channel.invokeMethod<bool>(
+            'clearTimeout',
+            owner,
+          ) ==
+          true) {
+        return;
+      }
+    } catch (_) {
+      // The durable row is already paused. A later startup can retry.
+    }
+    debugPrint('[EmbyView:download] timeout acknowledgement failed');
   }
 
   // Read before the queue subscribes to DB changes or drains. Acknowledge
@@ -38,14 +46,22 @@ class PhoneForeground with WidgetsBindingObserver {
   static Future<void> restoreTimeouts(
     PhoneOfflineRepository repo, {
     List<String>? markers,
+    Future<List<String>?> Function()? read,
     Future<void> Function(String)? acknowledge,
   }) async {
-    if (markers == null && !Platform.isAndroid) return;
-    final pending =
-        markers ??
-        await PhoneDownloadSettings._channel.invokeListMethod<String>(
-          'timeouts',
-        );
+    if (markers == null && read == null && !Platform.isAndroid) return;
+    final List<String>? pending;
+    try {
+      pending =
+          markers ??
+          await (read?.call() ??
+              PhoneDownloadSettings._channel.invokeListMethod<String>(
+                'timeouts',
+              ));
+    } catch (_) {
+      debugPrint('[EmbyView:download] timeout markers unavailable');
+      return;
+    }
     if (pending == null || pending.isEmpty) return;
     for (final row in await repo.getItems()) {
       final owner = key(repo, row.itemId);

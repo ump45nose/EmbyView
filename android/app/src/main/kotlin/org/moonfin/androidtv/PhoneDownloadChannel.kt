@@ -34,11 +34,11 @@ internal object PhoneDownloadChannel {
                     return@setMethodCallHandler
                 }
                 "timeouts" -> {
-                    result.success(PhoneDownloadNotification.pauses(app).all.keys.toList())
+                    val keys = PhoneDownloadNotification.pauses(app).all.keys
+                    result.success(PhoneDownloadNotification.markers(app).pending(keys).toList())
                     return@setMethodCallHandler
                 }
-                "clearTimeout" -> PhoneDownloadNotification.pauses(app)
-                    .edit().remove(call.arguments as String).commit()
+                "clearTimeout" -> PhoneDownloadNotification.markers(app).clear(call.arguments as String)
                 "release" -> {
                     PhoneDownloadNotification.stop()
                     true

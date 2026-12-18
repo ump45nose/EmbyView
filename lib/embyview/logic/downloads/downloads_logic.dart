@@ -134,6 +134,7 @@ class DownloadsLogic extends ChangeNotifier
     this.supportsWifiOnly = true,
     this.removeWatched,
     @visibleForTesting this.readNativeResumeData,
+    @visibleForTesting this.readTimeouts,
     PhoneNetworkMonitor? network,
   }) : network = network ?? ConnectivityPhoneNetworkMonitor.shared;
 
@@ -150,6 +151,7 @@ class DownloadsLogic extends ChangeNotifier
   final bool Function()? canDownload;
   final PhoneNetworkMonitor network;
   final Future<List<bgd.ResumeData>> Function()? readNativeResumeData;
+  final Future<List<String>?> Function()? readTimeouts;
   late final _mapper = MediaMapper(
     serverUrl: () => client.baseUrl,
     serverId: repository.serverId,
@@ -172,6 +174,7 @@ class DownloadsLogic extends ChangeNotifier
   final _policyIds = <String>{};
   StreamSubscription? _connectivity, _dbChanges;
   PhoneNetworkKind _kind = PhoneNetworkKind.other;
+  bool _ready = false;
   bool _closed = false;
   bool _closing = false;
   final _deleting = <String>{};
@@ -247,13 +250,15 @@ class DownloadsLogic extends ChangeNotifier
     if (_closing) return;
     if (!SyncService.hasPhoneWrites(client))
       SyncService.openPhoneWrites(client);
-    await PhoneForeground.restoreTimeouts(repository);
+    await PhoneForeground.restoreTimeouts(repository, read: readTimeouts);
     await service.recoverPhoneSegmentTasks();
     if (_closed || _closing) return;
+    _ready = true;
     service.addListener(_changed);
     prefs.addListener(_changed);
     _dbChanges = repository.watchItemChanges().listen((_) => _changed());
     _connectivity = network.onNetworkChanged.listen((kind) {
+      if (kind != PhoneNetworkKind.offline) transfer.networkRestored();
       _kind = kind;
       _changed();
       if (!offline && !_closing) unawaited(flushProgress());
@@ -559,7 +564,7 @@ class DownloadsLogic extends ChangeNotifier
   }
 
   Future<void> _drain() async {
-    if (_closed || _closing || _draining || offline) return;
+    if (!_ready || _closed || _closing || _draining || offline) return;
     _draining = true;
     try {
       for (final row in await repository.getItems()) {
@@ -573,7 +578,9 @@ class DownloadsLogic extends ChangeNotifier
         final raw = repository.rowToRawData(row);
         if (raw[_queueKey] != true && raw[evSegmentedDownloadKey] != true)
           continue;
-        if (raw[_pausedKey] == true || _waitForWifi(raw)) continue;
+        if (raw[_pausedKey] == true || transfer.isPaused(row.itemId) || _waitForWifi(raw)) {
+          continue;
+        }
         service.phoneWifiRequired.remove(row.itemId);
         if (supportsWifiOnly && raw[_wifiKey] == true) {
           service.phoneWifiRequired.add(row.itemId);

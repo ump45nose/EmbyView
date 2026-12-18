@@ -89,13 +89,22 @@ class PhoneTransferHook {
       isPaused(id) ||
       _foregroundBlocked.containsKey(id) ||
       _wifiBlocked.containsKey(id);
-  bool isPaused(String id) => _paused.containsKey(id);
+  // Unlike a user pause, a failed version check relinquishes the worker.
+  final _waitingForVersion = <String>{};
+  void waitForVersion(String id) => _waitingForVersion.add(id);
+  void networkRestored() => _waitingForVersion.clear();
+  bool isPaused(String id) =>
+      _paused.containsKey(id) || _waitingForVersion.contains(id);
   void pause(String id) {
     _paused.putIfAbsent(id, Completer<void>.new);
     _pauseEvents.add(id);
   }
 
-  void resume(String id) => _paused.remove(id)?.complete();
+  void resume(String id) {
+    _waitingForVersion.remove(id);
+    _paused.remove(id)?.complete();
+  }
+
   void dispose() {
     resolver.dispose();
     unawaited(_pauseEvents.close());
@@ -297,7 +306,7 @@ class PhoneTransferPlan {
               : (address) async {
                   final current = await SegmentedTransfer.probe(
                     address,
-                    await readVersion!(),
+                    await queryDownloadVersion(readVersion!, cancelToken),
                   );
                   if (!current.accepts({'size': total, ...proof!.fields})) {
                     throw const RestartSegments();
@@ -332,7 +341,7 @@ class PhoneTransferPlan {
         await waitUntilResumed();
         probe = await SegmentedTransfer.probe(
           await fresh(),
-          await readVersion!(),
+          await queryDownloadVersion(readVersion!, cancelToken),
         );
         total = probe!.total;
         onProgress(0, total);

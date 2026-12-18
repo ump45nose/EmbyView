@@ -142,6 +142,30 @@ class PhoneOfflineRepository extends OfflineRepository {
     ));
   });
 
+  /// A legacy plugin row has no owned draft. Preserve its pause and Wi-Fi
+  /// policy, but give the next job no path or byte count to adopt.
+  Future<void> requeuePluginOriginal(DownloadedItem previous) =>
+      db.transaction(() async {
+        final row = await _rawItem(previous.itemId);
+        if (row == null ||
+            row.jobGeneration != previous.jobGeneration ||
+            row.downloadStatus > 1 ||
+            row.localFilePath != previous.localFilePath) {
+          return;
+        }
+        final raw = rowToRawData(row)..['EmbyViewDownloadQueued'] = true;
+        await _write(
+          row.itemId,
+          DownloadedItemsCompanion(
+            metadataJson: Value(jsonEncode(raw)),
+            localFilePath: const Value(null),
+            fileSizeBytes: const Value(0),
+            downloadStatus: const Value(0),
+            downloadProgress: const Value(0),
+          ),
+        );
+      });
+
   Future<void> recordJobFailure(String id, String error, int? shortfall) =>
       mutateJob(() async {
         final row = await _rawItem(id);

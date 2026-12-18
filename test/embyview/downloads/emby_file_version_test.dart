@@ -14,6 +14,94 @@ void main() {
   setUp(() async => root = await Directory.current.createTemp('.ev-version-'));
   tearDown(() => root.delete(recursive: true));
 
+  const strm = EmbyFileVersion(
+    'mediasource_70119',
+    '2026-11-11T08:29:18.0000000Z',
+    0,
+  );
+
+  test(
+    'version outage backs off then releases the transfer with draft intact',
+    () async {
+      final target = '${root.path}/70119';
+      final draft = File('$target.partial')..writeAsBytesSync([1]);
+      File('${draft.path}.resume.json').writeAsStringSync(
+        jsonEncode({'total': 156022049, 'emby': strm.checkpoint(156022049)}),
+      );
+      final calls = <int>[], clock = Stopwatch()..start();
+      await expectLater(
+        LegacyDownloadEngine().downloadResumable(
+          'http://127.0.0.1:1/70119',
+          target,
+          options: Options(),
+          cancelToken: CancelToken(),
+          onReceiveProgress: (_, _) => fail('no transfer'),
+          pauseEvents: const Stream.empty(),
+          isPaused: () => false,
+          waitUntilResumed: () async {},
+          readVersion: () async {
+            calls.add(clock.elapsedMilliseconds);
+            throw const SocketException('offline');
+          },
+        ),
+        throwsA(isA<DownloadVersionUnavailable>()),
+      );
+      expect(calls, hasLength(3));
+      expect(calls[1] - calls[0], greaterThanOrEqualTo(950));
+      expect(calls[2] - calls[1], greaterThanOrEqualTo(1950));
+      expect(draft.readAsBytesSync(), [1]);
+    },
+  );
+
+  for (final scenario in ['date', 'etag', 'same', 'missing']) {
+    test(
+      'assembled 115 file requires a matching manifest: $scenario',
+      () async {
+        final old = '${root.path}/old', next = '${root.path}/next';
+        File(old).writeAsBytesSync([1, 2, 3]);
+        final parts = await SegmentedTransfer.partsFor(old).create();
+        if (scenario != 'missing') {
+          File('${parts.path}/manifest.json').writeAsStringSync(
+            jsonEncode({
+              'source': strm.source,
+              'size': 3,
+              'partBytes': 3,
+              ...SegmentProof(
+                3,
+                scenario == 'etag' ? '"old"' : null,
+                strm,
+              ).fields,
+            }),
+          );
+        }
+        final current = scenario == 'date'
+            ? EmbyFileVersion(strm.source, date, 0)
+            : strm;
+        final proof = SegmentProof(
+          3,
+          scenario == 'etag' ? '"new"' : null,
+          current,
+        );
+        await SegmentedTransfer.adoptCommitted(
+          old,
+          next,
+          total: 3,
+          mediaSourceId: strm.source,
+          partBytes: 3,
+          validated: true,
+          proof: proof,
+        );
+        expect(File(next).existsSync(), scenario == 'same');
+        if (scenario == 'same') {
+          expect(
+            SegmentedTransfer.compatible(next, proof, strm.source, 3),
+            isTrue,
+          );
+        }
+      },
+    );
+  }
+
   for (final scenario in [
     'same',
     'empty',

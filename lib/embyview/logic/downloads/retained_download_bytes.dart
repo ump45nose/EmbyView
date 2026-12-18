@@ -24,10 +24,10 @@ Future<RetainedDownloadBytes> retainedDownloadBytes(
     if (!seen.add(p.normalize(path))) return 0;
     try {
       return await File(path).length();
-    } on FileSystemException {
-      // Publication, deletion and native resume can move a file during a read.
-      if (!await File(path).exists()) return 0;
-      rethrow;
+    } on PathNotFoundException {
+      // A publish can create the file between length() and an exists() retry.
+      // Count the observed snapshot. The database commit triggers a refresh.
+      return 0;
     }
   }
 

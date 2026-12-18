@@ -171,8 +171,9 @@ void main() {
           mediaSourceId: any(named: 'mediaSourceId'),
         ),
       ).thenAnswer((_) async {
-        if (++resolutions == 1)
+        if (++resolutions == 1) {
           throw const EmbyViewFailure('offline', retryable: true);
+        }
         return address;
       });
       hook.refreshNetworkPolicy = () async {

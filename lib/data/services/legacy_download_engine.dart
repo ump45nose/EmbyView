@@ -460,7 +460,9 @@ class LegacyDownloadEngine {
         );
         if (isPaused()) pause();
         try {
-          final version = await readVersion?.call();
+          final version = readVersion == null
+              ? null
+              : await queryDownloadVersion(readVersion, attempt);
           final replacement = retry ? await refreshRequest?.call() : null;
           retry = true;
           if (attempt.isCancelled) throw attempt.cancelError!;

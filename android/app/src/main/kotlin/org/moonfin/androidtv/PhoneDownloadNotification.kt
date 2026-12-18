@@ -28,6 +28,15 @@ class PhoneDownloadNotification : Service(), ServiceConnection {
         private val request = ForegroundStart()
         private val handler by lazy { Handler(Looper.getMainLooper()) }
         fun pauses(app: Context) = app.getSharedPreferences("download_timeouts", MODE_PRIVATE)
+        internal fun markers(app: Context) = TimeoutMarkers(
+            java.io.File(app.filesDir, "download_timeouts"),
+            { key, paused ->
+                val edit = pauses(app).edit()
+                if (paused) edit.putBoolean(key, true) else edit.remove(key)
+                edit.commit()
+            },
+            { android.util.Log.w("EmbyView", "Failed to persist download timeout change") },
+        )
         private var current: PhoneDownloadNotification? = null
         val active get() = current != null || request.pending
 
@@ -79,7 +88,7 @@ class PhoneDownloadNotification : Service(), ServiceConnection {
         },
         stop = { stopSelf() },
         // The last binding can tear down Flutter before its callback runs.
-        persist = { pauses(this).edit().putBoolean(owner, true).commit() },
+        persist = { markers(this).save(owner) },
         pause = { PhoneDownloadChannel.interrupted() },
     )
 

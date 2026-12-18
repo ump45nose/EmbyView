@@ -47,3 +47,37 @@ internal class ForegroundStart {
         callback?.invoke(started)
     }
 }
+
+/** A failed preferences commit can change only the in-memory map. Keep an
+ * independent on-disk marker until Flutter has committed the paused row. */
+internal class TimeoutMarkers(
+    private val directory: java.io.File,
+    private val commit: (String, Boolean) -> Boolean,
+    private val warn: () -> Unit,
+) {
+    private fun marker(owner: String): java.io.File {
+        require(owner.matches(Regex("[a-f0-9]{64}")))
+        return java.io.File(directory, owner)
+    }
+
+    fun save(owner: String) {
+        if (runCatching { commit(owner, true) }.getOrDefault(false)) return
+        warn()
+        runCatching {
+            directory.mkdirs()
+            val file = marker(owner)
+            check(file.createNewFile() || file.isFile)
+        }.onFailure { warn() }
+    }
+
+    fun pending(keys: Set<String>) = keys + directory.list().orEmpty()
+
+    fun clear(owner: String): Boolean {
+        val cleared = runCatching {
+            val file = marker(owner)
+            commit(owner, false) && (!file.exists() || file.delete())
+        }.getOrDefault(false)
+        if (!cleared) warn()
+        return cleared
+    }
+}

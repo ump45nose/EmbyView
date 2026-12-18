@@ -2059,6 +2059,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   /// a task from a previous app run (finished while the app was dead, or
   /// rescheduled by the plugin at startup) or from before a server switch.
   void _handleUnattendedTaskUpdate(String itemId, bgd.TaskStatusUpdate update) {
+    if ((deferPhoneRecovery || phoneTransferHook != null) &&
+        BackgroundDownloadCoordinator.isMacOriginal(update.task)) {
+      return;
+    }
     final repo = phoneRepository;
     if (repo != null) {
       unawaited(() async {
@@ -3029,7 +3033,12 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     try {
       final fullItem = withPreferredMediaSource(
         await (transferHook == null ? _ensureFullItem(item) :
-            SegmentedTransfer.cancellable(_ensureFullItem(item), cancelToken)),
+            SegmentedTransfer.cancellable(
+              ownedOriginal && job?.previous?.localFilePath != null
+                  ? queryDownloadVersion(() => _ensureFullItem(item), cancelToken)
+                  : _ensureFullItem(item),
+              cancelToken,
+            )),
         mediaSourceId,
       );
       if (preparationCancelled()) return;
@@ -3057,12 +3066,13 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       );
       phonePlan?.readVersion = readVersion;
       // EmbyView: a process may die between validated file persistence and
-      // publishing completion. Reuse that fully validated file rather than
-      // redownloading after the part directory was already cleared.
+      // publishing completion. Only a fresh probe matching the assembly
+      // manifest can establish that the previous version is still current.
       final previousPhone = phonePlan == null ? null : job?.previous ?? await _ownRow(item.id);
       if (previousPhone?.localFilePath case final path?) {
         phoneAlreadyAssembled =
             previousPhone!.fileSizeBytes == phonePlan!.total &&
+            phonePlan.proof != null && phonePlan.canAdopt(path) &&
             _offlineRepo.rowToRawData(
                   previousPhone,
                 )[evDownloadMediaSourceKey] ==
@@ -3074,18 +3084,20 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         if (job == null) await SegmentedTransfer.cleanupUncommittedAssembly(path, validated: phoneAlreadyAssembled);
       }
       if (preparationCancelled()) return;
-      final estimatedSize =
-          phonePlan?.sizeBytes ?? estimateDownloadSizeBytes(fullItem, quality);
       // The library quota still counts the full movie. Only physical space
       // and its safety margin get credit for a reusable partial.
       final previous = job?.previous;
       final oldPath = previous?.localFilePath;
       final raw = previous == null ? null : _offlineRepo.rowToRawData(previous);
-      final retained = ownedOriginal && phonePlan == null && oldPath != null &&
+      final saved = ownedOriginal && phonePlan == null && oldPath != null &&
               raw?[evSegmentedDownloadKey] != true &&
               raw?[evDownloadMediaSourceKey] == sourceId
-          ? phoneCheckpoint(File('$oldPath.partial'), expectedSize: estimatedSize, version: version)?.bytes ?? 0
-          : 0;
+          ? phoneCheckpoint(File('$oldPath.partial'), version: version)
+          : null;
+      final retained = saved?.bytes ?? 0;
+      // A strm pointer or bitrate estimate is not the response length.
+      final estimatedSize = saved?.total ?? phonePlan?.sizeBytes ??
+          estimateDownloadSizeBytes(fullItem, quality);
       final headroom = transferHook == null ? null : await _headroom(retained);
       if (preparationCancelled()) return;
       final shortfall = headroom == null ? 0 : estimatedSize - headroom;
@@ -3640,11 +3652,16 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         savePath,
         fileSize: finalSize,
       );
-      // EmbyView: after fileSizeBytes is durable, drop the checkpoints before
-      // publishing complete. Recovery can recognize a validated assembled file.
-      if (phonePlan != null) await SegmentedTransfer.discard(savePath);
+      // The manifest is the only version proof for an assembled movie.
       if (transferHook != null && cancelToken.isCancelled) throw cancelToken.cancelError!;
       await _offlineRepo.updateDownloadStatus(item.id, 2);
+      if (phonePlan != null) {
+        try {
+          await SegmentedTransfer.discard(savePath);
+        } on FileSystemException {
+          debugPrint('[EmbyView:download] completed segment cleanup failed');
+        }
+      }
       if (serverTicket != null) {
         final ticket = serverTicket;
         unawaited(
@@ -3672,6 +3689,11 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           serverTicket: serverTicket,
         ),
       );
+    } on DownloadVersionUnavailable {
+      if (ownsMemory() && !cancelToken.isCancelled) {
+        transferHook!.waitForVersion(item.id);
+        _activeDownloads.remove(item.id);
+      }
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel && !_isGuardTimeoutCancel(e)) {
         // EmbyView: account switching suspends, rather than deletes, a job.
@@ -4922,6 +4944,56 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     return _recoverIncompleteDownloads();
   }
 
+  Future<void> _migrateMacOriginals(List<bgd.TaskRecord> records) async {
+    final repo = phoneRepository!;
+    final root = await _storagePath.getOfflineRoot();
+    final live = await bgd.FileDownloader().allTasks(
+      group: BackgroundDownloadCoordinator.mediaGroup,
+    );
+    final unfinished = {
+      for (final record in records)
+        if (!record.status.isFinalState) record.taskId: record,
+    };
+    final candidates = {
+      for (final record in unfinished.values) record.taskId: record.task,
+      for (final task in live) task.taskId: task,
+    };
+    for (final task in candidates.values) {
+      if (!BackgroundDownloadCoordinator.isMacOriginal(task)) continue;
+      final id = _itemIdForTask(task)!;
+      final row = await repo.getItem(id);
+      if (row == null ||
+          row.downloadStatus > 1 ||
+          row.parsedMetadata[evSegmentedDownloadKey] == true ||
+          DownloadQuality.fromName(row.qualityPreset).isTranscoded ||
+          _pluginContexts.containsKey(id)) {
+        continue;
+      }
+      final generation = _phoneTaskGeneration(task);
+      if (_phoneTaskServerId(task) != null) {
+        if (!_phoneTaskMatchesSession(task)) continue;
+      } else {
+        // Before account metadata, require both the current server and
+        // the desktop download root. Never claim a task by item id alone.
+        final uri = Uri.tryParse(task.url);
+        if (uri == null ||
+            uri.authority != Uri.parse(_client.baseUrl).authority ||
+            !p.isWithin(root.path, await task.filePath())) {
+          continue;
+        }
+      }
+      try {
+        await _coordinator!.retireMacOriginal(task, unfinished[task.taskId]);
+      } catch (_) {
+        debugPrint('[EmbyView:download] legacy Mac original cleanup failed');
+        continue;
+      }
+      if ((generation ?? 0) == row.jobGeneration) {
+        await repo.requeuePluginOriginal(row);
+      }
+    }
+  }
+
   Future<void> _recoverIncompleteDownloads() async {
     // Reconcile with the native engine's task database first: tasks may have
     // finished while the app was dead, still be running natively, or have
@@ -4934,9 +5006,13 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         final records = await bgd.FileDownloader().database.allRecords(
           group: BackgroundDownloadCoordinator.mediaGroup,
         );
+        if (phoneRepository != null && PlatformDetection.isMacOS) {
+          await _migrateMacOriginals(records);
+        }
         pluginRecords = {
           for (final record in records)
-            if (_itemIdForTask(record.task) != null &&
+            if ((phoneTransferHook == null || !BackgroundDownloadCoordinator.isMacOriginal(record.task)) &&
+                _itemIdForTask(record.task) != null &&
                 (phoneTransferHook == null ||
                   (_phoneTaskGeneration(record.task) == null &&
                    _phoneTaskMatchesSession(record.task))))
@@ -4968,7 +5044,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           final qualityName = item.qualityPreset;
           final quality = DownloadQuality.fromName(qualityName);
           final isStatic = !quality.isTranscoded;
-          if (isStatic) {
+          if (isStatic && phoneRepository != null && PlatformDetection.isMacOS &&
+              (item.type == 'Movie' || item.type == 'Episode')) {
+            await phoneRepository!.requeuePluginOriginal(item);
+          } else if (isStatic) {
             await _offlineRepo.updateDownloadStatus(item.itemId, 0);
           } else {
             await _offlineRepo.updateDownloadStatus(
