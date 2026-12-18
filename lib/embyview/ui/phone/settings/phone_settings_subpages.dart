@@ -7,8 +7,10 @@ import '../../../contracts/preferences.dart';
 import '../../../contracts/subtitles.dart';
 import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
+import '../../theme/ev_motion.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
+import '../kit/phone_motion.dart';
 import '../kit/phone_widgets.dart';
 import '../shell/phone_shell.dart';
 
@@ -248,6 +250,16 @@ class _StatusBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (tone == PhoneSettingsStatusTone.ok ||
+        tone == PhoneSettingsStatusTone.error) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+        child: PhoneSettingsToast(
+          text: text,
+          isError: tone == PhoneSettingsStatusTone.error,
+        ),
+      );
+    }
     final theme = EvTheme.of(context);
     final color = phoneStatusToneColor(theme, tone);
     return Padding(
@@ -1756,11 +1768,25 @@ class PhoneLearningModeSettingsPage extends StatelessWidget {
                   runSpacing: 10,
                   children: [
                     for (final tag in ExamTag.values)
-                      EvChip(
-                        key: Key('ev_phone_exam_tag_${tag.name}'),
-                        label: tag.label,
-                        selected: focusTags.contains(tag),
-                        onPressed: () => onToggleFocusTag?.call(tag),
+                      PhonePressScale(
+                        enabled: onToggleFocusTag != null,
+                        pressedScale: 0.96,
+                        releaseDuration: const Duration(milliseconds: 300),
+                        releaseCurve: EvCurves.spring,
+                        child: AnimatedScale(
+                          scale: focusTags.contains(tag) ? 1.04 : 1.0,
+                          duration: PhoneMotion.resolve(
+                            context,
+                            const Duration(milliseconds: 300),
+                          ),
+                          curve: EvCurves.spring,
+                          child: EvChip(
+                            key: Key('ev_phone_exam_tag_${tag.name}'),
+                            label: tag.label,
+                            selected: focusTags.contains(tag),
+                            onPressed: () => onToggleFocusTag?.call(tag),
+                          ),
+                        ),
                       ),
                   ],
                 ),

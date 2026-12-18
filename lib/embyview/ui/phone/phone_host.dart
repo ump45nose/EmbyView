@@ -20,6 +20,7 @@ import '../theme/ev_theme.dart';
 import 'collection/phone_collection_view.dart';
 import 'detail/phone_detail_view.dart';
 import 'downloads/phone_downloads_view.dart';
+import 'home/phone_home_page.dart';
 import 'home/phone_home_view.dart';
 import 'kit/phone_motion.dart';
 import 'kit/phone_widgets.dart';
@@ -238,7 +239,13 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       _lastZoneId ??= cachedZones.first.id;
     }
     _prefTabMode = widget.services.preferences.current.phoneTabBarMode;
+    unawaited(
+      PhoneLaunchSplashOverlay.syncSystemSplashTheme(
+        widget.services.preferences.current.theme,
+      ),
+    );
     _prefsSub = widget.services.preferences.changes.listen((p) {
+      unawaited(PhoneLaunchSplashOverlay.syncSystemSplashTheme(p.theme));
       if (mounted && p.phoneTabBarMode != _prefTabMode) {
         setState(() => _prefTabMode = p.phoneTabBarMode);
       }
@@ -1175,6 +1182,34 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     return layers;
   }
 
+  Widget? _buildOfflineCachedHomeContent() {
+    final cachedHome = _homeCache.cachedHomeFor(widget.services);
+    final cachedZones = cachedHome != null && cachedHome.zones.isNotEmpty
+        ? cachedHome.zones
+        : (_zones.isNotEmpty
+              ? _zones
+              : (_navLogic?.state.zones ?? const <ZoneTile>[]));
+    final shelves = <HomeShelf>[
+      if (cachedHome != null) ...[
+        if (cachedHome.recentMovies != null &&
+            cachedHome.recentMovies!.items.isNotEmpty)
+          cachedHome.recentMovies!,
+        if (cachedHome.series != null && cachedHome.series!.items.isNotEmpty)
+          cachedHome.series!,
+        if (cachedHome.anime != null && cachedHome.anime!.items.isNotEmpty)
+          cachedHome.anime!,
+        if (cachedHome.documentaries != null &&
+            cachedHome.documentaries!.items.isNotEmpty)
+          cachedHome.documentaries!,
+      ],
+    ];
+    if (cachedZones.isEmpty && shelves.isEmpty) return null;
+    return PhoneOfflineCachedHomeContent(
+      zones: cachedZones,
+      shelves: shelves,
+    );
+  }
+
   Widget _buildActiveView() {
     if (widget.child != null) return widget.child!;
     if (_stack.isNotEmpty) {
@@ -1342,6 +1377,9 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
         activeTabId: _activeNavId,
         onSelectTabId: _selectNavId,
         onOpenDownloads: () => _selectNavId(PhoneNavIds.downloads),
+        cachedContent: _root is _PhoneHomeRoot
+            ? _buildOfflineCachedHomeContent()
+            : null,
       );
     }
 

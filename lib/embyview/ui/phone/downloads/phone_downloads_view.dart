@@ -484,6 +484,9 @@ class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
           }
 
           final effectiveOffline = widget.forceOffline || port.offline;
+          final showBgBanner = port is DownloadsLogicPort
+              ? port.logic.showBackgroundDownloadBanner
+              : false;
           final state = mapPhoneDownloadsState(
             offline: effectiveOffline,
             pendingSyncCount: port.pendingSyncCount,
@@ -494,10 +497,15 @@ class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
             active: port.active,
             completed: port.completed,
             now: widget.now?.call(),
+            showBackgroundDownloadBanner: showBgBanner,
           );
           return PhoneDownloadsPage(
             state: state,
             onOpenSettings: widget.onOpenSettings,
+            onTapBackgroundDownloadBanner: widget.onOpenSettings,
+            onDismissBackgroundDownloadBanner: port is DownloadsLogicPort
+                ? () => unawaited(port.logic.dismissBackgroundDownloadBanner())
+                : null,
             onClearWatched: () => unawaited(_clearWatched(port)),
             onPauseTask: (t) => unawaited(port.pause(t.id)),
             onResumeTask: (t) => unawaited(port.resume(t.id)),
