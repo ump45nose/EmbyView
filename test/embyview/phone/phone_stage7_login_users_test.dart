@@ -740,7 +740,7 @@ void main() {
         find.byKey(const Key('ev_phone_login_auth_error')),
         findsOneWidget,
       );
-      expect(find.text('密码不对 · 401'), findsOneWidget);
+      expect(find.text('密码不对'), findsOneWidget);
       expect(signedIn, isFalse);
 
       // Phone always retains the token; no misleading password switch.

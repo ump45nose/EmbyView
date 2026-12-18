@@ -35,8 +35,8 @@ String phoneTransferFailureMessage(Object error) {
     if (error.error is FileSystemException) {
       return phoneTransferFailureMessage(error.error!);
     }
-    if (error.response?.statusCode case final int code) {
-      return '下载失败 · HTTP $code';
+    if (error.response?.statusCode case final int _) {
+      return '下载失败 · 服务器出错，请稍后重试';
     }
   }
   if (error is HandshakeException ||
@@ -49,5 +49,5 @@ String phoneTransferFailureMessage(Object error) {
         ? '下载失败 · 存储空间不足'
         : '下载失败 · 无法读写下载文件';
   }
-  return '下载失败 · 文件或分段校验未通过';
+  return '下载失败 · 文件不完整，请重新下载';
 }

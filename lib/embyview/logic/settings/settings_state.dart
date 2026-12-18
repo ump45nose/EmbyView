@@ -105,7 +105,7 @@ describeTranslationTest(
         return (
           statusLabel: '接口拒绝',
           tone: TranslationTestTone.error,
-          subtitle: '接口拒绝了请求（HTTP ${test.httpStatus}）$suffix',
+          subtitle: '服务拒绝了请求$suffix',
           isError: true,
         );
       }
@@ -120,7 +120,7 @@ describeTranslationTest(
       return (
         statusLabel: '密钥无效',
         tone: TranslationTestTone.error,
-        subtitle: '接口返回 401：重新填写$keyLabel',
+        subtitle: '$keyLabel不对，请重新填写',
         isError: true,
       );
     case TranslationTestPhase.modelNotFound:
@@ -128,8 +128,8 @@ describeTranslationTest(
         statusLabel: '没有这个模型',
         tone: TranslationTestTone.error,
         subtitle: test!.availableModels.isNotEmpty
-            ? '这个接口里没有 ${test.model}，点一个换上：'
-            : '这个接口里没有 ${test.model}，请检查模型名称',
+            ? '这个服务里没有 ${test.model}，点一个换上：'
+            : '这个服务里没有 ${test.model}，请检查模型名称',
         isError: true,
       );
     case null:
@@ -138,7 +138,7 @@ describeTranslationTest(
         tone: TranslationTestTone.neutral,
         subtitle: !hasKey
             ? '先填写$keyLabel'
-            : '连一次接口并试译一句，确认地址、模型和密钥都对${dirty ? '（测的是输入框里还没保存的值）' : ''}',
+            : '连一次服务并试译一句，确认地址、模型和密钥都对${dirty ? '（测的是输入框里还没保存的值）' : ''}',
         isError: false,
       );
   }

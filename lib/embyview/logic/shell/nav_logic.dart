@@ -235,7 +235,11 @@ final class NavLogic extends ChangeNotifier {
     EmbyViewServices services, {
     List<ZoneTile> zones = const [],
     RootBackPolicy rootBackPolicy = RootBackPolicy.collapseRail,
-  }) => NavLogic(zones: zones, data: services.data, rootBackPolicy: rootBackPolicy);
+  }) => NavLogic(
+    zones: zones.isNotEmpty ? zones : (services.data?.cachedZones() ?? const []),
+    data: services.data,
+    rootBackPolicy: rootBackPolicy,
+  );
 
   final EmbyViewData? _data;
   final RootBackPolicy rootBackPolicy;

@@ -20,7 +20,7 @@ import 'title_index.dart';
 
 /// One instance belongs to exactly one authorized server/user session.
 /// Its owner disposes it before replacing the authenticated client.
-class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpisodeSource, MediaVersionSource {
+class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpisodeSource, MediaVersionSource, ZoneCacheSource {
   EmbyMediaData({
     required EmbyMediaServerClient client,
     String? serverId,
@@ -60,6 +60,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
       token: _token!,
       orderBackdrops: _backdrops.order,
     );
+    _persistedZones = _readPersistedZonesSync();
   }
 
   final EmbyMediaServerClient _client;
@@ -88,6 +89,9 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
       "embyview.backdrop_text.v1.${base64Url.encode(utf8.encode(jsonEncode([_cacheIdentity, _user])))}";
   String get _versionChoiceCacheKey =>
       "embyview.version_picks.v1.${base64Url.encode(utf8.encode(jsonEncode([_cacheIdentity, _user])))}";
+  String get _zonesStorageKey =>
+      "embyview.zones.v1.${base64Url.encode(utf8.encode(jsonEncode([_cacheIdentity, _user])))}";
+  List<ZoneTile>? _persistedZones;
   final CancelToken _cancel = CancelToken();
   final Set<CancelToken> _activeRequestCancels = {};
   Timer? _deferredPrefetchTimer;
@@ -555,21 +559,163 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
     _ => 'Movie,Series,BoxSet',
   };
 
+  ZoneKind _zoneKindForView(Json? view) {
+    if (view == null) return ZoneKind.other;
+    return switch (_homeCategory(view)) {
+      'recentMovies' => ZoneKind.movies,
+      'series' => ZoneKind.series,
+      'anime' => ZoneKind.anime,
+      'documentaries' => ZoneKind.documentaries,
+      'collections' => ZoneKind.collections,
+      _ => ZoneKind.other,
+    };
+  }
+
+  ZoneKind _zoneKindForPreference(ZonePreference pref, List<Json> views) {
+    final rule = pref.rule;
+    if (rule is! LibraryZoneRule) return ZoneKind.other;
+    final view = views.where((v) => v['Id'].toString() == rule.libraryId).firstOrNull;
+    return _zoneKindForView(view);
+  }
+
+  List<ZoneTile>? _readPersistedZonesSync() {
+    final storage = _providedStorage;
+    if (storage == null) return null;
+    final raw = storage.getString(_zonesStorageKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return null;
+      final out = <ZoneTile>[];
+      for (final entry in decoded) {
+        if (entry is! Map) continue;
+        final id = entry['id']?.toString();
+        final name = entry['name']?.toString();
+        final iconKey = entry['iconKey']?.toString();
+        final colorSlot = entry['colorSlot'];
+        if (id == null || id.isEmpty || name == null || iconKey == null || colorSlot is! int) {
+          continue;
+        }
+        final kindName = entry['kind']?.toString();
+        final kind = ZoneKind.values.where((k) => k.name == kindName).firstOrNull ?? ZoneKind.other;
+        out.add(
+          ZoneTile(
+            id: id,
+            name: name,
+            iconKey: iconKey,
+            colorSlot: colorSlot,
+            kind: kind,
+            total: entry['total'] is int ? entry['total'] as int : 0,
+            unit: entry['unit']?.toString() ?? '部',
+            episodeTotal: entry['episodeTotal'] is int ? entry['episodeTotal'] as int : null,
+            supportsTechnologyFilters: entry['supportsTechnologyFilters'] is bool
+                ? entry['supportsTechnologyFilters'] as bool
+                : true,
+          ),
+        );
+      }
+      return out.isEmpty ? null : List<ZoneTile>.unmodifiable(out);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _persistZones(List<ZoneTile> tiles) {
+    final stripped = List<ZoneTile>.unmodifiable([
+      for (final z in tiles)
+        ZoneTile(
+          id: z.id,
+          name: z.name,
+          iconKey: z.iconKey,
+          colorSlot: z.colorSlot,
+          kind: z.kind,
+          total: z.total,
+          unit: z.unit,
+          episodeTotal: z.episodeTotal,
+          supportsTechnologyFilters: z.supportsTechnologyFilters,
+        ),
+    ]);
+    _persistedZones = stripped.isEmpty ? null : stripped;
+    final encoded = jsonEncode([
+      for (final z in stripped)
+        {
+          'id': z.id,
+          'name': z.name,
+          'iconKey': z.iconKey,
+          'colorSlot': z.colorSlot,
+          'kind': z.kind.name,
+          'total': z.total,
+          'unit': z.unit,
+          if (z.episodeTotal != null) 'episodeTotal': z.episodeTotal,
+          'supportsTechnologyFilters': z.supportsTechnologyFilters,
+        },
+    ]);
+    final key = _zonesStorageKey;
+    final syncStorage = _providedStorage;
+    if (syncStorage != null) {
+      unawaited(syncStorage.setString(key, encoded).then<void>((_) {}, onError: (Object _) {}));
+    } else {
+      unawaited(
+        _storage.then((s) => s.setString(key, encoded)).then<void>((_) {}, onError: (Object _) {}),
+      );
+    }
+  }
+
+  @override
+  List<ZoneTile>? cachedZones() {
+    if (!_sessionMatches) return null;
+    final persisted = _persistedZones;
+    if (persisted == null || persisted.isEmpty) return null;
+    final configured = _zonePreferences();
+    if (configured.isEmpty) return persisted;
+    final byId = {for (final z in persisted) z.id: z};
+    final projected = <ZoneTile>[
+      for (final p in configured)
+        () {
+          final prev = byId[p.id];
+          final iconKey = (p.iconKey.isNotEmpty && p.iconKey != 'film')
+              ? p.iconKey
+              : (prev?.iconKey ?? p.iconKey);
+          return ZoneTile(
+            id: p.id,
+            name: p.name,
+            iconKey: iconKey,
+            colorSlot: p.colorSlot,
+            kind: p.rule is LibraryZoneRule ? (prev?.kind ?? ZoneKind.other) : ZoneKind.other,
+            total: prev?.total ?? 0,
+            unit: prev?.unit ?? (p.rule is TechnologyZoneRule ? '部 / 集' : '部'),
+            episodeTotal: prev?.episodeTotal,
+            supportsTechnologyFilters: prev?.supportsTechnologyFilters ?? true,
+          );
+        }(),
+    ];
+    if (!zoneTileListNavEquals(persisted, projected)) {
+      _persistZones(projected);
+    }
+    return List<ZoneTile>.unmodifiable(projected);
+  }
+
   Future<List<ZonePreference>> defaultZonePreferences() async {
     _check();
     final views = await _views();
     _check();
+    final indexed = [for (var i = 0; i < views.length; i++) (index: i, view: views[i], kind: _zoneKindForView(views[i]))];
+    indexed.sort((a, b) {
+      final byKind = a.kind.index.compareTo(b.kind.index);
+      return byKind != 0 ? byKind : a.index.compareTo(b.index);
+    });
+    final ordered = [for (final item in indexed) item.view];
     return _displayZoneIcons([
-      for (var i = 0; i < views.length; i++)
+      for (var i = 0; i < ordered.length; i++)
         ZonePreference(
-          id: views[i]['Id'].toString(),
-          name: views[i]['Name'] as String? ?? '',
+          id: ordered[i]['Id'].toString(),
+          name: ordered[i]['Name'] as String? ?? '',
           iconKey: 'film',
           colorSlot: i % 6,
-          rule: ZoneRule.library(views[i]['Id'].toString()),
+          rule: ZoneRule.library(ordered[i]['Id'].toString()),
           custom: false,
         ),
-    ], views);
+    ], ordered);
   }
 
   List<ZonePreference> _displayZoneIcons(List<ZonePreference> preferences, List<Json> views) {
@@ -705,7 +851,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
     }
     if (query.technology != null) {
       if (params['IncludeItemTypes'] == 'Series' || params['IncludeItemTypes'] == 'BoxSet') {
-        throw const EmbyViewFailure('此分区不支持影片或单集的技术筛选', code: 'unsupported_filter');
+        throw const EmbyViewFailure('这个分区不能按画质或音轨筛选', code: 'unsupported_filter');
       }
       if (params['IncludeItemTypes'] == 'Movie,Series,BoxSet' && query.scope is! FavoritesWallScope) {
         params['IncludeItemTypes'] = 'Movie,Episode';
@@ -1361,7 +1507,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
     final rows = itemRecords(response);
     final total = response is Map ? integer(response['TotalRecordCount']) : null;
     if (total != null && total > rows.length) {
-      throw const EmbyViewFailure('服务器未返回完整分区类型，请重试', code: 'incomplete_zone_rail', retryable: true);
+      throw const EmbyViewFailure('分区信息没有加载完整，请重试', code: 'incomplete_zone_rail', retryable: true);
     }
     // A genre-defined zone only accepts its locked IDs as wall filters. Do
     // not advertise co-occurring genres that _params would reject on opening.
@@ -1695,11 +1841,13 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
             library: pref.rule is LibraryZoneRule ? (pref.rule as LibraryZoneRule).libraryId : null,
             resolveCollectionIndex: false,
           )).single;
+    final views = await _views();
     return ZoneTile(
       id: pref.id,
       name: pref.name,
       iconKey: pref.iconKey,
       colorSlot: pref.colorSlot,
+      kind: _zoneKindForPreference(pref, views),
       total: integer((result as Map)['TotalRecordCount']) ?? 0,
       unit: series
           ? '部剧'
@@ -1716,7 +1864,9 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
   @override
   Future<List<ZoneTile>> zones() => _cached(_zonesCache, 'zones', () async {
     final prefs = await _preferences();
-    return Future.wait(prefs.map(_tile));
+    final tiles = await Future.wait(prefs.map(_tile));
+    _persistZones(tiles);
+    return tiles;
   });
 
   List<HomeRecommendation> _recommend(List<ResumeCard> resume, List<MediaCard> candidates) => [

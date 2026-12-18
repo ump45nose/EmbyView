@@ -461,7 +461,7 @@ void main() {
 
       expect(find.byKey(const Key('ev_downloads_status_note')), findsOneWidget);
       expect(find.text('离线中'), findsOneWidget);
-      expect(find.textContaining('2 条进度待回写'), findsOneWidget);
+      expect(find.textContaining('2 条观看进度待同步'), findsOneWidget);
       expect(find.text('已暂停 · 等网络'), findsNWidgets(2));
     });
 

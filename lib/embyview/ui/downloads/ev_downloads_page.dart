@@ -426,10 +426,10 @@ class _EvDownloadsPageState extends State<EvDownloadsPage> {
   Widget _buildStatusNote(EvTheme t, EvScale s, EvDownloadsPort port) {
     final warnColor = t.isPaper ? _kWarnPaper : _kWarnCinema;
     final pending = port.pendingSyncCount;
-    final headline = port.offline ? '离线中' : '$pending 条进度待回写';
+    final headline = port.offline ? '离线中' : '$pending 条观看进度待同步';
     final detail = port.offline
         ? (pending > 0
-            ? '$pending 条进度待回写 Emby，联网后自动同步'
+            ? '$pending 条观看进度待同步（联网后自动同步到 Emby）'
             : '已离线 · 可播放已下载内容')
         : '联网后自动同步到 Emby';
 

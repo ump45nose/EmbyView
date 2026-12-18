@@ -815,7 +815,7 @@ class BoundSubtitlePanel implements SubtitlePanel {
             );
       cancellation.check();
       if (identical(document, edited)) {
-        throw const EmbyViewFailure('未找到足够一致的对白锚点，无法校正。', code: 'subtitle_alignment_unavailable');
+        throw const EmbyViewFailure('没找到足够的对白来对齐，无法自动校正。', code: 'subtitle_alignment_unavailable');
       }
       final language = play.subtitleTracks.where((track) => track.id == id).firstOrNull?.language;
       final original = scope.retained[id], duration = play.duration;

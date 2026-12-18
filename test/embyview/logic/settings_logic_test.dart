@@ -1050,7 +1050,7 @@ void main() {
       expect(rejectedDesc.statusLabel, '接口拒绝');
       expect(rejectedDesc.tone, TranslationTestTone.error);
       expect(rejectedDesc.isError, isTrue);
-      expect(rejectedDesc.subtitle, startsWith('接口拒绝了请求（HTTP 400）：'));
+      expect(rejectedDesc.subtitle, startsWith('服务拒绝了请求：'));
       expect(rejectedDesc.subtitle, contains("Unsupported parameter"));
       expect(rejectedDesc.subtitle, isNot(contains('10 秒没有回应')));
       expect(rejectedDesc.subtitle, isNot(contains('\n')));

@@ -1534,7 +1534,7 @@ void main() {
         expect(row.downloadStatus, 3);
         expect(
           row.errorMessage,
-          contains(failure is bgd.TaskHttpException ? 'HTTP 404' : '存储空间不足'),
+          contains(failure is bgd.TaskHttpException ? '服务器出错，请稍后重试' : '存储空间不足'),
         );
         expect(calls.where((c) => c.method == 'enqueue').length, 1);
       },

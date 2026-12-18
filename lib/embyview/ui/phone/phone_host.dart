@@ -175,6 +175,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   final TextEditingController _searchController = TextEditingController();
   _PhoneRoot _root = const _PhoneHomeRoot();
   final List<_PhoneRoute> _stack = [];
+  final Map<Key, GlobalKey> _preservedViewKeys = {};
   PhoneRouteDirection _navDirection = PhoneRouteDirection.push;
   List<ZoneTile> _zones = const [];
   String? _lastZoneId;
@@ -231,6 +232,11 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     super.initState();
     PhonePortraitOrientation.acquire(this);
     _navLogic = NavLogic.forServices(widget.services);
+    final cachedZones = _navLogic?.state.zones ?? const <ZoneTile>[];
+    if (cachedZones.isNotEmpty) {
+      _zones = cachedZones;
+      _lastZoneId ??= cachedZones.first.id;
+    }
     _prefTabMode = widget.services.preferences.current.phoneTabBarMode;
     _prefsSub = widget.services.preferences.changes.listen((p) {
       if (mounted && p.phoneTabBarMode != _prefTabMode) {
@@ -455,8 +461,9 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       _searchLogic = null;
       _searchController.clear();
       _stack.clear();
-      _zones = const [];
-      _lastZoneId = null;
+      _preservedViewKeys.clear();
+      _zones = _navLogic?.state.zones ?? const [];
+      _lastZoneId = _zones.firstOrNull?.id;
       _profileId = 'sfw';
       _drawerOpen = false;
       _root = const _PhoneHomeRoot();
@@ -1093,6 +1100,81 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     return _zones.first;
   }
 
+  GlobalKey _viewKeyFor(Key routeKey) => _preservedViewKeys.putIfAbsent(
+    routeKey,
+    () => GlobalKey(debugLabel: 'phone_keep_$routeKey'),
+  );
+
+  Key _wallRouteKey(_PhoneWallRoute route, int depth) =>
+      ValueKey('route_wall_${route.zoneId ?? route.title}_$depth');
+
+  Key _rootRouteKey() => switch (_root) {
+    _PhoneHomeRoot() => const ValueKey('route_root_home'),
+    _PhoneFavRoot() => const ValueKey('route_root_fav'),
+    _PhoneZoneHomeRoot(:final zoneId) =>
+      ValueKey('route_root_zone_home_${_findZone(zoneId)?.id ?? zoneId}'),
+    _PhoneZoneWallRoot(:final zoneId) =>
+      ValueKey('route_root_zone_wall_${_findZone(zoneId)?.id ?? zoneId}'),
+    _PhoneDownloadsRoot() => const ValueKey('route_root_downloads'),
+  };
+
+  Widget _buildWallRoute(_PhoneWallRoute route, int depth) {
+    final routeKey = _wallRouteKey(route, depth);
+    return PhoneWallView(
+      key: _viewKeyFor(routeKey),
+      services: widget.services,
+      initialQuery: route.query,
+      title: route.title,
+      iconKey: route.iconKey,
+      unit: route.unit,
+      showBack: true,
+      showTopBar: false,
+      canSwitchZone: false,
+      onBack: _handleBack,
+      onOpenDetail: route.iconKey == 'nav_box' ? _openCollection : _openDetail,
+      onOpenDetailCard: route.iconKey == 'nav_box' ? null : _openDetailCard,
+    );
+  }
+
+  Map<Key, Widget> _buildPreservedLayers(
+    PhoneShellChromeData chrome,
+    Key activeRouteKey,
+  ) {
+    final layers = <Key, Widget>{};
+    if (widget.child == null && !_offline && _stack.isNotEmpty) {
+      // Keep the nearest wall route beneath the top of the stack mounted.
+      for (var i = _stack.length - 2; i >= 0; i--) {
+        final candidate = _stack[i];
+        if (candidate is _PhoneWallRoute) {
+          final key = _wallRouteKey(candidate, i + 1);
+          layers[key] = PhoneShellChromeScope(
+            data: chrome,
+            child: _buildWallRoute(candidate, i + 1),
+          );
+          break;
+        }
+      }
+      // Keep zone root / favorites wall root mounted while a secondary route is pushed.
+      final rootKey = _rootRouteKey();
+      final rootWidget = switch (_root) {
+        _PhoneZoneWallRoot(:final zoneId) => _buildZoneWall(zoneId),
+        _PhoneFavRoot() => _buildFavoritesWall(),
+        _PhoneZoneHomeRoot(:final zoneId) => _buildZoneHome(zoneId),
+        _ => null,
+      };
+      if (rootWidget != null) {
+        layers[rootKey] = PhoneShellChromeScope(
+          data: chrome,
+          child: rootWidget,
+        );
+      }
+    }
+    _preservedViewKeys.removeWhere(
+      (k, _) => k != activeRouteKey && !layers.containsKey(k),
+    );
+    return layers;
+  }
+
   Widget _buildActiveView() {
     if (widget.child != null) return widget.child!;
     if (_stack.isNotEmpty) {
@@ -1111,20 +1193,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
         );
       }
       return switch (top) {
-        _PhoneWallRoute() => PhoneWallView(
-            key: ValueKey('wall_${top.zoneId ?? top.title}_${_stack.length}'),
-            services: widget.services,
-            initialQuery: top.query,
-            title: top.title,
-            iconKey: top.iconKey,
-            unit: top.unit,
-            showBack: true,
-            showTopBar: false,
-            canSwitchZone: false,
-            onBack: _handleBack,
-            onOpenDetail: top.iconKey == 'nav_box' ? _openCollection : _openDetail,
-            onOpenDetailCard: top.iconKey == 'nav_box' ? null : _openDetailCard,
-          ),
+        _PhoneWallRoute() => _buildWallRoute(top, _stack.length),
         _PhoneDetailRoute(:final itemId, :final seedCard) => PhoneDetailView(
             key: ValueKey('detail_${itemId}_${_stack.length}'),
             services: widget.services,
@@ -1324,7 +1393,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
 
   Widget _buildFavoritesWall() {
     return PhoneWallView(
-      key: const ValueKey('fav_wall_all'),
+      key: _viewKeyFor(const ValueKey('route_root_fav')),
       services: widget.services,
       initialQuery: _defaultWallQuery(const WallScope.favorites()),
       title: '收藏',
@@ -1358,7 +1427,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       );
     }
     return PhoneZoneView(
-      key: ValueKey('zone_home_$effectiveId'),
+      key: _viewKeyFor(ValueKey('route_root_zone_home_$effectiveId')),
       services: widget.services,
       zoneId: effectiveId,
       initialScrollOffset: _routeScrollOffset,
@@ -1399,7 +1468,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       technology: _routeWallTech,
     );
     return PhoneWallView(
-      key: ValueKey('zone_wall_${zone.id}'),
+      key: _viewKeyFor(ValueKey('route_root_zone_wall_${zone.id}')),
       services: widget.services,
       initialQuery: initialQuery,
       title: zone.name,
@@ -1439,7 +1508,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       }
       final depth = _stack.length;
       return switch (top) {
-        _PhoneWallRoute() => ValueKey('route_wall_${top.zoneId ?? top.title}_$depth'),
+        _PhoneWallRoute() => _wallRouteKey(top, depth),
         _PhoneDetailRoute(:final itemId) => ValueKey('route_detail_${itemId}_$depth'),
         _PhoneCollectionRoute(:final collectionId) =>
           ValueKey('route_collection_${collectionId}_$depth'),
@@ -1459,15 +1528,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     if (_offline && _root is! _PhoneDownloadsRoot) {
       return ValueKey('route_offline_$_activeNavId');
     }
-    return switch (_root) {
-      _PhoneHomeRoot() => const ValueKey('route_root_home'),
-      _PhoneFavRoot() => const ValueKey('route_root_fav'),
-      _PhoneZoneHomeRoot(:final zoneId) =>
-        ValueKey('route_root_zone_home_${_findZone(zoneId)?.id ?? zoneId}'),
-      _PhoneZoneWallRoot(:final zoneId) =>
-        ValueKey('route_root_zone_wall_${_findZone(zoneId)?.id ?? zoneId}'),
-      _PhoneDownloadsRoot() => const ValueKey('route_root_downloads'),
-    };
+    return _rootRouteKey();
   }
 
   bool _activeRouteWaitsForReady() {
@@ -1515,6 +1576,12 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
                 topBar: _buildTopBarConfig(),
               );
 
+              final activeRouteKey = _activeRouteKey();
+              final preservedLayers = _buildPreservedLayers(
+                chrome,
+                activeRouteKey,
+              );
+
             return KeyedSubtree(
               key: const Key('ev_phone_host'),
               child: Stack(
@@ -1534,9 +1601,10 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
                     },
                     child: PhonePageTransition(
                       key: const Key('ev_phone_page_transition'),
-                      routeKey: _activeRouteKey(),
+                      routeKey: activeRouteKey,
                       direction: _navDirection,
                       waitForReady: _activeRouteWaitsForReady(),
+                      preservedLayers: preservedLayers,
                       child: PhoneShellChromeScope(
                         data: chrome,
                         child: _buildActiveView(),

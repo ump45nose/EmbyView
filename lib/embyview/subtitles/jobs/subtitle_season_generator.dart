@@ -191,4 +191,4 @@ final class SubtitleSeasonGenerator {
   }
 }
 
-const _reopenFailed = EmbyViewFailure('NAS 中的字幕尚未达到完整覆盖或暂时无法重新读取。', retryable: true, code: 'subtitle_episode_reopen');
+const _reopenFailed = EmbyViewFailure('NAS 上的字幕还不完整，或暂时读不到。', retryable: true, code: 'subtitle_episode_reopen');

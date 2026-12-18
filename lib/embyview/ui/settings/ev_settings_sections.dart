@@ -497,7 +497,7 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
         : (activeAddr != null ? inferServerAddressLabel(activeAddr.url) : '');
     final overviewParts = <String>[
       if (rawReportedName.isNotEmpty && rawReportedName != serverName) ...[
-        '服务器自报名称 $rawReportedName',
+        '服务器名称 $rawReportedName',
         if (addresses.length > 1) '${addresses.length} 个地址',
       ],
       if (ver != null && ver.isNotEmpty) 'Emby $ver',
@@ -849,7 +849,7 @@ class EvLookSettingsPane extends StatelessWidget {
         _toggleRow(
           'ev_toggle_glass_blur',
           '毛玻璃',
-          '浮层、按钮和侧栏启用半透明背景模糊；关闭后改用高不透明实底，降低电视等设备的显存占用',
+          '浮层、按钮和侧栏用半透明毛玻璃；关掉后改用实色背景，电视上更流畅',
           prefs.glassBlur,
           (v) => onUpdatePrefs(prefs.copyWith(glassBlur: v)),
         ),
@@ -874,7 +874,7 @@ class EvLookSettingsPane extends StatelessWidget {
           ),
         ]),
       EvSettingsGroup(title: '首页', children: [
-        EvSettingsRow(title: '番剧、剧集两排的顺序', subtitle: '默认最近添加，新番和新剧一入库就排在最前',
+        EvSettingsRow(title: '剧集、番剧两排的顺序', subtitle: '默认最近添加，新剧和新番一入库就排在最前',
           trailing: EvSegmentedControl<ShelfSort>(value: prefs.seriesSort, onChanged: (v) => onUpdatePrefs(prefs.copyWith(seriesSort: v)),
             options: const [
               EvSegmentOption(key: Key('ev_shelf_sort_added'), value: ShelfSort.added, label: '最近添加'),
@@ -1155,7 +1155,7 @@ class EvPlaySettingsPane extends StatelessWidget {
         ),
       ]),
       EvSettingsGroup(title: '进度', children: [
-        EvSettingsRow(title: '回传 Emby', subtitle: '播放进度与已看状态自动同步到所有设备', trailing: evValueText(t, s, '自动同步')),
+        EvSettingsRow(title: '同步到 Emby', subtitle: '播放进度与已看状态自动同步到所有设备', trailing: evValueText(t, s, '自动同步')),
         EvSettingsRow(title: '看完判定', subtitle: '播放到片尾字幕前标为已看', trailing: evValueText(t, s, '90%')),
         _toggleRow('ev_toggle_autoplay_next', '片尾自动下一集', '片尾弹出下一集卡片，5 秒后自动连播',
           prefs.autoPlayNext, (v) => onUpdatePrefs(prefs.copyWith(autoPlayNext: v))),
@@ -1413,7 +1413,7 @@ class _EvSubtitlesSettingsPaneState extends State<EvSubtitlesSettingsPane> {
       MediaFolderBadgeTone.error => EvStatusTone.error,
     };
     const sources = [
-      (SubtitleSource.xunlei, '迅雷字幕', '无需密钥'), (SubtitleSource.assrt, '射手网 assrt', '需要 ASSRT_TOKEN'),
+      (SubtitleSource.xunlei, '迅雷字幕', '无需密钥'), (SubtitleSource.assrt, '射手网 assrt', '需要射手网密钥'),
       (SubtitleSource.openSubtitles, 'OpenSubtitles', '需要 API Key'),
       (SubtitleSource.anime, '动画字幕组', '北宇治、SweetSub、Jimaku、Kitsunekko、ACG.RIP'),
     ];
@@ -1889,7 +1889,7 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
           onCancel: widget.onCancelAsr,
           onDelete: widget.onDeleteAsr,
         ),
-        EvSettingsRow(title: '校正时间轴', subtitle: '本机音频对白匹配，计算偏移与漂移，不额外调用接口', trailing: evValueText(t, s, '本机自动')),
+        EvSettingsRow(title: '校正时间轴', subtitle: '在本机按对白对齐字幕时间，不消耗 AI 用量', trailing: evValueText(t, s, '本机自动')),
       ]),
       ListenableBuilder(listenable: Listenable.merge([_address, _model]), builder: (_, _) {
         final addressChanged = _address.text.trim() != prefs.translationBaseUrl;
@@ -1966,7 +1966,7 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
 
   Widget _usageRow() {
     if (!widget.subtitlesAvailable) {
-      return const EvSettingsRow(key: Key('ev_ai_subtitles_disabled'), title: 'AI 字幕服务未启用', subtitle: '当前会话尚未接入字幕服务，登录后可查看本月用量与批量任务');
+      return const EvSettingsRow(key: Key('ev_ai_subtitles_disabled'), title: 'AI 字幕服务未启用', subtitle: '登录后可查看本月用量与整季任务');
     }
     if (widget.loadingUsage && widget.usage == null) return const EvSettingsRow(title: '正在读取本月用量…');
     final u = widget.usage, budget = u?.budgetMicros ?? widget.prefs.monthlyBudgetMicros, used = u?.usedMicros;
@@ -1991,7 +1991,7 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
   }
 
   List<Widget> _jobRows(EvScale s) {
-    if (!widget.subtitlesAvailable) return const [EvSettingsRow(title: '未启用批量队列', subtitle: '接入字幕服务后，整季生成任务会显示在这里')];
+    if (!widget.subtitlesAvailable) return const [EvSettingsRow(title: '未启用批量队列', subtitle: '登录后，整季生成任务会显示在这里')];
     if (widget.jobs.isEmpty) return const [EvSettingsRow(key: Key('ev_ai_jobs_empty'), title: '当前没有批量任务', subtitle: '在剧集详情页点击「AI 中字」可整季排队生成')];
     return [for (final job in widget.jobs) () {
       final active = job.episodes.where((e) => e.state == EpisodeJobState.reading || e.state == EpisodeJobState.transcribing || e.state == EpisodeJobState.translating).firstOrNull;
@@ -2085,7 +2085,7 @@ class EvVideoSettingsPane extends StatelessWidget {
       EvSettingsGroup(title: 'Anime4K', children: [
         _toggleRow('ev_toggle_anime4k_anime', '番剧库自动开启', '仅 Mac；1080p 放大到 4K 输出',
           prefs.anime4kForAnime, (v) => onUpdatePrefs(prefs.copyWith(anime4kForAnime: v))),
-        EvSettingsRow(title: '档位', subtitle: 'M1 Pro 实测轻量档每帧 9 ms，更高档位会掉帧',
+        EvSettingsRow(title: '档位', subtitle: '档位越高画面越细，也更吃性能；播放卡顿就调低一档',
           trailing: EvSegmentedControl<String>(value: 'lite', onChanged: (_) {}, options: const [
             EvSegmentOption(value: 'lite', label: '轻量'),
             EvSegmentOption(value: 'std', label: '标准', enabled: false),

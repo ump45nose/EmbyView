@@ -122,7 +122,7 @@ final class EmbyViewAudioChannel: NSObject, FlutterStreamHandler {
                     self.drain()
                     result(nil)
                 case "aheadAvailability":
-                    result(["available": false, "reason": "前方音频探针尚未接入；当前端口只提供播放时间线 PCM"])
+                    result(["available": false, "reason": "暂时无法提前读取音频"])
                 case "readIndependent": self.readIndependent(args, result: result)
                 case "cancelIndependent":
                     if self.independentRead?.id == args["requestId"] as? Int {

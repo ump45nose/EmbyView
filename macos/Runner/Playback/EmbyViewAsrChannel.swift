@@ -19,7 +19,7 @@ enum AsrAudio {
     static func resample(_ pcm: Data, sampleRate: Int) throws -> [Float] {
         let frames = pcm.count / MemoryLayout<Float>.size
         guard sampleRate == 48_000, pcm.count.isMultiple(of: 4), frames <= Int(Int32.max) else {
-            throw AsrError("invalidPcm", "听写需要 48 kHz 单声道 Float32 PCM")
+            throw AsrError("invalidPcm", "这段音频无法听写")
         }
         guard frames > 0 else { return [] }
 
@@ -201,7 +201,7 @@ final class AsrModelStore: NSObject, URLSessionDataDelegate, @unchecked Sendable
                 offset = received
                 responseEnd = end + 1
             default:
-                throw AsrError("modelDownload", "模型下载失败（HTTP \(http.statusCode)）")
+                throw AsrError("modelDownload", "听写模型下载失败，请检查网络后重试")
             }
             if !FileManager.default.fileExists(atPath: partial.path) {
                 guard FileManager.default.createFile(atPath: partial.path, contents: nil) else {
@@ -260,7 +260,7 @@ final class AsrModelStore: NSObject, URLSessionDataDelegate, @unchecked Sendable
                     guard try checksum.get() == self.digest else {
                         try FileManager.default.removeItem(at: self.partial)
                         self.received = 0
-                        throw AsrError("modelChecksum", "听写模型 SHA-256 校验失败")
+                        throw AsrError("modelChecksum", "听写模型文件不完整，请在设置里重新下载")
                     }
                     if FileManager.default.fileExists(atPath: self.modelURL.path) {
                         _ = try FileManager.default.replaceItemAt(self.modelURL, withItemAt: self.partial)
@@ -351,7 +351,7 @@ private final class AsrRecognizer {
         if request.isCancelled || code != 0 {
             reset()
             if request.isCancelled { throw AsrRequest.cancellation }
-            throw AsrError("transcriptionFailed", "本机听写失败（\(code)）")
+            throw AsrError("transcriptionFailed", "本机听写失败，请重试")
         }
         let language = whisper_lang_str(whisper_full_lang_id(context)).map { String(cString: $0) } ?? "und"
         let durationUs = Int64(pcm.count / 4) * 1_000_000 / Int64(sampleRate)

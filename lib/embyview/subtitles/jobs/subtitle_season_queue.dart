@@ -74,7 +74,7 @@ final class SubtitleEpisodeContext {
       await checkAuthorization?.call();
     } on Exception catch (error) {
       throw _EpisodeAuthorizationBlocked(
-        error is EmbyViewFailure ? error : const EmbyViewFailure('暂时无法确认此集的原账号和目录授权。', retryable: true),
+        error is EmbyViewFailure ? error : const EmbyViewFailure('暂时无法确认这一集的账号和文件夹权限。', retryable: true),
       );
     }
   }
@@ -144,7 +144,7 @@ final class SubtitleSeasonQueue {
   Future<String> queueSeason(SubtitleSeasonRequest request, SeasonQuote quote) async {
     final (season, fresh) = await _prepare(request);
     if (fresh.id != quote.id || fresh.estimatedCostMicros > quote.estimatedCostMicros) {
-      throw const EmbyViewFailure('季、媒体源、授权或预估费用已变化，请重新估价。', code: 'subtitle_quote_changed');
+      throw const EmbyViewFailure('这一季的片源、权限或费用有变化，请重新估算。', code: 'subtitle_quote_changed');
     }
     if (fresh.budget != BudgetState.available) {
       throw EmbyViewFailure(fresh.reason!, retryable: true, code: 'subtitle_season_budget');
@@ -253,7 +253,7 @@ final class SubtitleSeasonQueue {
         context.authorizationId.isEmpty ||
         ref.mediaSourceId != null && ref.mediaSourceId != context.source.mediaSourceId ||
         ref.authorizationId != null && ref.authorizationId != context.authorizationId) {
-      throw const EmbyViewFailure('此集原媒体源或目录授权已经变更。', retryable: true, code: 'subtitle_job_authorization');
+      throw const EmbyViewFailure('这一集的片源或文件夹权限变了。', retryable: true, code: 'subtitle_job_authorization');
     }
     if (context.availability.chinese != ChineseSubtitleState.complete &&
         (context.duration <= Duration.zero || context.availability.chinese == ChineseSubtitleState.unknown)) {

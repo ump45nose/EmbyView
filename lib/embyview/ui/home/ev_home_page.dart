@@ -1049,15 +1049,6 @@ class _EvHomePageState extends State<EvHomePage> {
               ? home.recentMovies!.title
               : '电影',
         ),
-      if (home.anime != null && home.anime!.items.isNotEmpty)
-        (_) => shelf(
-          const Key('ev_home_section_anime'),
-          'anime',
-          home.anime!,
-          EvCardStyle.poster,
-          title: home.anime!.title.isNotEmpty ? home.anime!.title : '番剧',
-          badge: sortLabel,
-        ),
       if (home.series != null && home.series!.items.isNotEmpty)
         (_) => shelf(
           const Key('ev_home_section_series'),
@@ -1065,6 +1056,15 @@ class _EvHomePageState extends State<EvHomePage> {
           home.series!,
           EvCardStyle.poster,
           title: home.series!.title.isNotEmpty ? home.series!.title : '剧集',
+          badge: sortLabel,
+        ),
+      if (home.anime != null && home.anime!.items.isNotEmpty)
+        (_) => shelf(
+          const Key('ev_home_section_anime'),
+          'anime',
+          home.anime!,
+          EvCardStyle.poster,
+          title: home.anime!.title.isNotEmpty ? home.anime!.title : '番剧',
           badge: sortLabel,
         ),
       if (home.collections != null && home.collections!.items.isNotEmpty)

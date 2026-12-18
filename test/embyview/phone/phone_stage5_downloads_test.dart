@@ -330,9 +330,9 @@ void main() {
 
       expect(find.byKey(const Key('ev_phone_downloads_offline_banner')), findsOneWidget);
       expect(find.text('离线中'), findsOneWidget);
-      expect(find.text('1 条进度待回写 Emby，联网后自动同步'), findsOneWidget);
+      expect(find.text('1 条观看进度待同步，联网后自动同步到 Emby'), findsOneWidget);
       expect(find.text('已暂停 · 等网络'), findsWidgets);
-      expect(find.text('看到 1:12:40 · 待回写'), findsOneWidget);
+      expect(find.text('看到 1:12:40 · 待同步'), findsOneWidget);
     });
 
     testWidgets('暂停 / 继续 / 重试 / 删除确认调对应操作', (tester) async {
@@ -960,26 +960,26 @@ void main() {
       );
       expect(
         state.downloaded[0].subtitle,
-        'S1:E1 看到 4:12 · 待回写\n字幕未拷贝（NAS 未授权）',
+        'S1:E1 看到 4:12 · 待同步\n字幕未拷贝（NAS 未授权）',
       );
       expect(
         state.downloaded[1].subtitle,
-        '看到 15:05 · 待回写\n字幕未拷贝（NAS 未授权）',
+        '看到 15:05 · 待同步\n字幕未拷贝（NAS 未授权）',
       );
 
       final episodes = mapPhoneDownloadedEpisodes(group: group, offline: true);
       expect(
         episodes.single.subtitle,
-        '看到 4:12 · 待回写\n字幕未拷贝（NAS 未授权）',
+        '看到 4:12 · 待同步\n字幕未拷贝（NAS 未授权）',
       );
 
       await tester.pumpWidget(_wrapPhone(PhoneDownloadsPage(state: state)));
       expect(
-        find.text('S1:E1 看到 4:12 · 待回写\n字幕未拷贝（NAS 未授权）'),
+        find.text('S1:E1 看到 4:12 · 待同步\n字幕未拷贝（NAS 未授权）'),
         findsOneWidget,
       );
       expect(
-        find.text('看到 15:05 · 待回写\n字幕未拷贝（NAS 未授权）'),
+        find.text('看到 15:05 · 待同步\n字幕未拷贝（NAS 未授权）'),
         findsOneWidget,
       );
     });

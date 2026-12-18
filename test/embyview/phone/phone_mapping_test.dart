@@ -312,12 +312,12 @@ void main() {
       expect(thumbRef.requestedWidths, contains(780));
 
       expect(mapped.shelves.length, 5);
-      expect(mapped.shelves[0].icon, EvIcons.navAnime);
-      expect(mapped.shelves[0].items.single.title, '王者天下');
-      expect(mapped.shelves[1].icon, EvIcons.navMovie);
-      expect(mapped.shelves[1].items.single.title, '沙丘');
-      expect(mapped.shelves[2].icon, EvIcons.navTv);
-      expect(mapped.shelves[2].items.single.title, '权力的游戏');
+      expect(mapped.shelves[0].icon, EvIcons.navMovie);
+      expect(mapped.shelves[0].items.single.title, '沙丘');
+      expect(mapped.shelves[1].icon, EvIcons.navTv);
+      expect(mapped.shelves[1].items.single.title, '权力的游戏');
+      expect(mapped.shelves[2].icon, EvIcons.navAnime);
+      expect(mapped.shelves[2].items.single.title, '王者天下');
       expect(mapped.shelves[3].icon, EvIcons.navDoc);
       expect(mapped.shelves[3].items.single.title, '地球脉动');
       expect(mapped.shelves[4].icon, EvIcons.navBox);
