@@ -965,11 +965,10 @@ void main() {
           find.descendant(of: exportRow, matching: find.byType(Opacity)),
         );
         expect(exportOpacity.opacity, 0.4);
+        final versionRow = find.byKey(const Key('ev_phone_settings_version'));
+        expect(versionRow, findsOneWidget);
         expect(
-          find.descendant(
-            of: find.byKey(const Key('ev_phone_settings_version')),
-            matching: find.byType(Opacity),
-          ),
+          find.descendant(of: versionRow, matching: find.byType(Opacity)),
           findsNothing,
         );
 
@@ -1344,5 +1343,95 @@ void main() {
         expect(find.text('ColdHomeA'), findsNothing);
       },
     );
+
+    for (final coldStart in [true, false]) {
+      final start = coldStart ? 'cold-start offline' : 'mid-session offline';
+      for (final sameFrame in [false, true]) {
+        final timing = sameFrame
+            ? 'offline and online between frames'
+            : 'old request fails before the next frame';
+        testWidgets('R3: second reconnect refreshes home ($start, $timing)',
+            (tester) async {
+          final prefs = FakePreferences();
+          final accounts = FakeAccounts();
+          final net = _OfflineNetworkMonitor(
+            coldStart ? PhoneNetworkKind.offline : PhoneNetworkKind.wifi,
+          );
+          addTearDown(net.close);
+          addTearDown(prefs.close);
+          addTearDown(accounts.close);
+          const zones = [
+            ZoneTile(
+              id: 'z-movies',
+              name: '电影',
+              iconKey: 'nav_movie',
+              colorSlot: 0,
+              total: 10,
+              unit: '部',
+              kind: ZoneKind.movies,
+            ),
+          ];
+          final lateReq = Completer<HomeData>();
+          final data = _SwitchableHomeFakeData(zones, [
+            () async => _makeHomeData('HomeA', zones),
+            () => lateReq.future,
+            () async => _makeHomeData('HomeC', zones),
+          ]);
+          await tester.pumpWidget(
+            _wrapPhone(
+              EvPhoneHost(
+                services: EmbyViewServices(
+                  sessionId: 'sess_reconnect_twice',
+                  preferences: prefs,
+                  accounts: accounts,
+                  data: data,
+                ),
+                networkMonitor: net,
+                initialRoute: '/embyview/home',
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          if (!coldStart) {
+            net.emit(PhoneNetworkKind.offline);
+            await tester.pumpAndSettle();
+          }
+          final notice = find.byKey(const Key('ev_phone_offline_notice'));
+          expect(notice, findsOneWidget);
+          expect(data.homeCalls, 1);
+          expect(find.text('HomeA'), findsWidgets);
+
+          net.emit(PhoneNetworkKind.wifi);
+          await tester.pumpAndSettle();
+          expect(notice, findsNothing);
+          expect(data.homeCalls, 2);
+
+          net.emit(PhoneNetworkKind.offline);
+          if (!sameFrame) {
+            // Keep the outgoing home mounted during its exit animation.
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 80));
+            expect(notice, findsOneWidget);
+          }
+          net.emit(PhoneNetworkKind.wifi);
+          await tester.idle();
+          if (sameFrame) await tester.pump();
+          lateReq.completeError(const SocketException('network interrupted'));
+          await tester.pumpAndSettle();
+          expect(notice, findsNothing);
+          expect(data.homeCalls, 3);
+          expect(find.text('HomeC'), findsWidgets);
+          expect(find.text('HomeA'), findsNothing);
+
+          await tester.pump(const Duration(seconds: 35));
+          await tester.tap(find.byKey(const Key('ev_phone_tab_downloads')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('ev_phone_tab_home')));
+          await tester.pumpAndSettle();
+          expect(data.homeCalls, 3);
+          expect(find.text('HomeC'), findsWidgets);
+        });
+      }
+    }
   });
 }

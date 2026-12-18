@@ -219,7 +219,8 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   Timer? _launchSplashMaxTimer;
   StreamSubscription<PhoneNetworkKind>? _networkSub;
   bool _offline = false;
-  bool _homeReconnectRefreshPending = false;
+  int _homeReconnectSequence = 0;
+  int? _pendingHomeReconnect;
   final _usersKey = GlobalKey<PhoneUsersViewState>();
   final _loginKey = GlobalKey<PhoneLoginViewState>();
 
@@ -254,7 +255,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
         setState(() {
           _offline = nextOffline;
           if (!nextOffline && wasOffline) {
-            _homeReconnectRefreshPending = true;
+            _pendingHomeReconnect = ++_homeReconnectSequence;
           }
         });
       }
@@ -410,7 +411,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       setState(() {
         _offline = nextOffline;
         if (!nextOffline && wasOffline) {
-          _homeReconnectRefreshPending = true;
+          _pendingHomeReconnect = ++_homeReconnectSequence;
         }
       });
     }
@@ -473,7 +474,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       _navLogic = NavLogic.forServices(widget.services);
       _bindPreferences();
       _homeCache.clear();
-      _homeReconnectRefreshPending = false;
+      _pendingHomeReconnect = null;
       _searchLogic?.dispose();
       _searchLogic = null;
       _searchController.clear();
@@ -1408,10 +1409,12 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
           services: widget.services,
           homeCache: _homeCache,
           initialScrollOffset: _routeScrollOffset,
-          forceRefreshOnMount: _homeReconnectRefreshPending,
-          onForcedRefreshFinished: () {
-            if (mounted && _homeReconnectRefreshPending) {
-              setState(() => _homeReconnectRefreshPending = false);
+          reconnectId: _pendingHomeReconnect,
+          onReconnectFinished: (sessionId, reconnectId) {
+            if (mounted &&
+                widget.services.sessionId == sessionId &&
+                _pendingHomeReconnect == reconnectId) {
+              setState(() => _pendingHomeReconnect = null);
             }
           },
           onSelectTabId: _selectNavId,

@@ -400,19 +400,23 @@ class DownloadsLogic extends ChangeNotifier
   }
 
   /// Opens Android battery optimization settings, falling back to app details.
-  Future<bool> openBatteryOptimizationSettings() async {
-    if (!supportsBackgroundDownloadSettings) return false;
-    final opened = await _backgroundAdapter.launchBatterySettings();
-    if (opened) return true;
-    return _backgroundAdapter.launchAppSettings();
-  }
+  Future<bool> openBatteryOptimizationSettings() =>
+      _openSettingsWithFallback(_backgroundAdapter.launchBatterySettings);
 
   /// Opens Android notification settings, falling back to app details.
-  Future<bool> openNotificationSettings() async {
+  Future<bool> openNotificationSettings() =>
+      _openSettingsWithFallback(_backgroundAdapter.launchNotificationSettings);
+
+  Future<bool> _openSettingsWithFallback(Future<bool> Function() open) async {
     if (!supportsBackgroundDownloadSettings) return false;
-    final opened = await _backgroundAdapter.launchNotificationSettings();
-    if (opened) return true;
-    return _backgroundAdapter.launchAppSettings();
+    for (final launch in [open, _backgroundAdapter.launchAppSettings]) {
+      try {
+        if (await launch()) return true;
+      } catch (_) {
+        // A channel error means this settings page is unavailable.
+      }
+    }
+    return false;
   }
 
   /// Permanently dismisses the top battery-optimization guide on Downloads page.
