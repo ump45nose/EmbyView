@@ -22,6 +22,7 @@ import '../../embyview/downloads/mac_original_migration.dart';
 import '../../embyview/downloads/phone_foreground.dart';
 import '../../embyview/downloads/phone_recovery.dart';
 import '../../embyview/downloads/phone_transfer_hook.dart';
+import '../../embyview/downloads/plugin_staging_cleanup.dart';
 import '../../embyview/contracts/common.dart' show EmbyViewFailure;
 import '../../embyview/downloads/scoped_offline_repository.dart';
 import '../../embyview/downloads/segmented_transfer.dart';
@@ -1639,6 +1640,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           }
         })
         .ignore();
+    var completedNormally = false;
     try {
       if (cancelToken.isCancelled) {
         throw cancelToken.cancelError ??
@@ -1658,13 +1660,18 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       _armStartWatchdog(ctx);
       _observeNativeCompletion(ctx);
       unawaited(_syncPhonePluginPause(item.id));
-      return await ctx.completer.future;
+      final response = await ctx.completer.future;
+      completedNormally = true;
+      return response;
     } finally {
       stopNativeStatus?.call();
       ctx.startWatchdog?.cancel();
       ctx.completionPoll?.cancel();
       ctx.pauseRetry?.cancel();
       unawaited(ctx.completionWatch?.cancel());
+      if (!completedNormally && !ctx.paused) {
+        unawaited(cleanupPluginTaskStaging(ctx.currentTaskId));
+      }
       if (phoneTransferHook != null) {
         try {
           final receipt = phoneNativeReceipt(ctx.savePath);
@@ -3154,8 +3161,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         if (free != null && free < physicalNeeded + _freeSpaceHeadroomBytes) {
           // EmbyView: show difference without leaking the storage path.
           final delta = physicalNeeded + _freeSpaceHeadroomBytes - free;
-          if (phonePlan != null) phoneStorageShortfalls[item.id] = delta;
-          final message = phonePlan != null
+          final embyViewManaged = phonePlan != null || transferHook != null;
+          if (embyViewManaged) phoneStorageShortfalls[item.id] = delta;
+          final message = embyViewManaged
               ? '空间不足 · 差 ${(delta / 1000000000).toStringAsFixed(2)} GB'
               : 'Not enough free space in ${downloadsDir.path}. '
                 'Needs about ${formatBytes(physicalNeeded + _freeSpaceHeadroomBytes)}, '
@@ -3711,6 +3719,14 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           await _deleteFileArtifacts(savePath);
           if (phonePlan != null) await SegmentedTransfer.discard(savePath);
         }
+        if (_pluginEngineSupported) {
+          await cleanupPluginItemStaging(
+            itemId: item.id,
+            serverId: _serverId,
+            savePath: savePath,
+          );
+          await sweepStagingDir();
+        }
         await _deleteItemImages(item.id, imageDir);
         await _offlineRepo.deleteItem(item.id);
         await _cleanupEpisodeContainers(item, imageDir);
@@ -3733,6 +3749,14 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           3,
           error: friendlyError,
         );
+        if (_pluginEngineSupported && !isTransferConnectionFailure(e)) {
+          await cleanupPluginItemStaging(
+            itemId: item.id,
+            serverId: _serverId,
+            savePath: savePath,
+          );
+          await sweepStagingDir();
+        }
         if (!pluginOwnsNotifications()) {
           await _notifyDownloadError(item.name, friendlyError);
         }
@@ -3740,7 +3764,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       }
     } on TimeoutException catch (e) {
       if (phoneToken != null && (cancelToken.isCancelled || !ownsMemory())) return;
-      final friendlyError = _friendlyGenericError(e);
+      final friendlyError = transferHook == null
+          ? _friendlyGenericError(e)
+          : phoneTransferFailureMessage(e);
       if (savePath != null && phonePlan == null && transferHook == null) {
         await _deleteFileArtifacts(savePath);
       }
@@ -3751,6 +3777,14 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         quality: quality,
       );
       await _offlineRepo.updateDownloadStatus(item.id, 3, error: friendlyError);
+      if (_pluginEngineSupported) {
+        await cleanupPluginItemStaging(
+          itemId: item.id,
+          serverId: _serverId,
+          savePath: savePath,
+        );
+        await sweepStagingDir();
+      }
       if (!pluginOwnsNotifications()) {
         await _notifyDownloadError(item.name, friendlyError);
       }
@@ -3776,6 +3810,14 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         quality: quality,
       );
       await _offlineRepo.updateDownloadStatus(item.id, 3, error: friendlyError);
+      if (_pluginEngineSupported) {
+        await cleanupPluginItemStaging(
+          itemId: item.id,
+          serverId: _serverId,
+          savePath: savePath,
+        );
+        await sweepStagingDir();
+      }
       if (!pluginOwnsNotifications()) {
         await _notifyDownloadError(item.name, friendlyError);
       }
@@ -4782,6 +4824,14 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       }
       await _cleanupPhoneGeneration(PhoneDownloadJob(repo.serverId, itemId,
           row.jobGeneration, row));
+      if (_pluginEngineSupported) {
+        await cleanupPluginItemStaging(
+          itemId: itemId,
+          serverId: repo.serverId,
+          savePath: path,
+        );
+        await sweepStagingDir();
+      }
     }
     return true;
   }
@@ -5277,38 +5327,38 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   Future<void> sweepStagingDir({Directory? dir}) async {
     if (!PlatformDetection.isDesktop && !PlatformDetection.isAndroid) return;
     try {
-      final staging = dir ?? await _storagePath.getStagingDir();
+      final staging =
+          dir ??
+          Directory(
+            '${(await _storagePath.getOfflineRoot()).path}/${StoragePathService.stagingDirName}',
+          );
       if (!await staging.exists()) return;
-      var downloadsIdle =
-          _activeDownloads.isEmpty && _pendingDownloads.isEmpty;
-      if (downloadsIdle && _pluginEngineSupported) {
+      final hasInFlight =
+          _activeDownloads.values.any((d) => d.isInFlight) ||
+          _pendingDownloads.isNotEmpty;
+      var records = const <bgd.TaskRecord>[];
+      var resumeData = const <bgd.ResumeData>[];
+      if (_pluginEngineSupported) {
         try {
-          final records = await bgd.FileDownloader().database.allRecords(
-            group: BackgroundDownloadCoordinator.mediaGroup,
-          );
-          downloadsIdle = !records.any(
-            (r) =>
-                r.status == bgd.TaskStatus.enqueued ||
-                r.status == bgd.TaskStatus.running ||
-                r.status == bgd.TaskStatus.paused ||
-                r.status == bgd.TaskStatus.waitingToRetry,
-          );
+          final downloader = bgd.FileDownloader();
+          records = await downloader.database.allRecords();
+          // ignore: invalid_use_of_visible_for_testing_member
+          resumeData = await downloader.database.storage.retrieveAllResumeData();
         } catch (_) {
-          downloadsIdle = false;
+          // If plugin state cannot be read, avoid sweeping unmapped files.
+          await sweepPluginStagingDir(
+            staging: staging,
+            hasInFlightDownloads: true,
+          );
+          return;
         }
       }
-      final now = DateTime.now();
-      await for (final entity in staging.list(followLinks: false)) {
-        if (isSweepableStagingFile(
-          entity,
-          now: now,
-          downloadsIdle: downloadsIdle,
-        )) {
-          try {
-            await entity.delete();
-          } catch (_) {}
-        }
-      }
+      await sweepPluginStagingDir(
+        staging: staging,
+        hasInFlightDownloads: hasInFlight,
+        resumeData: resumeData,
+        records: records,
+      );
     } catch (_) {}
   }
 

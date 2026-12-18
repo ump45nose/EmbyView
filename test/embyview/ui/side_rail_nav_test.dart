@@ -1151,11 +1151,15 @@ void main() {
       final menuFinder = find.byKey(const Key('ev_avatar_menu'));
       expect(menuFinder, findsOneWidget, reason: '$label: avatar menu should open');
       final menuRect = tester.getRect(menuFinder);
+      final collapsedAvatarRect = tester.getRect(avatarRowFinder);
+      final scale = EvScale.of(tester.element(avatarRowFinder));
+      final expectedLeft = collapsedAvatarRect.right + scale.rem(0.75);
 
       expect(
-        menuRect.left,
-        greaterThanOrEqualTo(avatarRect.right),
-        reason: '$label: menu left (${menuRect.left}) should be >= avatar right (${avatarRect.right})',
+        (menuRect.left - expectedLeft).abs(),
+        lessThanOrEqualTo(1.0),
+        reason:
+            '$label: menu left (${menuRect.left}) should align with collapsed avatar right (${collapsedAvatarRect.right}) + 0.75rem ($expectedLeft)',
       );
       expect(menuRect.top, greaterThanOrEqualTo(0.0), reason: '$label: menu top should stay on screen');
       expect(menuRect.bottom, lessThanOrEqualTo(viewport.height), reason: '$label: menu bottom should stay on screen');
@@ -1301,6 +1305,76 @@ void main() {
       expect(find.byKey(const Key('ev_detail_play_btn')), findsNothing);
       expect(env.shell.current, const EvHomeDestination());
     });
+
+    for (final preset in const [
+      (name: 'desk 1440x900', size: Size(1440, 900), uiSize: UiSizePreference.desk),
+      (name: 'big 1920x1080', size: Size(1920, 1080), uiSize: UiSizePreference.big),
+    ]) {
+      testWidgets(
+        '4h: expanded rail avatar menu anchors to collapsed rail right + 0.75rem and Esc restores pre-rail focus (${preset.name})',
+        (tester) async {
+          final env = await pumpRealHost(tester, size: preset.size, uiSize: preset.uiSize);
+          final nav = env.shell.navLogic!;
+
+          // Capture the focused content node before opening the rail.
+          final focusBeforeRail = FocusManager.instance.primaryFocus;
+          expect(focusBeforeRail, isNotNull);
+          expect(focusBeforeRail!.debugLabel, isNot('ev_side_rail_scope'));
+
+          // Expand rail via Esc and navigate to the bottom avatar row.
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await settle(tester, 450);
+          expect(nav.state.railMode, NavRailMode.expanded);
+
+          for (var step = 0; step < 12; step++) {
+            if (nav.state.rows[nav.state.focusedRow].kind == NavRowKind.avatar) break;
+            await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+            await settle(tester, 80);
+          }
+          expect(nav.state.rows[nav.state.focusedRow].kind, NavRowKind.avatar);
+
+          final avatarRowFinder = find.byKey(const Key('ev_rail_row_avatar'));
+          final expandedAvatarRect = tester.getRect(avatarRowFinder);
+
+          // Activate avatar row while rail is expanded.
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await settle(tester, 450);
+
+          expect(nav.state.railMode, NavRailMode.collapsed);
+          final menuFinder = find.byKey(const Key('ev_avatar_menu'));
+          expect(menuFinder, findsOneWidget);
+          final menuRect = tester.getRect(menuFinder);
+          final collapsedAvatarRect = tester.getRect(avatarRowFinder);
+          final scale = EvScale.of(tester.element(avatarRowFinder));
+          final expectedLeft = collapsedAvatarRect.right + scale.rem(0.75);
+
+          // Collapsed avatar right must be strictly left of expanded avatar right.
+          expect(collapsedAvatarRect.right, lessThan(expandedAvatarRect.right));
+          expect(
+            (menuRect.left - expectedLeft).abs(),
+            lessThanOrEqualTo(1.0),
+            reason:
+                'menu left (${menuRect.left}) should equal collapsed avatar right (${collapsedAvatarRect.right}) + 0.75rem ($expectedLeft)',
+          );
+          final margin = scale.rem(0.75);
+          if (expandedAvatarRect.bottom - menuRect.height >= margin) {
+            expect(
+              (menuRect.bottom - expandedAvatarRect.bottom).abs(),
+              lessThanOrEqualTo(1.0),
+            );
+          } else {
+            expect(menuRect.top, closeTo(margin, 1.0));
+          }
+
+          // Esc dismisses menu, keeps rail collapsed, and restores focus to pre-rail content node.
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await settle(tester, 450);
+          expect(find.byKey(const Key('ev_avatar_menu')), findsNothing);
+          expect(nav.state.railMode, NavRailMode.collapsed);
+          expect(FocusManager.instance.primaryFocus, same(focusBeforeRail));
+        },
+      );
+    }
   });
 }
 

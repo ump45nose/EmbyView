@@ -85,6 +85,11 @@ class _EvSideRailState extends State<EvSideRail> with TickerProviderStateMixin {
   FocusNode? _returnFocus;
 
   static const int _maxVisibleGenres = 15;
+  static const double _kExpandedRailWidthRem = 13.0;
+  static const double _kCollapsedRailWidthRem = 3.5;
+  static const double _kExpandedRailPadRem = 0.5;
+  static const double _kCollapsedRailPadRem = 0.375;
+  static const double _kRailBorderWidth = 1.0;
 
   @override
   void initState() {
@@ -295,7 +300,22 @@ class _EvSideRailState extends State<EvSideRail> with TickerProviderStateMixin {
   Rect? _avatarRowRect() {
     final ro = _avatarRowKey.currentContext?.findRenderObject();
     if (ro is! RenderBox || !ro.hasSize) return null;
-    return ro.localToGlobal(Offset.zero) & ro.size;
+    final rowRect = ro.localToGlobal(Offset.zero) & ro.size;
+    final scale = EvScale.of(context);
+    final railBox = context.findRenderObject();
+    final railLeft = railBox is RenderBox && railBox.hasSize
+        ? railBox.localToGlobal(Offset.zero).dx
+        : 0.0;
+    final collapsedPad = scale.rem(_kCollapsedRailPadRem);
+    final collapsedLeft = railLeft + collapsedPad;
+    final collapsedRight =
+        railLeft + scale.rem(_kCollapsedRailWidthRem) - collapsedPad - _kRailBorderWidth;
+    return Rect.fromLTRB(
+      collapsedLeft,
+      rowRect.top,
+      math.max(collapsedLeft, collapsedRight),
+      rowRect.bottom,
+    );
   }
 
   void _activateRailRow(NavState state, NavRailRow row) {
@@ -479,8 +499,12 @@ class _EvSideRailState extends State<EvSideRail> with TickerProviderStateMixin {
     return LayoutBuilder(
       builder: (context, constraints) {
         final viewportH = constraints.maxHeight > 0 ? constraints.maxHeight : 900.0;
-        final railWidth = scale.rem(expanded ? 13.0 : 3.5);
-        final railPad = scale.rem(expanded ? 0.5 : 0.375);
+        final railWidth = scale.rem(
+          expanded ? _kExpandedRailWidthRem : _kCollapsedRailWidthRem,
+        );
+        final railPad = scale.rem(
+          expanded ? _kExpandedRailPadRem : _kCollapsedRailPadRem,
+        );
         final railRadius = scale.rem(expanded ? 1.5 : 1.75);
 
         // Compute expanded geometry to align the genre panel vertically with the focused zone row.
@@ -615,7 +639,7 @@ class _EvSideRailState extends State<EvSideRail> with TickerProviderStateMixin {
                     if (expanded && focusedZone != null)
                       AnimatedPositioned(
                         key: const Key('ev_genre_panel_positioner'),
-                        left: scale.rem(13.0) + scale.rem(0.5),
+                        left: scale.rem(_kExpandedRailWidthRem) + scale.rem(0.5),
                         top: panelTop,
                         duration: disableAnimations ? Duration.zero : EvDurations.medium,
                         curve: EvCurves.out,

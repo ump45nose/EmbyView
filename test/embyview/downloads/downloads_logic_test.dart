@@ -903,4 +903,142 @@ void main() {
       expect(await video.exists(), false);
     },
   );
+
+  test(
+    '4a: active download progress and storage usage advance with live DownloadProgress',
+    () async {
+      await repo.upsertItem(
+        DownloadedItemsCompanion(
+          itemId: const Value('mv-live'),
+          serverId: const Value('s'),
+          type: const Value('Movie'),
+          name: const Value('测试影片'),
+          downloadStatus: const Value(1),
+          fileSizeBytes: const Value(1000 * 1000 * 1000),
+          metadataJson: Value(
+            jsonEncode({
+              'Id': 'mv-live',
+              'Name': '测试影片',
+              'Type': 'Movie',
+              'EmbyViewDownloadQueued': true,
+            }),
+          ),
+        ),
+      );
+      final service = _Service(), hook = _Transfer();
+      var activeMap = <String, DownloadProgress>{
+        'mv-live': const DownloadProgress(
+          itemId: 'mv-live',
+          fileName: 'media.mkv',
+          progress: 0.42,
+          bytesReceived: 420 * 1000 * 1000,
+          totalBytes: 1000 * 1000 * 1000,
+          bytesPerSecond: 74 * 1024 * 1024,
+        ),
+      };
+      when(() => service.activeDownloads).thenAnswer((_) => activeMap);
+      when(() => service.phoneStorageShortfalls).thenReturn({});
+      when(() => hook.isPaused(any())).thenReturn(false);
+
+      final logic = DownloadsLogic(
+        client: client,
+        repository: repo,
+        service: service,
+        transfer: hook,
+        prefs: prefs,
+        sync: _Sync(),
+        isAnime: (_) => false,
+      );
+      addTearDown(logic.dispose);
+
+      await logic.refresh();
+      var entry = logic.statusFor('mv-live')!;
+      expect(entry.status, PhoneDownloadStatus.downloading);
+      expect(entry.progress, closeTo(0.42, 0.001));
+      expect(entry.bytes, 420 * 1000 * 1000);
+      expect(logic.usedBytes, 420 * 1000 * 1000);
+      expect(logic.categoryBytes[DownloadCategory.movie], 420 * 1000 * 1000);
+
+      // Advance live progress further.
+      activeMap = {
+        'mv-live': const DownloadProgress(
+          itemId: 'mv-live',
+          fileName: 'media.mkv',
+          progress: 0.85,
+          bytesReceived: 850 * 1000 * 1000,
+          totalBytes: 1000 * 1000 * 1000,
+          bytesPerSecond: 74 * 1024 * 1024,
+        ),
+      };
+      await logic.refresh();
+      entry = logic.statusFor('mv-live')!;
+      expect(entry.progress, closeTo(0.85, 0.001));
+      expect(entry.bytes, 850 * 1000 * 1000);
+      expect(logic.usedBytes, 850 * 1000 * 1000);
+
+      // Pausing falls back strictly to retained bytes on disk (0 here).
+      when(() => hook.isPaused('mv-live')).thenReturn(true);
+      await logic.refresh();
+      entry = logic.statusFor('mv-live')!;
+      expect(entry.status, PhoneDownloadStatus.paused);
+      expect(entry.progress, 0);
+      expect(logic.usedBytes, 0);
+    },
+  );
+
+  test(
+    '4b: non-segmented physical disk shortfall records shortfallBytes and Chinese error without path',
+    () async {
+      final work = await Directory.current.createTemp('.r4-4b-space-');
+      addTearDown(() => work.delete(recursive: true));
+      await prefs.set(UserPreferences.downloadStorageLimitMb, 0);
+
+      final hugeBytes = 100 * 1024 * 1024 * 1024 * 1024; // 100 TB
+      final raw = {
+        'Id': 'mv-huge',
+        'Name': '超大影片',
+        'Type': 'Movie',
+        'MediaSources': [
+          {'Id': 'src-1', 'Size': hugeBytes, 'Container': 'mkv'},
+        ],
+      };
+      when(
+        () => items.getItem('mv-huge', fields: any(named: 'fields')),
+      ).thenAnswer((_) async => raw);
+
+      final hook = _Transfer();
+      when(
+        () => hook.prepare(any(), any()),
+      ).thenAnswer((_) async => null);
+
+      GetIt.instance.registerSingleton<StoragePathService>(_Storage(work));
+      GetIt.instance.registerSingleton<OfflineRepository>(repo);
+      addTearDown(() async {
+        await GetIt.instance.unregister<StoragePathService>();
+        await GetIt.instance.unregister<OfflineRepository>();
+      });
+
+      final service = DownloadService(
+        client,
+        _Notifications(),
+        deferPhoneRecovery: true,
+      );
+      addTearDown(service.dispose);
+      service.installPhoneTransfer(repo, hook);
+
+      await service.downloadItem(
+        AggregatedItem(id: 'mv-huge', serverId: 's', rawData: raw),
+      );
+
+      final shortfall = service.phoneStorageShortfalls['mv-huge'];
+      expect(shortfall, isNotNull);
+      expect(shortfall!, greaterThan(0));
+      final progress = service.activeDownloads['mv-huge'];
+      expect(progress?.error, isNotNull);
+      expect(progress!.error!, startsWith('空间不足 · 差 '));
+      expect(progress.error!, endsWith(' GB'));
+      expect(progress.error!, isNot(contains(work.path)));
+      expect(progress.error!, isNot(contains('Not enough')));
+    },
+  );
 }

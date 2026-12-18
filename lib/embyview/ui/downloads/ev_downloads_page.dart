@@ -514,7 +514,10 @@ class _EvDownloadsPageState extends State<EvDownloadsPage> {
     final String statusText;
     final Color statusColor;
     if (isFailed) {
-      if (shortfall != null && shortfall > 0) {
+      if (entry.migrationFailed) {
+        final err = entry.error?.trim() ?? '';
+        statusText = err.isNotEmpty ? err : '旧版下载迁移失败，请重试';
+      } else if (shortfall != null && shortfall > 0) {
         statusText = '空间不足 · 差 ${evFormatDownloadGbNumber(shortfall)} GB';
       } else {
         final err = entry.error?.trim() ?? '';
@@ -549,6 +552,8 @@ class _EvDownloadsPageState extends State<EvDownloadsPage> {
     final sub = evFormatActiveSubtitle(entry);
     final btnSize = s.rem(s.isBig ? 2.5 : 2.5);
 
+    final showActionBtn = !port.offline || (isFailed && entry.migrationFailed);
+
     return Container(
       key: Key('ev_dl_active_row_${entry.itemId}'),
       padding: EdgeInsets.fromLTRB(
@@ -561,126 +566,147 @@ class _EvDownloadsPageState extends State<EvDownloadsPage> {
         color: t.fill,
         borderRadius: BorderRadius.circular(s.rem(1.0)),
       ),
-      child: Row(
-        children: [
-          _DownloadThumb(
-            image: evResolveDownloadThumb(entry),
-            width: s.rem(9.0),
-            radius: s.rem(0.5),
-          ),
-          SizedBox(width: s.rem(1.25)),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.bodyStyle(
-                    s.fontLabel,
-                    fontWeight: FontWeight.w600,
-                    color: t.ink,
-                  ),
-                ),
-                if (sub.isNotEmpty) ...[
-                  SizedBox(height: s.rem(0.25)),
-                  Text(
-                    sub,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.bodyStyle(s.fontAux, color: t.ink3),
-                  ),
-                ],
-                SizedBox(height: s.rem(0.5)),
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: s.rem(28.0)),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(999),
-                    child: SizedBox(
-                      height: s.rem(0.25),
-                      child: LayoutBuilder(
-                        builder: (_, box) => Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            ColoredBox(color: t.fill2),
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 240),
-                                width: box.maxWidth * progressValue,
-                                color: t.ink,
-                              ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final reservedWidth =
+              s.rem(9.0) +
+              s.rem(1.25) +
+              s.rem(1.0) +
+              s.rem(0.875) +
+              btnSize +
+              (showActionBtn ? btnSize + s.rem(0.5) : 0.0);
+          final available = math.max(0.0, constraints.maxWidth - reservedWidth);
+          final statusMaxWidth = math.min(s.rem(22.0), available * 0.45);
+          final statusMinWidth = math.min(s.rem(8.0), statusMaxWidth);
+
+          return Row(
+            children: [
+              _DownloadThumb(
+                image: evResolveDownloadThumb(entry),
+                width: s.rem(9.0),
+                radius: s.rem(0.5),
+              ),
+              SizedBox(width: s.rem(1.25)),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.bodyStyle(
+                        s.fontLabel,
+                        fontWeight: FontWeight.w600,
+                        color: t.ink,
+                      ),
+                    ),
+                    if (sub.isNotEmpty) ...[
+                      SizedBox(height: s.rem(0.25)),
+                      Text(
+                        sub,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.bodyStyle(s.fontAux, color: t.ink3),
+                      ),
+                    ],
+                    SizedBox(height: s.rem(0.5)),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: s.rem(28.0)),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: SizedBox(
+                          height: s.rem(0.25),
+                          child: LayoutBuilder(
+                            builder: (_, box) => Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                ColoredBox(color: t.fill2),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 240),
+                                    width: box.maxWidth * progressValue,
+                                    color: t.ink,
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
-              ],
-            ),
-          ),
-          SizedBox(width: s.rem(1.0)),
-          ConstrainedBox(
-            constraints: BoxConstraints(minWidth: s.rem(8.0)),
-            child: Text(
-              statusText,
-              textAlign: TextAlign.right,
-              style: t
-                  .bodyStyle(
-                    s.font(0.875),
-                    fontWeight: isFailed || port.offline
-                        ? FontWeight.w600
-                        : FontWeight.w500,
-                    color: statusColor,
-                  )
-                  .copyWith(
-                    fontFeatures: const [ui.FontFeature.tabularFigures()],
-                  ),
-            ),
-          ),
-          SizedBox(width: s.rem(0.875)),
-          if (!port.offline) ...[
-            if (isFailed)
-              EvIconButton(
-                key: Key('ev_dl_retry_${entry.itemId}'),
-                icon: EvIcons.retry,
-                tooltip: '重试',
-                size: btnSize,
-                onImage: false,
-                onPressed: () => unawaited(port.retry(entry.itemId)),
-              )
-            else if (isDownloading)
-              EvIconButton(
-                key: Key('ev_dl_pause_${entry.itemId}'),
-                icon: EvIcons.pause,
-                tooltip: '暂停',
-                size: btnSize,
-                onImage: false,
-                onPressed: () => unawaited(port.pause(entry.itemId)),
-              )
-            else
-              EvIconButton(
-                key: Key('ev_dl_resume_${entry.itemId}'),
-                icon: EvIcons.play,
-                tooltip: '继续',
-                size: btnSize,
-                onImage: false,
-                onPressed: () => unawaited(port.resume(entry.itemId)),
               ),
-            SizedBox(width: s.rem(0.5)),
-          ],
-          EvIconButton(
-            key: Key('ev_dl_cancel_${entry.itemId}'),
-            icon: EvIcons.x,
-            tooltip: '取消',
-            size: btnSize,
-            onImage: false,
-            onPressed: () => unawaited(port.delete(entry.itemId)),
-          ),
-        ],
+              SizedBox(width: s.rem(1.0)),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  minWidth: statusMinWidth,
+                  maxWidth: statusMaxWidth,
+                ),
+                child: Text(
+                  statusText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  softWrap: false,
+                  textAlign: TextAlign.right,
+                  style: t
+                      .bodyStyle(
+                        s.font(0.875),
+                        fontWeight: isFailed || port.offline
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        color: statusColor,
+                      )
+                      .copyWith(
+                        fontFeatures: const [ui.FontFeature.tabularFigures()],
+                      ),
+                ),
+              ),
+              SizedBox(width: s.rem(0.875)),
+              if (showActionBtn) ...[
+                if (isFailed)
+                  EvIconButton(
+                    key: Key('ev_dl_retry_${entry.itemId}'),
+                    icon: EvIcons.retry,
+                    tooltip: '重试',
+                    size: btnSize,
+                    onImage: false,
+                    onPressed: () => unawaited(port.retry(entry.itemId)),
+                  )
+                else if (isDownloading)
+                  EvIconButton(
+                    key: Key('ev_dl_pause_${entry.itemId}'),
+                    icon: EvIcons.pause,
+                    tooltip: '暂停',
+                    size: btnSize,
+                    onImage: false,
+                    onPressed: () => unawaited(port.pause(entry.itemId)),
+                  )
+                else
+                  EvIconButton(
+                    key: Key('ev_dl_resume_${entry.itemId}'),
+                    icon: EvIcons.play,
+                    tooltip: '继续',
+                    size: btnSize,
+                    onImage: false,
+                    onPressed: () => unawaited(port.resume(entry.itemId)),
+                  ),
+                SizedBox(width: s.rem(0.5)),
+              ],
+              EvIconButton(
+                key: Key('ev_dl_cancel_${entry.itemId}'),
+                icon: EvIcons.x,
+                tooltip: '取消',
+                size: btnSize,
+                onImage: false,
+                onPressed: () => unawaited(port.delete(entry.itemId)),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

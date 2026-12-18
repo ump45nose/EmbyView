@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:background_downloader/background_downloader.dart' as bgd;
 import 'package:drift/drift.dart' show Value;
@@ -509,7 +510,21 @@ class DownloadsLogic extends ChangeNotifier
           nativeResumeData: nativeResume,
         );
         retained[(row.serverId, row.itemId)] = disk;
-        final bytes = disk.storageBytes;
+        final liveInfo = row.serverId == repository.serverId
+            ? service.activeDownloads[row.itemId]
+            : null;
+        final liveInFlight =
+            row.downloadStatus != 2 &&
+            row.downloadStatus != 3 &&
+            liveInfo != null &&
+            liveInfo.isInFlight &&
+            !liveInfo.isQueued &&
+            !offline &&
+            !transfer.isPaused(row.itemId) &&
+            row.parsedMetadata[_pausedKey] != true;
+        final bytes = liveInFlight
+            ? math.max(disk.storageBytes, liveInfo.bytesReceived)
+            : disk.storageBytes;
         final category = _category(repository.rowToRawData(row), row.type);
         categories.update(category, (v) => v + bytes, ifAbsent: () => bytes);
         used += bytes;
@@ -541,19 +556,34 @@ class DownloadsLogic extends ChangeNotifier
             : info?.isQueued == false
             ? PhoneDownloadStatus.downloading
             : PhoneDownloadStatus.queued;
+        final liveActive =
+            status == PhoneDownloadStatus.downloading &&
+            info != null &&
+            info.isInFlight &&
+            !info.isQueued;
+        final storageBytes = liveActive
+            ? math.max(disk.storageBytes, info.bytesReceived)
+            : disk.storageBytes;
+        final mediaBytes = liveActive
+            ? math.max(disk.mediaBytes, info.bytesReceived)
+            : disk.mediaBytes;
+        final diskProgress = totalBytes > 0
+            ? (mediaBytes / totalBytes).clamp(0.0, 0.999)
+            : 0.0;
+        final liveProgress = liveActive && info.progress > 0
+            ? info.progress.clamp(0.0, 0.999)
+            : 0.0;
         final entry = PhoneDownloadedEntry(
           itemId: row.itemId,
           title: row.name,
           category: _category(raw, row.type),
           status: status,
-          bytes: disk.storageBytes,
+          bytes: storageBytes,
           totalBytes: totalBytes,
           bytesPerSecond: info?.bytesPerSecond,
           progress: status == PhoneDownloadStatus.complete
               ? 1
-              : totalBytes > 0
-              ? (disk.mediaBytes / totalBytes).clamp(0.0, 0.999)
-              : 0,
+              : math.max(diskProgress, liveProgress),
           migrationFailed: migrationError != null,
           error: migrationError ?? info?.error ?? row.errorMessage,
           shortfallBytes: migrationError != null
