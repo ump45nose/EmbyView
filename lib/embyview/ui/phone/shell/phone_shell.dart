@@ -1397,10 +1397,21 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
           if (!_selfTimedOut) {
             PhoneLaunchSplashOverlay.clearStartupTimeline();
           }
-          widget.onDismissed?.call();
+          _notifyDismissed();
           if (mounted) setState(() {});
         }
       });
+  }
+
+  void _notifyDismissed({bool deferToPostFrame = false}) {
+    if (!deferToPostFrame) {
+      widget.onDismissed?.call();
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.onDismissed?.call();
+    });
   }
 
   void _armMaxVisibleTimer() {
@@ -1412,7 +1423,9 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
     PhoneLaunchSplashOverlay._entranceStartedAt ??= startedAt;
     final remaining = maxDur - DateTime.now().difference(startedAt);
     if (remaining <= Duration.zero) {
-      _triggerMaxVisibleTimeout();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _triggerMaxVisibleTimeout();
+      });
     } else {
       _maxVisibleTimer = Timer(remaining, _triggerMaxVisibleTimeout);
     }
@@ -1427,10 +1440,11 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
     if (PhoneMotion.isDisabled(context)) {
       _enterTicker?.stop();
       _barCtrl?.stop();
+      final shouldNotify = !_dismissedNotified;
+      _dismissedNotified = true;
       _exitCtrl.value = 0.0;
-      if (!_dismissedNotified) {
-        _dismissedNotified = true;
-        widget.onDismissed?.call();
+      if (shouldNotify) {
+        _notifyDismissed();
       }
       setState(() {});
     } else {
@@ -1467,6 +1481,7 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
         _enterValue = 1.0;
         PhoneLaunchSplashOverlay._lastEnterValue = 1.0;
         if (!_effectivelyVisible) {
+          _dismissedNotified = true;
           _exitCtrl.value = 0.0;
         } else {
           _armMaxVisibleTimer();
@@ -1492,7 +1507,12 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
       _barCtrl?.dispose();
       _barCtrl = null;
       if (!_effectivelyVisible) {
+        final shouldNotify = !_dismissedNotified;
+        _dismissedNotified = true;
         _exitCtrl.value = 0.0;
+        if (shouldNotify) {
+          _notifyDismissed(deferToPostFrame: true);
+        }
       }
     }
   }
@@ -1534,11 +1554,12 @@ class _PhoneLaunchSplashOverlayState extends State<PhoneLaunchSplashOverlay>
       if (PhoneMotion.isDisabled(context)) {
         _enterTicker?.stop();
         _barCtrl?.stop();
+        final shouldNotify = !_dismissedNotified;
+        _dismissedNotified = true;
         _exitCtrl.value = 0.0;
-        if (!_dismissedNotified) {
-          _dismissedNotified = true;
+        if (shouldNotify) {
           PhoneLaunchSplashOverlay.clearStartupTimeline();
-          widget.onDismissed?.call();
+          _notifyDismissed(deferToPostFrame: true);
         }
       } else {
         _exitCtrl.reverse();

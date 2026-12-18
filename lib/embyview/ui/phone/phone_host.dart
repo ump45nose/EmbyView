@@ -1604,9 +1604,12 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
                       visible: _launchSplashVisible,
                       animateEntrance: _launchSplashAnimateEntrance,
                       onDismissed: () {
-                        if (mounted && _launchSplashMounted) {
-                          setState(() => _launchSplashMounted = false);
-                        }
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted && _launchSplashMounted) {
+                            setState(() => _launchSplashMounted = false);
+                          }
+                        });
+                        WidgetsBinding.instance.ensureVisualUpdate();
                       },
                     ),
                 ],

@@ -308,14 +308,17 @@ class _MoonfinAppState extends State<MoonfinApp> {
                                     child: child ?? const SizedBox.shrink(),
                                   ),
                                   ListenableBuilder(
-                                    listenable: appRouter.routerDelegate,
+                                    listenable: Listenable.merge([
+                                      appRouter.routerDelegate,
+                                      embyViewPhoneStartupHostListenable,
+                                    ]),
                                     builder: (context, _) {
                                       final curPath = appRouter
                                           .routerDelegate
                                           .currentConfiguration
                                           .uri
                                           .path;
-                                      if (isEmbyViewAppMode(
+                                      if (shouldSuppressLegacyBannersForEmbyView(
                                         path: curPath,
                                         isMacOS: PlatformDetection.isMacOS,
                                         isEmbyTV: isEmbyViewAndroidTv,
@@ -1537,7 +1540,13 @@ class _ConnectivityListenerState extends ConsumerState<_ConnectivityListener>
 
     if (_wasOnline != null && _wasOnline != isOnline) {
       final path = appRouter.routerDelegate.currentConfiguration.uri.path;
-      if (!isEmbyViewAppMode(path: path, isMacOS: PlatformDetection.isMacOS, isEmbyTV: isEmbyViewAndroidTv, isWindows: PlatformDetection.isWindows)) {
+      if (!shouldSuppressLegacyBannersForEmbyView(
+        path: path,
+        isMacOS: PlatformDetection.isMacOS,
+        isEmbyTV: isEmbyViewAndroidTv,
+        isWindows: PlatformDetection.isWindows,
+        isEmbyPhone: isEmbyViewPhone,
+      )) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           ScaffoldMessenger.of(context).clearSnackBars();

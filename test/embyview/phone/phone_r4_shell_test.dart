@@ -3,11 +3,23 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' show MaterialApp;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide Page;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moonfin/di/providers.dart';
 import 'package:moonfin/embyview/embyview.dart';
-import 'package:moonfin/embyview/entry.dart' show EmbyViewPhoneStartupHost;
+import 'package:moonfin/embyview/entry.dart'
+    show
+        EmbyViewPhoneStartupHost,
+        embyViewPhoneStartupHostListenable,
+        isEmbyViewPhoneStartupHostActive,
+        shouldSuppressLegacyBannersForEmbyView;
+import 'package:moonfin/l10n/app_localizations.dart';
+import 'package:moonfin/ui/widgets/offline_banner.dart';
+import 'package:server_core/server_core.dart' show ServerType;
 import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
 import 'package:moonfin/embyview/logic/home/home_logic.dart';
 import 'package:moonfin/embyview/ui/components/components.dart';
@@ -30,6 +42,7 @@ Widget _wrapPhone(
   ThemeMode themeMode = ThemeMode.cinema,
   Size size = const Size(390, 844),
   EdgeInsets systemGestureInsets = EdgeInsets.zero,
+  bool disableAnimations = false,
 }) {
   return Directionality(
     textDirection: TextDirection.ltr,
@@ -37,6 +50,7 @@ Widget _wrapPhone(
       data: MediaQueryData(
         size: size,
         systemGestureInsets: systemGestureInsets,
+        disableAnimations: disableAnimations,
       ),
       child: EvScaleScope(
         sizeClass: EvSizeClass.phone,
@@ -1931,6 +1945,7 @@ void _registerW41cR1Tests() {
   });
 
   _registerW41cR2Tests();
+  _registerW41dTests();
 }
 
 void _registerW41cR2Tests() {
@@ -2075,5 +2090,264 @@ void _registerW41cR2Tests() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byKey(const Key('ev_phone_launch_splash')), findsNothing);
     });
+  });
+}
+
+void _registerW41dTests() {
+  group('R4 W4.1d: Cold-start disableAnimations and offline banner suppression', () {
+    testWidgets(
+      'W4.1d-1a: disableAnimations cold start dismisses splash without build-phase error when home loads quickly',
+      (tester) async {
+        PhoneLaunchSplashOverlay.clearStartupTimeline(resetSystemSplash: true);
+        addTearDown(
+          () => PhoneLaunchSplashOverlay.clearStartupTimeline(
+            resetSystemSplash: true,
+          ),
+        );
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final services = _makeServices(
+          _R4FakeData(
+            zoneList: const [
+              ZoneTile(id: 'z1', name: '电影', kind: ZoneKind.movies, iconKey: 'movie', colorSlot: 0, total: 12, unit: '部'),
+            ],
+          ),
+        );
+
+        await tester.pumpWidget(
+          _wrapPhone(
+            EvPhoneHost(services: services),
+            disableAnimations: true,
+          ),
+        );
+        expect(find.byType(PhoneLaunchSplashOverlay), findsOneWidget);
+
+        // Pass the 700ms min splash duration so fast-ready home dismisses splash.
+        await tester.pump(const Duration(milliseconds: 750));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(PhoneLaunchSplashOverlay), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'W4.1d-1b: disableAnimations cold start dismisses splash without build-phase error when home request never returns',
+      (tester) async {
+        PhoneLaunchSplashOverlay.clearStartupTimeline(resetSystemSplash: true);
+        addTearDown(
+          () => PhoneLaunchSplashOverlay.clearStartupTimeline(
+            resetSystemSplash: true,
+          ),
+        );
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final neverComplete = Completer<void>();
+        final services = _makeServices(
+          _R4FakeData(
+            zoneList: const [
+              ZoneTile(id: 'z1', name: '电影', kind: ZoneKind.movies, iconKey: 'movie', colorSlot: 0, total: 12, unit: '部'),
+            ],
+            homeCompleter: neverComplete,
+          ),
+        );
+
+        await tester.pumpWidget(
+          _wrapPhone(
+            EvPhoneHost(services: services),
+            disableAnimations: true,
+          ),
+        );
+        expect(find.byType(PhoneLaunchSplashOverlay), findsOneWidget);
+
+        // Pass the 1.5s hard cap while home request is still pending.
+        await tester.pump(const Duration(milliseconds: 1550));
+        await tester.pump();
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(PhoneLaunchSplashOverlay), findsNothing);
+        expect(find.byType(PhoneSkeleton), findsWidgets);
+      },
+    );
+
+    test('W4.1d-2a: shouldSuppressLegacyBannersForEmbyView suppresses phone startup and preserves Mac behavior', () {
+      // Phone startup & EmbyView routes are suppressed.
+      expect(
+        shouldSuppressLegacyBannersForEmbyView(
+          path: '/',
+          isMacOS: false,
+          isEmbyPhone: true,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldSuppressLegacyBannersForEmbyView(
+          path: '/startup',
+          isMacOS: false,
+          isEmbyPhone: true,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldSuppressLegacyBannersForEmbyView(
+          path: '/embyview',
+          isMacOS: false,
+          isEmbyPhone: true,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldSuppressLegacyBannersForEmbyView(
+          path: '/server-select',
+          isMacOS: false,
+          isEmbyPhone: true,
+          phoneStartupHostActive: true,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldSuppressLegacyBannersForEmbyView(
+          path: '/server-select',
+          isMacOS: false,
+          isEmbyPhone: true,
+          phoneStartupHostActive: false,
+        ),
+        isFalse,
+      );
+
+      // Mac behavior is unchanged.
+      expect(
+        shouldSuppressLegacyBannersForEmbyView(
+          path: '/',
+          isMacOS: true,
+          isEmbyPhone: false,
+          embyServersOnly: true,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldSuppressLegacyBannersForEmbyView(
+          path: '/',
+          isMacOS: true,
+          isEmbyPhone: false,
+          embyServersOnly: false,
+        ),
+        isFalse,
+      );
+      expect(
+        shouldSuppressLegacyBannersForEmbyView(
+          path: '/home',
+          isMacOS: true,
+          isEmbyPhone: false,
+          activeServerType: ServerType.jellyfin,
+        ),
+        isFalse,
+      );
+      expect(
+        shouldSuppressLegacyBannersForEmbyView(
+          path: '/home',
+          isMacOS: true,
+          isEmbyPhone: false,
+          activeServerType: ServerType.emby,
+        ),
+        isTrue,
+      );
+    });
+
+    testWidgets(
+      'W4.1d-2b: Phone offline cold start hides upstream OfflineBanner during and after splash fadeout, while Mac keeps existing behavior',
+      (tester) async {
+        PhoneLaunchSplashOverlay.clearStartupTimeline(resetSystemSplash: true);
+        addTearDown(
+          () => PhoneLaunchSplashOverlay.clearStartupTimeline(
+            resetSystemSplash: true,
+          ),
+        );
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        Widget buildShell({
+          required String path,
+          required bool isMacOS,
+          required bool isEmbyPhone,
+          required Widget body,
+          bool? embyServersOnly,
+        }) {
+          return ProviderScope(
+            overrides: [
+              isOnlineProvider.overrideWithValue(false),
+              activeServerReachableProvider.overrideWithValue(false),
+            ],
+            child: MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Stack(
+                children: [
+                  body,
+                  ListenableBuilder(
+                    listenable: embyViewPhoneStartupHostListenable,
+                    builder: (context, _) {
+                      if (shouldSuppressLegacyBannersForEmbyView(
+                        path: path,
+                        isMacOS: isMacOS,
+                        isEmbyPhone: isEmbyPhone,
+                        embyServersOnly: embyServersOnly,
+                      )) {
+                        return const SizedBox.shrink();
+                      }
+                      return const Align(
+                        alignment: Alignment.topCenter,
+                        child: OfflineBanner(),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+
+        // 1) Phone offline cold start on '/': no upstream OfflineBanner during
+        // splash or after the 1.5s splash cap fades out.
+        await tester.pumpWidget(
+          buildShell(
+            path: '/',
+            isMacOS: false,
+            isEmbyPhone: true,
+            body: const EmbyViewPhoneStartupHost(
+              child: Center(child: Text('Upstream Startup')),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(isEmbyViewPhoneStartupHostActive, isTrue);
+        expect(find.byKey(const Key('ev_phone_launch_splash')), findsOneWidget);
+        expect(find.byType(OfflineBanner), findsNothing);
+
+        // Past 1.5s cap + 350ms exit fade: skeleton visible, still no OfflineBanner.
+        await tester.pump(const Duration(milliseconds: 1350));
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.byKey(const Key('ev_phone_launch_splash')), findsNothing);
+        expect(find.byType(PhoneSkeleton), findsWidgets);
+        expect(find.byType(OfflineBanner), findsNothing);
+
+        // 2) Mac form factor on '/' with non-Emby-only servers keeps OfflineBanner.
+        await tester.pumpWidget(
+          buildShell(
+            path: '/',
+            isMacOS: true,
+            isEmbyPhone: false,
+            embyServersOnly: false,
+            body: const SizedBox.expand(),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(isEmbyViewPhoneStartupHostActive, isFalse);
+        expect(find.byType(OfflineBanner), findsOneWidget);
+      },
+    );
   });
 }

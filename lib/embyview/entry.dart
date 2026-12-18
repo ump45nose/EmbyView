@@ -3084,6 +3084,82 @@ bool isEmbyViewAppMode({
   return true;
 }
 
+class _EmbyViewPhoneStartupHostTracker extends ChangeNotifier {
+  int _activeCount = 0;
+
+  bool get isActive => _activeCount > 0;
+
+  void enter() {
+    _activeCount++;
+    if (_activeCount == 1) _notifySafe();
+  }
+
+  void exit() {
+    if (_activeCount == 0) return;
+    _activeCount--;
+    if (_activeCount == 0) _notifySafe();
+  }
+
+  void _notifySafe() {
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.idle ||
+        phase == SchedulerPhase.postFrameCallbacks) {
+      notifyListeners();
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => notifyListeners());
+    }
+  }
+}
+
+final _embyViewPhoneStartupHostTracker = _EmbyViewPhoneStartupHostTracker();
+
+/// Notifies listeners when an EmbyView phone startup/splash host mounts or unmounts.
+Listenable get embyViewPhoneStartupHostListenable =>
+    _embyViewPhoneStartupHostTracker;
+
+/// Whether any EmbyView phone startup/splash host is currently mounted.
+bool get isEmbyViewPhoneStartupHostActive =>
+    _embyViewPhoneStartupHostTracker.isActive;
+
+/// Whether the outer app shell should suppress upstream Moonfin banners
+/// (such as [OfflineBanner] and [AppUpdateBanner]).
+///
+/// Matches [isEmbyViewAppMode] on all platforms, and additionally suppresses
+/// upstream banners on EmbyView phone during the cold-start phase (startup
+/// route `/` or while [EmbyViewPhoneStartupHost] / [EmbyViewSplashHost] is
+/// mounted).
+bool shouldSuppressLegacyBannersForEmbyView({
+  required String path,
+  required bool isMacOS,
+  bool isWindows = false,
+  bool isEmbyTV = false,
+  bool isEmbyPhone = false,
+  bool? phoneStartupHostActive,
+  bool? embyServersOnly,
+  ServerType? activeServerType,
+}) {
+  if (isEmbyViewAppMode(
+    path: path,
+    isMacOS: isMacOS,
+    isWindows: isWindows,
+    isEmbyTV: isEmbyTV,
+    isEmbyPhone: isEmbyPhone,
+    embyServersOnly: embyServersOnly,
+    activeServerType: activeServerType,
+  )) {
+    return true;
+  }
+  if (isEmbyPhone) {
+    if (path.isEmpty || path == '/' || path == '/startup') {
+      return true;
+    }
+    if (phoneStartupHostActive ?? isEmbyViewPhoneStartupHostActive) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// The caller supplies verified platform, server and authentication state.
 String? embyViewRouteRedirect({
   required String path,
@@ -3132,6 +3208,7 @@ class EmbyViewSplashHost extends StatefulWidget {
 
 class _EmbyViewSplashHostState extends State<EmbyViewSplashHost> {
   MachinePreferences? _ownedPrefs;
+  bool _trackedPhoneStartup = false;
 
   EmbyViewPreferences? get _effectivePrefs =>
       widget.preferences ?? installedEmbyViewEntry?.services.preferences ?? _ownedPrefs;
@@ -3141,6 +3218,8 @@ class _EmbyViewSplashHostState extends State<EmbyViewSplashHost> {
     super.initState();
     EvDiagnosticsLog.instance.record('app', 'splash_init');
     if (isEmbyViewPhone) {
+      _trackedPhoneStartup = true;
+      _embyViewPhoneStartupHostTracker.enter();
       PhoneLaunchSplashOverlay.markStartupHandoff();
     }
     if (_effectivePrefs == null) {
@@ -3161,6 +3240,10 @@ class _EmbyViewSplashHostState extends State<EmbyViewSplashHost> {
 
   @override
   void dispose() {
+    if (_trackedPhoneStartup) {
+      _trackedPhoneStartup = false;
+      _embyViewPhoneStartupHostTracker.exit();
+    }
     final owned = _ownedPrefs;
     if (owned != null) unawaited(owned.close());
     super.dispose();
@@ -3244,6 +3327,7 @@ class _EmbyViewPhoneStartupHostState extends State<EmbyViewPhoneStartupHost> {
   @override
   void initState() {
     super.initState();
+    _embyViewPhoneStartupHostTracker.enter();
     PhoneLaunchSplashOverlay.markStartupHandoff();
     if (_effectivePrefs == null) {
       unawaited(_openPrefs());
@@ -3263,6 +3347,7 @@ class _EmbyViewPhoneStartupHostState extends State<EmbyViewPhoneStartupHost> {
 
   @override
   void dispose() {
+    _embyViewPhoneStartupHostTracker.exit();
     final owned = _ownedPrefs;
     if (owned != null) unawaited(owned.close());
     super.dispose();
