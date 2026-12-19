@@ -23,6 +23,15 @@ class Events implements PlaybackEvents {
   final controller = StreamController<PlaybackEnded>.broadcast(sync: true);
   @override
   Stream<PlaybackEnded> get ended => controller.stream;
+  final watched = StreamController<WatchedChanged>.broadcast(sync: true);
+  final reported = <List<String>>[];
+  @override
+  Stream<WatchedChanged> get watchedChanged => watched.stream;
+  @override
+  void reportWatchedChanged(WatchedChanged event) {
+    reported.add(event.itemIds);
+    watched.add(event);
+  }
 }
 
 MediaCard card(String id) =>
@@ -171,6 +180,17 @@ void main() {
     expect(data.changes, [('a', true), ('b', true)]);
     expect(data.calls, 2);
     expect(logic.state.saving, isFalse);
+    expect(events.reported, [
+      ['a', 'b'],
+    ]);
+  });
+  test('a partly failed batch reports only the items it wrote', () async {
+    await logic.load();
+    data.fail = true;
+    await logic.toggleAllPlayed();
+    expect(events.reported, [
+      ['a'],
+    ]);
   });
   testWidgets('failure message clears after five seconds', (tester) async {
     await logic.load();
