@@ -134,6 +134,30 @@ abstract class PhonePlayerPlatformBridge {
   Future<void> exitLandscape();
   Future<double> getVolume();
   Future<void> setVolume(double level);
+
+  /// Reads the discrete media volume state (current step, min, max).
+  Future<PhoneVolumeState> getVolumeState() async {
+    final frac = (await getVolume()).clamp(0.0, 1.0);
+    return PhoneVolumeState(current: (frac * 15).round(), max: 15);
+  }
+
+  /// Sets the discrete media volume index without showing the system volume UI.
+  Future<void> setVolumeIndex(
+    int index, {
+    required int min,
+    required int max,
+  }) async {
+    final span = (max - min) > 0 ? (max - min) : 1;
+    await setVolume(((index - min) / span).clamp(0.0, 1.0));
+  }
+
+  /// Enables or disables foreground hardware volume key interception.
+  Future<void> setInterceptVolumeKeys(bool enabled) async {}
+
+  /// Emits discrete volume updates triggered by intercepted physical volume keys.
+  Stream<PhoneVolumeState> get onHardwareVolumeChanged =>
+      const Stream<PhoneVolumeState>.empty();
+
   Future<double> getBrightness();
   Future<void> setBrightness(double level);
   Future<void> resetBrightness();
@@ -214,17 +238,58 @@ class PhonePlayerPlatformCoordinator {
 class DefaultPhonePlayerPlatformBridge extends PhonePlayerPlatformBridge {
   const DefaultPhonePlayerPlatformBridge();
 
+  bool get _isAndroid =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
   bool get _isMobile =>
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
 
+  static const MethodChannel _hardwareChannel = MethodChannel(
+    'embyview/phone_player_hardware',
+  );
+  static final StreamController<PhoneVolumeState> _hardwareVolumeCtrl =
+      StreamController<PhoneVolumeState>.broadcast();
+  static bool _hardwareHandlerInstalled = false;
+
+  static void _ensureHardwareHandler() {
+    if (_hardwareHandlerInstalled) return;
+    _hardwareHandlerInstalled = true;
+    _hardwareChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onHardwareVolumeChanged' && call.arguments is Map) {
+        final map = call.arguments as Map;
+        final current = (map['current'] as num?)?.toInt();
+        final max = (map['max'] as num?)?.toInt();
+        final min = (map['min'] as num?)?.toInt() ?? 0;
+        if (current != null && max != null && max > min) {
+          _hardwareVolumeCtrl.add(
+            PhoneVolumeState(current: current, min: min, max: max),
+          );
+        }
+      }
+    });
+  }
+
   static Object? _activeImmersiveClaim;
   static bool? _savedVolumeShowSystemUI;
 
   @override
+  Stream<PhoneVolumeState> get onHardwareVolumeChanged {
+    if (_isAndroid) {
+      _ensureHardwareHandler();
+      return _hardwareVolumeCtrl.stream;
+    }
+    return const Stream<PhoneVolumeState>.empty();
+  }
+
+  @override
   Future<void> enterLandscape() async {
     final claim = _activeImmersiveClaim ??= Object();
+    if (_isAndroid) {
+      _ensureHardwareHandler();
+      unawaited(setInterceptVolumeKeys(true));
+    }
     if (_isMobile) {
       try {
         _savedVolumeShowSystemUI ??= VolumeController.instance.showSystemUI;
@@ -251,6 +316,9 @@ class DefaultPhonePlayerPlatformBridge extends PhonePlayerPlatformBridge {
 
   @override
   Future<void> showBarsForSubpage() async {
+    if (_isAndroid) {
+      unawaited(setInterceptVolumeKeys(false));
+    }
     final claim = _activeImmersiveClaim;
     if (claim != null) SystemUi.release(claim);
   }
@@ -259,6 +327,9 @@ class DefaultPhonePlayerPlatformBridge extends PhonePlayerPlatformBridge {
   Future<void> exitLandscape() async {
     final claim = _activeImmersiveClaim;
     _activeImmersiveClaim = null;
+    if (_isAndroid) {
+      unawaited(setInterceptVolumeKeys(false));
+    }
     try {
       await SystemChrome.setPreferredOrientations(const [
         DeviceOrientation.portraitUp,
@@ -281,7 +352,18 @@ class DefaultPhonePlayerPlatformBridge extends PhonePlayerPlatformBridge {
   }
 
   @override
-  Future<double> getVolume() async {
+  Future<void> setInterceptVolumeKeys(bool enabled) async {
+    if (!_isAndroid) return;
+    _ensureHardwareHandler();
+    try {
+      await _hardwareChannel.invokeMethod<void>(
+        'setInterceptVolumeKeys',
+        {'enabled': enabled},
+      );
+    } catch (_) {}
+  }
+
+  Future<double> _getVolumeViaPlugin() async {
     if (!_isMobile) return 0.5;
     try {
       if (_activeImmersiveClaim != null) {
@@ -293,8 +375,7 @@ class DefaultPhonePlayerPlatformBridge extends PhonePlayerPlatformBridge {
     }
   }
 
-  @override
-  Future<void> setVolume(double level) async {
+  Future<void> _setVolumeViaPlugin(double level) async {
     if (!_isMobile) return;
     try {
       if (_activeImmersiveClaim != null) {
@@ -305,7 +386,81 @@ class DefaultPhonePlayerPlatformBridge extends PhonePlayerPlatformBridge {
   }
 
   @override
+  Future<PhoneVolumeState> getVolumeState() async {
+    if (_isAndroid) {
+      _ensureHardwareHandler();
+      try {
+        final raw = await _hardwareChannel.invokeMapMethod<String, dynamic>(
+          'getVolumeState',
+        );
+        if (raw != null) {
+          final current = (raw['current'] as num?)?.toInt();
+          final max = (raw['max'] as num?)?.toInt();
+          final min = (raw['min'] as num?)?.toInt() ?? 0;
+          if (current != null && max != null && max > min) {
+            return PhoneVolumeState(current: current, min: min, max: max);
+          }
+        }
+      } catch (_) {}
+      // Channel missing or returned invalid payload: fall back once without recursing.
+      return const PhoneVolumeState(current: 7, max: 15);
+    }
+    final frac = await _getVolumeViaPlugin();
+    return PhoneVolumeState(current: (frac * 15).round(), max: 15);
+  }
+
+  @override
+  Future<void> setVolumeIndex(
+    int index, {
+    required int min,
+    required int max,
+  }) async {
+    if (_isAndroid) {
+      _ensureHardwareHandler();
+      try {
+        await _hardwareChannel.invokeMethod<dynamic>(
+          'setVolumeIndex',
+          {'index': index},
+        );
+      } catch (_) {}
+      return;
+    }
+    final span = (max - min) > 0 ? (max - min) : 1;
+    await _setVolumeViaPlugin(((index - min) / span).clamp(0.0, 1.0));
+  }
+
+  @override
+  Future<double> getVolume() async {
+    if (_isAndroid) {
+      return (await getVolumeState()).fraction;
+    }
+    return _getVolumeViaPlugin();
+  }
+
+  @override
+  Future<void> setVolume(double level) async {
+    if (_isAndroid) {
+      final state = await getVolumeState();
+      await setVolumeIndex(
+        state.snapIndex(level),
+        min: state.min,
+        max: state.max,
+      );
+      return;
+    }
+    await _setVolumeViaPlugin(level);
+  }
+
+  @override
   Future<double> getBrightness() async {
+    if (_isAndroid) {
+      try {
+        final v = await _hardwareChannel.invokeMethod<num>('getBrightness');
+        if (v != null && !v.isNaN) {
+          return v.toDouble().clamp(0.0, 1.0);
+        }
+      } catch (_) {}
+    }
     if (!_isMobile) return 0.5;
     try {
       return (await ScreenBrightnessPlatform.instance.application)
@@ -317,6 +472,15 @@ class DefaultPhonePlayerPlatformBridge extends PhonePlayerPlatformBridge {
 
   @override
   Future<void> setBrightness(double level) async {
+    if (_isAndroid) {
+      try {
+        await _hardwareChannel.invokeMethod<void>(
+          'setBrightness',
+          {'level': level.clamp(0.0, 1.0)},
+        );
+        return;
+      } catch (_) {}
+    }
     if (!_isMobile) return;
     try {
       await ScreenBrightnessPlatform.instance
@@ -326,6 +490,12 @@ class DefaultPhonePlayerPlatformBridge extends PhonePlayerPlatformBridge {
 
   @override
   Future<void> resetBrightness() async {
+    if (_isAndroid) {
+      try {
+        await _hardwareChannel.invokeMethod<void>('resetBrightness');
+        return;
+      } catch (_) {}
+    }
     if (!_isMobile) return;
     try {
       await ScreenBrightnessPlatform.instance
@@ -526,7 +696,10 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
 
   // Volume & brightness cached levels
   double _volume = 0.5;
+  PhoneVolumeState _volumeState = const PhoneVolumeState(current: 7, max: 15);
   double _brightness = 0.5;
+  StreamSubscription<PhoneVolumeState>? _hardwareVolumeSub;
+  Timer? _hardwareVolumeHudTimer;
 
   // Timers
   Timer? _autoHideTimer;
@@ -642,6 +815,9 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     _prefsSub = widget.services.preferences.changes.listen(_onPrefsChanged);
     _networkSub = _networkMonitor.onNetworkChanged.listen(_onNetworkChanged);
     unawaited(_initNetworkState());
+    _hardwareVolumeSub = widget.platformBridge.onHardwareVolumeChanged.listen(
+      _onHardwareVolumeChanged,
+    );
 
     _platformCoordinator =
         widget.platformCoordinator ?? PhonePlayerPlatformCoordinator.shared;
@@ -669,11 +845,30 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   }
 
   Future<void> _loadInitialLevels() async {
-    final vol = await widget.platformBridge.getVolume();
+    final volState = await widget.platformBridge.getVolumeState();
     final bri = await widget.platformBridge.getBrightness();
     if (!mounted) return;
-    _volume = vol;
+    _volumeState = volState;
+    _volume = volState.fraction;
     _brightness = bri;
+  }
+
+  void _onHardwareVolumeChanged(PhoneVolumeState state) {
+    if (!mounted || _inPip) return;
+    _volumeState = state;
+    _volume = state.fraction;
+    _hardwareVolumeHudTimer?.cancel();
+    setState(() {
+      _gestureHud = PhonePlayerGestureHudState(volumeLevel: state.fraction);
+    });
+    _hardwareVolumeHudTimer = Timer(const Duration(milliseconds: 600), () {
+      if (!mounted) return;
+      if (_gestureHud.volumeLevel != null &&
+          _gestureHud.seekDeltaSeconds == null &&
+          _gestureHud.brightnessLevel == null) {
+        setState(() => _gestureHud = const PhonePlayerGestureHudState());
+      }
+    });
   }
 
   @override
@@ -691,6 +886,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     _collectFadeTimer?.cancel();
     _collectCloseTimer?.cancel();
     _collectCapsuleTimer?.cancel();
+    _hardwareVolumeHudTimer?.cancel();
+    _hardwareVolumeSub?.cancel();
     _clipCaptureSerial++;
     unawaited(_clipAudioPlayer.stop());
     if (_ownsClipAudioPlayer) {
@@ -737,11 +934,18 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     super.dispose();
   }
 
+  bool get _isPlayerForegroundRoute =>
+      !_settingsSubpageOpen &&
+      !_inPip &&
+      !_exiting &&
+      (_playerRoute?.isCurrent ?? true);
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       _appInBackground = true;
+      unawaited(widget.platformBridge.setInterceptVolumeKeys(false));
       _syncBackgroundIdleTimer();
     } else if (state == AppLifecycleState.resumed) {
       final deadline = _bgPausedIdleDeadline;
@@ -757,6 +961,10 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       }
       _appInBackground = false;
       _cancelBackgroundIdleTimer();
+      if (_isPlayerForegroundRoute) {
+        unawaited(widget.platformBridge.setInterceptVolumeKeys(true));
+      }
+      unawaited(_loadInitialLevels());
       unawaited(_refreshNetworkOnResume());
     }
   }
@@ -1155,6 +1363,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       await SystemChrome.setPreferredOrientations(const [
         DeviceOrientation.portraitUp,
       ]);
+    } catch (_) {}
+    try {
       await widget.platformBridge.showBarsForSubpage();
     } catch (_) {}
     if (!mounted) return;
@@ -2852,12 +3062,17 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                     buffering: isBuffering,
                     locked: _locked,
                     scrubbing: _scrubbing,
+                    panelOpen: _panel != _PhonePanelKind.none,
                     currentPosition: _snap.position,
                     duration: duration,
                     currentVolume: _volume,
+                    volumeState: _volumeState,
+                    readVolumeState: () => _volumeState,
                     currentBrightness: _brightness,
+                    readBrightness: () => _brightness,
                     onTap: _handleScreenTap,
                     onRevertTap: _revertScreenTap,
+                    onPointerDown: () => unawaited(_loadInitialLevels()),
                     progressBarRect: _currentProgressBarRect,
                     onSeekBy: (delta) => unawaited(widget.session.seekBy(delta)),
                     onScrubStart: (pos) => _gestureScrubSerial = _beginScrub(pos),
@@ -2871,13 +3086,26 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                     onScrubCancel: _cancelScrub,
                     onVolumeChanged: (v) {
                       _volume = v;
-                      unawaited(widget.platformBridge.setVolume(v));
+                    },
+                    onVolumeStepChanged: (volState) {
+                      _volumeState = volState;
+                      _volume = volState.fraction;
+                      unawaited(
+                        widget.platformBridge.setVolumeIndex(
+                          volState.current,
+                          min: volState.min,
+                          max: volState.max,
+                        ),
+                      );
                     },
                     onBrightnessChanged: (b) {
                       _brightness = b;
                       unawaited(widget.platformBridge.setBrightness(b));
                     },
-                    onHudChanged: (hud) => setState(() => _gestureHud = hud),
+                    onHudChanged: (hud) {
+                      _hardwareVolumeHudTimer?.cancel();
+                      setState(() => _gestureHud = hud);
+                    },
                   ),
                 ),
 

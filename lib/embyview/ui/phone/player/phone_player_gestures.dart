@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math show max;
 import 'dart:math' show Point, Rectangle;
 
 import 'package:flutter/gestures.dart'
@@ -9,8 +10,65 @@ import 'package:flutter/widgets.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
+import '../kit/phone_motion.dart';
 import 'phone_player_controls.dart';
 import 'phone_player_gesture_machine.dart';
+
+/// Speaker icon with a single sound wave for low volume (`0 < level < 0.5`).
+const EvIconData kPhoneVolLowIcon = EvIconData(
+  'vol_low',
+  'B 3.8,9.4 7.4,9.4 12,5.4 12,18.6 7.4,14.6 3.8,14.6 | a 12.5,12,4,-45,45',
+);
+
+/// Maps a normalized `[0.0, 1.0]` volume level to mute / low / high icons.
+EvIconData phoneVolumeIconForLevel(double level) {
+  if (level <= 0.001) return EvIcons.mute;
+  if (level < 0.5) return kPhoneVolLowIcon;
+  return EvIcons.vol;
+}
+
+/// Discrete system media volume state (e.g. Android `STREAM_MUSIC` 0..15).
+@immutable
+class PhoneVolumeState {
+  const PhoneVolumeState({
+    required this.current,
+    required this.max,
+    this.min = 0,
+  });
+
+  final int current;
+  final int max;
+  final int min;
+
+  int get steps => (max - min) > 0 ? (max - min) : 1;
+
+  double get fraction => ((current - min) / steps).clamp(0.0, 1.0);
+
+  /// Snaps a normalized `[0.0, 1.0]` drag value to the nearest hardware step.
+  int snapIndex(double normalized) {
+    final clamped = normalized.clamp(0.0, 1.0);
+    return (min + (clamped * steps).round()).clamp(min, max);
+  }
+
+  double snapFraction(double normalized) =>
+      ((snapIndex(normalized) - min) / steps).clamp(0.0, 1.0);
+
+  PhoneVolumeState withIndex(int index) => PhoneVolumeState(
+        current: index.clamp(min, max),
+        max: max,
+        min: min,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is PhoneVolumeState &&
+      other.current == current &&
+      other.max == max &&
+      other.min == min;
+
+  @override
+  int get hashCode => Object.hash(current, max, min);
+}
 
 /// HUD state for gesture feedback (double-tap ripple arc + volume/brightness bar).
 @immutable
@@ -36,8 +94,9 @@ class PhonePlayerGestureHudState {
 
 /// Renders the visual gesture HUD overlays (`U3-gesture`):
 /// - Left or right double-tap semi-circle ripple with `−10 秒` / `+10 秒`.
-/// - Right vertical volume bar or left vertical brightness bar.
-class PhonePlayerGestureHud extends StatelessWidget {
+/// - Right vertical volume capsule or left vertical brightness capsule
+///   (6dp × 160dp, full pill, icon 12dp above, 120ms fade-in, 250ms fade-out).
+class PhonePlayerGestureHud extends StatefulWidget {
   const PhonePlayerGestureHud({
     super.key,
     required this.state,
@@ -46,10 +105,85 @@ class PhonePlayerGestureHud extends StatelessWidget {
   final PhonePlayerGestureHudState state;
 
   @override
+  State<PhonePlayerGestureHud> createState() => _PhonePlayerGestureHudState();
+}
+
+class _PhonePlayerGestureHudState extends State<PhonePlayerGestureHud>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _levelFadeCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 120),
+    reverseDuration: const Duration(milliseconds: 250),
+  );
+
+  bool _lastIsBrightness = false;
+  double _lastLevel = 0.0;
+  bool _hasRenderedLevel = false;
+
+  bool get _hasActiveLevel =>
+      widget.state.volumeLevel != null || widget.state.brightnessLevel != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncLevelState(animate: false);
+  }
+
+  @override
+  void didUpdateWidget(PhonePlayerGestureHud oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncLevelState(animate: true);
+  }
+
+  void _syncLevelState({required bool animate}) {
+    final vol = widget.state.volumeLevel;
+    final bri = widget.state.brightnessLevel;
+    final disabled = animate && mounted && PhoneMotion.isDisabled(context);
+
+    if (bri != null) {
+      _lastIsBrightness = true;
+      _lastLevel = bri;
+      _hasRenderedLevel = true;
+      if (!animate || disabled) {
+        _levelFadeCtrl.value = 1.0;
+      } else if (_levelFadeCtrl.status != AnimationStatus.forward &&
+          _levelFadeCtrl.value < 1.0) {
+        _levelFadeCtrl.forward();
+      }
+    } else if (vol != null) {
+      _lastIsBrightness = false;
+      _lastLevel = vol;
+      _hasRenderedLevel = true;
+      if (!animate || disabled) {
+        _levelFadeCtrl.value = 1.0;
+      } else if (_levelFadeCtrl.status != AnimationStatus.forward &&
+          _levelFadeCtrl.value < 1.0) {
+        _levelFadeCtrl.forward();
+      }
+    } else if (_hasRenderedLevel) {
+      if (!animate || disabled) {
+        _levelFadeCtrl.value = 0.0;
+      } else if (_levelFadeCtrl.status != AnimationStatus.reverse &&
+          _levelFadeCtrl.value > 0.0) {
+        _levelFadeCtrl.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _levelFadeCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (state.isEmpty) return const SizedBox.shrink();
+    final seek = widget.state.seekDeltaSeconds;
+    final showLevel = _hasRenderedLevel &&
+        (_hasActiveLevel || !_levelFadeCtrl.isDismissed);
+    if (seek == null && !showLevel) return const SizedBox.shrink();
+
     final theme = EvTheme.of(context);
-    final seek = state.seekDeltaSeconds;
     final isLeftSeek = seek != null && seek < 0;
 
     return IgnorePointer(
@@ -57,8 +191,8 @@ class PhonePlayerGestureHud extends StatelessWidget {
         key: const Key('phone_player_gesture_hud'),
         fit: StackFit.expand,
         children: [
-          const Positioned.fill(child: PhonePlayerScrim(opacity: 0.40)),
           if (seek != null) ...[
+            const Positioned.fill(child: PhonePlayerScrim(opacity: 0.40)),
             Positioned(
               left: isLeftSeek ? -190 : null,
               right: isLeftSeek ? null : -190,
@@ -104,24 +238,34 @@ class PhonePlayerGestureHud extends StatelessWidget {
               ),
             ),
           ],
-          if (state.volumeLevel != null)
+          if (showLevel)
             Positioned(
-              right: 40,
-              top: 105,
-              child: _VerticalLevelBar(
-                key: const Key('phone_player_volume_bar'),
-                level: state.volumeLevel!,
-                icon: state.volumeLevel! <= 0.001 ? EvIcons.mute : EvIcons.vol,
-              ),
-            ),
-          if (state.brightnessLevel != null)
-            Positioned(
-              left: 40,
-              top: 105,
-              child: _VerticalLevelBar(
-                key: const Key('phone_player_brightness_bar'),
-                level: state.brightnessLevel!,
-                icon: EvIcons.sun,
+              left: _lastIsBrightness ? 32 : null,
+              right: _lastIsBrightness ? null : 32,
+              top: 0,
+              bottom: 0,
+              child: AnimatedBuilder(
+                animation: _levelFadeCtrl,
+                builder: (_, child) {
+                  if (!_hasActiveLevel && _levelFadeCtrl.isDismissed) {
+                    return const SizedBox.shrink();
+                  }
+                  return Opacity(
+                    opacity: _levelFadeCtrl.value.clamp(0.0, 1.0),
+                    child: child,
+                  );
+                },
+                child: Center(
+                  child: _VerticalLevelBar(
+                    key: _lastIsBrightness
+                        ? const Key('phone_player_brightness_bar')
+                        : const Key('phone_player_volume_bar'),
+                    level: _lastLevel,
+                    icon: _lastIsBrightness
+                        ? EvIcons.sun
+                        : phoneVolumeIconForLevel(_lastLevel),
+                  ),
+                ),
               ),
             ),
         ],
@@ -143,40 +287,54 @@ class _VerticalLevelBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final clamped = level.clamp(0.0, 1.0);
-    final iconColor = clamped >= 0.24
-        ? const Color(0xFF111111)
-        : const Color(0xFFF5F5F7);
-    return PhonePlayerGlass(
-      width: 44,
-      height: 180,
-      borderRadius: 22,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: FractionallySizedBox(
-              heightFactor: clamped,
-              widthFactor: 1.0,
-              child: const ColoredBox(
-                color: Color.fromRGBO(255, 255, 255, 0.90),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        PhonePlayerShadowedIcon(
+          icon: icon,
+          size: 22,
+          color: const Color(0xFFFFFFFF),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          width: 6,
+          height: 160,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(3),
+            boxShadow: const [
+              BoxShadow(
+                offset: Offset(0, 1),
+                blurRadius: 6,
+                color: Color.fromRGBO(0, 0, 0, 0.45),
               ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                const ColoredBox(
+                  color: Color.fromRGBO(255, 255, 255, 0.25),
+                ),
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: FractionallySizedBox(
+                    heightFactor: clamped,
+                    widthFactor: 1.0,
+                    child: const DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Color(0xFFFFFFFF),
+                        borderRadius: BorderRadius.all(Radius.circular(3)),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: EvIcon(
-                icon,
-                size: 22,
-                color: iconColor,
-                forcePaper: false,
-              ),
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -192,12 +350,17 @@ class PhonePlayerGestureLayer extends StatefulWidget {
     super.key,
     required this.locked,
     this.scrubbing = false,
+    this.panelOpen = false,
     required this.currentPosition,
     required this.duration,
     required this.currentVolume,
+    this.volumeState,
+    this.readVolumeState,
     required this.currentBrightness,
+    this.readBrightness,
     required this.onTap,
     this.onRevertTap,
+    this.onPointerDown,
     required this.buffering,
     this.progressBarRect,
     required this.onSeekBy,
@@ -206,21 +369,36 @@ class PhonePlayerGestureLayer extends StatefulWidget {
     required this.onScrubEnd,
     this.onScrubCancel,
     required this.onVolumeChanged,
+    this.onVolumeStepChanged,
     required this.onBrightnessChanged,
     required this.onHudChanged,
   });
 
   final bool locked;
   final bool scrubbing;
+  final bool panelOpen;
   final Duration currentPosition;
   final Duration duration;
   final double currentVolume;
+  final PhoneVolumeState? volumeState;
+
+  /// Optional live getter so a vertical drag that starts shortly after
+  /// [onPointerDown] immediately uses freshly fetched hardware volume without
+  /// waiting for a widget rebuild.
+  final PhoneVolumeState? Function()? readVolumeState;
   final double currentBrightness;
+
+  /// Optional live getter for freshly fetched window/system brightness.
+  final double Function()? readBrightness;
   final VoidCallback onTap;
 
   /// Called when a second tap lands within the double-tap window, reverting
   /// the optimistic single-tap toggle emitted on tap 1.
   final VoidCallback? onRevertTap;
+
+  /// Called on pointer down so the page can refresh real hardware volume and
+  /// brightness before the 24dp vertical gesture threshold is reached.
+  final VoidCallback? onPointerDown;
 
   final bool buffering;
 
@@ -232,6 +410,7 @@ class PhonePlayerGestureLayer extends StatefulWidget {
   final ValueChanged<Duration> onScrubEnd;
   final VoidCallback? onScrubCancel;
   final ValueChanged<double> onVolumeChanged;
+  final ValueChanged<PhoneVolumeState>? onVolumeStepChanged;
   final ValueChanged<double> onBrightnessChanged;
   final ValueChanged<PhonePlayerGestureHudState> onHudChanged;
 
@@ -300,6 +479,7 @@ class PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
     touchSlop: kTouchSlop,
     locked: widget.locked,
     seekable: widget.duration.inMilliseconds > 0,
+    panelOpen: widget.panelOpen,
   );
   Timer? _windowTimer;
   int _accumulatedSeek = 0;
@@ -309,12 +489,16 @@ class PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
   Duration _scrubCurrentPos = Duration.zero;
   double _scrubAccumDx = 0;
   double _verticalLevel = 0.5;
+  int? _lastAppliedVolumeIndex;
 
   @override
   void didUpdateWidget(PhonePlayerGestureLayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.locked != widget.locked) {
       _machine.lockChanged(widget.locked);
+    }
+    if (oldWidget.panelOpen != widget.panelOpen) {
+      _machine.panelOpenChanged(widget.panelOpen);
     }
     if (oldWidget.buffering != widget.buffering) {
       _machine.bufferingChanged(widget.buffering);
@@ -360,6 +544,9 @@ class PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
 
   void _down(PointerDownEvent event, {bool control = false}) {
     if (widget.scrubbing) return;
+    if (!control) {
+      widget.onPointerDown?.call();
+    }
     final rect = control
         ? null
         : widget.progressBarRect?.call()?.shift(
@@ -440,10 +627,16 @@ class PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
             action == PlayerGestureAction.startVolume;
         final brightness = action == PlayerGestureAction.startBrightness ||
             action == PlayerGestureAction.brightness;
+        final latestVolumeState =
+            widget.readVolumeState?.call() ?? widget.volumeState;
+        final latestBrightness =
+            widget.readBrightness?.call() ?? widget.currentBrightness;
         if (starting) {
           _barHudTimer?.cancel();
-          _verticalLevel =
-              brightness ? widget.currentBrightness : widget.currentVolume;
+          _lastAppliedVolumeIndex = null;
+          _verticalLevel = brightness
+              ? latestBrightness
+              : (latestVolumeState?.fraction ?? widget.currentVolume);
         }
         final dy = starting ? _machine.initialDragDelta : event.localDelta.dy;
         _verticalLevel =
@@ -452,12 +645,24 @@ class PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
           widget.onBrightnessChanged(_verticalLevel);
           _emitHud(brightnessLevel: _verticalLevel);
         } else {
-          widget.onVolumeChanged(_verticalLevel);
-          _emitHud(volumeLevel: _verticalLevel);
+          final base = latestVolumeState ??
+              PhoneVolumeState(
+                current: (widget.currentVolume * 15).round(),
+                max: 15,
+              );
+          final snappedIndex = base.snapIndex(_verticalLevel);
+          final snappedState = base.withIndex(snappedIndex);
+          if (starting || snappedIndex != _lastAppliedVolumeIndex) {
+            _lastAppliedVolumeIndex = snappedIndex;
+            widget.onVolumeStepChanged?.call(snappedState);
+            widget.onVolumeChanged(snappedState.fraction);
+          }
+          _emitHud(volumeLevel: snappedState.fraction);
         }
       case PlayerGestureAction.endLevel:
+        _lastAppliedVolumeIndex = null;
         _barHudTimer?.cancel();
-        _barHudTimer = Timer(const Duration(milliseconds: 650), () {
+        _barHudTimer = Timer(const Duration(milliseconds: 600), () {
           if (mounted) _emitHud();
         });
     }
@@ -493,6 +698,21 @@ class PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
 
   @override
   Widget build(BuildContext context) {
+    final viewPadding = MediaQuery.viewPaddingOf(context);
+    final padding = MediaQuery.paddingOf(context);
+    final gestureInsets = MediaQuery.systemGestureInsetsOf(context);
+    final safeArea = PlayerVerticalSafeArea(
+      top: math.max(
+        math.max(viewPadding.top, padding.top) + 48.0,
+        gestureInsets.top,
+      ),
+      bottom: math.max(
+        math.max(viewPadding.bottom, padding.bottom) + 96.0,
+        gestureInsets.bottom,
+      ),
+      left: gestureInsets.left + 16.0,
+      right: gestureInsets.right + 16.0,
+    );
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = constraints.biggest;
@@ -504,6 +724,8 @@ class PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
               event.pointer,
               _point(event.localPosition),
               width: size.width,
+              height: size.height,
+              safeArea: safeArea,
             ),
             event,
             size,
