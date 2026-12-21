@@ -67,7 +67,16 @@ final RegExp _kLossyGbkChapterPattern = RegExp(r'绗\?\s*\d+\s*绔\?');
 final RegExp _kLossyGbkMojibakePattern = RegExp(
   r'[\u4E00-\u9FFF]\?[\dA-Za-z]|[\u4E00-\u9FFF]\?.*[\u4E00-\u9FFF]\?',
 );
-final RegExp _kNumberedZhChapterPattern = RegExp(r'^第\s*\d+\s*章$');
+final RegExp _kGenericChapterPattern = RegExp(
+  r'^(?:'
+  r'(?:chapter|ch\.?|part|scene)\s*[:：\-\.#]?\s*\d+'
+  r'|第\s*\d+\s*章'
+  r'|章节\s*[:：\-\.#]?\s*\d+'
+  r'|\d+'
+  r'|[\s\?\？\-\–\—\.\·\_:：#]+'
+  r')$',
+  caseSensitive: false,
+);
 
 bool _isLatin1MojibakeCandidate(String s) {
   var hasUtf8Pair = false;
@@ -121,13 +130,16 @@ String? sanitizeChapterName(String? raw) {
   return trimmed;
 }
 
-/// Formats a chapter label for the chapter drawer.
-/// Restores recoverable mojibake; falls back to `第 N 章` when empty or
-/// unrecoverably garbled.
+/// Formats a chapter label for both the chapter drawer and scrub preview:
+/// - Restores recoverable mojibake;
+/// - Generic/placeholder names (`Chapter 15`, `Chapter 015`, `第15章`, `第 15 章`,
+///   `15`, empty, or punctuation/question-mark placeholders) -> `第 N 章`;
+/// - Real chapter titles -> `N · 名字`.
 String formatChapterDrawerLabel(String? raw, int index) {
   final clean = sanitizeChapterName(raw);
-  if (clean == null) return '第 ${index + 1} 章';
-  if (_kNumberedZhChapterPattern.hasMatch(clean)) return clean;
+  if (clean == null || _kGenericChapterPattern.hasMatch(clean)) {
+    return '第 ${index + 1} 章';
+  }
   return '${index + 1} · $clean';
 }
 
@@ -1765,10 +1777,7 @@ class PhonePlayerSeekOverlay extends StatelessWidget {
       }
     }
     if (index < 0) return null;
-    final name = sanitizeChapterName(chapters[index].name);
-    if (name == null) return '第 ${index + 1} 章';
-    if (_kNumberedZhChapterPattern.hasMatch(name)) return name;
-    return '第 ${index + 1} 章 · $name';
+    return formatChapterDrawerLabel(chapters[index].name, index);
   }
 
   @override

@@ -3001,30 +3001,55 @@ void main() {
       expect(phoneVolumeIconForLevel(1.0), EvIcons.vol);
     });
 
-    test('章节名还原（UTF-8 误作 Latin-1）与不可还原乱码（绗?01 绔? / U+FFFD）兜底「第 N 章」', () {
+    test('章节名还原（UTF-8 误作 Latin-1）、通用名归一化与不可还原乱码兜底「第 N 章」', () {
       // 可还原：UTF-8 字节被当成 Latin-1 解码
       final latin1Mojibake = String.fromCharCodes(
         utf8.encode('第 01 章'),
       );
       expect(sanitizeChapterName(latin1Mojibake), '第 01 章');
-      expect(formatChapterDrawerLabel(latin1Mojibake, 0), '第 01 章');
+      expect(formatChapterDrawerLabel(latin1Mojibake, 0), '第 1 章');
 
       final latin1Title = String.fromCharCodes(utf8.encode('序幕'));
       expect(sanitizeChapterName(latin1Title), '序幕');
       expect(formatChapterDrawerLabel(latin1Title, 0), '1 · 序幕');
+
+      // 通用占位名：Chapter 15 / Chapter 015 / CHAPTER:15 / 第15章 / 第 15 章 / 章节 15 / 15 / 空 / 纯问号 -> 只显示「第 15 章」
+      for (final generic in const [
+        'Chapter 15',
+        'Chapter 015',
+        'CHAPTER:15',
+        '第15章',
+        '第 15 章',
+        '章节 15',
+        '15',
+        '',
+        '   ',
+        '?',
+        '???',
+        '？？？',
+        '---',
+      ]) {
+        expect(
+          formatChapterDrawerLabel(generic, 14),
+          '第 15 章',
+          reason: 'generic=$generic',
+        );
+      }
 
       // 不可还原：实测 Emby 库的 UTF-8 误作 GBK 损毁乱码
       expect(sanitizeChapterName('绗?01 绔?'), isNull);
       expect(formatChapterDrawerLabel('绗?01 绔?', 0), '第 1 章');
       expect(formatChapterDrawerLabel('绗?05 绔?', 4), '第 5 章');
 
-      // 不可还原：U+FFFD 替换符、空字符串
+      // 不可还原：U+FFFD 替换符
       expect(sanitizeChapterName('章节\uFFFD1'), isNull);
       expect(formatChapterDrawerLabel('章节\uFFFD1', 2), '第 3 章');
-      expect(formatChapterDrawerLabel('', 6), '第 7 章');
 
-      // 正常章节名保留（含英文问句、欧洲重音、正常中文）
-      expect(formatChapterDrawerLabel('Chapter 01', 0), '1 · Chapter 01');
+      // 真实章节名保留（显示「N · 名字」）
+      expect(
+        formatChapterDrawerLabel('Opening Titles', 0),
+        '1 · Opening Titles',
+      );
       expect(
         formatChapterDrawerLabel('How bad do you want to be in the seven?', 11),
         '12 · How bad do you want to be in the seven?',
